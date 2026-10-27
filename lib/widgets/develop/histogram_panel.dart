@@ -169,20 +169,24 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
 
       if (!mounted || widget.sourceImage != captured) return;
 
-      final result = await FullPipelineRenderer.render(
-        developProgram: widget.program,
-        maskProgram: widget.maskProgram,
+      // 与预览同一条完整管线（降噪、镜头、透视、像素画笔、锐化），读数才与画面一致
+      final result = await FullPipelineRenderer.renderFromRef(
+        ref.read,
         sourceImage: src,
         params: widget.params,
-        lutTexture: widget.lutTexture,
-        lutSize: widget.lutSize,
-        lutTextureB: widget.lutTextureB,
-        lutSizeB: widget.lutSizeB,
-        curveTexture: widget.curveTexture,
         targetWidth: w,
         targetHeight: h,
+        includeBrushLayers: true,
+        textures: (
+          lutA: widget.lutTexture,
+          lutSizeA: widget.lutSize,
+          lutB: widget.lutTextureB,
+          lutSizeB: widget.lutSizeB,
+          curve: widget.curveTexture,
+        ),
         developCache: _developCache,
       );
+      if (result == null) return;
       final rendered = result.finalImage;
       result.developOutput?.dispose();
       try {

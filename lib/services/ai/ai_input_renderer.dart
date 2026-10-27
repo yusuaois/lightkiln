@@ -10,34 +10,25 @@ import '../../core/models/adjustment_params.dart';
 import '../../render/full_pipeline_renderer.dart';
 
 class AIInputRenderer {
-  static Future<String> renderToTempFile({
-    required ui.FragmentProgram program,
-    required ui.FragmentProgram maskProgram,
+  /// [read] 传 `ref.read`；渲染走与预览相同的完整管线（含降噪、镜头、透视、像素画笔）
+  static Future<String> renderToTempFile(
+    ProviderReader read, {
     required ui.Image sourceImage,
     required AdjustmentParams params,
-    ui.Image? lutTexture,
-    int lutSize = 0,
-    ui.Image? lutTextureB,
-    int lutSizeB = 0,
-    ui.Image? curveTexture,
-    ui.FragmentProgram? sharpenProgram,
+    PipelineTextures? textures,
     int maxEdge = 768,
     int jpegQuality = 85,
   }) async {
-    final result = await FullPipelineRenderer.render(
-      developProgram: program,
-      maskProgram: maskProgram,
+    final result = await FullPipelineRenderer.renderFromRef(
+      read,
       sourceImage: sourceImage,
       params: params,
-      lutTexture: lutTexture,
-      lutSize: lutSize,
-      lutTextureB: lutTextureB,
-      lutSizeB: lutSizeB,
-      curveTexture: curveTexture,
-      sharpenProgram: sharpenProgram,
       targetWidth: sourceImage.width,
       targetHeight: sourceImage.height,
+      includeBrushLayers: true,
+      textures: textures,
     );
+    if (result == null) throw Exception('Shaders not ready');
 
     final rendered = result.finalImage;
     result.developOutput?.dispose();

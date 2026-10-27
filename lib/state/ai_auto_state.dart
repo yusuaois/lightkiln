@@ -131,16 +131,16 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     String? tempPath;
     try {
       tempPath = await AIInputRenderer.renderToTempFile(
-        program: program,
-        maskProgram: maskProgram,
+        ref.read,
         sourceImage: imageState.uiImage,
         params: params,
-        lutTexture: lutState.textureA,
-        lutSize: lutState.sizeA,
-        lutTextureB: lutState.textureB,
-        lutSizeB: lutState.sizeB,
-        curveTexture: ref.read(effectiveCurveTextureProvider),
-        sharpenProgram: ref.read(sharpenShaderProgramProvider).value,
+        textures: (
+          lutA: lutState.textureA,
+          lutSizeA: lutState.sizeA,
+          lutB: lutState.textureB,
+          lutSizeB: lutState.sizeB,
+          curve: ref.read(effectiveCurveTextureProvider),
+        ),
         maxEdge: await AISettings.getMaxEdge(),
       );
       final bytes = await File(tempPath).readAsBytes();

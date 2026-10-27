@@ -96,7 +96,7 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
     try {
       final scale = 1 << targetLevel;
       final result = await FullPipelineRenderer.renderFromRef(
-        ref,
+        ref.read,
         sourceImage: src,
         params: params,
         targetWidth: src.width ~/ scale,

@@ -86,21 +86,23 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
       final dw = (src.width * scale).round().clamp(16, _readbackEdge);
       final dh = (src.height * scale).round().clamp(16, _readbackEdge);
 
-      final result = await FullPipelineRenderer.render(
-        developProgram: widget.developProgram,
-        maskProgram: widget.maskProgram,
+      // 与预览同一条完整管线（降噪、镜头、透视、像素画笔、锐化），读数才与画面一致
+      final result = await FullPipelineRenderer.renderFromRef(
+        ref.read,
         sourceImage: src,
         params: widget.params,
-        lutTexture: widget.lutTexture,
-        lutSize: widget.lutSize,
-        lutTextureB: widget.lutTextureB,
-        lutSizeB: widget.lutSizeB,
-        curveTexture: widget.curveTexture,
-        sharpenProgram: widget.sharpenProgram,
-        denoiseProgram: widget.denoiseProgram,
         targetWidth: dw,
         targetHeight: dh,
+        includeBrushLayers: true,
+        textures: (
+          lutA: widget.lutTexture,
+          lutSizeA: widget.lutSize,
+          lutB: widget.lutTextureB,
+          lutSizeB: widget.lutSizeB,
+          curve: widget.curveTexture,
+        ),
       );
+      if (result == null) return;
       final rendered = result.finalImage;
       result.developOutput?.dispose();
       try {

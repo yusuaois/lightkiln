@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../brushes/brush_manifest.dart';
 import '../brushes/shared/stamp/stamp_mark.dart';
@@ -20,6 +21,19 @@ import 'cache/lut_texture_cache.dart';
 import 'cache/mask_cache.dart';
 import 'pass_config.dart';
 import 'render_engine.dart';
+
+/// [Ref.read] 与 [WidgetRef.read] 的公共签名，notifier 和 widget 都能调
+/// [FullPipelineRenderer.renderFromRef]
+typedef ProviderReader = T Function<T>(ProviderListenable<T> provider);
+
+/// 调用方自己持有的 LUT / 曲线纹理（例如预览用的 effective 版本）
+typedef PipelineTextures = ({
+  ui.Image? lutA,
+  int lutSizeA,
+  ui.Image? lutB,
+  int lutSizeB,
+  ui.Image? curve,
+});
 
 /// 完整管线渲染结果
 class PipelineRenderResult {
@@ -778,38 +792,43 @@ class FullPipelineRenderer {
     }
   }
 
-  /// 从 [Ref] 自动解析 shader/LUT/curve 依赖并执行全管线渲染
+  /// 从 provider 自动解析 shader/LUT/curve 依赖并执行全管线渲染
   ///
+  /// [read] 传 `ref.read`（[Ref] 或 [WidgetRef] 均可）
   /// 返回 null 表示 develop/mask shader 尚未就绪
   ///
   /// 不需要画笔图层时传 [includeBrushLayers: false]（默认），
   /// 跳过 brush registry 构建；传 true 时自动从 [brushManifests] 构建
+  ///
+  /// [textures] 不为 null 时直接使用调用方的 LUT / 曲线纹理（与它显示的画面一致），
+  /// 否则按 params 的 LUT 名和 [curveTextureProvider] 解析
   static Future<PipelineRenderResult?> renderFromRef(
-    Ref ref, {
+    ProviderReader read, {
     required ui.Image sourceImage,
     required AdjustmentParams params,
     int? targetWidth,
     int? targetHeight,
     bool includeBrushLayers = false,
+    PipelineTextures? textures,
     DevelopPassCache? developCache,
     BrushMaskCache? brushCache,
     PerspectiveMatrixCache? perspectiveCache,
     bool allowStaleAutoMask = false,
   }) async {
-    final developProgram = ref.read(shaderProgramProvider).value;
-    final maskProgram = ref.read(maskShaderProgramProvider).value;
+    final developProgram = read(shaderProgramProvider).value;
+    final maskProgram = read(maskShaderProgramProvider).value;
     if (developProgram == null || maskProgram == null) return null;
 
-    final sharpenProgram = ref.read(sharpenShaderProgramProvider).value;
-    final denoiseProgram = ref.read(denoiseShaderProgramProvider).value;
-    final perspectiveProgram = ref.read(perspectiveShaderProgramProvider).value;
-    final lensCorrectProgram = ref.read(lensCorrectShaderProgramProvider).value;
+    final sharpenProgram = read(sharpenShaderProgramProvider).value;
+    final denoiseProgram = read(denoiseShaderProgramProvider).value;
+    final perspectiveProgram = read(perspectiveShaderProgramProvider).value;
+    final lensCorrectProgram = read(lensCorrectShaderProgramProvider).value;
 
     // 画笔图层（仅当需要时构建）
     BrushLayerRegistry? brushReg;
     if (includeBrushLayers) {
       try {
-        final brushPrograms = ref.read(brushShaderProgramsProvider).value ?? {};
+        final brushPrograms = read(brushShaderProgramsProvider).value ?? {};
         final providers = brushManifests
             .where((m) => brushPrograms[m.id] != null)
             .map((m) => m.layerFactory(brushPrograms[m.id]!))
@@ -820,49 +839,63 @@ class FullPipelineRenderer {
       } catch (_) {}
     }
 
-    // LUT 纹理
     ui.Image? lutA;
     int lutSizeA = 0;
-    if (params.lutNameA.isNotEmpty) {
-      final tex = await LutTextureCache.instance.load(params.lutNameA);
-      lutA = tex?.texture;
-      lutSizeA = tex?.size ?? 0;
-    }
     ui.Image? lutB;
     int lutSizeB = 0;
-    if (params.lutNameB.isNotEmpty) {
-      final tex = await LutTextureCache.instance.load(params.lutNameB);
-      lutB = tex?.texture;
-      lutSizeB = tex?.size ?? 0;
-    }
+    ui.Image? curveTexture;
+    if (textures != null) {
+      lutA = textures.lutA;
+      lutSizeA = textures.lutSizeA;
+      lutB = textures.lutB;
+      lutSizeB = textures.lutSizeB;
+      curveTexture = textures.curve;
+    } else {
+      // LUT 纹理
+      if (params.lutNameA.isNotEmpty) {
+        final tex = await LutTextureCache.instance.load(params.lutNameA);
+        lutA = tex?.texture;
+        lutSizeA = tex?.size ?? 0;
+      }
+      if (params.lutNameB.isNotEmpty) {
+        final tex = await LutTextureCache.instance.load(params.lutNameB);
+        lutB = tex?.texture;
+        lutSizeB = tex?.size ?? 0;
+      }
 
-    // 曲线纹理
-    final curveTexture = ref.read(curveTextureProvider);
+      // 曲线纹理
+      curveTexture = read(curveTextureProvider);
+    }
 
     final w = targetWidth ?? sourceImage.width;
     final h = targetHeight ?? sourceImage.height;
 
-    return render(
-      developProgram: developProgram,
-      maskProgram: maskProgram,
-      sharpenProgram: sharpenProgram,
-      denoiseProgram: denoiseProgram,
-      perspectiveProgram: perspectiveProgram,
-      lensCorrectProgram: lensCorrectProgram,
-      brushLayerRegistry: brushReg,
-      sourceImage: sourceImage,
-      params: params,
-      lutTexture: lutA,
-      lutSize: lutSizeA,
-      lutTextureB: lutB,
-      lutSizeB: lutSizeB,
-      curveTexture: curveTexture,
-      targetWidth: w,
-      targetHeight: h,
-      developCache: developCache,
-      brushCache: brushCache,
-      perspectiveCache: perspectiveCache,
-      allowStaleAutoMask: allowStaleAutoMask,
-    );
+    try {
+      return await render(
+        developProgram: developProgram,
+        maskProgram: maskProgram,
+        sharpenProgram: sharpenProgram,
+        denoiseProgram: denoiseProgram,
+        perspectiveProgram: perspectiveProgram,
+        lensCorrectProgram: lensCorrectProgram,
+        brushLayerRegistry: brushReg,
+        sourceImage: sourceImage,
+        params: params,
+        lutTexture: lutA,
+        lutSize: lutSizeA,
+        lutTextureB: lutB,
+        lutSizeB: lutSizeB,
+        curveTexture: curveTexture,
+        targetWidth: w,
+        targetHeight: h,
+        developCache: developCache,
+        brushCache: brushCache,
+        perspectiveCache: perspectiveCache,
+        allowStaleAutoMask: allowStaleAutoMask,
+      );
+    } finally {
+      // 本次新建的图层只服务这一次渲染；render 已把图层结果 clone 出来，这里释放缓存纹理
+      brushReg?.dispose();
+    }
   }
 }

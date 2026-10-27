@@ -104,7 +104,7 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
     final safe = sourceImage.clone();
     try {
       final result = await FullPipelineRenderer.renderFromRef(
-        ref,
+        ref.read,
         sourceImage: safe,
         params: snapshotParams,
         targetWidth: sourceImage.width,

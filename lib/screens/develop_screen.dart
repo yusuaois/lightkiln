@@ -277,16 +277,16 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
         renderPreviewToFile: () async {
           final lut = ref.read(lutNotifierProvider);
           return AIInputRenderer.renderToTempFile(
-            program: program,
-            maskProgram: maskProgram,
+            ref.read,
             sourceImage: image.uiImage,
             params: ref.read(currentParamsNotifierProvider),
-            lutTexture: lut.textureA,
-            lutSize: lut.sizeA,
-            lutTextureB: lut.textureB,
-            lutSizeB: lut.sizeB,
-            curveTexture: ref.watch(effectiveCurveTextureProvider),
-            sharpenProgram: ref.read(sharpenShaderProgramProvider).value,
+            textures: (
+              lutA: lut.textureA,
+              lutSizeA: lut.sizeA,
+              lutB: lut.textureB,
+              lutSizeB: lut.sizeB,
+              curve: ref.watch(effectiveCurveTextureProvider),
+            ),
             maxEdge: await AISettings.getMaxEdge(),
           );
         },
