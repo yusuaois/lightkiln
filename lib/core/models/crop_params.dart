@@ -86,7 +86,8 @@ class CropParams {
       iy = ry;
     }
 
-    for (int i = 0; i < orientation % 4; i++) {
+    // 逆旋转 orientation × 90°：每步 +90°（与 Canvas.rotate 同向），共 (4 − o) % 4 步
+    for (int i = 0; i < (4 - orientation % 4) % 4; i++) {
       final rx = -iy;
       iy = ix;
       ix = rx;
@@ -135,7 +136,8 @@ class CropParams {
       iy = ry;
     }
 
-    for (int i = 0; i < orientation % 4; i++) {
+    // 逆旋转 orientation × 90°（同 inverseMap）
+    for (int i = 0; i < (4 - orientation % 4) % 4; i++) {
       final rx = -iy;
       iy = ix;
       ix = rx;
@@ -179,11 +181,11 @@ class CropParams {
     if (flipH) px = -px;
     if (flipV) py = -py;
 
-    // orientation 正向旋转 CW
+    // orientation 正向旋转：每步 +90°，与 Canvas.rotate 同向（y 向下时为顺时针）
     for (int i = 0; i < orientation % 4; i++) {
-      final ry = -px;
-      px = py;
-      py = ry;
+      final rx = -py;
+      py = px;
+      px = rx;
     }
 
     // straighten 正向旋转
