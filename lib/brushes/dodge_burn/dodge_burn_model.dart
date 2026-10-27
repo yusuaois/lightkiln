@@ -110,12 +110,18 @@ class DodgeBurnMark implements StampMark {
       ),
       radius: (json['radius'] as num?)?.toDouble() ?? 0.02,
       hardness: (json['hardness'] as num?)?.toDouble() ?? 1.0,
-      mode: json['mode'] != null
-          ? DodgeBurnMode.values.byName(json['mode'] as String)
-          : DodgeBurnMode.dodge,
-      range: json['range'] != null
-          ? DodgeBurnRange.values.byName(json['range'] as String)
-          : DodgeBurnRange.midtones,
+      mode: StampMark.parseEnum(
+        DodgeBurnMode.values,
+        json['mode'],
+        'mode',
+        fallback: DodgeBurnMode.dodge,
+      ),
+      range: StampMark.parseEnum(
+        DodgeBurnRange.values,
+        json['range'],
+        'range',
+        fallback: DodgeBurnRange.midtones,
+      ),
       exposure: (json['exposure'] as num?)?.toDouble() ?? 0.5,
       createdAt: createdAt,
     );

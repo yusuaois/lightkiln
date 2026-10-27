@@ -24,7 +24,33 @@ abstract class StampMark {
   /// 序列化为 JSON 兼容的 Map
   Map<String, dynamic> toJson();
 
-  /// 从 JSON 解析 createdAt
-  static DateTime parseCreatedAt(Map<String, dynamic> json) =>
-      DateTime.parse(json['createdAt'] as String).toLocal();
+  /// 缺 createdAt 的 mark 用的时间：排在所有 mark 之前合成
+  static final missingCreatedAt = DateTime.fromMillisecondsSinceEpoch(
+    0,
+    isUtc: true,
+  ).toLocal();
+
+  /// 从 JSON 解析 createdAt。缺失时用 [missingCreatedAt]，mark 照常生效；
+  /// 有值但读不懂时抛 [FormatException]，由 sidecar 读取把这个 mark 变成占位项、原样保留
+  static DateTime parseCreatedAt(Map<String, dynamic> json) {
+    final raw = json['createdAt'];
+    if (raw == null) return missingCreatedAt;
+    if (raw is! String) throw FormatException('createdAt 不是字符串：$raw');
+    return DateTime.parse(raw).toLocal();
+  }
+
+  /// 按名字取枚举值；不认识的名字抛 [FormatException]（较新版本加的模式等），
+  /// 由 sidecar 读取把这个 mark 变成占位项、原样保留
+  static T parseEnum<T extends Enum>(
+    List<T> values,
+    Object? raw,
+    String field, {
+    required T fallback,
+  }) {
+    if (raw == null) return fallback;
+    for (final v in values) {
+      if (v.name == raw) return v;
+    }
+    throw FormatException('未知的 $field：$raw');
+  }
 }

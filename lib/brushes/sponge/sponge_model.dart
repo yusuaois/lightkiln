@@ -91,9 +91,12 @@ class SpongeMark implements StampMark {
       ),
       radius: (json['radius'] as num?)?.toDouble() ?? 0.02,
       hardness: (json['hardness'] as num?)?.toDouble() ?? 1.0,
-      mode: json['mode'] != null
-          ? SpongeMode.values.byName(json['mode'] as String)
-          : SpongeMode.saturate,
+      mode: StampMark.parseEnum(
+        SpongeMode.values,
+        json['mode'],
+        'mode',
+        fallback: SpongeMode.saturate,
+      ),
       flow: (json['flow'] as num?)?.toDouble() ?? 0.5,
       createdAt: createdAt,
     );
