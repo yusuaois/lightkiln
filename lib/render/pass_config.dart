@@ -23,6 +23,18 @@ bool needsLensCorrectionPass(AdjustmentParams p) =>
     p.lensCorrection.isCaActive ||
     p.lensCorrection.isVignettingActive;
 
+/// 参数需要某个 pass，但调用方没有提供对应的 FragmentProgram
+///
+/// 阶段 4 ShaderRegistry 的简化版：导出走 strict 模式，缺 program 时抛出，不静默跳过
+class MissingPassProgramException implements Exception {
+  final List<String> passes;
+  const MissingPassProgramException(this.passes);
+
+  @override
+  String toString() =>
+      'MissingPassProgramException: shader not loaded for ${passes.join(', ')}';
+}
+
 /// 参数非中性且已启用的局部调整
 List<LocalAdjustment> activeLocals(AdjustmentParams p) =>
     p.locals.where((l) => l.enabled && !l.params.isNeutral).toList();

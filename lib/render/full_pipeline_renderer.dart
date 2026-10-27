@@ -130,6 +130,10 @@ class FullPipelineRenderer {
   }
 
   /// global develop → crop → 所有 local 返回的 ui.Image 已含所有变换
+  ///
+  /// [strict]（导出用）：参数需要的镜头 / 透视 / 锐化 pass 缺 program 时抛
+  /// [MissingPassProgramException]；降噪 / 镜头 / 透视 / 锐化 pass 执行失败时
+  /// 直接抛出，不再跳过。降噪是否走 GPU 由调用方决定，缺 program 由调用方检查
   static Future<PipelineRenderResult> render({
     required ui.FragmentProgram developProgram,
     required ui.FragmentProgram maskProgram,
@@ -151,7 +155,19 @@ class FullPipelineRenderer {
     DevelopPassCache? developCache,
     BrushMaskCache? brushCache,
     bool allowStaleAutoMask = false,
+    bool strict = false,
   }) async {
+    if (strict) {
+      final missing = [
+        if (needsLensCorrectionPass(params) && lensCorrectProgram == null)
+          'lensCorrect',
+        if (needsPerspectivePass(params) && perspectiveProgram == null)
+          'perspective',
+        if (needsSharpenPass(params) && sharpenProgram == null) 'sharpen',
+      ];
+      if (missing.isNotEmpty) throw MissingPassProgramException(missing);
+    }
+
     final enabledLocals = activeLocals(params);
     final hasEnabledMasks = enabledLocals.isNotEmpty;
     final useCache = developCache != null && hasEnabledMasks;
@@ -187,6 +203,7 @@ class FullPipelineRenderer {
         developInput = denoised;
         developInputOwned = true;
       } catch (e) {
+        if (strict) rethrow;
         debugPrint('[Pipeline] Denoise pass failed: $e');
         developInput = sourceImage;
         developInputOwned = false;
@@ -215,6 +232,7 @@ class FullPipelineRenderer {
         developPassInput = corrected;
         developPassInputOwned = true;
       } catch (e) {
+        if (strict) rethrow;
         debugPrint('[Pipeline] Lens correct pass failed: $e');
       }
     }
@@ -338,6 +356,7 @@ class FullPipelineRenderer {
         current = warped;
         currentOwned = true;
       } catch (e) {
+        if (strict) rethrow;
         debugPrint('[Pipeline] Perspective pass failed: $e');
       }
     }
@@ -462,6 +481,7 @@ class FullPipelineRenderer {
         current = sharpened;
         currentOwned = true;
       } catch (e) {
+        if (strict) rethrow;
         debugPrint('[Pipeline] Sharpen pass failed: $e');
       }
     }

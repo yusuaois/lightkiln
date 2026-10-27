@@ -97,6 +97,14 @@ class Exporter {
     final RawMetadata metadata;
     final bool isStandard = RawFormats.isStandard(inputPath);
 
+    // 标准图片只有 GPU 降噪；RAW 按导出设置选 CPU / GPU
+    final wantGpuDenoise = isStandard
+        ? _wantDenoise(params)
+        : _wantGpuDenoise(params, denoiseEngine);
+    if (wantGpuDenoise && denoiseProgram == null) {
+      throw const MissingPassProgramException(['denoise']);
+    }
+
     if (isStandard) {
       // 标准图片：8-bit sRGB 无 16-bit、无 CPU 降噪
       final (image, meta) = await ImageLoader.decodeFull(inputPath);
@@ -123,9 +131,7 @@ class Exporter {
       curveTexture = await bakeCurveTexture(params.curves);
 
       onProgress?.call(0.80, tr('exportRenderingImage'));
-      final passDenoiseProgram = isStandard
-          ? (_wantDenoise(params) ? denoiseProgram : null)
-          : (_wantGpuDenoise(params, denoiseEngine) ? denoiseProgram : null);
+      final passDenoiseProgram = wantGpuDenoise ? denoiseProgram : null;
 
       final result = await FullPipelineRenderer.render(
         developProgram: shaderProgram,
@@ -144,6 +150,7 @@ class Exporter {
         brushLayerRegistry: brushLayerRegistry,
         targetWidth: sourceImage.width,
         targetHeight: sourceImage.height,
+        strict: true,
       );
       final output = result.finalImage;
       result.developOutput?.dispose();
