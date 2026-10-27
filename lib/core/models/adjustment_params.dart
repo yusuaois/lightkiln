@@ -6,6 +6,7 @@ import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../brushes/shared/stamp/stamp_mark.dart';
+import '../../persistence/tolerant_json.dart';
 import 'local_adjustment.dart';
 import 'rgb_curves.dart';
 
@@ -48,6 +49,11 @@ class AdjustmentParams {
   /// 值类型为 [List<StampMark>]，读取时由各画笔 state cast 到具体类型
   final Map<String, List<StampMark>> brushMarks;
 
+  /// sidecar 里读不懂的 marks，按画笔 id 索引，原样保留、原样写回：
+  /// 未知画笔 id 的整个列表，以及已知画笔里解析失败的单个 mark（未知枚举值等）。
+  /// 渲染和 UI 都不使用它们
+  final Map<String, List<UnknownJson>> unknownBrushMarks;
+
   const AdjustmentParams({
     this.exposure = 0.0,
     this.temperature = 5500,
@@ -78,6 +84,7 @@ class AdjustmentParams {
     this.srEnabled = false,
     this.srScale = 2,
     this.brushMarks = const {},
+    this.unknownBrushMarks = const {},
   });
 
   static const neutral = AdjustmentParams();
@@ -112,6 +119,7 @@ class AdjustmentParams {
     bool? srEnabled,
     int? srScale,
     Map<String, List<StampMark>>? brushMarks,
+    Map<String, List<UnknownJson>>? unknownBrushMarks,
   }) => AdjustmentParams(
     exposure: exposure ?? this.exposure,
     temperature: temperature ?? this.temperature,
@@ -142,6 +150,7 @@ class AdjustmentParams {
     srEnabled: srEnabled ?? this.srEnabled,
     srScale: srScale ?? this.srScale,
     brushMarks: brushMarks ?? this.brushMarks,
+    unknownBrushMarks: unknownBrushMarks ?? this.unknownBrushMarks,
   );
 
   @override
@@ -176,7 +185,8 @@ class AdjustmentParams {
           srEnabled == other.srEnabled &&
           srScale == other.srScale &&
           listEquals(locals, other.locals) &&
-          _mapEquals(brushMarks, other.brushMarks);
+          _mapEquals(brushMarks, other.brushMarks) &&
+          _mapEquals(unknownBrushMarks, other.unknownBrushMarks);
 
   @override
   int get hashCode => Object.hashAll([
@@ -213,12 +223,14 @@ class AdjustmentParams {
         (e) => Object.hash(e.key, Object.hashAll(e.value)),
       ),
     ),
+    Object.hashAll(
+      unknownBrushMarks.entries.map(
+        (e) => Object.hash(e.key, Object.hashAll(e.value)),
+      ),
+    ),
   ]);
 
-  static bool _mapEquals(
-    Map<String, List<StampMark>> a,
-    Map<String, List<StampMark>> b,
-  ) {
+  static bool _mapEquals<T>(Map<String, List<T>> a, Map<String, List<T>> b) {
     if (a.length != b.length) return false;
     for (final entry in a.entries) {
       if (!b.containsKey(entry.key)) return false;
@@ -251,19 +263,26 @@ class AdjustmentParams {
     'hsl': hsl.toJson(),
     'grain': grain.toJson(),
     'crop': crop.toJson(),
-    'locals': locals.map((e) => e.toJson()).toList(),
+    'locals': locals.map((e) => e.toJsonValue()).toList(),
     'lensCorrection': lensCorrection.toJson(),
     'perspective': perspective.toJson(),
     'srEnabled': srEnabled,
     'srScale': srScale,
-    'brushMarks': brushMarks.map(
-      (key, value) => MapEntry(key, value.map((m) => m.toJson()).toList()),
-    ),
+    'brushMarks': {
+      for (final id in {...brushMarks.keys, ...unknownBrushMarks.keys})
+        id: [
+          ...?brushMarks[id]?.map((m) => m.toJson()),
+          ...?unknownBrushMarks[id]?.map((u) => u.value),
+        ],
+    },
   };
 
+  /// 局部调整逐项容错：读不懂的项变成 [LocalAdjustment.unparsedItem] 占位。
+  /// marks 由调用方解析好传进来（sidecar_service 按画笔清单逐项容错解析）
   factory AdjustmentParams.fromJson(
     Map<String, dynamic> j, {
     Map<String, List<StampMark>>? brushMarks,
+    Map<String, List<UnknownJson>>? unknownBrushMarks,
   }) {
     return AdjustmentParams(
       exposure: (j['exposure'] as num?)?.toDouble() ?? 0.0,
@@ -297,11 +316,11 @@ class AdjustmentParams {
       crop: j['crop'] != null
           ? CropParams.fromJson(j['crop'] as Map<String, dynamic>)
           : CropParams.identity,
-      locals:
-          (j['locals'] as List?)
-              ?.map((e) => LocalAdjustment.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          const [],
+      locals: parseListTolerant(
+        j['locals'],
+        (e, _) => LocalAdjustment.fromJson(e as Map<String, dynamic>),
+        LocalAdjustment.unparsedItem,
+      ),
       lensCorrection: j['lensCorrection'] != null
           ? LensCorrectionParams.fromJson(
               j['lensCorrection'] as Map<String, dynamic>,
@@ -313,6 +332,7 @@ class AdjustmentParams {
       srEnabled: j['srEnabled'] as bool? ?? false,
       srScale: (j['srScale'] as num?)?.toInt() ?? 2,
       brushMarks: brushMarks ?? const {},
+      unknownBrushMarks: unknownBrushMarks ?? const {},
     );
   }
 }

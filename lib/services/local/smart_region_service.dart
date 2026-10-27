@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../brushes/brush_manifest.dart';
 import '../../core/models/crop_params.dart';
+import '../../core/models/mask_shape.dart';
 import '../../render/brush/brush_rasterizer.dart';
 import '../../render/render_engine.dart';
 import '../../state/providers.dart';
@@ -38,9 +39,9 @@ class SmartRegionService {
 
       // 像素 marks 存在时用 compose guide，确保选区感知图章等修改
       final composeGuide = ref.read(composeGuideProvider);
-      final guideImg =
-          (composeGuide != null &&
-              brushManifests.any((m) => m.hasMarks(params)))
+      final useComposeGuide =
+          composeGuide != null && brushManifests.any((m) => m.hasMarks(params));
+      final guideImg = useComposeGuide
           ? composeGuide.clone()
           : await RenderEngine.renderToImage(
               program: program,
@@ -89,7 +90,17 @@ class SmartRegionService {
         if (v > 255) v = 255;
         raster[i] = v;
       }
-      LocalAdjustmentActions(ref).setBaseRaster(maskId, raster, gw, gh);
+      LocalAdjustmentActions(ref).setBaseRaster(
+        maskId,
+        raster,
+        gw,
+        gh,
+        guideSpace: useComposeGuide
+            ? RasterGuideSpace.lensCorrected
+            : RasterGuideSpace.source,
+        // 两种 guide 都覆盖整幅图；image.width/height 是全尺寸解码的宽高
+        extent: [0, 0, image.width, image.height],
+      );
     } catch (e, st) {
       debugPrint('[SmartRegion] compute failed: $e');
       debugPrint('[SmartRegion] $st');

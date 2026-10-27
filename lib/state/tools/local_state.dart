@@ -120,12 +120,28 @@ class LocalAdjustmentActions {
   }
 
   /// 设置智能区域 / AI 基底栅格
-  void setBaseRaster(String id, Uint8List raster, int w, int h) {
+  ///
+  /// [guideSpace] 是生成时用的 guide 所在空间，[extent] 是栅格覆盖的 guide 参考图
+  /// 像素矩形 `[left, top, right, bottom]`；两者随栅格写进 sidecar，供阶段 5a 迁移
+  void setBaseRaster(
+    String id,
+    Uint8List raster,
+    int w,
+    int h, {
+    required RasterGuideSpace guideSpace,
+    required List<int> extent,
+  }) {
     updateLocal(id, (l) {
       final m = l.mask;
       if (m is! BrushMask) return l;
       return l.copyWith(
-        mask: m.copyWith(baseRaster: raster, baseW: w, baseH: h),
+        mask: m.copyWith(
+          baseRaster: raster,
+          baseW: w,
+          baseH: h,
+          baseGuideSpace: guideSpace,
+          baseExtent: extent,
+        ),
       );
     });
   }

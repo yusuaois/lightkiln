@@ -1,0 +1,555 @@
+// 阶段 2 验收：sidecar 持久化基础设施（03-architecture §3.2.3）
+//
+// 全部用真实文件和真实调用路径（SidecarService.read / write、SidecarWriter）：
+//   ① 损坏的 JSON 不会被覆盖，编辑后原文件被改名为 .corrupt-*；
+//   ② 写到一半中断（残留 tmp 文件 / rename 失败）时原文件完好；
+//   ③ 栅格总量超过 2MB 时改用旁路文件，读回内容的哈希一致；
+//   ④ 未知项往返后逐字节一致；
+//   ⑤ 只读目录写入失败时返回错误并发出提示，而不是静默。
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+import 'package:e4pix/core/constants/raw_formats.dart';
+import 'package:e4pix/core/models/adjustment_params.dart';
+import 'package:e4pix/core/models/local_adjustment.dart';
+import 'package:e4pix/core/models/mask_shape.dart';
+import 'package:e4pix/core/models/tethered_shot.dart';
+import 'package:e4pix/persistence/sidecar_envelope.dart';
+import 'package:e4pix/services/export/sidecar_service.dart';
+
+void main() {
+  late Directory dir;
+  late String rawPath;
+  late String sidecar;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('e4pix_sidecar_v2_');
+    rawPath = p.join(dir.path, 'IMG_0001.ARW');
+    sidecar = SidecarService.sidecarPath(rawPath);
+  });
+
+  tearDown(() async {
+    if (await dir.exists()) await dir.delete(recursive: true);
+  });
+
+  Future<SidecarWriteResult> write(AdjustmentParams params, {int rating = 0}) =>
+      SidecarService.write(
+        rawPath,
+        params: params,
+        rating: rating,
+        flag: ShotFlag.none,
+      );
+
+  List<String> siblings() =>
+      dir.listSync().map((e) => p.basename(e.path)).toList()..sort();
+
+  group('① 损坏的 sidecar', () {
+    const corrupt = '{"version": 1, "params": {"exposure": 1.0,';
+
+    test('读失败状态；切图时的默认值写入不碰原文件；编辑后原文件改名为 .corrupt-*', () async {
+      File(sidecar).writeAsStringSync(corrupt);
+
+      final d = await SidecarService.read(rawPath);
+      expect(d, isNotNull, reason: '读失败不能当成「没有 sidecar」');
+      expect(d!.readFailed, isTrue);
+      expect(d.failure, SidecarReadFailure.corrupt);
+
+      // 切到这张图时 app 会用读到的（默认）参数写一次：不能删除、不能覆盖
+      final r1 = await write(d.params);
+      expect(r1, isA<SidecarWriteSkipped>());
+      expect(File(sidecar).readAsStringSync(), corrupt);
+      expect(siblings(), ['IMG_0001.ARW.e4pix.json']);
+
+      // 用户坚持编辑
+      final r2 = await write(d.params.copyWith(exposure: 0.7));
+      expect(r2, isA<SidecarWritten>());
+      final moved = (r2 as SidecarWritten).quarantinedTo;
+      expect(moved, isNotNull);
+      expect(
+        p.basename(moved!),
+        startsWith('IMG_0001.ARW.e4pix.json.corrupt-'),
+      );
+      expect(File(moved).readAsStringSync(), corrupt, reason: '原文件内容要原样保留');
+
+      final after = await SidecarService.read(rawPath);
+      expect(after!.readFailed, isFalse);
+      expect(after.params.exposure, 0.7);
+    });
+
+    test('结构不对的已知字段（JSON 合法）同样不覆盖', () async {
+      final content = jsonEncode({
+        'version': 1,
+        'params': {'exposure': 'abc'},
+        'rating': 2,
+      });
+      File(sidecar).writeAsStringSync(content);
+
+      final d = await SidecarService.read(rawPath);
+      expect(d!.failure, SidecarReadFailure.invalidContent);
+      expect(await write(d.params), isA<SidecarWriteSkipped>());
+      expect(File(sidecar).readAsStringSync(), content);
+    });
+
+    test('更新版本写出的 sidecar：只读，编辑时返回错误，不覆盖', () async {
+      final content = jsonEncode({'version': 99, 'document': {}});
+      File(sidecar).writeAsStringSync(content);
+
+      final d = await SidecarService.read(rawPath);
+      expect(d!.failure, SidecarReadFailure.newerVersion);
+      expect(
+        await write(d.params.copyWith(exposure: 1)),
+        isA<SidecarWriteFailed>(),
+      );
+      expect(File(sidecar).readAsStringSync(), content);
+    });
+  });
+
+  group('② 写入中断', () {
+    test('残留的半截 tmp 文件不影响读取，原文件完好，下一次写入正常', () async {
+      await write(const AdjustmentParams(exposure: 1.0));
+      final original = File(sidecar).readAsBytesSync();
+      // 模拟上一次写到一半时进程被杀：tmp 只写了一半，rename 没有发生
+      final leftover = File('$sidecar.tmp-0badf00d')
+        ..writeAsBytesSync(original.sublist(0, original.length ~/ 2));
+
+      final d = await SidecarService.read(rawPath);
+      expect(d!.readFailed, isFalse);
+      expect(d.params.exposure, 1.0);
+      expect(File(sidecar).readAsBytesSync(), original);
+
+      expect(
+        await write(d.params.copyWith(exposure: 2.0)),
+        isA<SidecarWritten>(),
+      );
+      expect((await SidecarService.read(rawPath))!.params.exposure, 2.0);
+      expect(leftover.existsSync(), isTrue, reason: '别的写入留下的 tmp 不由这次写入删除');
+      expect(
+        siblings().where(
+          (n) => n.contains('.tmp-') && n != p.basename(leftover.path),
+        ),
+        isEmpty,
+        reason: '这次写入自己的 tmp 不能残留',
+      );
+    });
+
+    test(
+      'rename 失败时（Windows：目标被别的句柄占用）原文件完好、tmp 不残留、返回错误',
+      () async {
+        await write(const AdjustmentParams(exposure: 1.0));
+        final original = File(sidecar).readAsBytesSync();
+
+        final holder = await File(sidecar).open();
+        final SidecarWriteResult r;
+        try {
+          r = await write(const AdjustmentParams(exposure: 2.0));
+        } finally {
+          await holder.close();
+        }
+
+        expect(r, isA<SidecarWriteFailed>());
+        expect(File(sidecar).readAsBytesSync(), original);
+        expect(siblings(), ['IMG_0001.ARW.e4pix.json']);
+      },
+      skip: Platform.isWindows ? false : 'POSIX 上打开的句柄不阻塞 rename（S6）',
+    );
+  });
+
+  group('③ 栅格资产', () {
+    Uint8List noise(int w, int h, int seed) {
+      final rnd = Random(seed);
+      return Uint8List.fromList(List.generate(w * h, (_) => rnd.nextInt(256)));
+    }
+
+    LocalAdjustment samLocal(String id, Uint8List px, int w, int h) =>
+        LocalAdjustment(
+          id: id,
+          name: id,
+          mask: BrushMask(
+            baseRaster: px,
+            baseW: w,
+            baseH: h,
+            baseExtent: const [0, 0, 6000, 4000],
+            baseGuideSpace: RasterGuideSpace.source,
+          ),
+        );
+
+    String sha(Uint8List b) => sha256.convert(b).toString();
+
+    test('总量超过 2MB：写旁路文件，读回像素哈希一致；去掉后清理文件和目录', () async {
+      // 随机噪声几乎不可压缩：两张 1100² ≈ 2.4MB PNG
+      final a = noise(1100, 1100, 1), b = noise(1100, 1100, 2);
+      final params = AdjustmentParams(
+        locals: [
+          samLocal('m_a', a, 1100, 1100),
+          samLocal('m_b', b, 1100, 1100),
+        ],
+      );
+      expect(await write(params), isA<SidecarWritten>());
+
+      final json = jsonDecode(File(sidecar).readAsStringSync()) as Map;
+      final assets = json['assets'] as Map;
+      expect(assets, hasLength(2));
+      for (final e in assets.values) {
+        expect((e as Map).containsKey('file'), isTrue);
+        expect(e.containsKey('png'), isFalse);
+      }
+      expect(
+        File(sidecar).lengthSync(),
+        lessThan(64 * 1024),
+        reason: 'JSON 里不应再有像素',
+      );
+      final assetDir = Directory(p.join(dir.path, 'IMG_0001.ARW.e4pix.assets'));
+      expect(assetDir.listSync(), hasLength(2));
+      // 联机拍摄的目录监听是递归的：旁路文件不能被当成照片导入
+      expect(
+        assetDir.listSync().where((f) => RawFormats.isSupported(f.path)),
+        isEmpty,
+      );
+
+      final d = await SidecarService.read(rawPath);
+      final ma = d!.params.locals[0].mask as BrushMask;
+      final mb = d.params.locals[1].mask as BrushMask;
+      expect(sha(ma.baseRaster!), sha(a));
+      expect(sha(mb.baseRaster!), sha(b));
+      expect(ma.baseW, 1100);
+      expect(ma.baseExtent, [0, 0, 6000, 4000]);
+      expect(ma.baseGuideSpace, RasterGuideSpace.source);
+
+      // 去掉一个：只剩一张 ≈1.2MB，改为嵌入，旁路文件全部清理
+      await write(params.copyWith(locals: [params.locals[0]]));
+      final json2 = jsonDecode(File(sidecar).readAsStringSync()) as Map;
+      expect(
+        ((json2['assets'] as Map).values.single as Map).containsKey('png'),
+        isTrue,
+      );
+      expect(assetDir.existsSync(), isFalse);
+      final d2 = await SidecarService.read(rawPath);
+      expect(
+        sha((d2!.params.locals.single.mask as BrushMask).baseRaster!),
+        sha(a),
+      );
+    });
+
+    test('旁路文件缺失：选区不生效，但引用原样保留、下次写入照样写回', () async {
+      final a = noise(1100, 1100, 1), b = noise(1100, 1100, 2);
+      await write(
+        AdjustmentParams(
+          exposure: 0.5,
+          locals: [
+            samLocal('m_a', a, 1100, 1100),
+            samLocal('m_b', b, 1100, 1100),
+          ],
+        ),
+      );
+      final before = jsonDecode(File(sidecar).readAsStringSync()) as Map;
+      final baseA = jsonEncode(
+        ((before['params']['locals'] as List)[0] as Map)['mask']['base'],
+      );
+      final assetDir = Directory(p.join(dir.path, 'IMG_0001.ARW.e4pix.assets'));
+      final idA = jsonDecode(baseA)['asset'] as String;
+      File(p.join(assetDir.path, '$idA.mask')).deleteSync();
+
+      final d = await SidecarService.read(rawPath);
+      final ma = d!.params.locals[0].mask as BrushMask;
+      expect(ma.baseRaster, isNull);
+      expect(ma.unresolvedBase, isNotNull);
+      expect((d.params.locals[1].mask as BrushMask).baseRaster, isNotNull);
+
+      await write(d.params.copyWith(exposure: 0.6));
+      final after = jsonDecode(File(sidecar).readAsStringSync()) as Map;
+      expect(
+        jsonEncode(
+          ((after['params']['locals'] as List)[0] as Map)['mask']['base'],
+        ),
+        baseA,
+      );
+      expect(
+        (after['assets'] as Map).containsKey(idA),
+        isTrue,
+        reason: '资产表条目也保留',
+      );
+    });
+  });
+
+  group('④ 未知项往返', () {
+    test('读 → 编辑 → 写之后，每个读不懂的部分逐字节不变、位置不变', () async {
+      final unknownTop = {
+        'futureTopLevel': {
+          'a': [1, 2.5, 'x'],
+        },
+      };
+      final unknownParam = {'dehaze': 30.0};
+      final futureBrush = [
+        {'x': 0.5, 'y': 0.5, 'createdAt': '2026-10-01T00:00:00.000Z'},
+      ];
+      final badEnumMark = {
+        'targetX': 0.5,
+        'targetY': 0.5,
+        'radius': 0.02,
+        'hardness': 0.5,
+        'mode': 'futureMode',
+        'range': 'midtones',
+        'exposure': 0.2,
+        'createdAt': '2026-10-01T00:00:00.000Z',
+      };
+      final goodMark = {
+        'targetX': 0.25,
+        'targetY': 0.25,
+        'radius': 0.02,
+        'hardness': 0.5,
+        'mode': 'burn',
+        'range': 'shadows',
+        'exposure': 0.3,
+        'createdAt': '2026-10-02T00:00:00.000Z',
+      };
+      final polygonMask = {
+        'type': 'polygon',
+        'points': [
+          [0.1, 0.1],
+          [0.9, 0.2],
+        ],
+      };
+      final brokenLocal = {
+        'name': 'no id',
+        'mask': {'type': 'linear'},
+      };
+      final missingAssetBase = {
+        'asset': 'a_${'0' * 32}',
+        'w': 4,
+        'h': 4,
+        'extent': [0, 0, 100, 100],
+        'guideSpace': 'source',
+      };
+      final futureGuideBase = {
+        'asset': 'a_${'1' * 32}',
+        'w': 4,
+        'h': 4,
+        'guideSpace': 'canonical',
+      };
+
+      final params = const AdjustmentParams(exposure: 1.0).toJson()
+        ..addAll(unknownParam);
+      params['locals'] = [
+        {
+          'id': 'm_poly',
+          'name': 'Future',
+          'enabled': true,
+          'params': {'exposure': -0.5},
+          'mask': polygonMask,
+        },
+        brokenLocal,
+        {
+          'id': 'm_sam',
+          'name': 'Subject',
+          'enabled': true,
+          'params': {'exposure': 0.3},
+          'mask': {'type': 'brush', 'strokes': [], 'base': missingAssetBase},
+        },
+        {
+          'id': 'm_sam2',
+          'name': 'Subject 2',
+          'enabled': true,
+          'params': {'exposure': 0.3},
+          'mask': {'type': 'brush', 'strokes': [], 'base': futureGuideBase},
+        },
+      ];
+      params['brushMarks'] = {
+        'future_brush': futureBrush,
+        'dodge_burn': [goodMark, badEnumMark],
+      };
+      final file = {
+        'version': 1,
+        'params': params,
+        'rating': 3,
+        'flag': 'none',
+        ...unknownTop,
+      };
+      File(sidecar).writeAsStringSync(jsonEncode(file));
+
+      final d = await SidecarService.read(rawPath);
+      expect(d!.readFailed, isFalse);
+      expect(d.params.exposure, 1.0);
+      expect(d.params.locals[0].mask, isA<UnknownMask>());
+      expect(
+        d.params.locals[0].params.exposure,
+        -0.5,
+        reason: '蒙版读不懂，局部调整的其余内容照常读出',
+      );
+      expect(d.params.locals[1].unparsed, isNotNull);
+      expect(d.params.brushMarks['dodge_burn'], hasLength(1));
+
+      expect(
+        await write(d.params.copyWith(exposure: 1.5), rating: d.rating),
+        isA<SidecarWritten>(),
+      );
+      final text = File(sidecar).readAsStringSync();
+      final after = jsonDecode(text) as Map<String, dynamic>;
+
+      void sameBytes(Object? before, Object? afterValue, String what) {
+        final enc = jsonEncode(before);
+        expect(jsonEncode(afterValue), enc, reason: what);
+        expect(text.contains(enc), isTrue, reason: '$what 应逐字节出现在文件里');
+      }
+
+      final ap = after['params'] as Map<String, dynamic>;
+      expect(ap['exposure'], 1.5);
+      sameBytes(unknownTop['futureTopLevel'], after['futureTopLevel'], '未知顶层键');
+      sameBytes(unknownParam['dehaze'], ap['dehaze'], '未知 params 键');
+      sameBytes(
+        futureBrush,
+        (ap['brushMarks'] as Map)['future_brush'],
+        '未知画笔 marks',
+      );
+      final db = (ap['brushMarks'] as Map)['dodge_burn'] as List;
+      expect(db, hasLength(2));
+      sameBytes(badEnumMark, db[1], '未知枚举值的 mark');
+      final locals = ap['locals'] as List;
+      sameBytes(polygonMask, (locals[0] as Map)['mask'], '未知类型的蒙版');
+      sameBytes(brokenLocal, locals[1], '读不懂的整项局部调整');
+      sameBytes(
+        missingAssetBase,
+        (locals[2] as Map)['mask']['base'],
+        '资产缺失的 base 引用',
+      );
+      sameBytes(
+        futureGuideBase,
+        (locals[3] as Map)['mask']['base'],
+        '未知 guideSpace 的 base 引用',
+      );
+
+      // 再读一次再写一次：结果稳定
+      final d2 = await SidecarService.read(rawPath);
+      await write(d2!.params, rating: d2.rating);
+      final again = jsonDecode(File(sidecar).readAsStringSync()) as Map;
+      again.remove('savedAt');
+      after.remove('savedAt');
+      expect(jsonEncode(again), jsonEncode(after));
+    });
+  });
+
+  group('⑤ 只读目录', () {
+    test('写入失败时返回错误并发出提示，原文件不变', () async {
+      await write(const AdjustmentParams(exposure: 1.0));
+      final original = File(sidecar).readAsBytesSync();
+      final restore = await _denyWrites(dir);
+      if (restore == null) {
+        markTestSkipped('无法在本平台 / 当前用户下构造只读目录');
+        return;
+      }
+      final notices = <SidecarNotice>[];
+      final sub = SidecarService.notices.listen(notices.add);
+      try {
+        final r = await write(const AdjustmentParams(exposure: 2.0));
+        expect(r, isA<SidecarWriteFailed>());
+        expect((r as SidecarWriteFailed).message, isNotEmpty);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          notices.whereType<SidecarWriteFailedNotice>().map((n) => n.rawPath),
+          [rawPath],
+        );
+
+        // 同样的失败连续发生只提示一次
+        await write(const AdjustmentParams(exposure: 2.5));
+        await Future<void>.delayed(Duration.zero);
+        expect(notices.whereType<SidecarWriteFailedNotice>(), hasLength(1));
+      } finally {
+        await sub.cancel();
+        await restore();
+      }
+      expect(File(sidecar).readAsBytesSync(), original);
+    });
+  });
+
+  group('写入调度与外层', () {
+    test('迁移链骨架：缺 version 按 1；逐步迁移；版本更高时 TooNew；.bak 只备份一次', () async {
+      final v1 = utf8.encode(
+        '﻿${jsonEncode({
+          'params': {'exposure': 1.0},
+        })}',
+      );
+      final r = SidecarEnvelope.decode(
+        v1,
+        migrations: const [_FakeV1ToV2()],
+        currentVersion: 2,
+      );
+      expect(r, isA<EnvelopeOk>());
+      expect((r as EnvelopeOk).fileVersion, 1);
+      expect(r.json['migratedFrom'], 1);
+
+      expect(
+        SidecarEnvelope.decode(
+          utf8.encode('{"version": 3}'),
+          currentVersion: 2,
+        ),
+        isA<EnvelopeTooNew>(),
+      );
+      expect(
+        SidecarEnvelope.decode(
+          utf8.encode('{"version": 2}'),
+          currentVersion: 3,
+        ),
+        isA<EnvelopeCorrupt>(),
+        reason: '迁移链断了不能当成读成功',
+      );
+
+      File(sidecar).writeAsStringSync('v1 原文');
+      await SidecarEnvelope.backupOnce(sidecar, 1);
+      File(sidecar).writeAsStringSync('v2 内容');
+      await SidecarEnvelope.backupOnce(sidecar, 1);
+      expect(
+        File(SidecarEnvelope.backupPath(sidecar, 1)).readAsStringSync(),
+        'v1 原文',
+      );
+    });
+  });
+}
+
+class _FakeV1ToV2 extends SidecarMigration {
+  const _FakeV1ToV2();
+  @override
+  int get fromVersion => 1;
+  @override
+  Map<String, dynamic> migrate(
+    Map<String, dynamic> json,
+    MigrationContext ctx,
+  ) => {...json, 'version': 2, 'migratedFrom': 1};
+}
+
+/// 让 [d] 对当前进程不可写（Windows：ACL 拒绝创建 / 写入 / 删除；POSIX：chmod 555）。
+/// 返回恢复函数；构造不出来（例如 root）时返回 null
+Future<Future<void> Function()?> _denyWrites(Directory d) async {
+  Future<void> Function() restore;
+  if (Platform.isWindows) {
+    final user = Platform.environment['USERNAME'];
+    if (user == null) return null;
+    final r = await Process.run('icacls', [
+      d.path,
+      '/deny',
+      '$user:(OI)(CI)(WD,AD,DC)',
+    ]);
+    if (r.exitCode != 0) return null;
+    restore = () async {
+      await Process.run('icacls', [d.path, '/remove:d', user]);
+    };
+  } else {
+    final r = await Process.run('chmod', ['555', d.path]);
+    if (r.exitCode != 0) return null;
+    restore = () async {
+      await Process.run('chmod', ['755', d.path]);
+    };
+  }
+  try {
+    File(p.join(d.path, 'probe')).writeAsStringSync('');
+    await restore();
+    return null;
+  } on FileSystemException {
+    return restore;
+  }
+}

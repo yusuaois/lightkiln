@@ -2,11 +2,14 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 
+import '../../persistence/tolerant_json.dart';
+
 sealed class MaskShape {
   const MaskShape();
 
   Map<String, dynamic> toJson();
 
+  /// 严格解析：未知类型或字段不对时抛异常（AI 建议等调用方据此报错）
   static MaskShape fromJson(Map<String, dynamic> j) {
     final type = j['type'] as String;
     switch (type) {
@@ -20,6 +23,37 @@ sealed class MaskShape {
         throw FormatException('Unknown mask type: $type');
     }
   }
+
+  /// sidecar 用的容错解析：读不懂（未知类型、缺字段、类型不对）时返回
+  /// [UnknownMask]，不抛异常。[j] 不是对象时也抛，由上层把整个局部调整变成占位项
+  static MaskShape fromJsonTolerant(Map<String, dynamic> j) {
+    try {
+      return fromJson(j);
+    } catch (e) {
+      return UnknownMask(UnknownJson(j, reason: '$e'));
+    }
+  }
+}
+
+/// 读不懂的蒙版（较新版本的蒙版类型、字段损坏）。
+///
+/// 渲染时不生效：渲染器对非线性 / 径向 / 画笔的蒙版绑定全黑的 dummy 蒙版纹理
+/// （`full_pipeline_renderer.dart` 的 `_getDummyMask`），覆盖率为 0。
+/// 写回时原样输出 [raw]。
+@immutable
+class UnknownMask extends MaskShape {
+  final UnknownJson raw;
+  const UnknownMask(this.raw);
+
+  @override
+  Map<String, dynamic> toJson() => raw.value as Map<String, dynamic>;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) || (other is UnknownMask && raw == other.raw);
+
+  @override
+  int get hashCode => raw.hashCode;
 }
 
 @immutable
@@ -251,6 +285,15 @@ class BrushStroke {
   );
 }
 
+/// baseRaster 生成时用的 guide 在哪个空间（01-audit S13），供阶段 5a 迁移
+enum RasterGuideSpace {
+  /// 未做镜头校正的源图（只跑 develop 的 guide）
+  source,
+
+  /// 做过镜头校正的源图（有像素画笔 marks 时用的 compose guide）
+  lensCorrected,
+}
+
 @immutable
 class BrushMask extends MaskShape {
   final List<BrushStroke> strokes;
@@ -258,11 +301,25 @@ class BrushMask extends MaskShape {
   final int baseW;
   final int baseH;
 
+  /// baseRaster 覆盖的区域：guide 参考图（全尺寸解码的源图，或镜头校正后的源图）
+  /// 上的像素矩形 `[left, top, right, bottom]`
+  final List<int>? baseExtent;
+
+  /// 生成 baseRaster 时用的 guide 所在的空间
+  final RasterGuideSpace? baseGuideSpace;
+
+  /// sidecar 里有 base 引用、但资产读不出来（文件缺失、哈希不符）或引用本身
+  /// 读不懂：保留原始 JSON，写回时原样输出。此时 [baseRaster] 为 null
+  final UnknownJson? unresolvedBase;
+
   const BrushMask({
     this.strokes = const [],
     this.baseRaster,
     this.baseW = 0,
     this.baseH = 0,
+    this.baseExtent,
+    this.baseGuideSpace,
+    this.unresolvedBase,
   });
 
   BrushMask copyWith({
@@ -270,28 +327,40 @@ class BrushMask extends MaskShape {
     Uint8List? baseRaster,
     int? baseW,
     int? baseH,
+    List<int>? baseExtent,
+    RasterGuideSpace? baseGuideSpace,
   }) => BrushMask(
     strokes: strokes ?? this.strokes,
     baseRaster: baseRaster ?? this.baseRaster,
     baseW: baseW ?? this.baseW,
     baseH: baseH ?? this.baseH,
+    baseExtent: baseExtent ?? this.baseExtent,
+    baseGuideSpace: baseGuideSpace ?? this.baseGuideSpace,
+    unresolvedBase: baseRaster != null ? null : unresolvedBase,
   );
 
-  BrushMask addStroke(BrushStroke s) => BrushMask(
-    strokes: [...strokes, s],
-    baseRaster: baseRaster,
-    baseW: baseW,
-    baseH: baseH,
-  );
+  BrushMask addStroke(BrushStroke s) => copyWith(strokes: [...strokes, s]);
 
   bool get isEmpty => strokes.isEmpty && baseRaster == null;
 
+  /// `base` 只写元数据；像素作为资产存，资产 id（`asset`）由 sidecar 编码时填入
+  /// （`SidecarService`，见 `lib/persistence/asset_store.dart`）
   @override
   Map<String, dynamic> toJson() => {
     'type': 'brush',
     'strokes': strokes.map((s) => s.toJson()).toList(),
+    if (baseRaster != null)
+      'base': {
+        'w': baseW,
+        'h': baseH,
+        if (baseExtent != null) 'extent': baseExtent,
+        if (baseGuideSpace != null) 'guideSpace': baseGuideSpace!.name,
+      }
+    else if (unresolvedBase != null)
+      'base': unresolvedBase!.value,
   };
 
+  /// `base` 先原样存进 [unresolvedBase]，由 [resolveBase] 换成像素
   factory BrushMask.fromJson(Map<String, dynamic> j) => BrushMask(
     strokes:
         (j['strokes'] as List?)
@@ -300,7 +369,39 @@ class BrushMask extends MaskShape {
             )
             .toList() ??
         const [],
+    unresolvedBase: j.containsKey('base') ? UnknownJson(j['base']) : null,
   );
+
+  /// 用资产表解出 base 引用。资产缺失、尺寸不符、字段读不懂（包括较新版本的
+  /// guideSpace）时原样返回：引用保留在 [unresolvedBase]，写回时原样输出。
+  /// extent / guideSpace 缺失时照常解出，对应字段为 null
+  BrushMask resolveBase(Uint8List? Function(String assetId) pixelsOf) {
+    final b = unresolvedBase?.value;
+    if (b is! Map) return this;
+    final id = b['asset'], w = b['w'], h = b['h'];
+    if (id is! String || w is! int || h is! int) return this;
+
+    final rawSpace = b['guideSpace'];
+    final space = RasterGuideSpace.values.asNameMap()[rawSpace];
+    if (rawSpace != null && space == null) return this;
+
+    final ext = b['extent'];
+    if (ext != null &&
+        (ext is! List || ext.length != 4 || ext.any((v) => v is! int))) {
+      return this;
+    }
+
+    final pixels = pixelsOf(id);
+    if (pixels == null || pixels.length != w * h) return this;
+    return BrushMask(
+      strokes: strokes,
+      baseRaster: pixels,
+      baseW: w,
+      baseH: h,
+      baseExtent: ext == null ? null : List<int>.unmodifiable(ext as List),
+      baseGuideSpace: space,
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -309,6 +410,9 @@ class BrushMask extends MaskShape {
           baseW == other.baseW &&
           baseH == other.baseH &&
           identical(baseRaster, other.baseRaster) &&
+          listEquals(baseExtent, other.baseExtent) &&
+          baseGuideSpace == other.baseGuideSpace &&
+          unresolvedBase == other.unresolvedBase &&
           listEquals(strokes, other.strokes));
 
   @override
@@ -317,5 +421,8 @@ class BrushMask extends MaskShape {
     identityHashCode(baseRaster),
     baseW,
     baseH,
+    baseExtent == null ? null : Object.hashAll(baseExtent!),
+    baseGuideSpace,
+    unresolvedBase,
   );
 }
