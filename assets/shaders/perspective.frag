@@ -16,15 +16,12 @@ void main() {
     vec3 src = uInvHomography * vec3(uv, 1.0);
     vec2 srcUV = src.xy / max(src.z, 1e-6);
 
-    // 边缘 clamp（不做边界扩展，空白区域由 autoCrop 处理）
+    // 超出源图范围：钳到边缘像素、保持不透明（与 lens_correct.frag 一致）
+    // 以前输出 vec4(钳边颜色, 0)，是非法的预乘值：预览叠在黑底上显示成钳边条纹，
+    // 导出 PNG 变透明、JPEG 变白，锐化 / 局部调整 shader 又会把 alpha 改回 1
     vec2 clampedUV = clamp(srcUV, 0.0, 1.0);
 
     vec3 color = texture(uImage, clampedUV).rgb;
 
-    // 超出源图范围的像素渲染为透明（alpha=0）
-    float alpha = all(greaterThanEqual(srcUV, vec2(0.0))) &&
-                  all(lessThanEqual(srcUV, vec2(1.0))) &&
-                  src.z > 0.0 ? 1.0 : 0.0;
-
-    fragColor = vec4(color, alpha);
+    fragColor = vec4(color, 1.0);
 }
