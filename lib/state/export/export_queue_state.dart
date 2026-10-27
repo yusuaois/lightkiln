@@ -185,6 +185,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
 
     final sharpenProgram = ref.read(sharpenShaderProgramProvider).value;
     final denoiseProgram = ref.read(denoiseShaderProgramProvider).value;
+    final perspectiveProgram = ref.read(perspectiveShaderProgramProvider).value;
+    final lensCorrectProgram = ref.read(lensCorrectShaderProgramProvider).value;
     final brushPrograms = ref.read(brushShaderProgramsProvider).value ?? {};
     final watermarkCfg = ref.read(watermarkConfigProvider);
     final cfg = job.config;
@@ -221,6 +223,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         lutSizeB: lutB?.size ?? 0,
         sharpenProgram: sharpenProgram,
         denoiseProgram: denoiseProgram,
+        perspectiveProgram: perspectiveProgram,
+        lensCorrectProgram: lensCorrectProgram,
         brushLayerRegistry: _buildRegistry(brushPrograms),
         denoiseEngine: cfg.denoiseEngine,
         denoiseParallelism: cfg.denoiseParallelism,
