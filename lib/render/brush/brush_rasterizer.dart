@@ -142,12 +142,14 @@ Future<ui.Image> _rasterizeCpu(
             acc[y * w + x] = 0.0;
             continue;
           }
+          // inverseMap 返回像素中心坐标（索引 + 0.5），_bilinearSample 以索引为坐标，
+          // 与下面无裁剪路径一样减 0.5
           acc[y * w + x] = _bilinearSample(
             base,
             bw,
             bh,
-            ix / srcW * bw,
-            iy / srcH * bh,
+            ix / srcW * bw - 0.5,
+            iy / srcH * bh - 0.5,
           );
         }
       }
@@ -262,10 +264,20 @@ Future<ui.Image> _rasterizeCpu(
       final strength = stroke.edgeStrength.clamp(0.0, 1.0);
       final eps = 0.05 * math.pow(0.01, strength).toDouble();
       final r = (w * 0.006).round().clamp(2, 32);
-      // 将 bbox 偏移映射到引导图空间
-      final gox = (x0 / w * guideWidth).round();
-      final goy = (y0 / h * guideHeight).round();
-      _fastGuidedRefineBuf(sw, guide, guideWidth, gox, goy, bw, bh, r, eps);
+      // guide 可能比输出小（管线降到长边 ≤512），先把 bbox 范围重采样到输出分辨率，
+      // 导向滤波里 guide 与 sw 才逐像素对应
+      final boxGuide = _resampleGuideToBox(
+        guide,
+        guideWidth,
+        guideHeight,
+        w,
+        h,
+        x0,
+        y0,
+        bw,
+        bh,
+      );
+      _fastGuidedRefineBuf(sw, boxGuide, bw, 0, 0, bw, bh, r, eps);
     }
 
     for (int j = 0; j < bh; j++) {
@@ -304,6 +316,42 @@ Future<ui.Image> _rasterizeCpu(
     completer.complete,
   );
   return completer.future;
+}
+
+/// 把 guide（gw×gh RGBA）按像素中心最近邻重采样到输出 bbox
+/// [x0, x0+bw)×[y0, y0+bh)（输出尺寸 w×h），返回 bw×bh RGBA
+///
+/// 索引钳制在 guide 范围内；guide 与输出同尺寸时等于直接裁出 bbox
+Uint8List _resampleGuideToBox(
+  Uint8List guide,
+  int gw,
+  int gh,
+  int w,
+  int h,
+  int x0,
+  int y0,
+  int bw,
+  int bh,
+) {
+  final out = Uint8List(bw * bh * 4);
+  final gxs = Int32List(bw);
+  for (int i = 0; i < bw; i++) {
+    gxs[i] = ((x0 + i + 0.5) * gw / w).floor().clamp(0, gw - 1);
+  }
+  for (int j = 0; j < bh; j++) {
+    final gy = ((y0 + j + 0.5) * gh / h).floor().clamp(0, gh - 1);
+    final rowBase = gy * gw;
+    final ob = j * bw * 4;
+    for (int i = 0; i < bw; i++) {
+      final gi = (rowBase + gxs[i]) * 4;
+      final o = ob + i * 4;
+      out[o] = guide[gi];
+      out[o + 1] = guide[gi + 1];
+      out[o + 2] = guide[gi + 2];
+      out[o + 3] = guide[gi + 3];
+    }
+  }
+  return out;
 }
 
 // ── 快速导向滤波 ──
