@@ -25,6 +25,7 @@ import '../render/raw_to_ui_image.dart';
 import '../services/hdr/hdr_isolate.dart';
 import '../services/image/image_loader.dart';
 import '../services/debug/debug_log_service.dart';
+import '../services/export/sidecar_service.dart';
 import '../services/ai/ai_color_service.dart';
 import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
@@ -407,6 +408,27 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
   }
 
   void _setupListeners(WidgetRef ref) {
+    ref.listen(sidecarNoticesProvider, (prev, next) {
+      final notice = next.value;
+      if (notice == null || !mounted) return;
+      final name = p.basename(notice.rawPath);
+      final msg = switch (notice) {
+        SidecarReadFailedNotice(failure: SidecarReadFailure.newerVersion) =>
+          tr('sidecarNewerVersion', args: [name]),
+        SidecarReadFailedNotice() => tr('sidecarReadFailed', args: [name]),
+        SidecarQuarantinedNotice(:final movedTo) => tr(
+          'sidecarQuarantined',
+          args: [name, p.basename(movedTo)],
+        ),
+        SidecarWriteFailedNotice(:final result) => tr(
+          'sidecarWriteFailed',
+          args: [name, result.message],
+        ),
+      };
+      // 批量导入时可能连续出现多条，只留最新的一条
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      _snack(msg, floating: true, seconds: 6);
+    });
     ref.listen(currentParamsNotifierProvider, (prev, next) {
       if (!ref.read(sidecarEnabledProvider)) return;
       final activePath = ref.read(activeShotPathProvider);
