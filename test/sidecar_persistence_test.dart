@@ -23,6 +23,7 @@ import 'package:e4pix/core/models/mask_shape.dart';
 import 'package:e4pix/core/models/tethered_shot.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:e4pix/state/params/sidecar_writer.dart';
 
 void main() {
   late Directory dir;
@@ -468,6 +469,21 @@ void main() {
   });
 
   group('写入调度与外层', () {
+    test('SidecarWriter：写入进行中连续来的请求只保留最新一次', () async {
+      final writer = SidecarWriter();
+      for (var i = 1; i <= 5; i++) {
+        writer.writeNow(
+          rawPath,
+          AdjustmentParams(exposure: i / 10),
+          0,
+          ShotFlag.none,
+        );
+      }
+      await writer.flush(rawPath);
+      writer.dispose();
+      expect((await SidecarService.read(rawPath))!.params.exposure, 0.5);
+    });
+
     test('迁移链骨架：缺 version 按 1；逐步迁移；版本更高时 TooNew；.bak 只备份一次', () async {
       final v1 = utf8.encode(
         '﻿${jsonEncode({
