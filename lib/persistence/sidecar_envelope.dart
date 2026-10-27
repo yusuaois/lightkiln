@@ -1,0 +1,127 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'atomic_file.dart';
+
+/// 当前写出的 sidecar schema 版本
+const kSidecarVersion = 1;
+
+/// 迁移时需要的上下文（阶段 5a 加入 SourceInfo：S0 宽高、方向约定等）
+class MigrationContext {
+  const MigrationContext();
+}
+
+/// 迁移链的一步：把 [fromVersion] 版的 JSON 变成 `fromVersion + 1` 版。
+/// 必须是纯函数（会在 isolate 里跑），不能读写文件。
+abstract class SidecarMigration {
+  const SidecarMigration();
+  int get fromVersion;
+  Map<String, dynamic> migrate(Map<String, dynamic> json, MigrationContext ctx);
+}
+
+/// 迁移链。阶段 5a 加入 V1ToV2。
+const List<SidecarMigration> sidecarMigrations = [];
+
+/// sidecar 文件外层的解码结果
+sealed class EnvelopeDecodeResult {
+  const EnvelopeDecodeResult();
+}
+
+/// 解码成功，[json] 已经迁移到当前版本
+class EnvelopeOk extends EnvelopeDecodeResult {
+  final Map<String, dynamic> json;
+
+  /// 文件里记录的版本（缺失按 1）。小于当前版本说明做过迁移，第一次写入前要备份
+  final int fileVersion;
+  const EnvelopeOk(this.json, this.fileVersion);
+}
+
+/// JSON 本身无法解析、顶层不是对象、`version` 不是正整数，或迁移链断了
+class EnvelopeCorrupt extends EnvelopeDecodeResult {
+  final String message;
+  const EnvelopeCorrupt(this.message);
+}
+
+/// 由更新的版本写出，本版本读不懂，不能覆盖
+class EnvelopeTooNew extends EnvelopeDecodeResult {
+  final int version;
+  const EnvelopeTooNew(this.version);
+}
+
+/// sidecar 外层：版本检测、迁移链、`.bak` 备份、`.corrupt-*` 隔离
+class SidecarEnvelope {
+  SidecarEnvelope._();
+
+  static EnvelopeDecodeResult decode(
+    List<int> bytes, {
+    List<SidecarMigration> migrations = sidecarMigrations,
+    int currentVersion = kSidecarVersion,
+    MigrationContext context = const MigrationContext(),
+  }) {
+    final Object? root;
+    try {
+      var text = utf8.decode(bytes);
+      // 用记事本「UTF-8 with BOM」另存过的文件
+      if (text.startsWith('\uFEFF')) text = text.substring(1);
+      root = jsonDecode(text);
+    } on FormatException catch (e) {
+      return EnvelopeCorrupt('JSON: ${e.message}');
+    }
+    if (root is! Map<String, dynamic>) {
+      return EnvelopeCorrupt('顶层不是对象：${root.runtimeType}');
+    }
+    final rawVersion = root['version'];
+    final int version;
+    if (rawVersion == null) {
+      version = 1;
+    } else if (rawVersion is int && rawVersion >= 1) {
+      version = rawVersion;
+    } else {
+      return EnvelopeCorrupt('version 无效：$rawVersion');
+    }
+    if (version > currentVersion) return EnvelopeTooNew(version);
+
+    var json = root;
+    for (var v = version; v < currentVersion; v++) {
+      final step = migrations.where((m) => m.fromVersion == v).firstOrNull;
+      if (step == null) return EnvelopeCorrupt('缺少 v$v → v${v + 1} 的迁移');
+      try {
+        json = step.migrate(json, context);
+      } catch (e) {
+        return EnvelopeCorrupt('v$v → v${v + 1} 迁移失败：$e');
+      }
+    }
+    return EnvelopeOk(json, version);
+  }
+
+  /// 迁移前的原文件备份：`<sidecar>.v<N>.bak`
+  static String backupPath(String sidecarPath, int version) =>
+      '$sidecarPath.v$version.bak';
+
+  /// 读不出来的原文件改名后的位置：`<sidecar>.corrupt-<yyyyMMdd-HHmmss>`
+  static String corruptPath(String sidecarPath, DateTime now) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final ts =
+        '${now.year}${two(now.month)}${two(now.day)}-'
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+    return '$sidecarPath.corrupt-$ts';
+  }
+
+  /// 第一次写入迁移后的内容前，把原文件复制成 `.v<N>.bak`。已存在就不再覆盖。
+  static Future<void> backupOnce(String sidecarPath, int version) async {
+    final bak = backupPath(sidecarPath, version);
+    if (await File(bak).exists()) return;
+    await AtomicFile.copy(sidecarPath, bak);
+  }
+
+  /// 把读不出来的原文件改名为 `.corrupt-<时间戳>`，返回新路径。同一秒内重名时加序号。
+  static Future<String> quarantine(String sidecarPath, DateTime now) async {
+    final base = corruptPath(sidecarPath, now);
+    var target = base;
+    for (var i = 1; await File(target).exists(); i++) {
+      target = '$base-$i';
+    }
+    await AtomicFile.rename(sidecarPath, target);
+    return target;
+  }
+}
