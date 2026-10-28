@@ -5,7 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../brushes/brush_manifest.dart';
+import '../../core/geometry/geometry_chain.dart';
+import '../../core/geometry/vec.dart';
 import '../../core/models/crop_params.dart';
+import '../../core/models/geometry_adapter.dart';
 import '../../core/models/mask_shape.dart';
 import '../../render/render_engine.dart';
 import '../../state/providers.dart';
@@ -75,12 +78,16 @@ class SegmentationService {
         gh: gh,
         signature: sig,
       );
-      // 种子点从输出空间变换到全图空间
-      final srcSeed = params.crop.outputToSourceOffset(
-        seed,
-        src.width,
-        src.height,
-      );
+      // 种子点从输出空间经整条几何链的逆变换到 guide 所在的空间
+      final srcSeed = params
+          .geometryChain(src.width, src.height)
+          .mapNorm(
+            Vec2.fromOffset(seed),
+            from: GeoSpace.output,
+            to: useComposeGuide ? GeoSpace.lensCorrected : GeoSpace.canonical,
+          )
+          ?.toOffset();
+      if (srcSeed == null) return false;
       final mask = await SamSession.instance.decode(
         srcSeed,
         negative: negative,

@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../brushes/brush_manifest.dart';
 import '../brushes/shared/stamp/stamp_mark.dart';
+import '../core/geometry/geometry_chain.dart';
 import '../core/models/adjustment_params.dart';
+import '../core/models/geometry_adapter.dart';
 import '../core/models/local_adjustment.dart';
 import '../core/models/mask_shape.dart';
 import '../state/providers.dart';
@@ -220,6 +222,7 @@ class FullPipelineRenderer {
     ui.Image developPassInput = developInput;
     bool developPassInputOwned = developInputOwned;
 
+    var lensApplied = false;
     if (wantLensCorrect) {
       try {
         final corrected = await _runLensCorrectPass(
@@ -231,6 +234,7 @@ class FullPipelineRenderer {
         );
         developPassInput = corrected;
         developPassInputOwned = true;
+        lensApplied = true;
       } catch (e) {
         if (strict) rethrow;
         debugPrint('[Pipeline] Lens correct pass failed: $e');
@@ -344,6 +348,7 @@ class FullPipelineRenderer {
     }
 
     // 透视
+    var perspectiveApplied = false;
     if (needsPerspectivePass(params) && perspectiveProgram != null) {
       try {
         final warped = await _runPerspectivePass(
@@ -355,11 +360,21 @@ class FullPipelineRenderer {
         if (currentOwned) current.dispose();
         current = warped;
         currentOwned = true;
+        perspectiveApplied = true;
       } catch (e) {
         if (strict) rethrow;
         debugPrint('[Pipeline] Perspective pass failed: $e');
       }
     }
+
+    // 这次渲染实际执行的几何（在渲染分辨率上）：baseRaster 按它逐像素逆映射
+    final geometry = GeometryChain.of(
+      SourceInfo(targetWidth, targetHeight),
+      params.geometry.copyWith(
+        lens: lensApplied ? null : LensGeometry.none,
+        perspective: perspectiveApplied ? null : PerspectiveGeometry.none,
+      ),
+    );
 
     // 裁剪
     if (!params.crop.isIdentity) {
@@ -428,9 +443,7 @@ class FullPipelineRenderer {
               guideHeight: guideH,
               guideEpoch: guideEpoch,
               allowStaleGuide: allowStaleAutoMask,
-              crop: params.crop,
-              srcW: sourceImage.width,
-              srcH: sourceImage.height,
+              geometry: geometry,
             );
             maskTexOwned = false;
           } else {
@@ -441,9 +454,7 @@ class FullPipelineRenderer {
               guideBytes: guideBytes,
               guideWidth: guideW,
               guideHeight: guideH,
-              crop: params.crop,
-              srcW: sourceImage.width,
-              srcH: sourceImage.height,
+              geometry: geometry,
             );
             maskTexOwned = true;
           }

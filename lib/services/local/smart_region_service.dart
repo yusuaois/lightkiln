@@ -4,7 +4,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../brushes/brush_manifest.dart';
+import '../../core/geometry/geometry_chain.dart';
+import '../../core/geometry/raster_frame.dart';
+import '../../core/geometry/vec.dart';
 import '../../core/models/crop_params.dart';
+import '../../core/models/geometry_adapter.dart';
 import '../../core/models/mask_shape.dart';
 import '../../render/brush/brush_rasterizer.dart';
 import '../../render/render_engine.dart';
@@ -63,12 +67,16 @@ class SmartRegionService {
       if (bd == null) return;
       final guide = bd.buffer.asUint8List();
 
-      // 3) flood fill（种子点变换到全图坐标）
-      final srcSeed = params.crop.outputToSourceOffset(
-        seed,
-        src.width,
-        src.height,
-      );
+      // 3) flood fill（种子点经整条几何链的逆变换到 guide 所在的空间）
+      final srcSeed = params
+          .geometryChain(src.width, src.height)
+          .mapNorm(
+            Vec2.fromOffset(seed),
+            from: GeoSpace.output,
+            to: useComposeGuide ? GeoSpace.lensCorrected : GeoSpace.canonical,
+          )
+          ?.toOffset();
+      if (srcSeed == null) return;
       final mask = _floodFill(guide, gw, gh, srcSeed, tol);
 
       // 4) 导向滤波收边
@@ -115,8 +123,10 @@ class SmartRegionService {
     double tol,
   ) {
     final out = Float32List(w * h);
-    final sx = (seedNorm.dx * w).round().clamp(0, w - 1);
-    final sy = (seedNorm.dy * h).round().clamp(0, h - 1);
+    // 包含种子点的像素（以前用 round，有一半情况取到右 / 下边的邻居）
+    final u = RasterFrame.covering(1, 1, w, h).toPixel(Vec2.fromOffset(seedNorm));
+    final sx = u.x.floor().clamp(0, w - 1);
+    final sy = u.y.floor().clamp(0, h - 1);
     final si = sy * w + sx;
     final sr = guide[si * 4].toDouble();
     final sg = guide[si * 4 + 1].toDouble();

@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import '../../core/models/crop_params.dart';
+import '../../core/geometry/geometry_chain.dart';
 import '../../core/models/mask_shape.dart';
 import '../brush/brush_rasterizer.dart';
 
@@ -62,7 +62,10 @@ class _BrushEntry {
   final BrushMask mask;
   final ui.Image texture;
   final int guideEpoch;
-  _BrushEntry(this.mask, this.texture, this.guideEpoch);
+
+  /// 生成时的几何指纹：baseRaster 经整条几何链采样，几何变了就要重新光栅化
+  final int geometryFp;
+  _BrushEntry(this.mask, this.texture, this.guideEpoch, this.geometryFp);
 }
 
 class BrushMaskCache {
@@ -80,17 +83,17 @@ class BrushMaskCache {
     int guideHeight = 0,
     int guideEpoch = 0,
     bool allowStaleGuide = false,
-    CropParams? crop,
-    int srcW = 0,
-    int srcH = 0,
+    GeometryChain? geometry,
   }) async {
     final hasAuto = mask.strokes.any((s) => s.autoMask);
+    final geometryFp = mask.baseRaster != null ? (geometry?.fp ?? 0) : 0;
     final e = _cache[maskId];
     final baseOk =
         e != null &&
         identical(e.mask, mask) &&
         e.texture.width == w &&
-        e.texture.height == h;
+        e.texture.height == h &&
+        e.geometryFp == geometryFp;
     if (baseOk) {
       if (!hasAuto || e.guideEpoch == guideEpoch || allowStaleGuide) {
         // 标记为 MRU
@@ -107,12 +110,10 @@ class BrushMaskCache {
       guideBytes: guideBytes,
       guideWidth: guideWidth,
       guideHeight: guideHeight,
-      crop: crop,
-      srcW: srcW,
-      srcH: srcH,
+      geometry: geometry,
     );
     e?.texture.dispose();
-    _cache[maskId] = _BrushEntry(mask, tex, guideEpoch);
+    _cache[maskId] = _BrushEntry(mask, tex, guideEpoch, geometryFp);
     _accessOrder.remove(maskId);
     _accessOrder.add(maskId);
     _evict();

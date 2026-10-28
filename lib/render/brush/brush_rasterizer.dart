@@ -3,13 +3,16 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import '../../core/geometry/geometry_chain.dart';
 import '../../core/models/crop_params.dart';
+import '../../core/models/geometry_adapter.dart';
 import '../../core/models/mask_shape.dart';
 
 /// 蒙版光栅化调度：无 auto/base 走 GPU 几何路径，否则走 CPU 路径
 ///
-/// [crop] 裁剪参数（baseRaster 存全图坐标时需要反变换）
-/// [srcW]/[srcH] 全图尺寸（baseRaster 的参考尺寸）
+/// [geometry] 渲染这张蒙版时的几何链（按渲染尺寸构建，输出尺寸 = [w]×[h]）：
+/// baseRaster 在 guide 所在的空间（源图，或镜头校正后），逐像素经整条链的逆采样。
+/// [crop]/[srcW]/[srcH] 是旧接口：只有方向和裁剪框，没有 [geometry] 时才用，阶段 5c 删除
 Future<ui.Image> rasterizeBrushMask(
   BrushMask mask,
   int w,
@@ -17,6 +20,7 @@ Future<ui.Image> rasterizeBrushMask(
   Uint8List? guideBytes,
   int guideWidth = 0,
   int guideHeight = 0,
+  GeometryChain? geometry,
   CropParams? crop,
   int srcW = 0,
   int srcH = 0,
@@ -27,6 +31,11 @@ Future<ui.Image> rasterizeBrushMask(
   if (!hasAuto && !hasBase) {
     return _rasterizeGeometric(mask, w, h);
   }
+  final chain =
+      geometry ??
+      (crop != null && srcW > 0 && srcH > 0
+          ? GeometryChain.of(SourceInfo(srcW, srcH), crop.geometry)
+          : null);
   return _rasterizeCpu(
     mask,
     w,
@@ -34,9 +43,7 @@ Future<ui.Image> rasterizeBrushMask(
     guideOk ? guideBytes : null,
     guideOk ? guideWidth : w,
     guideOk ? guideHeight : h,
-    crop: crop,
-    srcW: srcW,
-    srcH: srcH,
+    geometry: chain,
   );
 }
 
@@ -114,54 +121,39 @@ Future<ui.Image> _rasterizeCpu(
   Uint8List? guide,
   int guideWidth,
   int guideHeight, {
-  CropParams? crop,
-  int srcW = 0,
-  int srcH = 0,
+  GeometryChain? geometry,
 }) async {
   final acc = Float32List(w * h);
 
-  // 基底（智能区域/SAM 结果）
-  // baseRaster 存全图坐标 (baseW×baseH)，有裁剪时需反变换
+  // 基底（智能区域/SAM 结果）：存在 guide 所在的空间，覆盖整幅 guide
+  // （阶段 2 起 extent 总是整幅图，所以这里按整个空间取 RasterFrame）
   final base = mask.baseRaster;
   if (base != null && mask.baseW > 0 && mask.baseH > 0) {
     final bw = mask.baseW, bh = mask.baseH;
-    final needCrop = crop != null && !crop.isIdentity && srcW > 0 && srcH > 0;
-
-    if (needCrop) {
-      for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-          final (ix, iy) = crop.inverseMap(
-            x.toDouble(),
-            y.toDouble(),
-            w,
-            h,
-            srcW,
-            srcH,
-          );
-          if (ix < 0 || ix >= srcW || iy < 0 || iy >= srcH) {
-            acc[y * w + x] = 0.0;
-            continue;
-          }
-          // inverseMap 返回像素中心坐标（索引 + 0.5），_bilinearSample 以索引为坐标，
-          // 与下面无裁剪路径一样减 0.5
-          acc[y * w + x] = _bilinearSample(
-            base,
-            bw,
-            bh,
-            ix / srcW * bw - 0.5,
-            iy / srcH * bh - 0.5,
-          );
+    final chain =
+        geometry ?? GeometryChain.of(SourceInfo(w, h), GeometryParams.identity);
+    final space = mask.baseGuideSpace == RasterGuideSpace.lensCorrected
+        ? GeoSpace.lensCorrected
+        : GeoSpace.canonical;
+    final spaceSize = chain.sizeOf(space);
+    final baseFrame = chain.frameOf(space, bw, bh);
+    chain.forEachPixelCenter(
+      chain.frameOf(GeoSpace.output, w, h),
+      from: GeoSpace.output,
+      to: space,
+      visit: (x, y, sx, sy) {
+        if (sx < 0 || sy < 0 || sx >= spaceSize.width || sy >= spaceSize.height) {
+          return;
         }
-      }
-    } else {
-      for (int y = 0; y < h; y++) {
-        final sy = (y + 0.5) / h * bh - 0.5;
-        for (int x = 0; x < w; x++) {
-          final sx = (x + 0.5) / w * bw - 0.5;
-          acc[y * w + x] = _bilinearSample(base, bw, bh, sx, sy);
-        }
-      }
-    }
+        acc[y * w + x] = _bilinearSample(
+          base,
+          bw,
+          bh,
+          baseFrame.sampleIndexX(sx),
+          baseFrame.sampleIndexY(sy),
+        );
+      },
+    );
   }
 
   for (final stroke in mask.strokes) {

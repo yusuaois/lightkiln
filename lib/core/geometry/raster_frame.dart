@@ -38,6 +38,18 @@ final class RasterFrame {
   Vec2 toPixel(Vec2 p) =>
       Vec2((p.x - extent.left) * _sx, (p.y - extent.top) * _sy);
 
+  /// [toPixel] 的分量版本（逐像素循环里避免分配）
+  double toPixelX(double x) => (x - extent.left) * _sx;
+  double toPixelY(double y) => (y - extent.top) * _sy;
+
+  /// 像素中心 i 在空间里的 x / y 坐标（逐像素循环里避免分配）
+  double centerX(int i) => extent.left + pixelCenter(i) / _sx;
+  double centerY(int j) => extent.top + pixelCenter(j) / _sy;
+
+  /// 以「像素中心 = 整数索引」为坐标的采样位置（双线性插值的输入），分量版本
+  double sampleIndexX(double x) => toPixelX(x) - pixelCenter(0);
+  double sampleIndexY(double y) => toPixelY(y) - pixelCenter(0);
+
   /// 位图连续像素坐标 → 空间坐标
   Vec2 fromPixel(Vec2 u) =>
       Vec2(extent.left + u.x / _sx, extent.top + u.y / _sy);

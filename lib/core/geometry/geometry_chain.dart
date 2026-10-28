@@ -463,6 +463,117 @@ final class GeometryChain {
     return math.max(0, (outputLod - math.log(sMax) / math.ln2).floor());
   }
 
+  // ── 逐像素映射（CPU 采样用）──
+
+  /// 把 [from] 空间里位图 [frame] 的每个像素中心映射到 [to] 空间，对能映射的像素调用
+  /// [visit]`(i, j, x, y)`；落在定义域外的像素不调用
+  ///
+  /// 区间内没有镜头段时是射影变换，直接用 3×3 矩阵；含镜头时在 [cell] 像素的网格节点上
+  /// 精确求值、格内双线性插值（镜头映射光滑，16 px 的格子误差约 0.01 px），
+  /// 节点有定义域外的格子逐像素精确求值
+  void forEachPixelCenter(
+    RasterFrame frame, {
+    required GeoSpace from,
+    required GeoSpace to,
+    required void Function(int i, int j, double x, double y) visit,
+    int cell = 16,
+  }) {
+    final lo = math.min(from.index, to.index), hi = math.max(from.index, to.index);
+    final hasLens = lo == 0 && hi > 0 && !lens.isIdentity;
+    if (!hasLens) {
+      // 射影：正向矩阵；逆向用伴随矩阵（只差一个比例）
+      var m = Mat3.diag(1, 1, 1);
+      for (var k = math.max(lo, 1); k < hi; k++) {
+        m = _stageMatrix(stages[k]) * m;
+      }
+      if (from.index > to.index) m = m.adjugate();
+      // 让输入中心处 w > 0
+      final cx = frame.extent.center.dx, cy = frame.extent.center.dy;
+      if (m[6] * cx + m[7] * cy + m[8] < 0) m = m.scaled(-1);
+      for (var j = 0; j < frame.height; j++) {
+        final y = frame.centerY(j);
+        for (var i = 0; i < frame.width; i++) {
+          final x = frame.centerX(i);
+          final w = m[6] * x + m[7] * y + m[8];
+          if (w <= 0) continue;
+          visit(
+            i,
+            j,
+            (m[0] * x + m[1] * y + m[2]) / w,
+            (m[3] * x + m[4] * y + m[5]) / w,
+          );
+        }
+      }
+      return;
+    }
+
+    final nx = (frame.width - 1) ~/ cell + 2, ny = (frame.height - 1) ~/ cell + 2;
+    final gx = Float64List(nx * ny), gy = Float64List(nx * ny);
+    final ok = List<bool>.filled(nx * ny, false);
+    int nodeI(int a) => math.min(a * cell, frame.width - 1);
+    int nodeJ(int b) => math.min(b * cell, frame.height - 1);
+    for (var b = 0; b < ny; b++) {
+      for (var a = 0; a < nx; a++) {
+        final q = map(
+          Vec2(frame.centerX(nodeI(a)), frame.centerY(nodeJ(b))),
+          from: from,
+          to: to,
+        );
+        if (q == null || !q.isFinite) continue;
+        gx[b * nx + a] = q.x;
+        gy[b * nx + a] = q.y;
+        ok[b * nx + a] = true;
+      }
+    }
+    for (var j = 0; j < frame.height; j++) {
+      final b = math.min(j ~/ cell, ny - 2);
+      final j0 = nodeJ(b), j1 = nodeJ(b + 1);
+      final ty = j1 == j0 ? 0.0 : (j - j0) / (j1 - j0);
+      for (var i = 0; i < frame.width; i++) {
+        final a = math.min(i ~/ cell, nx - 2);
+        final k00 = b * nx + a, k10 = k00 + 1, k01 = k00 + nx, k11 = k01 + 1;
+        if (ok[k00] && ok[k10] && ok[k01] && ok[k11]) {
+          final i0 = nodeI(a), i1 = nodeI(a + 1);
+          final tx = i1 == i0 ? 0.0 : (i - i0) / (i1 - i0);
+          final top = gx[k00] + (gx[k10] - gx[k00]) * tx;
+          final bot = gx[k01] + (gx[k11] - gx[k01]) * tx;
+          final topY = gy[k00] + (gy[k10] - gy[k00]) * tx;
+          final botY = gy[k01] + (gy[k11] - gy[k01]) * tx;
+          visit(i, j, top + (bot - top) * ty, topY + (botY - topY) * ty);
+        } else {
+          final q = map(
+            Vec2(frame.centerX(i), frame.centerY(j)),
+            from: from,
+            to: to,
+          );
+          if (q != null && q.isFinite) visit(i, j, q.x, q.y);
+        }
+      }
+    }
+  }
+
+  /// 射影段的正向齐次矩阵（镜头段不是射影变换，不能调用）
+  static Mat3 _stageMatrix(GeoStage st) => switch (st) {
+    LensStage() => throw StateError('镜头段不是射影变换'),
+    PerspectiveStage p => p.isIdentity ? Mat3.diag(1, 1, 1) : p.forwardMatrix,
+    OrientStage o => Mat3(
+      Float64List.fromList([
+        o.linear.a,
+        o.linear.b,
+        o.outCenter.x - o.linear.transform(o.inCenter).x,
+        o.linear.c,
+        o.linear.d,
+        o.outCenter.y - o.linear.transform(o.inCenter).y,
+        0,
+        0,
+        1,
+      ]),
+    ),
+    CropStage c => Mat3(
+      Float64List.fromList([1, 0, -c.offset.x, 0, 1, -c.offset.y, 0, 0, 1]),
+    ),
+  };
+
   // ── 给 Canvas / shader ──
 
   /// [from] → [to] 的正向映射写成 Canvas 矩阵（透视用齐次矩阵）。
@@ -471,24 +582,12 @@ final class GeometryChain {
     assert(from.index <= to.index);
     var m = Mat3.diag(1, 1, 1);
     for (var i = from.index; i < to.index; i++) {
-      final Mat3 s;
-      switch (stages[i]) {
-        case final LensStage l:
-          if (!l.isIdentity) return null;
-          continue;
-        case final PerspectiveStage p:
-          if (p.isIdentity) continue;
-          s = p.forwardMatrix;
-        case final OrientStage o:
-          final a = o.linear;
-          final t = o.outCenter - a.transform(o.inCenter);
-          s = Mat3(Float64List.fromList([a.a, a.b, t.x, a.c, a.d, t.y, 0, 0, 1]));
-        case final CropStage c:
-          s = Mat3(
-            Float64List.fromList([1, 0, -c.offset.x, 0, 1, -c.offset.y, 0, 0, 1]),
-          );
+      final st = stages[i];
+      if (st is LensStage) {
+        if (!st.isIdentity) return null;
+        continue;
       }
-      m = s * m;
+      m = _stageMatrix(st) * m;
     }
     final v = m.m;
     return Matrix4(
