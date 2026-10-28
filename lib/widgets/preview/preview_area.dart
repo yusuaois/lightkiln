@@ -15,7 +15,6 @@ import '../../core/geometry/view_transform.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/models/crop_params.dart';
 import '../../core/models/geometry_adapter.dart';
-import '../../core/models/perspective_params.dart';
 import '../../screens/folder_import_screen.dart';
 import '../../state/providers.dart';
 import 'color_picker_overlay.dart';
@@ -28,6 +27,12 @@ import 'hi_res_tile_grid_layer.dart';
 import 'split_compare_view.dart';
 import 'sr_preview_overlay.dart';
 import 'watermark_preview.dart';
+
+/// 裁剪编辑模式渲染的参数：去掉整个 crop（方向 / 拉直 / 翻转由显示矩阵完成，裁剪框由
+/// [CropOverlay] 画），镜头和透视照常渲染。裁剪框在透视之后的空间，画面也必须是透视之后的，
+/// 否则开着透视时框里看到的和实际裁出的不一致
+AdjustmentParams cropEditorRenderParams(AdjustmentParams params) =>
+    params.copyWith(crop: CropParams.identity);
 
 class PreviewArea extends ConsumerWidget {
   const PreviewArea({super.key});
@@ -212,10 +217,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   );
                 }
-                final previewParams = params.copyWith(
-                  crop: CropParams.identity,
-                  perspective: PerspectiveParams.identity,
-                );
+                final previewParams = cropEditorRenderParams(params);
 
                 // 裁剪编辑：显示整幅 oriented 图（不含裁剪框），矩阵由几何链的 O 段生成
                 final chain = GeometryChain.of(
