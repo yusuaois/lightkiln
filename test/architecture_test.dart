@@ -1,0 +1,164 @@
+// 架构测试（第一版，阶段 3）：扫描 lib/ 的源码，在几何模块（lib/core/geometry/）之外
+// 禁止手写坐标换算。见 docs 草稿 §3.1.3「禁止的写法」。
+//
+// 1. 像素中心只在 RasterFrame / pixelCenter 里写：其他地方不允许出现「± 0.5」的算式；
+// 2. 不允许用 canvas.rotate / Matrix4.rotateZ 旋转图像内容（Canvas 矩阵从 GeometryChain 取）；
+// 3. 旧的换算函数（CropParams.inverseMap / outputToSourceNorm / forwardToOutputNorm、
+//    screenToSourceNorm、canvasApplyCrop、drawSourceImageCropped）只保留为 shim，
+//    lib/ 里不允许再有新的调用方；单应求解只在几何模块。
+//
+// 现有的例外列在白名单里，按文件记数量：新增文件或数量变多时失败；数量变少时也失败，
+// 提示把白名单收紧（白名单只能逐步变小）。
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+const _geometryDir = 'lib/core/geometry/';
+
+/// 「± 0.5」算式：前面是操作数（标识符、右括号、右方括号），后面不是更多数字
+final _halfPixel = RegExp(r'[\w)\]]\s*[+-]\s*0\.5(?![\d])');
+
+/// 旋转图像内容
+final _rotate = RegExp(r'\bcanvas\.rotate\(|\.rotateZ\(');
+
+/// 旧换算函数：调用或定义
+final _shimCall = RegExp(
+  r'\b(inverseMap|outputToSourceNorm|outputToSourceOffset|forwardToOutputNorm|'
+  r'screenToSourceNorm|sourceToScreenNorm|sourceRadiusToScreen|canvasApplyCrop|'
+  r'drawSourceImageCropped)\(',
+);
+
+/// 单应求解
+final _homography = RegExp(r'\b(solveHomography|computeInverseHomography8x8)\(');
+
+/// 「± 0.5」白名单（阶段 3 时的存量）
+const _halfPixelAllowed = <String, int>{
+  // SAM 输入缩放、mask 回采样里的像素中心（阶段 5b 改走 samGuide + RasterFrame）
+  'lib/services/local/sam_session.dart': 8,
+  // 局部画笔的 CPU 光栅化（阶段 5c 删除）
+  'lib/render/brush/brush_rasterizer.dart': 4,
+  // HDR 合成、对齐（与编辑几何无关的独立工具）
+  'lib/services/hdr/hdr_fusion_service.dart': 7,
+  'lib/services/hdr/image_warper.dart': 2,
+  // CPU 降噪的取整（阶段 4 按 §3.5.3 删除）
+  'lib/render/cpu_denoise.dart': 4,
+  // 直方图柱宽补缝（UI 绘制，不是坐标换算）
+  'lib/widgets/develop/histogram_panel.dart': 2,
+  // AI 调色提示词文本里的「+0.5 EV」（字符串，不是代码）
+  'lib/services/ai/ai_color_service.dart': 1,
+};
+
+/// 旋转白名单
+const _rotateAllowed = <String, int>{
+  // 裁剪旋钮上的角度指示线（UI 图标，不是图像内容）
+  'lib/widgets/preview/crop_overlay.dart': 1,
+};
+
+/// 旧换算函数只允许出现在定义它们的 shim 文件里
+const _shimFiles = {
+  'lib/core/models/crop_params.dart',
+  'lib/utils/brush_coord_utils.dart',
+  'lib/utils/brush_preview_utils.dart',
+};
+
+/// 单应求解只允许在几何模块和 shader 矩阵的 shim 里
+const _homographyFiles = {'lib/render/homography.dart'};
+
+/// 去掉注释后的源码行（块注释内的行整行忽略）
+List<String> _codeLines(String src) {
+  final out = <String>[];
+  var inBlock = false;
+  for (var line in src.split('\n')) {
+    if (inBlock) {
+      final end = line.indexOf('*/');
+      if (end < 0) continue;
+      line = line.substring(end + 2);
+      inBlock = false;
+    }
+    final start = line.indexOf('/*');
+    if (start >= 0 && !line.contains('*/', start)) {
+      line = line.substring(0, start);
+      inBlock = true;
+    }
+    final c = line.indexOf('//');
+    out.add(c >= 0 ? line.substring(0, c) : line);
+  }
+  return out;
+}
+
+Map<String, List<String>> _scan(RegExp re) {
+  final hits = <String, List<String>>{};
+  final files = Directory('lib')
+      .listSync(recursive: true)
+      .whereType<File>()
+      .where((f) => f.path.endsWith('.dart'));
+  for (final f in files) {
+    final path = f.path.replaceAll('\\', '/');
+    if (path.startsWith(_geometryDir)) continue;
+    final lines = _codeLines(f.readAsStringSync());
+    for (var i = 0; i < lines.length; i++) {
+      for (final m in re.allMatches(lines[i])) {
+        hits.putIfAbsent(path, () => []).add('$path:${i + 1}: ${m.group(0)}');
+      }
+    }
+  }
+  return hits;
+}
+
+/// 白名单按数量核对：多了失败，少了提示收紧
+List<String> _checkCounts(
+  Map<String, List<String>> hits,
+  Map<String, int> allowed,
+) {
+  final bad = <String>[];
+  for (final e in hits.entries) {
+    final max = allowed[e.key] ?? 0;
+    if (e.value.length > max) {
+      bad.add('${e.key}：${e.value.length} 处（白名单 $max）\n  ${e.value.join('\n  ')}');
+    }
+  }
+  for (final e in allowed.entries) {
+    final n = hits[e.key]?.length ?? 0;
+    if (n < e.value) bad.add('${e.key}：只剩 $n 处，把白名单收紧到 $n');
+  }
+  return bad;
+}
+
+void main() {
+  test('几何模块之外没有新的「± 0.5」像素中心算式', () {
+    final bad = _checkCounts(_scan(_halfPixel), _halfPixelAllowed);
+    expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
+  test('几何模块之外不用 canvas.rotate / rotateZ 旋转图像内容', () {
+    final bad = _checkCounts(_scan(_rotate), _rotateAllowed);
+    expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
+  test('旧换算函数只剩 shim，没有调用方', () {
+    final hits = _scan(_shimCall);
+    final bad = [
+      for (final e in hits.entries)
+        if (!_shimFiles.contains(e.key)) ...e.value,
+    ];
+    expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
+  test('单应求解只在几何模块', () {
+    final hits = _scan(_homography);
+    final bad = [
+      for (final e in hits.entries)
+        if (!_homographyFiles.contains(e.key)) ...e.value,
+    ];
+    expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
+  test('扫描本身能发现违例（反例）', () {
+    expect(_halfPixel.hasMatch('final x = (i + 0.5) / w;'), isTrue);
+    expect(_halfPixel.hasMatch('min: -0.5,'), isFalse);
+    expect(_halfPixel.hasMatch('x * 0.55'), isFalse);
+    expect(_rotate.hasMatch('canvas.rotate(a);'), isTrue);
+    expect(_codeLines('a + 0.5; // b - 0.5').single.contains('b'), isFalse);
+  });
+}
