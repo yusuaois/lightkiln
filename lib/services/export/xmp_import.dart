@@ -23,6 +23,8 @@ class XmpImport {
   ///
   /// 返回 (新参数, 命中的字段名列表)，字段名列表可用于 UI 提示导入了哪些
   /// 解析失败抛 [FormatException]
+  ///
+  /// 应用预设时只替换这里映射的字段（Preset.applyTo），新增映射字段时要同步那边
   static (AdjustmentParams, List<String>) parse(
     String xmpContent,
     AdjustmentParams base,

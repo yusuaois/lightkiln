@@ -28,6 +28,36 @@ class Preset {
     required this.params,
     this.isBuiltin = false,
   });
+
+  /// 把预设应用到 [current]：只替换 .xmp 预设能表达的全局参数，也就是
+  /// [XmpImport.parse] 映射的字段（预设里没写的取中性值，预设之间不叠加）。
+  /// 曲线只换 master 和 RGB 通道，颗粒只换强度。
+  /// 裁剪、局部调整、镜头校正、透视、画笔 marks（包括读不懂的）、LUT、
+  /// 锐化蒙版、超分等其余编辑原样保留
+  AdjustmentParams applyTo(AdjustmentParams current) => current.copyWith(
+    exposure: params.exposure,
+    temperature: params.temperature,
+    tint: params.tint,
+    contrast: params.contrast,
+    highlights: params.highlights,
+    shadows: params.shadows,
+    whites: params.whites,
+    blacks: params.blacks,
+    saturation: params.saturation,
+    vibrance: params.vibrance,
+    sharpenAmount: params.sharpenAmount,
+    sharpenRadius: params.sharpenRadius,
+    denoiseLuma: params.denoiseLuma,
+    denoiseColor: params.denoiseColor,
+    hsl: params.hsl,
+    curves: current.curves.copyWith(
+      master: params.curves.master,
+      red: params.curves.red,
+      green: params.curves.green,
+      blue: params.curves.blue,
+    ),
+    grain: current.grain.copyWith(amount: params.grain.amount),
+  );
 }
 
 class PresetNotifier extends AsyncNotifier<List<Preset>> {
@@ -145,9 +175,7 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     final current = ref.read(currentParamsNotifierProvider);
     ref
         .read(currentParamsNotifierProvider.notifier)
-        .update(
-          preset.params.copyWith(crop: current.crop, locals: current.locals),
-        );
+        .update(preset.applyTo(current));
   }
 }
 
