@@ -204,11 +204,25 @@ void main() {
       distortionK3: 0.5,
     ),
   );
-  final perspective = neutral.copyWith(
-    perspective: PerspectiveParams.fromKeystone(horizontal: 60),
-  );
+  // 旧版本「水平 / 垂直」滑块生成的「按轴缩放」四角（现在的滑块是梯形）。已保存的
+  // 这种四角必须照原样渲染，所以这里直接写四角，不经过滑块
+  PerspectiveParams axisScale({double h = 0, double v = 0}) {
+    final hOff = h / 60 * 0.5, vOff = v / 60 * 0.5;
+    return PerspectiveParams(
+      topLeftX: -hOff,
+      topRightX: hOff,
+      bottomLeftX: -hOff,
+      bottomRightX: hOff,
+      topLeftY: -vOff,
+      topRightY: -vOff,
+      bottomLeftY: vOff,
+      bottomRightY: vOff,
+    );
+  }
+
+  final perspective = neutral.copyWith(perspective: axisScale(h: 60));
   final combined = distortion.copyWith(
-    perspective: PerspectiveParams.fromKeystone(horizontal: 30, vertical: 20),
+    perspective: axisScale(h: 30, v: 20),
     crop: const CropParams(
       x: 0.1,
       y: 0.05,

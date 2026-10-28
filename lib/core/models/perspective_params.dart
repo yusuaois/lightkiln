@@ -2,9 +2,9 @@ import 'package:flutter/foundation.dart';
 
 /// 透视/梯形校正参数
 ///
-/// 支持两种模式：
-/// 1. 四角偏移模式：[topLeft]～[bottomLeft] 为归一化坐标偏移 [-0.5, +0.5]
-/// 2. 梯形角模式：从 [horizontalKeystone] / [verticalKeystone] 自动推导四角
+/// 持久化的只有四角偏移：[topLeft]～[bottomLeft] 为归一化坐标偏移（相对原始角）。
+/// 「水平 / 垂直」滑块（[fromKeystone]）生成真正的梯形；四角不是这种形状时
+/// （例如旧版本滑块的「按轴缩放」，或以后的四角编辑）视为自定义四角，照原样渲染
 @immutable
 class PerspectiveParams {
   /// 四角偏移（归一化，相对原始角的偏移）
@@ -57,27 +57,68 @@ class PerspectiveParams {
     (x: 0.0, y: 1.0),
   ];
 
-  /// 从梯形角度创建偏移
-  /// [horizontal] 和 [vertical] 单位为角度（度），范围 [-60, 60]
+  /// 滑块 ±60 对应的单边内收量（归一化）：被收窄的那条边两端各内收这么多，
+  /// 到头时该边只剩原长的一半
+  static const double _maxInset = 0.25;
+  static const double _sliderMax = 60.0;
+
+  /// 由「水平 / 垂直」滑块生成梯形四角，[horizontal] / [vertical] 范围 [-60, 60]
+  ///
+  /// - 垂直 > 0：上边两角内收，输出的上部被拉宽（矫正仰拍时向上收拢的竖线）；
+  ///   < 0：下边两角内收
+  /// - 水平 > 0：右边两角内收，输出的右侧被拉高；< 0：左边两角内收
+  ///
+  /// 只把一条边往里收，源四边形始终在原图内，不会采样到原图以外
   factory PerspectiveParams.fromKeystone({
     double horizontal = 0.0,
     double vertical = 0.0,
   }) {
-    const maxOffset = 0.5;
-    final hOff = (horizontal / 60.0 * maxOffset).clamp(-maxOffset, maxOffset);
-    final vOff = (vertical / 60.0 * maxOffset).clamp(-maxOffset, maxOffset);
-
+    double inset(double v) =>
+        (v / _sliderMax).clamp(-1.0, 1.0) * _maxInset;
+    final v = inset(vertical), h = inset(horizontal);
+    final top = v > 0 ? v : 0.0, bottom = v < 0 ? -v : 0.0;
+    final right = h > 0 ? h : 0.0, left = h < 0 ? -h : 0.0;
+    // 不写出 -0.0（sidecar 里会多出一个负号）
+    double neg(double x) => x == 0 ? 0.0 : -x;
     return PerspectiveParams(
-      topLeftX: -hOff,
-      topRightX: hOff,
-      bottomLeftX: -hOff,
-      bottomRightX: hOff,
-      topLeftY: -vOff,
-      topRightY: -vOff,
-      bottomLeftY: vOff,
-      bottomRightY: vOff,
+      topLeftX: top,
+      topRightX: neg(top),
+      bottomLeftX: bottom,
+      bottomRightX: neg(bottom),
+      topLeftY: left,
+      bottomLeftY: neg(left),
+      topRightY: right,
+      bottomRightY: neg(right),
     );
   }
+
+  /// 四角能由滑块表示时返回滑块值，否则（自定义四角）返回 null。恒等时为 (0, 0)
+  ({double horizontal, double vertical})? get keystone {
+    const eps = 1e-9;
+    bool zero(double v) => v.abs() < eps;
+    // 每条边两端对称内收
+    if (!zero(topLeftX + topRightX) ||
+        !zero(bottomLeftX + bottomRightX) ||
+        !zero(topLeftY + bottomLeftY) ||
+        !zero(topRightY + bottomRightY)) {
+      return null;
+    }
+    final top = topLeftX, bottom = bottomLeftX;
+    final left = topLeftY, right = topRightY;
+    // 只能往里收，且上下、左右各只有一条边收
+    if (top < -eps || bottom < -eps || left < -eps || right < -eps) return null;
+    if (!zero(top) && !zero(bottom)) return null;
+    if (!zero(left) && !zero(right)) return null;
+    final v = (zero(top) ? -bottom : top) / _maxInset * _sliderMax;
+    final h = (zero(right) ? -left : right) / _maxInset * _sliderMax;
+    if (v.abs() > _sliderMax + 1e-6 || h.abs() > _sliderMax + 1e-6) return null;
+    return (horizontal: h, vertical: v);
+  }
+
+  /// 非恒等、又不能由「水平 / 垂直」滑块表示的四角
+  ///
+  /// 旧版本的滑块生成的是「按轴缩放」形状，读回时就是这种情况
+  bool get isCustom => keystone == null;
 
   PerspectiveParams copyWith({
     double? topLeftX,
@@ -100,7 +141,7 @@ class PerspectiveParams {
         bottomLeftY: bottomLeftY ?? this.bottomLeftY,
       );
 
-  /// 便捷：水平梯形偏移
+  /// 改水平滑块；当前是自定义四角时，另一个滑块从 0 开始（自定义四角被替换）
   PerspectiveParams withHorizontalKeystone(double degrees) =>
       PerspectiveParams.fromKeystone(
         horizontal: degrees,
@@ -113,20 +154,11 @@ class PerspectiveParams {
         vertical: degrees,
       );
 
-  double currentHorizontal() {
-    // topLeftX = -hOff, topRightX = +hOff → (topRightX - topLeftX)/2 = hOff
-    final hOff = (topLeftX + topRightX) / 2;
-    // topRightX is the primary indicator for horizontal keystone
-    final actual = topRightX.abs() > 0.001 ? topRightX : hOff;
-    return (actual / 0.5 * 60).clamp(-60.0, 60.0);
-  }
+  /// 水平滑块的值；自定义四角时为 0
+  double currentHorizontal() => keystone?.horizontal ?? 0.0;
 
-  double currentVertical() {
-    // bottomLeftY = +vOff, topLeftY = -vOff → (bottomLeftY - topLeftY)/2 = vOff
-    final vOff = (bottomLeftY + bottomRightY) / 2;
-    final actual = bottomLeftY.abs() > 0.001 ? bottomLeftY : vOff;
-    return (actual / 0.5 * 60).clamp(-60.0, 60.0);
-  }
+  /// 垂直滑块的值；自定义四角时为 0
+  double currentVertical() => keystone?.vertical ?? 0.0;
 
   @override
   bool operator ==(Object other) =>

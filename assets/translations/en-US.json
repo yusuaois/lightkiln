@@ -472,6 +472,7 @@
   "perspective": "Perspective",
   "perspectiveHorizontal": "Horizontal",
   "perspectiveVertical": "Vertical",
+  "perspectiveCustom": "Custom corners. Moving a slider replaces them with a keystone correction.",
   "syncPerspective": "Perspective Correction",
   "hide": "Hide",
   "lensNoMetadata": "No image metadata",
