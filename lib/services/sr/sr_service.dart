@@ -8,24 +8,50 @@ import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 
 import '../debug/debug_log_service.dart';
 
+/// 全图超分被取消（[SrService.upscaleFull] 的 isCancelled 返回 true）
+class SrCancelledException implements Exception {
+  const SrCancelledException();
+  @override
+  String toString() => 'SrCancelledException';
+}
+
+/// 全图超分没有完成：模型加载失败、推理出错、isolate 意外退出
+class SrFailedException implements Exception {
+  final String reason;
+  const SrFailedException(this.reason);
+  @override
+  String toString() => 'Super resolution failed: $reason';
+}
+
+/// 全图超分 isolate 的入口
+typedef SrIsolateEntry = void Function(SrIsolateParams params);
+
 /// 超分辨率推理服务
 ///
 /// 使用 Real-ESRGAN ONNX 模型进行 2x 超分辨率
 /// 通过 onnxruntime_v2 的 appendDefaultProviders() 自动选择最佳硬件
 class SrService {
-  static final instance = SrService._();
-  SrService._();
+  static final instance = SrService._(_isolateUpscale);
+  SrService._(this._entry) : _forTesting = false;
+
+  /// 测试用：全图超分的 isolate 跑 [entry]，不加载 ONNX 模型
+  @visibleForTesting
+  SrService.forTesting(this._entry) : _forTesting = true;
 
   static const _modelAsset = 'assets/models/RealESRGAN_x2.onnx';
   static const int _tileSize = 128;
   static const int _overlap = 8;
+  static const _pollInterval = Duration(milliseconds: 200);
 
+  final SrIsolateEntry _entry;
+  final bool _forTesting;
   OrtSession? _session;
   String? _inputName;
   bool _initTried = false;
   Uint8List? _modelBytes;
-  Isolate? _activeIsolate;
-  bool _busy = false; // 防止重复推理
+
+  /// 最后一个全图超分请求（包括排队中的）结束时完成。新请求排在它后面
+  Future<void> _queueTail = Future.value();
 
   bool get available => _session != null;
 
@@ -103,84 +129,135 @@ class SrService {
     }
   }
 
-  /// 全图超分
+  /// 全图超分，在单独的 isolate 里跑。
   ///
-  /// 返回 null 表示失败或被取消
-  /// 调用方应通过 [cancelExport] 取消进行中的任务
-  Future<ui.Image?> upscaleFull({
+  /// 同一时间只跑一个：前面还有请求时排队等它结束，不会跳过。
+  /// [isCancelled] 返回 true 时（排队中或运行中）结束本次请求、kill 它自己的
+  /// isolate，抛 [SrCancelledException]；没能完成时抛 [SrFailedException]。
+  /// 无论哪种结局，下一个请求都能正常执行
+  Future<ui.Image> upscaleFull({
     required ui.Image source,
     void Function(double progress)? onProgress,
+    bool Function()? isCancelled,
   }) async {
-    if (_busy) {
-      debugPrint('[SrService] upscaleFull already running, skipping');
-      return null;
-    }
-    _busy = true;
-    if (!await ensureLoaded()) {
-      _busy = false;
-      return null;
-    }
-
-    final sw = Stopwatch()..start();
-
+    final previous = _queueTail;
+    final done = Completer<void>();
+    // 本请求排队中被取消时，后面的请求仍要等 previous 结束
+    _queueTail = Future.wait([previous, done.future]);
     try {
-      final srcW = source.width;
-      final srcH = source.height;
-      final byteData = await source.toByteData(
-        format: ui.ImageByteFormat.rawRgba,
-      );
-      if (byteData == null) return null;
-      final srcBytes = byteData.buffer.asUint8List();
-
-      debugPrint(
-        '[SrService] upscaleFull: ${srcW}x$srcH → ${srcW * 2}x${srcH * 2}',
-      );
-
-      final receivePort = ReceivePort();
-      final isolate = await Isolate.spawn(
-        _isolateUpscale,
-        _IsolateParams(
-          sendPort: receivePort.sendPort,
-          modelBytes: _modelBytes!,
-          srcBytes: srcBytes,
-          srcW: srcW,
-          srcH: srcH,
-          tileSize: _tileSize,
-          overlap: _overlap,
-          logFilePath: DebugLogService.instance.logFilePath,
-        ),
-      );
-      _activeIsolate = isolate;
-
-      // 等待 Isolate 返回结果
-      final result = await receivePort.first as _SrResult?;
-
-      _activeIsolate = null;
-
-      if (result == null) {
-        debugPrint('[SrService] Isolate returned null');
-        return null;
+      if (!await _untilDone(previous, isCancelled)) {
+        debugPrint('[SrService] upscaleFull cancelled while queued');
+        throw const SrCancelledException();
       }
-
-      sw.stop();
-      final secs = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
-      debugPrint('[SrService] Done in ${secs}s');
-      return _rgbaToUiImage(result.bytes, result.width, result.height);
-    } catch (e) {
-      debugPrint('[SrService] upscaleFull failed: $e');
-      return null;
+      return await _runFull(source, isCancelled);
     } finally {
-      _busy = false;
+      done.complete();
     }
   }
 
-  /// 取消正在进行的导出超分任务
-  void cancelExport() {
-    final isolate = _activeIsolate;
-    if (isolate != null) {
-      debugPrint('[SrService] Killing SR isolate');
+  /// 等 [future] 完成，期间每 [_pollInterval] 检查一次 [isCancelled]。
+  /// 完成返回 true，被取消返回 false
+  Future<bool> _untilDone(Future<void> future, bool Function()? isCancelled) {
+    return _firstOrCancel(future.then((_) => true), isCancelled, false);
+  }
+
+  Future<T> _firstOrCancel<T>(
+    Future<T> future,
+    bool Function()? isCancelled,
+    T onCancel,
+  ) async {
+    var finished = false;
+    late T value;
+    final tracked = future.then((v) {
+      finished = true;
+      value = v;
+    });
+    // 取消后没人再等它（ReceivePort 关闭后 first 会以 StateError 结束）
+    tracked.ignore();
+    while (!finished) {
+      if (isCancelled?.call() ?? false) return onCancel;
+      await Future.any([tracked, Future<void>.delayed(_pollInterval)]);
+    }
+    return value;
+  }
+
+  Future<ui.Image> _runFull(
+    ui.Image source,
+    bool Function()? isCancelled,
+  ) async {
+    final Uint8List modelBytes;
+    if (_forTesting) {
+      modelBytes = Uint8List(0);
+    } else if (await ensureLoaded()) {
+      modelBytes = _modelBytes!;
+    } else {
+      throw const SrFailedException('model not loaded');
+    }
+
+    final srcW = source.width;
+    final srcH = source.height;
+    final byteData = await source.toByteData(
+      format: ui.ImageByteFormat.rawRgba,
+    );
+    if (byteData == null) {
+      throw const SrFailedException('could not read the rendered image');
+    }
+    debugPrint(
+      '[SrService] upscaleFull: ${srcW}x$srcH → ${srcW * 2}x${srcH * 2}',
+    );
+
+    final sw = Stopwatch()..start();
+    // 结果、isolate 里的错误、isolate 退出（包括被 kill）都送到这个端口，
+    // 所以等待一定会结束
+    final port = ReceivePort();
+    final isolate = await Isolate.spawn(
+      _entry,
+      SrIsolateParams(
+        sendPort: port.sendPort,
+        modelBytes: modelBytes,
+        srcBytes: byteData.buffer.asUint8List(),
+        srcW: srcW,
+        srcH: srcH,
+        tileSize: _tileSize,
+        overlap: _overlap,
+        logFilePath: DebugLogService.instance.logFilePath,
+      ),
+      onExit: port.sendPort,
+      onError: port.sendPort,
+    );
+    final Object? message;
+    try {
+      message = await _firstOrCancel<Object?>(
+        port.first,
+        isCancelled,
+        const SrCancelledException(),
+      );
+    } finally {
+      // 已经退出的 isolate 上 kill 没有效果
       isolate.kill(priority: Isolate.immediate);
-      _activeIsolate = null;
+      port.close();
+    }
+
+    switch (message) {
+      case SrCancelledException():
+        debugPrint('[SrService] Killed SR isolate (cancelled)');
+        throw message;
+      case SrIsolateResult(:final bytes, :final width, :final height):
+        final secs = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
+        debugPrint('[SrService] Done in ${secs}s');
+        return _rgbaToUiImage(bytes, width, height);
+      case String():
+        // isolate 自己捕获的错误
+        debugPrint('[SrService] upscaleFull failed: $message');
+        throw SrFailedException(message);
+      case [final error, _]:
+        // isolate 里未捕获的错误（onError）
+        debugPrint('[SrService] upscaleFull failed: $error');
+        throw SrFailedException('$error');
+      default:
+        // onExit：isolate 没有给结果就退出了（被 kill、崩溃）
+        debugPrint('[SrService] SR isolate exited without a result');
+        throw const SrFailedException('worker exited without a result');
     }
   }
 
@@ -248,7 +325,9 @@ class SrService {
 
 // ── Isolate 通信 ──
 
-class _IsolateParams {
+/// 全图超分 isolate 的输入。isolate 通过 [sendPort] 发回一个 [SrIsolateResult]，
+/// 失败时发回错误描述（String）
+class SrIsolateParams {
   final SendPort sendPort;
   final Uint8List modelBytes;
   final Uint8List srcBytes;
@@ -257,7 +336,7 @@ class _IsolateParams {
   final int tileSize;
   final int overlap;
   final String? logFilePath;
-  const _IsolateParams({
+  const SrIsolateParams({
     required this.sendPort,
     required this.modelBytes,
     required this.srcBytes,
@@ -270,7 +349,7 @@ class _IsolateParams {
 }
 
 /// Isolate 入口：接收参数，处理完后通过 SendPort 发回结果
-void _isolateUpscale(_IsolateParams p) {
+void _isolateUpscale(SrIsolateParams p) {
   DebugLogService.setupIsolateLogging(logFilePath: p.logFilePath);
   try {
     OrtEnv.instance.init();
@@ -402,18 +481,21 @@ void _isolateUpscale(_IsolateParams p) {
     }
 
     debugPrint('[SrService:isolate] Complete ${outW}x$outH');
-    p.sendPort.send(_SrResult(bytes: outBytes, width: outW, height: outH));
+    p.sendPort.send(
+      SrIsolateResult(bytes: outBytes, width: outW, height: outH),
+    );
   } catch (e) {
     debugPrint('[SrService:isolate] Failed: $e');
-    p.sendPort.send(null);
+    p.sendPort.send('$e');
   }
 }
 
-class _SrResult {
+/// 全图超分 isolate 的输出：RGBA8
+class SrIsolateResult {
   final Uint8List bytes;
   final int width;
   final int height;
-  const _SrResult({
+  const SrIsolateResult({
     required this.bytes,
     required this.width,
     required this.height,

@@ -89,6 +89,9 @@ class Exporter {
     ExportProgress? onProgress,
     CancelCheck? isCancelled,
     WatermarkConfig? watermarkConfig,
+
+    /// 超分服务，测试时换成假的；默认 [SrService.instance]
+    SrService? srService,
   }) async {
     _checkCancel(isCancelled);
     onProgress?.call(0.05, tr('exportDecodingImage'));
@@ -168,34 +171,26 @@ class Exporter {
         _checkCancel(isCancelled);
         onProgress?.call(0.83, tr('exportSuperRes'));
 
-        final srCompleter = Completer<ui.Image?>();
-        SrService.instance
-            .upscaleFull(
-              source: output,
-              onProgress: (p) {
-                onProgress?.call(0.83 + p * 0.07, tr('exportSuperRes'));
-              },
-            )
-            .then(srCompleter.complete)
-            .catchError((Object e) {
-              dev.log('Super resolution failed: $e');
-              srCompleter.complete(null);
-            });
-
-        while (!srCompleter.isCompleted) {
-          await Future.delayed(const Duration(milliseconds: 500));
-          if (isCancelled?.call() ?? false) {
-            dev.log('SR cancelled, killing isolate');
-            SrService.instance.cancelExport();
-            throw const ExportCancelledException();
-          }
-        }
-
-        final srResult = await srCompleter.future;
-        if (srResult != null) {
+        // 另一个导出的超分还在跑时排队等待；失败抛 SrFailedException，
+        // 让任务失败，不导出没有超分的图
+        final ui.Image upscaled;
+        try {
+          upscaled = await (srService ?? SrService.instance).upscaleFull(
+            source: output,
+            onProgress: (p) {
+              onProgress?.call(0.83 + p * 0.07, tr('exportSuperRes'));
+            },
+            isCancelled: isCancelled,
+          );
+        } on SrCancelledException {
           output.dispose();
-          finalOutput = srResult;
+          throw const ExportCancelledException();
+        } catch (_) {
+          output.dispose();
+          rethrow;
         }
+        output.dispose();
+        finalOutput = upscaled;
       }
 
       // 水印边框合成
