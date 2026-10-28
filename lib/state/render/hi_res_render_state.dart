@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/models/adjustment_params.dart';
 import '../../render/crop_transform.dart';
 import '../../render/full_pipeline_renderer.dart';
 import '../../render/hi_res/hi_res_pyramid.dart';
@@ -25,7 +26,10 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
   bool _rendering = false;
   bool _pending = false;
   bool _disposed = false;
-  int _renderedParamsHash = 0;
+
+  /// [state] 里的层级都是用这张源图和这份参数渲染的（输入一变就全部逐出）
+  ui.Image? _renderedSource;
+  AdjustmentParams? _renderedParams;
   final _settle = Debouncer();
 
   @override
@@ -34,7 +38,10 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       if (next && prev != true) _triggerRender();
       if (!next && prev == true) _evict(immediate: false);
     });
-    ref.listen(hiResSourceProvider, (_, _) => _triggerRender());
+    ref.listen(hiResSourceProvider, (_, _) {
+      _invalidate();
+      _triggerRender();
+    });
     ref.listen(zoomScaleProvider, (prev, next) {
       if (prev != next && ref.read(hiResActiveProvider)) _triggerRender();
     });
@@ -42,13 +49,10 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       if (prev == true && next == false) _triggerRender();
     });
     ref.listen(debouncedParamsProvider, (prev, next) {
-      if (!ref.read(hiResActiveProvider)) return;
       if (next == prev) return;
-      // 参数（含 crop）变了：清空所有已渲染层级防陈旧错位，再 settle 后重渲
-      if (next.hashCode != _renderedParamsHash && state.levels.isNotEmpty) {
-        _evict(immediate: true);
-      }
-      _triggerRender();
+      // 不在超清时也要逐出：缩回阈值以下后层级还会保留 2 s，期间改了参数再放大会复用旧层级
+      _invalidate();
+      if (ref.read(hiResActiveProvider)) _triggerRender();
     });
     ref.onDispose(() {
       _disposed = true;
@@ -56,6 +60,13 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       _disposeLevels(state.levels);
     });
     return const HiResRenderState();
+  }
+
+  /// 渲染输入（源图或参数）变了：进行中的渲染作废（结果到手后丢弃），已渲染的层级全部逐出。
+  /// 以前参数在渲染途中变化时，渲染结束仍把旧参数的结果存进去，之后一直被当成当前结果复用
+  void _invalidate() {
+    _gen++;
+    if (state.levels.isNotEmpty) _evict(immediate: true);
   }
 
   /// 延迟触发渲染：交互（缩放/平移/拖滑块）停止 200ms 后才真正渲染，
@@ -87,8 +98,12 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       fullOutSize: fullOutSize,
     );
 
-    // 该层级已渲染（且参数未变）→ 复用
-    if (state.levels.containsKey(targetLevel)) return;
+    // 该层级已按当前源图和参数渲染过 → 复用
+    if (state.levels.containsKey(targetLevel) &&
+        identical(src, _renderedSource) &&
+        params == _renderedParams) {
+      return;
+    }
 
     _rendering = true;
     _pending = false;
@@ -111,12 +126,19 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       }
       if (result == null) return; // shader 未就绪，下次触发再试
 
-      final levels = Map<int, ui.Image>.from(state.levels);
+      // 层级表里只放同一份输入的结果
+      final sameInputs =
+          identical(src, _renderedSource) && params == _renderedParams;
+      if (!sameInputs) _disposeLevels(state.levels);
+      final levels = sameInputs
+          ? Map<int, ui.Image>.from(state.levels)
+          : <int, ui.Image>{};
       final old = levels[targetLevel];
       levels[targetLevel] = result.finalImage;
       if (old != null) _disposeLater(old);
       state = HiResRenderState(levels: levels);
-      _renderedParamsHash = params.hashCode;
+      _renderedSource = src;
+      _renderedParams = params;
     } catch (e) {
       debugPrint('[HiResRender] failed: $e');
     } finally {
@@ -131,7 +153,7 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
   void _evict({required bool immediate}) {
     if (immediate) {
       _disposeLevels(state.levels);
-      state = const HiResRenderState();
+      _clearLevels();
       return;
     }
     final levels = state.levels;
@@ -141,9 +163,15 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       if (_disposed) return;
       if (!ref.read(hiResActiveProvider) && identical(state.levels, levels)) {
         _disposeLevels(state.levels);
-        state = const HiResRenderState();
+        _clearLevels();
       }
     });
+  }
+
+  void _clearLevels() {
+    state = const HiResRenderState();
+    _renderedSource = null;
+    _renderedParams = null;
   }
 
   void _disposeLevels(Map<int, ui.Image> levels) {
