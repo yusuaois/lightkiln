@@ -6,7 +6,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/models/crop_params.dart';
+import '../../../../core/geometry/geometry_chain.dart';
+import '../../../../core/geometry/vec.dart';
+import '../../../../core/geometry/view_transform.dart';
+import '../../../../core/models/geometry_adapter.dart';
 import '../../../../core/models/local_adjustment.dart';
 import '../../../../core/models/mask_shape.dart';
 import '../../../../render/brush/brush_rasterizer.dart';
@@ -58,37 +61,28 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     super.dispose();
   }
 
-  Offset _maskToScreen(double mx, double my) => Offset(
-    mx * widget.imageDisplaySize.width,
-    my * widget.imageDisplaySize.height,
-  );
+  /// 蒙版数据（笔画、渐变、种子点）是归一化的输出坐标，显示换算只走这里
+  ViewTransform get _view =>
+      ViewTransform.normalized(displaySize: widget.imageDisplaySize);
 
-  Offset _screenToMask(Offset s) => Offset(
-    s.dx / widget.imageDisplaySize.width,
-    s.dy / widget.imageDisplaySize.height,
-  );
+  Offset _maskToScreen(double mx, double my) =>
+      _view.outputToDisplay(Vec2(mx, my));
 
-  Offset _radialEdgeRight(RadialGradientMask m) {
-    final c = _maskToScreen(m.centerX, m.centerY);
-    final w = widget.imageDisplaySize.width;
-    final h = widget.imageDisplaySize.height;
-    return c +
-        Offset(
-          m.radiusX * w * math.cos(m.rotation),
-          m.radiusX * h * math.sin(m.rotation),
-        );
-  }
+  Offset _screenToMask(Offset s) => _view.displayToOutput(s).toOffset();
 
-  Offset _radialEdgeBottom(RadialGradientMask m) {
-    final c = _maskToScreen(m.centerX, m.centerY);
-    final w = widget.imageDisplaySize.width;
-    final h = widget.imageDisplaySize.height;
-    return c +
-        Offset(
-          -m.radiusY * w * math.sin(m.rotation),
-          m.radiusY * h * math.cos(m.rotation),
-        );
-  }
+  Offset _radialEdgeRight(RadialGradientMask m) =>
+      _maskToScreen(m.centerX, m.centerY) +
+      _maskToScreen(
+        m.radiusX * math.cos(m.rotation),
+        m.radiusX * math.sin(m.rotation),
+      );
+
+  Offset _radialEdgeBottom(RadialGradientMask m) =>
+      _maskToScreen(m.centerX, m.centerY) +
+      _maskToScreen(
+        -m.radiusY * math.sin(m.rotation),
+        m.radiusY * math.cos(m.rotation),
+      );
 
   bool _near(Offset a, Offset b) => (a - b).distance < _hitRadius;
 
@@ -224,10 +218,17 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     );
     if (locals.isEmpty) return const SizedBox.shrink();
 
-    final crop = ref.watch(currentParamsNotifierProvider.select((p) => p.crop));
+    // 选区栅格经整条几何链（含镜头、透视）画到输出，与管线一致
+    final geometry = ref.watch(
+      currentParamsNotifierProvider.select((p) => p.geometry),
+    );
     final image = ref.watch(imageNotifierProvider).value;
-    final srcW = image?.uiImage.width ?? 0;
-    final srcH = image?.uiImage.height ?? 0;
+    final chain = image == null
+        ? null
+        : GeometryChain.of(
+            SourceInfo(image.uiImage.width, image.uiImage.height),
+            geometry,
+          );
     final selectedId = ref.watch(selectedLocalIdProvider);
     final selected = ref.watch(selectedLocalProvider);
     final brush = ref.watch(brushSettingsProvider);
@@ -243,7 +244,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final selBrush = (selected?.mask is BrushMask)
         ? selected!.mask as BrushMask
         : null;
-    _ensureBaseViz(selBrush, crop, srcW, srcH);
+    _ensureBaseViz(selBrush, chain);
 
     Widget content = _buildGestureDetector(
       context,
@@ -542,7 +543,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
           final vec = pos - c;
           final proj =
               vec.dx * math.cos(m.rotation) + vec.dy * math.sin(m.rotation);
-          final newRx = (proj / widget.imageDisplaySize.width).clamp(0.02, 1.0);
+          final newRx = _screenToMask(Offset(proj, 0)).dx.clamp(0.02, 1.0);
           actions.updateLocal(
             id,
             (l) => l.copyWith(mask: m.copyWith(radiusX: newRx)),
@@ -553,10 +554,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
           final vec = pos - c;
           final proj =
               -vec.dx * math.sin(m.rotation) + vec.dy * math.cos(m.rotation);
-          final newRy = (proj / widget.imageDisplaySize.height).clamp(
-            0.02,
-            1.0,
-          );
+          final newRy = _screenToMask(Offset(0, proj)).dy.clamp(0.02, 1.0);
           actions.updateLocal(
             id,
             (l) => l.copyWith(mask: m.copyWith(radiusY: newRy)),
@@ -568,10 +566,10 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     }
   }
 
-  void _ensureBaseViz(BrushMask? m, CropParams crop, int srcW, int srcH) {
+  void _ensureBaseViz(BrushMask? m, GeometryChain? chain) {
     final base = m?.baseRaster;
     final baseKey = base == null ? null : identityHashCode(base);
-    final key = baseKey == null ? null : Object.hash(baseKey, crop, srcW, srcH);
+    final key = baseKey == null ? null : Object.hash(baseKey, chain);
     if (key == _baseVizKey) return;
     _baseVizKey = key;
     if (base == null || m == null || m.baseW <= 0 || m.baseH <= 0) {
@@ -579,27 +577,15 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       _baseViz = null;
       return;
     }
-    _rasterizeBaseViz(m, crop, srcW, srcH);
+    _rasterizeBaseViz(m, chain);
   }
 
-  Future<void> _rasterizeBaseViz(
-    BrushMask m,
-    CropParams crop,
-    int srcW,
-    int srcH,
-  ) async {
+  Future<void> _rasterizeBaseViz(BrushMask m, GeometryChain? chain) async {
     final dw = widget.imageDisplaySize.width.round();
     final dh = widget.imageDisplaySize.height.round();
     if (dw <= 0 || dh <= 0) return;
 
-    final raw = await rasterizeBrushMask(
-      m,
-      dw,
-      dh,
-      crop: crop.isIdentity ? null : crop,
-      srcW: srcW,
-      srcH: srcH,
-    );
+    final raw = await rasterizeBrushMask(m, dw, dh, geometry: chain);
 
     // 转为着色后的可视化图
     final bd = await raw.toByteData(format: ui.ImageByteFormat.rawRgba);

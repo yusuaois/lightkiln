@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/adjustment_params.dart';
+import '../../core/geometry/raster_frame.dart';
+import '../../core/geometry/vec.dart';
+import '../../core/geometry/view_transform.dart';
 import '../../render/full_pipeline_renderer.dart';
 import '../../state/providers.dart';
 import '../../utils/single_pointer_gesture_detector.dart';
@@ -131,10 +134,14 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
     final rgba = _rgba;
     if (rgba == null || _rbW == 0 || _rbH == 0) return;
 
-    final nx = (localPos.dx / widget.displaySize.width).clamp(0.0, 1.0);
-    final ny = (localPos.dy / widget.displaySize.height).clamp(0.0, 1.0);
-    final px = (nx * (_rbW - 1)).round();
-    final py = (ny * (_rbH - 1)).round();
+    // 读回图覆盖整个输出，取包含该点的像素（以前是 round(n · (w − 1))，偏向中心）
+    final n = ViewTransform.normalized(
+      displaySize: widget.displaySize,
+    ).displayToOutput(localPos);
+    final nx = n.x.clamp(0.0, 1.0), ny = n.y.clamp(0.0, 1.0);
+    final u = RasterFrame.covering(1, 1, _rbW, _rbH).toPixel(Vec2(nx, ny));
+    final px = u.x.floor().clamp(0, _rbW - 1);
+    final py = u.y.floor().clamp(0, _rbH - 1);
 
     final idx = (py * _rbW + px) * 4;
     if (idx < 0 || idx + 3 >= rgba.length) return;

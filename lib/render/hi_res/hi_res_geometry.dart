@@ -1,7 +1,8 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+
+import '../../core/geometry/view_transform.dart';
 
 /// 分段渲染超清的几何计算（纯函数，无 GPU 依赖，可单测）
 ///
@@ -17,48 +18,20 @@ import 'package:flutter/material.dart';
 /// - [src]：全尺寸裁剪后输出图（`fullOutSize`）中需要切出的源矩形
 /// - [dst]：displaySize 坐标中瓦片应放置的矩形
 ///
-/// 对齐数学（与 `preview_area.dart` `_buildViewportReadout` 对称）：
-/// `viewportTransform` 是 child→viewport，求逆得 viewport→child；
-/// child 是 `Center` 占满 viewport 的空间，减 `Center` 居中偏移后得 display 坐标。
+/// 换算由 [ViewTransform.visibleRegion] 完成（与取色读数的 `outputToScreen` 同一套）
 ({Rect src, Rect dst})? computeTileRects({
   required Matrix4 viewportTransform,
   required Size viewportSize,
   required Size displaySize,
   required Size fullOutSize,
 }) {
-  final inv = Matrix4.tryInvert(viewportTransform);
-  if (inv == null) return null;
-
-  final corners = [
-    Offset.zero,
-    Offset(viewportSize.width, 0),
-    Offset(0, viewportSize.height),
-    Offset(viewportSize.width, viewportSize.height),
-  ].map((c) => MatrixUtils.transformPoint(inv, c)).toList();
-
-  final minX = corners.map((c) => c.dx).reduce(math.min);
-  final maxX = corners.map((c) => c.dx).reduce(math.max);
-  final minY = corners.map((c) => c.dy).reduce(math.min);
-  final maxY = corners.map((c) => c.dy).reduce(math.max);
-
-  // Center 空间坐标 → display 坐标：减居中偏移
-  final centerDx = (viewportSize.width - displaySize.width) / 2;
-  final centerDy = (viewportSize.height - displaySize.height) / 2;
-
-  final left = (minX - centerDx).clamp(0.0, displaySize.width);
-  final top = (minY - centerDy).clamp(0.0, displaySize.height);
-  final right = (maxX - centerDx).clamp(0.0, displaySize.width);
-  final bottom = (maxY - centerDy).clamp(0.0, displaySize.height);
-
-  if (right - left < 1 || bottom - top < 1) return null;
-
-  final sx = fullOutSize.width / displaySize.width;
-  final sy = fullOutSize.height / displaySize.height;
-
-  return (
-    src: Rect.fromLTRB(left * sx, top * sy, right * sx, bottom * sy),
-    dst: Rect.fromLTRB(left, top, right, bottom),
-  );
+  final r = ViewTransform(
+    outputSize: fullOutSize,
+    displaySize: displaySize,
+    viewerMatrix: viewportTransform,
+    viewportSize: viewportSize,
+  ).visibleRegion();
+  return r == null ? null : (src: r.output, dst: r.display);
 }
 
 /// 从全尺寸裁剪后输出图切出 [src] 区域，缩放到 [w]×[h]

@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../../../../core/geometry/vec.dart';
+import '../../../../core/geometry/view_transform.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/models/local_adjustment.dart';
 import '../../../../core/models/mask_shape.dart';
@@ -17,6 +19,11 @@ class MaskPainter extends CustomPainter {
   final bool brushErase;
   final ui.Image? baseViz;
   final Color primaryColor;
+
+  /// 蒙版数据是归一化的输出坐标，显示换算只走这里
+  ViewTransform get _view => ViewTransform.normalized(displaySize: displaySize);
+
+  Offset _pt(double x, double y) => _view.outputToDisplay(Vec2(x, y));
 
   MaskPainter({
     required this.locals,
@@ -60,11 +67,8 @@ class MaskPainter extends CustomPainter {
     Paint fill,
     bool selected,
   ) {
-    final s = Offset(
-      m.startX * displaySize.width,
-      m.startY * displaySize.height,
-    );
-    final e = Offset(m.endX * displaySize.width, m.endY * displaySize.height);
+    final s = _pt(m.startX, m.startY);
+    final e = _pt(m.endX, m.endY);
     canvas.drawLine(s, e, stroke);
     final r = selected ? 7.0 : 5.0;
     canvas.drawCircle(s, r, fill);
@@ -78,10 +82,7 @@ class MaskPainter extends CustomPainter {
     Paint fill,
     bool selected,
   ) {
-    final c = Offset(
-      m.centerX * displaySize.width,
-      m.centerY * displaySize.height,
-    );
+    final c = _pt(m.centerX, m.centerY);
     final path = Path();
     const N = 64;
     final cs = math.cos(m.rotation);
@@ -92,12 +93,11 @@ class MaskPainter extends CustomPainter {
       final ly = m.radiusY * math.sin(theta);
       final wx = lx * cs - ly * sn;
       final wy = lx * sn + ly * cs;
-      final sx = c.dx + wx * displaySize.width;
-      final sy = c.dy + wy * displaySize.height;
+      final p = c + _pt(wx, wy);
       if (i == 0) {
-        path.moveTo(sx, sy);
+        path.moveTo(p.dx, p.dy);
       } else {
-        path.lineTo(sx, sy);
+        path.lineTo(p.dx, p.dy);
       }
     }
     path.close();
@@ -107,16 +107,10 @@ class MaskPainter extends CustomPainter {
     if (selected) {
       final right =
           c +
-          Offset(
-            m.radiusX * displaySize.width * math.cos(m.rotation),
-            m.radiusX * displaySize.height * math.sin(m.rotation),
-          );
+          _pt(m.radiusX * math.cos(m.rotation), m.radiusX * math.sin(m.rotation));
       final bottom =
           c +
-          Offset(
-            -m.radiusY * displaySize.width * math.sin(m.rotation),
-            m.radiusY * displaySize.height * math.cos(m.rotation),
-          );
+          _pt(-m.radiusY * math.sin(m.rotation), m.radiusY * math.cos(m.rotation));
       canvas.drawCircle(right, r, fill);
       canvas.drawCircle(bottom, r, fill);
     }
@@ -168,7 +162,7 @@ class MaskPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
-      ..strokeWidth = radiusNorm * 2 * displaySize.width;
+      ..strokeWidth = _view.outputLengthToDisplay(radiusNorm * 2);
     if (erase) {
       paint
         ..blendMode = BlendMode.dstOut
@@ -186,19 +180,17 @@ class MaskPainter extends CustomPainter {
         fill.color = tint;
       }
       canvas.drawCircle(
-        Offset(pts[0].dx * displaySize.width, pts[0].dy * displaySize.height),
-        radiusNorm * displaySize.width,
+        _pt(pts[0].dx, pts[0].dy),
+        _view.outputLengthToDisplay(radiusNorm),
         fill,
       );
       return;
     }
-    final path = Path()
-      ..moveTo(pts[0].dx * displaySize.width, pts[0].dy * displaySize.height);
+    final p0 = _pt(pts[0].dx, pts[0].dy);
+    final path = Path()..moveTo(p0.dx, p0.dy);
     for (int i = 1; i < pts.length; i++) {
-      path.lineTo(
-        pts[i].dx * displaySize.width,
-        pts[i].dy * displaySize.height,
-      );
+      final p = _pt(pts[i].dx, pts[i].dy);
+      path.lineTo(p.dx, p.dy);
     }
     canvas.drawPath(path, paint);
   }
@@ -264,7 +256,14 @@ class MaskCursorPainter extends CustomPainter {
       );
       return;
     }
-    drawTargetCursor(canvas, c, brushRadiusNorm * displaySize.width, zoomScale);
+    drawTargetCursor(
+      canvas,
+      c,
+      ViewTransform.normalized(
+        displaySize: displaySize,
+      ).outputLengthToDisplay(brushRadiusNorm),
+      zoomScale,
+    );
   }
 
   @override

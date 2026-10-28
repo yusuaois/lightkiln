@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/geometry/vec.dart';
+import '../../core/geometry/view_transform.dart';
 import '../../core/models/crop_params.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
@@ -29,11 +31,11 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
   static const double _knobRadius = 14;
   static const double _knobOffset = 36;
 
-  Rect _cropToScreen(CropParams c) {
-    final w = widget.imageDisplaySize.width;
-    final h = widget.imageDisplaySize.height;
-    return Rect.fromLTWH(c.x * w, c.y * h, c.width * w, c.height * h);
-  }
+  /// 裁剪框是 oriented 空间里的归一化矩形，裁剪编辑模式按比例显示整幅 oriented 图
+  ViewTransform get _view =>
+      ViewTransform.normalized(displaySize: widget.imageDisplaySize);
+
+  Rect _cropToScreen(CropParams c) => _cropRectOnDisplay(_view, c);
 
   // 旋钮位置（始终 clamp 在 displaySize 内）
   Offset _knobPosition(Rect screenRect) {
@@ -120,16 +122,10 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
   void _handlePanUpdate(DragUpdateDetails d) {
     if (_drag == _Handle.none) return;
 
-    final dW = widget.imageDisplaySize.width;
-    final dH = widget.imageDisplaySize.height;
-
     // rotation knob 单独处理（角度增量而非位置增量）
     if (_drag == _Handle.rotationKnob) {
       final c0 = _cropAtDragStart;
-      final cropCenter = Offset(
-        (c0.x + c0.width / 2) * dW,
-        (c0.y + c0.height / 2) * dH,
-      );
+      final cropCenter = _cropToScreen(c0).center;
       final startAngle = math.atan2(
         _dragStart.dy - cropCenter.dy,
         _dragStart.dx - cropCenter.dx,
@@ -146,9 +142,8 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
       return;
     }
 
-    final delta = d.localPosition - _dragStart;
-    final dx = delta.dx / dW;
-    final dy = delta.dy / dH;
+    final delta = _view.displayToOutput(d.localPosition - _dragStart);
+    final dx = delta.x, dy = delta.y;
     final c0 = _cropAtDragStart;
     var x = c0.x, y = c0.y, w = c0.width, h = c0.height;
 
@@ -234,11 +229,9 @@ class _CropPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = displaySize.width;
     final h = displaySize.height;
-    final r = Rect.fromLTWH(
-      crop.x * w,
-      crop.y * h,
-      crop.width * w,
-      crop.height * h,
+    final r = _cropRectOnDisplay(
+      ViewTransform.normalized(displaySize: displaySize),
+      crop,
     );
 
     // 外部暗化
@@ -330,3 +323,9 @@ class _CropPainter extends CustomPainter {
   bool shouldRepaint(_CropPainter old) =>
       old.crop != crop || old.knobPosition != knobPosition;
 }
+
+/// 裁剪框（oriented 空间的归一化矩形）在显示上的位置
+Rect _cropRectOnDisplay(ViewTransform view, CropParams c) => Rect.fromPoints(
+  view.outputToDisplay(Vec2(c.x, c.y)),
+  view.outputToDisplay(Vec2(c.x + c.width, c.y + c.height)),
+);

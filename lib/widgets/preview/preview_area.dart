@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
@@ -10,6 +9,9 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/raw_formats.dart';
+import '../../core/geometry/geometry_chain.dart';
+import '../../core/geometry/vec.dart';
+import '../../core/geometry/view_transform.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/models/crop_params.dart';
 import '../../core/models/geometry_adapter.dart';
@@ -215,54 +217,45 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                   perspective: PerspectiveParams.identity,
                 );
 
-                final imgW = state.uiImage.width.toDouble();
-                final imgH = state.uiImage.height.toDouble();
-                final orientedW = draft.orientationSwapsAxes ? imgH : imgW;
-                final orientedH = draft.orientationSwapsAxes ? imgW : imgH;
-                final fit = applyBoxFit(
-                  BoxFit.contain,
-                  Size(orientedW, orientedH),
-                  constraints.biggest,
+                // 裁剪编辑：显示整幅 oriented 图（不含裁剪框），矩阵由几何链的 O 段生成
+                final chain = GeometryChain.of(
+                  SourceInfo(state.uiImage.width, state.uiImage.height),
+                  draft.geometry,
                 );
-                final displaySize = fit.destination;
-                final scale = displaySize.width / orientedW;
-                final matrix = Matrix4.identity()
-                  ..translateByDouble(
-                    displaySize.width / 2,
-                    displaySize.height / 2,
-                    0,
-                    1.0,
+                final displaySize = applyBoxFit(
+                  BoxFit.contain,
+                  chain.sizeOf(GeoSpace.oriented),
+                  constraints.biggest,
+                ).destination;
+                final view = ViewTransform(
+                  outputSize: chain.sizeOf(GeoSpace.oriented),
+                  displaySize: displaySize,
+                );
+                // 子树按显示比例摆放未旋转的图：子坐标 ÷ scale → 链的像素 → oriented → 显示
+                final scale = view.outputLengthToDisplay(1);
+                final childSize = chain.sizeOf(GeoSpace.perspectiveCorrected) * scale;
+                final matrix = view.outputToDisplayMatrix()
+                  ..multiply(
+                    chain.canvasMatrix(
+                      from: GeoSpace.perspectiveCorrected,
+                      to: GeoSpace.oriented,
+                    )!,
                   )
-                  ..rotateZ(
-                    draft.orientation * math.pi / 2 +
-                        draft.straighten * math.pi / 180,
-                  )
-                  ..scaleByDouble(
-                    draft.flipH ? -1.0 : 1.0,
-                    draft.flipV ? -1.0 : 1.0,
-                    1.0,
-                    1.0,
-                  )
-                  ..translateByDouble(
-                    -imgW * scale / 2,
-                    -imgH * scale / 2,
-                    0,
-                    1.0,
-                  );
+                  ..multiply(Matrix4.diagonal3Values(1 / scale, 1 / scale, 1));
                 Widget imageContent = SizedBox.fromSize(
                   size: displaySize,
                   child: ClipRect(
                     child: Transform(
                       transform: matrix,
                       child: OverflowBox(
-                        minWidth: imgW * scale,
-                        maxWidth: imgW * scale,
-                        minHeight: imgH * scale,
-                        maxHeight: imgH * scale,
+                        minWidth: childSize.width,
+                        maxWidth: childSize.width,
+                        minHeight: childSize.height,
+                        maxHeight: childSize.height,
                         alignment: Alignment.topLeft,
                         child: SizedBox(
-                          width: imgW * scale,
-                          height: imgH * scale,
+                          width: childSize.width,
+                          height: childSize.height,
                           child: MultiPassPreview(
                             developProgram: develop,
                             maskProgram: maskProgram,
@@ -343,12 +336,11 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
         final isVertical = MediaQuery.of(ctx).size.shortestSide < 600;
         final previewQ = ref.watch(previewQualityProvider);
         final (idle, dragging) = previewQ.edges(isVertical: isVertical);
-        final imgW = state.uiImage.width.toDouble();
-        final imgH = state.uiImage.height.toDouble();
-        final outAspect = params.crop.outAspectFor(imgW, imgH);
         final box = applyBoxFit(
           BoxFit.contain,
-          Size(outAspect, 1.0),
+          params
+              .geometryChain(state.uiImage.width, state.uiImage.height)
+              .sizeOf(GeoSpace.output),
           constraints.biggest,
         ).destination;
         // hi-res 按需渲染需要 displaySize 选层级（build 期间改 provider 会重入，故 microtask 延迟）
@@ -491,15 +483,11 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     const readoutH = 56.0;
     const gap = 16.0;
 
-    final imageX = picked.nx * displaySize.width;
-    final imageY = picked.ny * displaySize.height;
-    final centerDx = (viewport.width - displaySize.width) / 2;
-    final centerDy = (viewport.height - displaySize.height) / 2;
-
-    final vp = MatrixUtils.transformPoint(
-      matrix,
-      Offset(centerDx + imageX, centerDy + imageY),
-    );
+    final vp = ViewTransform.normalized(
+      displaySize: displaySize,
+      viewerMatrix: matrix,
+      viewportSize: viewport,
+    ).outputToScreen(Vec2(picked.nx, picked.ny));
 
     final rightOk = vp.dx + gap + readoutW <= viewport.width;
     final topOk = vp.dy - gap - readoutH >= 0;

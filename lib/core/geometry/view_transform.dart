@@ -96,6 +96,14 @@ final class ViewTransform {
     this.viewportSize,
   });
 
+  /// 输出以归一化坐标表示（输出尺寸 = 1×1）：给存成归一化输出坐标的数据用
+  /// （局部调整的笔画和渐变、取色点），[outputToDisplay] / [displayToOutput] 直接是归一化值
+  const ViewTransform.normalized({
+    required this.displaySize,
+    this.viewerMatrix,
+    this.viewportSize,
+  }) : outputSize = const Size(1, 1);
+
   double get _sx => displaySize.width / outputSize.width;
   double get _sy => displaySize.height / outputSize.height;
 
