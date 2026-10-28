@@ -1,19 +1,21 @@
-import 'dart:math' as math;
 import 'dart:ui';
 
+import '../core/geometry/geometry_chain.dart';
+import '../core/geometry/vec.dart';
+import '../core/geometry/view_transform.dart';
 import '../core/models/crop_params.dart';
+import '../core/models/geometry_adapter.dart';
+
+// 这三个函数是转调 GeometryChain 的 shim，只含方向和裁剪框（不含镜头、透视），
+// 保留签名供旧测试使用，阶段 5c 删除。像素画笔 overlay 直接用 [GeometryChain]：
+// 它们的 marks 在镜头校正后、透视之前的空间，换算要经过透视的逆
+
+GeometryChain _chain(CropParams crop, int w, int h) =>
+    GeometryChain.of(SourceInfo(w, h), crop.geometry);
 
 /// 屏幕坐标（相对 imageDisplaySize）→ 归一化源图坐标 [0..1]
 ///
-/// 将用户在 overlay 上的点击/拖拽位置转换为全图坐标系的坐标，
-/// 供污点修复、修复画笔等工具的 spot 标记使用
-///
-/// 内部调用 [CropParams.outputToSourceNorm] 处理裁剪/旋转/翻转变换
-///
-/// [screen] 相对 [imageDisplaySize] 的像素坐标
-/// [imageDisplaySize] 显示区域尺寸
-/// [crop] 当前裁剪参数
-/// [sourceWidth]/[sourceHeight] 原始全图尺寸（像素）
+/// [screen] 相对 [imageDisplaySize] 的像素坐标；落在显示区外时钳到边缘
 Offset screenToSourceNorm({
   required Offset screen,
   required Size imageDisplaySize,
@@ -21,21 +23,21 @@ Offset screenToSourceNorm({
   required int sourceWidth,
   required int sourceHeight,
 }) {
-  final nx = (screen.dx / imageDisplaySize.width).clamp(0.0, 1.0);
-  final ny = (screen.dy / imageDisplaySize.height).clamp(0.0, 1.0);
-  final (sx, sy) = crop.outputToSourceNorm(nx, ny, sourceWidth, sourceHeight);
-  return Offset(sx, sy);
+  final chain = _chain(crop, sourceWidth, sourceHeight);
+  final view = ViewTransform(
+    outputSize: chain.sizeOf(GeoSpace.output),
+    displaySize: imageDisplaySize,
+  );
+  final n = view.displayToOutputNorm(screen);
+  final s = chain.mapNorm(
+    Vec2(n.dx.clamp(0.0, 1.0), n.dy.clamp(0.0, 1.0)),
+    from: GeoSpace.output,
+    to: GeoSpace.canonical,
+  )!;
+  return s.toOffset();
 }
 
 /// 归一化源图坐标 [0..1] → 屏幕坐标（相对 imageDisplaySize）
-///
-/// [screenToSourceNorm] 的逆变换,用于将 cloneSource 等全图坐标映射回
-/// 屏幕显示位置（如源点十字线、cloneSource 指示器）
-///
-/// [src] 全图归一化坐标 [0..1]
-/// [imageDisplaySize] 显示区域尺寸
-/// [crop] 当前裁剪参数
-/// [sourceWidth]/[sourceHeight] 原始全图尺寸（像素）
 Offset sourceToScreenNorm({
   required Offset src,
   required Size imageDisplaySize,
@@ -43,25 +45,20 @@ Offset sourceToScreenNorm({
   required int sourceWidth,
   required int sourceHeight,
 }) {
-  final (ox, oy) = crop.forwardToOutputNorm(
-    src.dx,
-    src.dy,
-    sourceWidth,
-    sourceHeight,
+  final chain = _chain(crop, sourceWidth, sourceHeight);
+  final view = ViewTransform(
+    outputSize: chain.sizeOf(GeoSpace.output),
+    displaySize: imageDisplaySize,
   );
-  return Offset(ox * imageDisplaySize.width, oy * imageDisplaySize.height);
+  final o = chain.mapNorm(
+    Vec2.fromOffset(src),
+    from: GeoSpace.canonical,
+    to: GeoSpace.output,
+  )!;
+  return view.outputNormToDisplay(o.toOffset());
 }
 
-/// 源图归一化半径 → 屏幕像素半径
-///
-/// 通过计算 x/y 双分量欧几里得距离得到屏幕像素半径，
-/// 正确处理裁剪/旋转变换
-///
-/// [r] 全图归一化半径（相对于源图宽度）
-/// [srcCenter] 源点中心的全图归一化坐标
-/// [imageDisplaySize] 显示区域尺寸
-/// [crop] 当前裁剪参数
-/// [sourceWidth]/[sourceHeight] 原始全图尺寸（像素）
+/// 源图归一化半径（相对源图宽度）→ 屏幕像素半径
 double sourceRadiusToScreen({
   required double r,
   required Offset srcCenter,
@@ -70,19 +67,19 @@ double sourceRadiusToScreen({
   required int sourceWidth,
   required int sourceHeight,
 }) {
-  final (ox0, oy0) = crop.forwardToOutputNorm(
-    srcCenter.dx,
-    srcCenter.dy,
-    sourceWidth,
-    sourceHeight,
+  final a = sourceToScreenNorm(
+    src: srcCenter,
+    imageDisplaySize: imageDisplaySize,
+    crop: crop,
+    sourceWidth: sourceWidth,
+    sourceHeight: sourceHeight,
   );
-  final (ox1, oy1) = crop.forwardToOutputNorm(
-    srcCenter.dx + r,
-    srcCenter.dy,
-    sourceWidth,
-    sourceHeight,
+  final b = sourceToScreenNorm(
+    src: srcCenter + Offset(r, 0),
+    imageDisplaySize: imageDisplaySize,
+    crop: crop,
+    sourceWidth: sourceWidth,
+    sourceHeight: sourceHeight,
   );
-  final dx = (ox1 - ox0).abs() * imageDisplaySize.width;
-  final dy = (oy1 - oy0).abs() * imageDisplaySize.height;
-  return math.sqrt(dx * dx + dy * dy);
+  return (b - a).distance;
 }

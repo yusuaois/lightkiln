@@ -1,7 +1,10 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+
+import '../geometry/geometry_chain.dart';
+import '../geometry/vec.dart';
+import 'geometry_adapter.dart';
 
 @immutable
 class CropParams {
@@ -48,11 +51,16 @@ class CropParams {
   /// 0/2 = 横竖比不变；1/3 = 倒置
   bool get orientationSwapsAxes => orientation % 2 == 1;
 
-  /// 逆裁剪：输出像素坐标 → 全图坐标（浮点，双线性插值用）
+  // ── 以下换算函数是转调 GeometryChain 的 shim（只含方向和裁剪框，不含镜头、透视），
+  // 保留签名供旧代码和旧测试使用，阶段 5c 删除。新代码直接用 GeometryChain ──
+
+  GeometryChain _chain(int srcW, int srcH) =>
+      GeometryChain.of(SourceInfo(srcW, srcH), geometry);
+
+  /// 逆裁剪：输出像素索引 → 全图连续坐标（像素中心约定，双线性插值用）
   ///
-  /// [ox]/[oy] 输出像素坐标，[outW]/[outH] 输出尺寸
+  /// [ox]/[oy] 输出像素索引，[outW]/[outH] 输出位图尺寸
   /// [srcW]/[srcH] 原始全图尺寸
-  /// 返回值是全图坐标系中的浮点坐标
   (double, double) inverseMap(
     double ox,
     double oy,
@@ -61,51 +69,13 @@ class CropParams {
     int srcW,
     int srcH,
   ) {
-    final nx = (ox + 0.5) / outW;
-    final ny = (oy + 0.5) / outH;
-
-    final swap = orientationSwapsAxes;
-    final orientedW = swap ? srcH : srcW;
-    final orientedH = swap ? srcW : srcH;
-
-    var ix = (x + nx * width) * orientedW;
-    var iy = (y + ny * height) * orientedH;
-
-    final cx = orientedW / 2.0;
-    final cy = orientedH / 2.0;
-    ix -= cx;
-    iy -= cy;
-
-    if (straighten != 0) {
-      final angle = -straighten * math.pi / 180;
-      final cos = math.cos(angle);
-      final sin = math.sin(angle);
-      final rx = ix * cos - iy * sin;
-      final ry = ix * sin + iy * cos;
-      ix = rx;
-      iy = ry;
-    }
-
-    // 逆旋转 orientation × 90°：每步 +90°（与 Canvas.rotate 同向），共 (4 − o) % 4 步
-    for (int i = 0; i < (4 - orientation % 4) % 4; i++) {
-      final rx = -iy;
-      iy = ix;
-      ix = rx;
-    }
-
-    if (flipH) ix = -ix;
-    if (flipV) iy = -iy;
-
-    ix += srcW / 2.0;
-    iy += srcH / 2.0;
-    return (ix, iy);
+    final chain = _chain(srcW, srcH);
+    final o = chain.frameOf(GeoSpace.output, outW, outH).centerOfIndex(ox, oy);
+    final c = chain.map(o, from: GeoSpace.output, to: GeoSpace.canonical)!;
+    return (c.x, c.y);
   }
 
   /// 输出归一化坐标 [0..1] → 全图归一化坐标 [0..1]
-  ///
-  /// 与 [inverseMap] 相同的逆变换，但输入输出都是归一化连续坐标
-  /// 不含像素中心偏移 用于将屏幕点击坐标（裁剪后空间）变换到
-  /// 全图空间，供 SAM / SmartRegion 在全图 guide 上定位种子点
   (double, double) outputToSourceNorm(
     double nx,
     double ny,
@@ -113,42 +83,12 @@ class CropParams {
     int srcH,
   ) {
     if (isIdentity) return (nx, ny);
-
-    final swap = orientationSwapsAxes;
-    final ow = swap ? srcH : srcW;
-    final oh = swap ? srcW : srcH;
-
-    // 归一化 → oriented 像素坐标
-    var ix = (x + nx * width) * ow;
-    var iy = (y + ny * height) * oh;
-
-    // 反变换（与 inverseMap 一致，中心 = oriented 图像中心）
-    ix -= ow / 2.0;
-    iy -= oh / 2.0;
-
-    if (straighten != 0) {
-      final angle = -straighten * math.pi / 180;
-      final cos = math.cos(angle);
-      final sin = math.sin(angle);
-      final rx = ix * cos - iy * sin;
-      final ry = ix * sin + iy * cos;
-      ix = rx;
-      iy = ry;
-    }
-
-    // 逆旋转 orientation × 90°（同 inverseMap）
-    for (int i = 0; i < (4 - orientation % 4) % 4; i++) {
-      final rx = -iy;
-      iy = ix;
-      ix = rx;
-    }
-
-    if (flipH) ix = -ix;
-    if (flipV) iy = -iy;
-
-    ix += srcW / 2.0;
-    iy += srcH / 2.0;
-    return (ix / srcW, iy / srcH);
+    final c = _chain(srcW, srcH).mapNorm(
+      Vec2(nx, ny),
+      from: GeoSpace.output,
+      to: GeoSpace.canonical,
+    )!;
+    return (c.x, c.y);
   }
 
   /// [outputToSourceNorm] 的 Offset 便捷版本
@@ -158,9 +98,6 @@ class CropParams {
   }
 
   /// 正向变换：归一化源图坐标 [0..1] → 归一化输出坐标 [0..1]
-  ///
-  /// 与 [outputToSourceNorm] 互为逆运算
-  /// 用于将污点标记（源图坐标）映射到屏幕显示位置
   (double, double) forwardToOutputNorm(
     double sx,
     double sy,
@@ -168,52 +105,18 @@ class CropParams {
     int srcH,
   ) {
     if (isIdentity) return (sx, sy);
-
-    final swap = orientationSwapsAxes;
-    final ow = swap ? srcH : srcW;
-    final oh = swap ? srcW : srcH;
-
-    // 源图归一化 → 源图像素（以中心为原点）
-    var px = sx * srcW - srcW / 2.0;
-    var py = sy * srcH - srcH / 2.0;
-
-    // flip（逆变换中先 flip，正向也先 flip）
-    if (flipH) px = -px;
-    if (flipV) py = -py;
-
-    // orientation 正向旋转：每步 +90°，与 Canvas.rotate 同向（y 向下时为顺时针）
-    for (int i = 0; i < orientation % 4; i++) {
-      final rx = -py;
-      py = px;
-      px = rx;
-    }
-
-    // straighten 正向旋转
-    if (straighten != 0) {
-      final angle = straighten * math.pi / 180;
-      final cos = math.cos(angle);
-      final sin = math.sin(angle);
-      final rx = px * cos - py * sin;
-      final ry = px * sin + py * cos;
-      px = rx;
-      py = ry;
-    }
-
-    // 加回 oriented 中心
-    px += ow / 2.0;
-    py += oh / 2.0;
-
-    // oriented 像素 → 输出归一化
-    final onx = (px / ow - x) / width;
-    final ony = (py / oh - y) / height;
-    return (onx, ony);
+    final o = _chain(srcW, srcH).mapNorm(
+      Vec2(sx, sy),
+      from: GeoSpace.canonical,
+      to: GeoSpace.output,
+    )!;
+    return (o.x, o.y);
   }
 
-  /// 在裁剪下，输出画面的布局纵横比
+  /// 在裁剪下，输出画面的布局纵横比（取自 GeometryChain 的输出尺寸）
   double outAspectFor(double srcW, double srcH) {
-    final w = orientationSwapsAxes ? srcH : srcW;
-    final h = orientationSwapsAxes ? srcW : srcH;
-    return (w * width) / (h * height);
+    final out = _chain(srcW.round(), srcH.round()).outputSize;
+    return out.width / out.height;
   }
 
   CropParams copyWith({
