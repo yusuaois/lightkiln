@@ -53,9 +53,12 @@ final class OrientStage extends GeoStage {
   Mat2 jac(Vec2 p) => linear;
 }
 
-/// K 段：oriented 空间 → 输出空间。只平移，输出尺寸的取整规则只在这里定义
+/// K 段：oriented 空间 → 输出空间。只做整像素平移，平移和输出尺寸的取整规则只在这里定义
 ///
-/// 输出尺寸 `(round(bw·W_o), round(bh·H_o))`，裁剪框右 / 下边缘的误差 ≤ 0.5 px。
+/// 平移 `(round(bx·W_o), round(by·H_o))`，输出尺寸 `(round(bw·W_o), round(bh·H_o))`：
+/// 左 / 上边缘的误差 ≤ 0.5 px，右 / 下边缘两次取整叠加 ≤ 1 px。
+/// 平移取整是为了不插值：只有方向 / 翻转 / 90° 旋转时，像素中心映射到像素中心，
+/// 裁剪后与原图一样清晰（小数平移会让整张图多一次插值，1 px 细节明显变软）。
 /// 以前 `_cropRect` 把非整数宽的源矩形拉伸到取整后的目标上，多出一个 ≈0.9996 的缩放
 final class CropStage extends GeoStage {
   final Vec2 offset;
@@ -67,7 +70,7 @@ final class CropStage extends GeoStage {
   CropStage._(this.offset, this.outputSize, this.isIdentity);
 
   factory CropStage(CropBox b, double wo, double ho) => CropStage._(
-    Vec2(b.x * wo, b.y * ho),
+    Vec2((b.x * wo).roundToDouble(), (b.y * ho).roundToDouble()),
     Size2i(
       math.max(1, (b.width * wo).round()),
       math.max(1, (b.height * ho).round()),

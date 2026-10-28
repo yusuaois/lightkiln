@@ -600,4 +600,135 @@ void main() {
       expect(bad, isEmpty, reason: '${bad.length} 个配置不满足\n${bad.take(12).join('\n')}');
     }, timeout: const Timeout(Duration(minutes: 5)));
   });
+
+  // 裁剪框的平移取整到整像素：不拉直时像素中心映射到像素中心，不插值
+  group('裁剪段：平移取整到整像素', () {
+    test('平移是整数，左 / 上边缘 ≤ 0.5 px，右 / 下边缘 ≤ 1 px，尺寸规则不变', () {
+      for (final (wo, ho) in [(240, 160), (160, 240), (6024, 4016), (4016, 6024)]) {
+        for (final bx in [0.0, 0.1, 0.1013, 0.2468, 0.4999, 0.73]) {
+          for (final bw in [1 - bx, 0.25, 0.2517]) {
+            if (bx + bw > 1) continue;
+            final b = CropBox(x: bx, y: bx / 2, width: bw, height: bw);
+            final k = CropStage(b, wo.toDouble(), ho.toDouble());
+            final tag = '$wo×$ho box=($bx, ${bx / 2}, $bw)';
+            expect(k.offset.x, k.offset.x.roundToDouble(), reason: tag);
+            expect(k.offset.y, k.offset.y.roundToDouble(), reason: tag);
+            expect((k.offset.x - bx * wo).abs(), lessThanOrEqualTo(0.5), reason: tag);
+            expect((k.offset.y - bx / 2 * ho).abs(), lessThanOrEqualTo(0.5), reason: tag);
+            expect(k.outputSize, Size2i((bw * wo).round(), (bw * ho).round()), reason: tag);
+            final right = k.offset.x + k.outputSize.width;
+            final bottom = k.offset.y + k.outputSize.height;
+            expect((right - (bx + bw) * wo).abs(), lessThanOrEqualTo(1), reason: tag);
+            expect((bottom - (bx / 2 + bw) * ho).abs(), lessThanOrEqualTo(1), reason: tag);
+          }
+        }
+      }
+    });
+
+    // 小数裁剪框（换算成 oriented 像素后不是整数），方向 4 × 翻转 4，不拉直
+    List<CropParams> fractionalCrops() => [
+      for (var q = 0; q < 4; q++)
+        for (final fh in [false, true])
+          for (final fv in [false, true])
+            CropParams(
+              orientation: q,
+              flipH: fh,
+              flipV: fv,
+              x: 0.1013,
+              y: 0.0571,
+              width: 0.7744,
+              height: 0.8129,
+            ),
+    ];
+
+    test('小数裁剪框 ≡ applyCropTransform（16 种，偏差 ≤ 0.01 px）', () async {
+      final bad = <String>[];
+      for (final crop in fractionalCrops()) {
+        final chain = chainOf(paramsOf(crop: crop));
+        final r = await renderCrop(crop);
+        expect((r.w, r.h), (chain.outputSize.width, chain.outputSize.height));
+        final frame = RasterFrame.covering(r.w.toDouble(), r.h.toDouble(), r.w, r.h);
+        var maxErr = 0.0, n = 0;
+        for (var j = 0; j < r.h; j++) {
+          for (var i = 0; i < r.w; i++) {
+            final t = r.texel(i, j);
+            if (t == null || t.$1 < 3 || t.$1 > kW - 4 || t.$2 < 3 || t.$2 > kH - 4) {
+              continue;
+            }
+            final c = chain.toCanonical(frame.centerOf(i, j))!;
+            maxErr = math.max(maxErr, c.distanceTo(Vec2(pixelCenter(t.$1), pixelCenter(t.$2))));
+            n++;
+          }
+        }
+        if (n < 1000 || maxErr > kDelta) {
+          bad.add('${descCrop(crop)}：样本 $n，最大偏差 ${maxErr.toStringAsFixed(4)} px');
+        }
+      }
+      expect(bad, isEmpty, reason: bad.join('\n'));
+    });
+
+    // 1 px 黑白棋盘格只裁剪：小数偏移的对比度与整数偏移相同（不取整时多一次插值，
+    // flutter_tester 上内部像素从 216 / 39 变成 158 / 97）
+    test('1 px 棋盘格：小数偏移的对比度与整数偏移相同', () async {
+      final px = Uint8List(kW * kH * 4);
+      for (var y = 0; y < kH; y++) {
+        for (var x = 0; x < kW; x++) {
+          final o = (y * kW + x) * 4;
+          final v = (x + y).isEven ? 255 : 0;
+          px[o] = v;
+          px[o + 1] = v;
+          px[o + 2] = v;
+          px[o + 3] = 255;
+        }
+      }
+      final board = await _imageFromRgba(px, kW, kH);
+
+      /// 内部像素（离边缘 ≥ 3 px）的 (最小值, 最大值, 平均绝对偏差)
+      Future<(int, int, double)> contrast(CropParams c) async {
+        final img = await applyCropTransform(board, c);
+        final p = await _readRgba(img);
+        final w = img.width, h = img.height;
+        img.dispose();
+        var lo = 255, hi = 0, sum = 0, n = 0;
+        for (var j = 3; j < h - 3; j++) {
+          for (var i = 3; i < w - 3; i++) {
+            final v = p[(j * w + i) * 4];
+            lo = math.min(lo, v);
+            hi = math.max(hi, v);
+            sum += v;
+            n++;
+          }
+        }
+        final mean = sum / n;
+        var dev = 0.0;
+        for (var j = 3; j < h - 3; j++) {
+          for (var i = 3; i < w - 3; i++) {
+            dev += (p[(j * w + i) * 4] - mean).abs();
+          }
+        }
+        return (lo, hi, dev / n);
+      }
+
+      try {
+        for (final q in [0, 1]) {
+          final integer = await contrast(
+            CropParams(orientation: q, x: 0.1, y: 0.05, width: 0.8, height: 0.85),
+          );
+          // oriented 宽高下偏移为 24.4 / 24.6 px 等小数：分别取整到不同的整数
+          for (final (x, y) in [(0.1017, 0.0519), (0.1025, 0.0538), (0.3333, 0.1111)]) {
+            final frac = await contrast(
+              CropParams(orientation: q, x: x, y: y, width: 0.6, height: 0.7),
+            );
+            expect(frac.$1, integer.$1, reason: 'q=$q x=$x y=$y 最小值');
+            expect(frac.$2, integer.$2, reason: 'q=$q x=$x y=$y 最大值');
+            expect(frac.$3, closeTo(integer.$3, 0.5), reason: 'q=$q x=$x y=$y 平均偏差');
+          }
+          // 对比度确实存在（不是整张糊成灰）
+          expect(integer.$2 - integer.$1, greaterThan(150), reason: 'q=$q');
+        }
+      } finally {
+        board.dispose();
+      }
+    });
+  });
 }
