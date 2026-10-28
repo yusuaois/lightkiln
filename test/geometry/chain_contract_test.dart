@@ -370,7 +370,7 @@ void main() {
       expect(poly.rMono, lessThan(1.5 * 1.0), reason: '应在定义域内出现折叠');
       // 沿对角线往外走
       final o = chain.lens.center;
-      final dir = Vec2(kW / 2, kH / 2) * (1 / Vec2(kW / 2, kH / 2).length);
+      final dir = const Vec2(kW / 2, kH / 2) * (1 / const Vec2(kW / 2, kH / 2).length);
       var sawNull = false;
       for (var i = 0; i <= 100; i++) {
         final rOut = 1.2 * i / 100;
@@ -471,6 +471,51 @@ void main() {
         }
       }
       expect(bad, isEmpty, reason: bad.join('\n'));
+    });
+
+    // §3.5.6：geometry_warp.frag 统一处理之前，超出原图的区域钳到边缘、保持不透明
+    test('超出原图的区域：镜头和透视都钳边、不透明', () async {
+      for (final (name, p) in [
+        (
+          '强桶形',
+          paramsOf(
+            lens: const LensCorrectionParams(
+              distortionEnabled: true,
+              distortionK1: -0.3,
+            ),
+          ),
+        ),
+        (
+          '旧滑块的按轴缩放（四边外扩）',
+          paramsOf(
+            persp: const PerspectiveParams(
+              topLeftX: -0.2,
+              topRightX: 0.2,
+              bottomLeftX: -0.2,
+              bottomRightX: 0.2,
+            ),
+          ),
+        ),
+      ]) {
+        final chain = chainOf(p);
+        final r = await renderPipeline(p);
+        final frame = RasterFrame.covering(r.w.toDouble(), r.h.toDouble(), r.w, r.h);
+        var outside = 0;
+        for (var j = 0; j < r.h; j += 3) {
+          for (var i = 0; i < r.w; i += 3) {
+            final c = chain.toCanonical(frame.centerOf(i, j));
+            final t = r.texel(i, j);
+            expect(t, isNotNull, reason: '$name：($i,$j) 不是不透明的');
+            if (c == null || (c.x >= 0 && c.y >= 0 && c.x < kW && c.y < kH)) continue;
+            outside++;
+            // 钳到边缘：取到的纹素在源图边上（具体是哪一个由精度用例负责；强畸变下
+            // lens_correct.frag 只迭代 3 次牛顿，折叠区附近与精确逆差几个像素，见阶段 5b）
+            final onBorder = t!.$1 == 0 || t.$1 == kW - 1 || t.$2 == 0 || t.$2 == kH - 1;
+            expect(onBorder, isTrue, reason: '$name：($i,$j) 映射到 $c，取到 $t');
+          }
+        }
+        expect(outside, greaterThan(50), reason: '$name 应有超出原图的区域');
+      }
     });
 
     // 旧管线里镜头、透视各是一个最近邻 pass：透视读到的是镜头输出的整像素，中间多一次
