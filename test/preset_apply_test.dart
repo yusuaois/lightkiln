@@ -252,6 +252,48 @@ void main() {
     });
   }
 
+  test('保存预设 → 重新加载：曲线一致（.xmp 里是 0..255 整数，误差不超过半级）', () async {
+    const curves = RgbCurves(
+      master: ToneCurve([Offset2(0, 0), Offset2(0.25, 0.3), Offset2(1, 1)]),
+      red: ToneCurve([Offset2(0, 0.1), Offset2(0.6, 0.55), Offset2(1, 0.95)]),
+      green: ToneCurve([
+        Offset2(0, 0),
+        Offset2(0.123, 0.2),
+        Offset2(0.8, 0.85),
+        Offset2(1, 1),
+      ]),
+      blue: ToneCurve([Offset2(0, 0.05), Offset2(1, 0.9)]),
+      luminance: ToneCurve([Offset2(0, 0.1), Offset2(1, 0.9)]),
+    );
+    await container.read(presetNotifierProvider.future);
+    container
+        .read(currentParamsNotifierProvider.notifier)
+        .update(_doc.copyWith(curves: curves));
+    await container
+        .read(presetNotifierProvider.notifier)
+        .saveCurrentAs('Saved Curves');
+
+    // 新容器从预设目录重新读 .xmp
+    final reloaded = (await ProviderContainer().read(
+      presetNotifierProvider.future,
+    )).firstWhere((p) => p.id == 'Saved Curves').params.curves;
+    const tol = 0.5 / 255 + 1e-9;
+    for (final (name, saved, loaded) in [
+      ('master', curves.master, reloaded.master),
+      ('red', curves.red, reloaded.red),
+      ('green', curves.green, reloaded.green),
+      ('blue', curves.blue, reloaded.blue),
+    ]) {
+      expect(loaded.points.length, saved.points.length, reason: name);
+      for (var i = 0; i < saved.points.length; i++) {
+        expect(loaded.points[i].x, closeTo(saved.points[i].x, tol));
+        expect(loaded.points[i].y, closeTo(saved.points[i].y, tol));
+      }
+    }
+    // .xmp 预设不含亮度曲线（Adobe 没有对应字段），应用时保留当前的
+    expect(reloaded.luminance.isIdentity, isTrue);
+  });
+
   test('自定义预设的各类字段确实被解析出来（防止上面的比较变成空比较）', () async {
     final (after, _) = await applyPreset('Test Full');
     expect(after.exposure, -0.7);

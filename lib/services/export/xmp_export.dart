@@ -1,4 +1,5 @@
 import '../../core/models/adjustment_params.dart';
+import '../../core/models/tone_curve.dart';
 
 /// 将 [AdjustmentParams] 序列化为 Lightroom 兼容的 XMP 预设文件内容
 class XmpExport {
@@ -57,11 +58,41 @@ class XmpExport {
       }
     }
 
-    buf.writeln('    />');
+    // 曲线（主 + RGB 分通道，与 XmpImport 对应）；线性的不写，导入时缺省就是线性
+    final curves = {
+      'ToneCurvePV2012': p.curves.master,
+      'ToneCurvePV2012Red': p.curves.red,
+      'ToneCurvePV2012Green': p.curves.green,
+      'ToneCurvePV2012Blue': p.curves.blue,
+    }..removeWhere((_, c) => c.isIdentity);
+    if (curves.isEmpty) {
+      buf.writeln('    />');
+    } else {
+      buf.writeln('>');
+      curves.forEach((tag, c) => _curve(buf, tag, c));
+      buf.writeln('    </rdf:Description>');
+    }
     buf.writeln('  </rdf:RDF>');
     buf.writeln('</x:xmpmeta>');
     buf.writeln('<?xpacket end="w"?>');
     return buf.toString();
+  }
+
+  /// Adobe 曲线：`<rdf:li>输入, 输出</rdf:li>`，0..255 整数。
+  /// 控制点按 x 升序，取整后 x 重合的点只留第一个
+  static void _curve(StringBuffer buf, String tag, ToneCurve c) {
+    buf.writeln('      <crs:$tag>');
+    buf.writeln('        <rdf:Seq>');
+    int? lastX;
+    for (final pt in c.points) {
+      final x = (pt.x * 255).round().clamp(0, 255);
+      if (x == lastX) continue;
+      lastX = x;
+      final y = (pt.y * 255).round().clamp(0, 255);
+      buf.writeln('          <rdf:li>$x, $y</rdf:li>');
+    }
+    buf.writeln('        </rdf:Seq>');
+    buf.writeln('      </crs:$tag>');
   }
 
   static void _attr(StringBuffer buf, String key, double value) {
