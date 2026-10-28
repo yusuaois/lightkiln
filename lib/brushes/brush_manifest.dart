@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/models/adjustment_params.dart';
-import '../core/models/crop_params.dart';
+import '../core/geometry/geometry_chain.dart';
 import '../render/brush/brush_layer_provider.dart';
 import '../state/providers.dart';
 
@@ -43,17 +43,15 @@ import 'history_brush/history_brush_section.dart';
 class OverlayFactoryParams {
   final WidgetRef ref;
   final Size imageDisplaySize;
-  final CropParams crop;
-  final int sourceWidth;
-  final int sourceHeight;
+
+  /// 按 [sourceImage] 所代表的源图尺寸构建的几何链（含镜头、透视）
+  final GeometryChain geometry;
   final ui.Image sourceImage;
 
   const OverlayFactoryParams({
     required this.ref,
     required this.imageDisplaySize,
-    required this.crop,
-    required this.sourceWidth,
-    required this.sourceHeight,
+    required this.geometry,
     required this.sourceImage,
   });
 }
@@ -265,9 +263,7 @@ Widget? _makeSpotRemovalOverlay(OverlayFactoryParams p) {
   if (st.mode != SpotRemoveMode.active && !hasPending) return null;
   return SpotRemoveOverlay(
     imageDisplaySize: p.imageDisplaySize,
-    crop: p.crop,
-    sourceWidth: p.sourceWidth,
-    sourceHeight: p.sourceHeight,
+    geometry: p.geometry,
     sourceImage: p.sourceImage,
   );
 }
@@ -280,9 +276,7 @@ Widget? _makeHealingOverlay(OverlayFactoryParams p) {
   }
   return HealingOverlay(
     imageDisplaySize: p.imageDisplaySize,
-    crop: p.crop,
-    sourceWidth: p.sourceWidth,
-    sourceHeight: p.sourceHeight,
+    geometry: p.geometry,
     sourceImage: p.sourceImage,
     interactive: st.mode == HealingMode.active,
   );
@@ -293,9 +287,7 @@ Widget? _makeSpotHealOverlay(OverlayFactoryParams p) {
   if (st.mode != SpotHealMode.active) return null;
   return SpotHealOverlay(
     imageDisplaySize: p.imageDisplaySize,
-    crop: p.crop,
-    sourceWidth: p.sourceWidth,
-    sourceHeight: p.sourceHeight,
+    geometry: p.geometry,
     sourceImage: p.sourceImage,
   );
 }
@@ -305,9 +297,7 @@ Widget? _makeDodgeBurnOverlay(OverlayFactoryParams p) {
   if (st.brushMode != DodgeBurnBrushMode.active) return null;
   return DodgeBurnOverlay(
     imageDisplaySize: p.imageDisplaySize,
-    crop: p.crop,
-    sourceWidth: p.sourceWidth,
-    sourceHeight: p.sourceHeight,
+    geometry: p.geometry,
     sourceImage: p.sourceImage,
   );
 }
@@ -317,9 +307,7 @@ Widget? _makeSpongeOverlay(OverlayFactoryParams p) {
   if (st.brushMode != SpongeBrushMode.active) return null;
   return SpongeOverlay(
     imageDisplaySize: p.imageDisplaySize,
-    crop: p.crop,
-    sourceWidth: p.sourceWidth,
-    sourceHeight: p.sourceHeight,
+    geometry: p.geometry,
     sourceImage: p.sourceImage,
   );
 }
@@ -330,9 +318,7 @@ Widget? _makeHistoryBrushOverlay(OverlayFactoryParams p) {
   }
   return HistoryBrushOverlay(
     imageDisplaySize: p.imageDisplaySize,
-    crop: p.crop,
-    sourceWidth: p.sourceWidth,
-    sourceHeight: p.sourceHeight,
+    geometry: p.geometry,
     sourceImage: p.sourceImage,
   );
 }

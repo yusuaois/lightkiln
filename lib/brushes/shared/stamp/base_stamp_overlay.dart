@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/models/crop_params.dart';
+import '../../../core/geometry/geometry_chain.dart';
 import '../../../state/providers.dart';
 import '../../../utils/debouncer.dart';
 import '../../../utils/single_pointer_gesture_detector.dart';
@@ -44,9 +44,9 @@ abstract class BaseStampOverlayState<
   // Widget 参数——子类委托给 widget.*
 
   Size get imageDisplaySize;
-  CropParams get crop;
-  int get sourceWidth;
-  int get sourceHeight;
+
+  /// 几何链（含镜头、透视）。marks 在镜头校正后、透视之前的空间
+  GeometryChain get geometry;
   ui.Image? get sourceImage;
 
   // Brush 配置——子类实现
@@ -112,10 +112,8 @@ abstract class BaseStampOverlayState<
     super.initState();
 
     _compositor = StampCompositor<T>(
-      imageDisplaySize: imageDisplaySize,
-      crop: crop,
-      sourceWidth: sourceWidth,
-      sourceHeight: sourceHeight,
+      getImageDisplaySize: () => imageDisplaySize,
+      getGeometry: () => geometry,
       getSourceImage: () => sourceImage,
       logTag: logTag,
       shaderKey: shaderKey,

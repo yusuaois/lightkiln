@@ -3,24 +3,20 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/crop_params.dart';
+import '../../core/geometry/geometry_chain.dart';
 import '../shared/effect/base_effect_overlay.dart';
 import 'spot_heal_state.dart';
 
 /// 污点修复覆盖层——IDW 采样填充缺陷，笔画转为密集重叠圆形 marks
 class SpotHealOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
-  final CropParams crop;
-  final int sourceWidth;
-  final int sourceHeight;
+  final GeometryChain geometry;
   final ui.Image sourceImage;
 
   const SpotHealOverlay({
     super.key,
     required this.imageDisplaySize,
-    required this.crop,
-    required this.sourceWidth,
-    required this.sourceHeight,
+    required this.geometry,
     required this.sourceImage,
   });
 
@@ -35,11 +31,7 @@ class _SpotHealOverlayState extends BaseEffectOverlayState<SpotHealOverlay> {
   @override
   Size get imageDisplaySize => widget.imageDisplaySize;
   @override
-  CropParams get crop => widget.crop;
-  @override
-  int get sourceWidth => widget.sourceWidth;
-  @override
-  int get sourceHeight => widget.sourceHeight;
+  GeometryChain get geometry => widget.geometry;
 
   // 画笔配置
   @override

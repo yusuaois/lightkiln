@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/crop_params.dart';
+import '../../core/geometry/geometry_chain.dart';
 import '../../state/providers.dart';
 import '../shared/stamp/base_stamp_overlay.dart';
 import '../shared/stamp/base_stamp_painter.dart';
@@ -14,17 +14,13 @@ import 'history_brush_state.dart';
 /// 历史记录画笔——从冻结快照恢复像素，通过按钮激活
 class HistoryBrushOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
-  final CropParams crop;
-  final int sourceWidth;
-  final int sourceHeight;
+  final GeometryChain geometry;
   final ui.Image? sourceImage;
 
   const HistoryBrushOverlay({
     super.key,
     required this.imageDisplaySize,
-    required this.crop,
-    required this.sourceWidth,
-    required this.sourceHeight,
+    required this.geometry,
     this.sourceImage,
   });
 
@@ -38,11 +34,7 @@ class _HistoryBrushOverlayState
   @override
   Size get imageDisplaySize => widget.imageDisplaySize;
   @override
-  CropParams get crop => widget.crop;
-  @override
-  int get sourceWidth => widget.sourceWidth;
-  @override
-  int get sourceHeight => widget.sourceHeight;
+  GeometryChain get geometry => widget.geometry;
   @override
   ui.Image? get sourceImage => widget.sourceImage;
 
@@ -149,9 +141,7 @@ class _HistoryBrushOverlayState
         brushRadius: ref.read(historyBrushStateProvider).brushRadius,
         brushHardness: getBrushHardness(ref),
         imageDisplaySize: widget.imageDisplaySize,
-        crop: widget.crop,
-        sourceWidth: widget.sourceWidth,
-        sourceHeight: widget.sourceHeight,
+        geometry: widget.geometry,
         cursorPos: cursorPos,
         cursorSrc: cursorSrc,
         isSampling: false,
@@ -175,9 +165,7 @@ class _HistoryPainter extends BaseStampPainter<HistoryMark> {
     required super.brushRadius,
     required super.brushHardness,
     required super.imageDisplaySize,
-    required super.crop,
-    required super.sourceWidth,
-    required super.sourceHeight,
+    required super.geometry,
     required super.cursorPos,
     required super.cursorSrc,
     required super.isSampling,

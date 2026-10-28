@@ -3,8 +3,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../../core/models/crop_params.dart';
-import '../../../utils/brush_coord_utils.dart';
+import '../../../core/geometry/geometry_chain.dart';
+import '../../../core/geometry/vec.dart';
+import '../../../core/geometry/view_transform.dart';
 import '../../../utils/brush_preview_utils.dart';
 import 'stamp_mark.dart';
 import 'stamp_painter_utils.dart';
@@ -21,9 +22,9 @@ abstract class BaseStampPainter<T extends StampMark> extends CustomPainter {
   /// 当前画面缩放比例，由 overlay 基类在 [buildInteractionWrapper] 中统一注入
   double zoomScale = 1.0;
   final Size imageDisplaySize;
-  final CropParams crop;
-  final int sourceWidth;
-  final int sourceHeight;
+
+  /// marks 在镜头校正后、透视之前的空间（归一化），经透视、方向、裁剪画到屏幕
+  final GeometryChain geometry;
   final Offset? cursorPos;
   final Offset? cursorSrc;
   final bool isSampling;
@@ -43,9 +44,7 @@ abstract class BaseStampPainter<T extends StampMark> extends CustomPainter {
     required this.brushHardness,
     this.zoomScale = 1.0,
     required this.imageDisplaySize,
-    required this.crop,
-    required this.sourceWidth,
-    required this.sourceHeight,
+    required this.geometry,
     required this.cursorPos,
     required this.cursorSrc,
     required this.isSampling,
@@ -60,6 +59,7 @@ abstract class BaseStampPainter<T extends StampMark> extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final view = ChainView(geometry, imageDisplaySize, GeoSpace.lensCorrected);
     final hasComposited = compositedImage != null;
     final srcImg = sourceImage;
 
@@ -67,26 +67,25 @@ abstract class BaseStampPainter<T extends StampMark> extends CustomPainter {
     final offscreen = Canvas(recorder);
 
     if (hasComposited && compositedImage != null) {
-      drawSourceImageCropped(
-        canvas: offscreen,
-        image: compositedImage!,
-        crop: crop,
-        sourceWidth: sourceWidth,
-        sourceHeight: sourceHeight,
-        displaySize: size,
-        paint: _imagePaint,
-      );
+      final img = compositedImage!;
+      final m = view.imageToDisplayMatrix(img.width, img.height);
+      if (m != null) {
+        offscreen.save();
+        offscreen.transform(m.storage);
+        offscreen.drawImage(img, Offset.zero, _imagePaint);
+        offscreen.restore();
+      }
 
       if (strokeMarks.isNotEmpty) {
         final start = compositedCount.clamp(0, strokeMarks.length);
         for (int i = start; i < strokeMarks.length; i++) {
-          _drawStrokeMark(offscreen, compositedImage!, strokeMarks[i]);
+          _drawStrokeMark(offscreen, view, img, strokeMarks[i]);
         }
       }
     } else if (srcImg != null) {
       final allPreview = <T>[...strokeMarks, ...committedMarks];
       for (final mark in allPreview) {
-        _drawStrokeMark(offscreen, srcImg, mark);
+        _drawStrokeMark(offscreen, view, srcImg, mark);
       }
     }
 
@@ -106,14 +105,7 @@ abstract class BaseStampPainter<T extends StampMark> extends CustomPainter {
 
     if (cursorPos == null || cursorSrc == null) return;
 
-    final r = sourceRadiusToScreen(
-      r: brushRadius,
-      srcCenter: cursorSrc!,
-      imageDisplaySize: imageDisplaySize,
-      crop: crop,
-      sourceWidth: sourceWidth,
-      sourceHeight: sourceHeight,
-    );
+    final r = view.spaceLengthToDisplay(brushRadius, cursorSrc!);
 
     final cursorBase = sourceImage;
 
@@ -128,15 +120,14 @@ abstract class BaseStampPainter<T extends StampMark> extends CustomPainter {
           : cloneSource!;
       drawPreviewCursor(
         canvas: canvas,
+        view: view,
         screenPos: cursorPos!,
+        cursorMark: cursorSrc!,
         screenRadius: r,
         srcNorm: previewSrc,
         baseImage: cursorBase,
         brushRadius: brushRadius,
         brushHardness: brushHardness,
-        crop: crop,
-        sourceWidth: sourceWidth,
-        sourceHeight: sourceHeight,
         imagePaint: _imagePaint,
         zoomScale: zoomScale,
       );
@@ -144,61 +135,43 @@ abstract class BaseStampPainter<T extends StampMark> extends CustomPainter {
       drawTargetCursor(canvas, cursorPos!, r, zoomScale);
     }
     if (!isSampling && isPainting && cloneSource != null) {
-      final Offset srcScreen = paintOffset != null
-          ? sourceToScreenNorm(
-              src: Offset(
+      final srcScreen = view.spaceNormToDisplay(
+        paintOffset != null
+            ? Offset(
                 cursorSrc!.dx + paintOffset!.dx,
                 cursorSrc!.dy + paintOffset!.dy,
-              ),
-              imageDisplaySize: imageDisplaySize,
-              crop: crop,
-              sourceWidth: sourceWidth,
-              sourceHeight: sourceHeight,
-            )
-          : sourceToScreenNorm(
-              src: cloneSource!,
-              imageDisplaySize: imageDisplaySize,
-              crop: crop,
-              sourceWidth: sourceWidth,
-              sourceHeight: sourceHeight,
-            );
-      drawSourceCrosshair(canvas, srcScreen, zoomScale);
+              )
+            : cloneSource!,
+      );
+      if (srcScreen != null) drawSourceCrosshair(canvas, srcScreen, zoomScale);
     }
   }
 
-  void _drawStrokeMark(Canvas canvas, ui.Image img, T mark) {
-    final sxRaw = mark.source.dx * img.width;
-    final syRaw = mark.source.dy * img.height;
-    final pr = (mark.radius * img.width).clamp(1.0, img.width / 2.0);
-
-    final screenCenter = sourceToScreenNorm(
-      src: mark.target,
-      imageDisplaySize: imageDisplaySize,
-      crop: crop,
-      sourceWidth: sourceWidth,
-      sourceHeight: sourceHeight,
-    );
-    final screenR = sourceRadiusToScreen(
-      r: mark.radius,
-      srcCenter: mark.target,
-      imageDisplaySize: imageDisplaySize,
-      crop: crop,
-      sourceWidth: sourceWidth,
-      sourceHeight: sourceHeight,
-    );
+  /// 在 marks 空间里画一个图章：Canvas 先变换到「[img] 像素 → 显示」，
+  /// 镜头校正后到屏幕之间的透视、方向、翻转、裁剪都由矩阵完成
+  void _drawStrokeMark(Canvas canvas, ChainView view, ui.Image img, T mark) {
+    final m = view.imageToDisplayMatrix(img.width, img.height);
+    if (m == null) return;
+    final frame = ChainView.imageFrame(img.width, img.height);
+    final src = frame.toPixel(Vec2.fromOffset(mark.source));
+    final dst = frame.toPixel(Vec2.fromOffset(mark.target));
+    final pr = frame
+        .lengthToPixels(mark.radius)
+        .clamp(1.0, img.width / 2.0);
 
     canvas.save();
-    canvasApplyCrop(canvas, screenCenter, crop);
+    canvas.transform(m.storage);
+    canvas.translate(dst.x, dst.y);
 
     final rects = computeOOBRects(
-      sxRaw: sxRaw,
-      syRaw: syRaw,
+      sxRaw: src.x,
+      syRaw: src.y,
       pr: pr,
       imageW: img.width.toDouble(),
       imageH: img.height.toDouble(),
       screenCenterX: 0,
       screenCenterY: 0,
-      screenR: screenR,
+      screenR: pr,
     );
     if (rects == null) {
       canvas.restore();
@@ -210,7 +183,7 @@ abstract class BaseStampPainter<T extends StampMark> extends CustomPainter {
       image: img,
       rects: rects,
       hardness: mark.hardness,
-      screenRadius: screenR,
+      screenRadius: pr,
       imagePaint: _imagePaint,
     );
     canvas.restore();
@@ -233,7 +206,5 @@ abstract class BaseStampPainter<T extends StampMark> extends CustomPainter {
       !listEquals(old.strokeMarks, strokeMarks) ||
       !listEquals(old.committedMarks, committedMarks) ||
       old.imageDisplaySize != imageDisplaySize ||
-      old.crop != crop ||
-      old.sourceWidth != sourceWidth ||
-      old.sourceHeight != sourceHeight;
+      old.geometry != geometry;
 }

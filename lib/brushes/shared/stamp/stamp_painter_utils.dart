@@ -2,7 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import '../../../core/models/crop_params.dart';
+import '../../../core/geometry/vec.dart';
+import '../../../core/geometry/view_transform.dart';
 import '../../../utils/brush_preview_utils.dart';
 
 /// 硬度阈值，≥此值时用 step 替代 smoothstep
@@ -131,49 +132,56 @@ void drawSourceCrosshair(Canvas canvas, Offset pos, double zoomScale) {
 }
 
 /// 预览光标：在屏幕位置显示克隆源图像预览，OOB 区域裁剪，外圈白色边框
+///
+/// 预览在 marks 空间里画（与已提交图章同一个矩阵），[cursorMark] 是光标在 marks
+/// 空间的归一化位置；源区域半径 [brushRadius]，目标圆半径 [brushRadius] / [zoomScale]
 void drawPreviewCursor({
   required Canvas canvas,
+  required ChainView view,
   required Offset screenPos,
+  required Offset cursorMark,
   required double screenRadius,
   required Offset srcNorm,
   required ui.Image baseImage,
   required double brushRadius,
   required double brushHardness,
-  required CropParams crop,
-  required int sourceWidth,
-  required int sourceHeight,
   required Paint imagePaint,
   required double zoomScale,
 }) {
-  final sxRaw = srcNorm.dx * baseImage.width;
-  final syRaw = srcNorm.dy * baseImage.height;
-  final pr = (brushRadius * baseImage.width).clamp(1.0, baseImage.width / 2.0);
+  final m = view.imageToDisplayMatrix(baseImage.width, baseImage.height);
+  final frame = ChainView.imageFrame(baseImage.width, baseImage.height);
+  final src = frame.toPixel(Vec2.fromOffset(srcNorm));
+  final dst = frame.toPixel(Vec2.fromOffset(cursorMark));
+  final pr = frame
+      .lengthToPixels(brushRadius)
+      .clamp(1.0, baseImage.width / 2.0);
 
-  canvas.save();
-  canvasApplyCrop(canvas, screenPos, crop);
-
-  final rects = computeOOBRects(
-    sxRaw: sxRaw,
-    syRaw: syRaw,
-    pr: pr,
-    imageW: baseImage.width.toDouble(),
-    imageH: baseImage.height.toDouble(),
-    screenCenterX: 0,
-    screenCenterY: 0,
-    screenR: screenRadius / zoomScale,
-  );
+  final rects = m == null
+      ? null
+      : computeOOBRects(
+          sxRaw: src.x,
+          syRaw: src.y,
+          pr: pr,
+          imageW: baseImage.width.toDouble(),
+          imageH: baseImage.height.toDouble(),
+          screenCenterX: 0,
+          screenCenterY: 0,
+          screenR: pr / zoomScale,
+        );
   if (rects == null) {
-    canvas.restore();
     drawTargetCursor(canvas, screenPos, screenRadius, zoomScale);
     return;
   }
 
+  canvas.save();
+  canvas.transform(m!.storage);
+  canvas.translate(dst.x, dst.y);
   drawSoftEdgeStamp(
     canvas: canvas,
     image: baseImage,
     rects: rects,
     hardness: brushHardness,
-    screenRadius: screenRadius / zoomScale,
+    screenRadius: pr / zoomScale,
     imagePaint: imagePaint,
   );
   canvas.restore();

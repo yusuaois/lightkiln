@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/models/crop_params.dart';
+import '../../../core/geometry/geometry_chain.dart';
+import '../../../core/geometry/view_transform.dart';
 import '../../../state/providers.dart';
-import '../../../utils/brush_coord_utils.dart';
 import '../../../utils/single_pointer_gesture_detector.dart';
 import 'base_effect_painter.dart';
 import 'effect_gesture_handler.dart';
@@ -19,9 +19,9 @@ abstract class BaseEffectOverlayState<W extends ConsumerStatefulWidget>
   // Widget 属性
 
   Size get imageDisplaySize;
-  CropParams get crop;
-  int get sourceWidth;
-  int get sourceHeight;
+
+  /// 几何链（含镜头、透视）。marks 在镜头校正后、透视之前的空间
+  GeometryChain get geometry;
 
   // 画笔配置
 
@@ -66,15 +66,12 @@ abstract class BaseEffectOverlayState<W extends ConsumerStatefulWidget>
 
   // 坐标变换
 
-  Offset _screenToSourceNorm(Offset screen) {
-    return screenToSourceNorm(
-      screen: screen,
-      imageDisplaySize: imageDisplaySize,
-      crop: crop,
-      sourceWidth: sourceWidth,
-      sourceHeight: sourceHeight,
-    );
-  }
+  /// 屏幕坐标 → marks 空间的归一化坐标（经过裁剪、方向和透视的逆，画面外钳到边缘）
+  Offset _screenToSourceNorm(Offset screen) => ChainView(
+    geometry,
+    imageDisplaySize,
+    GeoSpace.lensCorrected,
+  ).displayToSpaceNorm(screen)!;
 
   // 手势处理
 
@@ -160,9 +157,7 @@ abstract class BaseEffectOverlayState<W extends ConsumerStatefulWidget>
         zoomScale: zoomScale,
         cursorColor: cursorColor,
         imageDisplaySize: imageDisplaySize,
-        crop: crop,
-        sourceWidth: sourceWidth,
-        sourceHeight: sourceHeight,
+        geometry: geometry,
       ),
     );
   }

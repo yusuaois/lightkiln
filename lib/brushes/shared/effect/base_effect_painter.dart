@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../../core/models/crop_params.dart';
-import '../../../utils/brush_coord_utils.dart';
+import '../../../core/geometry/geometry_chain.dart';
+import '../../../core/geometry/view_transform.dart';
 
 /// 效果画笔 Painter 基类：笔画路径 + 单点圆 + 光标环
 class BaseEffectPainter extends CustomPainter {
@@ -14,9 +14,9 @@ class BaseEffectPainter extends CustomPainter {
   final double zoomScale;
   final Color cursorColor;
   final Size imageDisplaySize;
-  final CropParams crop;
-  final int sourceWidth;
-  final int sourceHeight;
+
+  /// 笔画点在镜头校正后、透视之前的空间（归一化）
+  final GeometryChain geometry;
 
   BaseEffectPainter({
     required this.strokePoints,
@@ -27,13 +27,12 @@ class BaseEffectPainter extends CustomPainter {
     this.zoomScale = 1.0,
     required this.cursorColor,
     required this.imageDisplaySize,
-    required this.crop,
-    required this.sourceWidth,
-    required this.sourceHeight,
+    required this.geometry,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
+    final view = ChainView(geometry, imageDisplaySize, GeoSpace.lensCorrected);
     if (strokePoints.length > 1) {
       final strokePaint = Paint()
         ..color = cursorColor.withValues(alpha: 0.188)
@@ -43,41 +42,30 @@ class BaseEffectPainter extends CustomPainter {
         ..strokeWidth = brushNorm * 2.0 * imageDisplaySize.width / zoomScale;
 
       final path = Path();
-      final first = sourceToScreenNorm(
-        src: strokePoints.first,
-        imageDisplaySize: imageDisplaySize,
-        crop: crop,
-        sourceWidth: sourceWidth,
-        sourceHeight: sourceHeight,
-      );
-      path.moveTo(first.dx, first.dy);
-      for (int i = 1; i < strokePoints.length; i++) {
-        final pt = sourceToScreenNorm(
-          src: strokePoints[i],
-          imageDisplaySize: imageDisplaySize,
-          crop: crop,
-          sourceWidth: sourceWidth,
-          sourceHeight: sourceHeight,
-        );
-        path.lineTo(pt.dx, pt.dy);
+      var started = false;
+      for (final p in strokePoints) {
+        final pt = view.spaceNormToDisplay(p);
+        if (pt == null) continue;
+        if (started) {
+          path.lineTo(pt.dx, pt.dy);
+        } else {
+          path.moveTo(pt.dx, pt.dy);
+          started = true;
+        }
       }
       canvas.drawPath(path, strokePaint);
     } else if (strokePoints.length == 1) {
       final fillPaint = Paint()
         ..color = cursorColor.withValues(alpha: 0.188)
         ..style = PaintingStyle.fill;
-      final c = sourceToScreenNorm(
-        src: strokePoints.first,
-        imageDisplaySize: imageDisplaySize,
-        crop: crop,
-        sourceWidth: sourceWidth,
-        sourceHeight: sourceHeight,
-      );
-      canvas.drawCircle(
-        c,
-        brushNorm * imageDisplaySize.width / zoomScale,
-        fillPaint,
-      );
+      final c = view.spaceNormToDisplay(strokePoints.first);
+      if (c != null) {
+        canvas.drawCircle(
+          c,
+          brushNorm * imageDisplaySize.width / zoomScale,
+          fillPaint,
+        );
+      }
     }
 
     // 光标环
@@ -103,6 +91,7 @@ class BaseEffectPainter extends CustomPainter {
         brushNorm != old.brushNorm ||
         zoomScale != old.zoomScale ||
         cursorColor != old.cursorColor ||
-        imageDisplaySize != old.imageDisplaySize;
+        imageDisplaySize != old.imageDisplaySize ||
+        geometry != old.geometry;
   }
 }

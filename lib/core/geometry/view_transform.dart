@@ -4,7 +4,75 @@ import 'dart:ui' show Offset, Rect, Size;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show Matrix4, MatrixUtils;
 
+import 'geometry_chain.dart';
+import 'raster_frame.dart';
 import 'vec.dart';
+
+/// 显示坐标 ↔ 链上某个空间 [space] 的归一化坐标
+///
+/// overlay 用它把手势换算到数据所在的空间、把数据画回屏幕。例如旧管线的像素画笔
+/// marks 在 [GeoSpace.lensCorrected]（镜头校正后、透视之前），换算要经过透视的逆
+@immutable
+final class ChainView {
+  final GeometryChain chain;
+  final ViewTransform view;
+  final GeoSpace space;
+
+  ChainView(this.chain, Size displaySize, this.space)
+    : view = ViewTransform(
+        outputSize: chain.sizeOf(GeoSpace.output),
+        displaySize: displaySize,
+      );
+
+  /// 显示坐标 → [space] 归一化坐标。[clampToOutput] 时先钳到输出画面内。
+  /// 落在定义域外返回 null
+  Offset? displayToSpaceNorm(Offset d, {bool clampToOutput = true}) {
+    var n = view.displayToOutputNorm(d);
+    if (clampToOutput) {
+      n = Offset(n.dx.clamp(0.0, 1.0), n.dy.clamp(0.0, 1.0));
+    }
+    return chain
+        .mapNorm(Vec2.fromOffset(n), from: GeoSpace.output, to: space)
+        ?.toOffset();
+  }
+
+  /// [space] 归一化坐标 → 显示坐标；落到地平线以外返回 null
+  Offset? spaceNormToDisplay(Offset n) {
+    final o = chain.mapNorm(
+      Vec2.fromOffset(n),
+      from: space,
+      to: GeoSpace.output,
+    );
+    return o == null ? null : view.outputNormToDisplay(o.toOffset());
+  }
+
+  /// [space] 里以 [center] 为起点、沿 x 方向长 [r]（相对 [space] 的宽）的线段，
+  /// 在显示上的长度（局部线性化）
+  double spaceLengthToDisplay(double r, Offset center) {
+    final p = chain.normToPx(space, Vec2.fromOffset(center));
+    final j = chain.jacobian(p, from: space, to: GeoSpace.output);
+    if (j == null) return 0;
+    final len = chain.normToPx(space, Vec2(r, 0)).x;
+    return view.outputLengthToDisplay(j.transform(Vec2(len, 0)).length);
+  }
+
+  /// 覆盖整个 [space] 的 [width]×[height] 位图（像素坐标）→ 显示坐标的 Canvas 矩阵。
+  /// [space] 到输出之间有非恒等的镜头段时返回 null
+  Matrix4? imageToDisplayMatrix(int width, int height) {
+    final toOutput = chain.canvasMatrix(from: space, to: GeoSpace.output);
+    if (toOutput == null) return null;
+    final sz = chain.sizeOf(space);
+    return view.outputToDisplayMatrix()
+      ..multiply(toOutput)
+      ..multiply(
+        Matrix4.diagonal3Values(sz.width / width, sz.height / height, 1),
+      );
+  }
+
+  /// 归一化坐标 ↔ [width]×[height] 位图像素坐标
+  static RasterFrame imageFrame(int width, int height) =>
+      RasterFrame.covering(1, 1, width, height);
+}
 
 /// 输出空间 ↔ 显示 ↔ 屏幕。overlay 的手势、光标、手柄都只从这里取变换
 ///

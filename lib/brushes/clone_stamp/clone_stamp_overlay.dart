@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/crop_params.dart';
+import '../../core/geometry/geometry_chain.dart';
 import 'clone_stamp_model.dart';
 import 'clone_stamp_state.dart';
 import '../shared/brush_hashes.dart';
@@ -17,17 +17,13 @@ import '../../state/providers.dart';
 /// 拖拽期间在 Canvas 上绘制硬边预览，松手后提交管线做柔边混合
 class SpotRemoveOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
-  final CropParams crop;
-  final int sourceWidth;
-  final int sourceHeight;
+  final GeometryChain geometry;
   final ui.Image? sourceImage;
 
   const SpotRemoveOverlay({
     super.key,
     required this.imageDisplaySize,
-    required this.crop,
-    required this.sourceWidth,
-    required this.sourceHeight,
+    required this.geometry,
     this.sourceImage,
   });
 
@@ -41,11 +37,7 @@ class _SpotRemoveOverlayState
   @override
   Size get imageDisplaySize => widget.imageDisplaySize;
   @override
-  CropParams get crop => widget.crop;
-  @override
-  int get sourceWidth => widget.sourceWidth;
-  @override
-  int get sourceHeight => widget.sourceHeight;
+  GeometryChain get geometry => widget.geometry;
   @override
   ui.Image? get sourceImage => widget.sourceImage;
 
@@ -159,9 +151,7 @@ class _SpotRemoveOverlayState
         brushRadius: state.brushRadius,
         brushHardness: state.brushHardness,
         imageDisplaySize: widget.imageDisplaySize,
-        crop: widget.crop,
-        sourceWidth: widget.sourceWidth,
-        sourceHeight: widget.sourceHeight,
+        geometry: widget.geometry,
         cursorPos: cursorPos,
         cursorSrc: cursorSrc,
         isSampling: isSampling,
@@ -185,9 +175,7 @@ class _SpotPainter extends BaseStampPainter<SpotMark> {
     required super.brushRadius,
     required super.brushHardness,
     required super.imageDisplaySize,
-    required super.crop,
-    required super.sourceWidth,
-    required super.sourceHeight,
+    required super.geometry,
     required super.cursorPos,
     required super.cursorSrc,
     required super.isSampling,

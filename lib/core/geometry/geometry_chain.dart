@@ -278,6 +278,16 @@ final class GeometryChain {
   /// 几何指纹（缓存键用）
   int get fp => Object.hash(source, params);
 
+  /// 同一份源尺寸和参数构建的链相等（各段都由它们推出）
+  @override
+  bool operator ==(Object other) =>
+      other is GeometryChain &&
+      other.source == source &&
+      other.params == params;
+
+  @override
+  int get hashCode => fp;
+
   /// 某个空间的像素尺寸
   Size sizeOf(GeoSpace s) => switch (s) {
     GeoSpace.canonical ||

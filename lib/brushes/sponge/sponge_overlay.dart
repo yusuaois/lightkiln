@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/crop_params.dart';
+import '../../core/geometry/geometry_chain.dart';
 import 'sponge_model.dart';
 import '../shared/effect/base_effect_overlay.dart';
 import 'sponge_state.dart';
@@ -11,17 +11,13 @@ import 'sponge_state.dart';
 /// 海绵工具覆盖层——自由绘制饱和/去饱和
 class SpongeOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
-  final CropParams crop;
-  final int sourceWidth;
-  final int sourceHeight;
+  final GeometryChain geometry;
   final ui.Image sourceImage;
 
   const SpongeOverlay({
     super.key,
     required this.imageDisplaySize,
-    required this.crop,
-    required this.sourceWidth,
-    required this.sourceHeight,
+    required this.geometry,
     required this.sourceImage,
   });
 
@@ -37,11 +33,7 @@ class _SpongeOverlayState extends BaseEffectOverlayState<SpongeOverlay> {
   @override
   Size get imageDisplaySize => widget.imageDisplaySize;
   @override
-  CropParams get crop => widget.crop;
-  @override
-  int get sourceWidth => widget.sourceWidth;
-  @override
-  int get sourceHeight => widget.sourceHeight;
+  GeometryChain get geometry => widget.geometry;
 
   // 画笔配置
   @override

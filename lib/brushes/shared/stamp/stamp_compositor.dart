@@ -3,9 +3,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/models/crop_params.dart';
+import '../../../core/geometry/geometry_chain.dart';
+import '../../../core/geometry/view_transform.dart';
 import '../../../state/providers.dart';
-import '../../../utils/brush_coord_utils.dart';
 import '../../../utils/brush_preview_utils.dart';
 import '../../../utils/shader_pass_util.dart';
 import 'spot_data_texture.dart';
@@ -17,10 +17,8 @@ import 'stamp_mark.dart';
 /// 所有需要 [WidgetRef] 的方法接受 [ref] 参数
 class StampCompositor<T extends StampMark> {
   StampCompositor({
-    required this.imageDisplaySize,
-    required this.crop,
-    required this.sourceWidth,
-    required this.sourceHeight,
+    required this.getImageDisplaySize,
+    required this.getGeometry,
     required this.getSourceImage,
     required this.logTag,
     required this.shaderKey,
@@ -29,10 +27,9 @@ class StampCompositor<T extends StampMark> {
     this.getHistorySourceImage,
   });
 
-  final Size imageDisplaySize;
-  final CropParams crop;
-  final int sourceWidth;
-  final int sourceHeight;
+  /// 取当前值而不是构造时的值：overlay 存活期间显示尺寸、裁剪、透视都可能变
+  final Size Function() getImageDisplaySize;
+  final GeometryChain Function() getGeometry;
   final ui.Image? Function() getSourceImage;
   final String logTag;
   final String shaderKey;
@@ -48,14 +45,14 @@ class StampCompositor<T extends StampMark> {
   bool compositing = false;
   static const _kCompositeBatchSize = 8;
 
-  /// 屏幕坐标 → 源图归一化坐标
-  Offset screenToSource(Offset screen) => screenToSourceNorm(
-    screen: screen,
-    imageDisplaySize: imageDisplaySize,
-    crop: crop,
-    sourceWidth: sourceWidth,
-    sourceHeight: sourceHeight,
-  );
+  /// 屏幕坐标 → marks 所在空间（镜头校正后、透视之前）的归一化坐标
+  ///
+  /// 经过裁剪、方向和透视的逆；落在显示区外时先钳到画面边缘。画面内的点透视逆总有定义
+  Offset screenToSource(Offset screen) => ChainView(
+    getGeometry(),
+    getImageDisplaySize(),
+    GeoSpace.lensCorrected,
+  ).displayToSpaceNorm(screen)!;
 
   /// 释放 compositedImage
   void disposeComposited() {
@@ -84,13 +81,14 @@ class StampCompositor<T extends StampMark> {
     compositing = true;
 
     final allNew = strokeMarks.sublist(compositedCount);
+    final source = getGeometry().source;
     final validMarks = allNew.where((m) {
       return !isMarkSourceFullyOOB(
         sourceX: m.source.dx,
         sourceY: m.source.dy,
         radius: m.radius,
-        imageWidth: sourceWidth.toDouble(),
-        imageHeight: sourceHeight.toDouble(),
+        imageWidth: source.width.toDouble(),
+        imageHeight: source.height.toDouble(),
       );
     }).toList();
 

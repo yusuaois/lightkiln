@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/crop_params.dart';
+import '../../core/geometry/geometry_chain.dart';
 import 'dodge_burn_model.dart';
 import '../shared/effect/base_effect_overlay.dart';
 import 'dodge_burn_state.dart';
@@ -11,17 +11,13 @@ import 'dodge_burn_state.dart';
 /// 加深减淡覆盖层——Screen/Multiply 混合 + 三色调范围
 class DodgeBurnOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
-  final CropParams crop;
-  final int sourceWidth;
-  final int sourceHeight;
+  final GeometryChain geometry;
   final ui.Image sourceImage;
 
   const DodgeBurnOverlay({
     super.key,
     required this.imageDisplaySize,
-    required this.crop,
-    required this.sourceWidth,
-    required this.sourceHeight,
+    required this.geometry,
     required this.sourceImage,
   });
 
@@ -37,11 +33,7 @@ class _DodgeBurnOverlayState extends BaseEffectOverlayState<DodgeBurnOverlay> {
   @override
   Size get imageDisplaySize => widget.imageDisplaySize;
   @override
-  CropParams get crop => widget.crop;
-  @override
-  int get sourceWidth => widget.sourceWidth;
-  @override
-  int get sourceHeight => widget.sourceHeight;
+  GeometryChain get geometry => widget.geometry;
 
   // 画笔配置
   @override

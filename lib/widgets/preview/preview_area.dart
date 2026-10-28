@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/raw_formats.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/models/crop_params.dart';
+import '../../core/models/geometry_adapter.dart';
 import '../../core/models/perspective_params.dart';
 import '../../screens/folder_import_screen.dart';
 import '../../state/providers.dart';
@@ -533,9 +534,10 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       OverlayFactoryParams(
         ref: ref,
         imageDisplaySize: displaySize,
-        crop: params.crop,
-        sourceWidth: state.uiImage.width,
-        sourceHeight: state.uiImage.height,
+        geometry: params.geometryChain(
+          state.uiImage.width,
+          state.uiImage.height,
+        ),
         sourceImage: overlaySource,
       ),
     );
