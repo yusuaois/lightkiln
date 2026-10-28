@@ -1,5 +1,5 @@
 // 应用预设：只改 .xmp 预设能表达的全局参数，其余编辑原样保留；
-// 「原图」重置全部调色参数，只保留几何、局部调整和修饰笔画
+// 「原图」重置全部调色参数，只保留几何、局部调整、修饰笔画和超分设置
 //
 // 走真实调用路径：PresetNotifier.build 把内置 .xmp 释放到临时「文档目录」再解析，
 // apply() 经 currentParamsNotifierProvider.update 写入当前参数。
@@ -121,6 +121,7 @@ final _doc = AdjustmentParams(
   ),
   perspective: const PerspectiveParams(topLeftX: 0.05, topRightX: 0.95),
   srEnabled: true,
+  srScale: 4, // 只为和默认值不同，检验「原图」保留它
   brushMarks: {
     'spot_removal': [
       SpotMark(
@@ -191,7 +192,7 @@ void main() {
     ];
   }
 
-  test('「原图」：调色参数全部回到中性值，只保留几何、局部调整和修饰笔画', () async {
+  test('「原图」：调色参数全部回到中性值，只保留几何、局部调整、修饰笔画和超分设置', () async {
     final (after, _) = await applyPreset('origin');
     const kept = {
       'crop',
@@ -199,6 +200,8 @@ void main() {
       'perspective',
       'locals',
       'brushMarks', // toJson 里也包含读不懂的 marks
+      'srEnabled', // 超分决定导出尺寸，不属于调色
+      'srScale',
     };
     final a = after.toJson(),
         d = _doc.toJson(),
@@ -209,13 +212,10 @@ void main() {
     ], isEmpty);
     expect(after.unknownBrushMarks, _doc.unknownBrushMarks);
     // 文档里这些参数确实不是中性值，上面的比较不是空比较
-    expect(
-      [
-        for (final k in n.keys)
-          if (jsonEncode(d[k]) == jsonEncode(n[k])) k,
-      ],
-      ['srScale'],
-    );
+    expect([
+      for (final k in n.keys)
+        if (jsonEncode(d[k]) == jsonEncode(n[k])) k,
+    ], isEmpty);
   });
 
   for (final id in ['Test Full', 'Kodak Tri-X 400']) {

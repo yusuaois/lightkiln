@@ -35,8 +35,9 @@ class Preset {
 
   /// 把预设应用到 [current]。
   ///
-  /// [resetsAll]（「原图」）：除了几何（裁剪、镜头校正、透视）、局部调整和
-  /// 修饰笔画（画笔 marks，包括读不懂的），其余参数全部取 [params]。
+  /// [resetsAll]（「原图」）：除了几何（裁剪、镜头校正、透视）、局部调整、
+  /// 修饰笔画（画笔 marks，包括读不懂的）和超分设置，其余参数全部取 [params]。
+  /// 超分决定导出尺寸、不属于调色，回到「没调过色」时不该被关掉。
   ///
   /// 普通预设：只替换 .xmp 预设能表达的全局参数，也就是 [XmpImport.parse]
   /// 映射的字段（预设里没写的取中性值，预设之间不叠加）。
@@ -51,6 +52,8 @@ class Preset {
           locals: current.locals,
           brushMarks: current.brushMarks,
           unknownBrushMarks: current.unknownBrushMarks,
+          srEnabled: current.srEnabled,
+          srScale: current.srScale,
         )
       : current.copyWith(
           exposure: params.exposure,
