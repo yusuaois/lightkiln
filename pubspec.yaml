@@ -103,3 +103,4 @@ flutter:
     - assets/shaders/brushes/dodge_burn.frag
     - assets/shaders/brushes/sponge.frag
     - assets/shaders/brushes/history_brush.frag
+    - assets/shaders/probe/shader_capability_probe.frag
