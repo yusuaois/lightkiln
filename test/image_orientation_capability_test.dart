@@ -6,6 +6,7 @@
 // - JPEG、WebP：应用全部 8 种方向；targetWidth 指的是摆正之后的宽
 // - PNG（eXIf 块）：不应用
 // - TIFF：Windows 能解码，不应用方向；Android 解码失败（Invalid image data）
+// - ui.ImageDescriptor.encoded 的宽高与解码结果一致（已经应用方向）
 // - package:image 的 decodeJpg 会把方向烘焙进像素并清掉 Orientation 标签，
 //   decodeJpgExif 才读得到原值
 //
@@ -123,6 +124,18 @@ void main() {
           expect(await _decode(_bytes('o$o.tif')), unrotated);
         });
       }
+    }
+  });
+
+  test('ImageDescriptor 的宽高与解码结果一致（不解码全图就能拿到 S0 尺寸）', () async {
+    for (final name in ['o1.jpg', 'o6.jpg', 'o8.jpg', 'o5.webp', 'o7.webp', 'o6.png']) {
+      final bytes = _bytes(name);
+      final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
+      final d = await ui.ImageDescriptor.encoded(buf);
+      final size = '${d.width}x${d.height}';
+      d.dispose();
+      buf.dispose();
+      expect(size, (await _decode(bytes)).split(':').first, reason: name);
     }
   });
 
