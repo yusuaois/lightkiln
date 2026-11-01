@@ -73,7 +73,13 @@ class SidecarService {
     }
     switch (decoded) {
       case _DecodeFailed(:final failure, :final detail):
-        return _readFailed(rawPath, failure, detail);
+        // 内容本身读不懂：记下指纹，放弃时只改名这一份
+        return _readFailed(
+          rawPath,
+          failure,
+          detail,
+          fingerprint: SidecarFingerprint.ofBytes(bytes),
+        );
       case _DecodeOk(:final data, :final missingAssets):
         if (missingAssets.isNotEmpty) {
           debugPrint(
@@ -87,11 +93,74 @@ class SidecarService {
   static SidecarData _readFailed(
     String rawPath,
     SidecarReadFailure failure,
-    String detail,
-  ) {
+    String detail, {
+    SidecarFingerprint? fingerprint,
+  }) {
     debugPrint('[Sidecar] 读取失败 $rawPath（${failure.name}）：$detail；原文件不会被覆盖');
-    _notices.add(SidecarReadFailedNotice(rawPath, failure, detail));
-    return SidecarData.failed(failure, detail);
+    final data = SidecarData.failed(failure, detail, fingerprint: fingerprint);
+    _notices.add(
+      SidecarReadFailedNotice(
+        rawPath,
+        failure,
+        detail,
+        canDiscard: data.canDiscard,
+      ),
+    );
+    return data;
+  }
+
+  /// 放弃读不懂的 sidecar（[SidecarData.canDiscard]）：原文件改名为
+  /// `.corrupt-<时间戳>` 保留，之后这张图按「没有 sidecar」保存。磁盘上的文件
+  /// 必须还是读失败时的那一份（[expected]），否则返回 [SidecarWriteConflict]，
+  /// 什么都不动
+  static Future<SidecarWriteResult> discardUnreadable(
+    String rawPath, {
+    required SidecarFingerprint expected,
+  }) async {
+    final path = sidecarPath(rawPath);
+    SidecarWriteResult result;
+    try {
+      final found = await _fingerprintOf(path);
+      result = found != expected
+          ? SidecarWriteConflict(found)
+          : SidecarDiscarded(await _quarantine(path, DateTime.now()));
+    } on FileSystemException catch (e) {
+      result = _fsFailure(e);
+    } catch (e) {
+      result = SidecarWriteFailed('$e');
+    }
+    _report(rawPath, result);
+    return result;
+  }
+
+  /// 原文件改名为 `.corrupt-<时间戳>`；选区栅格的旁路目录改成同样的后缀一起保留
+  /// （否则下一次保存会把它们当成没人引用的文件清掉）。返回 JSON 的新路径
+  static Future<String> _quarantine(String path, DateTime now) async {
+    final movedTo = await SidecarEnvelope.quarantine(path, now);
+    final assets = Directory(AssetStore(path).dirPath);
+    if (await assets.exists()) {
+      await assets.rename('${assets.path}${movedTo.substring(path.length)}');
+    }
+    return movedTo;
+  }
+
+  static Future<SidecarFingerprint> _fingerprintOf(String path) async {
+    try {
+      return SidecarFingerprint.ofBytes(await AtomicFile.readBytes(path));
+    } on PathNotFoundException {
+      return SidecarFingerprint.absent;
+    }
+  }
+
+  static SidecarWriteFailed _fsFailure(FileSystemException e) {
+    // 不带 e.path：tmp 文件名是随机的，消息要稳定才能去重提示
+    final os = e.osError;
+    return SidecarWriteFailed(
+      os == null
+          ? e.message
+          : '${e.message}: ${os.message.trim()} (${os.errorCode})',
+      osErrorCode: os?.errorCode,
+    );
   }
 
   /// 写 sidecar。磁盘上的文件必须与 [expected]（读到时的指纹，或上一次写入
@@ -128,15 +197,8 @@ class SidecarService {
 
   /// 磁盘上现在的指纹（测试用：绕过「读到时的指纹」直接写）
   @visibleForTesting
-  static Future<SidecarFingerprint> fingerprintOnDisk(String rawPath) async {
-    try {
-      return SidecarFingerprint.ofBytes(
-        await AtomicFile.readBytes(sidecarPath(rawPath)),
-      );
-    } on PathNotFoundException {
-      return SidecarFingerprint.absent;
-    }
-  }
+  static Future<SidecarFingerprint> fingerprintOnDisk(String rawPath) =>
+      _fingerprintOf(sidecarPath(rawPath));
 
   static void _report(String rawPath, SidecarWriteResult result) {
     switch (result) {
@@ -163,6 +225,10 @@ class SidecarService {
         }
       case SidecarDeleted():
         _lastWriteFailure.remove(rawPath);
+      case SidecarDiscarded(:final movedTo):
+        _lastWriteFailure.remove(rawPath);
+        debugPrint('[Sidecar] 放弃读不懂的 $rawPath，原文件已改名为 $movedTo');
+        _notices.add(SidecarQuarantinedNotice(rawPath, movedTo));
     }
   }
 
@@ -309,7 +375,7 @@ class SidecarService {
         if (failure == SidecarReadFailure.newerVersion) {
           return SidecarWriteFailed('sidecar 由更新的版本写出（$detail），不覆盖');
         }
-        quarantinedTo = await SidecarEnvelope.quarantine(path, now);
+        quarantinedTo = await _quarantine(path, now);
         old = null;
       }
       final oldOk = old as _DecodeOk?;
@@ -389,14 +455,7 @@ class SidecarService {
         quarantinedTo: quarantinedTo,
       );
     } on FileSystemException catch (e) {
-      // 不带 e.path：tmp 文件名是随机的，消息要稳定才能去重提示
-      final os = e.osError;
-      return SidecarWriteFailed(
-        os == null
-            ? e.message
-            : '${e.message}: ${os.message.trim()} (${os.errorCode})',
-        osErrorCode: os?.errorCode,
-      );
+      return _fsFailure(e);
     } catch (e) {
       return SidecarWriteFailed('$e');
     }
@@ -426,7 +485,11 @@ enum SidecarReadFailure {
   newerVersion,
 
   /// JSON 能解析，但已知字段的结构或类型不对
-  invalidContent,
+  invalidContent;
+
+  /// 文件内容本身读不懂（损坏），用户可以放弃它重新开始。暂时读不出、由更新的
+  /// 版本写出的文件可能是好的，不能放弃
+  bool get canDiscard => this == corrupt || this == invalidContent;
 }
 
 /// sidecar JSON 在磁盘上的指纹：不存在，或文件字节的 sha256。
@@ -445,7 +508,7 @@ class SidecarData {
   final int rating;
   final ShotFlag flag;
 
-  /// 读到的文件的指纹；读失败时为 null
+  /// 读到的文件的指纹。读失败时只有内容读不懂（读到了字节）才有
   final SidecarFingerprint? fingerprint;
 
   /// 非 null 表示整份文件读不出来：params 等为默认值，原文件不会被覆盖
@@ -460,13 +523,18 @@ class SidecarData {
   }) : failure = null,
        failureDetail = null;
 
-  const SidecarData.failed(SidecarReadFailure this.failure, this.failureDetail)
-    : params = AdjustmentParams.neutral,
-      rating = 0,
-      flag = ShotFlag.none,
-      fingerprint = null;
+  const SidecarData.failed(
+    SidecarReadFailure this.failure,
+    this.failureDetail, {
+    this.fingerprint,
+  }) : params = AdjustmentParams.neutral,
+       rating = 0,
+       flag = ShotFlag.none;
 
   bool get readFailed => failure != null;
+
+  /// 读失败、且是这份文件的内容读不懂：可以放弃它（[SidecarService.discardUnreadable]）
+  bool get canDiscard => (failure?.canDiscard ?? false) && fingerprint != null;
 }
 
 sealed class SidecarWriteResult {
@@ -495,6 +563,13 @@ class SidecarWriteConflict extends SidecarWriteResult {
   const SidecarWriteConflict(this.found);
 }
 
+/// 读不懂的 sidecar 已放弃：原文件改名保留，磁盘上不再有 sidecar
+class SidecarDiscarded extends SidecarWriteResult {
+  /// 原文件被改名到的位置（`.corrupt-<时间戳>`）
+  final String movedTo;
+  const SidecarDiscarded(this.movedTo);
+}
+
 /// 没有写，也没有要保存的内容（原文件读不出且请求是全默认值）
 class SidecarWriteSkipped extends SidecarWriteResult {
   final String reason;
@@ -517,7 +592,15 @@ sealed class SidecarNotice {
 class SidecarReadFailedNotice extends SidecarNotice {
   final SidecarReadFailure failure;
   final String detail;
-  const SidecarReadFailedNotice(super.rawPath, this.failure, this.detail);
+
+  /// 文件内容读不懂，可以提供「放弃损坏的文件，重新开始」
+  final bool canDiscard;
+  const SidecarReadFailedNotice(
+    super.rawPath,
+    this.failure,
+    this.detail, {
+    this.canDiscard = false,
+  });
 }
 
 class SidecarWriteFailedNotice extends SidecarNotice {

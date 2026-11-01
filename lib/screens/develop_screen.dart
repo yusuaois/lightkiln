@@ -358,16 +358,43 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     );
   }
 
+  /// [extraAction]：SnackBar 只能放一个 action，第二个按钮放在文字下方
   void _snack(
     String msg, {
     bool floating = false,
     int seconds = 4,
     SnackBarAction? action,
+    ({String label, VoidCallback onPressed})? extraAction,
   }) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    final theme = Theme.of(context);
+    messenger.showSnackBar(
       SnackBar(
-        content: Text(msg),
+        content: extraAction == null
+            ? Text(msg)
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(msg),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor:
+                            theme.snackBarTheme.actionTextColor ??
+                            theme.colorScheme.inversePrimary,
+                      ),
+                      onPressed: () {
+                        messenger.hideCurrentSnackBar();
+                        extraAction.onPressed();
+                      },
+                      child: Text(extraAction.label),
+                    ),
+                  ),
+                ],
+              ),
         behavior: floating ? SnackBarBehavior.floating : SnackBarBehavior.fixed,
         duration: Duration(seconds: seconds),
         action: action,
@@ -444,6 +471,14 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
                 onPressed: () => ref
                     .read(sidecarSyncProvider.notifier)
                     .reload(notice.rawPath),
+              )
+            : null,
+        // 只对内容读不懂（损坏）的文件：暂时读不出、对不上的原文件可能是好的
+        extraAction: notice is SidecarReadFailedNotice && notice.canDiscard
+            ? (
+                label: tr('sidecarDiscard'),
+                onPressed: () =>
+                    confirmDiscardCorruptSidecar(context, ref, notice.rawPath),
               )
             : null,
       );

@@ -1,6 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/theme/app_colors.dart';
 import '../../core/models/tethered_shot.dart';
@@ -9,6 +10,34 @@ import '../../services/ai/ai_color_service.dart';
 import '../../state/providers.dart';
 
 typedef _Marks = ({String path, int rating, ShotFlag flag});
+
+/// 「放弃损坏的文件，重新开始」：确认后原文件改名为 `.corrupt-<时间戳>` 保留，
+/// 这张图恢复正常保存（提示条和星级旁的 ⚠ 菜单共用）
+Future<void> confirmDiscardCorruptSidecar(
+  BuildContext context,
+  WidgetRef ref,
+  String path,
+) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(tr('sidecarDiscardTitle')),
+      content: Text(tr('sidecarDiscardBody', args: [p.basename(path)])),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(tr('cancel')),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(tr('sidecarDiscardConfirm')),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  await ref.read(sidecarSyncProvider.notifier).discardCorrupt(path);
+}
 
 // 星级 + 旗标条
 class RatingFlagBar extends ConsumerWidget {
@@ -21,10 +50,16 @@ class RatingFlagBar extends ConsumerWidget {
     final active = ref.watch(activeShotMarksProvider);
     if (active == null) return const SizedBox.shrink();
     final notifier = ref.read(shotsNotifierProvider.notifier);
-    // 编辑文件读不出或对不上：修改不会保存，常驻一个「重新读取」入口
-    final notSaved =
-        ref.watch(sidecarSyncProvider.select((m) => m[active.path]?.blocked)) ??
-        false;
+    // 编辑文件读不出或对不上：修改不会保存，常驻一个「重新读取」入口；
+    // 文件损坏时再加「放弃损坏的文件，重新开始」
+    final status = ref.watch(sidecarSyncProvider.select((m) => m[active.path]));
+    final notSaved = status?.blocked ?? false;
+    final canDiscard = status is SidecarLoadFailed && status.canDiscard;
+    const notSavedIcon = Icon(
+      Icons.sync_problem,
+      size: 16,
+      color: AppColors.semanticWarning,
+    );
 
     return FittedBox(
       fit: BoxFit.scaleDown,
@@ -50,13 +85,21 @@ class RatingFlagBar extends ConsumerWidget {
             activeColor: AppColors.semanticError,
             tooltipKey: 'flagReject',
           ),
-          if (notSaved)
+          if (notSaved && canDiscard)
+            PopupMenuButton<bool>(
+              icon: notSavedIcon,
+              tooltip: tr('sidecarNotSaved'),
+              onSelected: (discard) => discard
+                  ? confirmDiscardCorruptSidecar(context, ref, active.path)
+                  : ref.read(sidecarSyncProvider.notifier).reload(active.path),
+              itemBuilder: (_) => [
+                PopupMenuItem(value: false, child: Text(tr('sidecarReload'))),
+                PopupMenuItem(value: true, child: Text(tr('sidecarDiscard'))),
+              ],
+            )
+          else if (notSaved)
             IconButton(
-              icon: const Icon(
-                Icons.sync_problem,
-                size: 16,
-                color: AppColors.semanticWarning,
-              ),
+              icon: notSavedIcon,
               tooltip: tr('sidecarNotSaved'),
               visualDensity: VisualDensity.compact,
               onPressed: () =>

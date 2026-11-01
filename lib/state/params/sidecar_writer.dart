@@ -120,9 +120,15 @@ final class SidecarLoaded extends SidecarStatus {
 /// 读取失败：不当作中性参数，不写入、不删除，等用户重新读取
 final class SidecarLoadFailed extends SidecarStatus {
   final SidecarReadFailure failure;
-  const SidecarLoadFailed(this.failure);
+
+  /// 读不懂的那份文件的指纹（暂时读不出时为 null）
+  final SidecarFingerprint? fingerprint;
+  const SidecarLoadFailed(this.failure, {this.fingerprint});
   @override
   bool get blocked => true;
+
+  /// 内容读不懂（损坏）：用户可以放弃它重新开始（[SidecarSyncNotifier.discardCorrupt]）
+  bool get canDiscard => failure.canDiscard && fingerprint != null;
 }
 
 /// 磁盘上的 sidecar 与这张图对不上（读之后出现、被修改或被删除；或 sidecar
@@ -170,7 +176,10 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     if (!ref.mounted) return data;
     _set(path, switch (data) {
       null => const SidecarAbsent(),
-      SidecarData(:final failure?) => SidecarLoadFailed(failure),
+      SidecarData(:final failure?, :final fingerprint) => SidecarLoadFailed(
+        failure,
+        fingerprint: fingerprint,
+      ),
       SidecarData(:final fingerprint) => SidecarLoaded(fingerprint!),
     });
     return data;
@@ -224,7 +233,39 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
                 : SidecarConflictKind.changedOnDisk,
           ),
         );
-      case SidecarWriteFailed() || SidecarWriteSkipped():
+      case SidecarWriteFailed() || SidecarWriteSkipped() || SidecarDiscarded():
+        break;
+    }
+  }
+
+  /// 放弃损坏的 sidecar（只对内容读不懂的文件）：原文件改名为 `.corrupt-<时间戳>`
+  /// 保留，这张图从此按「没有 sidecar」正常保存，内存里现在的修改立即写入。
+  /// 文件在读失败之后变了（例如已经修好）时不动它，记为对不上
+  Future<void> discardCorrupt(String path) async {
+    if (!ref.read(sidecarEnabledProvider)) return;
+    final status = statusOf(path);
+    if (status is! SidecarLoadFailed || !status.canDiscard) return;
+    _writer.cancel(path);
+    await _writer.flush(path);
+    final result = await SidecarService.discardUnreadable(
+      path,
+      expected: status.fingerprint!,
+    );
+    if (!ref.mounted) return;
+    switch (result) {
+      case SidecarDiscarded():
+        _set(path, const SidecarAbsent());
+        saveNow(path);
+      case SidecarWriteConflict(:final found):
+        _set(
+          path,
+          SidecarConflict(
+            found.isAbsent
+                ? SidecarConflictKind.removedOnDisk
+                : SidecarConflictKind.changedOnDisk,
+          ),
+        );
+      default:
         break;
     }
   }
