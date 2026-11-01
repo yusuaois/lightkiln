@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import '../core/geometry/geometry_chain.dart';
 import '../core/models/crop_params.dart';
 import '../core/models/geometry_adapter.dart';
+import 'graph/intermediate_format.dart';
 
 /// 裁剪后的输出尺寸（取自 [GeometryChain.outputSize]，取整规则只在 CropStage 定义一次）
 ///
@@ -40,7 +41,7 @@ Future<ui.Image> applyCropTransform(ui.Image src, CropParams crop) async {
   );
   final picture = pr.endRecording();
   try {
-    return await picture.toImage(out.width, out.height);
+    return await rasterizePass(picture, out.width, out.height);
   } finally {
     picture.dispose();
   }

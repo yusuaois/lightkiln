@@ -1,5 +1,7 @@
 import 'dart:ui' as ui;
 
+import '../render/graph/intermediate_format.dart';
+
 /// 纹理已被 dispose 时抛出，调用方可跳过本帧渲染
 class DisposedImageException implements Exception {
   final String message;
@@ -10,7 +12,7 @@ class DisposedImageException implements Exception {
 
 /// 通用 GPU 着色器单 pass 执行工具
 ///
-/// fragmentShader → set uniforms → PictureRecorder → drawRect → toImage
+/// fragmentShader → set uniforms → PictureRecorder → drawRect → [rasterizePass]
 Future<ui.Image> runSingleShaderPass({
   required ui.FragmentShader shader,
   required int outputWidth,
@@ -44,8 +46,7 @@ Future<ui.Image> runSingleShaderPass({
   );
   final picture = recorder.endRecording();
   try {
-    final result = await picture.toImage(outputWidth, outputHeight);
-    return result;
+    return await rasterizePass(picture, outputWidth, outputHeight);
   } finally {
     picture.dispose();
   }
