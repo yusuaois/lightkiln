@@ -11,7 +11,6 @@ import '../../core/models/adjustment_params.dart';
 import '../../core/models/sync_options.dart';
 import '../../core/models/tethered_shot.dart';
 import '../../services/notifications/tether_notification_service.dart';
-import '../../services/export/sidecar_service.dart';
 import '../../services/tether/tether_watcher.dart';
 import '../providers.dart';
 
@@ -41,12 +40,17 @@ class TetherSession {
 class TetherSessionNotifier extends Notifier<TetherSession?> {
   StreamSubscription<File>? _sub;
 
+  /// 与 state 里的相同；onDispose 里不能读 state，所以另存一份
+  TetherWatcher? _watcher;
+
   @override
   TetherSession? build() {
     ref.onDispose(() async {
+      final watcher = _watcher;
+      _watcher = null;
       await _sub?.cancel();
-      await state?.watcher.stop();
-      state?.watcher.dispose();
+      await watcher?.stop();
+      watcher?.dispose();
     });
     return null;
   }
@@ -67,6 +71,7 @@ class TetherSessionNotifier extends Notifier<TetherSession?> {
       if (cur != null) state = cur.copyWith(lastShotAt: DateTime.now());
     });
 
+    _watcher = watcher;
     state = TetherSession(
       watcher: watcher,
       watchPath: watchPath,
@@ -86,6 +91,7 @@ class TetherSessionNotifier extends Notifier<TetherSession?> {
     debugPrint('[Tether] Stopping session: ${session?.watchPath}');
     await _sub?.cancel();
     _sub = null;
+    _watcher = null;
     state = null;
     session?.watcher.dispose();
 
@@ -209,15 +215,13 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       detectedAt: DateTime.now(),
       params: inherited,
     );
-    if (ref.read(sidecarEnabledProvider)) {
-      final data = await SidecarService.read(file.path);
-      if (data != null) {
-        shot = shot.copyWith(
-          params: data.params,
-          rating: data.rating,
-          flag: data.flag,
-        );
-      }
+    final data = await ref.read(sidecarSyncProvider.notifier).load(file.path);
+    if (data != null) {
+      shot = shot.copyWith(
+        params: data.params,
+        rating: data.rating,
+        flag: data.flag,
+      );
     }
     _setState([...state, shot]);
 
@@ -248,7 +252,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       return;
     }
 
-    final sidecarOn = ref.read(sidecarEnabledProvider);
+    final sidecar = ref.read(sidecarSyncProvider.notifier);
 
     final newShots = <TetheredShot>[];
     for (final path in fresh) {
@@ -258,15 +262,13 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
         detectedAt: DateTime.now(),
         params: AdjustmentParams.neutral,
       );
-      if (sidecarOn) {
-        final data = await SidecarService.read(path);
-        if (data != null) {
-          shot = shot.copyWith(
-            params: data.params,
-            rating: data.rating,
-            flag: data.flag,
-          );
-        }
+      final data = await sidecar.load(path);
+      if (data != null) {
+        shot = shot.copyWith(
+          params: data.params,
+          rating: data.rating,
+          flag: data.flag,
+        );
       }
       newShots.add(shot);
     }
@@ -291,23 +293,47 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     }
   }
 
+  /// 同步设置到选中的图，并立即保存它们
   void syncParamsToPaths(
     Set<String> paths,
     AdjustmentParams src,
     Set<SyncItem> items,
   ) {
     final updated = List<TetheredShot>.of(state);
+    final synced = <String>[];
     for (int i = 0; i < updated.length; i++) {
       if (paths.contains(updated[i].path)) {
         updated[i] = updated[i].copyWith(
           params: mergeParams(updated[i].params, src, items),
         );
+        synced.add(updated[i].path);
       }
     }
     _setState(updated);
+    final sidecar = ref.read(sidecarSyncProvider.notifier);
+    for (final path in synced) {
+      sidecar.saveNow(path);
+    }
   }
 
-  /// 单张参数更新
+  /// 用 sidecar 里读到的内容替换（重新读取时），不再写回
+  void applySidecar(
+    String shotPath,
+    AdjustmentParams params,
+    int rating,
+    ShotFlag flag,
+  ) {
+    final entry = _byPath[shotPath];
+    if (entry == null) return;
+    _setState(
+      _replaceOne(
+        state,
+        entry.copyWith(params: params, rating: rating, flag: flag),
+      ),
+    );
+  }
+
+  /// 单张参数更新（保存由 [CurrentParamsNotifier.update] 发起）
   void updateParams(String shotPath, AdjustmentParams newParams) {
     final entry = _byPath[shotPath];
     if (entry == null) return;
@@ -323,16 +349,20 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     _setState(updated);
   }
 
+  /// 用户改星级：更新并立即保存
   void updateRating(String shotPath, int rating) {
     final entry = _byPath[shotPath];
     if (entry == null) return;
     _setState(_replaceOne(state, entry.copyWith(rating: rating.clamp(0, 5))));
+    ref.read(sidecarSyncProvider.notifier).saveNow(shotPath);
   }
 
+  /// 用户改旗标：更新并立即保存
   void updateFlag(String shotPath, ShotFlag flag) {
     final entry = _byPath[shotPath];
     if (entry == null) return;
     _setState(_replaceOne(state, entry.copyWith(flag: flag)));
+    ref.read(sidecarSyncProvider.notifier).saveNow(shotPath);
   }
 
   void clear() {

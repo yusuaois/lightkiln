@@ -145,6 +145,7 @@ void main() {
       params: d!.params.copyWith(exposure: 1.5),
       rating: d.rating,
       flag: ShotFlag.none,
+      expected: d.fingerprint!,
     );
     final after =
         jsonDecode(await File(SidecarService.sidecarPath(rawPath)).readAsString())
@@ -174,6 +175,7 @@ void main() {
       params: params,
       rating: 0,
       flag: ShotFlag.none,
+      expected: SidecarFingerprint.absent,
     );
     final d = await SidecarService.read(rawPath);
     final m = d?.params.locals.first.mask as BrushMask?;

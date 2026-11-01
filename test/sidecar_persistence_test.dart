@@ -40,13 +40,17 @@ void main() {
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 
-  Future<SidecarWriteResult> write(AdjustmentParams params, {int rating = 0}) =>
-      SidecarService.write(
-        rawPath,
-        params: params,
-        rating: rating,
-        flag: ShotFlag.none,
-      );
+  // 这里测的是写入本身：以磁盘上现在的文件为准（指纹检查见 sidecar_load_state_test）
+  Future<SidecarWriteResult> write(
+    AdjustmentParams params, {
+    int rating = 0,
+  }) async => SidecarService.write(
+    rawPath,
+    params: params,
+    rating: rating,
+    flag: ShotFlag.none,
+    expected: await SidecarService.fingerprintOnDisk(rawPath),
+  );
 
   List<String> siblings() =>
       dir.listSync().map((e) => p.basename(e.path)).toList()..sort();
@@ -470,17 +474,24 @@ void main() {
 
   group('写入调度与外层', () {
     test('SidecarWriter：写入进行中连续来的请求只保留最新一次', () async {
-      final writer = SidecarWriter();
+      final written = <double>[];
+      final writer = SidecarWriter((path, r) async {
+        written.add(r.params.exposure);
+        await write(r.params);
+      });
       for (var i = 1; i <= 5; i++) {
         writer.writeNow(
           rawPath,
-          AdjustmentParams(exposure: i / 10),
-          0,
-          ShotFlag.none,
+          SidecarWriteRequest(
+            AdjustmentParams(exposure: i / 10),
+            0,
+            ShotFlag.none,
+          ),
         );
       }
       await writer.flush(rawPath);
       writer.dispose();
+      expect(written, [0.1, 0.5], reason: '第一次进行中，中间三次被最新一次取代');
       expect((await SidecarService.read(rawPath))!.params.exposure, 0.5);
     });
 

@@ -18,17 +18,10 @@ class RatingFlagBar extends ConsumerWidget {
     final active = ref.watch(activeShotProvider);
     if (active == null) return const SizedBox.shrink();
     final notifier = ref.read(shotsNotifierProvider.notifier);
-
-    void writeSidecar() {
-      if (!ref.read(sidecarEnabledProvider)) return;
-      final shots = ref.read(shotsNotifierProvider);
-      final idx = shots.indexWhere((s) => s.path == active.path);
-      if (idx < 0) return;
-      final s = shots[idx];
-      ref
-          .read(sidecarWriterProvider)
-          .writeNow(active.path, s.params, s.rating, s.flag);
-    }
+    // 编辑文件读不出或对不上：修改不会保存，常驻一个「重新读取」入口
+    final notSaved =
+        ref.watch(sidecarSyncProvider.select((m) => m[active.path]?.blocked)) ??
+        false;
 
     return FittedBox(
       fit: BoxFit.scaleDown,
@@ -36,12 +29,11 @@ class RatingFlagBar extends ConsumerWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _buildStars(active, notifier, writeSidecar),
+          _buildStars(active, notifier),
           const SizedBox(width: 8),
           _buildFlagButton(
             active: active,
             notifier: notifier,
-            writeSidecar: writeSidecar,
             flag: ShotFlag.pick,
             icon: Icons.flag,
             activeColor: AppColors.semanticSuccess,
@@ -50,34 +42,38 @@ class RatingFlagBar extends ConsumerWidget {
           _buildFlagButton(
             active: active,
             notifier: notifier,
-            writeSidecar: writeSidecar,
             flag: ShotFlag.reject,
             icon: Icons.block,
             activeColor: AppColors.semanticError,
             tooltipKey: 'flagReject',
           ),
+          if (notSaved)
+            IconButton(
+              icon: const Icon(
+                Icons.sync_problem,
+                size: 16,
+                color: AppColors.semanticWarning,
+              ),
+              tooltip: tr('sidecarNotSaved'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () =>
+                  ref.read(sidecarSyncProvider.notifier).reload(active.path),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildStars(
-    TetheredShot active,
-    ShotsNotifier notifier,
-    VoidCallback writeSidecar,
-  ) {
+  Widget _buildStars(TetheredShot active, ShotsNotifier notifier) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (int i = 1; i <= 5; i++)
           GestureDetector(
-            onTap: () {
-              notifier.updateRating(
-                active.path,
-                active.rating == i ? i - 1 : i,
-              );
-              writeSidecar();
-            },
+            onTap: () => notifier.updateRating(
+              active.path,
+              active.rating == i ? i - 1 : i,
+            ),
             child: Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: 4,
@@ -99,7 +95,6 @@ class RatingFlagBar extends ConsumerWidget {
   Widget _buildFlagButton({
     required TetheredShot active,
     required ShotsNotifier notifier,
-    required VoidCallback writeSidecar,
     required ShotFlag flag,
     required IconData icon,
     required Color activeColor,
@@ -114,10 +109,8 @@ class RatingFlagBar extends ConsumerWidget {
       ),
       tooltip: tr(tooltipKey),
       visualDensity: VisualDensity.compact,
-      onPressed: () {
-        notifier.updateFlag(active.path, isActive ? ShotFlag.none : flag);
-        writeSidecar();
-      },
+      onPressed: () =>
+          notifier.updateFlag(active.path, isActive ? ShotFlag.none : flag),
     );
   }
 }

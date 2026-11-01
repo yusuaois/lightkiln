@@ -28,29 +28,40 @@ class Debouncer {
 class KeyedDebouncer<T> {
   final Duration _delay;
   final Map<T, Timer> _timers = {};
+  final Map<T, void Function()> _actions = {};
 
   KeyedDebouncer(this._delay);
 
   /// 对 [key] 调度防抖执行 [action]；若同一 key 已有挂起任务则重置计时
   void schedule(T key, void Function() action) {
     _timers[key]?.cancel();
-    _timers[key] = Timer(_delay, () {
-      _timers.remove(key);
-      action();
-    });
+    _actions[key] = action;
+    _timers[key] = Timer(_delay, () => runPending(key));
   }
 
   /// 立即执行 [action] 并取消 [key] 的挂起防抖
   void runNow(T key, void Function() action) {
-    _timers[key]?.cancel();
-    _timers.remove(key);
+    cancel(key);
     action();
+  }
+
+  /// 立即执行 [key] 挂起的任务（没有就什么都不做）
+  void runPending(T key) {
+    _timers.remove(key)?.cancel();
+    _actions.remove(key)?.call();
+  }
+
+  /// 立即执行所有挂起的任务
+  void runAllPending() {
+    for (final key in _actions.keys.toList()) {
+      runPending(key);
+    }
   }
 
   /// 取消指定 key 的挂起任务
   void cancel(T key) {
-    _timers[key]?.cancel();
-    _timers.remove(key);
+    _timers.remove(key)?.cancel();
+    _actions.remove(key);
   }
 
   /// 清理所有挂起任务
@@ -59,5 +70,6 @@ class KeyedDebouncer<T> {
       t.cancel();
     }
     _timers.clear();
+    _actions.clear();
   }
 }

@@ -102,7 +102,6 @@ KeyEventResult _handleAction(
       if (activePath == null) return KeyEventResult.ignored;
       final rating = action.index - AppAction.rate0.index;
       ref.read(shotsNotifierProvider.notifier).updateRating(activePath, rating);
-      _writeSidecarNow(ref, activePath);
       return KeyEventResult.handled;
 
     case AppAction.flagPick:
@@ -148,16 +147,5 @@ KeyEventResult _toggleFlag(WidgetRef ref, ShotFlag flag) {
   final cur = ref.read(activeShotProvider);
   final next = cur?.flag == flag ? ShotFlag.none : flag;
   ref.read(shotsNotifierProvider.notifier).updateFlag(active, next);
-  _writeSidecarNow(ref, active);
   return KeyEventResult.handled;
-}
-
-/// 立即将指定图片的 params/rating/flag 写入 sidecar
-void _writeSidecarNow(WidgetRef ref, String path) {
-  if (!ref.read(sidecarEnabledProvider)) return;
-  final shots = ref.read(shotsNotifierProvider);
-  final idx = shots.indexWhere((s) => s.path == path);
-  if (idx < 0) return;
-  final s = shots[idx];
-  ref.read(sidecarWriterProvider).writeNow(path, s.params, s.rating, s.flag);
 }

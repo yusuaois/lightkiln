@@ -23,16 +23,24 @@ class CurrentParamsNotifier extends Notifier<AdjustmentParams> {
     ref.read(userEditVersionProvider.notifier).increment();
     final session = ref.read(tetherSessionNotifierProvider);
     final preserve = ref.read(preserveParamsProvider);
+    final active = ref.read(activeShotProvider);
     if (session != null && preserve) {
       ref.read(shotsNotifierProvider.notifier).updateAllParams(newParams);
-    } else {
-      final active = ref.read(activeShotProvider);
-      if (active != null) {
-        ref
-            .read(shotsNotifierProvider.notifier)
-            .updateParams(active.path, newParams);
-      }
+    } else if (active != null) {
+      ref
+          .read(shotsNotifierProvider.notifier)
+          .updateParams(active.path, newParams);
     }
+    // 只保存当前图（同步模式下其余图与以前一样不写）；切图不经过这里，不写
+    if (active != null) {
+      ref.read(sidecarSyncProvider.notifier).schedule(active.path);
+    }
+  }
+
+  /// 重新读取 sidecar 后载入当前图的参数：算一次编辑（可以撤销），但不写回
+  void applyLoaded(AdjustmentParams params) {
+    state = params;
+    ref.read(userEditVersionProvider.notifier).increment();
   }
 
   void reset() => update(AdjustmentParams.neutral);

@@ -358,13 +358,19 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     );
   }
 
-  void _snack(String msg, {bool floating = false, int seconds = 4}) {
+  void _snack(
+    String msg, {
+    bool floating = false,
+    int seconds = 4,
+    SnackBarAction? action,
+  }) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
         behavior: floating ? SnackBarBehavior.floating : SnackBarBehavior.fixed,
         duration: Duration(seconds: seconds),
+        action: action,
       ),
     );
   }
@@ -414,24 +420,33 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
           'sidecarWriteFailed',
           args: [name, result.message],
         ),
+        SidecarConflictNotice(:final kind) => tr(
+          switch (kind) {
+            SidecarConflictKind.changedOnDisk => 'sidecarChangedOnDisk',
+            SidecarConflictKind.removedOnDisk => 'sidecarRemovedOnDisk',
+            SidecarConflictKind.editedWhileOff => 'sidecarEditedWhileOff',
+          },
+          args: [name],
+        ),
       };
+      // 读不出、对不上的图修改不会保存：提示里给「重新读取」
+      final reloadable =
+          notice is SidecarReadFailedNotice || notice is SidecarConflictNotice;
       // 批量导入时可能连续出现多条，只留最新的一条
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      _snack(msg, floating: true, seconds: 6);
-    });
-    ref.listen(currentParamsNotifierProvider, (prev, next) {
-      if (!ref.read(sidecarEnabledProvider)) return;
-      final activePath = ref.read(activeShotPathProvider);
-      if (activePath == null) return;
-      final active = ref.read(activeShotProvider);
-      ref
-          .read(sidecarWriterProvider)
-          .schedule(
-            activePath,
-            next,
-            active?.rating ?? 0,
-            active?.flag ?? ShotFlag.none,
-          );
+      _snack(
+        msg,
+        floating: true,
+        seconds: reloadable ? 10 : 6,
+        action: reloadable
+            ? SnackBarAction(
+                label: tr('sidecarReload'),
+                onPressed: () => ref
+                    .read(sidecarSyncProvider.notifier)
+                    .reload(notice.rawPath),
+              )
+            : null,
+      );
     });
     ref.listen(filteredShotsProvider, (prev, next) {
       final active = ref.read(activeShotPathProvider);
@@ -941,22 +956,10 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
 
     if (!mounted || ok != true) return;
 
-    // 1) 更新状态
+    // 更新并保存被同步的图
     ref
         .read(shotsNotifierProvider.notifier)
         .syncParamsToPaths(selection.selectedPaths, src, items);
-
-    // 2) 持久化被同步的图（若开启）
-    if (ref.read(sidecarEnabledProvider)) {
-      final writer = ref.read(sidecarWriterProvider);
-      final shots = ref.read(shotsNotifierProvider);
-      for (final path in selection.selectedPaths) {
-        final idx = shots.indexWhere((s) => s.path == path);
-        if (idx < 0) continue;
-        final shot = shots[idx];
-        writer.writeNow(path, shot.params, shot.rating, shot.flag);
-      }
-    }
 
     _snack(
       tr('syncDone', args: ['${selection.selectedPaths.length}']),

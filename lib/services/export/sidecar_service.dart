@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../brushes/brush_manifest.dart';
@@ -19,7 +20,9 @@ import '../../persistence/tolerant_json.dart';
 ///
 /// - 读取逐项容错：读不懂的局部调整、蒙版、marks 变成占位，原样写回；只有整份
 ///   读不出来时（JSON 损坏、版本更新、已知字段结构不对）才返回读失败。
-/// - 写入前重新读一次现有文件：读不出来的原文件不会被覆盖，也不会被删除；
+/// - 写入前重新读一次现有文件，与调用方读到时的指纹（[SidecarFingerprint]）比较：
+///   不一致（读之后出现、被外部修改或删除）就不写也不删，返回
+///   [SidecarWriteConflict]。读不出来的原文件不会被覆盖，也不会被删除；
 ///   有实际内容要写时先改名为 `.corrupt-<时间戳>`。现有文件里不认识的顶层键和
 ///   params 键写回原位置。
 /// - SAM / 智能选区的栅格存为 PNG 资产（[AssetStore]），JSON 原子写（[AtomicFile]）。
@@ -91,26 +94,48 @@ class SidecarService {
     return SidecarData.failed(failure, detail);
   }
 
-  /// 写 sidecar。全部是默认值时删除 sidecar（现有文件里有本版本不认识的内容时
-  /// 仍然写入）。失败时返回 [SidecarWriteFailed] 并发出提示，不会静默。
+  /// 写 sidecar。磁盘上的文件必须与 [expected]（读到时的指纹，或上一次写入
+  /// 返回的指纹）一致，否则返回 [SidecarWriteConflict]，不写也不删。
+  /// 全部是默认值时删除 sidecar（现有文件里有本版本不认识的内容时仍然写入）。
+  /// 失败时返回 [SidecarWriteFailed] 并发出提示，不会静默。
   static Future<SidecarWriteResult> write(
     String rawPath, {
     required AdjustmentParams params,
     required int rating,
     required ShotFlag flag,
+    required SidecarFingerprint expected,
   }) async {
     final path = sidecarPath(rawPath);
     final now = DateTime.now();
     SidecarWriteResult result;
     try {
       result = await Isolate.run(
-        () => _writeInIsolate(path, params, rating, flag, now),
+        () => _writeInIsolate(path, params, rating, flag, now, expected),
       );
     } catch (e) {
       result = SidecarWriteFailed('$e');
     }
     _report(rawPath, result);
     return result;
+  }
+
+  /// 状态层发现的冲突（例如 sidecar 关闭期间改过的图，打开后发现磁盘上也有
+  /// 编辑）走同一条提示
+  static void reportConflict(String rawPath, SidecarConflictKind kind) {
+    debugPrint('[Sidecar] 不写入 $rawPath：${kind.name}');
+    _notices.add(SidecarConflictNotice(rawPath, kind));
+  }
+
+  /// 磁盘上现在的指纹（测试用：绕过「读到时的指纹」直接写）
+  @visibleForTesting
+  static Future<SidecarFingerprint> fingerprintOnDisk(String rawPath) async {
+    try {
+      return SidecarFingerprint.ofBytes(
+        await AtomicFile.readBytes(sidecarPath(rawPath)),
+      );
+    } on PathNotFoundException {
+      return SidecarFingerprint.absent;
+    }
   }
 
   static void _report(String rawPath, SidecarWriteResult result) {
@@ -123,6 +148,13 @@ class SidecarService {
         }
       case SidecarWriteSkipped(:final reason):
         debugPrint('[Sidecar] 跳过写入 $rawPath：$reason');
+      case SidecarWriteConflict(:final found):
+        reportConflict(
+          rawPath,
+          found.isAbsent
+              ? SidecarConflictKind.removedOnDisk
+              : SidecarConflictKind.changedOnDisk,
+        );
       case SidecarWritten(:final quarantinedTo):
         _lastWriteFailure.remove(rawPath);
         if (quarantinedTo != null) {
@@ -139,6 +171,7 @@ class SidecarService {
   static Future<_Decoded> _decodeForRead(String path, List<int> bytes) async {
     final decoded = _decode(bytes);
     if (decoded is! _DecodeOk) return decoded;
+    final fingerprint = SidecarFingerprint.ofBytes(bytes);
 
     final refs = <String>{};
     for (final l in decoded.data.params.locals) {
@@ -147,25 +180,29 @@ class SidecarService {
         refs.addAll(collectAssetRefs(m.unresolvedBase!.value));
       }
     }
-    if (refs.isEmpty) return decoded;
-
-    final pixels = await AssetStore(path).load(decoded.json['assets']);
-    final params = decoded.data.params;
-    final locals = [
-      for (final l in params.locals)
-        if (l.mask case final BrushMask m when m.unresolvedBase != null)
-          l.copyWith(mask: m.resolveBase((id) => pixels[id]))
-        else
-          l,
-    ];
-    final missing = refs.where((id) => !pixels.containsKey(id)).toList();
+    var params = decoded.data.params;
+    var missing = const <String>[];
+    if (refs.isNotEmpty) {
+      final pixels = await AssetStore(path).load(decoded.json['assets']);
+      params = params.copyWith(
+        locals: [
+          for (final l in params.locals)
+            if (l.mask case final BrushMask m when m.unresolvedBase != null)
+              l.copyWith(mask: m.resolveBase((id) => pixels[id]))
+            else
+              l,
+        ],
+      );
+      missing = refs.where((id) => !pixels.containsKey(id)).toList();
+    }
     return _DecodeOk(
       decoded.json,
       decoded.fileVersion,
       SidecarData(
-        params: params.copyWith(locals: locals),
+        params: params,
         rating: decoded.data.rating,
         flag: decoded.data.flag,
+        fingerprint: fingerprint,
       ),
       missingAssets: missing,
     );
@@ -242,15 +279,20 @@ class SidecarService {
     int rating,
     ShotFlag flag,
     DateTime now,
+    SidecarFingerprint expected,
   ) async {
     try {
-      // 1. 现有文件
+      // 1. 现有文件：必须还是调用方读到（或上次写出）的那一份
       List<int>? oldBytes;
       try {
         oldBytes = await AtomicFile.readBytes(path);
       } on PathNotFoundException {
         oldBytes = null;
       }
+      final found = oldBytes == null
+          ? SidecarFingerprint.absent
+          : SidecarFingerprint.ofBytes(oldBytes);
+      if (found != expected) return SidecarWriteConflict(found);
       var old = oldBytes == null ? null : _decode(oldBytes);
 
       final isDefault =
@@ -284,9 +326,11 @@ class SidecarService {
 
       final store = AssetStore(path);
 
-      // 4. 全默认：删除 sidecar 和资产
+      // 4. 全默认：删除 sidecar 和资产。原来就没有 sidecar 时什么都不动
+      //    （资产目录可能是同步盘先落地的一半，不能当成孤儿清掉）
       if (isDefault && topExtras.isEmpty && paramsExtras.isEmpty) {
-        if (oldBytes != null) await File(path).delete();
+        if (oldBytes == null) return const SidecarDeleted();
+        await File(path).delete();
         await store.cleanup(const {});
         return const SidecarDeleted();
       }
@@ -330,7 +374,8 @@ class SidecarService {
       }
 
       // 7. 写 JSON，成功后清理不再引用的资产文件
-      await AtomicFile.writeBytes(path, utf8.encode(jsonEncode(json)));
+      final bytes = utf8.encode(jsonEncode(json));
+      await AtomicFile.writeBytes(path, bytes);
       try {
         await store.cleanup({
           for (final e in assetTable.entries)
@@ -339,7 +384,10 @@ class SidecarService {
       } catch (e) {
         debugPrint('[Sidecar] 清理资产失败 $path：$e');
       }
-      return SidecarWritten(quarantinedTo: quarantinedTo);
+      return SidecarWritten(
+        SidecarFingerprint.ofBytes(bytes),
+        quarantinedTo: quarantinedTo,
+      );
     } on FileSystemException catch (e) {
       // 不带 e.path：tmp 文件名是随机的，消息要稳定才能去重提示
       final os = e.osError;
@@ -381,10 +429,24 @@ enum SidecarReadFailure {
   invalidContent,
 }
 
+/// sidecar JSON 在磁盘上的指纹：不存在，或文件字节的 sha256。
+/// 写入前与读到时的指纹比较，判断文件在读之后有没有出现、被修改或被删除
+extension type const SidecarFingerprint._(String _sha256) {
+  static const absent = SidecarFingerprint._('');
+
+  SidecarFingerprint.ofBytes(List<int> bytes)
+    : _sha256 = sha256.convert(bytes).toString();
+
+  bool get isAbsent => _sha256.isEmpty;
+}
+
 class SidecarData {
   final AdjustmentParams params;
   final int rating;
   final ShotFlag flag;
+
+  /// 读到的文件的指纹；读失败时为 null
+  final SidecarFingerprint? fingerprint;
 
   /// 非 null 表示整份文件读不出来：params 等为默认值，原文件不会被覆盖
   final SidecarReadFailure? failure;
@@ -394,13 +456,15 @@ class SidecarData {
     required this.params,
     required this.rating,
     required this.flag,
+    this.fingerprint,
   }) : failure = null,
        failureDetail = null;
 
   const SidecarData.failed(SidecarReadFailure this.failure, this.failureDetail)
     : params = AdjustmentParams.neutral,
       rating = 0,
-      flag = ShotFlag.none;
+      flag = ShotFlag.none,
+      fingerprint = null;
 
   bool get readFailed => failure != null;
 }
@@ -410,14 +474,25 @@ sealed class SidecarWriteResult {
 }
 
 class SidecarWritten extends SidecarWriteResult {
+  /// 写出的文件的指纹，下一次写入以它为准
+  final SidecarFingerprint fingerprint;
+
   /// 原文件读不出、被改名到的位置（`.corrupt-<时间戳>`）；没有改名时为 null
   final String? quarantinedTo;
-  const SidecarWritten({this.quarantinedTo});
+  const SidecarWritten(this.fingerprint, {this.quarantinedTo});
 }
 
-/// 全是默认值，sidecar 已删除
+/// 全是默认值，sidecar 已删除（原来就没有时什么都没动）
 class SidecarDeleted extends SidecarWriteResult {
   const SidecarDeleted();
+}
+
+/// 磁盘上的文件与调用方读到时的不一样（读之后出现、被外部修改或删除）：
+/// 没有写，也没有删
+class SidecarWriteConflict extends SidecarWriteResult {
+  /// 磁盘上现在的指纹
+  final SidecarFingerprint found;
+  const SidecarWriteConflict(this.found);
 }
 
 /// 没有写，也没有要保存的内容（原文件读不出且请求是全默认值）
@@ -453,6 +528,23 @@ class SidecarWriteFailedNotice extends SidecarNotice {
 class SidecarQuarantinedNotice extends SidecarNotice {
   final String movedTo;
   const SidecarQuarantinedNotice(super.rawPath, this.movedTo);
+}
+
+/// 为什么不写：磁盘上的 sidecar 与这张图读到时的对不上
+enum SidecarConflictKind {
+  /// 读之后被别的程序新建或修改
+  changedOnDisk,
+
+  /// 读之后被删除
+  removedOnDisk,
+
+  /// sidecar 关闭期间改过这张图，打开后发现磁盘上也有编辑
+  editedWhileOff,
+}
+
+class SidecarConflictNotice extends SidecarNotice {
+  final SidecarConflictKind kind;
+  const SidecarConflictNotice(super.rawPath, this.kind);
 }
 
 sealed class _Decoded {
