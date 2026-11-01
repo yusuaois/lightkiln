@@ -1,0 +1,282 @@
+{
+  "everything": {
+    "width": 560,
+    "height": 900,
+    "nodes": [
+      "source",
+      "denoise",
+      "lensCorrect",
+      "develop",
+      "pixelBrushes",
+      "perspective",
+      "crop",
+      "localMask",
+      "localMask",
+      "localMask",
+      "localMask",
+      "sharpen"
+    ]
+  },
+  "geom_flip_rot270": {
+    "width": 640,
+    "height": 960,
+    "nodes": [
+      "source",
+      "develop",
+      "crop"
+    ]
+  },
+  "geom_lens_barrel_keystone": {
+    "width": 1080,
+    "height": 704,
+    "nodes": [
+      "source",
+      "lensCorrect",
+      "develop",
+      "perspective",
+      "crop"
+    ]
+  },
+  "geom_lens_mustache_rot90": {
+    "width": 560,
+    "height": 900,
+    "nodes": [
+      "source",
+      "lensCorrect",
+      "develop",
+      "crop"
+    ]
+  },
+  "geom_rot180_flipv": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "crop"
+    ]
+  },
+  "geom_rot90_straighten_crop": {
+    "width": 560,
+    "height": 900,
+    "nodes": [
+      "source",
+      "develop",
+      "crop"
+    ]
+  },
+  "global_detail": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "denoise",
+      "develop",
+      "sharpen"
+    ]
+  },
+  "global_grain": {
+    "width": 360,
+    "height": 240,
+    "nodes": [
+      "source",
+      "develop",
+      "crop"
+    ]
+  },
+  "global_tone": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop"
+    ]
+  },
+  "local_brush": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "localMask"
+    ]
+  },
+  "local_brush_automask": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "localMask"
+    ]
+  },
+  "local_brush_rot90": {
+    "width": 560,
+    "height": 900,
+    "nodes": [
+      "source",
+      "develop",
+      "crop",
+      "localMask"
+    ]
+  },
+  "local_gradients_geometry": {
+    "width": 640,
+    "height": 960,
+    "nodes": [
+      "source",
+      "develop",
+      "perspective",
+      "crop",
+      "localMask",
+      "localMask"
+    ]
+  },
+  "local_linear_radial": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "localMask",
+      "localMask",
+      "localMask"
+    ]
+  },
+  "local_missing_raster": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "localMask",
+      "localMask"
+    ]
+  },
+  "local_sam_lenscorrected": {
+    "width": 560,
+    "height": 900,
+    "nodes": [
+      "source",
+      "lensCorrect",
+      "develop",
+      "pixelBrushes",
+      "crop",
+      "localMask"
+    ]
+  },
+  "local_sam_source": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "localMask"
+    ]
+  },
+  "minimal_keys": {
+    "width": 800,
+    "height": 1200,
+    "nodes": [
+      "source",
+      "develop",
+      "crop"
+    ]
+  },
+  "pixel_clone": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "pixelBrushes"
+    ]
+  },
+  "pixel_dodge_burn": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "pixelBrushes"
+    ]
+  },
+  "pixel_healing": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "pixelBrushes"
+    ]
+  },
+  "pixel_history_no_snapshot": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "pixelBrushes"
+    ]
+  },
+  "pixel_lens_keystone": {
+    "width": 640,
+    "height": 960,
+    "nodes": [
+      "source",
+      "lensCorrect",
+      "develop",
+      "pixelBrushes",
+      "perspective",
+      "crop"
+    ]
+  },
+  "pixel_mixed_order": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "pixelBrushes"
+    ]
+  },
+  "pixel_rot90": {
+    "width": 560,
+    "height": 900,
+    "nodes": [
+      "source",
+      "develop",
+      "pixelBrushes",
+      "crop"
+    ]
+  },
+  "pixel_sponge": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "pixelBrushes"
+    ]
+  },
+  "pixel_spot_heal": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "pixelBrushes"
+    ]
+  },
+  "tolerant_unknowns": {
+    "width": 1200,
+    "height": 800,
+    "nodes": [
+      "source",
+      "develop",
+      "pixelBrushes",
+      "localMask",
+      "localMask"
+    ]
+  }
+}

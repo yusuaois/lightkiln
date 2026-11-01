@@ -1,0 +1,12 @@
+{
+ "version": 1,
+ "params": {
+  "exposure": 0.5,
+  "contrast": 10,
+  "crop": {
+   "orientation": 1
+  },
+  "locals": [],
+  "brushMarks": {}
+ }
+}

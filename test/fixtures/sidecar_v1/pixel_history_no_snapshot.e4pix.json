@@ -1,0 +1,548 @@
+{
+ "version": 1,
+ "params": {
+  "exposure": 0.0,
+  "temperature": 5500,
+  "tint": 0.0,
+  "contrast": 0.0,
+  "highlights": 0.0,
+  "shadows": 0.0,
+  "whites": 0.0,
+  "blacks": 0.0,
+  "saturation": 0.0,
+  "vibrance": 0.0,
+  "sharpenAmount": 0.0,
+  "sharpenRadius": 1.0,
+  "sharpenMasking": 0.0,
+  "denoiseLuma": 0.0,
+  "denoiseColor": 0.0,
+  "lutNameA": "",
+  "lutIntensity": 1.0,
+  "lutNameB": "",
+  "lutIntensityB": 1.0,
+  "curves": {
+   "master": {
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   },
+   "red": {
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   },
+   "green": {
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   },
+   "blue": {
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   },
+   "luminance": {
+    "points": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      1.0,
+      1.0
+     ]
+    ]
+   }
+  },
+  "hsl": {
+   "hues": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "sats": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "lums": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  "grain": {
+   "amount": 0.0,
+   "size": 1.0,
+   "shadowThreshold": 85.0,
+   "highlightThreshold": 170.0,
+   "shadowStrength": 0.6,
+   "highlightStrength": 0.3,
+   "shadowSize": 1.5,
+   "highlightSize": 0.6,
+   "redRatio": 0.9,
+   "blueRatio": 1.2,
+   "correlation": 0.9,
+   "colorPreservation": 0.95
+  },
+  "crop": {
+   "x": 0.0,
+   "y": 0.0,
+   "width": 1.0,
+   "height": 1.0,
+   "orientation": 0,
+   "straighten": 0.0,
+   "flipH": false,
+   "flipV": false
+  },
+  "locals": [],
+  "lensCorrection": {
+   "enabled": false,
+   "caRed": 1.0,
+   "caBlue": 1.0,
+   "distortionEnabled": false,
+   "distortionK1": 0.0,
+   "distortionK2": 0.0,
+   "distortionK3": 0.0,
+   "distortionK4": 0.0,
+   "distortionK5": 0.0,
+   "opticalCenterX": 0.5,
+   "opticalCenterY": 0.5,
+   "vignettingEnabled": false,
+   "vignettingK1": 0.0,
+   "vignettingK2": 0.0,
+   "vignettingK3": 0.0
+  },
+  "perspective": {
+   "topLeftX": 0.0,
+   "topLeftY": 0.0,
+   "topRightX": 0.0,
+   "topRightY": 0.0,
+   "bottomRightX": 0.0,
+   "bottomRightY": 0.0,
+   "bottomLeftX": 0.0,
+   "bottomLeftY": 0.0
+  },
+  "srEnabled": false,
+  "srScale": 2,
+  "brushMarks": {
+   "history_brush": [
+    {
+     "target": [
+      0.25,
+      0.75
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2542,
+      0.7516
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2584,
+      0.7532
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2626,
+      0.7547
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2669,
+      0.7563
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2711,
+      0.7579
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2753,
+      0.7595
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2795,
+      0.7611
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2837,
+      0.7626
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2879,
+      0.7642
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2921,
+      0.7658
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.2963,
+      0.7674
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3006,
+      0.769
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3048,
+      0.7705
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.309,
+      0.7721
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3132,
+      0.7737
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3174,
+      0.7753
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3216,
+      0.7769
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3258,
+      0.7784
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3301,
+      0.78
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3343,
+      0.7816
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3385,
+      0.7832
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3427,
+      0.7848
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3469,
+      0.7863
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3511,
+      0.7879
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3553,
+      0.7895
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3596,
+      0.7911
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3638,
+      0.7927
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.368,
+      0.7942
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3722,
+      0.7958
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3764,
+      0.7974
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3806,
+      0.799
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3848,
+      0.8006
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.389,
+      0.8021
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3933,
+      0.8037
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.3975,
+      0.8053
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.4017,
+      0.8069
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.4059,
+      0.8085
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.4101,
+      0.81
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.4143,
+      0.8116
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    },
+    {
+     "target": [
+      0.4167,
+      0.8125
+     ],
+     "radius": 0.03,
+     "hardness": 0.7,
+     "createdAt": "2026-10-29T10:00:00.000Z"
+    }
+   ]
+  }
+ },
+ "rating": 0,
+ "flag": "none",
+ "savedAt": "2026-10-30T12:00:00.000"
+}
