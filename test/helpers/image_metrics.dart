@@ -195,8 +195,8 @@ double deltaE00(double l1, double a1, double b1, double l2, double a2, double b2
   return math.sqrt(dl * dl + dc * dc + dh * dh + rt * dc * dh);
 }
 
-/// ΔE00 的均值、p99、最大值（逐像素）
-({double mean, double p99, double max}) deltaE00Stats(Rgba8 a, Rgba8 b, {int border = 2}) {
+/// ΔE00 的均值、p99、最大值（逐像素；[stride] > 1 时每隔 stride 行 / 列取一个像素，大图统计用）
+({double mean, double p99, double max}) deltaE00Stats(Rgba8 a, Rgba8 b, {int border = 2, int stride = 1}) {
   _sameSize(a, b);
   final values = <double>[];
   final cache = <int, (double, double, double)>{};
@@ -205,8 +205,8 @@ double deltaE00(double l1, double a1, double b1, double l2, double a2, double b2
     return cache[key] ??= srgbToLab(im.px[o], im.px[o + 1], im.px[o + 2]);
   }
 
-  for (var y = border; y < a.h - border; y++) {
-    for (var x = border; x < a.w - border; x++) {
+  for (var y = border; y < a.h - border; y += stride) {
+    for (var x = border; x < a.w - border; x += stride) {
       if (!a.opaque(x, y) || !b.opaque(x, y)) continue;
       final o = (y * a.w + x) * 4;
       if (a.px[o] == b.px[o] && a.px[o + 1] == b.px[o + 1] && a.px[o + 2] == b.px[o + 2]) {
@@ -359,12 +359,12 @@ void _fft2(Float64List re, Float64List im, int s, {bool inverse = false}) {
   return (dx: dx, dy: dy, peak: best);
 }
 
-/// 噪声 / 颗粒量：亮度减去 3×3 均值后的标准差
-double highPassStd(Rgba8 a, {int border = 2}) {
+/// 噪声 / 颗粒量：亮度减去 3×3 均值后的标准差（[stride] 同 [deltaE00Stats]）
+double highPassStd(Rgba8 a, {int border = 2, int stride = 1}) {
   var s = 0.0, s2 = 0.0;
   var n = 0;
-  for (var y = math.max(border, 1); y < a.h - math.max(border, 1); y++) {
-    for (var x = math.max(border, 1); x < a.w - math.max(border, 1); x++) {
+  for (var y = math.max(border, 1); y < a.h - math.max(border, 1); y += stride) {
+    for (var x = math.max(border, 1); x < a.w - math.max(border, 1); x += stride) {
       var m = 0.0;
       for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
@@ -381,11 +381,11 @@ double highPassStd(Rgba8 a, {int border = 2}) {
   return math.sqrt(math.max(0, s2 / n - mean * mean));
 }
 
-/// 边缘陡度：亮度梯度幅值（中心差分）最大的 1% 像素的平均值
-double edgeSteepness(Rgba8 a, {int border = 2}) {
+/// 边缘陡度：亮度梯度幅值（中心差分）最大的 1% 像素的平均值（[stride] 同 [deltaE00Stats]）
+double edgeSteepness(Rgba8 a, {int border = 2, int stride = 1}) {
   final g = <double>[];
-  for (var y = math.max(border, 1); y < a.h - math.max(border, 1); y++) {
-    for (var x = math.max(border, 1); x < a.w - math.max(border, 1); x++) {
+  for (var y = math.max(border, 1); y < a.h - math.max(border, 1); y += stride) {
+    for (var x = math.max(border, 1); x < a.w - math.max(border, 1); x += stride) {
       final gx = (_luma(a, x + 1, y) - _luma(a, x - 1, y)) / 2;
       final gy = (_luma(a, x, y + 1) - _luma(a, x, y - 1)) / 2;
       g.add(math.sqrt(gx * gx + gy * gy));
