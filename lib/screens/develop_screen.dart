@@ -328,8 +328,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
       filenameTemplate: result.filenameTemplate,
       outputDir: folder,
       writeExif: result.writeExif,
-      denoiseEngine: result.denoiseEngine,
-      denoiseParallelism: ref.read(denoiseParallelismProvider),
     );
 
     // 组装 jobs

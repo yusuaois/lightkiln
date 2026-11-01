@@ -5,7 +5,6 @@ import 'package:path/path.dart' as p;
 import '../../core/theme/app_colors.dart';
 
 import '../../core/theme/app_typography.dart';
-import '../../render/cpu_denoise.dart';
 import '../../render/export/export_template.dart';
 import '../../render/export/exporter.dart';
 
@@ -15,19 +14,17 @@ class ExportDialogResult {
   final int jpegQuality;
   final String filenameTemplate;
   final bool writeExif;
-  final DenoiseEngine denoiseEngine;
 
   const ExportDialogResult({
     required this.format,
     required this.jpegQuality,
     required this.filenameTemplate,
     required this.writeExif,
-    required this.denoiseEngine,
   });
 }
 
 /// 弹出导出配置对话框，返回 null 表示取消
-/// [tasks] 用于判断批量、取首图名做预览、检测是否有降噪
+/// [tasks] 用于判断批量、取首图名做预览
 Future<ExportDialogResult?> showExportDialog(
   BuildContext context, {
   required List<ExportTask> tasks,
@@ -36,13 +33,9 @@ Future<ExportDialogResult?> showExportDialog(
 }) {
   ExportFormat format = ExportFormat.png;
   int quality = initialQuality;
-  DenoiseEngine denoiseEngine = DenoiseEngine.cpu;
   String template = initialTemplate;
   bool writeExif = true;
 
-  final hasDenoise = tasks.any(
-    (t) => t.params.denoiseLuma > 0.001 || t.params.denoiseColor > 0.001,
-  );
   final isBatch = tasks.length > 1;
   final firstName = ExportTemplate.stripExtension(p.basename(tasks.first.path));
 
@@ -134,41 +127,6 @@ Future<ExportDialogResult?> showExportDialog(
                   ),
                 ),
               ),
-              if (hasDenoise) ...[
-                const SizedBox(height: 14),
-                Text(tr('denoiseEngine'), style: AppTypography.bodyLarge),
-                const SizedBox(height: 8),
-                SegmentedButton<DenoiseEngine>(
-                  segments: [
-                    ButtonSegment(
-                      value: DenoiseEngine.cpu,
-                      label: Text(
-                        tr('denoiseEngineCpu'),
-                        style: AppTypography.bodySmall,
-                      ),
-                    ),
-                    ButtonSegment(
-                      value: DenoiseEngine.gpu,
-                      label: Text(
-                        tr('denoiseEngineGpu'),
-                        style: AppTypography.bodySmall,
-                      ),
-                    ),
-                  ],
-                  selected: {denoiseEngine},
-                  onSelectionChanged: (s) =>
-                      setS(() => denoiseEngine = s.first),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  denoiseEngine == DenoiseEngine.cpu
-                      ? tr('denoiseEngineCpuHint')
-                      : tr('denoiseEngineGpuHint'),
-                  style: AppTypography.labelMedium.copyWith(
-                    color: AppColors.faintText,
-                  ),
-                ),
-              ],
               const SizedBox(height: 8),
               Text(
                 tr('exportDescription'),
@@ -214,7 +172,6 @@ Future<ExportDialogResult?> showExportDialog(
                     ? ExportTemplate.defaultTemplate
                     : template,
                 writeExif: writeExif,
-                denoiseEngine: denoiseEngine,
               ),
             ),
             child: Text(tr('export')),

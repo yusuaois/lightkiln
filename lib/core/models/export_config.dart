@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 
-import '../../render/cpu_denoise.dart';
 import '../../render/export/exporter.dart';
 
 /// 一次导出（一个批次）共享配置
@@ -15,8 +14,6 @@ class ExportConfig {
   final String filenameTemplate;
   final String outputDir;
   final bool writeExif;
-  final DenoiseEngine denoiseEngine;
-  final int denoiseParallelism;
 
   const ExportConfig({
     required this.format,
@@ -24,7 +21,5 @@ class ExportConfig {
     required this.filenameTemplate,
     required this.outputDir,
     required this.writeExif,
-    required this.denoiseEngine,
-    required this.denoiseParallelism,
   });
 }

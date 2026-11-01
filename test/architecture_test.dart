@@ -41,8 +41,6 @@ const _halfPixelAllowed = <String, int>{
   // HDR 合成、对齐（与编辑几何无关的独立工具）
   'lib/services/hdr/hdr_fusion_service.dart': 7,
   'lib/services/hdr/image_warper.dart': 2,
-  // CPU 降噪的取整（阶段 4 按 §3.5.3 删除）
-  'lib/render/cpu_denoise.dart': 4,
   // 直方图柱宽补缝（UI 绘制，不是坐标换算）
   'lib/widgets/develop/histogram_panel.dart': 2,
   // AI 调色提示词文本里的「+0.5 EV」（字符串，不是代码）

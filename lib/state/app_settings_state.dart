@@ -7,10 +7,6 @@ import '../services/app/app_settings.dart';
 final sidecarEnabledProvider = NotifierProvider<SidecarEnabledNotifier, bool>(
   SidecarEnabledNotifier.new,
 );
-final denoiseParallelismProvider =
-    NotifierProvider<DenoiseParallelismNotifier, int>(
-      DenoiseParallelismNotifier.new,
-    );
 final tetherFolderProvider = NotifierProvider<TetherFolderNotifier, String?>(
   TetherFolderNotifier.new,
 );
@@ -80,26 +76,6 @@ class SidecarEnabledNotifier extends Notifier<bool> {
     state = v;
     final p = await SharedPreferences.getInstance();
     await p.setBool(_key, v);
-  }
-}
-
-class DenoiseParallelismNotifier extends Notifier<int> {
-  @override
-  int build() {
-    _load();
-    return 4; // 默认 4
-  }
-
-  Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final v = prefs.getInt('denoise_parallelism');
-    if (v != null) state = v;
-  }
-
-  Future<void> set(int v) async {
-    state = v;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('denoise_parallelism', v);
   }
 }
 

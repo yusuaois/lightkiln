@@ -19,7 +19,6 @@ class EditingTiles extends ConsumerWidget {
         _buildSidecarTile(ref),
         _buildExitConfirmTile(ref),
         _buildKeybindingsTile(context),
-        _buildDenoiseParallelismTile(ref),
       ],
     );
   }
@@ -81,33 +80,4 @@ class EditingTiles extends ConsumerWidget {
     );
   }
 
-  Widget _buildDenoiseParallelismTile(WidgetRef ref) {
-    return ListTile(
-      shape: tileBorderRadius != null
-          ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
-          : null,
-      leading: const Icon(Icons.memory, size: 20),
-      title: Text(tr('denoiseParallelism'), style: AppTypography.titleMedium),
-      subtitle: Text(
-        tr('denoiseParallelismDesc'),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
-      ),
-      trailing: DropdownButton<int>(
-        value: ref.watch(denoiseParallelismProvider),
-        items: [
-          DropdownMenuItem(
-            value: 0,
-            child: Text(tr('auto'), style: AppTypography.bodyLarge),
-          ),
-          for (final n in [1, 2, 4, 6, 8, 12, 16])
-            DropdownMenuItem(value: n, child: Text('$n')),
-        ],
-        onChanged: (v) {
-          if (v != null) {
-            ref.read(denoiseParallelismProvider.notifier).set(v);
-          }
-        },
-      ),
-    );
-  }
 }
