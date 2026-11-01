@@ -115,10 +115,7 @@ class ImageInfoBar extends ConsumerWidget {
               ],
             ],
           ),
-          if (image != null)
-            RatingFlagBar(
-              key: ValueKey('phone_${active?.rating}_${active?.flag}'),
-            ),
+          if (image != null) const RatingFlagBar(),
         ],
       ),
     );
@@ -181,9 +178,7 @@ class ImageInfoBar extends ConsumerWidget {
             ),
           ],
           const SizedBox(height: 6),
-          RatingFlagBar(
-            key: ValueKey('desktop_${active?.rating}_${active?.flag}'),
-          ),
+          const RatingFlagBar(),
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,

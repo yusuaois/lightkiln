@@ -388,12 +388,27 @@ final activeShotPathProvider =
       ActiveShotPathNotifier.new,
     );
 
+/// 当前图。注意 [TetheredShot] 的 `==` 只比较路径，而 Riverpod 在新值 `==` 旧值时
+/// 不通知：改星级 / 旗标 / 参数时 watch 它的界面不会重建。要显示星级 / 旗标，
+/// watch [activeShotMarksProvider]
 final activeShotProvider = Provider<TetheredShot?>((ref) {
   final path = ref.watch(activeShotPathProvider);
   if (path == null) return null;
   ref.watch(shotsNotifierProvider);
   return ref.read(shotsNotifierProvider.notifier).shotByPath(path);
 });
+
+/// 当前图的星级和旗标，与缩略图条读同一份 shots。record 按值比较，星级或旗标
+/// 变了才通知（拖滑块改参数时不通知）
+final activeShotMarksProvider =
+    Provider<({String path, int rating, ShotFlag flag})?>((ref) {
+      final path = ref.watch(activeShotPathProvider);
+      if (path == null) return null;
+      ref.watch(shotsNotifierProvider);
+      final shot = ref.read(shotsNotifierProvider.notifier).shotByPath(path);
+      if (shot == null) return null;
+      return (path: path, rating: shot.rating, flag: shot.flag);
+    });
 
 final shotByPathProvider = Provider.family<TetheredShot?, String>((ref, path) {
   ref.watch(shotsNotifierProvider);

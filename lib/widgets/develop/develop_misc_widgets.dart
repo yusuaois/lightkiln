@@ -8,6 +8,8 @@ import '../../core/theme/app_typography.dart';
 import '../../services/ai/ai_color_service.dart';
 import '../../state/providers.dart';
 
+typedef _Marks = ({String path, int rating, ShotFlag flag});
+
 // 星级 + 旗标条
 class RatingFlagBar extends ConsumerWidget {
   final bool compact;
@@ -15,7 +17,8 @@ class RatingFlagBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final active = ref.watch(activeShotProvider);
+    // 不 watch activeShotProvider：它在改星级 / 旗标时不通知（见其注释）
+    final active = ref.watch(activeShotMarksProvider);
     if (active == null) return const SizedBox.shrink();
     final notifier = ref.read(shotsNotifierProvider.notifier);
     // 编辑文件读不出或对不上：修改不会保存，常驻一个「重新读取」入口
@@ -64,7 +67,7 @@ class RatingFlagBar extends ConsumerWidget {
     );
   }
 
-  Widget _buildStars(TetheredShot active, ShotsNotifier notifier) {
+  Widget _buildStars(_Marks active, ShotsNotifier notifier) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -93,7 +96,7 @@ class RatingFlagBar extends ConsumerWidget {
   }
 
   Widget _buildFlagButton({
-    required TetheredShot active,
+    required _Marks active,
     required ShotsNotifier notifier,
     required ShotFlag flag,
     required IconData icon,
