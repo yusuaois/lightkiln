@@ -6,6 +6,9 @@
 // 3. 旧的换算函数（CropParams.inverseMap / outputToSourceNorm / forwardToOutputNorm、
 //    screenToSourceNorm、canvasApplyCrop、drawSourceImageCropped）只保留为 shim，
 //    lib/ 里不允许再有新的调用方；单应求解只在几何模块。
+// 4. 渲染图（阶段 4）：shader 只从 ShaderRegistry 取，develop 的 uniform 只在 develop 节点里绑定；
+//    pubspec.yaml 的 `flutter: shaders:` 与 ShaderId.all 一一对应；每个 shader 声明的 float
+//    uniform 个数与 .frag 一致（引擎的 uniform 缓冲不清零，注册表按这个数整块写 0，见 S1）。
 //
 // 现有的例外列在白名单里，按文件记数量：新增文件或数量变多时失败；数量变少时也失败，
 // 提示把白名单收紧（白名单只能逐步变小）。
@@ -13,6 +16,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/render/graph/shader_registry.dart';
 
 const _geometryDir = 'lib/core/geometry/';
 
@@ -62,6 +67,56 @@ const _shimFiles = {
 
 /// 单应求解只允许在几何模块和 shader 矩阵的 shim 里
 const _homographyFiles = {'lib/render/homography.dart'};
+
+/// 加载 / 创建 shader：只在注册表里
+final _shaderCreation = RegExp(r'\bFragmentProgram\.fromAsset\(|\.fragmentShader\(\)');
+const _shaderCreationFiles = {'lib/render/graph/shader_registry.dart'};
+
+/// develop 的 uniform 绑定：只在 develop 节点（和定义它的文件）里
+final _developUniforms = RegExp(r'\bapplyDevelopUniforms\(');
+const _developUniformFiles = {
+  'lib/render/develop_uniforms.dart',
+  'lib/render/graph/nodes/develop_node.dart',
+};
+
+/// 不参与渲染的能力探针 shader（S1），只给 test/shader_capability_test.dart 用
+const _probeShaders = {'assets/shaders/probe/shader_capability_probe.frag'};
+
+/// pubspec.yaml 里 `flutter: shaders:` 列表
+Set<String> _pubspecShaders() {
+  final lines = File('pubspec.yaml').readAsLinesSync();
+  final start = lines.indexWhere((l) => l.trim() == 'shaders:');
+  final out = <String>{};
+  for (final l in lines.skip(start + 1)) {
+    final t = l.trim();
+    if (!t.startsWith('- ')) break;
+    out.add(t.substring(2).trim());
+  }
+  return out;
+}
+
+/// .frag 里声明的 float uniform 个数（数组按元素展开，sampler 不算）
+int _declaredFloats(String asset) {
+  const sizes = {
+    'float': 1,
+    'vec2': 2,
+    'vec3': 3,
+    'vec4': 4,
+    'mat2': 4,
+    'mat3': 9,
+    'mat4': 16,
+  };
+  final decl = RegExp(r'^\s*uniform\s+(\w+)\s+\w+\s*(?:\[(\d+)\])?\s*;');
+  var n = 0;
+  for (final line in _codeLines(File(asset).readAsStringSync())) {
+    final m = decl.firstMatch(line);
+    if (m == null) continue;
+    final size = sizes[m.group(1)];
+    if (size == null) continue; // sampler2D
+    n += size * int.parse(m.group(2) ?? '1');
+  }
+  return n;
+}
 
 /// 去掉注释后的源码行（块注释内的行整行忽略）
 List<String> _codeLines(String src) {
@@ -152,11 +207,47 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
+  test('shader 只从 ShaderRegistry 取', () {
+    final hits = _scan(_shaderCreation);
+    final bad = [
+      for (final e in hits.entries)
+        if (!_shaderCreationFiles.contains(e.key)) ...e.value,
+    ];
+    expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
+  test('develop 的 uniform 只在 develop 节点里绑定', () {
+    final hits = _scan(_developUniforms);
+    final bad = [
+      for (final e in hits.entries)
+        if (!_developUniformFiles.contains(e.key)) ...e.value,
+    ];
+    expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
+  test('pubspec 的 shaders 与 ShaderId.all 一一对应（探针除外）', () {
+    expect(
+      _pubspecShaders().difference(_probeShaders),
+      {for (final id in ShaderId.all) id.asset},
+    );
+  });
+
+  test('每个 shader 声明的 float uniform 个数与 .frag 一致', () {
+    final bad = [
+      for (final id in ShaderId.all)
+        if (_declaredFloats(id.asset) != id.floatCount)
+          '${id.asset}：.frag 里 ${_declaredFloats(id.asset)} 个，登记 ${id.floatCount} 个',
+    ];
+    expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
   test('扫描本身能发现违例（反例）', () {
     expect(_halfPixel.hasMatch('final x = (i + 0.5) / w;'), isTrue);
     expect(_halfPixel.hasMatch('min: -0.5,'), isFalse);
     expect(_halfPixel.hasMatch('x * 0.55'), isFalse);
     expect(_rotate.hasMatch('canvas.rotate(a);'), isTrue);
+    expect(_shaderCreation.hasMatch('final s = program.fragmentShader();'), isTrue);
+    expect(_shaderCreation.hasMatch("FragmentProgram.fromAsset('a.frag')"), isTrue);
     expect(_codeLines('a + 0.5; // b - 0.5').single.contains('b'), isFalse);
   });
 }
