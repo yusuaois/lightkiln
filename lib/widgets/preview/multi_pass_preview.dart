@@ -7,48 +7,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../brushes/brush_manifest.dart';
 import '../../core/models/adjustment_params.dart';
-import '../../render/brush/brush_layer_provider.dart';
-import '../../render/brush/brush_layer_registry.dart';
-import '../../render/full_pipeline_renderer.dart';
 import '../../render/gpu_warmup.dart';
-import '../../render/homography.dart';
-import '../../render/cache/mask_cache.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/render_executor.dart';
+import '../../render/graph/shader_registry.dart';
 import '../../state/providers.dart';
 import '../../utils/shader_pass_util.dart';
 
-/// 离屏多 pass 预览
+/// 离屏多 pass 预览：按 [purpose] 经 [RenderExecutor] 渲染整图
+///
+/// 渲染失败（缺 shader、某个 pass 出错）时继续显示上一帧，不显示缺 pass 的结果
 class MultiPassPreview extends ConsumerStatefulWidget {
-  final ui.FragmentProgram developProgram;
-  final ui.FragmentProgram maskProgram;
+  final ShaderRegistry shaders;
   final ui.Image sourceImage;
   final AdjustmentParams params;
-  final ui.Image? lutTexture;
-  final int lutSize;
-  final ui.Image? lutTextureB;
-  final int lutSizeB;
-  final ui.Image? curveTexture;
-  final ui.FragmentProgram? sharpenProgram;
-  final ui.FragmentProgram? denoiseProgram;
-  final ui.FragmentProgram? perspectiveProgram;
-  final ui.FragmentProgram? lensCorrectProgram;
+
+  /// [Purpose.viewport]、[Purpose.cropEditor] 或 [Purpose.compareBefore]
+  final Purpose purpose;
   final int idleMaxEdge;
   final int draggingMaxEdge;
 
   const MultiPassPreview({
     super.key,
-    required this.developProgram,
-    required this.maskProgram,
+    required this.shaders,
     required this.sourceImage,
     required this.params,
-    this.lutTexture,
-    this.lutSize = 0,
-    this.lutTextureB,
-    this.lutSizeB = 0,
-    this.curveTexture,
-    this.sharpenProgram,
-    this.denoiseProgram,
-    this.perspectiveProgram,
-    this.lensCorrectProgram,
+    this.purpose = Purpose.viewport,
     this.idleMaxEdge = 2400,
     this.draggingMaxEdge = 800,
   });
@@ -64,15 +48,12 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
   bool _isRendering = false;
   bool _pendingRender = false;
 
-  bool _hasWarmedUpProviders = false;
+  bool _hasWarmedUp = false;
 
-  final _developCache = DevelopPassCache();
-  final _brushCache = BrushMaskCache();
-  final _perspectiveCache = PerspectiveMatrixCache();
+  late RenderExecutor _executor = RenderExecutor(widget.shaders);
 
-  // Compose pass：layer provider（shader 就绪后惰性创建）
-  final _brushLayers = <String, BrushLayerProvider>{};
-  BrushLayerRegistry? _layerRegistry;
+  /// 对比原图只显示，不更新 overlay 用的 develop 输出、画笔 hash 和渲染代数
+  bool get _publishes => widget.purpose != Purpose.compareBefore;
 
   @override
   void initState() {
@@ -83,22 +64,18 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
   @override
   void didUpdateWidget(MultiPassPreview old) {
     super.didUpdateWidget(old);
+    if (old.shaders != widget.shaders) {
+      _executor.dispose();
+      _executor = RenderExecutor(widget.shaders);
+    }
     if (old.sourceImage != widget.sourceImage) {
-      _perspectiveCache.invalidate();
-      _layerRegistry?.invalidateAll();
-      _hasWarmedUpProviders = false;
-      ref.read(developOutputProvider.notifier).update(null);
+      _executor.invalidateBrushLayers();
+      _hasWarmedUp = false;
+      if (_publishes) ref.read(developOutputProvider.notifier).update(null);
     }
     if (old.sourceImage != widget.sourceImage ||
-        old.lutTexture != widget.lutTexture ||
-        old.lutSize != widget.lutSize ||
-        old.lutTextureB != widget.lutTextureB ||
-        old.lutSizeB != widget.lutSizeB ||
-        old.curveTexture != widget.curveTexture ||
-        old.sharpenProgram != widget.sharpenProgram ||
-        old.denoiseProgram != widget.denoiseProgram ||
-        old.perspectiveProgram != widget.perspectiveProgram ||
-        old.lensCorrectProgram != widget.lensCorrectProgram ||
+        old.shaders != widget.shaders ||
+        old.purpose != widget.purpose ||
         old.idleMaxEdge != widget.idleMaxEdge ||
         old.draggingMaxEdge != widget.draggingMaxEdge ||
         old.params != widget.params) {
@@ -109,9 +86,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
   @override
   void dispose() {
     _rendered?.dispose();
-    _developCache.dispose();
-    _brushCache.dispose();
-    _layerRegistry?.dispose();
+    _executor.dispose();
     super.dispose();
   }
 
@@ -130,24 +105,6 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       final isDragging = ref.read(isUserDraggingSliderProvider);
       final maxEdge = isDragging ? widget.draggingMaxEdge : widget.idleMaxEdge;
 
-      final longest = math.max(src.width, src.height);
-      final scale = longest > maxEdge ? maxEdge / longest : 1.0;
-      final tw = (src.width * scale).round();
-      final th = (src.height * scale).round();
-
-      // 从可用画笔 shader 构建 layer registry
-      // provider 惰性初始化，每次渲染重建 registry
-      final brushPrograms = ref.read(brushShaderProgramsProvider).value ?? {};
-      BrushLayerRegistry? layerReg;
-      final providers = <BrushLayerProvider>[];
-      for (final m in brushManifests) {
-        final prog = brushPrograms[m.id];
-        if (prog != null) {
-          _brushLayers.putIfAbsent(m.id, () => m.layerFactory(prog));
-          providers.add(_brushLayers[m.id]!);
-        }
-      }
-
       // 若 widget.params 与 provider 不一致，listener 已先于 widget 重建触发
       // 跳过此帧等 didUpdateWidget
       if (brushManifests.any((m) {
@@ -158,81 +115,51 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
         return;
       }
 
-      if (providers.isNotEmpty) {
-        _layerRegistry = BrushLayerRegistry(providers: providers);
-        layerReg = _layerRegistry;
-      }
-
-      final result = await FullPipelineRenderer.render(
-        developProgram: widget.developProgram,
-        maskProgram: widget.maskProgram,
-        sourceImage: src,
-        params: widget.params,
-        lutTexture: widget.lutTexture,
-        lutSize: widget.lutSize,
-        lutTextureB: widget.lutTextureB,
-        lutSizeB: widget.lutSizeB,
-        curveTexture: widget.curveTexture,
-        sharpenProgram: widget.sharpenProgram,
-        denoiseProgram: widget.denoiseProgram,
-        perspectiveProgram: widget.perspectiveProgram,
-        lensCorrectProgram: widget.lensCorrectProgram,
-        brushLayerRegistry: layerReg,
-        perspectiveCache: _perspectiveCache,
-        targetWidth: tw,
-        targetHeight: th,
-        developCache: _developCache,
-        brushCache: _brushCache,
-        allowStaleAutoMask: isDragging,
+      final result = await _executor.render(
+        RenderRequest(
+          document: widget.params,
+          purpose: widget.purpose,
+          source: src,
+          lod: RenderLod.maxEdge(maxEdge),
+          interactive: isDragging,
+          keepComposed: _publishes,
+        ),
       );
 
       if (gen != _generation || !mounted) {
-        result.finalImage.dispose();
-        // developOutput 由下一次 update() 调用回收，此处不 dispose
+        result.dispose();
         return;
       }
       final old = _rendered;
-      setState(() => _rendered = result.finalImage);
+      setState(() => _rendered = result.image);
       old?.dispose();
+      final composed = result.composed;
+      if (!_publishes) return;
 
-      // 遍历活跃 provider 收集所有 brush marks hash
-      // overlay 按 provider.id 订阅，hash 匹配时清除 committed preview
-      final hashes = <String, int>{};
-      for (final p
-          in layerReg?.activeProviders(widget.params) ??
-              <BrushLayerProvider>[]) {
-        hashes[p.id] = p.computeMarksHash(widget.params);
-      }
-      ref.read(renderedBrushHashesProvider.notifier).set(hashes);
+      // overlay 按画笔 id 订阅，hash 匹配时清除 committed preview
+      ref
+          .read(renderedBrushHashesProvider.notifier)
+          .set(_executor.brushMarksHashes(widget.params));
 
-      // 更新 Develop 输出供 spot removal overlay 笔画预览
-      ref.read(developOutputProvider.notifier).update(result.developOutput);
-
-      // 捕获 compose guide 供选区服务
-      final devOut = result.developOutput;
-      if (devOut != null) {
-        final hasPixelMarks = brushManifests.any(
-          (m) => m.hasMarks(widget.params),
-        );
-        if (hasPixelMarks) {
-          _captureComposeGuide(devOut);
-        }
-      }
+      // 更新像素画笔合成之后的图，供 overlay 做笔画预览
+      ref.read(developOutputProvider.notifier).update(composed);
 
       // 递增渲染代数，通知 preview_area 刷新 develop 输出
       ref.read(renderedPreviewGenerationProvider.notifier).increment();
 
-      // 首次渲染后，用真实 developOutput 后台预热所有 brush provider
-      // 首帧 developOutput 通常为 null（无 mask 无 compose marks）
-      // 此时用 finalImage 替代——预热只需纹理作 sampler 占位，内容不重要
-      final warmupImage = result.developOutput ?? result.finalImage;
-      if (!_hasWarmedUpProviders) {
-        _hasWarmedUpProviders = true;
-        _runProviderWarmup(warmupImage, tw, th);
+      // 首次渲染后按节点类型后台预热（内容不重要，只需一张纹理作 sampler）
+      if (!_hasWarmedUp) {
+        _hasWarmedUp = true;
+        final rendered = result.image;
+        _runWarmup(composed ?? rendered, rendered.width, rendered.height);
       }
     } on DisposedImageException {
       // 纹理已 dispose，跳过本帧，等待下次渲染
       debugPrint('[MultiPassPreview] Skipped render: source image disposed');
+    } catch (e, st) {
+      // 缺 shader 或某个 pass 失败：保留上一帧，不显示缺 pass 的结果
+      debugPrint('[MultiPassPreview] Render failed, keeping last frame: $e');
+      debugPrint('$st');
     } finally {
       _isRendering = false;
       if (_pendingRender && mounted) {
@@ -242,75 +169,27 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
     }
   }
 
-  void _runProviderWarmup(ui.Image? developOutput, int tw, int th) {
-    if (developOutput == null || !mounted) return;
+  void _runWarmup(ui.Image sample, int tw, int th) {
+    if (!mounted) return;
 
-    ui.Image devClone;
+    ui.Image clone;
     try {
-      devClone = developOutput.clone();
+      clone = sample.clone();
     } catch (_) {
       return;
     }
 
-    ref.read(shaderWarmupProvider.future).then((_) {
-      if (!mounted) {
-        devClone.dispose();
-        return;
-      }
-
-      final brushProgs = ref.read(brushShaderProgramsProvider).value ?? {};
-
-      final tasks = buildWarmupTasks(
-        brushPrograms: brushProgs,
-        developOutput: devClone,
-        targetWidth: tw,
-        targetHeight: th,
-      );
-
-      if (tasks.isEmpty) {
-        devClone.dispose();
-        return;
-      }
-      runWarmupChain(tasks, devClone, isMounted: () => mounted);
-    });
-  }
-
-  /// 降采样 compose 结果供主体/智能选区作 guide
-  Future<void> _captureComposeGuide(ui.Image src) async {
-    const maxEdge = 1280;
-    final longest = math.max(src.width, src.height);
-    if (longest <= maxEdge) {
-      try {
-        if (!mounted) return;
-        ref.read(composeGuideProvider.notifier).update(src.clone());
-      } catch (e) {
-        debugPrint('[MultiPassPreview] Failed to capture compose guide: $e');
-      }
+    final tasks = buildWarmupTasks(
+      shaders: widget.shaders,
+      sample: clone,
+      targetWidth: math.max(1, tw),
+      targetHeight: math.max(1, th),
+    );
+    if (tasks.isEmpty) {
+      clone.dispose();
       return;
     }
-    final scale = maxEdge / longest;
-    final tw = (src.width * scale).round();
-    final th = (src.height * scale).round();
-    try {
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder);
-      canvas.drawImageRect(
-        src,
-        Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
-        Rect.fromLTWH(0, 0, tw.toDouble(), th.toDouble()),
-        Paint(),
-      );
-      final picture = recorder.endRecording();
-      final result = await picture.toImage(tw, th);
-      picture.dispose();
-      if (!mounted) {
-        result.dispose();
-        return;
-      }
-      ref.read(composeGuideProvider.notifier).update(result);
-    } catch (e) {
-      debugPrint('[MultiPassPreview] Failed to capture compose guide: $e');
-    }
+    runWarmupChain(tasks, clone, isMounted: () => mounted);
   }
 
   @override
@@ -320,14 +199,12 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
     });
     ref.listen(isUserDraggingSliderProvider, (prev, next) {
       if (prev == true && next == false) {
-        // 拖动结束：通过 layer provider 失效缓存再重算
-        for (final p in _brushLayers.values) {
-          p.invalidate();
-        }
+        // 拖动结束：失效画笔增量缓存再重算
+        _executor.invalidateBrushLayers();
         _runRender();
       }
     });
-    // 任意画笔 marks 清零时：失效全部 layer 缓存 + 置空 developOutput
+    // 任意画笔 marks 清零时：失效画笔缓存 + 置空 developOutput
     ref.listen(currentParamsNotifierProvider, (prev, next) {
       if (prev == null) return;
       final cleared = brushManifests.any((m) {
@@ -335,10 +212,8 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
             (prev.brushMarks[m.id]?.length ?? 0) > 0;
       });
       if (cleared) {
-        for (final p in _brushLayers.values) {
-          p.invalidate();
-        }
-        ref.read(developOutputProvider.notifier).update(null);
+        _executor.invalidateBrushLayers();
+        if (_publishes) ref.read(developOutputProvider.notifier).update(null);
       }
     });
 

@@ -15,7 +15,10 @@ import 'package:path/path.dart' as p;
 
 import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/render/export/exporter.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/services/sr/sr_service.dart';
+
+import 'helpers/render_helpers.dart';
 
 const _hang = 1; // 很久都跑不完（同步占住 isolate，和真实推理一样）
 const _throws = 2; // 推理抛出未捕获的异常
@@ -130,16 +133,11 @@ void main() {
   });
 
   group('导出', () {
-    late ui.FragmentProgram develop, mask;
+    late ShaderRegistry shaders;
     late Directory tmp;
 
     setUpAll(() async {
-      develop = await ui.FragmentProgram.fromAsset(
-        'assets/shaders/develop.frag',
-      );
-      mask = await ui.FragmentProgram.fromAsset(
-        'assets/shaders/develop_mask.frag',
-      );
+      shaders = await loadShaderRegistry();
       tmp = Directory.systemTemp.createTempSync('e4pix_export_sr_');
     });
 
@@ -158,8 +156,7 @@ void main() {
         seq: 0,
         usedNames: {},
         format: ExportFormat.png,
-        shaderProgram: develop,
-        maskProgram: mask,
+        shaders: shaders,
         params: const AdjustmentParams(srEnabled: true),
         writeExif: false,
         isCancelled: isCancelled,

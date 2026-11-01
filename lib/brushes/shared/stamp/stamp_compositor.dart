@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/geometry/geometry_chain.dart';
 import '../../../core/geometry/view_transform.dart';
+import '../../../render/graph/shader_registry.dart';
 import '../../../state/providers.dart';
 import '../../../utils/brush_preview_utils.dart';
 import '../../../utils/shader_pass_util.dart';
@@ -93,8 +94,12 @@ class StampCompositor<T extends StampMark> {
     }).toList();
 
     if (validMarks.isNotEmpty) {
-      final prog = ref.read(brushShaderProgramsProvider).value?[shaderKey];
-      final shader = prog?.fragmentShader();
+      // overlay 自己的笔画预览（F5，阶段 7 删除），不属于渲染图
+      final shaders = ref.read(shaderRegistryProvider).value;
+      final shaderId = ShaderId.brush(shaderKey);
+      final shader = shaders != null && shaders.has(shaderId)
+          ? shaders.shader(shaderId)
+          : null;
       final src =
           compositedImage ??
           ref.read(developOutputProvider) ??

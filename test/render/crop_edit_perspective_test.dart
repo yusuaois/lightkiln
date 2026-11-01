@@ -1,6 +1,6 @@
 // 裁剪编辑模式：开着透视（和镜头）时，裁剪框里看到的就是实际裁出的内容
 //
-// 源图 240×160，R、G 编码像素自身坐标。裁剪编辑模式渲染 cropEditorRenderParams(params)
+// 源图 240×160，R、G 编码像素自身坐标。裁剪编辑模式按 Purpose.cropEditor 渲染
 // （preview_area 实际用的同一个函数），画面经裁剪草稿的几何链（只有方向 / 裁剪）从透视之后的
 // 空间映射到 oriented 空间显示，裁剪框画在 oriented 空间里。对最终输出的每个像素：取它在
 // oriented 空间的位置（框里的同一点），再看编辑画面在那里显示的源像素，两者必须相同。
@@ -20,8 +20,10 @@ import 'package:e4pix/core/models/crop_params.dart';
 import 'package:e4pix/core/models/geometry_adapter.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/render/full_pipeline_renderer.dart';
-import 'package:e4pix/widgets/preview/preview_area.dart';
+import 'package:e4pix/render/graph/purpose_table.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+
+import '../helpers/render_helpers.dart';
 
 const int kW = 240, kH = 160;
 
@@ -44,26 +46,25 @@ class _Img {
   }
 }
 
-late ui.FragmentProgram _develop, _mask, _lens, _persp;
+late ShaderRegistry _shaders;
 late ui.Image _coord;
 
-Future<_Img> _render(AdjustmentParams p) async {
-  final res = await FullPipelineRenderer.render(
-    developProgram: _develop,
-    maskProgram: _mask,
-    lensCorrectProgram: _lens,
-    perspectiveProgram: _persp,
-    sourceImage: _coord,
-    params: p,
-    targetWidth: kW,
-    targetHeight: kH,
-    strict: true,
+Future<_Img> _render(
+  AdjustmentParams p, {
+  Purpose purpose = Purpose.viewport,
+}) async {
+  final res = await renderAt(
+    _shaders,
+    _coord,
+    p,
+    width: kW,
+    height: kH,
+    purpose: purpose,
   );
-  res.developOutput?.dispose();
-  final img = res.finalImage;
+  final img = res.image;
   final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
   final r = _Img(img.width, img.height, bd!.buffer.asUint8List());
-  img.dispose();
+  res.dispose();
   return r;
 }
 
@@ -103,10 +104,7 @@ _Cmp _compare(_Img out, _Img editor, CropParams draft) {
 
 void main() {
   setUpAll(() async {
-    _develop = await ui.FragmentProgram.fromAsset('assets/shaders/develop.frag');
-    _mask = await ui.FragmentProgram.fromAsset('assets/shaders/develop_mask.frag');
-    _lens = await ui.FragmentProgram.fromAsset('assets/shaders/lens_correct.frag');
-    _persp = await ui.FragmentProgram.fromAsset('assets/shaders/perspective.frag');
+    _shaders = await loadShaderRegistry();
     final px = Uint8List(kW * kH * 4);
     for (var y = 0; y < kH; y++) {
       for (var x = 0; x < kW; x++) {
@@ -147,7 +145,7 @@ void main() {
             crop: crop,
           );
           final out = await _render(params);
-          final editor = await _render(cropEditorRenderParams(params));
+          final editor = await _render(params, purpose: Purpose.cropEditor);
           final c = _compare(out, editor, crop);
           final tag = '${lens.key} ${persp.key} o=${crop.orientation}'
               '${crop.straighten != 0 ? ' st=${crop.straighten}' : ''}';

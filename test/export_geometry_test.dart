@@ -5,7 +5,8 @@
 //   2. 导出与预览（同一管线、同分辨率）的特征点位置一致；
 //   3. 透视超出原图的区域：导出与预览一致，钳到边缘且不透明（以前 alpha = 0，
 //      PNG 变透明、JPEG 变白，预览却显示钳边条纹）；
-//   4. 参数需要镜头 / 透视 pass 而 program 为 null 时，导出报错而不是静默跳过。
+//   4. 参数需要镜头 / 透视 pass 而注册表里没有对应 program 时，导出以 ShaderNotReady
+//      失败，而不是静默跳过。
 
 import 'dart:io';
 import 'dart:typed_data';
@@ -19,8 +20,9 @@ import 'package:e4pix/core/models/crop_params.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/render/export/exporter.dart';
-import 'package:e4pix/render/full_pipeline_renderer.dart';
-import 'package:e4pix/render/pass_config.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+
+import 'helpers/render_helpers.dart';
 
 const _w = 600, _h = 400;
 const _gray = 128;
@@ -117,22 +119,13 @@ Future<_Rgba> _decodeFile(File f) async {
 }
 
 void main() {
-  late ui.FragmentProgram develop, mask, persp, lens;
+  late ShaderRegistry shaders;
   late Directory tmp;
   late String inputPath;
   late ui.Image source;
 
   setUpAll(() async {
-    develop = await ui.FragmentProgram.fromAsset('assets/shaders/develop.frag');
-    mask = await ui.FragmentProgram.fromAsset(
-      'assets/shaders/develop_mask.frag',
-    );
-    persp = await ui.FragmentProgram.fromAsset(
-      'assets/shaders/perspective.frag',
-    );
-    lens = await ui.FragmentProgram.fromAsset(
-      'assets/shaders/lens_correct.frag',
-    );
+    shaders = await loadShaderRegistry();
     tmp = Directory.systemTemp.createTempSync('e4pix_export_geometry_');
     inputPath = p.join(tmp.path, 'marker.png');
     final img = await _markerImage();
@@ -165,33 +158,29 @@ void main() {
       seq: seq,
       usedNames: {},
       format: format,
-      shaderProgram: develop,
-      maskProgram: mask,
+      shaders: shaders.without({
+        if (!withLens) ShaderId.lensCorrect,
+        if (!withPerspective) ShaderId.perspective,
+      }),
       params: params,
-      perspectiveProgram: withPerspective ? persp : null,
-      lensCorrectProgram: withLens ? lens : null,
       writeExif: false,
     );
     return _decodeFile(f);
   }
 
-  /// 预览：同一管线、同分辨率（MultiPassPreview 的调用方式）
+  /// 预览：同一渲染图、同分辨率（Purpose.viewport）
   Future<_Rgba> preview(AdjustmentParams params) async {
-    final res = await FullPipelineRenderer.render(
-      developProgram: develop,
-      maskProgram: mask,
-      perspectiveProgram: persp,
-      lensCorrectProgram: lens,
-      sourceImage: source,
-      params: params,
-      targetWidth: source.width,
-      targetHeight: source.height,
+    final res = await renderAt(
+      shaders,
+      source,
+      params,
+      width: source.width,
+      height: source.height,
     );
-    final img = res.finalImage;
+    final img = res.image;
     final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
     final r = _Rgba(bd!.buffer.asUint8List(), img.width, img.height);
-    res.developOutput?.dispose();
-    img.dispose();
+    res.dispose();
     return r;
   }
 
@@ -302,34 +291,34 @@ void main() {
     });
   });
 
-  group('缺 program 时导出报错', () {
-    test('畸变开启但镜头 program 为 null', () async {
+  group('缺 program 时导出以 ShaderNotReady 失败', () {
+    test('畸变开启但注册表里没有镜头 program', () async {
       await expectLater(
         export(distortion, withLens: false),
         throwsA(
-          isA<MissingPassProgramException>().having(
-            (e) => e.passes,
-            'passes',
-            ['lensCorrect'],
+          isA<ShaderNotReady>().having(
+            (e) => e.missing,
+            'missing',
+            [ShaderId.lensCorrect],
           ),
         ),
       );
     });
 
-    test('透视开启但透视 program 为 null', () async {
+    test('透视开启但注册表里没有透视 program', () async {
       await expectLater(
         export(perspective, withPerspective: false),
         throwsA(
-          isA<MissingPassProgramException>().having(
-            (e) => e.passes,
-            'passes',
-            ['perspective'],
+          isA<ShaderNotReady>().having(
+            (e) => e.missing,
+            'missing',
+            [ShaderId.perspective],
           ),
         ),
       );
     });
 
-    test('参数不需要时 program 为 null 不报错', () async {
+    test('参数不需要时缺 program 不报错', () async {
       final e = await export(neutral, withLens: false, withPerspective: false);
       expect(e.w, _w);
     });

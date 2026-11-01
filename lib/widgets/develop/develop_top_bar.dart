@@ -35,9 +35,9 @@ class DevelopTopBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final _ = ref.listen(historyPanelProvider, (_, _) {});
     final image = ref.watch(imageNotifierProvider).value;
-    final program = ref.watch(shaderProgramProvider).value;
+    final shaders = ref.watch(shaderRegistryProvider).value;
 
-    final hasImage = image != null && program != null;
+    final hasImage = image != null && shaders != null;
     final isVertical = MediaQuery.of(context).size.shortestSide < 600;
     final primary = Theme.of(context).colorScheme.primary;
     final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;

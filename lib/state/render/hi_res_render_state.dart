@@ -6,7 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/adjustment_params.dart';
 import '../../render/crop_transform.dart';
-import '../../render/full_pipeline_renderer.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/render_executor.dart';
 import '../../render/hi_res/hi_res_pyramid.dart';
 import '../../utils/debouncer.dart';
 import '../providers.dart';
@@ -20,7 +21,7 @@ class HiResRenderState {
 
 /// 超清按需分辨率渲染：按 zoom 所需层级跑管线（target = src ~/ 2^k），缓存各层级
 ///
-/// 不写 developOutputProvider / composeGuideProvider / renderedPreviewGenerationProvider
+/// 不写 developOutputProvider / renderedPreviewGenerationProvider
 class HiResRenderNotifier extends Notifier<HiResRenderState> {
   int _gen = 0;
   bool _rendering = false;
@@ -105,26 +106,27 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       return;
     }
 
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (shaders == null) return; // shader 未就绪，下次触发再试
+
     _rendering = true;
     _pending = false;
     final gen = ++_gen;
     try {
-      final scale = 1 << targetLevel;
-      final result = await FullPipelineRenderer.renderFromRef(
-        ref.read,
-        sourceImage: src,
-        params: params,
-        targetWidth: src.width ~/ scale,
-        targetHeight: src.height ~/ scale,
-        includeBrushLayers: true,
+      // 与预览同一张渲染图，LOD = 金字塔层级（每次从头算，不复用缓存）
+      final result = await RenderExecutor.renderOnce(
+        shaders,
+        RenderRequest(
+          document: params,
+          purpose: Purpose.viewport,
+          source: src,
+          lod: RenderLod.level(targetLevel),
+        ),
       );
-      if (_disposed) return;
-      if (gen != _gen) {
-        result?.finalImage.dispose();
-        result?.developOutput?.dispose();
+      if (_disposed || gen != _gen) {
+        result.dispose();
         return;
       }
-      if (result == null) return; // shader 未就绪，下次触发再试
 
       // 层级表里只放同一份输入的结果
       final sameInputs =
@@ -134,7 +136,7 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
           ? Map<int, ui.Image>.from(state.levels)
           : <int, ui.Image>{};
       final old = levels[targetLevel];
-      levels[targetLevel] = result.finalImage;
+      levels[targetLevel] = result.image;
       if (old != null) _disposeLater(old);
       state = HiResRenderState(levels: levels);
       _renderedSource = src;

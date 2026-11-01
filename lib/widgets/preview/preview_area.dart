@@ -22,17 +22,12 @@ import 'crop_overlay.dart';
 import 'crop_panel.dart';
 import '../develop/sections/local/local_mask_overlay.dart';
 import '../../brushes/brush_manifest.dart';
+import '../../render/graph/purpose_table.dart';
 import 'multi_pass_preview.dart';
 import 'hi_res_tile_grid_layer.dart';
 import 'split_compare_view.dart';
 import 'sr_preview_overlay.dart';
 import 'watermark_preview.dart';
-
-/// 裁剪编辑模式渲染的参数：去掉整个 crop（方向 / 拉直 / 翻转由显示矩阵完成，裁剪框由
-/// [CropOverlay] 画），镜头和透视照常渲染。裁剪框在透视之后的空间，画面也必须是透视之后的，
-/// 否则开着透视时框里看到的和实际裁出的不一致
-AdjustmentParams cropEditorRenderParams(AdjustmentParams params) =>
-    params.copyWith(crop: CropParams.identity);
 
 class PreviewArea extends ConsumerWidget {
   const PreviewArea({super.key});
@@ -128,47 +123,27 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
   @override
   Widget build(BuildContext context) {
     final params = ref.watch(effectiveParamsProvider);
-    final lutState = ref.watch(lutNotifierProvider);
-    final lutEnabled = ref.watch(effectiveLutEnabledProvider);
     final cropEditMode = ref.watch(cropEditModeProvider);
 
     if (cropEditMode) {
-      return _buildCropEdit(widget.state, params, lutState, lutEnabled, ref);
+      return _buildCropEdit(widget.state, params, ref);
     }
     final compareMode = ref.watch(compareViewModeProvider);
     if (compareMode == CompareViewMode.split) {
-      return _buildSplitCompare(widget.state, lutState, lutEnabled, ref);
+      return _buildSplitCompare(widget.state, ref);
     }
     final watermarkOn = ref.watch(
       watermarkConfigProvider.select((c) => c.enabled),
     );
     if (watermarkOn) {
-      return _buildWatermarkPreview(
-        widget.state,
-        params,
-        lutState,
-        lutEnabled,
-        ref,
-      );
+      return _buildWatermarkPreview(widget.state, params, ref);
     }
-    return _buildCroppedPreview(
-      widget.state,
-      params,
-      lutState,
-      lutEnabled,
-      ref,
-    );
+    return _buildCroppedPreview(widget.state, params, ref);
   }
 
-  Widget _buildSplitCompare(
-    DecodedImageState state,
-    LutState lut,
-    bool lutEnabled,
-    WidgetRef ref,
-  ) {
-    final develop = ref.watch(shaderProgramProvider).value;
-    final maskProgram = ref.watch(maskShaderProgramProvider).value;
-    if (develop == null || maskProgram == null) {
+  Widget _buildSplitCompare(DecodedImageState state, WidgetRef ref) {
+    final shaders = ref.watch(shaderRegistryProvider).value;
+    if (shaders == null) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
     final effective = ref.watch(effectiveParamsProvider);
@@ -180,17 +155,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       child: SplitCompareView(
         image: state.uiImage,
         params: splitParams,
-        developProgram: develop,
-        maskProgram: maskProgram,
-        lutA: lutEnabled ? lut.textureA : null,
-        lutSizeA: lutEnabled ? lut.sizeA : 0,
-        lutB: lutEnabled ? lut.textureB : null,
-        lutSizeB: lutEnabled ? lut.sizeB : 0,
-        curve: ref.watch(effectiveCurveTextureProvider),
-        sharpenProgram: ref.watch(sharpenShaderProgramProvider).value,
-        denoiseProgram: ref.watch(denoiseShaderProgramProvider).value,
-        perspectiveProgram: ref.watch(perspectiveShaderProgramProvider).value,
-        lensCorrectProgram: ref.watch(lensCorrectShaderProgramProvider).value,
+        shaders: shaders,
       ),
     );
   }
@@ -198,8 +163,6 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
   Widget _buildCropEdit(
     DecodedImageState state,
     AdjustmentParams params,
-    LutState lut,
-    bool lutEnabled,
     WidgetRef ref,
   ) {
     final draft = ref.watch(cropDraftProvider);
@@ -210,14 +173,12 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           Expanded(
             child: LayoutBuilder(
               builder: (ctx, constraints) {
-                final develop = ref.watch(shaderProgramProvider).value;
-                final maskProgram = ref.watch(maskShaderProgramProvider).value;
-                if (develop == null || maskProgram == null) {
+                final shaders = ref.watch(shaderRegistryProvider).value;
+                if (shaders == null) {
                   return const Center(
                     child: CircularProgressIndicator(strokeWidth: 2),
                   );
                 }
-                final previewParams = cropEditorRenderParams(params);
 
                 // 裁剪编辑：显示整幅 oriented 图（不含裁剪框），矩阵由几何链的 O 段生成
                 final chain = GeometryChain.of(
@@ -258,30 +219,13 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                         child: SizedBox(
                           width: childSize.width,
                           height: childSize.height,
+                          // 裁剪编辑：渲染去掉整个 crop 的文档（镜头、透视照常），
+                          // 方向 / 拉直 / 翻转由上面的显示矩阵完成，裁剪框由 CropOverlay 画
                           child: MultiPassPreview(
-                            developProgram: develop,
-                            maskProgram: maskProgram,
+                            shaders: shaders,
                             sourceImage: state.uiImage,
-                            params: previewParams,
-                            lutTexture: lutEnabled ? lut.textureA : null,
-                            lutSize: lutEnabled ? lut.sizeA : 0,
-                            lutTextureB: lutEnabled ? lut.textureB : null,
-                            lutSizeB: lutEnabled ? lut.sizeB : 0,
-                            curveTexture: ref.watch(
-                              effectiveCurveTextureProvider,
-                            ),
-                            sharpenProgram: ref
-                                .watch(sharpenShaderProgramProvider)
-                                .value,
-                            denoiseProgram: ref
-                                .watch(denoiseShaderProgramProvider)
-                                .value,
-                            perspectiveProgram: ref
-                                .watch(perspectiveShaderProgramProvider)
-                                .value,
-                            lensCorrectProgram: ref
-                                .watch(lensCorrectShaderProgramProvider)
-                                .value,
+                            params: params,
+                            purpose: Purpose.cropEditor,
                             idleMaxEdge: 2400,
                             draggingMaxEdge: 800,
                           ),
@@ -296,8 +240,6 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                   displaySize,
                   state,
                   params,
-                  lut,
-                  lutEnabled,
                 );
                 return Stack(
                   alignment: Alignment.center,
@@ -324,13 +266,10 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
   Widget _buildCroppedPreview(
     DecodedImageState state,
     AdjustmentParams params,
-    LutState lut,
-    bool lutEnabled,
     WidgetRef ref,
   ) {
-    final maskProgram = ref.watch(maskShaderProgramProvider).value;
-    final develop = ref.watch(shaderProgramProvider).value;
-    if (develop == null || maskProgram == null) {
+    final shaders = ref.watch(shaderRegistryProvider).value;
+    if (shaders == null) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
     return LayoutBuilder(
@@ -350,19 +289,9 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           ref.read(hiResDisplaySizeProvider.notifier).set(box);
         });
         final preview = MultiPassPreview(
-          developProgram: develop,
-          maskProgram: maskProgram,
+          shaders: shaders,
           sourceImage: state.uiImage,
           params: params,
-          lutTexture: lutEnabled ? lut.textureA : null,
-          lutSize: lutEnabled ? lut.sizeA : 0,
-          lutTextureB: lutEnabled ? lut.textureB : null,
-          lutSizeB: lutEnabled ? lut.sizeB : 0,
-          curveTexture: ref.watch(effectiveCurveTextureProvider),
-          sharpenProgram: ref.watch(sharpenShaderProgramProvider).value,
-          denoiseProgram: ref.watch(denoiseShaderProgramProvider).value,
-          perspectiveProgram: ref.watch(perspectiveShaderProgramProvider).value,
-          lensCorrectProgram: ref.watch(lensCorrectShaderProgramProvider).value,
           idleMaxEdge: idle,
           draggingMaxEdge: dragging,
         );
@@ -372,8 +301,6 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           box,
           state,
           params,
-          lut,
-          lutEnabled,
           enableHiResTiles: true,
           viewportSize: constraints.biggest,
         );
@@ -384,19 +311,12 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
   Widget _buildWatermarkPreview(
     DecodedImageState state,
     AdjustmentParams params,
-    LutState lut,
-    bool lutEnabled,
     WidgetRef ref,
   ) {
     return Container(
       color: Colors.black,
       child: Center(
-        child: WatermarkPreview(
-          state: state,
-          params: params,
-          lut: lut,
-          lutEnabled: lutEnabled,
-        ),
+        child: WatermarkPreview(state: state, params: params),
       ),
     );
   }
@@ -407,14 +327,11 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     Size displaySize,
     DecodedImageState state,
     AdjustmentParams params,
-    LutState lut,
-    bool lutEnabled,
   ) {
     final pickerOn = ref.watch(colorPickerModeProvider);
     if (!pickerOn) return null;
-    final develop = ref.watch(shaderProgramProvider).value;
-    final maskProgram = ref.watch(maskShaderProgramProvider).value;
-    if (develop == null || maskProgram == null) {
+    final shaders = ref.watch(shaderRegistryProvider).value;
+    if (shaders == null) {
       return Container(
         color: Colors.black,
         child: Center(child: content),
@@ -430,17 +347,9 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
               Positioned.fill(child: content),
               Positioned.fill(
                 child: ColorPickerOverlay(
-                  developProgram: develop,
-                  maskProgram: maskProgram,
+                  shaders: shaders,
                   sourceImage: state.uiImage,
                   params: params,
-                  lutTexture: lutEnabled ? lut.textureA : null,
-                  lutSize: lutEnabled ? lut.sizeA : 0,
-                  lutTextureB: lutEnabled ? lut.textureB : null,
-                  lutSizeB: lutEnabled ? lut.sizeB : 0,
-                  curveTexture: ref.watch(effectiveCurveTextureProvider),
-                  sharpenProgram: ref.watch(sharpenShaderProgramProvider).value,
-                  denoiseProgram: ref.watch(denoiseShaderProgramProvider).value,
                   displaySize: displaySize,
                 ),
               ),
@@ -538,9 +447,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     Widget content,
     Size displaySize,
     DecodedImageState state,
-    AdjustmentParams params,
-    LutState lut,
-    bool lutEnabled, {
+    AdjustmentParams params, {
     bool enableHiResTiles = false,
     Size? viewportSize,
   }) {
@@ -604,8 +511,6 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       displaySize,
       state,
       params,
-      lut,
-      lutEnabled,
     );
     // 渲染范围延伸至黑底
     final contentChild = picker ?? result;

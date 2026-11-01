@@ -1,13 +1,8 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../brushes/brush_manifest.dart';
 import '../../core/models/export_job.dart';
-import '../../render/brush/brush_layer_registry.dart';
 import '../../render/export/exporter.dart';
-import '../../render/cache/lut_texture_cache.dart';
 import '../../services/app/app_settings.dart';
 import '../../services/notifications/export_notification_service.dart';
 import '../providers.dart';
@@ -15,23 +10,11 @@ import '../providers.dart';
 /// 导出队列：串行执行，后台运行，可取消
 /// - enqueue 后立即返回，任务在后台串行跑
 /// - 取消：排队中的直接标记 cancelled；正在跑的靠 exporter 的阶段检查点中止
-/// - programs 执行时 ref.read（全局不变）；LUT 从 job.config 取（enqueue 快照）
+/// - shader 注册表执行时 ref.read；LUT、曲线由执行器按每张图自己的 params 解析
 class ExportQueueNotifier extends Notifier<List<ExportJob>> {
   bool _running = false;
   final Set<String> _cancelled = {};
   final Set<String> _usedNames = {}; // 跨队列文件名去重
-
-  static BrushLayerRegistry? _buildRegistry(
-    Map<String, ui.FragmentProgram?> brushPrograms,
-  ) {
-    final providers = brushManifests
-        .where((m) => brushPrograms[m.id] != null)
-        .map((m) => m.layerFactory(brushPrograms[m.id]!))
-        .toList();
-    return providers.isNotEmpty
-        ? BrushLayerRegistry(providers: providers)
-        : null;
-  }
 
   @override
   List<ExportJob> build() => const [];
@@ -172,9 +155,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
   Future<void> _runJob(ExportJob job) async {
     // job 已被 _claimNext 标记为 running
 
-    final program = ref.read(shaderProgramProvider).value;
-    final maskProgram = ref.read(maskShaderProgramProvider).value;
-    if (program == null || maskProgram == null) {
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (shaders == null) {
       _patch(
         job.id,
         status: ExportJobStatus.failed,
@@ -183,28 +165,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
       return;
     }
 
-    final sharpenProgram = ref.read(sharpenShaderProgramProvider).value;
-    final denoiseProgram = ref.read(denoiseShaderProgramProvider).value;
-    final perspectiveProgram = ref.read(perspectiveShaderProgramProvider).value;
-    final lensCorrectProgram = ref.read(lensCorrectShaderProgramProvider).value;
-    final brushPrograms = ref.read(brushShaderProgramsProvider).value ?? {};
     final watermarkCfg = ref.read(watermarkConfigProvider);
     final cfg = job.config;
-
-    // per-image LUT：按本 job 的 params.lutNameA/B 从缓存加载 texture
-    final cache = LutTextureCache.instance;
-    LutTexture? lutA;
-    LutTexture? lutB;
-    try {
-      if (job.params.lutNameA.isNotEmpty) {
-        lutA = await cache.load(job.params.lutNameA);
-      }
-      if (job.params.lutNameB.isNotEmpty) {
-        lutB = await cache.load(job.params.lutNameB);
-      }
-    } catch (e) {
-      debugPrint('[ExportQueue] LUT preload failed: $e');
-    }
 
     try {
       final file = await Exporter.exportFullRes(
@@ -214,20 +176,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         seq: job.seq,
         usedNames: _usedNames,
         format: cfg.format,
-        shaderProgram: program,
-        maskProgram: maskProgram,
+        shaders: shaders,
         params: job.params,
-        lutTexture: lutA?.texture,
-        lutSize: lutA?.size ?? 0,
-        lutTextureB: lutB?.texture,
-        lutSizeB: lutB?.size ?? 0,
-        sharpenProgram: sharpenProgram,
-        denoiseProgram: denoiseProgram,
-        perspectiveProgram: perspectiveProgram,
-        lensCorrectProgram: lensCorrectProgram,
-        brushLayerRegistry: _buildRegistry(brushPrograms),
-        denoiseEngine: cfg.denoiseEngine,
-        denoiseParallelism: cfg.denoiseParallelism,
         jpegQuality: cfg.jpegQuality,
         writeExif: cfg.writeExif,
         onProgress: (f, s) => _patch(job.id, progress: f, stage: s),

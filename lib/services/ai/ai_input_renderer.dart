@@ -7,31 +7,28 @@ import 'package:image/image.dart' as img_pkg;
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/models/adjustment_params.dart';
-import '../../render/full_pipeline_renderer.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/render_executor.dart';
+import '../../render/graph/shader_registry.dart';
 
 class AIInputRenderer {
-  /// [read] 传 `ref.read`；渲染走与预览相同的完整管线（含降噪、镜头、透视、像素画笔）
+  /// 与预览同一张渲染图（[Purpose.aiInput]：源图全尺寸），再在 isolate 里缩到 [maxEdge]
   static Future<String> renderToTempFile(
-    ProviderReader read, {
+    ShaderRegistry shaders, {
     required ui.Image sourceImage,
     required AdjustmentParams params,
-    PipelineTextures? textures,
     int maxEdge = 768,
     int jpegQuality = 85,
   }) async {
-    final result = await FullPipelineRenderer.renderFromRef(
-      read,
-      sourceImage: sourceImage,
-      params: params,
-      targetWidth: sourceImage.width,
-      targetHeight: sourceImage.height,
-      includeBrushLayers: true,
-      textures: textures,
+    final result = await RenderExecutor.renderOnce(
+      shaders,
+      RenderRequest(
+        document: params,
+        purpose: Purpose.aiInput,
+        source: sourceImage,
+      ),
     );
-    if (result == null) throw Exception('Shaders not ready');
-
-    final rendered = result.finalImage;
-    result.developOutput?.dispose();
+    final rendered = result.image;
 
     final byteData = await rendered.toByteData(
       format: ui.ImageByteFormat.rawRgba,

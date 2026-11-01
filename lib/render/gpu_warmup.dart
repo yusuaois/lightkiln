@@ -3,20 +3,93 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import '../brushes/brush_manifest.dart';
+import '../core/models/adjustment_params.dart';
+import '../core/models/lens_correction_params.dart';
+import '../core/models/local_adjustment.dart';
+import '../core/models/local_params.dart';
+import '../core/models/mask_shape.dart';
+import '../core/models/perspective_params.dart';
+import 'graph/purpose_table.dart';
+import 'graph/render_executor.dart';
+import 'graph/render_graph.dart';
+import 'graph/shader_registry.dart';
 
-/// 构建所有 brush shader 的有序预热任务列表
+/// 让某种节点出现在渲染图里的最小文档（develop 总在图里）
+AdjustmentParams? _docWith(NodeKind kind) => switch (kind) {
+  NodeKind.develop => AdjustmentParams.neutral,
+  NodeKind.denoise => const AdjustmentParams(denoiseLuma: 10, denoiseColor: 10),
+  NodeKind.lensCorrect => const AdjustmentParams(
+    lensCorrection: LensCorrectionParams(
+      distortionEnabled: true,
+      distortionK1: 0.01,
+      vignettingEnabled: true,
+      vignettingK1: 0.1,
+    ),
+  ),
+  NodeKind.perspective => const AdjustmentParams(
+    perspective: PerspectiveParams(topLeftX: 0.01),
+  ),
+  NodeKind.localMask => const AdjustmentParams(
+    locals: [
+      LocalAdjustment(
+        id: 'warmup',
+        name: 'warmup',
+        mask: LinearGradientMask(startX: 0, startY: 0, endX: 1, endY: 1),
+        params: LocalParams(exposure: 0.1),
+      ),
+    ],
+  ),
+  NodeKind.sharpen => const AdjustmentParams(sharpenAmount: 10),
+  // 源图和裁剪没有 shader；像素画笔按画笔各自预热
+  NodeKind.source || NodeKind.crop || NodeKind.pixelBrushes => null,
+};
+
+/// 按节点类型构建有序预热任务：每种带 shader 的节点在 64×64 上真实执行一次
+/// （走执行器，与真实渲染同一条代码）；像素画笔逐支调用自己的 warmup（128 个 dab 的批次）
 ///
-/// [brushPrograms] 以 [BrushManifest.id] 为键，null 条目跳过
+/// shader 没加载成功的节点跳过（真正渲染时会以 [ShaderNotReady] 失败）
 List<(String, Future<void> Function())> buildWarmupTasks({
-  required Map<String, ui.FragmentProgram?> brushPrograms,
-  required ui.Image developOutput,
+  required ShaderRegistry shaders,
+  required ui.Image sample,
   required int targetWidth,
   required int targetHeight,
 }) {
-  return brushManifests.where((m) => brushPrograms[m.id] != null).map((m) {
-    final layer = m.layerFactory(brushPrograms[m.id]!);
-    return (m.id, () => layer.warmup(developOutput, targetWidth, targetHeight));
-  }).toList();
+  final tasks = <(String, Future<void> Function())>[];
+  for (final kind in NodeKind.values) {
+    final doc = _docWith(kind);
+    if (doc == null) continue;
+    tasks.add((
+      kind.name,
+      () async {
+        final r = await RenderExecutor.renderOnce(
+          shaders,
+          RenderRequest(
+            document: doc,
+            purpose: Purpose.thumbnail,
+            source: sample,
+            lod: const RenderLod.size(64, 64),
+          ),
+        );
+        r.dispose();
+      },
+    ));
+  }
+  for (final m in brushManifests) {
+    final id = ShaderId(m.shaderAsset);
+    if (!shaders.has(id)) continue;
+    tasks.add((
+      m.id,
+      () async {
+        final layer = m.layerFactory(shaders[id]);
+        try {
+          await layer.warmup(sample, targetWidth, targetHeight);
+        } finally {
+          layer.dispose();
+        }
+      },
+    ));
+  }
+  return tasks;
 }
 
 /// Session 级守卫——整个 app 生命周期内只预热一次

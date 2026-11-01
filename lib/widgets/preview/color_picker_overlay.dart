@@ -9,7 +9,9 @@ import '../../core/models/adjustment_params.dart';
 import '../../core/geometry/raster_frame.dart';
 import '../../core/geometry/vec.dart';
 import '../../core/geometry/view_transform.dart';
-import '../../render/full_pipeline_renderer.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/render_executor.dart';
+import '../../render/graph/shader_registry.dart';
 import '../../state/providers.dart';
 import '../../utils/single_pointer_gesture_detector.dart';
 
@@ -18,33 +20,17 @@ import '../../utils/single_pointer_gesture_detector.dart';
 /// 仅在取色模式开启时挂载，渲染当前预览到 [_readbackEdge]px，readback 一次缓存；
 /// 鼠标移动从缓存取点（不重渲染）；参数变化时重渲染
 class ColorPickerOverlay extends ConsumerStatefulWidget {
-  final ui.FragmentProgram developProgram;
-  final ui.FragmentProgram maskProgram;
+  final ShaderRegistry shaders;
   final ui.Image sourceImage;
   final AdjustmentParams params;
-  final ui.Image? lutTexture;
-  final int lutSize;
-  final ui.Image? lutTextureB;
-  final int lutSizeB;
-  final ui.Image? curveTexture;
-  final ui.FragmentProgram? sharpenProgram;
-  final ui.FragmentProgram? denoiseProgram;
   final Size displaySize;
 
   const ColorPickerOverlay({
     super.key,
-    required this.developProgram,
-    required this.maskProgram,
+    required this.shaders,
     required this.sourceImage,
     required this.params,
     required this.displaySize,
-    this.lutTexture,
-    this.lutSize = 0,
-    this.lutTextureB,
-    this.lutSizeB = 0,
-    this.curveTexture,
-    this.sharpenProgram,
-    this.denoiseProgram,
   });
 
   @override
@@ -58,6 +44,7 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   int _rbW = 0, _rbH = 0;
   bool _rendering = false;
   Offset? _cursor; // 当前光标位置
+  late RenderExecutor _executor = RenderExecutor(widget.shaders);
 
   @override
   void initState() {
@@ -68,15 +55,21 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   @override
   void didUpdateWidget(ColorPickerOverlay old) {
     super.didUpdateWidget(old);
+    if (old.shaders != widget.shaders) {
+      _executor.dispose();
+      _executor = RenderExecutor(widget.shaders);
+    }
     if (old.params != widget.params ||
         old.sourceImage != widget.sourceImage ||
-        old.lutTexture != widget.lutTexture ||
-        old.lutTextureB != widget.lutTextureB ||
-        old.curveTexture != widget.curveTexture ||
-        old.sharpenProgram != widget.sharpenProgram ||
-        old.denoiseProgram != widget.denoiseProgram) {
+        old.shaders != widget.shaders) {
       _render();
     }
+  }
+
+  @override
+  void dispose() {
+    _executor.dispose();
+    super.dispose();
   }
 
   Future<void> _render() async {
@@ -89,25 +82,16 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
       final dw = (src.width * scale).round().clamp(16, _readbackEdge);
       final dh = (src.height * scale).round().clamp(16, _readbackEdge);
 
-      // 与预览同一条完整管线（降噪、镜头、透视、像素画笔、锐化），读数才与画面一致
-      final result = await FullPipelineRenderer.renderFromRef(
-        ref.read,
-        sourceImage: src,
-        params: widget.params,
-        targetWidth: dw,
-        targetHeight: dh,
-        includeBrushLayers: true,
-        textures: (
-          lutA: widget.lutTexture,
-          lutSizeA: widget.lutSize,
-          lutB: widget.lutTextureB,
-          lutSizeB: widget.lutSizeB,
-          curve: widget.curveTexture,
+      // 与预览同一张渲染图（用途只决定 LOD），读数才与画面一致
+      final result = await _executor.render(
+        RenderRequest(
+          document: widget.params,
+          purpose: Purpose.colorPicker,
+          source: src,
+          lod: RenderLod.size(dw, dh),
         ),
       );
-      if (result == null) return;
-      final rendered = result.finalImage;
-      result.developOutput?.dispose();
+      final rendered = result.image;
       try {
         final bd = await rendered.toByteData(
           format: ui.ImageByteFormat.rawRgba,

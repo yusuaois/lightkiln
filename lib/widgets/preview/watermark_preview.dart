@@ -10,7 +10,11 @@ import '../../core/models/watermark_config.dart';
 import '../../native/raw_bridge.dart';
 import '../../utils/image_loader_util.dart';
 import '../../render/watermark_geometry.dart';
-import '../../render/develop_uniforms.dart';
+import '../../core/geometry/geometry_chain.dart';
+import '../../core/models/geometry_adapter.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/render_executor.dart';
+import '../../render/graph/shader_registry.dart';
 import '../../services/watermark/watermark_logo_loader.dart';
 import '../../state/providers.dart';
 import 'multi_pass_preview.dart';
@@ -27,16 +31,8 @@ import 'multi_pass_preview.dart';
 class WatermarkPreview extends ConsumerWidget {
   final DecodedImageState state;
   final AdjustmentParams params;
-  final LutState lut;
-  final bool lutEnabled;
 
-  const WatermarkPreview({
-    super.key,
-    required this.state,
-    required this.params,
-    required this.lut,
-    required this.lutEnabled,
-  });
+  const WatermarkPreview({super.key, required this.state, required this.params});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -63,8 +59,8 @@ class WatermarkPreview extends ConsumerWidget {
         ? AppColors.textPrimary
         : Colors.black;
 
-    final develop = _checkShadersReady(ref);
-    if (develop == null) {
+    final shaders = ref.watch(shaderRegistryProvider).value;
+    if (shaders == null) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
 
@@ -72,8 +68,13 @@ class WatermarkPreview extends ConsumerWidget {
       geometry: geometry,
       config: config,
       textColor: textColor,
-      imageLayer: _buildImageLayer(ref, develop, geometry),
-      backgroundLayer: _buildBackground(config, geometry, ref),
+      imageLayer: _ComplexImageLayer(
+        shaders: shaders,
+        sourceImage: state.uiImage,
+        params: params,
+        geometry: geometry,
+      ),
+      backgroundLayer: _buildBackground(config, geometry, shaders),
       infoLayer: _InfoLayer(
         metadata: state.metadata,
         config: config,
@@ -84,56 +85,21 @@ class WatermarkPreview extends ConsumerWidget {
     );
   }
 
-  ui.FragmentProgram? _checkShadersReady(WidgetRef ref) {
-    final mask = ref.watch(maskShaderProgramProvider).value;
-    final develop = ref.watch(shaderProgramProvider).value;
-    if (develop == null || mask == null) return null;
-    return develop;
-  }
-
-  Widget _buildImageLayer(
-    WidgetRef ref,
-    ui.FragmentProgram develop,
-    WatermarkGeometry geometry,
-  ) {
-    final maskProgram = ref.read(maskShaderProgramProvider).value!;
-    return _ComplexImageLayer(
-      developProgram: develop,
-      maskProgram: maskProgram,
-      sourceImage: state.uiImage,
-      params: params,
-      lutTexture: lutEnabled ? lut.textureA : null,
-      lutSize: lutEnabled ? lut.sizeA : 0,
-      lutTextureB: lutEnabled ? lut.textureB : null,
-      lutSizeB: lutEnabled ? lut.sizeB : 0,
-      curveTexture: ref.watch(effectiveCurveTextureProvider),
-      sharpenProgram: ref.watch(sharpenShaderProgramProvider).value,
-      denoiseProgram: ref.watch(denoiseShaderProgramProvider).value,
-      perspectiveProgram: ref.watch(perspectiveShaderProgramProvider).value,
-      lensCorrectProgram: ref.watch(lensCorrectShaderProgramProvider).value,
-      geometry: geometry,
-    );
-  }
-
   // ── 背景层构建 ──
 
   Widget? _buildBackground(
     WatermarkConfig config,
     WatermarkGeometry geometry,
-    WidgetRef ref,
+    ShaderRegistry shaders,
   ) {
     switch (config.backgroundType) {
       case BackgroundType.solidColor:
         return null; // 由 Container color 处理
       case BackgroundType.blurredOriginal:
         return _BlurredBackgroundLayer(
+          shaders: shaders,
           image: state.uiImage,
           params: params,
-          lutTexture: lutEnabled ? lut.textureA : null,
-          lutSize: lutEnabled ? lut.sizeA : 0,
-          lutTextureB: lutEnabled ? lut.textureB : null,
-          lutSizeB: lutEnabled ? lut.sizeB : 0,
-          curveTexture: ref.watch(effectiveCurveTextureProvider),
           blurSigma: config.blurRadius,
           canvasSize: geometry.canvasSize,
         );
@@ -246,35 +212,15 @@ class _WatermarkCanvas extends StatelessWidget {
 // ──────────────────────────────────────────────────────────────
 
 class _ComplexImageLayer extends ConsumerWidget {
-  final ui.FragmentProgram developProgram;
-  final ui.FragmentProgram maskProgram;
+  final ShaderRegistry shaders;
   final ui.Image sourceImage;
   final AdjustmentParams params;
-  final ui.Image? lutTexture;
-  final int lutSize;
-  final ui.Image? lutTextureB;
-  final int lutSizeB;
-  final ui.Image? curveTexture;
-  final ui.FragmentProgram? sharpenProgram;
-  final ui.FragmentProgram? denoiseProgram;
-  final ui.FragmentProgram? perspectiveProgram;
-  final ui.FragmentProgram? lensCorrectProgram;
   final WatermarkGeometry geometry;
 
   const _ComplexImageLayer({
-    required this.developProgram,
-    required this.maskProgram,
+    required this.shaders,
     required this.sourceImage,
     required this.params,
-    this.lutTexture,
-    this.lutSize = 0,
-    this.lutTextureB,
-    this.lutSizeB = 0,
-    this.curveTexture,
-    this.sharpenProgram,
-    this.denoiseProgram,
-    this.perspectiveProgram,
-    this.lensCorrectProgram,
     required this.geometry,
   });
 
@@ -292,19 +238,9 @@ class _ComplexImageLayer extends ConsumerWidget {
     return SizedBox.fromSize(
       size: geometry.imageRect.size,
       child: MultiPassPreview(
-        developProgram: developProgram,
-        maskProgram: maskProgram,
+        shaders: shaders,
         sourceImage: sourceImage,
         params: params,
-        lutTexture: lutTexture,
-        lutSize: lutSize,
-        lutTextureB: lutTextureB,
-        lutSizeB: lutSizeB,
-        curveTexture: curveTexture,
-        sharpenProgram: sharpenProgram,
-        denoiseProgram: denoiseProgram,
-        perspectiveProgram: perspectiveProgram,
-        lensCorrectProgram: lensCorrectProgram,
         idleMaxEdge: slotLongest,
         draggingMaxEdge: (slotLongest * 0.5).ceil().clamp(200, dragging),
       ),
@@ -316,134 +252,122 @@ class _ComplexImageLayer extends ConsumerWidget {
 // Layer 0: 模糊原图背景
 // ──────────────────────────────────────────────────────────────
 
-class _BlurredBackgroundLayer extends ConsumerWidget {
+/// 背景：与导出相同，取完整管线的结果（裁剪后、全部 pass）降采样再模糊。
+/// 以前这里直接在 CustomPainter 里画 develop shader（未裁剪、只有 develop），与导出不一致
+class _BlurredBackgroundLayer extends ConsumerStatefulWidget {
+  final ShaderRegistry shaders;
   final ui.Image image;
   final AdjustmentParams params;
-  final ui.Image? lutTexture;
-  final int lutSize;
-  final ui.Image? lutTextureB;
-  final int lutSizeB;
-  final ui.Image? curveTexture;
   final double blurSigma;
   final Size canvasSize;
 
   const _BlurredBackgroundLayer({
+    required this.shaders,
     required this.image,
     required this.params,
-    this.lutTexture,
-    this.lutSize = 0,
-    this.lutTextureB,
-    this.lutSizeB = 0,
-    this.curveTexture,
     required this.blurSigma,
     required this.canvasSize,
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final isDragging = ref.watch(isUserDraggingSliderProvider);
-    final programAsync = ref.watch(shaderProgramProvider);
-
-    return programAsync.when(
-      loading: () => const SizedBox.shrink(),
-      error: (e, s) => const SizedBox.shrink(),
-      data: (program) {
-        final b = computeBlurParams(
-          srcWidth: image.width.toDouble(),
-          srcHeight: image.height.toDouble(),
-          blurSigma: blurSigma,
-          refCanvasWidth: canvasSize.width,
-          refCanvasHeight: canvasSize.height,
-          maxThumbEdge: isDragging ? 64.0 : 256.0,
-        );
-
-        return ClipRect(
-          child: ImageFiltered(
-            imageFilter: ui.ImageFilter.blur(
-              sigmaX: b.compensatedSigma.clamp(0.0, 50.0),
-              sigmaY: b.compensatedSigma.clamp(0.0, 50.0),
-            ),
-            child: SizedBox(
-              width: b.thumbW.toDouble(),
-              height: b.thumbH.toDouble(),
-              child: FittedBox(
-                fit: BoxFit.cover,
-                child: SizedBox(
-                  width: image.width.toDouble(),
-                  height: image.height.toDouble(),
-                  child: CustomPaint(
-                    painter: _DevelopPainter(
-                      image: image,
-                      params: params,
-                      lut: lutTexture,
-                      lutSize: lutSize,
-                      lutB: lutTextureB,
-                      lutSizeB: lutSizeB,
-                      curve: curveTexture,
-                      program: program,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
+  ConsumerState<_BlurredBackgroundLayer> createState() =>
+      _BlurredBackgroundLayerState();
 }
 
-class _DevelopPainter extends CustomPainter {
-  final ui.Image image;
-  final AdjustmentParams params;
-  final ui.Image? lut;
-  final int lutSize;
-  final ui.Image? lutB;
-  final int lutSizeB;
-  final ui.Image? curve;
-  final ui.FragmentProgram program;
-
-  _DevelopPainter({
-    required this.image,
-    required this.params,
-    this.lut,
-    this.lutSize = 0,
-    this.lutB,
-    this.lutSizeB = 0,
-    this.curve,
-    required this.program,
-  });
+class _BlurredBackgroundLayerState
+    extends ConsumerState<_BlurredBackgroundLayer> {
+  late RenderExecutor _executor = RenderExecutor(widget.shaders);
+  ui.Image? _background;
+  int _gen = 0;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    try {
-      final shader = program.fragmentShader();
-      applyDevelopUniforms(
-        shader: shader,
-        renderSize: size,
-        params: params,
-        image: image,
-        lutTexture: lut,
-        lutSize: lutSize,
-        lutTextureB: lutB,
-        lutSizeB: lutSizeB,
-        curveTexture: curve,
-      );
-      canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
-    } catch (e) {
-      // 如果 image/lut 已被 dispose，静默跳过本帧渲染
+  void initState() {
+    super.initState();
+    _render();
+  }
+
+  @override
+  void didUpdateWidget(_BlurredBackgroundLayer old) {
+    super.didUpdateWidget(old);
+    if (old.shaders != widget.shaders) {
+      _executor.dispose();
+      _executor = RenderExecutor(widget.shaders);
+    }
+    if (old.shaders != widget.shaders ||
+        old.image != widget.image ||
+        old.params != widget.params) {
+      _render();
     }
   }
 
   @override
-  bool shouldRepaint(_DevelopPainter old) =>
-      old.image != image ||
-      old.params != params ||
-      old.lut != lut ||
-      old.lutSize != lutSize ||
-      old.lutB != lutB ||
-      old.lutSizeB != lutSizeB ||
-      old.curve != curve;
+  void dispose() {
+    _gen++;
+    _background?.dispose();
+    _executor.dispose();
+    super.dispose();
+  }
+
+  Future<void> _render() async {
+    final gen = ++_gen;
+    final isDragging = ref.read(isUserDraggingSliderProvider);
+    try {
+      final r = await _executor.render(
+        RenderRequest(
+          document: widget.params,
+          purpose: Purpose.thumbnail,
+          source: widget.image,
+          lod: RenderLod.maxEdge(isDragging ? 64 : 256),
+        ),
+      );
+      if (!mounted || gen != _gen) {
+        r.dispose();
+        return;
+      }
+      final old = _background;
+      setState(() => _background = r.image);
+      old?.dispose();
+    } catch (e) {
+      debugPrint('[WatermarkPreview] background render failed: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(isUserDraggingSliderProvider, (prev, next) {
+      if (prev != next) _render();
+    });
+    final isDragging = ref.watch(isUserDraggingSliderProvider);
+    final bg = _background;
+    if (bg == null) return const SizedBox.shrink();
+
+    // 模糊量按输出图（预览分辨率下的裁剪后尺寸）计算，与以前按源图算的量级一致
+    final out = widget.params
+        .geometryChain(widget.image.width, widget.image.height)
+        .sizeOf(GeoSpace.output);
+    final b = computeBlurParams(
+      srcWidth: out.width,
+      srcHeight: out.height,
+      blurSigma: widget.blurSigma,
+      refCanvasWidth: widget.canvasSize.width,
+      refCanvasHeight: widget.canvasSize.height,
+      maxThumbEdge: isDragging ? 64.0 : 256.0,
+    );
+
+    return ClipRect(
+      child: ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(
+          sigmaX: b.compensatedSigma.clamp(0.0, 50.0),
+          sigmaY: b.compensatedSigma.clamp(0.0, 50.0),
+        ),
+        child: SizedBox(
+          width: b.thumbW.toDouble(),
+          height: b.thumbH.toDouble(),
+          child: RawImage(image: bg, fit: BoxFit.cover),
+        ),
+      ),
+    );
+  }
 }
 
 // ──────────────────────────────────────────────────────────────

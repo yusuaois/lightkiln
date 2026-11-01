@@ -114,33 +114,24 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
   Future<void> _runSuggestion() async {
     if (state.inProgress) return;
 
-    final program = ref.read(shaderProgramProvider).value;
-    final maskProgram = ref.read(maskShaderProgramProvider).value;
+    final shaders = ref.read(shaderRegistryProvider).value;
     final imageState = ref.read(imageNotifierProvider).value;
-    if (program == null || maskProgram == null || imageState == null) return;
+    if (shaders == null || imageState == null) return;
 
     final shotPath = ref.read(activeFilePathProvider);
     if (imageState.path != shotPath) return;
     if (imageState.isPreliminary) return;
 
     final params = ref.read(currentParamsNotifierProvider);
-    final lutState = ref.read(lutNotifierProvider);
 
     state = state.copyWith(inProgress: true);
 
     String? tempPath;
     try {
       tempPath = await AIInputRenderer.renderToTempFile(
-        ref.read,
+        shaders,
         sourceImage: imageState.uiImage,
         params: params,
-        textures: (
-          lutA: lutState.textureA,
-          lutSizeA: lutState.sizeA,
-          lutB: lutState.textureB,
-          lutSizeB: lutState.sizeB,
-          curve: ref.read(effectiveCurveTextureProvider),
-        ),
         maxEdge: await AISettings.getMaxEdge(),
       );
       final bytes = await File(tempPath).readAsBytes();

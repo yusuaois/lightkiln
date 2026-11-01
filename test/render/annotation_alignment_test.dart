@@ -5,7 +5,7 @@
 // 几何配置：镜头 4 种 × 透视 2 种 × 方向 4 种 × 每组 3 种（翻转 / 拉直 / 裁剪框）= 96 种。
 //
 // 对每种配置 G1，经用户路径（显示坐标 → ViewTransform / ChainView → GeometryChain）在 A 上
-// 创建标注，用真实管线（FullPipelineRenderer.render，中性 develop 逐位不变）渲染后核对：
+// 创建标注，用真实管线（RenderExecutor，中性 develop 逐位不变）渲染后核对：
 // 1. 像素画笔 mark（镜头校正后、透视之前）：mark 下面的内容是 A；按 mark 画的 dab 经管线后
 //    落回点击处；不碰 mark、换一套方向 / 翻转 / 拉直 / 裁剪 / 透视（G2，镜头不变）后 dab 仍落在
 //    A 上同一点；
@@ -34,7 +34,9 @@ import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/mask_shape.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/render/brush/brush_rasterizer.dart';
-import 'package:e4pix/render/full_pipeline_renderer.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+
+import '../helpers/render_helpers.dart';
 
 const int kW = 240, kH = 160;
 
@@ -120,27 +122,23 @@ class Img {
   int r(int i, int j) => px[(j * w + i) * 4];
 }
 
-late ui.FragmentProgram _develop, _mask, _lens, _persp;
+late ShaderRegistry _shaders;
 late ui.Image _coord;
 
-/// 完整管线：final（输出空间）和 developOutput（镜头校正后、透视之前）
+/// 完整管线：final（输出空间）和 Tap.composed（镜头校正后、透视之前）
 Future<(Img, Img)> renderFull(ui.Image src, AdjustmentParams p) async {
-  final res = await FullPipelineRenderer.render(
-    developProgram: _develop,
-    maskProgram: _mask,
-    lensCorrectProgram: _lens,
-    perspectiveProgram: _persp,
-    sourceImage: src,
-    params: p,
-    targetWidth: kW,
-    targetHeight: kH,
-    strict: true,
+  final res = await renderAt(
+    _shaders,
+    src,
+    p,
+    width: kW,
+    height: kH,
+    keepComposed: true,
   );
-  final out = Img(res.finalImage.width, res.finalImage.height, await _rgba(res.finalImage));
-  final dev = res.developOutput!;
+  final out = Img(res.image.width, res.image.height, await _rgba(res.image));
+  final dev = res.composed!;
   final lensed = Img(dev.width, dev.height, await _rgba(dev));
-  res.finalImage.dispose();
-  dev.dispose();
+  res.dispose();
   return (out, lensed);
 }
 
@@ -248,10 +246,7 @@ double quantizationSlack(AdjustmentParams g, {required bool composeGuide}) {
 
 void main() {
   setUpAll(() async {
-    _develop = await ui.FragmentProgram.fromAsset('assets/shaders/develop.frag');
-    _mask = await ui.FragmentProgram.fromAsset('assets/shaders/develop_mask.frag');
-    _lens = await ui.FragmentProgram.fromAsset('assets/shaders/lens_correct.frag');
-    _persp = await ui.FragmentProgram.fromAsset('assets/shaders/perspective.frag');
+    _shaders = await loadShaderRegistry();
     final px = Uint8List(kW * kH * 4);
     for (var y = 0; y < kH; y++) {
       for (var x = 0; x < kW; x++) {

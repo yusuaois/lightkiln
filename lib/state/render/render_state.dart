@@ -4,122 +4,22 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../brushes/brush_manifest.dart';
-import '../../core/models/rgb_curves.dart';
-import '../../render/curve_baker.dart';
 import '../../render/cache/lut_texture_cache.dart';
+import '../../render/graph/shader_registry.dart';
 import '../providers.dart';
 import 'texture_notifier.dart';
 
-@immutable
-class _ShaderBundle {
-  final ui.FragmentProgram develop;
-  final ui.FragmentProgram mask;
-  final ui.FragmentProgram sharpen;
-  final ui.FragmentProgram denoise;
-  final ui.FragmentProgram perspective;
-  final ui.FragmentProgram lensCorrect;
-  const _ShaderBundle({
-    required this.develop,
-    required this.mask,
-    required this.sharpen,
-    required this.denoise,
-    required this.perspective,
-    required this.lensCorrect,
-  });
-}
-
-// 并行加载全部核心 shader（非画笔），首个访问触发批量加载
-final _allShadersProvider = FutureProvider<_ShaderBundle>((ref) async {
-  final results = await Future.wait([
-    ui.FragmentProgram.fromAsset('assets/shaders/develop.frag'),
-    ui.FragmentProgram.fromAsset('assets/shaders/develop_mask.frag'),
-    ui.FragmentProgram.fromAsset('assets/shaders/sharpen.frag'),
-    ui.FragmentProgram.fromAsset('assets/shaders/denoise.frag'),
-    ui.FragmentProgram.fromAsset('assets/shaders/perspective.frag'),
-    ui.FragmentProgram.fromAsset('assets/shaders/lens_correct.frag'),
-  ]);
-  for (final p in results) {
-    p.fragmentShader(); // 预热编译
-  }
-  return _ShaderBundle(
-    develop: results[0],
-    mask: results[1],
-    sharpen: results[2],
-    denoise: results[3],
-    perspective: results[4],
-    lensCorrect: results[5],
-  );
-});
-
-// 保持 FutureProvider API 兼容：各 provider 复用并行加载结果
-final shaderProgramProvider = FutureProvider<ui.FragmentProgram>((ref) async {
-  return (await ref.watch(_allShadersProvider.future)).develop;
-});
-
-final maskShaderProgramProvider = FutureProvider<ui.FragmentProgram>((
-  ref,
-) async {
-  return (await ref.watch(_allShadersProvider.future)).mask;
-});
-
-final sharpenShaderProgramProvider = FutureProvider<ui.FragmentProgram>((
-  ref,
-) async {
-  return (await ref.watch(_allShadersProvider.future)).sharpen;
-});
-
-final denoiseShaderProgramProvider = FutureProvider<ui.FragmentProgram>((
-  ref,
-) async {
-  return (await ref.watch(_allShadersProvider.future)).denoise;
-});
-
-final perspectiveShaderProgramProvider = FutureProvider<ui.FragmentProgram>((
-  ref,
-) async {
-  return (await ref.watch(_allShadersProvider.future)).perspective;
-});
-
-final lensCorrectShaderProgramProvider = FutureProvider<ui.FragmentProgram>((
-  ref,
-) async {
-  return (await ref.watch(_allShadersProvider.future)).lensCorrect;
-});
-
-/// Brush shader programs, keyed by [BrushManifest.id].
-///
-/// Loads shaders for all registered brushes in [brushManifests] order.
-/// A missing shader asset produces a null entry rather than failing
-/// the entire map.
-final brushShaderProgramsProvider =
-    FutureProvider<Map<String, ui.FragmentProgram?>>((ref) async {
-      final result = <String, ui.FragmentProgram?>{};
-      // Load all brush shaders concurrently, tolerating individual failures.
-      final futures = <Future<(String, ui.FragmentProgram?)>>[];
-      for (final m in brushManifests) {
-        futures.add(
-          ui.FragmentProgram.fromAsset(m.shaderAsset).then((p) {
-            p.fragmentShader(); // warm-up
-            return (m.id, p);
-          }, onError: (_) => (m.id, null)),
-        );
-      }
-      for (final f in futures) {
-        final entry = await f;
-        result[entry.$1] = entry.$2;
-      }
-      return result;
-    });
+/// 全部节点的 shader（[ShaderId.all]）。某个加载失败时，只有用到它的渲染以
+/// [ShaderNotReady] 失败，其余照常
+final shaderRegistryProvider = FutureProvider<ShaderRegistry>(
+  (ref) => ShaderRegistry.load(ShaderId.all),
+);
 
 /// 启动时预加载所有 shader 文件到内存（CPU 侧），不执行 GPU PSO 创建
-/// GPU 预热由 [MultiPassPreview] 在首次渲染后按帧触发
+/// GPU 预热由 [MultiPassPreview] 在首次渲染后按节点类型逐帧触发
 /// 应在 [E4pixApp.build] 中尽早 watch
 final shaderWarmupProvider = FutureProvider<void>((ref) async {
-  await Future.wait([
-    ref.watch(_allShadersProvider.future),
-    ref.watch(brushShaderProgramsProvider.future),
-  ]);
+  await ref.watch(shaderRegistryProvider.future);
 });
 
 /// 管道渲染完成计数器每次 full-pipeline 渲染产出新帧 +1
@@ -170,20 +70,6 @@ final developOutputProvider =
     NotifierProvider<DevelopOutputNotifier, ui.Image?>(
       DevelopOutputNotifier.new,
     );
-
-/// compose 结果低分辨率快照供主体/智能选区作 guide
-///
-/// 像素画笔 marks 存在时非空，选区服务用此替代 develop-only 渲染
-class ComposeGuideNotifier extends Notifier<ui.Image?> with TextureNotifier {
-  @override
-  ui.Image? build() => null;
-
-  void update(ui.Image? newImage) => updateTexture(newImage);
-}
-
-final composeGuideProvider = NotifierProvider<ComposeGuideNotifier, ui.Image?>(
-  ComposeGuideNotifier.new,
-);
 
 // 1Hz ticker
 final tickerProvider = StreamProvider<int>((ref) async* {
@@ -288,45 +174,3 @@ class LutNotifier extends Notifier<LutState> {
 final lutNotifierProvider = NotifierProvider<LutNotifier, LutState>(
   LutNotifier.new,
 );
-
-// ── 曲线纹理 ──
-
-/// 持有当前曲线烘出的 256×4 纹理（行0=主 行1=R 行2=G 行3=B）
-///
-/// 通过 [TextureNotifier] mixin 管理纹理生命周期
-/// [update] 是 async 操作（[bakeCurveTexture]），完成后需检查 [_disposed] 守卫，
-/// 防止 Provider 已销毁后赋值
-class CurveTextureNotifier extends Notifier<ui.Image?> with TextureNotifier {
-  bool _disposed = false;
-
-  @override
-  ui.Image? build() {
-    ref.onDispose(() {
-      _disposed = true;
-      state?.dispose();
-    });
-    return null;
-  }
-
-  /// 在曲线变化时调用，重建纹理
-  Future<void> update(RgbCurves curves) async {
-    final img = await bakeCurveTexture(curves);
-    if (_disposed) {
-      img?.dispose();
-      return;
-    }
-    updateTexture(img);
-  }
-}
-
-final curveTextureProvider = NotifierProvider<CurveTextureNotifier, ui.Image?>(
-  CurveTextureNotifier.new,
-);
-
-final effectiveCurveTextureProvider = Provider<ui.Image?>((ref) {
-  if (ref.watch(compareBypassProvider) ||
-      ref.watch(compareViewModeProvider) == CompareViewMode.hold) {
-    return null;
-  }
-  return ref.watch(curveTextureProvider);
-});

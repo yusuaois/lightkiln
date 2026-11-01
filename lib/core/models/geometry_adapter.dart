@@ -31,7 +31,7 @@ extension PerspectiveParamsGeometry on PerspectiveParams {
 }
 
 extension LensCorrectionParamsGeometry on LensCorrectionParams {
-  /// 与 `FullPipelineRenderer` 给 `lens_correct.frag` 的 uniform 一致：
+  /// 与 `LensCorrectNode` 给 `lens_correct.frag` 的 uniform 一致：
   /// 畸变关闭时系数为 0（色差 / 暗角不改变 G 通道的几何）
   LensGeometry get geometry => distortionEnabled
       ? LensGeometry(

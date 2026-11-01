@@ -8,8 +8,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/models/adjustment_params.dart';
-import '../../render/full_pipeline_renderer.dart';
-import '../../render/cache/mask_cache.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/render_executor.dart';
+import '../../render/graph/shader_registry.dart';
 import '../../utils/debouncer.dart';
 import '../../utils/shader_pass_util.dart';
 import '../../state/providers.dart';
@@ -73,29 +74,17 @@ class Histogram {
 enum HistogramMode { rgb, luma, color }
 
 class LiveHistogramPanel extends ConsumerStatefulWidget {
-  final ui.FragmentProgram program;
-  final ui.FragmentProgram maskProgram;
+  final ShaderRegistry shaders;
   final ui.Image? sourceImage;
   final AdjustmentParams params;
-  final ui.Image? lutTexture;
-  final int lutSize;
-  final ui.Image? lutTextureB;
-  final int lutSizeB;
-  final ui.Image? curveTexture;
   final double? height;
   final EdgeInsetsGeometry? margin;
 
   const LiveHistogramPanel({
     super.key,
-    required this.program,
-    required this.maskProgram,
+    required this.shaders,
     required this.sourceImage,
     required this.params,
-    this.lutTexture,
-    this.lutSize = 0,
-    this.lutTextureB,
-    this.lutSizeB = 0,
-    this.curveTexture,
     this.height,
     this.margin,
   });
@@ -113,8 +102,8 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   // 128px 缩略图足够直方图统计（256 bins × 128px = 2px/bin 平均）
   // 相比 256px 减少 4× 像素数，大幅降低渲染和回读开销
   static const _thumbDim = 128;
-  // develop pass 缓存：同一组基础参数下直方图只需重跑 mask/sharpen 等后续 pass
-  final _developCache = DevelopPassCache();
+  // 执行器的缓存：同一组基础参数下直方图只需重跑 mask/sharpen 等后续 pass
+  late RenderExecutor _executor = RenderExecutor(widget.shaders);
 
   @override
   void initState() {
@@ -132,11 +121,13 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   @override
   void didUpdateWidget(LiveHistogramPanel old) {
     super.didUpdateWidget(old);
+    if (old.shaders != widget.shaders) {
+      _executor.dispose();
+      _executor = RenderExecutor(widget.shaders);
+    }
     if (old.params != widget.params ||
         old.sourceImage != widget.sourceImage ||
-        old.lutTexture != widget.lutTexture ||
-        old.lutTextureB != widget.lutTextureB ||
-        old.curveTexture != widget.curveTexture) {
+        old.shaders != widget.shaders) {
       // 拖动期间不算
       if (ref.read(isUserDraggingSliderProvider)) return;
       _schedule();
@@ -147,7 +138,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   void dispose() {
     _debounce.dispose();
     _dragSub?.close();
-    _developCache.dispose();
+    _executor.dispose();
     super.dispose();
   }
 
@@ -169,26 +160,16 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
 
       if (!mounted || widget.sourceImage != captured) return;
 
-      // 与预览同一条完整管线（降噪、镜头、透视、像素画笔、锐化），读数才与画面一致
-      final result = await FullPipelineRenderer.renderFromRef(
-        ref.read,
-        sourceImage: src,
-        params: widget.params,
-        targetWidth: w,
-        targetHeight: h,
-        includeBrushLayers: true,
-        textures: (
-          lutA: widget.lutTexture,
-          lutSizeA: widget.lutSize,
-          lutB: widget.lutTextureB,
-          lutSizeB: widget.lutSizeB,
-          curve: widget.curveTexture,
+      // 与预览同一张渲染图（用途只决定 LOD），读数才与画面一致
+      final result = await _executor.render(
+        RenderRequest(
+          document: widget.params,
+          purpose: Purpose.histogram,
+          source: src,
+          lod: RenderLod.size(w, h),
         ),
-        developCache: _developCache,
       );
-      if (result == null) return;
-      final rendered = result.finalImage;
-      result.developOutput?.dispose();
+      final rendered = result.image;
       try {
         final bd = await rendered.toByteData(
           format: ui.ImageByteFormat.rawRgba,
@@ -203,6 +184,9 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
     } on DisposedImageException {
       // 纹理已 dispose，跳过本帧
       debugPrint('[Histogram] Skipped compute: source image disposed');
+    } catch (e) {
+      // 缺 shader 或某个 pass 失败：保留上一次的直方图
+      debugPrint('[Histogram] Render failed: $e');
     } finally {
       _computing = false;
     }

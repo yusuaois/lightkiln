@@ -1,7 +1,7 @@
 // 高清按需渲染（HiResRenderNotifier）不能把旧参数的结果当成当前结果复用
 //
 // 真实调用路径：ProviderContainer 里的 HiResRenderNotifier，参数走真实的
-// effectiveParams → debouncedParams 链，渲染走 FullPipelineRenderer.renderFromRef
+// effectiveParams → debouncedParams 链，渲染走 RenderExecutor（Purpose.viewport）
 // （真实 shader、真实画笔图层）。只替换源图、「是否处于超清」两个 provider。
 //
 // 1. 某一层级的渲染进行中提交新笔画：渲染结束后，当前层级和之前缓存过的其他层级都显示
@@ -23,9 +23,10 @@ import 'package:e4pix/core/models/local_adjustment.dart';
 import 'package:e4pix/core/models/local_params.dart';
 import 'package:e4pix/core/models/mask_shape.dart';
 import 'package:e4pix/render/crop_transform.dart';
-import 'package:e4pix/render/full_pipeline_renderer.dart';
 import 'package:e4pix/render/hi_res/hi_res_pyramid.dart';
 import 'package:e4pix/state/providers.dart';
+
+import 'helpers/render_helpers.dart';
 
 const int kW = 1600, kH = 1200;
 const kDisplay = Size(100, 75);
@@ -165,29 +166,21 @@ void main() {
         effectiveParamsProvider.overrideWith((ref) => ref.watch(_testParams)),
       ],
     );
-    await container.read(shaderProgramProvider.future);
-    await container.read(maskShaderProgramProvider.future);
-    await container.read(lensCorrectShaderProgramProvider.future);
-    await container.read(perspectiveShaderProgramProvider.future);
-    await container.read(sharpenShaderProgramProvider.future);
-    await container.read(denoiseShaderProgramProvider.future);
-    await container.read(brushShaderProgramsProvider.future);
+    await container.read(shaderRegistryProvider.future);
     container.listen(hiResRenderProvider, (_, _) {});
     container.read(hiResDisplaySizeProvider.notifier).set(kDisplay);
   });
 
   Future<ui.Image> direct(AdjustmentParams p, int level) async {
     final s = 1 << level;
-    final r = await FullPipelineRenderer.renderFromRef(
-      container.read,
-      sourceImage: _Source.image!,
-      params: p,
-      targetWidth: kW ~/ s,
-      targetHeight: kH ~/ s,
-      includeBrushLayers: true,
+    final r = await renderAt(
+      container.read(shaderRegistryProvider).value!,
+      _Source.image!,
+      p,
+      width: kW ~/ s,
+      height: kH ~/ s,
     );
-    r!.developOutput?.dispose();
-    return r.finalImage;
+    return r.image;
   }
 
   /// 等到层级 [level] 渲染完，且层级表 0.6 s 不再变化

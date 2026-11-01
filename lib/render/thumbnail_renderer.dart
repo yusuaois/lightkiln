@@ -5,13 +5,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../brushes/brush_manifest.dart';
 import '../core/models/adjustment_params.dart';
-import 'brush/brush_layer_provider.dart';
-import 'brush/brush_layer_registry.dart';
-import 'full_pipeline_renderer.dart';
+import '../core/models/crop_params.dart';
+import '../core/models/lens_correction_params.dart';
+import '../core/models/perspective_params.dart';
+import '../core/models/rgb_curves.dart';
 import 'cache/lut_texture_cache.dart';
-import 'render_engine.dart';
+import 'graph/purpose_table.dart';
+import 'graph/render_executor.dart';
+import 'graph/shader_registry.dart';
 import '../services/lut/lut_library.dart';
 import '../state/image/image_state.dart';
 import '../state/params/params_state.dart';
@@ -56,8 +58,15 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   final _presetDebouncer = Debouncer();
   final _pendingPresets = <String, _PresetRequest>{};
 
-  // 全管线渲染 brush layer provider 惰性创建
-  final _brushLayers = <String, BrushLayerProvider>{};
+  // 渲染执行器（保留画笔增量缓存等），随 shader 注册表重建
+  RenderExecutor? _executor;
+
+  RenderExecutor _executorFor(ShaderRegistry shaders) {
+    final e = _executor;
+    if (e != null && identical(e.shaders, shaders)) return e;
+    e?.dispose();
+    return _executor = RenderExecutor(shaders);
+  }
 
   @override
   ThumbnailRenderState build() {
@@ -73,7 +82,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       if (next.hasValue && prev is AsyncLoading) _retryPending();
     });
     ref.listen(currentParamsNotifierProvider, (_, _) => _onSourceChanged());
-    ref.listen(shaderProgramProvider, (prev, next) {
+    ref.listen(shaderRegistryProvider, (prev, next) {
       if (next.hasValue && prev is AsyncLoading) _retryPending();
     });
     ref.onDispose(() {
@@ -84,9 +93,8 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
           img.dispose();
         } catch (_) {}
       }
-      for (final p in _brushLayers.values) {
-        p.dispose();
-      }
+      _executor?.dispose();
+      _executor = null;
     });
     return const ThumbnailRenderState();
   }
@@ -102,8 +110,8 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       return;
     }
     final image = ref.read(imageNotifierProvider).value;
-    final program = ref.read(shaderProgramProvider).value;
-    if (image == null || program == null) {
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (image == null || shaders == null) {
       _pendingLuts[key] = entry;
       return;
     }
@@ -115,7 +123,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         entry: entry,
         source: image.uiImage,
         params: ref.read(currentParamsNotifierProvider),
-        program: program,
+        shaders: shaders,
         sourceKey: _sourceKey(image.uiImage),
         w: w,
         h: h,
@@ -138,7 +146,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     });
   }
 
-  /// 全管线缩略图（通过 [FullPipelineRenderer] 渲染，含画笔/锐化/降噪等全部 pass）
+  /// 全管线缩略图（[Purpose.thumbnail]，与预览同一张渲染图）
   ///
   /// [namespace] = 键前缀（如 `history`），[id] = 唯一标识符，key 格式 `namespace:id`
   /// [w] / [h] = 输出像素尺寸
@@ -205,14 +213,12 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         );
         return;
       }
-      final result = await _renderDevelop(
-        task.program,
+      final result = await _renderSwatch(
+        task.shaders,
         safe,
         task.params,
         task.w,
         task.h,
-        lutA: lutTex.texture,
-        lutSizeA: lutTex.size,
         lutNameA: task.entry.name,
       );
       if (_disposed || task.sourceKey != _lastSourceKey || gen != _gen) {
@@ -231,8 +237,8 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
 
   void _renderPresetBatch(Map<String, _PresetRequest> batch) {
     final image = ref.read(imageNotifierProvider).value;
-    final program = ref.read(shaderProgramProvider).value;
-    if (_disposed || image == null || program == null) return;
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (_disposed || image == null || shaders == null) return;
     final gen = ++_gen;
     final sourceKey = _sourceKey(image.uiImage);
     final keys = batch.keys.toList();
@@ -244,7 +250,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         entry.key,
         entry.value.params,
         image.uiImage,
-        program,
+        shaders,
         gen,
         sourceKey,
         entry.value.w,
@@ -257,7 +263,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     String key,
     AdjustmentParams params,
     ui.Image source,
-    ui.FragmentProgram program,
+    ShaderRegistry shaders,
     int gen,
     int sourceKey,
     int w,
@@ -270,7 +276,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
     final safe = source.clone();
     try {
-      final result = await _renderDevelop(program, safe, params, w, h);
+      final result = await _renderSwatch(shaders, safe, params, w, h);
       if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
         result?.dispose();
         return;
@@ -300,86 +306,27 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       return;
     }
 
-    // 读取全管线所需 shader（各 provider 共享 _allShadersProvider 的批量加载结果）
-    final developProgram = ref.read(shaderProgramProvider).value;
-    final maskProgram = ref.read(maskShaderProgramProvider).value;
-    if (developProgram == null || maskProgram == null) {
-      state = state.copyWith(rendering: {...state.rendering}..remove(key));
-      return;
-    }
-    final sharpenProgram = ref.read(sharpenShaderProgramProvider).value;
-    final denoiseProgram = ref.read(denoiseShaderProgramProvider).value;
-    final perspectiveProgram = ref.read(perspectiveShaderProgramProvider).value;
-    final lensCorrectProgram = ref.read(lensCorrectShaderProgramProvider).value;
-
-    // 构建 brush layer registry
-    BrushLayerRegistry? brushReg;
-    try {
-      final brushPrograms = ref.read(brushShaderProgramsProvider).value ?? {};
-      final providers = <BrushLayerProvider>[];
-      for (final m in brushManifests) {
-        final prog = brushPrograms[m.id];
-        if (prog != null) {
-          _brushLayers.putIfAbsent(m.id, () => m.layerFactory(prog));
-          providers.add(_brushLayers[m.id]!);
-        }
-      }
-      if (providers.isNotEmpty) {
-        brushReg = BrushLayerRegistry(providers: providers);
-      }
-    } catch (_) {}
-
-    // curve 纹理
-    final curveTexture = ref.read(curveTextureProvider);
-
-    // LUT 纹理
-    ui.Image? lutA;
-    int lutSizeA = 0;
-    if (params.lutNameA.isNotEmpty) {
-      final tex = await LutTextureCache.instance.load(params.lutNameA);
-      lutA = tex?.texture;
-      lutSizeA = tex?.size ?? 0;
-    }
-    ui.Image? lutB;
-    int lutSizeB = 0;
-    if (params.lutNameB.isNotEmpty) {
-      final tex = await LutTextureCache.instance.load(params.lutNameB);
-      lutB = tex?.texture;
-      lutSizeB = tex?.size ?? 0;
-    }
-
-    if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (shaders == null) {
       state = state.copyWith(rendering: {...state.rendering}..remove(key));
       return;
     }
 
     final safe = source.clone();
     try {
-      final result = await FullPipelineRenderer.render(
-        developProgram: developProgram,
-        maskProgram: maskProgram,
-        sharpenProgram: sharpenProgram,
-        denoiseProgram: denoiseProgram,
-        perspectiveProgram: perspectiveProgram,
-        lensCorrectProgram: lensCorrectProgram,
-        brushLayerRegistry: brushReg,
-        sourceImage: safe,
-        params: params,
-        lutTexture: lutA,
-        lutSize: lutSizeA,
-        lutTextureB: lutB,
-        lutSizeB: lutSizeB,
-        curveTexture: curveTexture,
-        targetWidth: w,
-        targetHeight: h,
+      final result = await _executorFor(shaders).render(
+        RenderRequest(
+          document: params,
+          purpose: Purpose.thumbnail,
+          source: safe,
+          lod: RenderLod.size(w, h),
+        ),
       );
       if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
-        result.finalImage.dispose();
-        result.developOutput?.dispose();
+        result.dispose();
         return;
       }
-      result.developOutput?.dispose();
-      _commit(key, result.finalImage);
+      _commit(key, result.image);
     } catch (_) {
     } finally {
       state = state.copyWith(rendering: {...state.rendering}..remove(key));
@@ -404,37 +351,47 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     );
   }
 
-  // 基础 develop-pass 渲染（LUT/Preset 用）
+  // LUT / 预设缩略图
 
-  Future<ui.Image?> _renderDevelop(
-    ui.FragmentProgram program,
+  /// 「这个风格在这张图上什么样」：只保留全局调色（develop），去掉 LUT B、曲线、几何、
+  /// 局部调整、像素画笔、降噪和锐化，与以前只跑 develop pass 的结果相同。
+  /// 渲染这份派生文档的完整渲染图（只剩 develop）
+  static AdjustmentParams swatchDocument(
+    AdjustmentParams params, {
+    String lutNameA = '',
+  }) => params.copyWith(
+    lutNameA: lutNameA,
+    lutIntensity: lutNameA.isEmpty ? 0.0 : 1.0,
+    lutNameB: '',
+    lutIntensityB: 0.0,
+    curves: RgbCurves.identity,
+    locals: const [],
+    sharpenAmount: 0,
+    denoiseLuma: 0,
+    denoiseColor: 0,
+    crop: CropParams.identity,
+    lensCorrection: LensCorrectionParams.neutral,
+    perspective: PerspectiveParams.identity,
+    brushMarks: const {},
+  );
+
+  Future<ui.Image?> _renderSwatch(
+    ShaderRegistry shaders,
     ui.Image source,
     AdjustmentParams params,
     int w,
     int h, {
-    ui.Image? lutA,
-    int lutSizeA = 0,
     String lutNameA = '',
   }) async {
-    final clean = params.copyWith(
-      lutNameA: lutNameA,
-      lutIntensity: lutA != null ? 1.0 : 0.0,
-      lutNameB: '',
-      lutIntensityB: 0.0,
-      locals: const [],
-      sharpenAmount: 0,
-      denoiseLuma: 0,
-      denoiseColor: 0,
+    final result = await _executorFor(shaders).render(
+      RenderRequest(
+        document: swatchDocument(params, lutNameA: lutNameA),
+        purpose: Purpose.thumbnail,
+        source: source,
+        lod: RenderLod.size(w, h),
+      ),
     );
-    return RenderEngine.renderToImage(
-      program: program,
-      sourceImage: source,
-      params: clean,
-      lutTexture: lutA,
-      lutSize: lutSizeA,
-      targetWidth: w,
-      targetHeight: h,
-    );
+    return result.image;
   }
 
   void _commit(String key, ui.Image img) {
@@ -483,9 +440,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     _pendingPresets.clear();
 
     // 使 brush layer 缓存失效
-    for (final p in _brushLayers.values) {
-      p.invalidate();
-    }
+    _executor?.invalidateBrushLayers();
 
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (_disposed) return;
@@ -512,7 +467,7 @@ class _LutTask {
   final LutEntry entry;
   final ui.Image source;
   final AdjustmentParams params;
-  final ui.FragmentProgram program;
+  final ShaderRegistry shaders;
   final int sourceKey;
   final int w;
   final int h;
@@ -521,7 +476,7 @@ class _LutTask {
     required this.entry,
     required this.source,
     required this.params,
-    required this.program,
+    required this.shaders,
     required this.sourceKey,
     required this.w,
     required this.h,

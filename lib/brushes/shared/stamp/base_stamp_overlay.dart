@@ -51,7 +51,7 @@ abstract class BaseStampOverlayState<
 
   // Brush 配置——子类实现
 
-  /// shader program 在 [brushShaderProgramsProvider] 中的 key
+  /// 画笔 id：shader 为 [ShaderId.brush] 的结果（取自 [shaderRegistryProvider]）
   String get shaderKey;
 
   /// 日志标签，用于 debugPrint

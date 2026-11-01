@@ -4,8 +4,7 @@ import '../core/models/local_adjustment.dart';
 
 /// 纯函数：从 [AdjustmentParams] 判断"是否需要某趟"
 ///
-/// 集中管理，管线、预览组件、导出器均从此单一来源获取趟激活状态
-/// 避免重复阈值 / isNeutral 检查
+/// 只给 [GraphBuilder] 用：节点是否出现只由文档决定
 
 /// 是否需要降噪趟
 bool needsDenoisePass(AdjustmentParams p) =>
@@ -22,18 +21,6 @@ bool needsLensCorrectionPass(AdjustmentParams p) =>
     p.lensCorrection.isDistortionActive ||
     p.lensCorrection.isCaActive ||
     p.lensCorrection.isVignettingActive;
-
-/// 参数需要某个 pass，但调用方没有提供对应的 FragmentProgram
-///
-/// 阶段 4 ShaderRegistry 的简化版：导出走 strict 模式，缺 program 时抛出，不静默跳过
-class MissingPassProgramException implements Exception {
-  final List<String> passes;
-  const MissingPassProgramException(this.passes);
-
-  @override
-  String toString() =>
-      'MissingPassProgramException: shader not loaded for ${passes.join(', ')}';
-}
 
 /// 参数非中性且已启用的局部调整
 List<LocalAdjustment> activeLocals(AdjustmentParams p) =>

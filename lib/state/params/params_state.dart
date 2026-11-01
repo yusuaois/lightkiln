@@ -77,11 +77,6 @@ final effectiveParamsProvider = Provider<AdjustmentParams>((ref) {
   return ref.watch(currentParamsNotifierProvider);
 });
 
-final effectiveLutEnabledProvider = Provider<bool>((ref) {
-  return ref.watch(compareViewModeProvider) != CompareViewMode.hold &&
-      !ref.watch(compareBypassProvider);
-});
-
 // ── 防抖参数（渲染组件专用）──
 
 /// 对 [currentParamsNotifierProvider] 做拖拽感知防抖

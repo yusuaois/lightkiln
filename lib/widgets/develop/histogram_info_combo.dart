@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../render/graph/shader_registry.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/models/adjustment_params.dart';
@@ -16,15 +18,13 @@ import 'develop_misc_widgets.dart';
 
 /// 立方图与信息组合控件
 class HistogramInfoCombo extends ConsumerStatefulWidget {
-  final ui.FragmentProgram program;
-  final ui.FragmentProgram maskProgram;
+  final ShaderRegistry shaders;
   final ui.Image? sourceImage;
   final VoidCallback? onImport;
 
   const HistogramInfoCombo({
     super.key,
-    required this.program,
-    required this.maskProgram,
+    required this.shaders,
     required this.sourceImage,
     this.onImport,
   });
@@ -71,9 +71,6 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
   @override
   Widget build(BuildContext context) {
     final params = ref.watch(effectiveParamsProvider);
-    final lut = ref.watch(lutNotifierProvider);
-    final lutEnabled = ref.watch(effectiveLutEnabledProvider);
-    final curveTexture = ref.watch(effectiveCurveTextureProvider);
     final image = ref.watch(imageNotifierProvider).value;
     final isLoading = ref.watch(imageNotifierProvider).isLoading;
     final path = ref.watch(activeFilePathProvider);
@@ -82,7 +79,7 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _buildPageViewSection(params, lut, lutEnabled, curveTexture, image, isLoading, path),
+        _buildPageViewSection(params, image, isLoading, path),
         _buildActionBar(isLoading),
       ],
     );
@@ -90,9 +87,6 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
 
   Widget _buildPageViewSection(
     AdjustmentParams params,
-    LutState lut,
-    bool lutEnabled,
-    ui.Image? curveTexture,
     DecodedImageState? image,
     bool isLoading,
     String? path,
@@ -106,15 +100,9 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
             onPageChanged: (p) => setState(() => _currentPage = p),
             children: [
               LiveHistogramPanel(
-                program: widget.program,
-                maskProgram: widget.maskProgram,
+                shaders: widget.shaders,
                 sourceImage: widget.sourceImage,
                 params: params,
-                lutTexture: lutEnabled ? lut.textureA : null,
-                lutSize: lutEnabled ? lut.sizeA : 0,
-                lutTextureB: lutEnabled ? lut.textureB : null,
-                lutSizeB: lutEnabled ? lut.sizeB : 0,
-                curveTexture: curveTexture,
                 height: 84,
                 margin: const EdgeInsets.fromLTRB(14, 4, 14, 0),
               ),

@@ -3,15 +3,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../brushes/brush_manifest.dart';
 import '../../core/geometry/geometry_chain.dart';
 import '../../core/geometry/raster_frame.dart';
 import '../../core/geometry/vec.dart';
-import '../../core/models/crop_params.dart';
 import '../../core/models/geometry_adapter.dart';
 import '../../core/models/mask_shape.dart';
 import '../../render/brush/brush_rasterizer.dart';
-import '../../render/render_engine.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/render_executor.dart';
 import '../../state/providers.dart';
 
 class SmartRegionService {
@@ -21,44 +20,29 @@ class SmartRegionService {
     required String maskId,
     required ui.Offset seed,
   }) async {
-    final program = ref.read(shaderProgramProvider).value;
+    final shaders = ref.read(shaderRegistryProvider).value;
     final image = ref.read(imageNotifierProvider).value;
-    if (program == null || image == null) return;
+    if (shaders == null || image == null) return;
 
     final params = ref.read(currentParamsNotifierProvider);
-    final lut = ref.read(lutNotifierProvider);
-    final lutEnabled = ref.read(effectiveLutEnabledProvider);
     final brush = ref.read(brushSettingsProvider);
     final tol = brush.wandTolerance.clamp(0.01, 1.0);
     final invert = brush.wandInvert;
 
     try {
-      // 渲染 develop 或使用 compose guide
-      const maxEdge = 1280;
+      // guide 由渲染图产生（Purpose.smartRegionGuide，长边 ≤ 1280）：有像素画笔时截到画笔
+      // 合成之后（镜头校正后的空间），否则只做 develop（C 中）。所在空间由结果给出
       final src = image.uiImage;
-      final longest = math.max(src.width, src.height);
-      final scale = longest > maxEdge ? maxEdge / longest : 1.0;
-      final tw = (src.width * scale).round();
-      final th = (src.height * scale).round();
-
-      // 像素 marks 存在时用 compose guide，确保选区感知图章等修改
-      final composeGuide = ref.read(composeGuideProvider);
-      final useComposeGuide =
-          composeGuide != null && brushManifests.any((m) => m.hasMarks(params));
-      final guideImg = useComposeGuide
-          ? composeGuide.clone()
-          : await RenderEngine.renderToImage(
-              program: program,
-              sourceImage: src,
-              params: params.copyWith(crop: CropParams.identity),
-              lutTexture: lutEnabled ? lut.textureA : null,
-              lutSize: lutEnabled ? lut.sizeA : 0,
-              lutTextureB: lutEnabled ? lut.textureB : null,
-              lutSizeB: lutEnabled ? lut.sizeB : 0,
-              curveTexture: ref.read(curveTextureProvider),
-              targetWidth: tw,
-              targetHeight: th,
-            );
+      final rendered = await RenderExecutor.renderOnce(
+        shaders,
+        RenderRequest(
+          document: params,
+          purpose: Purpose.smartRegionGuide,
+          source: src,
+        ),
+      );
+      final guideImg = rendered.image;
+      final guideSpace = rendered.space;
 
       final gw = guideImg.width;
       final gh = guideImg.height;
@@ -73,7 +57,7 @@ class SmartRegionService {
           .mapNorm(
             Vec2.fromOffset(seed),
             from: GeoSpace.output,
-            to: useComposeGuide ? GeoSpace.lensCorrected : GeoSpace.canonical,
+            to: guideSpace,
           )
           ?.toOffset();
       if (srcSeed == null) return;
@@ -103,7 +87,7 @@ class SmartRegionService {
         raster,
         gw,
         gh,
-        guideSpace: useComposeGuide
+        guideSpace: guideSpace == GeoSpace.lensCorrected
             ? RasterGuideSpace.lensCorrected
             : RasterGuideSpace.source,
         // 两种 guide 都覆盖整幅图；image.width/height 是全尺寸解码的宽高

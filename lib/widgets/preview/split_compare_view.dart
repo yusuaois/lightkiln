@@ -6,38 +6,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/theme/app_colors.dart';
 import '../../state/providers.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/shader_registry.dart';
 import 'multi_pass_preview.dart';
 
 class SplitCompareView extends ConsumerStatefulWidget {
   final ui.Image image;
   final AdjustmentParams params;
-  final ui.FragmentProgram developProgram;
-  final ui.FragmentProgram maskProgram;
-  final ui.Image? lutA;
-  final int lutSizeA;
-  final ui.Image? lutB;
-  final int lutSizeB;
-  final ui.Image? curve;
-  final ui.FragmentProgram? sharpenProgram;
-  final ui.FragmentProgram? denoiseProgram;
-  final ui.FragmentProgram? perspectiveProgram;
-  final ui.FragmentProgram? lensCorrectProgram;
+  final ShaderRegistry shaders;
 
   const SplitCompareView({
     super.key,
     required this.image,
     required this.params,
-    required this.developProgram,
-    required this.maskProgram,
-    this.lutA,
-    this.lutSizeA = 0,
-    this.lutB,
-    this.lutSizeB = 0,
-    this.curve,
-    this.sharpenProgram,
-    this.denoiseProgram,
-    this.perspectiveProgram,
-    this.lensCorrectProgram,
+    required this.shaders,
   });
 
   @override
@@ -112,35 +94,19 @@ class _SplitCompareViewState extends ConsumerState<SplitCompareView> {
 
   Widget _buildEditedPreview() {
     return MultiPassPreview(
-      developProgram: widget.developProgram,
-      maskProgram: widget.maskProgram,
+      shaders: widget.shaders,
       sourceImage: widget.image,
       params: widget.params,
-      lutTexture: widget.lutA,
-      lutSize: widget.lutSizeA,
-      lutTextureB: widget.lutB,
-      lutSizeB: widget.lutSizeB,
-      curveTexture: widget.curve,
-      sharpenProgram: widget.sharpenProgram,
-      denoiseProgram: widget.denoiseProgram,
-      perspectiveProgram: widget.perspectiveProgram,
-      lensCorrectProgram: widget.lensCorrectProgram,
     );
   }
 
   Widget _buildOriginalPreview() {
+    // 原图：用途表把文档换成「未编辑的原图」
     return MultiPassPreview(
-      developProgram: widget.developProgram,
-      maskProgram: widget.maskProgram,
+      shaders: widget.shaders,
       sourceImage: widget.image,
-      params: AdjustmentParams.neutral,
-      lutTexture: null,
-      lutSize: 0,
-      lutTextureB: null,
-      lutSizeB: 0,
-      curveTexture: null,
-      sharpenProgram: null,
-      denoiseProgram: null,
+      params: widget.params,
+      purpose: Purpose.compareBefore,
     );
   }
 

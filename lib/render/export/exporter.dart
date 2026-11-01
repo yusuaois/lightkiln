@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:image/image.dart' as img_pkg;
 import 'package:path/path.dart' as p;
 
@@ -16,14 +17,13 @@ import '../../core/models/adjustment_params.dart';
 import '../../core/models/watermark_config.dart';
 import '../../native/raw_bridge.dart';
 import '../../services/image/image_loader.dart';
-import '../cpu_denoise.dart';
-import '../curve_baker.dart';
+import '../graph/pass_manifest.dart';
+import '../graph/purpose_table.dart';
+import '../graph/render_executor.dart';
+import '../graph/shader_registry.dart';
+import '../pixel_convert.dart';
 import 'exif_writer.dart';
 import 'export_template.dart';
-import '../brush/brush_layer_registry.dart';
-import '../full_pipeline_renderer.dart';
-import '../pass_config.dart';
-import '../pixel_convert.dart';
 import 'watermark_exporter.dart';
 
 enum ExportFormat { png, jpeg }
@@ -37,6 +37,14 @@ extension ExportFormatExt on ExportFormat {
 
 typedef ExportProgress = void Function(double fraction, String stage);
 
+/// 水印边框合成（[WatermarkExporter.composite] 的签名）
+typedef WatermarkCompositor =
+    Future<ui.Image> Function({
+      required ui.Image fullResImage,
+      required WatermarkConfig config,
+      required RawMetadata? metadata,
+    });
+
 /// 取消检查回调：返回 true 表示该任务已被取消，应中止
 typedef CancelCheck = bool Function();
 
@@ -49,10 +57,10 @@ class ExportCancelledException implements Exception {
 
 /// 全分辨率导出
 ///
-/// 解码 RAW →（可选）降噪 → 转 8-bit sRGB → 渲染完整管线 → 编码 → 写文件
+/// 解码 → 转 8-bit sRGB → [Purpose.export] 渲染（与预览同一张渲染图，降噪也是同一个 GPU
+/// 节点）→ 超分 → 水印 → 编码 → 写文件。任何一步失败整个任务失败，不导出缺效果的图
 ///
-/// curve：每张图按自身 [AdjustmentParams.curves] 现生成纹理
-/// LUT：由调用方传入纹理引用
+/// LUT、曲线：执行器按本图 params 里的 LUT 名和曲线解析
 ///
 /// 中断：[isCancelled] 在各阶段之间检查；命中则抛 [ExportCancelledException]
 /// 中断粒度为阶段间（解码后 / 渲染后 / 编码后），最坏等当前阶段结束
@@ -70,20 +78,8 @@ class Exporter {
     required int seq,
     required Set<String> usedNames,
     required ExportFormat format,
-    required ui.FragmentProgram shaderProgram,
-    required ui.FragmentProgram maskProgram,
+    required ShaderRegistry shaders,
     required AdjustmentParams params,
-    ui.Image? lutTexture,
-    int lutSize = 0,
-    ui.Image? lutTextureB,
-    int lutSizeB = 0,
-    ui.FragmentProgram? sharpenProgram,
-    ui.FragmentProgram? denoiseProgram,
-    ui.FragmentProgram? perspectiveProgram,
-    ui.FragmentProgram? lensCorrectProgram,
-    BrushLayerRegistry? brushLayerRegistry,
-    DenoiseEngine denoiseEngine = DenoiseEngine.cpu,
-    int denoiseParallelism = 4,
     int jpegQuality = 95,
     bool writeExif = true,
     ExportProgress? onProgress,
@@ -92,77 +88,59 @@ class Exporter {
 
     /// 超分服务，测试时换成假的；默认 [SrService.instance]
     SrService? srService,
+
+    /// 这次导出的清单（渲染图 + 导出阶段）
+    void Function(PassManifest manifest)? onManifest,
+
+    /// 水印合成，测试时换成假的；默认 [WatermarkExporter.composite]
+    @visibleForTesting WatermarkCompositor? watermarkCompositor,
   }) async {
     _checkCancel(isCancelled);
     onProgress?.call(0.05, tr('exportDecodingImage'));
 
     final ui.Image sourceImage;
     final RawMetadata metadata;
-    final bool isStandard = RawFormats.isStandard(inputPath);
 
-    // 标准图片只有 GPU 降噪；RAW 按导出设置选 CPU / GPU
-    final wantGpuDenoise = isStandard
-        ? _wantDenoise(params)
-        : _wantGpuDenoise(params, denoiseEngine);
-    if (wantGpuDenoise && denoiseProgram == null) {
-      throw const MissingPassProgramException(['denoise']);
-    }
-
-    if (isStandard) {
-      // 标准图片：8-bit sRGB 无 16-bit、无 CPU 降噪
+    if (RawFormats.isStandard(inputPath)) {
       final (image, meta) = await ImageLoader.decodeFull(inputPath);
       sourceImage = image;
       metadata = meta;
     } else {
-      // RAW：解码 16-bit linear → (可选 CPU 降噪) → 8-bit sRGB
+      // RAW：解码 16-bit linear → 8-bit sRGB
       final raw = await RawBridge.decodeFull(inputPath);
       metadata = raw.metadata;
-      sourceImage = await _prepareSourceImage(
-        raw: raw,
-        params: params,
-        denoiseEngine: denoiseEngine,
-        denoiseParallelism: denoiseParallelism,
-        onProgress: onProgress,
-      );
+      onProgress?.call(0.40, tr('exportTransformingColorSpace'));
+      sourceImage = await PixelConvert.rawToImage(raw);
     }
 
-    _checkCancel(isCancelled); // 解码后检查点
-
-    // curve 纹理
-    ui.Image? curveTexture;
+    final RenderResult result;
     try {
-      curveTexture = await bakeCurveTexture(params.curves);
-
+      _checkCancel(isCancelled); // 解码后检查点
       onProgress?.call(0.80, tr('exportRenderingImage'));
-      final passDenoiseProgram = wantGpuDenoise ? denoiseProgram : null;
-
-      final result = await FullPipelineRenderer.render(
-        developProgram: shaderProgram,
-        maskProgram: maskProgram,
-        sourceImage: sourceImage,
-        params: params,
-        lutTexture: lutTexture,
-        lutSize: lutSize,
-        lutTextureB: lutTextureB,
-        lutSizeB: lutSizeB,
-        curveTexture: curveTexture,
-        sharpenProgram: sharpenProgram,
-        denoiseProgram: passDenoiseProgram,
-        perspectiveProgram: perspectiveProgram,
-        lensCorrectProgram: lensCorrectProgram,
-        brushLayerRegistry: brushLayerRegistry,
-        targetWidth: sourceImage.width,
-        targetHeight: sourceImage.height,
-        strict: true,
+      result = await RenderExecutor.renderOnce(
+        shaders,
+        RenderRequest(
+          document: params,
+          purpose: Purpose.export,
+          source: sourceImage,
+        ),
       );
-      final output = result.finalImage;
-      result.developOutput?.dispose();
-
-      // 源图与 curve 纹理渲染后即可释放
+    } finally {
+      // 源图渲染后即可释放
       sourceImage.dispose();
-      curveTexture?.dispose();
-      curveTexture = null;
+    }
+    // 导出的渲染图必须与同一份文档在预览里的渲染图一致（只差 LOD）
+    assert(
+      result.manifest.sameGraphAs(
+        RenderExecutor.plan(params, Purpose.viewport),
+      ),
+      '导出清单与预览清单不一致：${result.manifest}',
+    );
+    final output = result.image;
+    final outputStages = <String>[];
+    var outputHandedOver = false;
 
+    try {
       _checkCancel(isCancelled); // 渲染后检查点
 
       // 超分辨率后处理
@@ -183,33 +161,38 @@ class Exporter {
             isCancelled: isCancelled,
           );
         } on SrCancelledException {
-          output.dispose();
           throw const ExportCancelledException();
-        } catch (_) {
-          output.dispose();
-          rethrow;
         }
         output.dispose();
+        outputHandedOver = true;
         finalOutput = upscaled;
+        outputStages.add('superResolution');
       }
 
-      // 水印边框合成
+      // 水印边框合成：失败让任务失败，不导出没有水印的图
       if (watermarkConfig != null && watermarkConfig.enabled) {
         onProgress?.call(0.85, tr("exportWatermarkBorder"));
+        final ui.Image composited;
         try {
-          final composited = await WatermarkExporter.composite(
+          composited = await (watermarkCompositor ?? WatermarkExporter.composite)(
             fullResImage: finalOutput,
             config: watermarkConfig,
             metadata: metadata,
           );
-          if (finalOutput != output) finalOutput.dispose();
-          finalOutput = composited;
-        } catch (e) {
-          dev.log(
-            'Watermark composite failed, exporting without watermark: $e',
-          );
+        } catch (_) {
+          if (outputHandedOver) finalOutput.dispose();
+          rethrow;
         }
+        finalOutput.dispose();
+        outputHandedOver = true;
+        finalOutput = composited;
+        outputStages.add('watermark');
       }
+      outputStages.add('encode:${format.extension}');
+      final manifest = result.manifest.withOutputStages(outputStages);
+      dev.log('[Export] $manifest');
+      onManifest?.call(manifest);
+      outputHandedOver = true;
 
       try {
         // 文件名：模板 + metadata + 去重
@@ -250,7 +233,8 @@ class Exporter {
         finalOutput.dispose();
       }
     } catch (_) {
-      curveTexture?.dispose();
+      // 超分 / 水印之前失败时，output 还没有交给下一步
+      if (!outputHandedOver) output.dispose();
       rethrow;
     }
   }
@@ -260,30 +244,6 @@ class Exporter {
       m.cameraMake.trim().isNotEmpty ||
       m.iso > 0 ||
       m.timestamp != null;
-
-  static Future<ui.Image> _prepareSourceImage({
-    required RawDecodedImage raw,
-    required AdjustmentParams params,
-    required DenoiseEngine denoiseEngine,
-    required int denoiseParallelism,
-    ExportProgress? onProgress,
-  }) {
-    if (_wantCpuDenoise(params, denoiseEngine)) {
-      return PixelConvert.rawToImageWithDenoise(
-        raw,
-        params.denoiseLuma / 100.0,
-        params.denoiseColor / 100.0,
-        onProgress: onProgress,
-        denoiseStage: tr('exportDenoising'),
-        convertStage: tr('exportTransformingColorSpace'),
-        progressStart: 0.10,
-        progressEnd: 0.78,
-        parallelism: denoiseParallelism,
-      );
-    }
-    onProgress?.call(0.40, tr('exportTransformingColorSpace'));
-    return PixelConvert.rawToImage(raw);
-  }
 
   static Future<Uint8List> _encode(
     ui.Image output,
@@ -313,12 +273,4 @@ class Exporter {
         });
     }
   }
-
-  static bool _wantDenoise(AdjustmentParams p) => needsDenoisePass(p);
-
-  static bool _wantCpuDenoise(AdjustmentParams p, DenoiseEngine e) =>
-      _wantDenoise(p) && e == DenoiseEngine.cpu;
-
-  static bool _wantGpuDenoise(AdjustmentParams p, DenoiseEngine e) =>
-      _wantDenoise(p) && e == DenoiseEngine.gpu;
 }

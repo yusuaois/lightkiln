@@ -9,7 +9,7 @@
 //      即两者偏差 ≤ 0.01 px；
 //    - applyCropTransform（Canvas）在不拉直时把像素中心映射到像素中心，偏差 ≤ 0.01 px；
 //      拉直时有插值，≤ 1.5 px；
-//    - 整条链对完整管线（FullPipelineRenderer.render，中性 develop 逐位不变）；
+//    - 整条链对完整管线（RenderExecutor，Purpose.viewport，中性 develop 逐位不变）；
 // 3. 镜头逆在胡子形畸变上不发散，超出单调区时返回 null。
 
 import 'dart:async';
@@ -28,7 +28,9 @@ import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/models/geometry_adapter.dart';
 import 'package:e4pix/render/crop_transform.dart';
-import 'package:e4pix/render/full_pipeline_renderer.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+
+import '../helpers/render_helpers.dart';
 
 // 非正方形、坐标 ≤ 255 能无损编码进 8-bit 通道
 const int kW = 240;
@@ -118,25 +120,14 @@ class Rendered {
   }
 }
 
-late ui.FragmentProgram _develop, _mask, _lens, _persp;
+late ShaderRegistry _shaders;
 late ui.Image _coord;
 
 Future<Rendered> renderPipeline(AdjustmentParams p) async {
-  final res = await FullPipelineRenderer.render(
-    developProgram: _develop,
-    maskProgram: _mask,
-    lensCorrectProgram: _lens,
-    perspectiveProgram: _persp,
-    sourceImage: _coord,
-    params: p,
-    targetWidth: kW,
-    targetHeight: kH,
-    strict: true,
-  );
-  res.developOutput?.dispose();
-  final img = res.finalImage;
+  final res = await renderAt(_shaders, _coord, p, width: kW, height: kH);
+  final img = res.image;
   final r = Rendered(img.width, img.height, await _readRgba(img));
-  img.dispose();
+  res.dispose();
   return r;
 }
 
@@ -184,16 +175,7 @@ const double kDelta = 0.01;
 
 void main() {
   setUpAll(() async {
-    _develop = await ui.FragmentProgram.fromAsset('assets/shaders/develop.frag');
-    _mask = await ui.FragmentProgram.fromAsset(
-      'assets/shaders/develop_mask.frag',
-    );
-    _lens = await ui.FragmentProgram.fromAsset(
-      'assets/shaders/lens_correct.frag',
-    );
-    _persp = await ui.FragmentProgram.fromAsset(
-      'assets/shaders/perspective.frag',
-    );
+    _shaders = await loadShaderRegistry();
     final px = Uint8List(kW * kH * 4);
     for (var y = 0; y < kH; y++) {
       for (var x = 0; x < kW; x++) {

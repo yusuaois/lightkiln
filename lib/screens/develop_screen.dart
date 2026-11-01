@@ -21,6 +21,7 @@ import '../core/models/tethered_shot.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../native/raw_bridge.dart';
+import '../render/graph/shader_registry.dart';
 import '../render/raw_to_ui_image.dart';
 import '../services/hdr/hdr_isolate.dart';
 import '../services/image/image_loader.dart';
@@ -265,10 +266,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     }
     if (!mounted) return;
 
-    final program = ref.read(shaderProgramProvider).value;
-    final maskProgram = ref.read(maskShaderProgramProvider).value;
+    final shaders = ref.read(shaderRegistryProvider).value;
     final image = ref.read(imageNotifierProvider).value;
-    if (program == null || image == null || maskProgram == null) return;
+    if (shaders == null || image == null) return;
 
     final result = await showDialog<AIColorSuggestion>(
       context: context,
@@ -276,18 +276,10 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
       builder: (_) => AISuggestionDialog(
         currentParams: ref.read(currentParamsNotifierProvider),
         renderPreviewToFile: () async {
-          final lut = ref.read(lutNotifierProvider);
           return AIInputRenderer.renderToTempFile(
-            ref.read,
+            shaders,
             sourceImage: image.uiImage,
             params: ref.read(currentParamsNotifierProvider),
-            textures: (
-              lutA: lut.textureA,
-              lutSizeA: lut.sizeA,
-              lutB: lut.textureB,
-              lutSizeB: lut.sizeB,
-              curve: ref.watch(effectiveCurveTextureProvider),
-            ),
             maxEdge: await AISettings.getMaxEdge(),
           );
         },
@@ -306,8 +298,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
 
   // Export：弹配置对话框 → 选目录 → 组装 jobs → 入队
   Future<void> _showExportDialog() async {
-    final program = ref.read(shaderProgramProvider).value;
-    if (program == null) return;
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (shaders == null) return;
 
     final tasks = ref.read(exportTasksProvider);
     if (tasks.isEmpty) {
@@ -452,12 +444,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
         ref.read(activeFilePathProvider.notifier).set(first.path);
       }
     });
-    ref.listen(currentParamsNotifierProvider.select((p) => p.curves), (
-      prev,
-      next,
-    ) {
-      ref.read(curveTextureProvider.notifier).update(next);
-    });
     ref.listen(cameraNotifierProvider, (prev, next) {
       if (next.lastError != null && prev?.lastError != next.lastError) {
         _snack(tr('cameraError', args: [next.lastError!]));
@@ -555,7 +541,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     ExportSelection selection,
     bool preserve,
     DecodedImageState? image,
-    ui.FragmentProgram? program,
+    ShaderRegistry? shaders,
     CameraState cameraState,
     bool cropEditMode,
   })
@@ -567,7 +553,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
       selection: ref.watch(exportSelectionNotifierProvider),
       preserve: ref.watch(preserveParamsProvider),
       image: ref.watch(imageNotifierProvider).value,
-      program: ref.watch(shaderProgramProvider).value,
+      shaders: ref.watch(shaderRegistryProvider).value,
       cameraState: ref.watch(cameraNotifierProvider),
       cropEditMode: ref.watch(cropEditModeProvider),
     );
@@ -592,7 +578,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
 
   Widget _buildVerticalLayout() {
     final d = _buildLayoutData();
-    final hasImage = d.image != null && d.program != null;
+    final hasImage = d.image != null && d.shaders != null;
     final overlay = ref.watch(activeOverlayProvider);
 
     return Padding(
@@ -673,7 +659,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
                               borderRadius: BorderRadius.circular(6),
                               child: Opacity(
                                 opacity: 0.9,
-                                child: _buildHistogram(d.program!, d.image!),
+                                child: _buildHistogram(d.shaders!, d.image!),
                               ),
                             ),
                           ),
@@ -776,7 +762,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
   Widget _buildHorizontalLayout() {
     final d = _buildLayoutData();
     final params = ref.watch(currentParamsNotifierProvider);
-    final maskProgram = ref.watch(maskShaderProgramProvider);
     final showHistogram = !ref.watch(histogramCollapsedProvider);
 
     return Padding(
@@ -833,11 +818,10 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
                     child: HorizontalAdjustmentPanel(
                       params: params,
                       onChanged: _onParamsChanged,
-                      histogramInfoCombo: d.program == null || !showHistogram
+                      histogramInfoCombo: d.shaders == null || !showHistogram
                           ? null
                           : HistogramInfoCombo(
-                              program: d.program!,
-                              maskProgram: maskProgram.value!,
+                              shaders: d.shaders!,
                               sourceImage: d.image!.uiImage,
                               onImport: _importImages,
                             ),
@@ -874,22 +858,12 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     );
   }
 
-  Widget _buildHistogram(ui.FragmentProgram program, DecodedImageState image) {
-    final mask = ref.watch(maskShaderProgramProvider).value;
-    if (mask == null) return const SizedBox.shrink();
+  Widget _buildHistogram(ShaderRegistry shaders, DecodedImageState image) {
     final params = ref.watch(effectiveParamsProvider);
-    final lut = ref.watch(lutNotifierProvider);
-    final lutEnabled = ref.watch(effectiveLutEnabledProvider);
     return LiveHistogramPanel(
-      program: program,
-      maskProgram: mask,
+      shaders: shaders,
       sourceImage: image.uiImage,
       params: params,
-      lutTexture: lutEnabled ? lut.textureA : null,
-      lutSize: lutEnabled ? lut.sizeA : 0,
-      lutTextureB: lutEnabled ? lut.textureB : null,
-      lutSizeB: lutEnabled ? lut.sizeB : 0,
-      curveTexture: ref.watch(effectiveCurveTextureProvider),
     );
   }
 

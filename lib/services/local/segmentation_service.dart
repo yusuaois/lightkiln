@@ -1,16 +1,15 @@
-import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../brushes/brush_manifest.dart';
 import '../../core/geometry/geometry_chain.dart';
 import '../../core/geometry/vec.dart';
 import '../../core/models/crop_params.dart';
 import '../../core/models/geometry_adapter.dart';
 import '../../core/models/mask_shape.dart';
-import '../../render/render_engine.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/render_executor.dart';
 import '../../state/providers.dart';
 import 'sam_session.dart';
 
@@ -22,44 +21,23 @@ class SegmentationService {
     bool invert = false,
     bool negative = false,
   }) async {
-    final program = ref.read(shaderProgramProvider).value;
+    final shaders = ref.read(shaderRegistryProvider).value;
     final image = ref.read(imageNotifierProvider).value;
-    if (program == null || image == null) return false;
+    if (shaders == null || image == null) return false;
     if (!await SamSession.instance.ensureLoaded()) return false;
 
     try {
       final params = ref.read(currentParamsNotifierProvider);
-      final lut = ref.read(lutNotifierProvider);
-      final lutEnabled = ref.read(effectiveLutEnabledProvider);
-
-      const maxEdge = 1024;
       final src = image.uiImage;
-      final longest = math.max(src.width, src.height);
-      final scale = longest > maxEdge ? maxEdge / longest : 1.0;
-      final tw = (src.width * scale).round();
-      final th = (src.height * scale).round();
 
-      // 像素 marks 存在时用 compose guide，确保选区感知图章等修改
-      ui.Image guideImg;
-      final composeGuide = ref.read(composeGuideProvider);
-      final useComposeGuide =
-          composeGuide != null && brushManifests.any((m) => m.hasMarks(params));
-      if (useComposeGuide) {
-        guideImg = composeGuide.clone();
-      } else {
-        guideImg = await RenderEngine.renderToImage(
-          program: program,
-          sourceImage: src,
-          params: params.copyWith(crop: CropParams.identity),
-          lutTexture: lutEnabled ? lut.textureA : null,
-          lutSize: lutEnabled ? lut.sizeA : 0,
-          lutTextureB: lutEnabled ? lut.textureB : null,
-          lutSizeB: lutEnabled ? lut.sizeB : 0,
-          curveTexture: ref.read(curveTextureProvider),
-          targetWidth: tw,
-          targetHeight: th,
-        );
-      }
+      // guide 由渲染图产生（Purpose.samGuide，长边 ≤ 1024）：有像素画笔时截到画笔合成之后
+      // （镜头校正后的空间），否则只做 develop（C 中）。所在空间由结果给出
+      final rendered = await RenderExecutor.renderOnce(
+        shaders,
+        RenderRequest(document: params, purpose: Purpose.samGuide, source: src),
+      );
+      final guideImg = rendered.image;
+      final guideSpace = rendered.space;
       final gw = guideImg.width, gh = guideImg.height;
       final bd = await guideImg.toByteData(format: ui.ImageByteFormat.rawRgba);
       guideImg.dispose();
@@ -84,7 +62,7 @@ class SegmentationService {
           .mapNorm(
             Vec2.fromOffset(seed),
             from: GeoSpace.output,
-            to: useComposeGuide ? GeoSpace.lensCorrected : GeoSpace.canonical,
+            to: guideSpace,
           )
           ?.toOffset();
       if (srcSeed == null) return false;
@@ -111,7 +89,7 @@ class SegmentationService {
         raster,
         gw,
         gh,
-        guideSpace: useComposeGuide
+        guideSpace: guideSpace == GeoSpace.lensCorrected
             ? RasterGuideSpace.lensCorrected
             : RasterGuideSpace.source,
         // 两种 guide 都覆盖整幅图；image.width/height 是全尺寸解码的宽高

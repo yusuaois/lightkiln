@@ -5,8 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/adjustment_params.dart';
-import '../../core/models/crop_params.dart';
-import '../../render/full_pipeline_renderer.dart';
+import '../../render/graph/purpose_table.dart';
+import '../../render/graph/render_executor.dart';
 import '../../render/thumbnail_renderer.dart';
 import '../providers.dart';
 import 'history_entry.dart';
@@ -98,21 +98,23 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
 
   Future<ui.Image?> _renderSnapshot(AdjustmentParams params) async {
     final sourceImage = ref.read(imageNotifierProvider).value?.uiImage;
-    if (sourceImage == null) return null;
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (sourceImage == null || shaders == null) return null;
 
-    final snapshotParams = params.copyWith(crop: CropParams.identity);
     final safe = sourceImage.clone();
     try {
-      final result = await FullPipelineRenderer.renderFromRef(
-        ref.read,
-        sourceImage: safe,
-        params: snapshotParams,
-        targetWidth: sourceImage.width,
-        targetHeight: sourceImage.height,
-        includeBrushLayers: true,
+      // 用途表把文档换成「不裁剪」的版本，源图全尺寸
+      final result = await RenderExecutor.renderOnce(
+        shaders,
+        RenderRequest(
+          document: params,
+          purpose: Purpose.historySnapshot,
+          source: safe,
+        ),
       );
-      return result?.finalImage;
-    } catch (_) {
+      return result.image;
+    } catch (e) {
+      debugPrint('[HistoryPanel] snapshot render failed: $e');
       return null;
     } finally {
       safe.dispose();
