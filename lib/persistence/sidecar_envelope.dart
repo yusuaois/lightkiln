@@ -1,14 +1,24 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import '../core/geometry/source_info.dart';
+import 'asset_store.dart';
 import 'atomic_file.dart';
 
 /// 当前写出的 sidecar schema 版本
 const kSidecarVersion = 1;
 
-/// 迁移时需要的上下文（阶段 5a 加入 SourceInfo：S0 宽高、方向约定等）
+/// 迁移时需要的上下文。迁移是纯函数（会在 isolate 里跑），读文件的事由调用方先做好
 class MigrationContext {
-  const MigrationContext();
+  /// 源图（S0 宽高、方向约定、解码器）。v1 → v2 需要它把归一化坐标换成 C 像素
+  final SourceInfo? source;
+
+  /// 旧文件资产表里能读出的栅格（含旁路文件），资产 id → 像素。v1 → v2 重采样
+  /// `guideSpace = lensCorrected` 的栅格时要用
+  final Map<String, Uint8List> assetPixels;
+
+  const MigrationContext({this.source, this.assetPixels = const {}});
 }
 
 /// 迁移链的一步：把 [fromVersion] 版的 JSON 变成 `fromVersion + 1` 版。
@@ -58,6 +68,27 @@ class SidecarEnvelope {
     int currentVersion = kSidecarVersion,
     MigrationContext context = const MigrationContext(),
   }) {
+    final parsed = parseRoot(bytes);
+    if (parsed is! EnvelopeOk) return parsed;
+    final version = parsed.fileVersion;
+    if (version > currentVersion) return EnvelopeTooNew(version);
+
+    var json = parsed.json;
+    for (var v = version; v < currentVersion; v++) {
+      final step = migrations.where((m) => m.fromVersion == v).firstOrNull;
+      if (step == null) return EnvelopeCorrupt('缺少 v$v → v${v + 1} 的迁移');
+      try {
+        json = step.migrate(json, context);
+      } catch (e) {
+        return EnvelopeCorrupt('v$v → v${v + 1} 迁移失败：$e');
+      }
+    }
+    return EnvelopeOk(json, version);
+  }
+
+  /// 只解析外层：JSON、顶层对象、`version`（缺失按 1）。不迁移；返回 [EnvelopeOk]
+  /// （json 是文件里的原样内容）或 [EnvelopeCorrupt]
+  static EnvelopeDecodeResult parseRoot(List<int> bytes) {
     final Object? root;
     try {
       var text = utf8.decode(bytes);
@@ -79,19 +110,7 @@ class SidecarEnvelope {
     } else {
       return EnvelopeCorrupt('version 无效：$rawVersion');
     }
-    if (version > currentVersion) return EnvelopeTooNew(version);
-
-    var json = root;
-    for (var v = version; v < currentVersion; v++) {
-      final step = migrations.where((m) => m.fromVersion == v).firstOrNull;
-      if (step == null) return EnvelopeCorrupt('缺少 v$v → v${v + 1} 的迁移');
-      try {
-        json = step.migrate(json, context);
-      } catch (e) {
-        return EnvelopeCorrupt('v$v → v${v + 1} 迁移失败：$e');
-      }
-    }
-    return EnvelopeOk(json, version);
+    return EnvelopeOk(root, version);
   }
 
   /// 迁移前的原文件备份：`<sidecar>.v<N>.bak`
@@ -112,6 +131,17 @@ class SidecarEnvelope {
     final bak = backupPath(sidecarPath, version);
     if (await File(bak).exists()) return;
     await AtomicFile.copy(sidecarPath, bak);
+  }
+
+  /// [quarantine]，并把选区栅格的旁路目录改成同样的后缀一起保留（否则下一次保存会把它们
+  /// 当成没人引用的文件清掉）。返回 JSON 的新路径
+  static Future<String> quarantineWithAssets(String sidecarPath, DateTime now) async {
+    final movedTo = await quarantine(sidecarPath, now);
+    final assets = Directory(AssetStore(sidecarPath).dirPath);
+    if (await assets.exists()) {
+      await assets.rename('${assets.path}${movedTo.substring(sidecarPath.length)}');
+    }
+    return movedTo;
   }
 
   /// 把读不出来的原文件改名为 `.corrupt-<时间戳>`，返回新路径。同一秒内重名时加序号。
