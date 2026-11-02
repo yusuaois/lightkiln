@@ -6,7 +6,10 @@ import 'package:flutter/rendering.dart' show Matrix4;
 
 import 'raster_frame.dart';
 import 'similarity.dart';
+import 'source_info.dart';
 import 'vec.dart';
+
+export 'source_info.dart';
 
 part 'lens_stage.dart';
 part 'perspective_stage.dart';
@@ -21,22 +24,6 @@ part 'orient_crop_stage.dart';
 /// - [oriented]：90° 方向 / 拉直 / 翻转之后、裁剪之前（裁剪框的参考空间）
 /// - [output]：裁剪后（局部调整的笔画、渐变在这里）
 enum GeoSpace { canonical, lensCorrected, perspectiveCorrected, oriented, output }
-
-/// 源图尺寸（链的 C 空间网格）。阶段 5a 会补上方向约定和解码器版本
-@immutable
-final class SourceInfo {
-  final int width;
-  final int height;
-
-  const SourceInfo(this.width, this.height);
-
-  @override
-  bool operator ==(Object other) =>
-      other is SourceInfo && other.width == width && other.height == height;
-
-  @override
-  int get hashCode => Object.hash(width, height);
-}
 
 /// 镜头畸变（只含几何部分；TCA、暗角不改变坐标）
 @immutable
@@ -275,14 +262,14 @@ final class GeometryChain {
       ? Size2i(source.height, source.width)
       : Size2i(source.width, source.height);
 
-  /// 几何指纹（缓存键用）
-  int get fp => Object.hash(source, params);
+  /// 几何指纹（缓存键用）。只含网格尺寸和参数：方向约定、解码器（去马赛克质量）不影响几何
+  int get fp => Object.hash(source.width, source.height, params);
 
-  /// 同一份源尺寸和参数构建的链相等（各段都由它们推出）
+  /// 同一个网格尺寸和同一份参数构建的链相等（各段都由它们推出）
   @override
   bool operator ==(Object other) =>
       other is GeometryChain &&
-      other.source == source &&
+      other.source.sameGrid(source) &&
       other.params == params;
 
   @override
