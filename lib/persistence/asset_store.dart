@@ -170,24 +170,52 @@ class AssetStore {
     final table = <String, dynamic>{...carried};
     for (final a in assets.values) {
       final png = pngs[a.id]!;
-      final entry = <String, dynamic>{
-        'kind': MaskAsset.kind,
-        'w': a.width,
-        'h': a.height,
-        'sha256': a.sha256,
-      };
       if (external) {
         final f = File(p.join(dirPath, '${a.id}$_fileExt'));
         if (!(await f.exists() && await f.length() == png.length)) {
           await AtomicFile.writeBytes(f.path, png);
         }
-        entry['file'] = _relFile(a.id);
+        table[a.id] = {..._entryHead(a), 'file': _relFile(a.id)};
       } else {
-        entry['png'] = base64.encode(png);
+        table[a.id] = embeddedEntry(a, png);
       }
-      table[a.id] = entry;
     }
     return table;
+  }
+
+  static Map<String, dynamic> _entryHead(MaskAsset a) => {
+    'kind': MaskAsset.kind,
+    'w': a.width,
+    'h': a.height,
+    'sha256': a.sha256,
+  };
+
+  /// 嵌入式条目（base64 PNG）。与 [store] 在不超过阈值时写出的条目相同；
+  /// 不碰文件，可以在纯函数（迁移、内存里的编码）里用
+  static Map<String, dynamic> embeddedEntry(MaskAsset a, [Uint8List? png]) => {
+    ..._entryHead(a),
+    'png': base64.encode(png ?? a.encodePng()),
+  };
+
+  /// 只解嵌入式条目（不读旁路文件），同步。规则与 [load] 相同：解不出、尺寸或哈希不符的不在结果里
+  static Map<String, Uint8List> loadEmbedded(Object? table) {
+    final out = <String, Uint8List>{};
+    if (table is! Map) return out;
+    for (final e in table.entries) {
+      final id = e.key, entry = e.value;
+      if (!_isAssetId(id) || entry is! Map) continue;
+      final w = entry['w'], h = entry['h'], sha = entry['sha256'], png = entry['png'];
+      if (entry['kind'] != MaskAsset.kind || w is! int || h is! int) continue;
+      if (sha is! String || png is! String) continue;
+      try {
+        final pixels = MaskAsset.decodePng(base64.decode(png), w, h);
+        if (pixels == null || MaskAsset.digest(pixels, w, h) != sha) continue;
+        out[id as String] = pixels;
+      } catch (_) {
+        // 读不出就当缺失
+      }
+    }
+    return out;
   }
 
   /// JSON 写成功（或 sidecar 被删除）之后调用：删掉旁路目录里不在 [keepIds] 中的

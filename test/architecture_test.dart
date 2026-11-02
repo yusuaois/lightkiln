@@ -10,6 +10,9 @@
 //    pubspec.yaml 的 `flutter: shaders:` 与 ShaderId.all 一一对应；每个 shader 声明的 float
 //    uniform 个数与 .frag 一致（引擎的 uniform 缓冲不清零，注册表按这个数整块写 0，见 S1）。
 //
+// 5. 文档模型 v2（阶段 5a）：编解码器写出的每个字段，要么参与内容指纹，要么列在
+//    renderIrrelevant 里（逐字段改动后比较指纹，见 helpers/codec_field_audit.dart）。
+//
 // 现有的例外列在白名单里，按文件记数量：新增文件或数量变多时失败；数量变少时也失败，
 // 提示把白名单收紧（白名单只能逐步变小）。
 
@@ -17,7 +20,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:e4pix/persistence/codec_v2/fingerprint.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
+
+import 'helpers/codec_field_audit.dart';
 
 const _geometryDir = 'lib/core/geometry/';
 
@@ -239,6 +245,25 @@ void main() {
           '${id.asset}：.frag 里 ${_declaredFloats(id.asset)} 个，登记 ${id.floatCount} 个',
     ];
     expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
+  test('编解码器的每个字段要么参与指纹，要么在 renderIrrelevant 里', () {
+    final r = auditCodecFields();
+    expect(r.violations, isEmpty, reason: r.violations.join('\n'));
+    expect(
+      r.unverifiable,
+      isEmpty,
+      reason: '没有找到被解码器原样接受的改动：\n${r.unverifiable.join('\n')}',
+    );
+    // renderIrrelevant 里的每一项都真的出现在编码里（没有过时的条目）
+    final missing = renderIrrelevantEntries().difference(r.changed.keys.toSet());
+    expect(missing, isEmpty, reason: '编码里没有这些键：$missing');
+    // 每种对象都被检查到了，字段数不是空的
+    expect(r.changed.keys.map((e) => e.$1).toSet(), {
+      FpKind.document, FpKind.local, FpKind.component, FpKind.stroke,
+      FpKind.retouchStroke, FpKind.retouchLayer, FpKind.snapshot,
+    });
+    expect(r.changed.length, greaterThan(100));
   });
 
   test('扫描本身能发现违例（反例）', () {
