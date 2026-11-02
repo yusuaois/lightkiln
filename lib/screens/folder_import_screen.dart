@@ -12,6 +12,7 @@ import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../core/constants/raw_formats.dart';
 import '../native/raw_bridge.dart';
+import '../services/image/image_loader.dart';
 import '../services/permission/storage_permission_service.dart';
 
 Future<List<String>?> openFolderImport(NavigatorState navigator) async {
@@ -236,11 +237,8 @@ class _RawGridTileState extends State<_RawGridTile>
   /// 缩略图加载
   Future<ui.Image> _loadThumb(String path) async {
     if (RawFormats.isStandard(path)) {
-      // 标准图片：原生解码 + targetWidth
-      final bytes = await File(path).readAsBytes();
-      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 320);
-      final frame = await codec.getNextFrame();
-      return frame.image;
+      // 标准图片：与全图同一个解码入口（Android 上 TIFF 要走 package:image）
+      return ImageLoader.decodeThumbnail(path, maxEdge: 320);
     }
     // RAW：LibRaw 内嵌缩略图 → ui.Image
     final raw = await RawBridge.extractThumbnail(path);

@@ -1,10 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
 import '../../native/raw_bridge.dart';
+import '../../services/image/image_loader.dart';
 import '../constants/raw_formats.dart';
 import 'adjustment_params.dart';
 
@@ -56,10 +56,12 @@ class TetheredShot {
     try {
       // 标准图片
       if (RawFormats.isStandard(shot.path)) {
-        final bytes = await File(shot.path).readAsBytes();
-        final codec = await ui.instantiateImageCodec(bytes, targetWidth: 512);
-        final frame = await codec.getNextFrame();
-        return shot.copyWith(thumbnail: frame.image);
+        // 与全图同一个解码入口（Android 上 TIFF 要走 package:image）
+        final thumb = await ImageLoader.decodeThumbnail(
+          shot.path,
+          maxEdge: 512,
+        );
+        return shot.copyWith(thumbnail: thumb);
       }
 
       // RAW
