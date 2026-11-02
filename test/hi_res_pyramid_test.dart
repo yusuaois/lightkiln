@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,6 +20,11 @@ void main() {
   });
 
   group('selectPyramidLevel', () {
+    // 桌面上的选择规则。flutter test 里 defaultTargetPlatform 默认是 Android，
+    // Android 的临时上限见下一组
+    setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.windows);
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
     // 统一场景：full 4000×3000，display 800×600（scale 5x 到真实像素）
     const full = Size(4000, 3000);
     const display = Size(800, 600);
@@ -91,6 +97,43 @@ void main() {
         fullOutSize: full,
       );
       expect(k, inInclusiveRange(0, pyramidLevelCount(full) - 1));
+    });
+  });
+
+  // 临时措施（S8 B6），阶段 6 随逐 tile 渲染删除：Android 上超清最细只到 L1
+  group('Android 上最细只到 L1（临时）', () {
+    const display = Size(800, 600);
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    int select(Size full, {required double zoom, TargetPlatform? platform}) {
+      debugDefaultTargetPlatformOverride = platform;
+      return selectPyramidLevel(
+        zoom: zoom,
+        devicePixelRatio: 1.0,
+        displaySize: display,
+        fullOutSize: full,
+      );
+    }
+
+    test('需要全尺寸的放大倍数：Android 给 L1，桌面仍是 L0', () {
+      const full = Size(6024, 4016);
+      expect(select(full, zoom: 8, platform: TargetPlatform.android), 1);
+      expect(hiResFinestLevel, 1);
+      expect(select(full, zoom: 8, platform: TargetPlatform.windows), 0);
+      expect(hiResFinestLevel, 0);
+    });
+
+    test('本来就选 L1 以上的倍数不变', () {
+      const full = Size(6024, 4016);
+      expect(
+        select(full, zoom: 1.5, platform: TargetPlatform.android),
+        select(full, zoom: 1.5, platform: TargetPlatform.windows),
+      );
+    });
+
+    test('图小到只有 L0 时仍用 L0', () {
+      const tiny = Size(200, 100);
+      expect(select(tiny, zoom: 8, platform: TargetPlatform.android), 0);
     });
   });
 }
