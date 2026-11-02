@@ -27,3 +27,31 @@ Future<Future<void> Function()?> lockForRead(String path) async {
     return restore;
   }
 }
+
+/// 让目录 [d] 不能写入（Windows：icacls 拒绝写数据 / 追加 / 删除子项；POSIX：chmod 555）。
+/// 返回解除函数；构造不出来（例如以管理员或 root 运行）时返回 null
+Future<Future<void> Function()?> denyWrites(Directory d) async {
+  Future<void> Function() restore;
+  if (Platform.isWindows) {
+    final user = Platform.environment['USERNAME'];
+    if (user == null) return null;
+    final r = await Process.run('icacls', [d.path, '/deny', '$user:(OI)(CI)(WD,AD,DC)']);
+    if (r.exitCode != 0) return null;
+    restore = () async {
+      await Process.run('icacls', [d.path, '/remove:d', user]);
+    };
+  } else {
+    final r = await Process.run('chmod', ['555', d.path]);
+    if (r.exitCode != 0) return null;
+    restore = () async {
+      await Process.run('chmod', ['755', d.path]);
+    };
+  }
+  try {
+    File('${d.path}${Platform.pathSeparator}probe').writeAsStringSync('');
+    await restore();
+    return null;
+  } on FileSystemException {
+    return restore;
+  }
+}

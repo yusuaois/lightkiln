@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../brushes/brush_manifest.dart';
@@ -14,7 +13,10 @@ import '../../core/models/tethered_shot.dart';
 import '../../persistence/asset_store.dart';
 import '../../persistence/atomic_file.dart';
 import '../../persistence/sidecar_envelope.dart';
+import '../../persistence/sidecar_io_types.dart';
 import '../../persistence/tolerant_json.dart';
+
+export '../../persistence/sidecar_io_types.dart';
 
 /// 每张 RAW 旁的编辑 sidecar：rawpath.e4pix.json
 ///
@@ -133,16 +135,9 @@ class SidecarService {
     return result;
   }
 
-  /// 原文件改名为 `.corrupt-<时间戳>`；选区栅格的旁路目录改成同样的后缀一起保留
-  /// （否则下一次保存会把它们当成没人引用的文件清掉）。返回 JSON 的新路径
-  static Future<String> _quarantine(String path, DateTime now) async {
-    final movedTo = await SidecarEnvelope.quarantine(path, now);
-    final assets = Directory(AssetStore(path).dirPath);
-    if (await assets.exists()) {
-      await assets.rename('${assets.path}${movedTo.substring(path.length)}');
-    }
-    return movedTo;
-  }
+  /// 原文件改名为 `.corrupt-<时间戳>`，选区栅格的旁路目录一起改名保留。返回 JSON 的新路径
+  static Future<String> _quarantine(String path, DateTime now) =>
+      SidecarEnvelope.quarantineWithAssets(path, now);
 
   static Future<SidecarFingerprint> _fingerprintOf(String path) async {
     try {
@@ -152,16 +147,8 @@ class SidecarService {
     }
   }
 
-  static SidecarWriteFailed _fsFailure(FileSystemException e) {
-    // 不带 e.path：tmp 文件名是随机的，消息要稳定才能去重提示
-    final os = e.osError;
-    return SidecarWriteFailed(
-      os == null
-          ? e.message
-          : '${e.message}: ${os.message.trim()} (${os.errorCode})',
-      osErrorCode: os?.errorCode,
-    );
-  }
+  static SidecarWriteFailed _fsFailure(FileSystemException e) =>
+      sidecarWriteFailureOf(e);
 
   /// 写 sidecar。磁盘上的文件必须与 [expected]（读到时的指纹，或上一次写入
   /// 返回的指纹）一致，否则返回 [SidecarWriteConflict]，不写也不删。
@@ -473,36 +460,6 @@ class SidecarService {
   };
 }
 
-/// 整份 sidecar 读不出来的原因
-enum SidecarReadFailure {
-  /// 文件存在但打不开（权限、被占用）
-  unreadable,
-
-  /// JSON 本身无法解析
-  corrupt,
-
-  /// 由更新的版本写出
-  newerVersion,
-
-  /// JSON 能解析，但已知字段的结构或类型不对
-  invalidContent;
-
-  /// 文件内容本身读不懂（损坏），用户可以放弃它重新开始。暂时读不出、由更新的
-  /// 版本写出的文件可能是好的，不能放弃
-  bool get canDiscard => this == corrupt || this == invalidContent;
-}
-
-/// sidecar JSON 在磁盘上的指纹：不存在，或文件字节的 sha256。
-/// 写入前与读到时的指纹比较，判断文件在读之后有没有出现、被修改或被删除
-extension type const SidecarFingerprint._(String _sha256) {
-  static const absent = SidecarFingerprint._('');
-
-  SidecarFingerprint.ofBytes(List<int> bytes)
-    : _sha256 = sha256.convert(bytes).toString();
-
-  bool get isAbsent => _sha256.isEmpty;
-}
-
 class SidecarData {
   final AdjustmentParams params;
   final int rating;
@@ -535,52 +492,6 @@ class SidecarData {
 
   /// 读失败、且是这份文件的内容读不懂：可以放弃它（[SidecarService.discardUnreadable]）
   bool get canDiscard => (failure?.canDiscard ?? false) && fingerprint != null;
-}
-
-sealed class SidecarWriteResult {
-  const SidecarWriteResult();
-}
-
-class SidecarWritten extends SidecarWriteResult {
-  /// 写出的文件的指纹，下一次写入以它为准
-  final SidecarFingerprint fingerprint;
-
-  /// 原文件读不出、被改名到的位置（`.corrupt-<时间戳>`）；没有改名时为 null
-  final String? quarantinedTo;
-  const SidecarWritten(this.fingerprint, {this.quarantinedTo});
-}
-
-/// 全是默认值，sidecar 已删除（原来就没有时什么都没动）
-class SidecarDeleted extends SidecarWriteResult {
-  const SidecarDeleted();
-}
-
-/// 磁盘上的文件与调用方读到时的不一样（读之后出现、被外部修改或删除）：
-/// 没有写，也没有删
-class SidecarWriteConflict extends SidecarWriteResult {
-  /// 磁盘上现在的指纹
-  final SidecarFingerprint found;
-  const SidecarWriteConflict(this.found);
-}
-
-/// 读不懂的 sidecar 已放弃：原文件改名保留，磁盘上不再有 sidecar
-class SidecarDiscarded extends SidecarWriteResult {
-  /// 原文件被改名到的位置（`.corrupt-<时间戳>`）
-  final String movedTo;
-  const SidecarDiscarded(this.movedTo);
-}
-
-/// 没有写，也没有要保存的内容（原文件读不出且请求是全默认值）
-class SidecarWriteSkipped extends SidecarWriteResult {
-  final String reason;
-  const SidecarWriteSkipped(this.reason);
-}
-
-/// 写入失败（目录只读、磁盘满、文件被占用、原文件来自更新的版本……）
-class SidecarWriteFailed extends SidecarWriteResult {
-  final String message;
-  final int? osErrorCode;
-  const SidecarWriteFailed(this.message, {this.osErrorCode});
 }
 
 /// 需要提示用户的 sidecar 问题
