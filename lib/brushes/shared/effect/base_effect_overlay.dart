@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -78,11 +79,15 @@ abstract class BaseEffectOverlayState<W extends ConsumerStatefulWidget>
   void _onTapDown(Offset localPosition) {
     _cursorPos = localPosition;
     _isHovering = true;
-    final target = _screenToSourceNorm(localPosition);
-    final z = ref.read(zoomScaleProvider);
-    _gestureHandler.tap(target, brushNorm / z, hardness);
+    _gestureHandler.tapDown(_screenToSourceNorm(localPosition));
   }
 
+  void _onTapUp(TapUpDetails _) {
+    final z = ref.read(zoomScaleProvider);
+    _gestureHandler.tapUp(brushNorm / z, hardness);
+  }
+
+  /// 不依赖 [_onTapDown]：触摸快速拖动时它不触发（见 [SinglePointerGestureDetector]）
   void _onPanStart(DragStartDetails details) {
     _cursorPos = details.localPosition;
     _isHovering = true;
@@ -132,7 +137,10 @@ abstract class BaseEffectOverlayState<W extends ConsumerStatefulWidget>
         _cursorPos = e.localPosition;
       }),
       child: SinglePointerGestureDetector(
+        // onPanStart 给出落点：笔画从手指落下处开始，而不是越过拖动阈值的位置
+        dragStartBehavior: DragStartBehavior.down,
         onTapDown: (d) => _onTapDown(d.localPosition),
+        onTapUp: _onTapUp,
         onPanStart: _onPanStart,
         onPanUpdate: _onPanUpdate,
         onPanEnd: _onPanEnd,

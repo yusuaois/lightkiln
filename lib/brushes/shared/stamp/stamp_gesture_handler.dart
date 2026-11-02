@@ -88,37 +88,48 @@ class StampGestureHandler<T extends StampMark> {
   DateTime? _strokeTimestamp;
   Offset? _pendingTapTarget;
 
+  /// 按下：只记下位置，抬起时（[onTapUp]）才取样或放点；变成拖动时由 [onPanStart] 丢弃。
+  ///
+  /// onTapDown 要等 100 ms 按压超时才触发，触摸快速拖动时根本不触发（S8 B1 同一类
+  /// 问题）。以前取样在这里做，取样会关掉取样按钮：慢拖（按住片刻再移动）先取样、
+  /// 随后的 onPanStart 又按「没在取样」画了一笔；快拖什么都不做
   void onTapDown(Offset pos, WidgetRef ref) {
-    final isSampling = getIsSampling(ref);
-    if (isSampling) {
-      paintOffset = null;
-      updateCloneSource(ref, screenToSource(pos));
-    } else {
-      final target = screenToSource(pos);
-      final offset = paintOffset;
-      if (offset != null) {
-        updateCloneSource(
-          ref,
-          Offset(target.dx + offset.dx, target.dy + offset.dy),
-        );
-      }
-      _pendingTapTarget = target;
-    }
+    _pendingTapTarget = screenToSource(pos);
   }
 
+  /// 抬起：手势是一次点击。取样模式下在按下处取样，否则放一个单点
   void onTapUp(WidgetRef ref) {
     final target = _pendingTapTarget;
     _pendingTapTarget = null;
-    if (target != null) {
-      addSingleMark(ref, target, radius: scaleRadius(getBrushRadius(ref)));
+    if (target == null) return;
+    if (getIsSampling(ref)) {
+      _sample(ref, target);
+      return;
     }
+    final offset = paintOffset;
+    if (offset != null) {
+      updateCloneSource(
+        ref,
+        Offset(target.dx + offset.dx, target.dy + offset.dy),
+      );
+    }
+    addSingleMark(ref, target, radius: scaleRadius(getBrushRadius(ref)));
   }
 
-  /// 笔画开始：初始化 tracker、计算 paintOffset、创建首 mark
+  void _sample(WidgetRef ref, Offset source) {
+    paintOffset = null;
+    updateCloneSource(ref, source);
+  }
+
+  /// 笔画开始：初始化 tracker、计算 paintOffset、创建首 mark。
+  /// [pos] 是落点（[DragStartBehavior.down]）；不依赖 [onTapDown]
   void onPanStart(Offset pos, WidgetRef ref) {
-    final isSampling = getIsSampling(ref);
-    if (isSampling) return;
-    _pendingTapTarget = null; // 丢弃缓冲的单点，笔画第一个 mark 覆盖它
+    _pendingTapTarget = null; // 拖动不是点击：丢弃按下时记的单点
+    if (getIsSampling(ref)) {
+      // 取样模式下拖动：在落点取样，不画
+      _sample(ref, screenToSource(pos));
+      return;
+    }
     final ts = DateTime.now();
     _strokeTimestamp = ts;
     final target = screenToSource(pos);

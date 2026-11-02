@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -125,6 +126,50 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       }
     }
     return null;
+  }
+
+  /// 一次按下的交互从这里开始：按当前模式决定这次是画笔、魔棒 / 主体还是拖手柄，
+  /// 并清掉上一次交互留下的状态。
+  ///
+  /// onTapDown 和 onPanStart 都调用它，位置都是手指落下处（拖动用
+  /// [DragStartBehavior.down]）。onTapDown 要等 100 ms 按压超时才触发，触摸落下后
+  /// 立即移动时根本不触发，所以 onPanStart 不能依赖它（S8 B1：以前 onPanStart 用
+  /// onTapDown 设置的 `_cursorScreen!`，空值断言失败、整笔丢失）。两者都触发时，
+  /// 第二次调用得到同样的结果
+  void _beginInteraction(
+    Offset pos, {
+    required List<LocalAdjustment> locals,
+    required String? selectedId,
+    required bool isBrush,
+    required bool isWand,
+    required bool isSubject,
+  }) {
+    _interactionWasWand = isWand;
+    _interactionWasSubject = isSubject;
+    _interactionWasBrush = isBrush && !isWand && !isSubject;
+    _drag = _Handle.none;
+    _dragId = null;
+    if (isWand || isSubject) {
+      setState(() => _cursorScreen = pos);
+      return;
+    }
+    if (isBrush) {
+      _cursorScreen = pos;
+      _paintingPoints = [_screenToMask(pos)];
+      setState(() {
+        /* rebuild */
+      });
+      return;
+    }
+    final hit = _hitTest(pos, locals, selectedId);
+    if (hit == null) return;
+    _dragId = hit.$1;
+    _drag = hit.$2;
+    _dragStartPos = pos;
+    _shapeAtDragStart = locals.firstWhere((l) => l.id == _dragId).mask;
+    if (selectedId != _dragId) {
+      ref.read(selectedLocalIdProvider.notifier).set(_dragId);
+    }
   }
 
   void _endDrag() {
@@ -285,48 +330,23 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     BrushSettings brush,
     double zoomScale,
   ) {
+    void begin(Offset pos) => _beginInteraction(
+      pos,
+      locals: locals,
+      selectedId: selectedId,
+      isBrush: isBrush,
+      isWand: isWand,
+      isSubject: isSubject,
+    );
+
     return SinglePointerGestureDetector(
       behavior: HitTestBehavior.translucent,
-      onTapDown: (d) {
-        _interactionWasWand = isWand;
-        _interactionWasSubject = isSubject;
-        if (_interactionWasWand || _interactionWasSubject) {
-          setState(() => _cursorScreen = d.localPosition);
-          return;
-        }
-        if (isBrush) {
-          _interactionWasBrush = true;
-          _cursorScreen = d.localPosition;
-          _paintingPoints = [_screenToMask(d.localPosition)];
-          setState(() {
-            /* rebuild */
-          });
-          return;
-        }
-        final hit = _hitTest(d.localPosition, locals, selectedId);
-        if (hit == null) {
-          _drag = _Handle.none;
-          _dragId = null;
-          return;
-        }
-        _dragId = hit.$1;
-        _drag = hit.$2;
-        _dragStartPos = d.localPosition;
-        _shapeAtDragStart = locals.firstWhere((l) => l.id == _dragId).mask;
-        if (selectedId != _dragId) {
-          ref.read(selectedLocalIdProvider.notifier).set(_dragId);
-        }
-      },
-      onPanStart: (_) {
-        if (_interactionWasWand || _interactionWasSubject) return;
-        if (isBrush) {
-          _interactionWasBrush = true;
-          _paintingPoints = [_screenToMask(_cursorScreen!)];
-          setState(() {
-            /* rebuild */
-          });
-          return;
-        }
+      // onPanStart 给出落点（不是越过拖动阈值的位置）：笔画从手指落下处开始
+      dragStartBehavior: DragStartBehavior.down,
+      onTapDown: (d) => begin(d.localPosition),
+      onPanStart: (d) {
+        // 触摸落下后 100 ms 内就移动时 onTapDown 不触发（S8 B1），这里自己开始
+        begin(d.localPosition);
         if (_drag != _Handle.none) {
           ref.read(isUserDraggingSliderProvider.notifier).set(true);
         }

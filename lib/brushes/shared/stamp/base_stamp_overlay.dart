@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -289,6 +290,8 @@ abstract class BaseStampOverlayState<
         });
       },
       child: SinglePointerGestureDetector(
+        // onPanStart 给出落点：笔画从手指落下处开始，而不是越过拖动阈值的位置
+        dragStartBehavior: DragStartBehavior.down,
         onTapDown: (d) => _onTapDown(d.localPosition, ref),
         onTapUp: (d) => _onTapUp(d, ref),
         onPanStart: (d) => _onPanStart(d.localPosition, ref),

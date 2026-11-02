@@ -15,6 +15,7 @@ class EffectGestureHandler {
 
   PathBrushTracker? _tracker;
   final List<Offset> _strokePoints = [];
+  Offset? _pendingTap;
 
   /// 是否正在绘制
   bool get isPainting => _tracker != null;
@@ -22,13 +23,22 @@ class EffectGestureHandler {
   /// 当前笔画点快照
   List<Offset> get strokePoints => List<Offset>.from(_strokePoints);
 
-  /// 点击放置单点
-  void tap(Offset pos, double radius, double hardness) {
-    onAddMark(pos, radius, hardness);
+  /// 按下：只记下位置，抬起时（[tapUp]）才放点；变成拖动时由 [panStart] 丢弃。
+  ///
+  /// onTapDown 要等 100 ms 按压超时才触发，快速拖动时根本不触发。以前在这里直接放点，
+  /// 慢拖（按住片刻再移动）会在笔画起点多一个点，快拖不会（S8 B1 同一类问题）
+  void tapDown(Offset pos) => _pendingTap = pos;
+
+  /// 抬起：手势是一次点击，放下按下时记的单点
+  void tapUp(double radius, double hardness) {
+    final pos = _pendingTap;
+    _pendingTap = null;
+    if (pos != null) onAddMark(pos, radius, hardness);
   }
 
   /// 开始新笔画
   void panStart(Offset pos) {
+    _pendingTap = null;
     _strokePoints.clear();
     _strokePoints.add(pos);
     _tracker = PathBrushTracker(spacing: 0.005);

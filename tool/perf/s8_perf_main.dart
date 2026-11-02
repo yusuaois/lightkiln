@@ -347,9 +347,7 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   GestureBinding.instance.handlePointerEvent(PointerDownEvent(
       pointer: pointer, position: pos(0), kind: PointerDeviceKind.touch, pressure: 0.0, pressureMax: 1,
       timeStamp: Duration(microseconds: down)));
-  // 按住 150 ms 再移动：触摸时在 100 ms 的按压超时之前移动会让 overlay 的 onPanStart
-  // 对 _cursorScreen 空值断言失败、整笔丢失（local_mask_overlay.dart:324，S8 报告 B 节）
-  await sleep(150);
+  // 落下后立即移动（S8 报告 B1 修复前这样会整笔丢失，当时这里按住 150 ms 规避）
   final start = _now();
   var sent = 1;
   final done = Completer<void>();
