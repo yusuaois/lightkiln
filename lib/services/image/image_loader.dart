@@ -16,7 +16,6 @@ class ImageLoader {
 
   /// 标准图片：空 metadata
   static const emptyMetadata = RawMetadata(
-    orientation: 1,
     iso: 0,
     shutter: 0,
     aperture: 0,
@@ -188,7 +187,7 @@ class ImageLoader {
       }
 
       return RawMetadata(
-        orientation: orientation,
+        exifOrientation: orientation,
         iso: iso,
         shutter: shutter,
         aperture: aperture,

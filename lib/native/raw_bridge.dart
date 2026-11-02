@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/geometry/source_info.dart';
 import '../core/models/watermark_config.dart';
 import '../services/debug/debug_log_service.dart';
 import 'raw_bridge_bindings.dart';
@@ -37,7 +38,21 @@ class RawDecodedImage {
 }
 
 class RawMetadata {
-  final int orientation; // EXIF 1-8
+  /// RAW：LibRaw 的 flip 位域（`imgdata.sizes.flip`，bit0 水平镜像、bit1 垂直镜像、bit2 转置；
+  /// 实际见到 0 / 3 / 5 / 6），**不是** EXIF 1-8。解码输出已经按它摆正（spike S4 ②）。
+  /// 标准图为 null
+  final int? librawFlip;
+
+  /// 标准图：文件里的 EXIF Orientation 原值（1-8；没有时为 null）。只是记录：标准图的规范空间
+  /// 是 `ui.instantiateImageCodec` 解出的网格，JPEG / WebP 已经按它摆正，PNG / TIFF 没有
+  /// （spike S4 ①）。RAW 为 null
+  final int? exifOrientation;
+
+  /// 规范空间 C 的网格（S0）：RAW 是非 half-size 解码、按 flip 摆正后的尺寸
+  /// （`e4pix_raw` 的 `s0_width / s0_height`，与解码输出相同）；标准图是解码出的 `ui.Image` 尺寸。
+  /// 不知道时为 null（例如只读了 EXIF 的标准图）
+  final int? s0Width;
+  final int? s0Height;
   final int iso;
   final double shutter; // seconds
   final double aperture; // f-number
@@ -65,7 +80,10 @@ class RawMetadata {
   final String lensMake;
 
   const RawMetadata({
-    required this.orientation,
+    this.librawFlip,
+    this.exifOrientation,
+    this.s0Width,
+    this.s0Height,
     required this.iso,
     required this.shutter,
     required this.aperture,
@@ -88,6 +106,64 @@ class RawMetadata {
     this.minAperture = 0.0,
     this.lensMake = '',
   });
+
+  RawMetadata withS0(int width, int height) => RawMetadata(
+    librawFlip: librawFlip,
+    exifOrientation: exifOrientation,
+    s0Width: width,
+    s0Height: height,
+    iso: iso,
+    shutter: shutter,
+    aperture: aperture,
+    focalLength: focalLength,
+    cameraMake: cameraMake,
+    cameraModel: cameraModel,
+    lensModel: lensModel,
+    timestamp: timestamp,
+    cameraWhiteBalance: cameraWhiteBalance,
+    caRed: caRed,
+    caBlue: caBlue,
+    lensMount: lensMount,
+    lensFormat: lensFormat,
+    cameraMount: cameraMount,
+    focalType: focalType,
+    minFocal: minFocal,
+    maxFocal: maxFocal,
+    minFocusDistance: minFocusDistance,
+    maxAperture: maxAperture,
+    minAperture: minAperture,
+    lensMake: lensMake,
+  );
+
+  /// RAW 的源图描述（规范空间 C）：S0 宽高、LibRaw 默认方向约定、解码器版本和去马赛克质量
+  /// （[Demosaic.ppg] = `e4pix_decode_preview`，[Demosaic.ahd] = `e4pix_decode_full`）。
+  /// 没有 S0 或不是 RAW 时为 null
+  SourceInfo? rawSourceInfo({
+    required String librawVersion,
+    required String demosaic,
+  }) {
+    final w = s0Width, h = s0Height, flip = librawFlip;
+    if (w == null || h == null || flip == null || w <= 0 || h <= 0) return null;
+    return SourceInfo(
+      w,
+      h,
+      orientation: SourceOrientation.libraw(flip),
+      decoder: SourceDecoder.libraw(librawVersion, demosaic),
+    );
+  }
+
+  /// 标准图的源图描述：S0 = 解码出的网格（`instantiateImageCodec` 的结果，Android 上的 TIFF
+  /// 由 package:image 解出同样的网格），EXIF 方向只记录原值。没有 S0 时为 null
+  SourceInfo? standardSourceInfo() {
+    final w = s0Width, h = s0Height;
+    if (w == null || h == null || w <= 0 || h <= 0) return null;
+    return SourceInfo(
+      w,
+      h,
+      orientation: SourceOrientation.flutterCodec(exif: exifOrientation),
+      decoder: const SourceDecoder('flutter'),
+    );
+  }
 
   String get shutterDisplay {
     if (shutter <= 0) return '—';
@@ -338,7 +414,9 @@ class RawBridge {
     }
 
     final metadata = RawMetadata(
-      orientation: r.orientation,
+      librawFlip: r.orientation,
+      s0Width: r.s0Width > 0 ? r.s0Width : null,
+      s0Height: r.s0Height > 0 ? r.s0Height : null,
       iso: r.iso,
       shutter: r.shutter,
       aperture: r.aperture,

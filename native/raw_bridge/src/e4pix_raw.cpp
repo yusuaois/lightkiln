@@ -149,6 +149,7 @@ namespace
     {
         const auto &d = raw.imgdata;
 
+        // LibRaw flip 位域（0/3/5/6），不是 EXIF 1-8
         r->orientation = d.sizes.flip;
         r->iso = static_cast<int32_t>(d.other.iso_speed);
         r->shutter = d.other.shutter;
@@ -224,6 +225,20 @@ namespace
         p.no_interpolation = 0;
     }
 
+    // S0（规范空间 C 的网格）：非 half-size 解码、按 flip 摆正后的输出尺寸。open_file 之后、
+    // unpack 之前调用；参数与 e4pix_decode_preview / e4pix_decode_full 相同（S4：11 个真实样本
+    // 包括竖拍、像素非方形的 D1X、Fuji SuperCCD 全部与解码输出一致）。不设置 aber：S4 测得
+    // 开不开 CA 尺寸都一样，但 aber 必须在 open_file 之后设置（否则 open_datastream 会把宽高
+    // 截成偶数），这里保持与解码相同的顺序
+    void fill_s0(LibRaw &raw, E4pixDecodeResult *r)
+    {
+        configure_for_develop(raw, /*half_size=*/false, /*output_bps=*/16, /*quality=*/0);
+        int w = 0, h = 0, colors = 0, bps = 0;
+        raw.get_mem_image_format(&w, &h, &colors, &bps);
+        r->s0_width = w;
+        r->s0_height = h;
+    }
+
     // 解码
     E4pixDecodeResult *decode_internal(const char *path, bool half_size, int output_bps, int quality)
     {
@@ -237,6 +252,7 @@ namespace
             return result;
         int err = 0;
 
+        fill_s0(raw, result);
         configure_for_develop(raw, half_size, output_bps, quality);
 
         // 应用 CA 校正参数（aber[0]=red, aber[2]=blue）
@@ -319,6 +335,7 @@ extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
         return result;
     int err = 0;
 
+    fill_s0(raw, result);
     err = raw.unpack_thumb();
     if (err != LIBRAW_SUCCESS)
     {
@@ -391,10 +408,12 @@ extern "C" E4pixDecodeResult *e4pix_read_metadata(const char *path)
     if (!open_file(raw, path, stream, result))
         return result;
 
+    // width / height 维持原意（传感器可见区）；S0 在 s0_width / s0_height
     result->width = raw.imgdata.sizes.width;
     result->height = raw.imgdata.sizes.height;
     result->channels = 3;
     result->bits_per_channel = 0; // 未解码
+    fill_s0(raw, result);
     copy_metadata(raw, result);
     raw.recycle();
 
@@ -439,6 +458,7 @@ extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
         return result;
     int err = 0;
 
+    fill_s0(raw, result);
     // 仅 unpack（不解码），读取元数据后即可获取 lens 信息
     err = raw.unpack();
     if (err != LIBRAW_SUCCESS)

@@ -107,7 +107,7 @@ void main() {
 
     final (full, meta) = await _onAndroid(() => ImageLoader.decodeFull(path));
     expect(await _layout(full), unrotated);
-    expect(meta.orientation, 1);
+    expect(meta.exifOrientation, isNull);
     full.dispose();
 
     final thumb = await _onAndroid(

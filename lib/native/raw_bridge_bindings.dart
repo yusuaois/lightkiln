@@ -24,6 +24,7 @@ final class E4pixDecodeResult extends Struct {
   @Size()
   external int pixelsSize;
 
+  /// LibRaw flip 位域（0 / 3 / 5 / 6），不是 EXIF 1-8
   @Int32()
   external int orientation;
   @Int32()
@@ -80,6 +81,13 @@ final class E4pixDecodeResult extends Struct {
   external int isEmbeddedThumb;
   @Int32()
   external int thumbFormat;
+
+  // 规范空间 C 的网格（S0）：非 half-size 解码、按 flip 摆正后的输出尺寸。
+  // 追加在末尾，与 e4pix_raw.h 的顺序一致（旧 DLL + 新绑定会读越界：两边必须同时更新）
+  @Int32()
+  external int s0Width;
+  @Int32()
+  external int s0Height;
 }
 
 // ============================================================================

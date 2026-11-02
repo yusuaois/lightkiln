@@ -37,7 +37,10 @@ extern "C"
     size_t pixels_size; // 字节数 = width * height * channels * (bits/8)
 
     // EXIF 元数据
-    int32_t orientation; // 1-8
+    // LibRaw 的 flip 位域（imgdata.sizes.flip：bit0 水平镜像、bit1 垂直镜像、bit2 转置），
+    // 实际见到 0 / 3 / 5 / 6；**不是** EXIF Orientation 1-8。默认 user_flip = -1 时解码输出
+    // 已经按它摆正（spike S4）
+    int32_t orientation;
     int32_t iso;
     float shutter;      // 秒
     float aperture;     // f-number
@@ -69,6 +72,14 @@ extern "C"
     // 缩略图标记：1=该结果是相机内嵌缩略图
     int32_t is_embedded_thumb;
     int32_t thumb_format; // 0=bitmap, 1=jpeg
+
+    // ── 规范空间 C 的网格（S0）──
+    // 非 half-size 解码、按 flip 摆正（含像素宽高比、Fuji 旋转）之后的输出尺寸，
+    // 与 e4pix_decode_preview / e4pix_decode_full 的 width × height 相同（spike S4）。
+    // 所有入口都填（缩略图、元数据、half-size 解码也填全尺寸的 S0）。
+    // 追加在末尾：前面字段的偏移不变；DLL 与 Dart 绑定（raw_bridge_bindings.dart）必须同时更新
+    int32_t s0_width;
+    int32_t s0_height;
   } E4pixDecodeResult;
 
   // 解码相机内嵌缩略图
@@ -82,7 +93,8 @@ extern "C"
   // 解码为全分辨率RGB
   E4PIX_API E4pixDecodeResult *e4pix_decode_full(const char *path);
 
-  // 仅元数据
+  // 仅元数据（不 unpack）：EXIF、镜头、LibRaw flip、S0 宽高（s0_width / s0_height）。
+  // width / height 是翻转、像素宽高比、Fuji 旋转之前的传感器可见区（LibRaw sizes），不是 S0
   E4PIX_API E4pixDecodeResult *e4pix_read_metadata(const char *path);
 
   // 释放结果
