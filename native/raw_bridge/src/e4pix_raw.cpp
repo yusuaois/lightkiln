@@ -9,31 +9,18 @@
 #include "e4pix_raw.h"
 
 #include <libraw/libraw.h>
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <algorithm>
+#include <memory>
 #include <new>
+#include <sys/stat.h>
+#include <sys/types.h>
 
 namespace
 {
-    int open_file(LibRaw &raw, const char *path)
-    {
-#ifdef _WIN32
-        if (!path || !*path)
-            return raw.open_file(path);
-
-        int wlen = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
-        if (wlen <= 0)
-            return raw.open_file(path);
-        std::wstring wpath(wlen - 1, L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, path, -1, &wpath[0], wlen);
-        return raw.open_file(wpath.c_str());
-#else
-        // 原生 UTF-8
-        return raw.open_file(path);
-#endif
-    }
-
     // ---------- 内存与错误工具 ----------
     E4pixDecodeResult *alloc_result()
     {
@@ -49,6 +36,113 @@ namespace
             std::strncpy(r->error_message, msg, sizeof(r->error_message) - 1);
             r->error_message[sizeof(r->error_message) - 1] = '\0';
         }
+    }
+
+    // 文件本身打不开（不存在、没有权限、存储暂时不可用）：报告系统给的原因
+    void set_open_error(E4pixDecodeResult *r, int err)
+    {
+        char msg[sizeof(r->error_message)];
+        std::snprintf(msg, sizeof(msg), "Cannot open file: %s (errno %d)",
+                      std::strerror(err), err);
+        set_error(r, LIBRAW_IO_ERROR, msg);
+    }
+
+#ifndef _WIN32
+    // LibRaw 0.22 默认不编 iostream 数据流（libraw.h 定义了 LIBRAW_NO_IOSTREAMS_DATASTREAM），
+    // 非 Windows 上 LibRaw::open_file(const char*) 用 LibRaw_bigfile_datastream。它的构造函数
+    // 在 stat() 失败时不初始化 _fsize，open_file 随后拿这个未初始化的值和文件大小上限比较
+    // （open.cpp 的 open_file / open_datastream）。于是文件暂时打不开时，报什么错取决于那块
+    // 堆内存里碰巧是什么：值大就是 LIBRAW_TOO_BIG「Image too big for processing」，否则是
+    // IO 错误（S8 B8：PLK110 上一个 14MP 的 ARW 偶发一次，重试正常）。
+    // Windows 上 LibRaw 用 LibRaw_bigfile_buffered_datastream（_fsize 初始化为 0），不受影响。
+    //
+    // 这里建同一种流，构造后用 fstat 取「已经打开的这个文件」的大小，打不开时记下 errno，
+    // 交给 open_datastream；LibRaw 自己的 open_file 不再用。
+    class FileStream : public LibRaw_bigfile_datastream
+    {
+    public:
+        explicit FileStream(const char *path) : LibRaw_bigfile_datastream(path)
+        {
+            _fsize = 0;
+            if (!f)
+            {
+                open_errno = errno != 0 ? errno : ENOENT; // fopen 失败时设置了 errno
+                return;
+            }
+            struct stat st;
+            if (fstat(fileno(f), &st) != 0)
+            {
+                open_errno = errno;
+                std::fclose(f);
+                f = nullptr;
+                return;
+            }
+            _fsize = st.st_size;
+        }
+
+        int open_errno = 0;
+    };
+#endif
+
+    // LibRaw 用的输入流。非 Windows 上由调用方持有（[open_file]），必须在 LibRaw 对象**之前**
+    // 声明：LibRaw 析构时（recycle）不会释放调用方的流，流要比它活得久
+    using RawStream = std::unique_ptr<LibRaw_abstract_datastream>;
+
+    // 打开 RAW 文件交给 [raw]。失败时把原因写进 [result]，返回 false
+    bool open_file(LibRaw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
+    {
+        if (!path || !*path)
+        {
+            set_open_error(result, ENOENT);
+            return false;
+        }
+        int err;
+#ifdef _WIN32
+        (void)stream;
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+        if (wlen <= 0)
+        {
+            err = raw.open_file(path);
+        }
+        else
+        {
+            std::wstring wpath(wlen - 1, L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, path, -1, &wpath[0], wlen);
+            err = raw.open_file(wpath.c_str());
+            // LibRaw 打不开文件时只报「Input/output error」：补上系统给的原因
+            struct _stati64 st;
+            if (err == LIBRAW_IO_ERROR && _wstati64(wpath.c_str(), &st) != 0)
+            {
+                set_open_error(result, errno);
+                return false;
+            }
+        }
+#else
+        // 原生 UTF-8
+        std::unique_ptr<FileStream> file;
+        try
+        {
+            file.reset(new FileStream(path));
+        }
+        catch (const std::bad_alloc &)
+        {
+            set_error(result, LIBRAW_UNSUFFICIENT_MEMORY, libraw_strerror(LIBRAW_UNSUFFICIENT_MEMORY));
+            return false;
+        }
+        if (!file->valid())
+        {
+            set_open_error(result, file->open_errno);
+            return false;
+        }
+        stream = std::move(file);
+        err = raw.open_datastream(stream.get());
+#endif
+        if (err != LIBRAW_SUCCESS)
+        {
+            set_error(result, err, libraw_strerror(err));
+            return false;
+        }
+        return true;
     }
 
     void copy_metadata(LibRaw &raw, E4pixDecodeResult *r)
@@ -137,15 +231,11 @@ namespace
         if (!result)
             return nullptr;
 
+        RawStream stream; // 在 raw 之前声明，见 open_file
         LibRaw raw;
-        int err = 0;
-
-        err = open_file(raw, path);
-        if (err != LIBRAW_SUCCESS)
-        {
-            set_error(result, err, libraw_strerror(err));
+        if (!open_file(raw, path, stream, result))
             return result;
-        }
+        int err = 0;
 
         configure_for_develop(raw, half_size, output_bps, quality);
 
@@ -223,13 +313,11 @@ extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
     if (!result)
         return nullptr;
 
+    RawStream stream; // 在 raw 之前声明，见 open_file
     LibRaw raw;
-    int err = open_file(raw, path);
-    if (err != LIBRAW_SUCCESS)
-    {
-        set_error(result, err, libraw_strerror(err));
+    if (!open_file(raw, path, stream, result))
         return result;
-    }
+    int err = 0;
 
     err = raw.unpack_thumb();
     if (err != LIBRAW_SUCCESS)
@@ -298,13 +386,10 @@ extern "C" E4pixDecodeResult *e4pix_read_metadata(const char *path)
     if (!result)
         return nullptr;
 
+    RawStream stream; // 在 raw 之前声明，见 open_file
     LibRaw raw;
-    int err = open_file(raw, path);
-    if (err != LIBRAW_SUCCESS)
-    {
-        set_error(result, err, libraw_strerror(err));
+    if (!open_file(raw, path, stream, result))
         return result;
-    }
 
     result->width = raw.imgdata.sizes.width;
     result->height = raw.imgdata.sizes.height;
@@ -348,13 +433,11 @@ extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
     if (!result)
         return nullptr;
 
+    RawStream stream; // 在 raw 之前声明，见 open_file
     LibRaw raw;
-    int err = open_file(raw, path);
-    if (err != LIBRAW_SUCCESS)
-    {
-        set_error(result, err, libraw_strerror(err));
+    if (!open_file(raw, path, stream, result))
         return result;
-    }
+    int err = 0;
 
     // 仅 unpack（不解码），读取元数据后即可获取 lens 信息
     err = raw.unpack();
