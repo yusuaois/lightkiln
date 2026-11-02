@@ -103,6 +103,11 @@ class _HiResTileGridLayerState extends ConsumerState<HiResTileGridLayer> {
     // 平移停止 100ms 后才提取（后台静默，不阻塞平移帧）
     _debouncer.run(const Duration(milliseconds: 100), () {
       if (!mounted) return;
+      // 这 100 ms 内层级可能已被逐出、图已释放（参数或源图变了；逐出后层级为空的那次
+      // build 提前返回，不会重新起防抖）。HiResRenderNotifier 先把图从层级表拿掉、
+      // 帧之后才释放，所以只用仍在表里的图：在表里就没有释放（S8 B2）
+      final current = ref.read(hiResRenderProvider).levels[level];
+      if (!identical(current, levelImage)) return;
       _extract(levelImage, visibleSrc, level, levelSize);
     });
 
