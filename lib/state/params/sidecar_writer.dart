@@ -166,6 +166,9 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   /// 导入时读 sidecar 并记下状态。sidecar 关闭时不读（「未读」）；不存在时
   /// 返回 null；读取失败时返回 [SidecarData.failed]（中性参数，不会写回）
   Future<SidecarData?> load(String path) async {
+    // 开关的偏好是异步读回来的，读完之前是默认值「开」（S8 B5）
+    await ref.read(sidecarEnabledProvider.notifier).loaded;
+    if (!ref.mounted) return null;
     if (!ref.read(sidecarEnabledProvider)) {
       _set(path, const SidecarNotLoaded());
       return null;

@@ -109,6 +109,30 @@ void main() {
     expect(c.read(currentParamsNotifierProvider).exposure, 1.0);
   });
 
+  test('「自动保存编辑」关着时重启：第一次导入也不读 sidecar（S8 B5）', () async {
+    // 重启：偏好里存的是「关」，新容器里还没有人读过这个开关（设置页没打开过）。
+    // 开关先给默认值「开」、偏好是异步读回来的；以前导入在这之前就判断了开关，
+    // 同一批的第一个文件读了 sidecar，其余的没读
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+    c.dispose();
+    c = ProviderContainer();
+
+    final a = photo('a.jpg'), b = photo('b.jpg');
+    final onDiskA = putSidecar(a);
+    putSidecar(b);
+    await import([a, b]);
+    for (final path in [a, b]) {
+      expect(status(path), isA<SidecarNotLoaded>(), reason: path);
+      expect(shots().shotByPath(path)!.params, AdjustmentParams.neutral);
+      expect(shots().shotByPath(path)!.rating, 0);
+    }
+    expect(c.read(sidecarEnabledProvider), isFalse);
+
+    edit(0.5); // 当前图是 a
+    await settle();
+    expect(sidecarOf(a).readAsBytesSync(), onDiskA, reason: '关着时不写');
+  });
+
   test('暂时读不出：保持读取失败，切图、改星级都不写不删；重新读取后恢复', () async {
     final a = photo('a.jpg'), b = photo('b.jpg');
     final original = putSidecar(b);

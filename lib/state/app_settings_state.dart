@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -59,17 +60,29 @@ class SkipExitConfirmNotifier extends Notifier<bool> {
 
 class SidecarEnabledNotifier extends Notifier<bool> {
   static const _key = 'sidecar_enabled';
+  Future<void>? _loaded;
+
+  /// 保存的偏好读完时完成（读失败也算完成，按默认值「开」）。
+  ///
+  /// [build] 先返回默认值，偏好是异步读回来的，在这之前读到的开关不一定是用户设置的值。
+  /// 按开关决定读不读文件的地方（导入时的 [SidecarSyncNotifier.load]）要先等它：
+  /// 以前关掉自动保存后重启，第一次导入的第一个文件仍然读了 sidecar（S8 B5）
+  Future<void> get loaded => _loaded ?? Future.value();
 
   @override
   bool build() {
-    _load();
+    _loaded = _load();
     return true; // 默认开
   }
 
   Future<void> _load() async {
-    final p = await SharedPreferences.getInstance();
-    final v = p.getBool(_key);
-    if (v != null) state = v;
+    try {
+      final p = await SharedPreferences.getInstance();
+      final v = p.getBool(_key);
+      if (v != null && ref.mounted) state = v;
+    } catch (e) {
+      debugPrint('[Settings] 读取「自动保存编辑」失败，按默认值「开」：$e');
+    }
   }
 
   Future<void> set(bool v) async {
