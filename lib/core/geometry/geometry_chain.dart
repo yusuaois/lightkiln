@@ -14,6 +14,7 @@ export 'source_info.dart';
 part 'lens_stage.dart';
 part 'perspective_stage.dart';
 part 'orient_crop_stage.dart';
+part 'warp_uniforms.dart';
 
 /// 几何链上的各个空间，按正向顺序排列；第 i 段把空间 i 映射到空间 i + 1
 ///

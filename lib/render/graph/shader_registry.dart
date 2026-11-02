@@ -13,6 +13,16 @@ extension type const ShaderId(String asset) {
   static const perspective = ShaderId('assets/shaders/perspective.frag');
   static const lensCorrect = ShaderId('assets/shaders/lens_correct.frag');
 
+  // ── 新管线（阶段 5b，`lib/render/graph/v2/`）：按名字绑定 uniform ──
+  static const geometryWarp = ShaderId('assets/shaders/core/geometry_warp.frag');
+  static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
+
+  /// 新管线的 shader（全部按名字绑定，见 `named_uniforms.dart`）
+  static const v2 = {
+    geometryWarp,
+    dabCoverage,
+  };
+
   /// 像素画笔 [BrushManifest.id] 对应的 shader
   static ShaderId brush(String brushId) =>
       ShaderId(brushManifests.firstWhere((m) => m.id == brushId).shaderAsset);
@@ -32,6 +42,7 @@ extension type const ShaderId(String asset) {
     perspective,
     lensCorrect,
     for (final m in brushManifests) ShaderId(m.shaderAsset),
+    ...v2,
   };
 }
 
@@ -48,6 +59,8 @@ const _floatCounts = <String, int>{
   'assets/shaders/brushes/dodge_burn.frag': 5,
   'assets/shaders/brushes/sponge.frag': 4,
   'assets/shaders/brushes/history_brush.frag': 4,
+  'assets/shaders/core/geometry_warp.frag': 45,
+  'assets/shaders/raster/dab_coverage.frag': 136,
 };
 
 /// 注册表里每个 program 对应的 float uniform 个数

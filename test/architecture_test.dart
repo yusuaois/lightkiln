@@ -13,6 +13,10 @@
 // 5. 文档模型 v2（阶段 5a）：编解码器写出的每个字段，要么参与内容指纹，要么列在
 //    renderIrrelevant 里（逐字段改动后比较指纹，见 helpers/codec_field_audit.dart）。
 //
+// 6. 新管线（阶段 5b）：渲染节点只用 FilterQuality.none / low 采样（§3.5.10）；几何逆只在
+//    geometry_warp.frag 里（它的牛顿次数与 Dart 的 kWarpNewtonIterations 相同）；新 shader 按名字
+//    绑定，shaderUniformNames 与 .frag 的声明逐一对应。
+//
 // 现有的例外列在白名单里，按文件记数量：新增文件或数量变多时失败；数量变少时也失败，
 // 提示把白名单收紧（白名单只能逐步变小）。
 
@@ -20,8 +24,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:e4pix/core/geometry/geometry_chain.dart' show kWarpNewtonIterations;
 import 'package:e4pix/persistence/codec_v2/fingerprint.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/named_uniforms.dart';
 
 import 'helpers/codec_field_audit.dart';
 
@@ -85,6 +91,28 @@ const _developUniformFiles = {
   'lib/render/graph/nodes/develop_node.dart',
 };
 
+/// 渲染节点的采样档位（§3.5.10）：medium / high 在 Skia 和 Impeller 上语义不同，Impeller 上 high
+/// 让同一次渲染不可重复。扫描 lib/render/ 和 lib/retouch/
+final _highFilter = RegExp(r'FilterQuality\.(medium|high)\b');
+const _filterScanDirs = ['lib/render/', 'lib/retouch/'];
+const _highFilterAllowed = <String, int>{
+  // 旧管线的裁剪 pass（阶段 5c 删除；新管线由 geometry_warp 的 low 取代）
+  'lib/render/crop_transform.dart': 1,
+  // 旧超清层的瓦片提取（阶段 6 删除）
+  'lib/render/hi_res/hi_res_geometry.dart': 1,
+  // 导出阶段的水印 / 边框合成：不属于渲染图，在 SR 之后对最终图做缩放
+  'lib/render/export/watermark_exporter.dart': 2,
+};
+
+/// 几何逆：只有 geometry_warp.frag（和 5c 删除的旧 pass）可以有镜头多项式 / 单应逆的 uniform
+final _geometryInverseShader = RegExp(r'\b(uK1|uInvHomography|uRowW|NEWTON_ITERATIONS)\b');
+const _geometryInverseShaders = {
+  'assets/shaders/core/geometry_warp.frag',
+  // 旧管线，阶段 5c 删除
+  'assets/shaders/lens_correct.frag',
+  'assets/shaders/perspective.frag',
+};
+
 /// 不参与渲染的能力探针 shader（S1），只给 test/shader_capability_test.dart 用
 const _probeShaders = {'assets/shaders/probe/shader_capability_probe.frag'};
 
@@ -99,6 +127,15 @@ Set<String> _pubspecShaders() {
     out.add(t.substring(2).trim());
   }
   return out;
+}
+
+/// .frag 里声明的全部 uniform 名（含 sampler）
+List<String> _declaredUniformNames(String asset) {
+  final decl = RegExp(r'^\s*uniform\s+\w+\s+(\w+)\s*(?:\[\d+\])?\s*;');
+  return [
+    for (final line in _codeLines(File(asset).readAsStringSync()))
+      if (decl.firstMatch(line) case final m?) m.group(1)!,
+  ];
 }
 
 /// .frag 里声明的 float uniform 个数（数组按元素展开，sampler 不算）
@@ -146,7 +183,7 @@ List<String> _codeLines(String src) {
   return out;
 }
 
-Map<String, List<String>> _scan(RegExp re) {
+Map<String, List<String>> _scan(RegExp re, {List<String>? onlyDirs}) {
   final hits = <String, List<String>>{};
   final files = Directory('lib')
       .listSync(recursive: true)
@@ -155,6 +192,7 @@ Map<String, List<String>> _scan(RegExp re) {
   for (final f in files) {
     final path = f.path.replaceAll('\\', '/');
     if (path.startsWith(_geometryDir)) continue;
+    if (onlyDirs != null && !onlyDirs.any(path.startsWith)) continue;
     final lines = _codeLines(f.readAsStringSync());
     for (var i = 0; i < lines.length; i++) {
       for (final m in re.allMatches(lines[i])) {
@@ -266,7 +304,41 @@ void main() {
     expect(r.changed.length, greaterThan(100));
   });
 
+  test('渲染节点只用 FilterQuality.none / low 采样（§3.5.10）', () {
+    final bad = _checkCounts(_scan(_highFilter, onlyDirs: _filterScanDirs), _highFilterAllowed);
+    expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
+  test('几何逆只在 geometry_warp.frag；牛顿次数与 kWarpNewtonIterations 相同', () {
+    final bad = <String>[];
+    for (final f in Directory('assets/shaders').listSync(recursive: true).whereType<File>()) {
+      final path = f.path.replaceAll('\\', '/');
+      if (!path.endsWith('.frag') || _geometryInverseShaders.contains(path)) continue;
+      final lines = _codeLines(f.readAsStringSync());
+      for (var i = 0; i < lines.length; i++) {
+        if (_geometryInverseShader.hasMatch(lines[i])) {
+          bad.add('$path:${i + 1}: ${lines[i].trim()}');
+        }
+      }
+    }
+    expect(bad, isEmpty, reason: bad.join('\n'));
+    final warp = File('assets/shaders/core/geometry_warp.frag').readAsStringSync();
+    final m = RegExp(r'const int NEWTON_ITERATIONS = (\d+);').firstMatch(warp);
+    expect(int.parse(m!.group(1)!), kWarpNewtonIterations);
+  });
+
+  test('新管线的 shader 按名字绑定：shaderUniformNames 与 .frag 的声明逐一对应', () {
+    expect(shaderUniformNames.keys.toSet(), ShaderId.v2);
+    for (final e in shaderUniformNames.entries) {
+      expect(e.value.toSet(), _declaredUniformNames(e.key.asset).toSet(), reason: e.key.asset);
+      expect(e.value.length, e.value.toSet().length, reason: '${e.key.asset}：名字重复');
+    }
+  });
+
   test('扫描本身能发现违例（反例）', () {
+    expect(_highFilter.hasMatch('..filterQuality = ui.FilterQuality.high'), isTrue);
+    expect(_highFilter.hasMatch('filterQuality: FilterQuality.low'), isFalse);
+    expect(_geometryInverseShader.hasMatch('uniform float uK1;'), isTrue);
     expect(_halfPixel.hasMatch('final x = (i + 0.5) / w;'), isTrue);
     expect(_halfPixel.hasMatch('min: -0.5,'), isFalse);
     expect(_halfPixel.hasMatch('x * 0.55'), isFalse);
