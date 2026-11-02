@@ -13,6 +13,7 @@
 ## ⚡ 性能优化 (Performance)
 * 主预览改为单次全分辨率解码，消除二次预览跳变
 * 带降噪的导出更快：降噪统一走 GPU（2400 万像素 RAW 导出 JPEG 约 15 秒 → 11 秒）
+* 打开 JPEG 时读取 EXIF 不再把整张图额外解码一遍
 
 ## 🛠️ 底层改进 (Under the Hood)
 * 新增 `StoragePermissionService` / `NotificationPermissionService` 集中权限申请

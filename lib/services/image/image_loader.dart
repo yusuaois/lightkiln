@@ -28,19 +28,19 @@ class ImageLoader {
   );
 
   /// 全分辨率解码为 8-bit sRGB ui.Image
-  /// 返回 (image, metadata)JPG 读 EXIF，PNG / 失败 emptyMetadata
+  /// 返回 (image, metadata)：JPG 读 EXIF，PNG / 失败用 emptyMetadata；metadata 的 S0 是解码出的
+  /// 图像尺寸（标准图的规范空间就是 `ui.instantiateImageCodec` 的结果，见 [decodeBytes]）。
   /// EXIF 解析在 Isolate 中执行，避免主线程阻塞
   static Future<(ui.Image, RawMetadata)> decodeFull(String path) async {
     final bytes = await File(path).readAsBytes();
     final logPath = DebugLogService.instance.logFilePath;
-    // EXIF 解析（含完整 JPEG 解码）在独立 Isolate 中运行
     final metaFuture = Isolate.run(() {
       DebugLogService.setupIsolateLogging(logFilePath: logPath);
-      return _tryReadExif(bytes);
+      return readExif(bytes);
     });
     final image = await decodeBytes(bytes);
     final meta = await metaFuture ?? emptyMetadata;
-    return (image, meta);
+    return (image, meta.withS0(image.width, image.height));
   }
 
   /// 缩略图解码（按宽缩放到 [maxEdge]）
@@ -143,20 +143,26 @@ class ImageLoader {
     return (rgba, image.width, image.height);
   }
 
-  /// 从 JPG 的 EXIF 读 metadata（失败/无 EXIF 返回 null）
-  static RawMetadata? _tryReadExif(Uint8List bytes) {
+  /// 从 JPG 的 EXIF 读 metadata（失败/无 EXIF 返回 null）。
+  ///
+  /// 用 `decodeJpgExif` 只读 EXIF 段：`decodeJpg` 会完整解码一遍像素，并且把方向烘焙进像素、
+  /// 清掉 `Orientation`，读出来永远是 1（spike S4 的 B2 / B3）
+  @visibleForTesting
+  static RawMetadata? readExif(Uint8List bytes) {
     try {
-      final decoded = img_pkg.decodeJpg(bytes);
-      if (decoded == null) return null;
-      final exif = decoded.exif;
+      final exif = img_pkg.decodeJpgExif(bytes);
+      if (exif == null) return null;
 
       final ifd0 = exif.imageIfd;
       final exifIfd = exif.exifIfd;
 
       final make = ifd0['Make']?.toString().trim() ?? '';
       final model = ifd0['Model']?.toString().trim() ?? '';
-      final orientationVal = ifd0['Orientation'];
-      final orientation = orientationVal?.toInt() ?? 1;
+      final orientationVal = ifd0['Orientation']?.toInt();
+      final orientation =
+          orientationVal != null && orientationVal >= 1 && orientationVal <= 8
+          ? orientationVal
+          : null;
 
       int iso = 0;
       double shutter = 0, aperture = 0, focal = 0;
@@ -178,6 +184,7 @@ class ImageLoader {
       // 全部字段为空/0 → 视为无有效 EXIF
       if (make.isEmpty &&
           model.isEmpty &&
+          orientation == null &&
           iso == 0 &&
           shutter == 0 &&
           aperture == 0 &&

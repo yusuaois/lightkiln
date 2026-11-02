@@ -107,7 +107,9 @@ void main() {
 
     final (full, meta) = await _onAndroid(() => ImageLoader.decodeFull(path));
     expect(await _layout(full), unrotated);
+    // TIFF 没有经 EXIF 读到方向；S0 是解出的网格（不按 EXIF 摆正）
     expect(meta.exifOrientation, isNull);
+    expect((meta.s0Width, meta.s0Height), (full.width, full.height));
     full.dispose();
 
     final thumb = await _onAndroid(
