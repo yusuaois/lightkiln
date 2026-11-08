@@ -841,7 +841,7 @@ final class _Migrator {
   /// v1 像素画笔的一笔 → [Stroke]。点：S6 → L⁻¹ → C；半径 `r·W / s_L`（s_L 取笔画中点处镜头段的
   /// similarityAt，没有镜头时为 1）；flow = 1、opacity = 1（v1 每个 dab 都是 α = 1）。
   /// 仿制 / 修复 / 污点修复 / 历史画笔的 shader 用 `1 − smoothstep(h·r, r, d)`，与 v2 相同；
-  /// 减淡加深、海绵的蒙版是 GPU 路径的模糊圆，笔尖按 [_blurredTip] 换算。
+  /// 减淡加深、海绵的蒙版是 GPU 路径的模糊圆，笔尖按 [v1EffectStrokeTip] 换算（整笔累积后的横截面）。
   /// 有点落在镜头折叠区外、没有原像时返回 null（整笔原样放进 extras）
   Stroke? _pixelStroke(_V1Stroke s) {
     final blurred = s.brush == 'dodge_burn' || s.brush == 'sponge';
@@ -859,17 +859,61 @@ final class _Migrator {
     );
     if (sim == null) return null;
     final m0 = s.marks.first;
-    final (rS6, hardness) = blurred
-        ? _blurredTip(m0.radius * source.width, m0.hardness)
-        : (m0.radius * source.width, m0.hardness);
+    final (rS6, hardness, trimS6) = blurred
+        ? v1EffectStrokeTip(
+            m0.radius * source.width,
+            m0.hardness,
+            _medianSpacing(s.marks),
+          )
+        : (m0.radius * source.width, m0.hardness, 0.0);
     return Stroke(
       id: _ids.next(NodeId.stroke),
       radius: rS6 / sim.scale,
       hardness: hardness,
       flow: 1,
       opacity: 1,
-      points: StrokePoints.fromVecs(pts),
+      points: StrokePoints.fromVecs(trimS6 > 0 ? _trimEnds(pts, trimS6 / sim.scale) : pts),
     );
+  }
+
+  /// 折线两端各缩进 [d]（沿折线量）；总长不到 2d 时缩成中点（按弧长）
+  static List<Vec2> _trimEnds(List<Vec2> pts, double d) {
+    if (pts.length < 2) return pts;
+    final cum = [0.0];
+    for (var i = 1; i < pts.length; i++) {
+      cum.add(cum.last + (pts[i] - pts[i - 1]).length);
+    }
+    final total = cum.last;
+    Vec2 at(double t) {
+      for (var i = 1; i < pts.length; i++) {
+        if (cum[i] >= t) {
+          final seg = cum[i] - cum[i - 1];
+          return seg == 0 ? pts[i] : pts[i - 1] + (pts[i] - pts[i - 1]) * ((t - cum[i - 1]) / seg);
+        }
+      }
+      return pts.last;
+    }
+
+    if (total <= 2 * d) return [at(total / 2)];
+    return [
+      at(d),
+      for (var i = 1; i < pts.length - 1; i++)
+        if (cum[i] > d && cum[i] < total - d) pts[i],
+      at(total - d),
+    ];
+  }
+
+  /// 一笔里相邻 mark 的间距（S6 像素）的中位数；只有一个 mark 时为 null
+  double? _medianSpacing(List<_V1Mark> marks) {
+    if (marks.length < 2) return null;
+    final d = [
+      for (var i = 1; i < marks.length; i++)
+        Vec2(
+          (marks[i].target.x - marks[i - 1].target.x) * source.width,
+          (marks[i].target.y - marks[i - 1].target.y) * source.height,
+        ).length,
+    ]..sort();
+    return d[d.length ~/ 2];
   }
 
   /// 仿制 / 修复的取样偏移：`L⁻¹(source) − L⁻¹(target)`，取这一笔的第一个 mark
@@ -1016,4 +1060,116 @@ final class _Ids {
       if (_used.add(v)) return NodeId(v);
     }
   }
+}
+
+// ── v1 减淡加深 / 海绵一笔的笔尖（§3.5.11 决定 1 之后的校准）──
+
+/// v1 GPU 路径单个 mark 的覆盖率：半径 [r] 的圆经 [sigma] 的高斯模糊（`MaskFilter.blur`），在离圆心
+/// [rho] 处的值。径向积分 ∫₀ʳ x/σ² · exp(−(x − ρ)²/2σ²) · I0e(xρ/σ²) dx（I0e(z) = e⁻ᶻ·I₀(z)，
+/// 数值稳定），Simpson 64 段，只积 ρ ± 7σ 的范围
+double v1BlurredDisc(double rho, double r, double sigma) {
+  final a = math.max(0.0, rho - 7 * sigma), b = math.min(r, rho + 7 * sigma);
+  if (b <= a) return 0;
+  final s2 = sigma * sigma;
+  double f(double x) =>
+      x / s2 * math.exp(-(x - rho) * (x - rho) / (2 * s2)) * _i0e(x * rho / s2);
+  const n = 64;
+  final step = (b - a) / n;
+  var sum = f(a) + f(b);
+  for (var i = 1; i < n; i++) {
+    sum += (i.isOdd ? 4 : 2) * f(a + i * step);
+  }
+  return (sum * step / 3).clamp(0.0, 1.0);
+}
+
+/// e⁻ᶻ·I₀(z)，z ≥ 0（Abramowitz–Stegun 9.8.1 / 9.8.2，相对误差 < 2e-7）
+double _i0e(double z) {
+  double poly(double t, List<double> c) => c.reversed.fold(0.0, (acc, k) => acc * t + k);
+  if (z <= 3.75) {
+    final t = (z / 3.75) * (z / 3.75);
+    const c = [1.0, 3.5156229, 3.0899424, 1.2067492, 0.2659732, 0.0360768, 0.0045813];
+    return poly(t, c) * math.exp(-z);
+  }
+  const c = [
+    0.39894228, 0.01328592, 0.00225319, -0.00157565, 0.00916281, //
+    -0.02057706, 0.02635537, -0.01647633, 0.00392377,
+  ];
+  return poly(3.75 / z, c) / math.sqrt(z);
+}
+
+/// 硬边圆（σ ≤ 0.5 px）的抗锯齿斜坡半宽：覆盖率 = clamp(r − ρ + 半宽, 0, 1)
+const double _kAaHalfWidth = 0.5;
+
+/// v1 减淡加深 / 海绵的一笔 → v2 笔尖 (R', h') 和两端的缩进量 trim（都是像素）。
+///
+/// v1 把一笔存成很密的单点 mark，每个 mark 是一个模糊圆（σ = 0.5·r·(1 − h)，σ ≤ 0.5 px 时是抗锯齿
+/// 的硬边圆），各自一个 layer 用 srcOver 合成：同一笔的覆盖率是 1 − ∏(1 − gᵢ)，间距越密 0.5 等值线
+/// 越往外。v2 在 flow = 1 时一笔的横截面就是笔尖曲线（与间距无关，§3.5.11 决定 1），所以按「间距
+/// [spacingPx] 的一串 mark 排成直线、累积后的横截面 A(d)」拟合：0.5 等值线 d₅₀ 与那里的斜率都与 A
+/// 相同（`1 − smoothstep(h'R', R', d)` 的中点在 R'(1 + h')/2、斜率 1.5 / (R'(1 − h'))）。
+/// 端点处只有一侧有 mark，v1 的 0.5 等值线在最后一个 mark 外 e₅₀ < d₅₀ 处；v2 的圆头半径是 d₅₀，
+/// 所以折线两端各缩进 trim = d₅₀ − e₅₀。
+/// 只有一个 mark（[spacingPx] 为 null）或 mark 之间不重叠时就是单个模糊圆（`_blurredTip`），不缩进
+(double, double, double) v1EffectStrokeTip(double rPx, double h, double? spacingPx) {
+  final sigma = 0.5 * rPx * (1 - h.clamp(0.0, 1.0));
+  final hard = sigma <= 0.5;
+  final reach = rPx + (hard ? 1.0 : 7 * sigma);
+  (double, double, double) single() {
+    final (r, hh) = _Migrator._blurredTip(rPx, h);
+    return (r, hh, 0.0);
+  }
+
+  if (spacingPx == null || spacingPx >= 2 * reach) return single();
+  final s = math.max(spacingPx, 0.25);
+  double g(double rho) =>
+      hard ? (rPx - rho + _kAaHalfWidth).clamp(0.0, 1.0) : v1BlurredDisc(rho, rPx, sigma);
+  final n = (reach / s).ceil() + 1;
+  // 直线上间距 s 的一串 mark 在离线 d 处的累积覆盖率（对 mark 的相位取 8 个点平均）
+  double acc(double d) {
+    const phases = 8;
+    var sum = 0.0;
+    for (var k = 0; k < phases; k++) {
+      final phi = (2 * k + 1) / (2 * phases) * s; // 每段的中点
+      var keep = 1.0;
+      for (var i = -n; i <= n; i++) {
+        final t = phi + i * s;
+        if (t.abs() <= reach) keep *= 1 - g(math.sqrt(d * d + t * t));
+      }
+      sum += 1 - keep;
+    }
+    return sum / phases;
+  }
+
+  // 端点：最后一个 mark 在 0，其余在 −s, −2s…；沿笔画方向在端点外 x 处的覆盖率
+  double end(double x) {
+    var keep = 1.0;
+    for (var i = 0; i <= n; i++) {
+      keep *= 1 - g(x + i * s);
+    }
+    return 1 - keep;
+  }
+
+  double solve(double Function(double) f) {
+    var lo = 0.0, hi = reach;
+    for (var i = 0; i < 48; i++) {
+      final mid = (lo + hi) / 2;
+      if (f(mid) > 0.5) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return (lo + hi) / 2;
+  }
+
+  if (acc(reach) >= 0.5 || acc(0) <= 0.5) return single();
+  final d50 = solve(acc);
+  final trim = end(0) > 0.5 ? math.max(0.0, d50 - solve(end)) : 0.0;
+  if (hard) return (d50, 1.0, trim);
+  final dd = math.max(0.05 * sigma, 0.05);
+  final slope = (acc(d50 - dd) - acc(d50 + dd)) / (2 * dd);
+  final width = slope > 0 ? 1.5 / slope : 0.0;
+  if (d50 <= width / 2) return (2 * d50, 0.0, trim);
+  final big = d50 + width / 2;
+  return (big, ((d50 - width / 2) / big).clamp(0.0, 1.0), trim);
 }

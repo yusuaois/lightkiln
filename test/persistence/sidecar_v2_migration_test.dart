@@ -251,6 +251,81 @@ void main() {
       expect((auto.components.first as BrushComponent).strokes.single.hardness, v1Auto['hardness']);
     });
 
+    test('减淡 / 海绵的一笔：v2 笔尖与 v1 一串模糊圆累积后的横截面 0.5 位置、斜率相同，端点缩进', () {
+      // 独立推一遍 v1：半径 r 的圆经 σ 的高斯模糊，直接在 0.25 px 的网格上做二维积分
+      for (final (r, h, spacing) in [(20.0, 0.6, 3.0), (30.0, 0.4, 4.5), (12.0, 0.8, 1.8)]) {
+        final sigma = 0.5 * r * (1 - h);
+        final reach = r + 7 * sigma;
+        const step = 0.25, table = 0.1;
+        final g = <double>[];
+        for (var rho = 0.0; rho <= reach + 1; rho += table) {
+          var sum = 0.0;
+          for (var y = -r + step / 2; y < r; y += step) {
+            for (var x = -r + step / 2; x < r; x += step) {
+              if (x * x + y * y > r * r) continue;
+              final dx = x - rho;
+              sum += math.exp(-(dx * dx + y * y) / (2 * sigma * sigma));
+            }
+          }
+          g.add(sum * step * step / (2 * math.pi * sigma * sigma));
+        }
+        double gAt(double rho) {
+          final i = rho / table;
+          if (i >= g.length - 1) return 0;
+          final k = i.floor();
+          return g[k] + (g[k + 1] - g[k]) * (i - k);
+        }
+
+        double acc(double d) {
+          var sum = 0.0;
+          for (var k = 0; k < 16; k++) {
+            var keep = 1.0;
+            for (var t = (k + 0.5) / 16 * spacing - 40 * spacing; t < 40 * spacing; t += spacing) {
+              keep *= 1 - gAt(math.sqrt(d * d + t * t));
+            }
+            sum += 1 - keep;
+          }
+          return sum / 16;
+        }
+
+        var d50 = 0.0;
+        for (var d = 0.0; d < reach; d += 0.01) {
+          if (acc(d) <= 0.5) {
+            d50 = d;
+            break;
+          }
+        }
+        final slope = (acc(d50 - 0.2) - acc(d50 + 0.2)) / 0.4;
+        // 端点：最后一个 mark 外沿笔画方向的 0.5 位置（只有一侧有 mark）
+        var e50 = 0.0;
+        for (var x = 0.0; x < reach; x += 0.01) {
+          var keep = 1.0;
+          for (var t = 0.0; t < reach; t += spacing) {
+            keep *= 1 - gAt(x + t);
+          }
+          if (1 - keep <= 0.5) {
+            e50 = x;
+            break;
+          }
+        }
+        final (rr, hh, trim) = v1EffectStrokeTip(r, h, spacing);
+        final mid = rr * (1 + hh) / 2;
+        final v2Slope = 1.5 / (rr * (1 - hh));
+        final why = 'r $r h $h 间距 $spacing：v1 d50 $d50 斜率 $slope 端点 $e50，v2 中点 $mid 斜率 $v2Slope 缩进 $trim';
+        expect(d50, greaterThan(r + 0.1 * sigma), reason: '$why（累积应当让 0.5 等值线外扩）');
+        expect((mid - d50).abs(), lessThan(0.25), reason: why);
+        expect(v2Slope / slope, inInclusiveRange(0.9, 1.1), reason: why);
+        // v2 的圆头（半径 = 中点）从缩进后的端点算起，落在 v1 端点的 0.5 位置
+        expect((mid - trim - e50).abs(), lessThan(0.3), reason: why);
+      }
+      // 只有一个 mark：就是单个模糊圆的换算，不缩进
+      final (r1, h1, t1) = v1EffectStrokeTip(20, 0.6, null);
+      expect(t1, 0);
+      final (rw, hw) = _v1BlurredTip(20, 0.6);
+      expect(r1, closeTo(rw, 1e-9));
+      expect(h1, closeTo(hw, 1e-9));
+    });
+
     test('局部画笔组件：栅格基底在前；基底之后的擦除变成 subtract 组件；autoMask → EdgeRefine', () {
       final sam = migrateFixtureModel('local_sam_source').document.locals.single;
       expect(sam.components[0], isA<RasterComponent>());
