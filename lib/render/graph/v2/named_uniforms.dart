@@ -13,6 +13,12 @@ import '../shader_registry.dart';
 /// Skia 上两者相同，S1 ⑤ 只用了单个 sampler 的 shader，所以没有发现。float uniform 在 Vulkan 上
 /// 反射成一个按声明顺序排列的结构体，按名字查是对的。
 ///
+/// float 的偏移按名字查一次（`getUniformFloat(name).shaderIndex`）后按 shader 缓存，之后直接
+/// `setFloat`。不在每次绑定时调 `getUniformFloat` / `getUniformVec4Array`：dart:ui 每次都新建槽位
+/// 对象并登记 WeakReference，`getUniformVec4Array` 还给每个元素建整个数组那么多的槽位（`uPts[32]`
+/// 一次 4096 个）。阶段 5b 的光栅化器每块调一次，N = 500 时每块约 1.5 ms 的 CPU 时间，是「局部画笔
+/// 多时每笔的固定开销」的主要来源（§3.5.13 第 7 条，Windows profile 实测）。
+///
 /// [ShaderRegistry.shader] 已把整块 float uniform 写 0（引擎的 uniform 缓冲不清零，S1）。
 /// 这里再记下这次绑定写过哪些名字：每个节点的绑定函数结束前调用 [debugExpectAll]，debug 下核对
 /// 「.frag 声明的每个 uniform 都设置过」（名字表由 architecture test 与 .frag 核对）。
@@ -30,30 +36,47 @@ final class NamedUniforms {
   factory NamedUniforms.of(ShaderRegistry registry, ShaderId id) =>
       NamedUniforms._(id, registry.shader(id));
 
+  /// (shader, 名字) → float 偏移与个数。同一个 ShaderId 的所有 FragmentShader 布局相同
+  static final Map<ShaderId, Map<String, ({int offset, int size})>> _layout = {};
+
+  /// [name] 的第一个 float 的偏移；[vec4Array] 时 size 是整个数组的 float 数（只在第一次查）
+  ({int offset, int size}) _slot(String name, {bool vec4Array = false}) {
+    final byName = _layout.putIfAbsent(id, () => {});
+    return byName[name] ??= (
+      offset: shader.getUniformFloat(name).shaderIndex,
+      size: vec4Array ? shader.getUniformVec4Array(name).length * 4 : 0,
+    );
+  }
+
   void float(String name, double v) {
-    shader.getUniformFloat(name).set(_finite(name, v));
+    shader.setFloat(_slot(name).offset, _finite(name, v));
     _set.add(name);
   }
 
   void vec2(String name, double x, double y) {
-    shader.getUniformVec2(name).set(_finite(name, x), _finite(name, y));
+    final o = _slot(name).offset;
+    shader
+      ..setFloat(o, _finite(name, x))
+      ..setFloat(o + 1, _finite(name, y));
     _set.add(name);
   }
 
   void vec4(String name, double x, double y, double z, double w) {
+    final o = _slot(name).offset;
     shader
-        .getUniformVec4(name)
-        .set(_finite(name, x), _finite(name, y), _finite(name, z), _finite(name, w));
+      ..setFloat(o, _finite(name, x))
+      ..setFloat(o + 1, _finite(name, y))
+      ..setFloat(o + 2, _finite(name, z))
+      ..setFloat(o + 3, _finite(name, w));
     _set.add(name);
   }
 
   /// `uniform vec4 name[n]`：[values] 按 4 个 float 一组，不足的元素写 0
   void vec4Array(String name, List<double> values) {
-    final arr = shader.getUniformVec4Array(name);
-    assert(values.length <= arr.length * 4, '$name 只有 ${arr.length} 个元素');
-    for (var i = 0; i < arr.length; i++) {
-      double at(int k) => i * 4 + k < values.length ? _finite(name, values[i * 4 + k]) : 0.0;
-      arr[i].set(at(0), at(1), at(2), at(3));
+    final s = _slot(name, vec4Array: true);
+    assert(values.length <= s.size, '$name 只有 ${s.size ~/ 4} 个元素');
+    for (var i = 0; i < s.size; i++) {
+      shader.setFloat(s.offset + i, i < values.length ? _finite(name, values[i]) : 0.0);
     }
     _set.add(name);
   }
