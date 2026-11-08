@@ -3,6 +3,7 @@
 library;
 
 export 'brush_presets.dart';
+export 'display_names.dart';
 export 'json_support.dart';
 export 'local_effect_types.dart';
 export 'local_params.dart';

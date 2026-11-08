@@ -1,0 +1,119 @@
+// 局部调整、修饰层的默认显示名（§3.5.11 决定 3）：名字为空时按 presetId / 组件类型给翻译键和序号，
+// 翻译键在 en-US / zh-CN 里都存在且只有一个参数位
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
+
+LocalAdjustment local(String id, {String name = '', String? preset, List<MaskComponent> comps = const []}) =>
+    LocalAdjustment(
+      id: NodeId(id),
+      name: name,
+      presetId: preset,
+      components: comps,
+      effect: ParamsEffect(LocalParamValues(const {'exposure': 1.0})),
+    );
+
+const brush = BrushComponent(id: NodeId('c_b'));
+const linear = LinearGradientComponent(id: NodeId('c_l'), start: Vec2(0, 0), end: Vec2(1, 1));
+const lum = LuminanceRangeComponent(id: NodeId('c_r'), curve: LumPresetCurve(LumPreset.midtones));
+
+void main() {
+  test('用户起的名字原样显示', () {
+    final ls = [local('a', name: '天空', preset: BrushToolPreset.dodgeId)];
+    expect(localDisplayName(ls, 0), const DisplayName.literal('天空'));
+    final layers = [const RetouchLayer(id: NodeId('r'), name: '去痘')];
+    expect(retouchLayerDisplayName(layers, 0), const DisplayName.literal('去痘'));
+  });
+
+  test('迁移来的减淡 / 加深 / 海绵按 presetId 显示，序号按同一种默认名计数', () {
+    final ls = [
+      local('d1', preset: BrushToolPreset.dodgeId, comps: [brush, lum]),
+      local('b1', preset: BrushToolPreset.burnId, comps: [brush, lum]),
+      local('x', comps: [brush]),
+      local('d2', preset: BrushToolPreset.dodgeId, comps: [brush, lum]),
+      local('s1', preset: BrushToolPreset.spongeId, comps: [brush]),
+      local('h1', preset: BrushToolPreset.historyRestoreId, comps: [brush]),
+    ];
+    expect(
+      [for (var i = 0; i < ls.length; i++) localDisplayName(ls, i)],
+      const [
+        DisplayName.key('localPresetDodgeName', ['1']),
+        DisplayName.key('localPresetBurnName', ['1']),
+        DisplayName.key('localBrushName', ['1']),
+        DisplayName.key('localPresetDodgeName', ['2']),
+        DisplayName.key('localPresetSpongeName', ['1']),
+        DisplayName.key('localPresetHistoryName', ['1']),
+      ],
+    );
+  });
+
+  test('有名字的项照样计数：改别的项的名字不改变序号', () {
+    final ls = [
+      local('a', name: '天空', comps: [brush]),
+      local('b', comps: [brush]),
+    ];
+    expect(localDisplayName(ls, 1), const DisplayName.key('localBrushName', ['2']));
+  });
+
+  test('没有预设时按第一个认识的组件类型；读不懂的预设同样处理；都不认识时用通用名', () {
+    expect(localDefaultNameKey(local('a', comps: [lum, linear])), 'localLinearName');
+    expect(
+      localDefaultNameKey(
+        local(
+          'b',
+          comps: [const RadialGradientComponent(id: NodeId('c'), center: Vec2(1, 1), rx: 2, ry: 1)],
+        ),
+      ),
+      'localRadialName',
+    );
+    expect(localDefaultNameKey(local('c', preset: 'futureTool', comps: [brush])), 'localBrushName');
+    expect(localDefaultNameKey(local('d', comps: [lum])), kLocalMaskNameKey);
+    expect(localDefaultNameKey(local('e')), kLocalMaskNameKey);
+  });
+
+  test('修饰层：名字为空时按层序号', () {
+    final layers = [
+      const RetouchLayer(id: NodeId('r0')),
+      const RetouchLayer(id: NodeId('r1'), name: '皮肤'),
+      const RetouchLayer(id: NodeId('r2')),
+    ];
+    expect(
+      [for (var i = 0; i < layers.length; i++) retouchLayerDisplayName(layers, i)],
+      const [
+        DisplayName.key(kRetouchLayerNameKey, ['1']),
+        DisplayName.literal('皮肤'),
+        DisplayName.key(kRetouchLayerNameKey, ['3']),
+      ],
+    );
+  });
+
+  test('resolve 交给调用方的翻译函数', () {
+    String tr(String key, List<String> args) => '$key(${args.join(',')})';
+    expect(const DisplayName.key('localPresetDodgeName', ['2']).resolve(tr), 'localPresetDodgeName(2)');
+    expect(const DisplayName.literal('天空').resolve(tr), '天空');
+  });
+
+  test('所有默认名翻译键在 en-US / zh-CN 里都有，且只有一个参数位', () {
+    final keys = {
+      for (final p in brushToolPresets) p.defaultNameKey,
+      'localLinearName',
+      'localRadialName',
+      'localBrushName',
+      kLocalMaskNameKey,
+      kRetouchLayerNameKey,
+    };
+    for (final lang in ['en-US', 'zh-CN']) {
+      final m = jsonDecode(File('assets/translations/$lang.json').readAsStringSync()) as Map<String, dynamic>;
+      for (final k in keys) {
+        final v = m[k];
+        expect(v, isA<String>(), reason: '$lang 缺 $k');
+        expect('{}'.allMatches(v as String).length, 1, reason: '$lang 的 $k = "$v"');
+      }
+    }
+  });
+}
