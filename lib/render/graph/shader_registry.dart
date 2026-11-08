@@ -15,12 +15,18 @@ extension type const ShaderId(String asset) {
 
   // ── 新管线（阶段 5b，`lib/render/graph/v2/`）：按名字绑定 uniform ──
   static const geometryWarp = ShaderId('assets/shaders/core/geometry_warp.frag');
+  static const localApply = ShaderId('assets/shaders/core/local_apply.frag');
   static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
+  static const maskCompose = ShaderId('assets/shaders/mask/mask_compose.frag');
+  static const rangeMask = ShaderId('assets/shaders/mask/range_mask.frag');
 
   /// 新管线的 shader（全部按名字绑定，见 `named_uniforms.dart`）
   static const v2 = {
     geometryWarp,
+    localApply,
     dabCoverage,
+    maskCompose,
+    rangeMask,
   };
 
   /// 像素画笔 [BrushManifest.id] 对应的 shader
@@ -60,7 +66,10 @@ const _floatCounts = <String, int>{
   'assets/shaders/brushes/sponge.frag': 4,
   'assets/shaders/brushes/history_brush.frag': 4,
   'assets/shaders/core/geometry_warp.frag': 46,
+  'assets/shaders/core/local_apply.frag': 12,
   'assets/shaders/raster/dab_coverage.frag': 136,
+  'assets/shaders/mask/mask_compose.frag': 22,
+  'assets/shaders/mask/range_mask.frag': 6,
 };
 
 /// 注册表里每个 program 对应的 float uniform 个数

@@ -104,5 +104,8 @@ flutter:
     - assets/shaders/brushes/sponge.frag
     - assets/shaders/brushes/history_brush.frag
     - assets/shaders/core/geometry_warp.frag
+    - assets/shaders/core/local_apply.frag
     - assets/shaders/raster/dab_coverage.frag
+    - assets/shaders/mask/mask_compose.frag
+    - assets/shaders/mask/range_mask.frag
     - assets/shaders/probe/shader_capability_probe.frag

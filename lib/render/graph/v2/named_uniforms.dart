@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import '../../../core/registry/local_params.dart';
 import '../shader_registry.dart';
 
 /// 新管线的 uniform 绑定：一律按名字（S1 ⑤：flutter_tester、Windows、Android 都与按下标一致）
@@ -91,4 +92,14 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uColor', 'uVig', 'uSrcTexels', 'uDebug', 'uMode', 'uTaps', 'uInput',
   ],
   ShaderId.dabCoverage: const ['uPts', 'uTip', 'uInfo'],
+  ShaderId.maskCompose: const [
+    'uAnalyticA', 'uAnalyticB', 'uOutput', 'uOp', 'uFinal', 'uSize', 'uPrev', 'uComp',
+  ],
+  ShaderId.rangeMask: const ['uRange', 'uSize', 'uImage'],
+  ShaderId.localApply: [
+    'uSize',
+    for (final d in localParamDefs) d.uniformName,
+    'uInput',
+    'uCoverage',
+  ],
 };
