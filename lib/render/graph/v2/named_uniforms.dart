@@ -88,7 +88,7 @@ final class NamedUniforms {
 final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.geometryWarp: const [
     'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uClampRect', //
-    'uColor', 'uVig', 'uSrcTexels', 'uDebug', 'uMode', 'uInput',
+    'uColor', 'uVig', 'uSrcTexels', 'uDebug', 'uMode', 'uTaps', 'uInput',
   ],
   ShaderId.dabCoverage: const ['uPts', 'uTip', 'uInfo'],
 };

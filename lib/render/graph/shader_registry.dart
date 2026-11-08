@@ -59,7 +59,7 @@ const _floatCounts = <String, int>{
   'assets/shaders/brushes/dodge_burn.frag': 5,
   'assets/shaders/brushes/sponge.frag': 4,
   'assets/shaders/brushes/history_brush.frag': 4,
-  'assets/shaders/core/geometry_warp.frag': 45,
+  'assets/shaders/core/geometry_warp.frag': 46,
   'assets/shaders/raster/dab_coverage.frag': 136,
 };
 

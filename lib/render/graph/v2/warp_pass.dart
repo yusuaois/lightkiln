@@ -33,7 +33,10 @@ double? decodeWarpDebug(int r, int g, int b, int a) {
 
 /// 一次 geometry_warp（§3.1.3）：把规范空间 C 里的 [input]（覆盖 [inputFrame]）按 [chain]
 /// 采样到输出 LOD [outputLod]（整图，单 tile）。几何 uniform 全部来自
-/// [GeometryChainWarp.warpGeometry]，这里只做绑定
+/// [GeometryChainWarp.warpGeometry]，这里只做绑定。
+///
+/// [supersample]：[input] 比 [GeometryChain.canonicalLodFor] 细一层时（几何需要插值的文档，
+/// [GeometryChain.warpSourceLodFor]），在每个输出像素的足迹里取 2×2 个点平均（调试模式除外）
 Future<ui.Image> runGeometryWarp({
   required ShaderRegistry shaders,
   required GeometryChain chain,
@@ -42,6 +45,7 @@ Future<ui.Image> runGeometryWarp({
   required RasterFrame inputFrame,
   WarpMode mode = WarpMode.image,
   LensCorrectionParams lensColor = LensCorrectionParams.neutral,
+  bool supersample = false,
 }) async {
   final g = chain.warpGeometry(outputLod: outputLod);
   final u = NamedUniforms.of(shaders, ShaderId.geometryWarp);
@@ -75,6 +79,7 @@ Future<ui.Image> runGeometryWarp({
   );
   u.vec2('uSrcTexels', input.width.toDouble(), input.height.toDouble());
   u.vec2('uDebug', kWarpDebugOffset, kWarpDebugScale);
+  u.float('uTaps', supersample && (mode == WarpMode.image || mode == WarpMode.coverage) ? 2 : 1);
   u.float('uMode', switch (mode) {
     WarpMode.image => 0,
     WarpMode.coverage => 1,

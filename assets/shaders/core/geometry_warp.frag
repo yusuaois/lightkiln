@@ -24,6 +24,9 @@
 //   uMode         0 图像；1 覆盖率；2 / 3 调试：把算出的 C 坐标 x / y 编码成 16 位输出
 //                 （契约测试用，见 uDebug）。
 //   uDebug        调试编码：v = (coord + uDebug.x) · uDebug.y，写成 R = 高 8 位、G = 低 8 位。
+//   uTaps         每轴的采样数（1 或 2）。执行器读比 canonicalLodFor 细一层的规范图时（几何需要插值的
+//                 文档，GeometryChain.warpSourceLodFor）用 2：在输出像素的足迹里取 2×2 个点平均，
+//                 相当于先在细一层上做盒式预滤波，避免细一层直接点采样带来的混叠。调试模式总是 1。
 //
 // 输出（预乘 alpha）
 //   图像：(rgb, 1)。没有原像的像素（透视 w ≤ 0、镜头折叠区之外）也输出不透明：
@@ -58,6 +61,7 @@ uniform vec4 uVig;
 uniform vec2 uSrcTexels;
 uniform vec2 uDebug;
 uniform float uMode;
+uniform float uTaps;
 
 uniform sampler2D uInput;
 
@@ -95,10 +99,12 @@ vec4 encodeDebug(float v, bool valid) {
     return vec4(hi / 255.0, lo / 255.0, 0.0, 1.0);
 }
 
-void main() {
-    vec3 q = vec3(FlutterFragCoord().xy, 1.0);
+// 输出 LOD 像素位置 [p]（绘制坐标）→ C 的 L0 像素。valid：有原像；rOut：镜头校正后空间的半径
+// （半对角线归一化，暗角用）
+vec2 toCanonical(vec2 p, out bool valid, out float rOut) {
+    vec3 q = vec3(p, 1.0);
     float w = dot(uRowW.xyz, q);
-    bool valid = w > 0.0;
+    valid = w > 0.0;
     float ws = max(w, 1e-6);
     vec2 xl = vec2(dot(uRowX.xyz, q), dot(uRowY.xyz, q)) / ws;
 
@@ -107,7 +113,7 @@ void main() {
     float radius = max(uLens.z, 1e-6);
     vec2 d = xl - o;
     float len = length(d);
-    float rOut = len / radius;
+    rOut = len / radius;
     vec2 c = xl;
     if (uLens.w > 0.5 && len > 1e-9) {
         float rMono = uK5.y;
@@ -125,20 +131,12 @@ void main() {
         }
         c = o + d * (rho / rOut);
     }
+    return c;
+}
 
-    if (uMode > 1.5) {
-        fragColor = encodeDebug(uMode < 2.5 ? c.x : c.y, valid);
-        return;
-    }
-
-    if (uMode > 0.5) {
-        // 覆盖率：C 里的预乘白色，读 alpha
-        float cov = valid ? clamp(texture(uInput, toUv(c)).a, 0.0, 1.0) : 0.0;
-        fragColor = vec4(cov);
-        return;
-    }
-
-    // ── 图像：源图外钳边；TCA 只改 R / B 通道的取样位置；G 通道就是几何 ──
+// 图像：源图外钳边；TCA 只改 R / B 通道的取样位置；G 通道就是几何；暗角按镜头校正后空间的半径
+vec3 sampleImage(vec2 c, float rOut) {
+    vec2 o = uLens.xy;
     vec2 lo = uClampRect.xy;
     vec2 hi = uClampRect.xy + uClampRect.zw;
     vec2 cg = clamp(c, lo, hi);
@@ -152,13 +150,49 @@ void main() {
     } else {
         color = texture(uInput, toUv(cg)).rgb;
     }
-
-    // 暗角：Lensfun 存自然暗角量，取倒数补偿；半径用镜头校正后空间的位置（与 lens_correct.frag 相同）
+    // Lensfun 存自然暗角量，取倒数补偿（与 lens_correct.frag 相同）
     if (uColor.w > 0.5) {
         float r2 = rOut * rOut;
         float poly = 1.0 + r2 * (uVig.x + r2 * (uVig.y + r2 * uVig.z));
         color = clamp(color / max(poly, 0.01), 0.0, 1.0);
     }
+    return clamp(color, 0.0, 1.0);
+}
 
-    fragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+void main() {
+    vec2 fc = FlutterFragCoord().xy;
+    bool valid;
+    float rOut;
+
+    if (uMode > 1.5) {
+        vec2 c = toCanonical(fc, valid, rOut);
+        fragColor = encodeDebug(uMode < 2.5 ? c.x : c.y, valid);
+        return;
+    }
+
+    // 每轴 1 或 2 个点（循环上限必须是常量）
+    int taps = uTaps > 1.5 ? 2 : 1;
+    float n = float(taps);
+    vec3 color = vec3(0.0);
+    float cov = 0.0;
+    for (int a = 0; a < 2; a++) {
+        if (a >= taps) break;
+        for (int b = 0; b < 2; b++) {
+            if (b >= taps) break;
+            vec2 p = fc + (vec2(float(a), float(b)) + 0.5) / n - 0.5;
+            vec2 c = toCanonical(p, valid, rOut);
+            if (uMode > 0.5) {
+                // 覆盖率：C 里的预乘白色，读 alpha；没有原像的点为 0
+                cov += valid ? clamp(texture(uInput, toUv(c)).a, 0.0, 1.0) : 0.0;
+            } else {
+                color += sampleImage(c, rOut);
+            }
+        }
+    }
+    float inv = 1.0 / (n * n);
+    if (uMode > 0.5) {
+        fragColor = vec4(clamp(cov * inv, 0.0, 1.0));
+    } else {
+        fragColor = vec4(clamp(color * inv, 0.0, 1.0), 1.0);
+    }
 }

@@ -451,6 +451,20 @@ final class GeometryChain {
     return math.max(0, (outputLod - math.log(sMax) / math.ln2).floor());
   }
 
+  /// 几何需要插值：镜头、透视或拉直（90° 的整数倍和翻转在像素中心之间一一对应，整数裁剪框平移也是）
+  bool get resamples =>
+      !lens.isIdentity || !perspective.isIdentity || params.orient.straighten != 0;
+
+  /// geometry_warp 在输出 LOD k 时读规范空间的哪一层：[canonicalLodFor]，几何需要插值时再细一层。
+  ///
+  /// 在粗一层上双线性插值，相当于在盒式降采样之外又叠了一个 2^m 宽的三角滤波，跨 LOD 的结果比
+  /// 「L0 渲染再盒式降采样」软：拉直 3° 的文档在 LOD 3 下 ΔE00 均值 1.12（超过 §3.5.10 的 1.0），
+  /// 细一层后 0.43。代价是这类文档的规范空间工作量 ×4（输出空间的节点不变）
+  int warpSourceLodFor(int outputLod) {
+    final m = canonicalLodFor(outputLod);
+    return resamples ? math.max(0, m - 1) : m;
+  }
+
   // ── 逐像素映射（CPU 采样用）──
 
   /// 把 [from] 空间里位图 [frame] 的每个像素中心映射到 [to] 空间，对能映射的像素调用
