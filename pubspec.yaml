@@ -108,4 +108,7 @@ flutter:
     - assets/shaders/raster/dab_coverage.frag
     - assets/shaders/mask/mask_compose.frag
     - assets/shaders/mask/range_mask.frag
+    - assets/shaders/retouch/clone.frag
+    - assets/shaders/retouch/heal.frag
+    - assets/shaders/retouch/history.frag
     - assets/shaders/probe/shader_capability_probe.frag

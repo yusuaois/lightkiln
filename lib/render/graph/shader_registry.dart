@@ -19,6 +19,9 @@ extension type const ShaderId(String asset) {
   static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
   static const maskCompose = ShaderId('assets/shaders/mask/mask_compose.frag');
   static const rangeMask = ShaderId('assets/shaders/mask/range_mask.frag');
+  static const retouchClone = ShaderId('assets/shaders/retouch/clone.frag');
+  static const retouchHeal = ShaderId('assets/shaders/retouch/heal.frag');
+  static const retouchHistory = ShaderId('assets/shaders/retouch/history.frag');
 
   /// 新管线的 shader（全部按名字绑定，见 `named_uniforms.dart`）
   static const v2 = {
@@ -27,6 +30,9 @@ extension type const ShaderId(String asset) {
     dabCoverage,
     maskCompose,
     rangeMask,
+    retouchClone,
+    retouchHeal,
+    retouchHistory,
   };
 
   /// 像素画笔 [BrushManifest.id] 对应的 shader
@@ -70,6 +76,9 @@ const _floatCounts = <String, int>{
   'assets/shaders/raster/dab_coverage.frag': 136,
   'assets/shaders/mask/mask_compose.frag': 22,
   'assets/shaders/mask/range_mask.frag': 6,
+  'assets/shaders/retouch/clone.frag': 14,
+  'assets/shaders/retouch/heal.frag': 16,
+  'assets/shaders/retouch/history.frag': 7,
 };
 
 /// 注册表里每个 program 对应的 float uniform 个数

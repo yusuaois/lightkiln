@@ -1,0 +1,68 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import '../intermediate_format.dart';
+
+/// 录制一个 [width]×[height] 的画布并栅格化（新管线分配渲染目标只走这里和
+/// [rasterizePass]，格式由中间格式开关决定）
+Future<ui.Image> drawToImage(int width, int height, void Function(ui.Canvas canvas) draw) async {
+  final recorder = ui.PictureRecorder();
+  draw(ui.Canvas(recorder));
+  final pic = recorder.endRecording();
+  try {
+    return await rasterizePass(pic, width, height);
+  } finally {
+    pic.dispose();
+  }
+}
+
+/// 用 [shader] 画满 [width]×[height]
+Future<ui.Image> shaderToImage(ui.FragmentShader shader, int width, int height) =>
+    drawToImage(
+      width,
+      height,
+      (c) => c.drawRect(
+        ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+        ui.Paint()..shader = shader,
+      ),
+    );
+
+/// 把 [src] 整张缩放到 [width]×[height]（FilterQuality.low：双线性；缩小一半时正好是 2×2 盒式平均）
+Future<ui.Image> resizeImage(ui.Image src, int width, int height) => drawToImage(
+  width,
+  height,
+  (c) => c.drawImageRect(
+    src,
+    ui.Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
+    ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+    ui.Paint()..filterQuality = ui.FilterQuality.low,
+  ),
+);
+
+/// 单通道 8 位蒙版（栅格组件的资产）→ 预乘白色的覆盖率图：每个像素 (v, v, v, v)。
+/// 无论引擎把原始像素当作预乘还是非预乘，alpha 都是 v（覆盖率只读 alpha）
+Future<ui.Image> maskToImage(Uint8List pixels, int width, int height) async {
+  final rgba = Uint8List(width * height * 4);
+  for (var i = 0; i < width * height; i++) {
+    final v = pixels[i];
+    rgba[i * 4] = v;
+    rgba[i * 4 + 1] = v;
+    rgba[i * 4 + 2] = v;
+    rgba[i * 4 + 3] = v;
+  }
+  final buf = await ui.ImmutableBuffer.fromUint8List(rgba);
+  final desc = ui.ImageDescriptor.raw(
+    buf,
+    width: width,
+    height: height,
+    pixelFormat: ui.PixelFormat.rgba8888,
+  );
+  final codec = await desc.instantiateCodec();
+  try {
+    return (await codec.getNextFrame()).image;
+  } finally {
+    codec.dispose();
+    desc.dispose();
+    buf.dispose();
+  }
+}

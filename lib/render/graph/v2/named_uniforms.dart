@@ -102,4 +102,12 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uInput',
     'uCoverage',
   ],
+  ShaderId.retouchClone: const [
+    'uOffset', 'uCovFrame', 'uSrcLimit', 'uInSize', 'uInput', 'uCoverage',
+  ],
+  ShaderId.retouchHeal: const [
+    'uOffset', 'uCovFrame', 'uSrcLimit', 'uInSize', 'uAux', 'uInput', 'uCoverage', 'uMembrane', //
+    'uSourceLow',
+  ],
+  ShaderId.retouchHistory: const ['uCovFrame', 'uSize', 'uOpacity', 'uSnapshot', 'uCoverage'],
 };
