@@ -1,0 +1,50 @@
+// 新管线的设备测试入口：一次构建，在真机上跑新管线的绝对语义测试和一致性测试。
+//
+//   flutter run test/device/render_v2_device_suite.dart -d <android 设备>
+//   flutter run test/device/render_v2_device_suite.dart -d <设备> --dart-define=SUITE=sampler,raster
+//
+// 凡是改动渲染的阶段，Android 验收都要在真机上跑这一组。flutter_tester 用的是 Skia，
+// 一致性测试只是同一设备上两次渲染的自比较，两边错得一样时发现不了后端的问题；阶段 5c 之前漏掉的
+// 两个 Impeller 问题（sampler 按名字绑定时对调、小数矩形 + 高级混合着色错位）都是这样漏掉的
+// （docs/plan/03-architecture.md §3.5.14）。
+//
+// 文件名故意不以 _test.dart 结尾：`flutter test` 已经单独跑这些文件，这里不再重复。
+// 设备上读不到主机的环境变量，对齐矩阵只跑日常的 96 种（E4PIX_FULL_MATRIX 在主机上用）。
+//
+// SUITE（逗号分隔，不给时全跑）：
+//   sampler      sampler 绑定（坐标图，看 shader 读的是哪张图、哪个纹素）
+//   raster       统一光栅化器（笔尖横截面、flow < 1 累积与 Dart 参考、笔画合成）
+//   retouch      修饰层语义（仿制链、依赖分段、历史画笔、层不透明度、污点修复选源）
+//   consistency  §3.1.6 ①②③（结构、同 LOD、跨 LOD）
+//   alignment    对齐矩阵（日常 96 种）
+//   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
+import 'package:flutter_test/flutter_test.dart';
+
+import '../render/v2/alignment_matrix_test.dart' as alignment;
+import '../render/v2/consistency_test.dart' as consistency;
+import '../render/v2/crop_contract_v2_test.dart' as crop;
+import '../render/v2/retouch_semantics_test.dart' as retouch;
+import '../render/v2/sampler_binding_test.dart' as sampler;
+import '../render/v2/stroke_rasterizer_test.dart' as raster;
+
+const _suite = String.fromEnvironment('SUITE');
+
+const _groups = <String, void Function()>{
+  'sampler': sampler.main,
+  'raster': raster.main,
+  'retouch': retouch.main,
+  'consistency': consistency.main,
+  'alignment': alignment.main,
+  'crop': crop.main,
+};
+
+void main() {
+  final wanted = _suite.isEmpty ? _groups.keys.toSet() : _suite.split(',').map((s) => s.trim()).toSet();
+  final unknown = wanted.difference(_groups.keys.toSet());
+  if (unknown.isNotEmpty) {
+    throw ArgumentError('SUITE 里有不认识的组：${unknown.join(', ')}（可选：${_groups.keys.join(', ')}）');
+  }
+  for (final e in _groups.entries) {
+    if (wanted.contains(e.key)) group(e.key, e.value);
+  }
+}
