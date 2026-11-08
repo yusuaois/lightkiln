@@ -335,6 +335,27 @@ void main() {
     }
   });
 
+  test('新管线的 sampler 按声明顺序的下标绑定：shaderSamplerNames 与 .frag 的 sampler 声明顺序相同', () {
+    // dart:ui 的 getImageSampler(name) 在 Impeller（Vulkan）上给出的下标不是声明顺序，引擎却按声明
+    // 顺序绑定（named_uniforms.dart 的说明），所以下标只能来自这张表，lib/ 里不能用 getImageSampler
+    expect(shaderSamplerNames.keys.toSet(), ShaderId.v2);
+    final sampler = RegExp(r'^\s*uniform\s+sampler2D\s+(\w+)\s*;');
+    for (final e in shaderSamplerNames.entries) {
+      final declared = [
+        for (final line in _codeLines(File(e.key.asset).readAsStringSync()))
+          if (sampler.firstMatch(line) case final m?) m.group(1)!,
+      ];
+      expect(e.value, declared, reason: e.key.asset);
+    }
+    final uses = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>())
+        if (f.path.endsWith('.dart'))
+          for (final line in _codeLines(f.readAsStringSync()))
+            if (line.contains('getImageSampler(')) '${f.path}: ${line.trim()}',
+    ];
+    expect(uses, isEmpty);
+  });
+
   test('扫描本身能发现违例（反例）', () {
     expect(_highFilter.hasMatch('..filterQuality = ui.FilterQuality.high'), isTrue);
     expect(_highFilter.hasMatch('filterQuality: FilterQuality.low'), isFalse);
