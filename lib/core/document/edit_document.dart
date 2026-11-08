@@ -29,6 +29,12 @@ final class OutputParams {
 
   static const neutral = OutputParams();
 
+  OutputParams copyWith({bool? srEnabled, int? srScale}) => OutputParams(
+    srEnabled: srEnabled ?? this.srEnabled,
+    srScale: srScale ?? this.srScale,
+    extras: _extras,
+  );
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||

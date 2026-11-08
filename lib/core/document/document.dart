@@ -5,6 +5,7 @@ library;
 
 export '../geometry/source_info.dart';
 export 'develop_params.dart';
+export 'document_edits.dart';
 export 'document_geometry.dart';
 export 'edit_document.dart';
 export 'local_adjustment.dart';

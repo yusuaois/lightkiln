@@ -151,6 +151,22 @@ final class LinearGradientComponent extends MaskComponent {
     JsonExtras? extras,
   }) : _extras = extras;
 
+  LinearGradientComponent copyWith({
+    MaskOp? op,
+    bool? enabled,
+    double? opacity,
+    Vec2? start,
+    Vec2? end,
+  }) => LinearGradientComponent(
+    id: id,
+    op: op ?? this.op,
+    enabled: enabled ?? this.enabled,
+    opacity: opacity ?? this.opacity,
+    start: start ?? this.start,
+    end: end ?? this.end,
+    extras: _extras,
+  );
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -209,6 +225,30 @@ final class RadialGradientComponent extends MaskComponent {
     this.inverted = false,
     JsonExtras? extras,
   }) : _extras = extras;
+
+  RadialGradientComponent copyWith({
+    MaskOp? op,
+    bool? enabled,
+    double? opacity,
+    Vec2? center,
+    double? rx,
+    double? ry,
+    double? rotation,
+    double? feather,
+    bool? inverted,
+  }) => RadialGradientComponent(
+    id: id,
+    op: op ?? this.op,
+    enabled: enabled ?? this.enabled,
+    opacity: opacity ?? this.opacity,
+    center: center ?? this.center,
+    rx: rx ?? this.rx,
+    ry: ry ?? this.ry,
+    rotation: rotation ?? this.rotation,
+    feather: feather ?? this.feather,
+    inverted: inverted ?? this.inverted,
+    extras: _extras,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -344,6 +384,18 @@ final class RasterComponent extends MaskComponent {
     }
   }
 
+  RasterComponent copyWith({MaskOp? op, bool? enabled, double? opacity}) =>
+      RasterComponent(
+        id: id,
+        op: op ?? this.op,
+        enabled: enabled ?? this.enabled,
+        opacity: opacity ?? this.opacity,
+        asset: asset,
+        frame: frame,
+        provenance: provenance,
+        extras: _extras,
+      );
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -436,6 +488,20 @@ final class LuminanceRangeComponent extends MaskComponent {
     required this.curve,
     JsonExtras? extras,
   }) : _extras = extras;
+
+  LuminanceRangeComponent copyWith({
+    MaskOp? op,
+    bool? enabled,
+    double? opacity,
+    LumCurve? curve,
+  }) => LuminanceRangeComponent(
+    id: id,
+    op: op ?? this.op,
+    enabled: enabled ?? this.enabled,
+    opacity: opacity ?? this.opacity,
+    curve: curve ?? this.curve,
+    extras: _extras,
+  );
 
   @override
   bool operator ==(Object other) =>

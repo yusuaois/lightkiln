@@ -1,0 +1,189 @@
+import 'edit_document.dart';
+import 'local_adjustment.dart';
+import 'mask_component.dart';
+import 'node_id.dart';
+import 'retouch.dart';
+import 'snapshot.dart';
+
+T _mark<T>(void Function() note, T value) {
+  note();
+  return value;
+}
+
+/// 文档的常用修改（纯函数，返回新文档；没变的子对象原样共享，§3.1.4「结构共享」）。
+///
+/// UI 和状态层只经过这些函数改局部调整 / 修饰层，不在各处手写列表拼接
+extension EditDocumentEdits on EditDocument {
+  /// 文档里有没有任何编辑（除了读不懂的数据）。没有编辑 = 与 [EditDocument.original] 渲染相同
+  bool get hasEdits =>
+      develop != EditDocument.original(source).develop ||
+      geometry != EditDocument.original(source).geometry ||
+      retouch.layers.isNotEmpty ||
+      locals.isNotEmpty ||
+      snapshots.isNotEmpty ||
+      output != OutputParams.neutral;
+
+  int indexOfLocal(NodeId id) => locals.indexWhere((l) => l.id == id);
+
+  LocalAdjustment? localById(NodeId id) {
+    final i = indexOfLocal(id);
+    return i < 0 ? null : locals[i];
+  }
+
+  EditDocument addLocal(LocalAdjustment l) => copyWith(locals: [...locals, l]);
+
+  /// 改 [id] 那一项（找不到或是占位时原样返回）
+  EditDocument updateLocal(
+    NodeId id,
+    LocalAdjustment Function(LocalAdjustment l) f,
+  ) {
+    final i = indexOfLocal(id);
+    if (i < 0 || locals[i].isPlaceholder) return this;
+    final next = f(locals[i]);
+    if (identical(next, locals[i])) return this;
+    return copyWith(locals: [...locals.sublist(0, i), next, ...locals.sublist(i + 1)]);
+  }
+
+  EditDocument removeLocal(NodeId id) =>
+      copyWith(locals: [for (final l in locals) if (l.id != id) l]);
+
+  /// 把一笔修饰追加到最后一个可编辑的修饰层；没有时新建一层（名字为空，界面显示默认名）
+  EditDocument appendRetouchStroke(RetouchStroke s, {NodeId? newLayerId}) {
+    final layers = retouch.layers;
+    for (var i = layers.length - 1; i >= 0; i--) {
+      final l = layers[i];
+      if (l.isPlaceholder) continue;
+      final next = [...layers];
+      next[i] = l.copyWith(strokes: [...l.strokes, s]);
+      return copyWith(retouch: RetouchStack(layers: next, extras: retouch.extras));
+    }
+    final layer = RetouchLayer(
+      id: newLayerId ?? NodeId.generate(NodeId.retouchLayer),
+      strokes: [s],
+    );
+    return copyWith(
+      retouch: RetouchStack(layers: [...layers, layer], extras: retouch.extras),
+    );
+  }
+
+  /// 替换 id 为 [id] 的修饰笔画（例如污点修复提交后写回选定的源点）
+  EditDocument replaceRetouchStroke(NodeId id, RetouchItem replacement) {
+    var changed = false;
+    final layers = [
+      for (final l in retouch.layers)
+        if (l.isPlaceholder)
+          l
+        else
+          l.copyWith(
+            strokes: <RetouchItem>[
+              for (final s in l.strokes)
+                if (s.id == id) _mark(() => changed = true, replacement) else s,
+            ],
+          ),
+    ];
+    if (!changed) return this;
+    return copyWith(retouch: RetouchStack(layers: layers, extras: retouch.extras));
+  }
+
+  /// 删掉满足 [test] 的修饰笔画（读不懂的笔画不动）。删空的层保留
+  EditDocument removeRetouchStrokesWhere(bool Function(RetouchStroke s) test) {
+    var changed = false;
+    final layers = [
+      for (final l in retouch.layers)
+        if (l.isPlaceholder)
+          l
+        else
+          (() {
+            final kept = <RetouchItem>[
+              for (final s in l.strokes)
+                if (s is! RetouchStroke || !test(s)) s,
+            ];
+            if (kept.length == l.strokes.length) return l;
+            changed = true;
+            return l.copyWith(strokes: kept);
+          })(),
+    ];
+    if (!changed) return this;
+    return copyWith(retouch: RetouchStack(layers: layers, extras: retouch.extras));
+  }
+
+  /// 所有能读懂的修饰笔画（按文档顺序）
+  Iterable<RetouchStroke> get retouchStrokes sync* {
+    for (final l in retouch.layers) {
+      if (l.isPlaceholder) continue;
+      for (final s in l.strokes) {
+        if (s is RetouchStroke) yield s;
+      }
+    }
+  }
+
+  EditDocument withSnapshot(NodeId id, HistorySnapshot s) =>
+      copyWith(snapshots: {...snapshots, id: s});
+}
+
+extension LocalAdjustmentEdits on LocalAdjustment {
+  int indexOfComponent(NodeId id) => components.indexWhere((c) => c.id == id);
+
+  MaskComponent? componentById(NodeId id) {
+    final i = indexOfComponent(id);
+    return i < 0 ? null : components[i];
+  }
+
+  LocalAdjustment addComponent(MaskComponent c) =>
+      copyWith(components: [...components, c]);
+
+  /// 改 [id] 那个组件（找不到或读不懂时原样返回）
+  LocalAdjustment updateComponent(
+    NodeId id,
+    MaskComponent Function(MaskComponent c) f,
+  ) {
+    final i = indexOfComponent(id);
+    if (i < 0 || components[i] is UnknownComponent) return this;
+    final next = f(components[i]);
+    if (identical(next, components[i])) return this;
+    return copyWith(
+      components: [...components.sublist(0, i), next, ...components.sublist(i + 1)],
+    );
+  }
+
+  LocalAdjustment removeComponent(NodeId id) =>
+      copyWith(components: [for (final c in components) if (c.id != id) c]);
+
+  /// 参数效果的取值（其他效果为 null）
+  LocalParamValues? get paramValues => switch (effect) {
+    ParamsEffect(:final params) => params,
+    _ => null,
+  };
+
+  /// 改一个局部参数（只对参数效果）。等于中性值时从稀疏表里去掉
+  LocalAdjustment withParam(String key, double value, {double neutral = 0}) {
+    final e = effect;
+    if (e is! ParamsEffect) return this;
+    final values = {...e.params.values};
+    if (value == neutral) {
+      values.remove(key);
+    } else {
+      values[key] = value;
+    }
+    return copyWith(
+      effect: ParamsEffect(
+        LocalParamValues(values, extras: e.params.extras),
+        extras: e.extras,
+      ),
+    );
+  }
+}
+
+/// 组件头部（组合方式、开关、强度）的统一修改：各组件类型各自的 copyWith。
+/// 读不懂的组件原样返回
+extension MaskComponentHeader on MaskComponent {
+  MaskComponent withHeader({MaskOp? op, bool? enabled, double? opacity}) =>
+      switch (this) {
+        final BrushComponent c => c.copyWith(op: op, enabled: enabled, opacity: opacity),
+        final LinearGradientComponent c => c.copyWith(op: op, enabled: enabled, opacity: opacity),
+        final RadialGradientComponent c => c.copyWith(op: op, enabled: enabled, opacity: opacity),
+        final RasterComponent c => c.copyWith(op: op, enabled: enabled, opacity: opacity),
+        final LuminanceRangeComponent c => c.copyWith(op: op, enabled: enabled, opacity: opacity),
+        final UnknownComponent c => c,
+      };
+}

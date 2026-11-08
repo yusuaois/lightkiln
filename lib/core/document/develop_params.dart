@@ -69,6 +69,56 @@ final class DevelopParams {
   /// 降噪参数（H1 快照只用这部分和修饰层）
   bool get hasDenoise => denoiseLuma > 0 || denoiseColor > 0;
 
+  /// 读不懂的键原样带着
+  DevelopParams copyWith({
+    double? exposure,
+    int? temperature,
+    double? tint,
+    double? contrast,
+    double? highlights,
+    double? shadows,
+    double? whites,
+    double? blacks,
+    double? saturation,
+    double? vibrance,
+    double? sharpenAmount,
+    double? sharpenRadius,
+    double? sharpenMasking,
+    double? denoiseLuma,
+    double? denoiseColor,
+    String? lutNameA,
+    double? lutIntensityA,
+    String? lutNameB,
+    double? lutIntensityB,
+    RgbCurves? curves,
+    HslBands? hsl,
+    GrainParams? grain,
+  }) => DevelopParams(
+    exposure: exposure ?? this.exposure,
+    temperature: temperature ?? this.temperature,
+    tint: tint ?? this.tint,
+    contrast: contrast ?? this.contrast,
+    highlights: highlights ?? this.highlights,
+    shadows: shadows ?? this.shadows,
+    whites: whites ?? this.whites,
+    blacks: blacks ?? this.blacks,
+    saturation: saturation ?? this.saturation,
+    vibrance: vibrance ?? this.vibrance,
+    sharpenAmount: sharpenAmount ?? this.sharpenAmount,
+    sharpenRadius: sharpenRadius ?? this.sharpenRadius,
+    sharpenMasking: sharpenMasking ?? this.sharpenMasking,
+    denoiseLuma: denoiseLuma ?? this.denoiseLuma,
+    denoiseColor: denoiseColor ?? this.denoiseColor,
+    lutNameA: lutNameA ?? this.lutNameA,
+    lutIntensityA: lutIntensityA ?? this.lutIntensityA,
+    lutNameB: lutNameB ?? this.lutNameB,
+    lutIntensityB: lutIntensityB ?? this.lutIntensityB,
+    curves: curves ?? this.curves,
+    hsl: hsl ?? this.hsl,
+    grain: grain ?? this.grain,
+    extras: _extras,
+  );
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
