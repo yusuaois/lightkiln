@@ -116,10 +116,23 @@ final class StrokePolyline {
 /// 一笔之内：`c = min(fMax, 1 − (1 − flow)^F)`（见 `dab_coverage.frag`）；flow = 1 时横截面就是
 /// 笔尖曲线。笔画之间：paint = srcOver，erase = dstOut；opacity 是这一笔的上限（PS 的不透明度）。
 /// 覆盖率存成预乘白色，读 alpha
+///
+/// 所有图层和 draw 的矩形都向外取整到整像素（[_pixelAligned]）。Impeller（2304FPN6DC，Vulkan）上
+/// 带 lighten / screen 这类高级混合的 runtime effect，矩形左上角是小数时整块着色错位：块之间的 max /
+/// screen 合成在硬边笔尖处差到 61 / 255；同样的矩形取整后、或改用 srcOver 时都与 Dart 参考一致
+/// （≤ 1.5 / 255）。矩形只是带余量的外包，向外取整不改变结果（多出的像素覆盖率为 0）
 final class StrokeRasterizer {
   final ShaderRegistry shaders;
 
   StrokeRasterizer(this.shaders);
+
+  /// 向外取整到整像素
+  static ui.Rect _pixelAligned(ui.Rect r) => ui.Rect.fromLTRB(
+    r.left.floorToDouble(),
+    r.top.floorToDouble(),
+    r.right.ceilToDouble(),
+    r.bottom.ceilToDouble(),
+  );
 
   /// 在 [canvas] 上按顺序画 [strokes]。画布像素 = [frame] 的像素；画布原有内容被当作已有的覆盖率
   void paintCoverage(ui.Canvas canvas, RasterFrame frame, Iterable<Stroke> strokes) {
@@ -128,8 +141,7 @@ final class StrokeRasterizer {
     for (final s in strokes) {
       if (s.points.isEmpty || s.opacity <= 0 || s.flow <= 0) continue;
       final line = StrokePolyline.of(s, frame);
-      final rect = line
-          .boundsOf(0, line.length, kStrokeAaPx)
+      final rect = _pixelAligned(line.boundsOf(0, line.length, kStrokeAaPx))
           .intersect(canvasRect);
       if (rect.isEmpty || rect.width <= 0 || rect.height <= 0) continue;
       u ??= NamedUniforms.of(shaders, ShaderId.dabCoverage);
@@ -200,7 +212,7 @@ final class StrokeRasterizer {
       ..blendMode = accum ? ui.BlendMode.screen : ui.BlendMode.lighten;
     final last = line.length - 1;
     for (final c in chunks) {
-      final rect = line.boundsOf(c.start, c.end, kStrokeAaPx).intersect(clip);
+      final rect = _pixelAligned(line.boundsOf(c.start, c.end, kStrokeAaPx)).intersect(clip);
       if (rect.isEmpty || rect.width <= 0 || rect.height <= 0) continue;
       final values = <double>[];
       var sameRadius = true;
