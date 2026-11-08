@@ -50,6 +50,14 @@ uniform float uGrainBlueRatio;     // 52  蓝通道系数
 uniform float uGrainCorrelation;   // 53  通道相关性
 uniform float uGrainColorPreserve; // 54  色彩保护
 
+// ---- 颗粒的全局坐标 (55-58)：新管线（阶段 5b）在输出 L0 全局坐标上生成噪声，与渲染分辨率、
+// 绘制区域的原点无关；LOD k 下取 L0 噪声场在 2^k 足迹内的平均（§3.5.10）。
+// 旧管线传 (0, 0, 1, 渲染高度)，与改动前逐位相同 ----
+uniform float uGrainOriginX;       // 55  这次绘制区域左上角的 L0 x
+uniform float uGrainOriginY;       // 56  这次绘制区域左上角的 L0 y
+uniform float uGrainLodScale;      // 57  1 个渲染像素 = 几个 L0 像素（2^k）
+uniform float uGrainRefHeight;     // 58  颗粒尺寸的参考高度（L0 像素）
+
 uniform sampler2D uImage;        // sampler 0
 uniform sampler2D uLut;          // sampler 1  (A)
 uniform sampler2D uLutB;         // sampler 2  (B)
@@ -338,9 +346,22 @@ float grainToneRatio(float l, float thrLo, float thrHi, float lo, float hi) {
     return hi;
 }
 
-vec3 applyGrain(vec3 c, vec2 fragCoord, vec2 imgSize) {
-    if (uGrainAmount < 0.001) return c;
+// 一个点上的三通道颗粒噪声（p 以格子为单位）
+vec3 grainAt(vec2 p) {
     const float SEED = 73.0;    // 固定种子
+    // 基础噪声 + 三通道（按相关性混合独立噪声，绿为基准 1.0）
+    float base = grainNoise(p, SEED);
+    float rN = mix(grainNoise(p, SEED + 0.1), base, uGrainCorrelation) * uGrainRedRatio;
+    float gN = mix(grainNoise(p, SEED + 0.2), base, uGrainCorrelation);
+    float bN = mix(grainNoise(p, SEED + 0.3), base, uGrainCorrelation) * uGrainBlueRatio;
+    return vec3(rN, gN, bN);
+}
+
+// fragCoord：渲染像素中心。噪声场定义在 L0 全局坐标上：pos = fragCoord·2^k + 原点
+// 颜色空间：噪声加在 sRGB 编码的显示值上（与改动前相同）；格子尺寸下限 0.5 L0 像素，uGrainLodScale、
+// uGrainRefHeight 下限 1
+vec3 applyGrain(vec3 c, vec2 fragCoord) {
+    if (uGrainAmount < 0.001) return c;
     const float REF  = 1000.0;  // 参考高度（分辨率无关）
     const float CELL = 1.6;     // grainSize=1 的格子像素：小=细脆 大=粗
     const float AMP  = 0.15;    // 主幅度：颗粒整体强弱
@@ -352,19 +373,35 @@ vec3 applyGrain(vec3 c, vec2 fragCoord, vec2 imgSize) {
     float sizeRatio = grainToneRatio(l, uGrainShadowThr, uGrainHighlightThr,
                                      uGrainShadowSize, uGrainHighlightSize);
 
-    // 格子大小随分辨率缩放
-    float cellPx = max(uGrainSize * sizeRatio * CELL * (imgSize.y / REF), 0.5);
-    vec2 p = fragCoord / cellPx;
+    // 格子大小（L0 像素）随参考高度缩放
+    float cellPx = max(uGrainSize * sizeRatio * CELL * (max(uGrainRefHeight, 1.0) / REF), 0.5);
+    float s = max(uGrainLodScale, 1.0);
+    vec2 center = fragCoord * s + vec2(uGrainOriginX, uGrainOriginY);
 
-    // 基础噪声 + 三通道（按相关性混合独立噪声，绿为基准 1.0）
-    float base = grainNoise(p, SEED);
-    float rN = mix(grainNoise(p, SEED + 0.1), base, uGrainCorrelation) * uGrainRedRatio;
-    float gN = mix(grainNoise(p, SEED + 0.2), base, uGrainCorrelation);
-    float bN = mix(grainNoise(p, SEED + 0.3), base, uGrainCorrelation) * uGrainBlueRatio;
+    vec3 noise;
+    if (s <= 1.0) {
+        noise = grainAt(center / cellPx);
+    } else {
+        // LOD k：在 2^k × 2^k 的 L0 足迹里取 n×n 个点的平均（n ≤ 4），近似 L0 噪声场的盒式平均。
+        // 点距大于格子时这些点近似独立，平均值的标准差只降到 1/n，而真正的盒式平均降到
+        // ≈ 1.346·cell/2^k（光滑插值的值噪声），所以再乘一个修正系数
+        int n = int(min(s, 4.0) + 0.5);
+        vec3 sum = vec3(0.0);
+        for (int a = 0; a < 4; a++) {
+            if (a >= n) break;
+            for (int b = 0; b < 4; b++) {
+                if (b >= n) break;
+                vec2 off = (vec2(float(a), float(b)) + 0.5) / float(n) - 0.5;
+                sum += grainAt((center + off * s) / cellPx);
+            }
+        }
+        float fn = float(n);
+        noise = sum / (fn * fn) * min(1.0, 1.346 * cellPx * fn / s);
+    }
 
     // 强度 = amount × 影调强度比 × AMP × 色彩保护
     float amp = uGrainAmount * strRatio * AMP * uGrainColorPreserve;
-    return clamp(c + vec3(rN, gN, bN) * amp, 0.0, 1.0);
+    return clamp(c + noise * amp, 0.0, 1.0);
 }
 
 // ============================================================================
@@ -400,7 +437,7 @@ void main() {
     }
 
     // 颗粒
-    disp = applyGrain(disp, FlutterFragCoord().xy, uSize);
+    disp = applyGrain(disp, FlutterFragCoord().xy);
 
     fragColor = vec4(clamp(disp, 0.0, 1.0), 1.0);
 }

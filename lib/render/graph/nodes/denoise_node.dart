@@ -30,6 +30,8 @@ final class DenoiseNode extends RenderNode {
         s.setFloat(i++, h.toDouble());
         s.setFloat(i++, luma);
         s.setFloat(i++, color);
+        // 新管线的 LOD 缩放（旧管线不缩放）
+        s.setFloat(i++, 1.0);
       },
     );
   }
