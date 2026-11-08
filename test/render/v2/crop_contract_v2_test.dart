@@ -301,7 +301,13 @@ void main() {
       const y = kAlignH ~/ 2;
       // C 列 40 → 输出列 240 − 1 − 40 = 199
       final row = [for (var x = 197; x <= 201; x++) cov[(y * kAlignW + x) * 4 + 3]];
-      expect(row, [0, 0, 255, 0, 0], reason: '输出列 197..201 的覆盖率：$row');
+      // 每个值允许差 ±1 / 255：GPU 双线性采样的定点子纹素精度——取样点正好在纹素中心、浮点坐标有
+      // 极小的负误差时，邻居分到 1/256 的权重（2304FPN6DC 上是 [0, 1, 254, 0, 0]）。真正的半像素
+      // 错误会把这一列分成两半（约 128 / 127），仍然通不过
+      const want = [0, 0, 255, 0, 0];
+      for (var i = 0; i < want.length; i++) {
+        expect((row[i] - want[i]).abs(), lessThanOrEqualTo(1), reason: '输出列 197..201 的覆盖率：$row');
+      }
     });
   });
 }
