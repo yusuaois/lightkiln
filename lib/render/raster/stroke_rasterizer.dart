@@ -12,6 +12,9 @@ import '../graph/v2/named_uniforms.dart';
 /// 一块最多的点数（`dab_coverage.frag` 的 `uPts[32]`）
 const kStrokeChunkPoints = 32;
 
+/// shader 里按组剔除的每组线段数（`dab_coverage.frag` 的 GROUP_SEGS；8 组覆盖一块的 31 段）
+const _kGroupSegments = 4;
+
 /// flow = 1 时传给 shader 的 ln(1 − flow)（exp(−30·F) 在 F ≥ 0.5 时已经低于 8-bit 精度）
 const _kLogFlowOne = -30.0;
 
@@ -200,21 +203,30 @@ final class StrokeRasterizer {
       final rect = line.boundsOf(c.start, c.end, kStrokeAaPx).intersect(clip);
       if (rect.isEmpty || rect.width <= 0 || rect.height <= 0) continue;
       final values = <double>[];
+      var sameRadius = true;
       for (var i = c.start; i < c.end; i++) {
         values
           ..add(line.x[i])
           ..add(line.y[i])
           ..add(line.r[i])
           ..add(line.logFlow[i]);
+        if (line.r[i] != line.r[c.start]) sameRadius = false;
+      }
+      // 每 4 段一组的外包（与块的外包同样外扩 R + 抗锯齿宽度）：像素在外包之外时 shader 跳过整组
+      final groups = <double>[];
+      for (var g = c.start; g < c.end - 1; g += _kGroupSegments) {
+        final b = line.boundsOf(g, math.min(g + _kGroupSegments + 1, c.end), kStrokeAaPx);
+        groups.addAll([b.left, b.top, b.right, b.bottom]);
       }
       u.vec4Array('uPts', values);
+      u.vec4Array('uGroups', groups);
       u.vec4('uTip', s.hardness.clamp(0.0, 1.0), kStrokeAaPx, accum ? 1 : 0, 0);
       u.vec4(
         'uInfo',
         (c.end - c.start).toDouble(),
         c.start == 0 ? 1 : 0,
         c.end - 1 == last ? 1 : 0,
-        0,
+        sameRadius ? 1 : 0,
       );
       u.debugExpectAll(shaderUniformNames[ShaderId.dabCoverage]!);
       canvas.drawRect(rect, paint);

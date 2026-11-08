@@ -73,7 +73,7 @@ const _floatCounts = <String, int>{
   'assets/shaders/brushes/history_brush.frag': 4,
   'assets/shaders/core/geometry_warp.frag': 46,
   'assets/shaders/core/local_apply.frag': 12,
-  'assets/shaders/raster/dab_coverage.frag': 136,
+  'assets/shaders/raster/dab_coverage.frag': 168,
   'assets/shaders/mask/mask_compose.frag': 22,
   'assets/shaders/mask/range_mask.frag': 6,
   'assets/shaders/retouch/clone.frag': 14,

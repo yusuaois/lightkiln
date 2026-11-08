@@ -126,7 +126,7 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uClampRect', //
     'uColor', 'uVig', 'uSrcTexels', 'uDebug', 'uMode', 'uTaps', 'uInput',
   ],
-  ShaderId.dabCoverage: const ['uPts', 'uTip', 'uInfo'],
+  ShaderId.dabCoverage: const ['uPts', 'uGroups', 'uTip', 'uInfo'],
   ShaderId.maskCompose: const [
     'uAnalyticA', 'uAnalyticB', 'uOutput', 'uOp', 'uFinal', 'uSize', 'uPrev', 'uComp',
   ],

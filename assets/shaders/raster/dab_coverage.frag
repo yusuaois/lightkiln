@@ -15,13 +15,17 @@
 //   两者在 Dart 侧用 darken（min）合成，再把灰度换成预乘白色的 alpha（见 stroke_rasterizer.dart）。
 //
 // 输入
-//   uPts[i]  第 i 个点：x, y（画布像素 = 覆盖率 frame 的 LOD 像素，原点在 frame 左上角），
-//            R（这一点的半径，LOD 像素，已含压力映射），ln(1 − flow_i)（≤ 0；flow = 1 时 Dart
-//            传 −30）
-//   uTip     x = 硬度 0..1；y = 抗锯齿宽度（LOD 像素，软边宽度不足它时按它展开，0.5 等值线不动）；
-//            z = 模式（0 = fMax，1 = 1 − (1 − flow)^F）
-//   uInfo    x = 点数（1..32）；y = 第一个点是这一笔的起点（1）或块之间的接缝（0）；
-//            z = 最后一个点是这一笔的终点（1）或接缝（0）
+//   uPts[i]    第 i 个点：x, y（画布像素 = 覆盖率 frame 的 LOD 像素，原点在 frame 左上角），
+//              R（这一点的半径，LOD 像素，已含压力映射），ln(1 − flow_i)（≤ 0；flow = 1 时 Dart
+//              传 −30）
+//   uGroups[g] 第 g 组线段（点 4g … 4g + 4，即线段 4g … 4g + 3）的外包：minX, minY, maxX, maxY
+//              （画布像素，已按组里每个点的 R + 抗锯齿宽度外扩）。像素在外包之外时这一组的线段对
+//              fMax 和 F 都没有贡献（笔尖在 R + 抗锯齿宽度 / 2 之外为 0），整组跳过
+//   uTip       x = 硬度 0..1；y = 抗锯齿宽度（LOD 像素，软边宽度不足它时按它展开，0.5 等值线不动）；
+//              z = 模式（0 = fMax，1 = 1 − (1 − flow)^F）
+//   uInfo      x = 点数（1..32）；y = 第一个点是这一笔的起点（1）或块之间的接缝（0）；
+//              z = 最后一个点是这一笔的终点（1）或接缝（0）；w = 这一块所有点的 R 相同（1）时，
+//              fMax 模式只求到折线的最短距离、最后算一次笔尖曲线（笔尖曲线随距离单调，结果相同）
 // 输出      不透明灰度 (v, v, v, 1)：v = fMax 或 1 − (1 − flow)^F_块
 //
 // 坐标约定：FlutterFragCoord 是画布像素中心（S1）。
@@ -34,12 +38,15 @@
 precision highp float;
 
 uniform vec4 uPts[32];
+uniform vec4 uGroups[8];
 uniform vec4 uTip;
 uniform vec4 uInfo;
 
 out vec4 fragColor;
 
 const int MAX_PTS = 32;
+const int MAX_GROUPS = 8;   // 每组 4 段：8 组覆盖 31 段
+const int GROUP_SEGS = 4;
 
 // 笔尖衰减的内外边：(inner, outer)。全系统唯一的衰减曲线：d ≤ inner 为 1，到 outer 之间 smoothstep
 vec2 tipEdges(float radius) {
@@ -94,10 +101,15 @@ float segmentIntegral(vec2 p, vec2 a, vec2 b, vec2 io) {
     return ringIntegral(max(u0, -aOut), min(u1, aOut), h, io);
 }
 
+bool inGroup(vec2 p, vec4 b) {
+    return p.x >= b.x && p.y >= b.y && p.x <= b.z && p.y <= b.w;
+}
+
 void main() {
     vec2 p = FlutterFragCoord().xy;
     int count = int(clamp(uInfo.x, 0.0, float(MAX_PTS)) + 0.5);
     bool accum = uTip.z > 0.5;
+    bool sameRadius = uInfo.w > 0.5;
 
     float fMax = 0.0;
     float logT = 0.0; // Σ ln(1 − flow)·F，≤ 0
@@ -110,29 +122,45 @@ void main() {
         // 单点：两个端帽各半个 L_ref → F = f
         logT = a.w * f * (uInfo.y + uInfo.z) * 0.5;
     } else {
-        // SkSL 只允许循环下标做数组下标：最后一个点在循环里记下
-        vec4 last = uPts[0];
-        for (int i = 0; i < MAX_PTS - 1; i++) {
-            if (i + 1 >= count) break;
-            vec4 a = uPts[i];
-            vec4 b = uPts[i + 1];
-            last = b;
-            vec2 ab = b.xy - a.xy;
-            float l2 = dot(ab, ab);
-            if (accum) {
-                float r = 0.5 * (a.z + b.z);
-                float lref = max(0.5 * r, 1e-3);
-                logT += 0.5 * (a.w + b.w) * segmentIntegral(p, a.xy, b.xy, tipEdges(r)) / lref;
-            } else {
-                float t = l2 > 1e-12 ? clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0) : 0.0;
-                float r = mix(a.z, b.z, t);
-                fMax = max(fMax, tipF(length(p - (a.xy + ab * t)), tipEdges(r)));
+        float minD2 = 1e30;
+        for (int g = 0; g < MAX_GROUPS; g++) {
+            if (g * GROUP_SEGS + 1 >= count) break;
+            if (!inGroup(p, uGroups[g])) continue;
+            for (int j = 0; j < GROUP_SEGS; j++) {
+                // SkSL 只允许循环下标（及其与常量的组合）做数组下标
+                if (g * GROUP_SEGS + j + 1 >= count) break;
+                vec4 a = uPts[g * GROUP_SEGS + j];
+                vec4 b = uPts[g * GROUP_SEGS + j + 1];
+                vec2 ab = b.xy - a.xy;
+                float l2 = dot(ab, ab);
+                if (accum) {
+                    float r = 0.5 * (a.z + b.z);
+                    float lref = max(0.5 * r, 1e-3);
+                    logT += 0.5 * (a.w + b.w) * segmentIntegral(p, a.xy, b.xy, tipEdges(r)) / lref;
+                } else {
+                    float t = l2 > 1e-12 ? clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0) : 0.0;
+                    vec2 d = p - (a.xy + ab * t);
+                    if (sameRadius) {
+                        minD2 = min(minD2, dot(d, d));
+                    } else {
+                        fMax = max(fMax, tipF(length(d), tipEdges(mix(a.z, b.z, t))));
+                    }
+                }
             }
         }
+        if (!accum && sameRadius) {
+            fMax = minD2 < 1e29 ? tipF(sqrt(max(minD2, 0.0)), tipEdges(uPts[0].z)) : 0.0;
+        }
         if (accum) {
-            // 端帽：每个真正的端点加半个 L_ref 的沉积（F += 0.5·f(d)）
+            // 端帽：每个真正的端点加半个 L_ref 的沉积（F += 0.5·f(d)）。SkSL 不能用 count − 1 做下标，
+            // 最后一个点用一个只取值的短循环拿到
             vec4 first = uPts[0];
             logT += uInfo.y * first.w * 0.5 * tipF(length(p - first.xy), tipEdges(first.z));
+            vec4 last = uPts[0];
+            for (int i = 1; i < MAX_PTS; i++) {
+                if (i >= count) break;
+                last = uPts[i];
+            }
             logT += uInfo.z * last.w * 0.5 * tipF(length(p - last.xy), tipEdges(last.z));
         }
     }
