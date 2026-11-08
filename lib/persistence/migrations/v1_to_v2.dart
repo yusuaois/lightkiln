@@ -840,11 +840,11 @@ final class _Migrator {
 
   /// v1 像素画笔的一笔 → [Stroke]。点：S6 → L⁻¹ → C；半径 `r·W / s_L`（s_L 取笔画中点处镜头段的
   /// similarityAt，没有镜头时为 1）；flow = 1、opacity = 1（v1 每个 dab 都是 α = 1）。
-  /// 仿制 / 修复 / 污点修复 / 历史画笔的 shader 用 `1 − smoothstep(h·r, r, d)`，与 v2 相同；
-  /// 减淡加深、海绵的蒙版是 GPU 路径的模糊圆，笔尖按 [v1EffectStrokeTip] 换算（整笔累积后的横截面）。
+  /// 笔尖都按 v1 一笔里逐 mark 累积后的横截面换算：仿制 / 修复 / 历史画笔的 mark 是
+  /// `1 − smoothstep(h·r, r, d)`（[v1StampStrokeTip]），减淡加深、海绵的是 GPU 路径的模糊圆
+  /// （[v1EffectStrokeTip]）。污点修复的 v1 蒙版是另一种画法（单点笔画的并集再取阈值），笔尖原样迁移。
   /// 有点落在镜头折叠区外、没有原像时返回 null（整笔原样放进 extras）
   Stroke? _pixelStroke(_V1Stroke s) {
-    final blurred = s.brush == 'dodge_burn' || s.brush == 'sponge';
     final pts = <Vec2>[];
     for (final m in s.marks) {
       final c = _s6ToC(m.target);
@@ -859,13 +859,16 @@ final class _Migrator {
     );
     if (sim == null) return null;
     final m0 = s.marks.first;
-    final (rS6, hardness, trimS6) = blurred
-        ? v1EffectStrokeTip(
-            m0.radius * source.width,
-            m0.hardness,
-            _medianSpacing(s.marks),
-          )
-        : (m0.radius * source.width, m0.hardness, 0.0);
+    final rPx = m0.radius * source.width;
+    final (rS6, hardness, trimS6) = switch (s.brush) {
+      'dodge_burn' || 'sponge' => v1EffectStrokeTip(rPx, m0.hardness, _medianSpacing(s.marks)),
+      'spot_removal' || 'healing' || 'history_brush' => v1StampStrokeTip(
+        rPx,
+        m0.hardness,
+        _medianSpacing(s.marks),
+      ),
+      _ => (rPx, m0.hardness, 0.0),
+    };
     return Stroke(
       id: _ids.next(NodeId.stroke),
       radius: rS6 / sim.scale,
@@ -1113,16 +1116,63 @@ const double _kAaHalfWidth = 0.5;
 (double, double, double) v1EffectStrokeTip(double rPx, double h, double? spacingPx) {
   final sigma = 0.5 * rPx * (1 - h.clamp(0.0, 1.0));
   final hard = sigma <= 0.5;
-  final reach = rPx + (hard ? 1.0 : 7 * sigma);
-  (double, double, double) single() {
-    final (r, hh) = _Migrator._blurredTip(rPx, h);
-    return (r, hh, 0.0);
+  final fit = _fitLineOfMarks(
+    hard
+        ? (rho) => (rPx - rho + _kAaHalfWidth).clamp(0.0, 1.0)
+        : (rho) => v1BlurredDisc(rho, rPx, sigma),
+    reach: rPx + (hard ? 1.0 : 7 * sigma),
+    spacingPx: spacingPx,
+    hard: hard,
+    slopeStep: math.max(0.05 * sigma, 0.05),
+  );
+  if (fit != null) return fit;
+  final (r, hh) = _Migrator._blurredTip(rPx, h);
+  return (r, hh, 0.0);
+}
+
+/// v1 仿制 / 修复 / 历史画笔的一笔 → v2 笔尖 (R', h') 和两端的缩进量 trim（都是像素）。
+///
+/// 这三支画笔的 shader（`spot_remove.frag`、`healing.frag`、`history_brush.frag`）逐个 mark 做
+/// `mix(color, 源, gᵢ)`，gᵢ = `1 − smoothstep(h·r, r, d)`（h ≥ 0.999 时是不抗锯齿的 `step`）。同一笔的
+/// 偏移相同，所以原图的权重是 ∏(1 − gᵢ)，覆盖率 1 − ∏(1 − gᵢ)：与减淡 / 海绵一样是逐 mark 累积，
+/// 间距越密 0.5 等值线越往外（v1 按 0.15·r 的间距取 mark）。拟合方法同 [v1EffectStrokeTip]。
+/// 只有一个 mark 或 mark 之间不重叠时，单个 mark 的笔尖就是 v2 的笔尖，原样保留、不缩进
+(double, double, double) v1StampStrokeTip(double rPx, double h, double? spacingPx) {
+  final hh = h.clamp(0.0, 1.0);
+  final hard = hh >= 0.999;
+  final inner = hh * rPx;
+  double g(double rho) {
+    if (hard) return rho < rPx ? 1.0 : 0.0;
+    if (rho <= inner) return 1.0;
+    if (rho >= rPx) return 0.0;
+    final t = (rho - inner) / (rPx - inner);
+    return 1 - t * t * (3 - 2 * t);
   }
 
-  if (spacingPx == null || spacingPx >= 2 * reach) return single();
+  return _fitLineOfMarks(
+        g,
+        reach: rPx,
+        spacingPx: spacingPx,
+        hard: hard,
+        slopeStep: math.max(0.05 * (rPx - inner), 0.05),
+      ) ??
+      (rPx, h, 0.0);
+}
+
+/// 一串 mark 排成直线、逐个 srcOver 累积（覆盖率 1 − ∏(1 − gᵢ)）后的横截面 → v2 笔尖 (R', h', trim)。
+/// [g] 是单个 mark 在离中心 ρ 处的覆盖率，[reach] 之外为 0。0.5 等值线 d₅₀ 与那里的斜率都与累积后的
+/// 横截面相同（`1 − smoothstep(h'R', R', d)` 的中点在 R'(1 + h')/2、斜率 1.5 / (R'(1 − h'))）；
+/// [hard] 时 h' = 1。端点只有一侧有 mark，0.5 等值线在最后一个 mark 外 e₅₀ 处，折线两端各缩进
+/// d₅₀ − e₅₀。没有 mark 间距、mark 之间不重叠或拟合不出时返回 null（由调用方按单个 mark 换算）
+(double, double, double)? _fitLineOfMarks(
+  double Function(double rho) g, {
+  required double reach,
+  required double? spacingPx,
+  required bool hard,
+  required double slopeStep,
+}) {
+  if (spacingPx == null || spacingPx >= 2 * reach) return null;
   final s = math.max(spacingPx, 0.25);
-  double g(double rho) =>
-      hard ? (rPx - rho + _kAaHalfWidth).clamp(0.0, 1.0) : v1BlurredDisc(rho, rPx, sigma);
   final n = (reach / s).ceil() + 1;
   // 直线上间距 s 的一串 mark 在离线 d 处的累积覆盖率（对 mark 的相位取 8 个点平均）
   double acc(double d) {
@@ -1162,11 +1212,11 @@ const double _kAaHalfWidth = 0.5;
     return (lo + hi) / 2;
   }
 
-  if (acc(reach) >= 0.5 || acc(0) <= 0.5) return single();
+  if (acc(reach) >= 0.5 || acc(0) <= 0.5) return null;
   final d50 = solve(acc);
   final trim = end(0) > 0.5 ? math.max(0.0, d50 - solve(end)) : 0.0;
   if (hard) return (d50, 1.0, trim);
-  final dd = math.max(0.05 * sigma, 0.05);
+  final dd = slopeStep;
   final slope = (acc(d50 - dd) - acc(d50 + dd)) / (2 * dd);
   final width = slope > 0 ? 1.5 / slope : 0.0;
   if (d50 <= width / 2) return (2 * d50, 0.0, trim);

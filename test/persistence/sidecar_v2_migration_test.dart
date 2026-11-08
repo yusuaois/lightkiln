@@ -70,6 +70,18 @@ double _v2RadialD(RadialGradientComponent g, GeometryChain chain, Vec2 px) {
   return (r + half, (r - half) / (r + half));
 }
 
+/// v1 一笔（[marks] 里 createdAt 为 [createdAt] 的连续 marks）相邻 target 间距的中位数（S6 像素，1200×800）
+double? _medianMarkSpacing(List marks, Object? createdAt) {
+  final pts = [
+    for (final m in marks)
+      if ((m as Map)['createdAt'] == createdAt)
+        Vec2(((m['target'] as List)[0] as num) * 1200.0, ((m['target'] as List)[1] as num) * 800.0),
+  ];
+  if (pts.length < 2) return null;
+  final d = [for (var i = 1; i < pts.length; i++) pts[i].distanceTo(pts[i - 1])]..sort();
+  return d[d.length ~/ 2];
+}
+
 /// v2 的笔尖衰减（§3.1.7：全系统只有这一条）
 double _v2Tip(double d, double radius, double hardness) {
   final a = radius * hardness;
@@ -240,11 +252,15 @@ void main() {
           expect(_v2Tip(d, rr, hh), closeTo(_phi((r - d) / sigma), 0.04), reason: 'h $h, d $d');
         }
       }
-      // 仿制 / 修复 / 历史画笔（shader 里是 smoothstep(h·r, r)）不换算
+      // 仿制 / 修复 / 历史画笔（shader 里是 smoothstep(h·r, r)）按整笔累积换算，0.5 等值线比单个 mark 靠外
       final clone = migrateFixtureModel('pixel_clone').document.retouch.layers.single.strokes.first as RetouchStroke;
-      final v1 = ((v1FixtureJson('pixel_clone')['params'] as Map)['brushMarks'] as Map)['spot_removal'][0] as Map;
-      expect(clone.stroke.radius, closeTo((v1['radius'] as num) * 1200, 1e-9));
-      expect(clone.stroke.hardness, v1['hardness']);
+      final v1Marks = ((v1FixtureJson('pixel_clone')['params'] as Map)['brushMarks'] as Map)['spot_removal'] as List;
+      final v1 = v1Marks[0] as Map;
+      final r1200 = (v1['radius'] as num) * 1200, h1 = (v1['hardness'] as num).toDouble();
+      final (rWant, hWant, _) = v1StampStrokeTip(r1200.toDouble(), h1, _medianMarkSpacing(v1Marks, v1['createdAt']));
+      expect(clone.stroke.radius, closeTo(rWant, 1e-9));
+      expect(clone.stroke.hardness, closeTo(hWant, 1e-9));
+      expect(rWant * (1 + hWant) / 2, greaterThan(r1200 * (1 + h1) / 2 + 0.5));
       // CPU 路径（有 autoMask 或栅格基底）的笔尖也不换算
       final auto = migrateFixtureModel('local_brush_automask').document.locals.single;
       final v1Auto = ((v1FixtureJson('local_brush_automask')['params'] as Map)['locals'] as List)[0]['mask']['strokes'][0] as Map;
@@ -326,6 +342,69 @@ void main() {
       expect(h1, closeTo(hw, 1e-9));
     });
 
+    test('仿制 / 修复 / 历史画笔的一笔：v2 笔尖与 v1 一串 smoothstep mark 累积后的横截面 0.5 位置、斜率相同，端点缩进', () {
+      // 独立推一遍 v1（spot_remove.frag / healing.frag / history_brush.frag）：每个 mark
+      // mix(color, 源, 1 − smoothstep(h·r, r, d))，同一笔的偏移相同，原图权重 ∏(1 − gᵢ)。
+      // 间距取 v1 的 0.15·r；16 个相位、两侧各 40 个 mark
+      double g(double rho, double r, double h) {
+        if (h >= 0.999) return rho < r ? 1 : 0;
+        if (rho <= h * r) return 1;
+        if (rho >= r) return 0;
+        final t = (rho - h * r) / (r - h * r);
+        return 1 - t * t * (3 - 2 * t);
+      }
+
+      for (final (r, h) in [(30.0, 0.8), (21.6, 0.5), (14.4, 0.6), (40.0, 0.0), (24.0, 0.3)]) {
+        final spacing = 0.15 * r;
+        double acc(double d) {
+          var sum = 0.0;
+          for (var k = 0; k < 16; k++) {
+            var keep = 1.0;
+            for (var t = (k + 0.5) / 16 * spacing - 40 * spacing; t < 40 * spacing; t += spacing) {
+              keep *= 1 - g(math.sqrt(d * d + t * t), r, h);
+            }
+            sum += 1 - keep;
+          }
+          return sum / 16;
+        }
+
+        var d50 = 0.0;
+        for (var d = 0.0; d < r; d += 0.005) {
+          if (acc(d) <= 0.5) {
+            d50 = d;
+            break;
+          }
+        }
+        final slope = (acc(d50 - 0.2) - acc(d50 + 0.2)) / 0.4;
+        var e50 = 0.0;
+        for (var x = 0.0; x < r; x += 0.005) {
+          var keep = 1.0;
+          for (var t = 0.0; t < r; t += spacing) {
+            keep *= 1 - g(x + t, r, h);
+          }
+          if (1 - keep <= 0.5) {
+            e50 = x;
+            break;
+          }
+        }
+        final (rr, hh, trim) = v1StampStrokeTip(r, h, spacing);
+        final mid = rr * (1 + hh) / 2;
+        final v2Slope = 1.5 / (rr * (1 - hh));
+        final single = r * (1 + h) / 2;
+        final why = 'r $r h $h：v1 d50 $d50 斜率 $slope 端点 $e50，v2 中点 $mid 斜率 $v2Slope 缩进 $trim，单个 mark 的中点 $single';
+        expect(d50, greaterThan(single + 0.05 * r * (1 - h)), reason: '$why（累积应当让 0.5 等值线外扩）');
+        expect((mid - d50).abs(), lessThan(0.15), reason: why);
+        expect(v2Slope / slope, inInclusiveRange(0.85, 1.15), reason: why);
+        expect((mid - trim - e50).abs(), lessThan(0.2), reason: why);
+      }
+      // 硬边（step，不抗锯齿）：0.5 等值线仍在 r 附近，h' = 1，不缩进
+      final (rh, hh, th) = v1StampStrokeTip(30, 1.0, 4.5);
+      expect(rh, closeTo(30, 0.3));
+      expect((hh, th), (1.0, 0.0));
+      // 只有一个 mark：原样
+      expect(v1StampStrokeTip(30, 0.8, null), (30.0, 0.8, 0.0));
+    });
+
     test('局部画笔组件：栅格基底在前；基底之后的擦除变成 subtract 组件；autoMask → EdgeRefine', () {
       final sam = migrateFixtureModel('local_sam_source').document.locals.single;
       expect(sam.components[0], isA<RasterComponent>());
@@ -371,14 +450,48 @@ void main() {
         final keys = v1Targets.keys.toList()..sort();
         expect(layer.strokes, hasLength(keys.length), reason: name);
         for (var k = 0; k < keys.length; k++) {
-          final s = (layer.strokes[k] as RetouchStroke).stroke;
-          final want = v1Targets[keys[k]]!;
-          expect(s.points.length, want.length);
-          for (var i = 0; i < want.length; i++) {
-            final s6 = Vec2(want[i][0] * 1200, want[i][1] * 800);
-            final v1Out = chain.map(s6, from: GeoSpace.lensCorrected, to: GeoSpace.output)!;
-            expect(chain.toOutput(s.points[i])!.distanceTo(v1Out), lessThan(5e-3), reason: '$name ${keys[k]} #$i');
+          final rs = layer.strokes[k] as RetouchStroke;
+          final s = rs.stroke;
+          final want = [
+            for (final t in v1Targets[keys[k]]!)
+              chain.map(Vec2(t[0] * 1200, t[1] * 800), from: GeoSpace.lensCorrected, to: GeoSpace.output)!,
+          ];
+          final got = [for (final p in s.points.points) chain.toOutput(p)!];
+          if (rs.toolId == 'spotHeal' || want.length < 3) {
+            // 不缩进的笔画：点一一对应
+            expect(got.length, want.length, reason: '$name ${keys[k]}');
+            for (var i = 0; i < want.length; i++) {
+              expect(got[i].distanceTo(want[i]), lessThan(5e-3), reason: '$name ${keys[k]} #$i');
+            }
+            continue;
           }
+          // 仿制 / 修复 / 历史画笔两端按整笔累积缩进（v1StampStrokeTip）：中间的点是 v1 点的连续一段，
+          // 两个端点落在 v1 折线上，缩进量不超过 v1 半径的一半
+          double toLine(Vec2 p) {
+            var best = double.infinity;
+            for (var i = 0; i + 1 < want.length; i++) {
+              final a = want[i], ab = want[i + 1] - a;
+              final l2 = ab.dot(ab);
+              final t = l2 == 0 ? 0.0 : ((p - a).dot(ab) / l2).clamp(0.0, 1.0);
+              best = math.min(best, (p - (a + ab * t)).length);
+            }
+            return best;
+          }
+
+          for (final p in got) {
+            expect(toLine(p), lessThan(5e-3), reason: '$name ${keys[k]}：端点不在 v1 折线上');
+          }
+          expect(got.length, greaterThanOrEqualTo(2), reason: '$name ${keys[k]}：缩成了一个点');
+          if (got.length > 2) {
+            final first = want.indexWhere((p) => p.distanceTo(got[1]) < 5e-3);
+            expect(first, greaterThanOrEqualTo(1), reason: '$name ${keys[k]}');
+            for (var i = 1; i < got.length - 1; i++) {
+              expect(got[i].distanceTo(want[first + i - 1]), lessThan(5e-3), reason: '$name ${keys[k]} #$i');
+            }
+          }
+          final rOut = s.radius * (chain.similarityAt(s.points[s.points.length ~/ 2])?.scale ?? 1);
+          expect(got.first.distanceTo(want.first), lessThan(0.5 * rOut), reason: '$name ${keys[k]}：起点缩进');
+          expect(got.last.distanceTo(want.last), lessThan(0.5 * rOut), reason: '$name ${keys[k]}：终点缩进');
         }
       }
     });
@@ -402,7 +515,14 @@ void main() {
         from: GeoSpace.canonical,
         to: GeoSpace.lensCorrected,
       )!;
-      expect(rs.stroke.radius * sim.scale, closeTo((first['radius'] as num) * 1200, 1e-6));
+      // S6 里的半径按整笔累积换算（v1StampStrokeTip），再除以镜头局部尺度
+      final marks = ((json['params'] as Map)['brushMarks'] as Map)['spot_removal'] as List;
+      final (rWant, _, _) = v1StampStrokeTip(
+        (first['radius'] as num) * 1200.0,
+        (first['hardness'] as num).toDouble(),
+        _medianMarkSpacing(marks, first['createdAt']),
+      );
+      expect(rs.stroke.radius * sim.scale, closeTo(rWant, 1e-6));
       expect((rs.stroke.flow, rs.stroke.opacity), (1.0, 1.0));
     });
 
