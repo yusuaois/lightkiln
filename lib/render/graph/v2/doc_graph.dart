@@ -1,0 +1,482 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+
+import '../../../core/constants/math_constants.dart';
+import '../../../core/document/document.dart';
+import '../../../core/geometry/geometry_chain.dart';
+import '../../../core/models/lens_correction_params.dart';
+import '../../../core/registry/retouch_tools.dart';
+import '../../../persistence/codec_v2/codec_v2.dart';
+import '../../../retouch/retouch_runtime.dart';
+import '../shader_registry.dart';
+
+/// 新管线（§3.1.6）的节点种类。合成顺序固定：
+///
+/// 规范空间 C：Source → Denoise? → RetouchSegment… ══ Tap.retouched
+/// 输出空间 O：GeometryWarp → Develop ══ Tap.developed →
+///   每个局部调整：组件（CoverageRaster → CoverageWarp | AnalyticMask | RangeMask）→ MaskCompose
+///   ══ Tap.mask(id) → LocalApply → … → Sharpen? ══ Tap.full
+enum DocNodeKind {
+  source,
+  denoise,
+  retouchSegment,
+  geometryWarp,
+  develop,
+  coverageRaster,
+  coverageWarp,
+  analyticMask,
+  rangeMask,
+  maskCompose,
+  localApply,
+  sharpen,
+}
+
+/// 截断点：一个用途只能截掉渲染图末尾的一段（§3.1.6「用途与截断点」）
+@immutable
+final class DocTap {
+  final DocTapKind kind;
+
+  /// [DocTapKind.mask] 时的局部调整
+  final NodeId? local;
+
+  const DocTap._(this.kind, [this.local]);
+
+  static const retouched = DocTap._(DocTapKind.retouched);
+  static const developed = DocTap._(DocTapKind.developed);
+  static const full = DocTap._(DocTapKind.full);
+  const DocTap.mask(NodeId local) : this._(DocTapKind.mask, local);
+
+  /// 截断点在规范空间 C（否则在输出空间 O）
+  bool get canonical => kind == DocTapKind.retouched;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DocTap && other.kind == kind && other.local == local;
+
+  @override
+  int get hashCode => Object.hash(kind, local);
+
+  @override
+  String toString() => local == null ? kind.name : '${kind.name}(${local!.value})';
+}
+
+enum DocTapKind { retouched, developed, mask, full }
+
+/// 渲染图里的一个节点：只是描述（参数和指纹），执行在 `doc_executor.dart` 里按种类穷尽地 switch。
+/// 是否出现只由文档决定（[DocGraphBuilder]）
+sealed class DocNode {
+  const DocNode();
+
+  /// 在一份文档里唯一
+  String get id;
+  DocNodeKind get kind;
+
+  /// 参数指纹：与 LOD、区域无关（同一文档在各用途下清单一致）
+  int get fp;
+
+  /// 这个节点需要的 shader；执行前全部检查，缺一个整次渲染就失败
+  Set<ShaderId> get shaders;
+}
+
+/// 源图：规范空间 C 的金字塔层级（盒式降采样）。源图身份和分辨率属于 LOD，不进 fp
+final class DocSourceNode extends DocNode {
+  const DocSourceNode();
+  @override
+  String get id => 'source';
+  @override
+  DocNodeKind get kind => DocNodeKind.source;
+  @override
+  int get fp => 0;
+  @override
+  Set<ShaderId> get shaders => const {};
+}
+
+/// GPU 降噪（在 C 里，修饰层之前）
+final class DocDenoiseNode extends DocNode {
+  /// 0..1
+  final double luma;
+  final double color;
+  const DocDenoiseNode({required this.luma, required this.color});
+  @override
+  String get id => 'denoise';
+  @override
+  DocNodeKind get kind => DocNodeKind.denoise;
+  @override
+  int get fp => Object.hash(luma, color);
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.denoise};
+}
+
+/// 修饰层的一段（§3.1.8 依赖分段）：段里的笔画都读「段输入」，读取区域与同段更早笔画的目标
+/// 不相交，所以结果与严格逐笔执行相同
+final class RetouchSegmentNode extends DocNode {
+  final RetouchLayer layer;
+  final int index;
+  final List<RetouchStroke> strokes;
+  final bool firstOfLayer;
+  final bool lastOfLayer;
+
+  /// 段里历史画笔引用的快照的指纹（快照内容变了，这一段也要重算）
+  final List<int> snapshotFps;
+
+  const RetouchSegmentNode({
+    required this.layer,
+    required this.index,
+    required this.strokes,
+    required this.firstOfLayer,
+    required this.lastOfLayer,
+    this.snapshotFps = const [],
+  });
+
+  @override
+  String get id => 'retouch:${layer.id.value}:$index';
+  @override
+  DocNodeKind get kind => DocNodeKind.retouchSegment;
+  @override
+  int get fp => Object.hash(
+    layer.opacity,
+    firstOfLayer,
+    lastOfLayer,
+    Object.hashAll([for (final s in strokes) s.fp]),
+    Object.hashAll(snapshotFps),
+  );
+  @override
+  Set<ShaderId> get shaders => {
+    for (final s in strokes) ...?retouchRuntimeFor(s.toolId)?.shaders,
+  };
+}
+
+/// 一次几何 warp：K⁻¹·O⁻¹·H⁻¹·L⁻¹ 一次采样 + TCA + 暗角增益
+final class GeometryWarpNode extends DocNode {
+  final GeometryChain chain;
+
+  /// 镜头的颜色部分（TCA、暗角）；几何部分在 [chain] 里
+  final LensCorrectionParams lens;
+  const GeometryWarpNode(this.chain, this.lens);
+  @override
+  String get id => 'warp';
+  @override
+  DocNodeKind get kind => DocNodeKind.geometryWarp;
+  @override
+  int get fp => Object.hash(
+    chain.fp,
+    lens.isCaActive,
+    lens.isCaActive ? Object.hash(lens.caRed, lens.caBlue) : 0,
+    lens.vignettingEnabled,
+    lens.vignettingEnabled
+        ? Object.hash(lens.vignettingK1, lens.vignettingK2, lens.vignettingK3)
+        : 0,
+  );
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.geometryWarp};
+}
+
+/// 全局调色（在 O 里，几何之后）。颗粒在输出 L0 全局坐标上生成
+final class DocDevelopNode extends DocNode {
+  final DevelopParams params;
+
+  /// 颗粒尺寸的参考高度（L0 像素，源图高度）
+  final int grainRefHeight;
+  const DocDevelopNode(this.params, this.grainRefHeight);
+  @override
+  String get id => 'develop';
+  @override
+  DocNodeKind get kind => DocNodeKind.develop;
+
+  /// develop pass 用到的字段：编码后去掉降噪、锐化（它们各有节点）求哈希，不手挑字段
+  @override
+  int get fp {
+    final tree = DocumentEncoder.write().develop(params)
+      ..removeWhere((k, _) => k.startsWith('denoise') || k.startsWith('sharpen'));
+    return (TreeHasher()
+          ..add('develop')
+          ..add(tree)
+          ..add(grainRefHeight))
+        .value;
+  }
+
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.develop};
+}
+
+/// 画笔组件在 C 里的覆盖率
+final class CoverageRasterNode extends DocNode {
+  final NodeId local;
+  final BrushComponent component;
+  const CoverageRasterNode(this.local, this.component);
+  @override
+  String get id => 'cov:${local.value}:${component.id.value}';
+  @override
+  DocNodeKind get kind => DocNodeKind.coverageRaster;
+  @override
+  int get fp => component.fp;
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.dabCoverage};
+}
+
+/// C 里的覆盖率（画笔组件的光栅化结果，或栅格组件）经 geometry_warp 的单通道模式到 O
+final class CoverageWarpNode extends DocNode {
+  final NodeId local;
+  final MaskComponent component;
+  final GeometryChain chain;
+  const CoverageWarpNode(this.local, this.component, this.chain);
+  @override
+  String get id => 'covWarp:${local.value}:${component.id.value}';
+  @override
+  DocNodeKind get kind => DocNodeKind.coverageWarp;
+  @override
+  int get fp => Object.hash(component.fp, chain.fp);
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.geometryWarp};
+}
+
+/// 线性 / 径向渐变：在 O 里解析求值，锚点由 GeometryChain 前向映射（D2）
+final class AnalyticMaskNode extends DocNode {
+  final NodeId local;
+  final MaskComponent component;
+  final GeometryChain chain;
+  const AnalyticMaskNode(this.local, this.component, this.chain);
+  @override
+  String get id => 'analytic:${local.value}:${component.id.value}';
+  @override
+  DocNodeKind get kind => DocNodeKind.analyticMask;
+  @override
+  int get fp => Object.hash(component.fp, chain.fp);
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.maskCompose};
+}
+
+/// 明亮度范围：读 Tap.developed
+final class RangeMaskNode extends DocNode {
+  final NodeId local;
+  final LuminanceRangeComponent component;
+  const RangeMaskNode(this.local, this.component);
+  @override
+  String get id => 'range:${local.value}:${component.id.value}';
+  @override
+  DocNodeKind get kind => DocNodeKind.rangeMask;
+  @override
+  int get fp => component.fp;
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.rangeMask};
+}
+
+/// 按顺序组合一个局部调整的组件（加 / 减 / 交、opacity），再做反相和数量 ══ Tap.mask(id)
+final class MaskComposeNode extends DocNode {
+  final LocalAdjustment local;
+
+  /// 参与组合的组件（已启用、能读懂），按文档顺序
+  final List<MaskComponent> components;
+  const MaskComposeNode(this.local, this.components);
+  @override
+  String get id => 'compose:${local.id.value}';
+  @override
+  DocNodeKind get kind => DocNodeKind.maskCompose;
+  @override
+  int get fp => Object.hash(
+    local.amount,
+    local.invert,
+    Object.hashAll([for (final c in components) c.fp]),
+  );
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.maskCompose};
+}
+
+/// 局部调整的参数效果（`local_apply.frag`）
+final class LocalApplyNode extends DocNode {
+  final LocalAdjustment local;
+  final ParamsEffect effect;
+  const LocalApplyNode(this.local, this.effect);
+  @override
+  String get id => 'apply:${local.id.value}';
+  @override
+  DocNodeKind get kind => DocNodeKind.localApply;
+  @override
+  int get fp => Object.hashAll([
+    for (final e in effect.params.values.entries) Object.hash(e.key, e.value),
+  ]);
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.localApply};
+}
+
+/// 锐化（在 O 里，最后）。半径按 LOD 缩放（§3.5.10）
+final class DocSharpenNode extends DocNode {
+  /// 0..1
+  final double amount;
+
+  /// L0 像素
+  final double radius;
+
+  /// 0..1
+  final double masking;
+  const DocSharpenNode({required this.amount, required this.radius, required this.masking});
+  @override
+  String get id => 'sharpen';
+  @override
+  DocNodeKind get kind => DocNodeKind.sharpen;
+  @override
+  int get fp => Object.hash(amount, radius, masking);
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.sharpen};
+}
+
+/// 只从文档构建的渲染图（按执行顺序的节点列表 + 各截断点的位置）
+@immutable
+final class DocGraph {
+  final EditDocument doc;
+  final List<DocNode> nodes;
+
+  /// [DocTap.retouched] / [DocTap.developed] 截到第几个节点（不含）
+  final int retouchedEnd;
+  final int developedEnd;
+
+  /// [DocTap.mask] 截到第几个节点（不含）：这个局部调整的 MaskCompose 之后
+  final Map<NodeId, int> maskEnd;
+
+  const DocGraph(this.doc, this.nodes, this.retouchedEnd, this.developedEnd, this.maskEnd);
+
+  /// 截断点之前（含）要执行的节点：只截掉末尾一段
+  List<DocNode> nodesFor(DocTap tap) => switch (tap.kind) {
+    DocTapKind.retouched => nodes.sublist(0, retouchedEnd),
+    DocTapKind.developed => nodes.sublist(0, developedEnd),
+    DocTapKind.mask => nodes.sublist(
+      0,
+      maskEnd[tap.local] ??
+          (throw ArgumentError('文档里没有生效的局部调整 ${tap.local?.value}')),
+    ),
+    DocTapKind.full => nodes,
+  };
+
+  int get fp => Object.hashAll(nodes.map((n) => Object.hash(n.kind, n.id, n.fp)));
+
+  Set<ShaderId> shadersFor(DocTap tap) => {
+    for (final n in nodesFor(tap)) ...n.shaders,
+  };
+}
+
+/// 构造新管线渲染图的唯一入口：只看文档。调用方不传 program，也不传「要不要某个 pass」的开关
+abstract final class DocGraphBuilder {
+  static DocGraph build(EditDocument doc) {
+    final nodes = <DocNode>[const DocSourceNode()];
+    final d = doc.develop;
+    if (d.denoiseLuma > kParamEpsilon || d.denoiseColor > kParamEpsilon) {
+      nodes.add(DocDenoiseNode(luma: d.denoiseLuma / 100.0, color: d.denoiseColor / 100.0));
+    }
+    _placeRetouch(doc, nodes);
+    final retouchedEnd = nodes.length;
+
+    final chain = doc.chain;
+    nodes.add(GeometryWarpNode(chain, doc.geometry.lens));
+    nodes.add(DocDevelopNode(d, doc.source.height));
+    final developedEnd = nodes.length;
+
+    final maskEnd = <NodeId, int>{};
+    _placeLocals(doc, chain, nodes, maskEnd);
+
+    if (d.sharpenAmount > kParamEpsilon) {
+      nodes.add(
+        DocSharpenNode(
+          amount: d.sharpenAmount / 100.0,
+          radius: d.sharpenRadius,
+          masking: d.sharpenMasking / 100.0,
+        ),
+      );
+    }
+    return DocGraph(doc, List.unmodifiable(nodes), retouchedEnd, developedEnd, maskEnd);
+  }
+
+  /// 修饰层：每层按依赖分段（§3.1.8）。读不懂的笔画、未知工具、不能渲染的笔画（快照缺失的历史画笔、
+  /// 还没选源点的污点修复）跳过，数据保留
+  static void _placeRetouch(EditDocument doc, List<DocNode> nodes) {
+    for (final layer in doc.retouch.layers) {
+      if (layer.isPlaceholder || !layer.enabled || layer.opacity <= 0) continue;
+      final strokes = <RetouchStroke>[
+        for (final s in layer.strokes)
+          if (s is RetouchStroke && !s.stroke.points.isEmpty && _renderable(s, doc)) s,
+      ];
+      if (strokes.isEmpty) continue;
+      final segments = segmentRetouchStrokes(strokes);
+      for (var i = 0; i < segments.length; i++) {
+        final seg = segments[i];
+        nodes.add(
+          RetouchSegmentNode(
+            layer: layer,
+            index: i,
+            strokes: seg,
+            firstOfLayer: i == 0,
+            lastOfLayer: i == segments.length - 1,
+            snapshotFps: [
+              for (final s in seg)
+                if (s.data case HistoryToolData(:final snapshotId?))
+                  doc.snapshots[snapshotId]?.fp ?? 0,
+            ],
+          ),
+        );
+      }
+    }
+  }
+
+  static bool _renderable(RetouchStroke s, EditDocument doc) =>
+      retouchRuntimeFor(s.toolId)?.canRender(s, doc) ?? false;
+
+  /// 局部调整的生效位置只在这里决定（现在：develop 之后、锐化之前，`LocalStage.postDevelop`）
+  static void _placeLocals(
+    EditDocument doc,
+    GeometryChain chain,
+    List<DocNode> nodes,
+    Map<NodeId, int> maskEnd,
+  ) {
+    for (final local in doc.locals) {
+      if (local.isPlaceholder || !local.enabled || local.amount <= 0) continue;
+      // 5b 只有参数效果；H2（HistoryRestoreEffect）的节点在阶段 6b，读不懂的效果禁用
+      final effect = local.effect;
+      if (effect is! ParamsEffect || effect.params.isNeutral) continue;
+      final comps = [
+        for (final c in local.components)
+          if (c.enabled && c is! UnknownComponent) c,
+      ];
+      if (comps.isEmpty) continue;
+      for (final c in comps) {
+        switch (c) {
+          case BrushComponent():
+            nodes.add(CoverageRasterNode(local.id, c));
+            nodes.add(CoverageWarpNode(local.id, c, chain));
+          case RasterComponent():
+            nodes.add(CoverageWarpNode(local.id, c, chain));
+          case LinearGradientComponent() || RadialGradientComponent():
+            nodes.add(AnalyticMaskNode(local.id, c, chain));
+          case LuminanceRangeComponent():
+            nodes.add(RangeMaskNode(local.id, c));
+          case UnknownComponent():
+            break;
+        }
+      }
+      nodes.add(MaskComposeNode(local, comps));
+      maskEnd[local.id] = nodes.length;
+      nodes.add(LocalApplyNode(local, effect));
+    }
+  }
+}
+
+/// 依赖分段（§3.1.8）：第 k 笔的读取区域与当前段里已有笔画的目标相交，就从第 k 笔开新段。
+/// 段内的笔画都读段输入；它们读的区域没有被同段更早的笔画写过，所以结果与严格逐笔执行相同。
+///
+/// 复杂度 O(笔画数 × 段长)；阶段 6 换成规范空间的均匀网格索引
+List<List<RetouchStroke>> segmentRetouchStrokes(List<RetouchStroke> strokes) {
+  final out = <List<RetouchStroke>>[];
+  var current = <RetouchStroke>[];
+  final targets = <ui.Rect>[];
+  for (final s in strokes) {
+    final read = retouchRuntimeFor(s.toolId)?.readFootprint(s);
+    if (read != null && targets.any((t) => t.overlaps(read))) {
+      out.add(current);
+      current = [];
+      targets.clear();
+    }
+    current.add(s);
+    targets.add(retouchTargetBounds(s));
+  }
+  if (current.isNotEmpty) out.add(current);
+  return out;
+}
