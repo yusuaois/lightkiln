@@ -45,6 +45,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import 'package:e4pix/brushes/clone_stamp/clone_stamp_model.dart';
 import 'package:e4pix/brushes/dodge_burn/dodge_burn_model.dart';
 import 'package:e4pix/brushes/shared/stamp/stamp_mark.dart';
 import 'package:e4pix/brushes/sponge/sponge_model.dart';
@@ -286,6 +287,28 @@ List<(ui.Rect, RetouchStroke)> retouchWindows(EditDocument doc, {double pad = 3}
   return n == 0 ? (x: 0, y: 0, n: 0) : (x: sx / n, y: sy / n, n: n);
 }
 
+/// 仿制一笔的覆盖率在 [win] 里还原：c = ⟨A − T, S − T⟩ / |S − T|²（RGB，0..255）。[a] 画了这一笔，
+/// [s] 足迹里全部换成源，[t] 没有这一笔。|S − T| < 40 的像素不可靠（valid = false）；窗口外都是 false
+({List<bool> inside, List<bool> valid}) stampCoverage(Rgba8 a, Rgba8 s, Rgba8 t, ui.Rect win) {
+  final n = a.w * a.h;
+  final inside = List<bool>.filled(n, false), valid = List<bool>.filled(n, false);
+  for (var y = math.max(0, win.top.floor()); y < math.min(a.h, win.bottom.ceil()); y++) {
+    for (var x = math.max(0, win.left.floor()); x < math.min(a.w, win.right.ceil()); x++) {
+      final i = y * a.w + x;
+      var dot = 0.0, n2 = 0.0;
+      for (var c = 0; c < 3; c++) {
+        final d = (s.px[i * 4 + c] - t.px[i * 4 + c]).toDouble();
+        dot += (a.px[i * 4 + c] - t.px[i * 4 + c]) * d;
+        n2 += d * d;
+      }
+      if (n2 < 40 * 40) continue;
+      valid[i] = true;
+      inside[i] = dot / n2 > 0.5;
+    }
+  }
+  return (inside: inside, valid: valid);
+}
+
 /// 笔画在输出里的外包：每个点前向映射，半径按该点的局部缩放；有点没有像时为 null
 ui.Rect? outputFootprint(EditDocument doc, Stroke s) {
   final chain = doc.chain;
@@ -510,6 +533,8 @@ void main() {
         final offs = <int, (Rgba8, Rgba8)>{};
         var worst = 0.0, checked = 0, uncropped = 0, clipped = 0;
         var worstTool = '';
+        var worstIou = 1.0, minArea = double.infinity, maxArea = 0.0;
+        var worstIouInfo = '';
         for (var i = 0; i < math.min(v1Strokes.length, v2Strokes.length); i++) {
           final (_, _, _, id, marks) = v1Strokes[i];
           final (layer, s) = v2Strokes[i];
@@ -564,6 +589,65 @@ void main() {
             worstTool =
                 '${s.toolId} n=${c1.n}/${c2.n}，v1 (${c1.x.toStringAsFixed(1)}, ${c1.y.toStringAsFixed(1)}) / v2 (${c2.x.toStringAsFixed(1)}, ${c2.y.toStringAsFixed(1)})';
           }
+
+          // 宽度（§3.5.13 第 5 条）：仿制 / 修复的足迹覆盖率 {c > 0.5} 的 IoU 和面积比。两边都按仿制
+          // 渲染：修复的颜色来源不同，但每个像素被改动的权重（v1 逐 mark 累积的 1 − ∏(1 − gᵢ)、v2 光栅化的
+          // 覆盖率）与仿制相同。噪声源图上 c = ⟨A − T, S − T⟩ / |S − T|²：T 不画这一笔，A 按仿制画这一笔，
+          // S 是同一笔半径 ×2、硬边时的结果（足迹里每个像素都换成了源）；|S − T| 太小的像素不参与
+          if (id == 'spot_removal' || id == 'healing') {
+            List<StampMark> asClone(List<StampMark> ms, {double scale = 1, double? hardness}) => [
+              for (final m in ms)
+                SpotMark(
+                  source: m.source,
+                  target: m.target,
+                  createdAt: m.createdAt,
+                  radius: m.radius * scale,
+                  hardness: hardness ?? m.hardness,
+                ),
+            ];
+            Future<Rgba8> v2Clone(Stroke st) => renderV2(
+              v2Doc.copyWith(
+                retouch: RetouchStack(
+                  layers: [
+                    layer.copyWith(
+                      strokes: [RetouchStroke(stroke: st, toolId: 'clone', toolVersion: 1, data: s.data)],
+                    ),
+                  ],
+                ),
+              ),
+              src: noise,
+            );
+            final cov1 = stampCoverage(
+              await renderV1(v1Doc.copyWith(brushMarks: {'spot_removal': asClone(marks)}), src: noise),
+              await renderV1(
+                v1Doc.copyWith(brushMarks: {'spot_removal': asClone(marks, scale: 2, hardness: 1)}),
+                src: noise,
+              ),
+              off1,
+              win,
+            );
+            final cov2 = stampCoverage(
+              await v2Clone(s.stroke),
+              await v2Clone(s.stroke.copyWith(radius: s.stroke.radius * 2, hardness: 1)),
+              off2,
+              win,
+            );
+            final valid = [for (var k = 0; k < cov1.valid.length; k++) cov1.valid[k] && cov2.valid[k]];
+            final u = iou(cov1.inside, cov2.inside, a1.w, a1.h, valid: valid);
+            var n1 = 0, n2 = 0;
+            for (var k = 0; k < valid.length; k++) {
+              if (!valid[k]) continue;
+              if (cov1.inside[k]) n1++;
+              if (cov2.inside[k]) n2++;
+            }
+            final area = n1 == 0 ? 0.0 : n2 / n1;
+            if (u < worstIou) {
+              worstIou = u;
+              worstIouInfo = '${s.toolId}，面积比 v2 / v1 ${area.toStringAsFixed(3)}';
+            }
+            minArea = math.min(minArea, area);
+            maxArea = math.max(maxArea, area);
+          }
         }
         report.add(
           '修饰：$checked 笔，足迹质心最大误差 ${worst.toStringAsFixed(2)} px（$worstTool）'
@@ -572,6 +656,15 @@ void main() {
         );
         check(checked, greaterThan(0), reason: '$name：没有可比较的修饰笔画');
         check(worst, lessThanOrEqualTo(1.0), reason: '$name：修饰质心误差 $worst px');
+        if (maxArea > 0) {
+          report.add(
+            '仿制 / 修复足迹 {c > 0.5} IoU（最小）${worstIou.toStringAsFixed(3)}（$worstIouInfo），'
+            '面积比 ${minArea.toStringAsFixed(3)}–${maxArea.toStringAsFixed(3)}',
+          );
+          check(worstIou, greaterThanOrEqualTo(0.9), reason: '$name：仿制 / 修复足迹 IoU $worstIou');
+          check(minArea, greaterThanOrEqualTo(0.9), reason: '$name：仿制 / 修复足迹面积比 $minArea');
+          check(maxArea, lessThanOrEqualTo(1.1), reason: '$name：仿制 / 修复足迹面积比 $maxArea');
+        }
 
         // G1：在真实内容上看修复区域的颜色
         final r2 = await renderV2(doc.copyWith(retouch: RetouchStack.empty));
