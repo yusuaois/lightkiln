@@ -4,6 +4,10 @@
 //   E4PIX_RAW_LIB      e4pix_raw 动态库的路径（Windows：build/windows/x64/runner/<配置>/e4pix_raw.dll）
 //   E4PIX_RAW_SAMPLES  放 RAW 样张的目录（至少包括竖拍 flip 5 / 6、像素非方形的 D1X、Fuji SuperCCD）
 // 直接用 dart:ffi 绑定调库（RawBridge 按平台名字找库，测试里找不到）。
+//
+// Android 真机（§3.5.11 决定 6）：环境变量传不进去，同名的 --dart-define 也可以，库名用
+// libe4pix_raw.so（随 app 打包）：
+//   flutter run test/raw_bridge_s0_test.dart -d <设备> --dart-define=E4PIX_RAW_LIB=libe4pix_raw.so //     --dart-define=E4PIX_RAW_SAMPLES=/sdcard/Android/data/com.yusuaois.e4pix.debug/files/s0
 
 import 'dart:ffi';
 import 'dart:io';
@@ -15,8 +19,13 @@ import 'package:path/path.dart' as p;
 import 'package:e4pix/native/raw_bridge_bindings.dart';
 
 void main() {
-  final lib = Platform.environment['E4PIX_RAW_LIB'];
-  final samples = Platform.environment['E4PIX_RAW_SAMPLES'];
+  String? env(String name, String defined) =>
+      Platform.environment[name] ?? (defined.isEmpty ? null : defined);
+  final lib = env('E4PIX_RAW_LIB', const String.fromEnvironment('E4PIX_RAW_LIB'));
+  final samples = env(
+    'E4PIX_RAW_SAMPLES',
+    const String.fromEnvironment('E4PIX_RAW_SAMPLES'),
+  );
   final skip = lib == null || samples == null
       ? '设置 E4PIX_RAW_LIB 和 E4PIX_RAW_SAMPLES 才运行（需要 native 库和样张）'
       : null;
