@@ -23,8 +23,8 @@ final shaderWarmupProvider = FutureProvider<void>((ref) async {
   await ref.watch(shaderRegistryProvider.future);
 });
 
-/// 管道渲染完成计数器每次 full-pipeline 渲染产出新帧 +1
-/// spot removal overlay 用它感知"已提交的笔画已管线合成完毕"，然后清除本地预览
+/// 整图预览渲染完成计数器：主预览或裁剪编辑每出一帧 +1（对比原图不计）。
+/// 性能脚本用它等「这一帧出来了」；overlay 判断提交是否已上屏用 [lastRenderedDocumentProvider]
 class RenderedPreviewGenerationNotifier extends Notifier<int> {
   @override
   int build() => 0;
@@ -36,7 +36,7 @@ final renderedPreviewGenerationProvider =
       RenderedPreviewGenerationNotifier.new,
     );
 
-/// 最后一次整图预览渲染的文档（[renderedPreviewGenerationProvider] 递增时更新）。
+/// 最后一次主预览（`DocPurpose.viewport`）渲染的文档，与 developOutputProvider 同时更新。
 /// overlay 用它判断「包含这次提交的那一帧是否已经出来」，再清掉自己的临时预览
 class LastRenderedDocumentNotifier extends Notifier<EditDocument?> {
   @override

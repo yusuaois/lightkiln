@@ -149,10 +149,17 @@ final class StrokeRasterizer {
     }
   }
 
-  /// [strokes] 在 [frame] 上的覆盖率图（调用方持有）
-  Future<ui.Image> rasterize(RasterFrame frame, Iterable<Stroke> strokes) async {
+  /// [strokes] 在 [frame] 上的覆盖率图（调用方持有）。
+  ///
+  /// [base]：同一个 [frame] 上前面那些笔画的覆盖率图，接着往上画。笔画按顺序合成进画布，画布与中间图
+  /// 都是 8 位，所以结果与把前面的笔画和 [strokes] 一起从头画相同（跨次渲染的覆盖率缓存靠这一点）
+  Future<ui.Image> rasterize(RasterFrame frame, Iterable<Stroke> strokes, {ui.Image? base}) async {
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
+    if (base != null) {
+      assert(base.width == frame.width && base.height == frame.height);
+      canvas.drawImage(base, ui.Offset.zero, ui.Paint()..blendMode = ui.BlendMode.src);
+    }
     paintCoverage(canvas, frame, strokes);
     final pic = recorder.endRecording();
     try {

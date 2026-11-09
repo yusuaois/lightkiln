@@ -52,10 +52,14 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
 
   bool _hasWarmedUp = false;
 
-  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders);
+  /// 跨次缓存修饰层结果和画笔覆盖率：调色、画一笔、撤销时不用从头算（阶段 6 前的过渡）
+  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cacheAcrossRenders: true);
 
-  /// 对比原图只显示，不更新 overlay 用的预览输出和渲染代数
+  /// 主预览：overlay 从它取输出图（修饰工具的涂抹示意）
   bool get _publishes => widget.purpose == DocPurpose.viewport;
+
+  /// 渲染代数（「这一帧出来了」）：主预览和裁剪编辑都发；对比原图不发
+  bool get _countsFrames => widget.purpose != DocPurpose.compareBefore;
 
   @override
   void initState() {
@@ -67,9 +71,12 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
   void didUpdateWidget(MultiPassPreview old) {
     super.didUpdateWidget(old);
     if (old.shaders != widget.shaders) {
-      _executor = DocRenderExecutor(widget.shaders);
+      _executor.dispose();
+      _executor = DocRenderExecutor(widget.shaders, cacheAcrossRenders: true);
     }
     if (old.sourceImage != widget.sourceImage) {
+      // 源图身份里有 identityHashCode，换图后不留旧图的检查点
+      _executor.clearCache();
       _hasWarmedUp = false;
       if (_publishes) ref.read(developOutputProvider.notifier).update(null);
     }
@@ -86,6 +93,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
   @override
   void dispose() {
     _rendered?.dispose();
+    _executor.dispose();
     super.dispose();
   }
 
@@ -121,13 +129,16 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       final old = _rendered;
       setState(() => _rendered = result.image);
       old?.dispose();
+      if (_countsFrames && !_publishes) {
+        ref.read(renderedPreviewGenerationProvider.notifier).increment();
+      }
       if (!_publishes) return;
 
       // overlay（修饰工具的涂抹预览）从显示中的输出图取内容
       ref.read(developOutputProvider.notifier).update(result.image.clone());
       ref.read(lastRenderedDocumentProvider.notifier).set(doc);
 
-      // 递增渲染代数，通知 overlay / 性能脚本「这一帧已经出来了」
+      // 递增渲染代数，通知 overlay / 超清 / 性能脚本「这一帧已经出来了」
       ref.read(renderedPreviewGenerationProvider.notifier).increment();
 
       // 首次渲染后按节点类型后台预热（内容不重要，只需一张纹理作 sampler）

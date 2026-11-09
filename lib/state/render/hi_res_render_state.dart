@@ -121,6 +121,8 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
           purpose: DocPurpose.viewport,
           source: CanonicalSource(src, params.source),
           outputLod: targetLevel,
+          // 输入变了（_invalidate）就放弃：L0 一次要好几秒，画完也是过时的，还挡住预览的 pass
+          isCancelled: () => _disposed || gen != _gen,
         ),
       );
       if (_disposed || gen != _gen) {
@@ -141,6 +143,8 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       state = HiResRenderState(levels: levels);
       _renderedSource = src;
       _renderedParams = params;
+    } on DocRenderCancelled {
+      // 输入变了：finally 里按最新的输入重排
     } catch (e) {
       debugPrint('[HiResRender] failed: $e');
     } finally {

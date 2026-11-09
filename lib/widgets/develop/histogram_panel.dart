@@ -99,7 +99,8 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   final _debounce = Debouncer();
   bool _computing = false;
   ProviderSubscription<bool>? _dragSub;
-  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders);
+  /// 跨次缓存修饰层和画笔覆盖率：每次编辑后重算直方图时不用从头画所有笔画
+  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cacheAcrossRenders: true);
 
   @override
   void initState() {
@@ -118,7 +119,10 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   void didUpdateWidget(LiveHistogramPanel old) {
     super.didUpdateWidget(old);
     if (old.shaders != widget.shaders) {
-      _executor = DocRenderExecutor(widget.shaders);
+      _executor.dispose();
+      _executor = DocRenderExecutor(widget.shaders, cacheAcrossRenders: true);
+    } else if (old.sourceImage != widget.sourceImage) {
+      _executor.clearCache();
     }
     if (!identical(old.params, widget.params) ||
         old.sourceImage != widget.sourceImage ||
@@ -133,6 +137,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   void dispose() {
     _debounce.dispose();
     _dragSub?.close();
+    _executor.dispose();
     super.dispose();
   }
 

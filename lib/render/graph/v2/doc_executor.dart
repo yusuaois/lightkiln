@@ -16,6 +16,7 @@ import '../../curve_baker.dart';
 import '../../develop_uniforms.dart';
 import '../../raster/stroke_rasterizer.dart';
 import '../shader_registry.dart';
+import 'coverage_cache.dart';
 import 'doc_graph.dart';
 import 'doc_purposes.dart';
 import 'named_uniforms.dart';
@@ -75,6 +76,10 @@ class DocRenderRequest {
   /// 测试钩子：给不由调用方决定 LOD 的用途（导出等）指定输出 LOD，做同 LOD 像素对比
   final int? debugOutputLod;
 
+  /// 返回 true 时尽快放弃这次渲染（在节点之间检查），以 [DocRenderCancelled] 结束。
+  /// 超清（L0 一次要好几秒）在文档又变了时用它让出 GPU，不再画完一份已经过时的结果
+  final bool Function()? isCancelled;
+
   const DocRenderRequest({
     required this.document,
     required this.purpose,
@@ -83,7 +88,16 @@ class DocRenderRequest {
     this.maskLocal,
     this.canonicalFrame,
     @visibleForTesting this.debugOutputLod,
+    this.isCancelled,
   });
+}
+
+/// 渲染被 [DocRenderRequest.isCancelled] 取消
+class DocRenderCancelled implements Exception {
+  const DocRenderCancelled();
+
+  @override
+  String toString() => 'DocRenderCancelled';
 }
 
 /// 清单里的一个节点
@@ -190,7 +204,34 @@ class DocRenderExecutor {
   final ShaderRegistry shaders;
   late final StrokeRasterizer _raster = StrokeRasterizer(shaders);
 
-  DocRenderExecutor(this.shaders);
+  /// 跨次渲染保留中间结果（整图预览用；5c 的过渡措施，阶段 6 由按 tile 的 TileKey 缓存取代）：
+  /// - `retouched` 检查点（源图 → 降噪 → 修饰层的结果）：改调色、局部调整、撤销时修饰层不用重算
+  ///   （S8 场景里 100 笔仿制约 1 s）。键 = 这几个节点的指纹 + 快照 id + 源图身份 + 规范 frame；
+  /// - 画笔组件的覆盖率（[CoverageCache]）：只补画新增的笔画，撤销时从较短的前缀补画。
+  /// 两者的结果都与从头渲染相同（retouch_checkpoint_test、coverage_cache_test）
+  final bool cacheAcrossRenders;
+  (int, ui.Image)? _retouched;
+  final _coverage = CoverageCache();
+
+  /// 用上 `retouched` 检查点的次数（测试用）
+  @visibleForTesting
+  int debugRetouchedHits = 0;
+
+  /// 覆盖率缓存的统计（测试用）
+  @visibleForTesting
+  CoverageCache get debugCoverageCache => _coverage;
+
+  DocRenderExecutor(this.shaders, {this.cacheAcrossRenders = false});
+
+  /// 丢掉缓存的中间结果（换了源图时调用；之后照常可用）
+  void clearCache() {
+    _retouched?.$2.dispose();
+    _retouched = null;
+    _coverage.clear();
+  }
+
+  /// 释放缓存的中间结果（[cacheAcrossRenders] 时由持有者在不用时调用）
+  void dispose() => clearCache();
 
   /// 不执行，只给出这份文档在这个用途下的清单（契约测试用）
   static DocManifest plan(
@@ -224,7 +265,12 @@ class DocRenderExecutor {
     ),
   };
 
-  Future<DocRenderResult> render(DocRenderRequest req) async {
+  Future<DocRenderResult> render(DocRenderRequest req) =>
+      _render(req, cache: cacheAcrossRenders);
+
+  /// 快照子图、污点修复选源的子渲染不用缓存（它们的规范 frame 和修饰层与主图不同，会把主图的
+  /// 检查点挤掉）
+  Future<DocRenderResult> _render(DocRenderRequest req, {required bool cache}) async {
     final spec = req.purpose.spec;
     assert(
       req.source.info.sameGrid(req.document.source),
@@ -257,7 +303,25 @@ class DocRenderExecutor {
 
     // 读的规范层比 canonicalLodFor 细一层时，warp 在输出像素足迹里 2×2 超采样
     final supersample = k != null && chain.warpSourceLodFor(k) < chain.canonicalLodFor(k);
-    final run = _Run(this, doc, chain, req.source, canonFrame, k ?? 0, supersample);
+    if (cache) {
+      _coverage.beginRender();
+      // 文档里已经没有的画笔组件不再占缓存
+      _coverage.retainOnly({
+        for (final n in graph.nodes)
+          if (n is CoverageRasterNode) n.id,
+      });
+    }
+    final run = _Run(
+      this,
+      doc,
+      chain,
+      req.source,
+      canonFrame,
+      k ?? 0,
+      supersample,
+      cache: cache,
+      cancelled: req.isCancelled,
+    );
     try {
       final image = await run.execute(nodes, tap);
       final manifest = DocManifest(
@@ -395,7 +459,8 @@ class DocRenderExecutor {
       math.max(1, (src.width * scale).round()),
       math.max(1, (src.height * scale).round()),
     );
-    final res = await render(
+    final res = await _render(
+      cache: false,
       DocRenderRequest(
         document: below,
         purpose: DocPurpose.historySnapshot,
@@ -428,7 +493,27 @@ class _Run {
   final int k;
   final bool supersample;
 
-  _Run(this.ex, this.doc, this.chain, this.source, this.canonFrame, this.k, this.supersample);
+  /// 用执行器的跨次缓存（[DocRenderExecutor.cacheAcrossRenders]）
+  final bool cache;
+  final bool Function()? cancelled;
+
+  _Run(
+    this.ex,
+    this.doc,
+    this.chain,
+    this.source,
+    this.canonFrame,
+    this.k,
+    this.supersample, {
+    this.cache = false,
+    this.cancelled,
+  });
+
+  void _checkCancelled() {
+    if (cancelled?.call() ?? false) throw const DocRenderCancelled();
+  }
+
+
 
   final executed = <DocNode>[];
   ui.Image? _canon;
@@ -450,9 +535,41 @@ class _Run {
     set(v);
   }
 
+  /// 修饰层及之前的节点（源图、降噪、修饰段）的个数
+  static int _retouchPrefix(List<DocNode> nodes) {
+    var i = 0;
+    while (i < nodes.length &&
+        (nodes[i] is DocSourceNode || nodes[i] is DocDenoiseNode || nodes[i] is RetouchSegmentNode)) {
+      i++;
+    }
+    return i;
+  }
+
   Future<ui.Image> execute(List<DocNode> nodes, DocTap tap) async {
     final needDeveloped = nodes.any((n) => n is RangeMaskNode);
-    for (final n in nodes) {
+    // 检查点：修饰层及之前的结果与上一次相同时直接取用（清单里照样列出这些节点）
+    final prefix = _retouchPrefix(nodes);
+    final key = cache && prefix > 0
+        ? Object.hash(
+            source.identity,
+            canonFrame.width,
+            canonFrame.height,
+            canonFrame.extent,
+            Object.hashAll([for (final n in nodes.take(prefix)) n.fp]),
+            Object.hashAll(doc.snapshots.keys),
+          )
+        : null;
+    var start = 0;
+    final hit = ex._retouched;
+    if (key != null && hit != null && hit.$1 == key) {
+      _canon = hit.$2.clone();
+      ex.debugRetouchedHits++;
+      executed.addAll(nodes.take(prefix));
+      start = prefix;
+    }
+    for (var i = start; i < nodes.length; i++) {
+      final n = nodes[i];
+      _checkCancelled();
       switch (n) {
         case DocSourceNode():
           _set(() => _canon, (v) => _canon = v, await _sourceLevel());
@@ -479,7 +596,14 @@ class _Run {
           if (needDeveloped) _developed = _image!.clone();
         case CoverageRasterNode():
           final frame = coverageFrameFor(chain, canonFrame);
-          final img = await ex._raster.rasterize(frame, n.component.strokes);
+          final img = cache
+              ? await ex._coverage.rasterize(
+                  n.id,
+                  frame,
+                  n.component.strokes,
+                  (strokes, base) => ex._raster.rasterize(frame, strokes, base: base),
+                )
+              : await ex._raster.rasterize(frame, n.component.strokes);
           _covC[n.id] = (img, frame);
         case CoverageWarpNode():
           final (img, frame) = switch (n.component) {
@@ -516,6 +640,10 @@ class _Run {
           _set(() => _image, (v) => _image = v, await _sharpen(n, _image!));
       }
       executed.add(n);
+      if (key != null && i == prefix - 1) {
+        ex._retouched?.$2.dispose();
+        ex._retouched = (key, _canon!.clone());
+      }
       // 几何之后不再需要规范空间的图
       if (n is GeometryWarpNode) _set(() => _canon, (v) => _canon = v, null);
     }
@@ -664,7 +792,8 @@ class _Run {
         retouch: snap.retouch,
         snapshots: earlier,
       );
-      final r = await ex.render(
+      final r = await ex._render(
+        cache: false,
         DocRenderRequest(
           document: sub,
           purpose: DocPurpose.historySnapshot,

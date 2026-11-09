@@ -10,6 +10,7 @@ import '../../../../core/document/document.dart';
 import '../../../../core/geometry/geometry_chain.dart';
 import '../../../../core/geometry/vec.dart';
 import '../../../../core/geometry/view_transform.dart';
+import '../../../../render/graph/shader_registry.dart';
 import '../../../../render/graph/v2/doc_executor.dart';
 import '../../../../render/graph/v2/doc_graph.dart';
 import '../../../../render/graph/v2/doc_lod.dart';
@@ -77,12 +78,29 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   NodeId? _maskReqLocal;
   bool _maskRendering = false;
 
+  /// 蒙版显示的执行器：跨次缓存修饰层和画笔覆盖率，画一笔、撤销后只补画变了的笔画
+  DocRenderExecutor? _maskExecutor;
+  ui.Image? _maskSource;
+
   static const double _hitRadius = 14;
 
   @override
   void dispose() {
     _maskViz?.dispose();
+    _maskExecutor?.dispose();
     super.dispose();
+  }
+
+  DocRenderExecutor _maskExecutorFor(ShaderRegistry shaders, ui.Image source) {
+    var e = _maskExecutor;
+    if (e == null || !identical(e.shaders, shaders)) {
+      e?.dispose();
+      e = _maskExecutor = DocRenderExecutor(shaders, cacheAcrossRenders: true);
+    } else if (!identical(_maskSource, source)) {
+      e.clearCache();
+    }
+    _maskSource = source;
+    return e;
   }
 
   // ── 坐标 ──
@@ -391,7 +409,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
         }
         return;
       }
-      final r = await DocRenderExecutor(shaders).render(
+      final r = await _maskExecutorFor(shaders, image.uiImage).render(
         DocRenderRequest(
           document: doc,
           purpose: DocPurpose.maskView,

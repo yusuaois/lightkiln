@@ -18,11 +18,14 @@
 //   consistency  §3.1.6 ①②③（结构、同 LOD、跨 LOD）
 //   alignment    对齐矩阵（日常 96 种）
 //   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
+//   cache        整图预览的跨次缓存（覆盖率接着画 = 从头画、retouched 检查点）与从头渲染逐字节相同
 import 'package:flutter_test/flutter_test.dart';
 
 import '../render/v2/alignment_matrix_test.dart' as alignment;
 import '../render/v2/consistency_test.dart' as consistency;
+import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
+import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
@@ -36,7 +39,13 @@ const _groups = <String, void Function()>{
   'consistency': consistency.main,
   'alignment': alignment.main,
   'crop': crop.main,
+  'cache': _cache,
 };
+
+void _cache() {
+  group('coverage', coverage_cache.main);
+  group('retouched', retouch_checkpoint.main);
+}
 
 void main() {
   final wanted = _suite.isEmpty ? _groups.keys.toSet() : _suite.split(',').map((s) => s.trim()).toSet();
