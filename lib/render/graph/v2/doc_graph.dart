@@ -357,7 +357,10 @@ final class DocGraph {
 
 /// 构造新管线渲染图的唯一入口：只看文档。调用方不传 program，也不传「要不要某个 pass」的开关
 abstract final class DocGraphBuilder {
-  static DocGraph build(EditDocument doc) {
+  /// [maskLocal]：蒙版显示（[DocTapKind.mask]）要看的局部调整。它的蒙版节点总是进图（效果是中性的、
+  /// 数量为 0、关着时也一样），否则新建后还没调参数的局部调整画了也看不到红色提示；
+  /// 它的 LocalApply 照常只在生效时进图
+  static DocGraph build(EditDocument doc, {NodeId? maskLocal}) {
     final nodes = <DocNode>[const DocSourceNode()];
     final d = doc.develop;
     if (d.denoiseLuma > kParamEpsilon || d.denoiseColor > kParamEpsilon) {
@@ -372,7 +375,7 @@ abstract final class DocGraphBuilder {
     final developedEnd = nodes.length;
 
     final maskEnd = <NodeId, int>{};
-    _placeLocals(doc, chain, nodes, maskEnd);
+    _placeLocals(doc, chain, nodes, maskEnd, maskLocal);
 
     if (d.sharpenAmount > kParamEpsilon) {
       nodes.add(
@@ -426,12 +429,18 @@ abstract final class DocGraphBuilder {
     GeometryChain chain,
     List<DocNode> nodes,
     Map<NodeId, int> maskEnd,
+    NodeId? maskLocal,
   ) {
     for (final local in doc.locals) {
-      if (local.isPlaceholder || !local.enabled || local.amount <= 0) continue;
+      if (local.isPlaceholder) continue;
+      final shown = local.id == maskLocal;
       // 5b 只有参数效果；H2（HistoryRestoreEffect）的节点在阶段 6b，读不懂的效果禁用
       final effect = local.effect;
-      if (effect is! ParamsEffect || effect.params.isNeutral) continue;
+      final applies = local.enabled &&
+          local.amount > 0 &&
+          effect is ParamsEffect &&
+          !effect.params.isNeutral;
+      if (!applies && !shown) continue;
       final comps = [
         for (final c in local.components)
           if (c.enabled && c is! UnknownComponent) c,
@@ -454,7 +463,7 @@ abstract final class DocGraphBuilder {
       }
       nodes.add(MaskComposeNode(local, comps));
       maskEnd[local.id] = nodes.length;
-      nodes.add(LocalApplyNode(local, effect));
+      if (applies) nodes.add(LocalApplyNode(local, effect));
     }
   }
 }

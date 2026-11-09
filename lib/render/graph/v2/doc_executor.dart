@@ -202,8 +202,8 @@ class DocRenderExecutor {
     int sourceIdentity = 0,
   }) {
     final spec = purpose.spec;
-    final graph = DocGraphBuilder.build(spec.document(document));
     final tap = _tapOf(spec, maskLocal);
+    final graph = DocGraphBuilder.build(spec.document(document), maskLocal: tap.local);
     return DocManifest(
       purpose: purpose,
       graphFp: graph.fp,
@@ -232,8 +232,8 @@ class DocRenderExecutor {
     );
     var doc = spec.document(req.document);
     doc = await resolvePendingSpotHeals(doc, req.source);
-    final graph = DocGraphBuilder.build(doc);
     final tap = _tapOf(spec, req.maskLocal);
+    final graph = DocGraphBuilder.build(doc, maskLocal: tap.local);
     final nodes = graph.nodesFor(tap);
 
     // 开始前检查图里所有节点的 shader：缺一个整次渲染失败，不跳过任何 pass

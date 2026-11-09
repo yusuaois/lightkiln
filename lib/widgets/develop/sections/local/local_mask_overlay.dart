@@ -11,6 +11,7 @@ import '../../../../core/geometry/geometry_chain.dart';
 import '../../../../core/geometry/vec.dart';
 import '../../../../core/geometry/view_transform.dart';
 import '../../../../render/graph/v2/doc_executor.dart';
+import '../../../../render/graph/v2/doc_graph.dart';
 import '../../../../render/graph/v2/doc_lod.dart';
 import '../../../../render/graph/v2/doc_purposes.dart';
 import '../../../../services/local/segmentation_service.dart';
@@ -381,6 +382,15 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       if (shaders == null) return;
       final image = ref.read(imageNotifierProvider).value;
       if (image == null) return;
+      // 没有可显示的蒙版（占位、组件全关）：清掉上一次的提示，不留旧的形状
+      if (!DocGraphBuilder.build(doc, maskLocal: localId).maskEnd.containsKey(localId)) {
+        final old = _maskViz;
+        if (old != null && mounted) {
+          setState(() => _maskViz = null);
+          old.dispose();
+        }
+        return;
+      }
       final r = await DocRenderExecutor(shaders).render(
         DocRenderRequest(
           document: doc,
