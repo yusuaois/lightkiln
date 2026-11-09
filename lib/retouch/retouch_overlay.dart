@@ -12,6 +12,7 @@ import '../core/geometry/vec.dart';
 import '../core/geometry/view_transform.dart';
 import '../core/registry/registry.dart';
 import '../render/graph/v2/doc_executor.dart';
+import '../render/raster/live_stroke_raster.dart';
 import '../state/providers.dart';
 import '../utils/single_pointer_gesture_detector.dart';
 import 'retouch_tool_state.dart';
@@ -52,6 +53,38 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   /// 已提交、还在等管线出图的笔画示意
   List<Offset>? _pending;
   EditDocument? _pendingDoc;
+
+  /// 涂抹中这一笔的覆盖率（统一光栅化器，连续折线、与最终相同的笔尖衰减）
+  late final LiveStrokeRaster _live = LiveStrokeRaster(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
+
+  @override
+  void dispose() {
+    _live.dispose();
+    super.dispose();
+  }
+
+  /// 显示坐标里的笔刷半径（相对输出宽度 ÷ 缩放）
+  double _radiusScreen() =>
+      ref.read(retouchToolProvider).brushOf(widget.tool).radius /
+      ref.read(zoomScaleProvider) *
+      widget.imageDisplaySize.width;
+
+  void _updateLive() {
+    final pts = _screen;
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (pts == null || pts.isEmpty || shaders == null) return;
+    _live.update(
+      shaders,
+      pts,
+      radius: _radiusScreen(),
+      hardness: ref.read(retouchToolProvider).brushOf(widget.tool).hardness,
+      pixelsPerUnit: ref.read(zoomScaleProvider) * MediaQuery.devicePixelRatioOf(context),
+    );
+  }
 
   ViewTransform _view(GeometryChain chain) => ViewTransform(
     outputSize: chain.sizeOf(GeoSpace.output),
@@ -94,6 +127,10 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     } else {
       _previewOffset = null;
     }
+    _live.clear();
+    _pending = null;
+    _pendingDoc = null;
+    _updateLive();
     setState(() {});
   }
 
@@ -105,6 +142,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       final c = _toC(chain, pos);
       // 落在几何定义域外的点丢弃（§3.5.12）
       if (c != null) _canon!.add(c);
+      _updateLive();
     }
     setState(() {});
   }
@@ -124,6 +162,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _canon = null;
     _screen = null;
     if (pts == null || pts.isEmpty) {
+      _live.clear();
       setState(() {});
       return;
     }
@@ -226,6 +265,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         (pendingDoc == null || rendered.revision >= pendingDoc.revision)) {
       _pending = null;
       _pendingDoc = null;
+      _live.clear();
     }
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     final src = st.source;
@@ -238,6 +278,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       size: widget.imageDisplaySize,
       painter: RetouchOverlayPainter(
         stroke: _screen ?? _pending,
+        coverage: _live.image,
+        coverageRect: _live.rect,
         radius: radiusScreen,
         cursor: _cursor,
         source: _screen != null && _previewOffset != null && _cursor != null
@@ -280,6 +322,10 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
 /// 修饰工具 overlay 的画面：笔迹示意、光标、取样点（字段公开给测试看）
 class RetouchOverlayPainter extends CustomPainter {
   final List<Offset>? stroke;
+
+  /// 这一笔的覆盖率（[LiveStrokeRaster]），覆盖 [coverageRect]；还没画好时用硬边折线代替
+  final ui.Image? coverage;
+  final Rect? coverageRect;
   final double radius;
   final Offset? cursor;
   final Offset? source;
@@ -290,6 +336,8 @@ class RetouchOverlayPainter extends CustomPainter {
 
   RetouchOverlayPainter({
     required this.stroke,
+    this.coverage,
+    this.coverageRect,
     required this.radius,
     required this.cursor,
     required this.source,
@@ -303,25 +351,40 @@ class RetouchOverlayPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final pts = stroke;
     if (pts != null && pts.isNotEmpty) {
-      final path = Path();
-      for (final p in pts) {
-        path.addOval(Rect.fromCircle(center: p, radius: radius));
+      final bounds = Offset.zero & size;
+      canvas.saveLayer(bounds, Paint());
+      // 先画这一笔的覆盖率（与最终相同的连续折线和笔尖衰减），再用 srcIn 把内容画进去
+      final cov = coverage, covRect = coverageRect;
+      if (cov != null && covRect != null) {
+        canvas.drawImageRect(
+          cov,
+          Rect.fromLTWH(0, 0, cov.width.toDouble(), cov.height.toDouble()),
+          covRect,
+          Paint()..filterQuality = FilterQuality.low,
+        );
+      } else {
+        canvas.drawPath(LiveStrokeRaster.fallbackPath(pts), LiveStrokeRaster.fallbackPaint(radius));
       }
       final img = content, off = contentOffset;
       if (img != null && off != null) {
         // 仿制 / 修复的内容示意：显示中的输出图按偏移取（输出图覆盖整个显示框）
-        canvas.save();
-        canvas.clipPath(path);
         canvas.drawImageRect(
           img,
           Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
-          (Offset.zero & size).shift(-off),
-          Paint()..filterQuality = FilterQuality.low,
+          bounds.shift(-off),
+          Paint()
+            ..filterQuality = FilterQuality.low
+            ..blendMode = BlendMode.srcIn,
         );
-        canvas.restore();
       } else {
-        canvas.drawPath(path, Paint()..color = primary.withValues(alpha: 0.25));
+        canvas.drawRect(
+          bounds,
+          Paint()
+            ..color = primary.withValues(alpha: 0.25)
+            ..blendMode = BlendMode.srcIn,
+        );
       }
+      canvas.restore();
     }
     final ring = Paint()
       ..style = PaintingStyle.stroke
