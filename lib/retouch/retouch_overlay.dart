@@ -67,6 +67,21 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     super.dispose();
   }
 
+  @override
+  void didUpdateWidget(RetouchOverlay old) {
+    super.didUpdateWidget(old);
+    // 换了工具（同一个 overlay 复用）：上一支工具的笔迹示意、取样状态都不带过来
+    if (old.tool != widget.tool) {
+      _screen = null;
+      _canon = null;
+      _pending = null;
+      _pendingDoc = null;
+      _previewOffset = null;
+      _sampleThis = false;
+      _live.clear();
+    }
+  }
+
   /// 显示坐标里的笔刷半径（相对输出宽度 ÷ 缩放）
   double _radiusScreen() =>
       ref.read(retouchToolProvider).brushOf(widget.tool).radius /
@@ -269,9 +284,12 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     }
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     final src = st.source;
-    // 取样点：对齐之后跟着光标走（不按下时也显示），否则停在取样处
+    // 取样点：只有仿制 / 修复有（切到污点修复、历史画笔时不显示）；对齐之后跟着光标走（不按下时
+    // 也显示），否则停在取样处
     final cursor = _cursor;
-    final srcMark = st.sourceFor(cursor == null ? null : _toC(chain, cursor));
+    final srcMark = widget.tool.needsSource
+        ? st.sourceFor(cursor == null ? null : _toC(chain, cursor))
+        : null;
     final srcScreen = srcMark == null ? null : _toScreen(chain, srcMark);
 
     final painter = CustomPaint(
@@ -282,7 +300,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         coverageRect: _live.rect,
         radius: radiusScreen,
         cursor: _cursor,
-        source: _screen != null && _previewOffset != null && _cursor != null
+        source: widget.tool.needsSource && _screen != null && _previewOffset != null && _cursor != null
             ? _cursor! + _previewOffset!
             : srcScreen,
         sampling: widget.tool.needsSource && (st.sampling || src == null),

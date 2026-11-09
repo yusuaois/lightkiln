@@ -1,6 +1,9 @@
-// 仿制 / 修复的「对齐」取样（5c 手测 C1 / C2；PS 的默认方式，v1 的行为）：
+// 仿制 / 修复的取样点（5c 手测 C1 / C2 / C3 → C4）。
+//
+// 「对齐」取样（PS 的默认方式，v1 的行为）：
 // 取样后的第一笔定下源与目标的偏移，之后每一笔（拖动、单击）都用这个偏移；取样点跟着光标走
 // （不按下时也显示），一笔结束后停在终点对应的位置；重新取样后重新定偏移。
+// 切到不需要取样的工具（污点修复、历史画笔）时不显示取样十字。
 //
 // 真实控件、真实手势、真实 DocumentNotifier（与 overlay_fast_touch_test 同一套搭法）。
 // 显示坐标 × 2 = C 坐标（没有几何）。
@@ -145,6 +148,27 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
   }
+
+  testWidgets('从修复切到污点修复、历史画笔：取样十字不再显示；切回仿制时照常显示', (tester) async {
+    await open(tester);
+    c.read(retouchToolProvider.notifier).setSource(const Vec2(300, 200));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(50, 50));
+    addTearDown(mouse.removePointer);
+
+    Future<Offset?> markWith(RetouchToolKind tool) async {
+      // 同一个位置换 tool：overlay 的 State 复用（与切换工具栏时相同）
+      await tester.pumpWidget(_host(c, RetouchOverlay(imageDisplaySize: _size, tool: tool)));
+      await mouse.moveTo(const Offset(60, 60));
+      await tester.pump();
+      return painter(tester).source;
+    }
+
+    expect(await markWith(RetouchToolKind.heal), const Offset(150, 100));
+    expect(await markWith(RetouchToolKind.spotHeal), isNull);
+    expect(await markWith(RetouchToolKind.history), isNull);
+    expect(await markWith(RetouchToolKind.clone), const Offset(150, 100));
+  });
 
   test('状态：重新取样清掉对齐偏移；没有取样点时没有偏移', () {
     final n = c.read(retouchToolProvider.notifier);
