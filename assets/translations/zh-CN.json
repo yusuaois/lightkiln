@@ -600,5 +600,16 @@
   "timeDAgo": "{}天前",
   "LUT": "LUT",
   "historyInitial": "打开时",
-  "syncAspectWarn": "已同步。其中 {} 张的长宽比不同，局部调整按比例缩放过去，位置可能有偏差。"
+  "syncAspectWarn": "已同步。其中 {} 张的长宽比不同，局部调整按比例缩放过去，位置可能有偏差。",
+  "localAmount": "数量",
+  "localComponents": "蒙版组件",
+  "localAddComponent": "添加组件",
+  "localOpAdd": "相加",
+  "localOpSubtract": "相减",
+  "localOpIntersect": "相交",
+  "localComponentLumRange": "明亮度范围",
+  "localComponentRaster": "选区",
+  "localComponentMissingAsset": "选区数据缺失",
+  "localUnknownItem": "无法识别的项（原样保留）",
+  "localBrushAutoMaskPending": "随笔画保存，暂不生效（之后的版本支持）"
 }

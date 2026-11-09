@@ -1,0 +1,327 @@
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../core/document/document.dart';
+import '../../../../core/registry/registry.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_typography.dart';
+import '../../../../services/local/sam_session.dart';
+import '../../../../state/providers.dart';
+import '../../tracked_slider.dart';
+import '../shared.dart';
+import 'local_controls.dart';
+
+/// 局部调整面板（5c，文档 v2）：局部调整列表；选中项的蒙版（数量、反相、组件列表：加 / 减 / 交）
+/// 和局部参数。名字为空的项（迁移生成的、新建的）按预设 / 第一个组件类型显示翻译后的默认名
+/// （§3.5.11 决定 3，`display_names.dart`）
+class LocalPanel extends ConsumerWidget {
+  const LocalPanel({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final locals = ref.watch(
+      documentProvider.select((s) => s.doc?.locals ?? const <LocalAdjustment>[]),
+    );
+    final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
+    final selectedId = ref.watch(selectedLocalIdProvider);
+    final selected = ref.watch(selectedLocalProvider);
+
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionLabel(title: tr('local')),
+          const SizedBox(height: 12),
+          if (!readOnly) _AddButtons(ref: ref),
+          if (locals.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 16, 8),
+              child: Text(
+                tr('notAddedLocalAdjustment'),
+                style: AppTypography.labelMedium.copyWith(
+                  color: AppColors.disabledText,
+                ),
+              ),
+            ),
+          for (var i = 0; i < locals.length; i++)
+            _LocalRow(
+              locals: locals,
+              index: i,
+              isSelected: locals[i].id == selectedId,
+              readOnly: readOnly,
+            ),
+          if (selected != null && !selected.isPlaceholder) ...[
+            const SizedBox(height: 6),
+            Divider(height: 1, color: AppColors.faintBorder),
+            LocalMaskControls(local: selected, readOnly: readOnly),
+            Divider(height: 1, color: AppColors.faintBorder),
+            LocalParamsControls(local: selected, readOnly: readOnly),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: TextButton(
+                onPressed: () =>
+                    ref.read(selectedLocalIdProvider.notifier).set(null),
+                child: Text(tr('completed'), style: AppTypography.labelSmall),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AddButtons extends StatelessWidget {
+  final WidgetRef ref;
+  const _AddButtons({required this.ref});
+
+  Widget _button(String label, VoidCallback onPressed) => Expanded(
+    child: OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+      ),
+      onPressed: onPressed,
+      child: Text(
+        label,
+        style: AppTypography.labelSmall,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final actions = LocalAdjustmentActions(ref);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      child: Row(
+        children: [
+          _button(tr('linear'), actions.addLinear),
+          const SizedBox(width: 6),
+          _button(tr('radial'), actions.addRadial),
+          const SizedBox(width: 6),
+          _button(tr('brush'), actions.addBrush),
+        ],
+      ),
+    );
+  }
+}
+
+/// 局部调整的图标：按预设，否则按第一个组件类型
+IconData localIcon(LocalAdjustment l) {
+  switch (l.presetId) {
+    case BrushToolPreset.dodgeId:
+      return Icons.wb_sunny_outlined;
+    case BrushToolPreset.burnId:
+      return Icons.nights_stay_outlined;
+    case BrushToolPreset.spongeId:
+      return Icons.water_drop_outlined;
+  }
+  for (final c in l.components) {
+    switch (c) {
+      case LinearGradientComponent():
+        return Icons.gradient;
+      case RadialGradientComponent():
+        return Icons.brightness_5;
+      case BrushComponent():
+        return Icons.brush;
+      case RasterComponent():
+        return Icons.center_focus_strong;
+      case LuminanceRangeComponent() || UnknownComponent():
+        continue;
+    }
+  }
+  return Icons.layers_outlined;
+}
+
+class _LocalRow extends ConsumerWidget {
+  final List<LocalAdjustment> locals;
+  final int index;
+  final bool isSelected;
+  final bool readOnly;
+  const _LocalRow({
+    required this.locals,
+    required this.index,
+    required this.isSelected,
+    required this.readOnly,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final local = locals[index];
+    final placeholder = local.isPlaceholder;
+    final name = placeholder
+        ? tr('localUnknownItem')
+        : localDisplayName(locals, index).resolve((k, a) => tr(k, args: a));
+    final color = isSelected ? AppColors.textPrimary : AppColors.mediumText;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: placeholder
+            ? null
+            : () {
+                ref
+                    .read(selectedLocalIdProvider.notifier)
+                    .set(isSelected ? null : local.id);
+                SamSession.instance.resetPoints();
+              },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          color: isSelected ? AppColors.subtleBorder : Colors.transparent,
+          child: Row(
+            children: [
+              Icon(
+                placeholder ? Icons.help_outline : localIcon(local),
+                size: 14,
+                color: color,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  name,
+                  style: AppTypography.bodyLarge.copyWith(color: color),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (!readOnly && !placeholder) ...[
+                _icon(Icons.edit, () => _rename(context, ref, local, name)),
+                _icon(
+                  local.enabled ? Icons.visibility : Icons.visibility_off,
+                  () => ref.read(documentProvider.notifier).apply(
+                    (d) => d.updateLocal(
+                      local.id,
+                      (l) => l.copyWith(enabled: !l.enabled),
+                    ),
+                    labelKeys: const ['local'],
+                  ),
+                ),
+              ],
+              if (!readOnly)
+                _icon(Icons.close, () {
+                  LocalAdjustmentActions(ref).deleteLocal(local.id);
+                  SamSession.instance.resetPoints();
+                }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _icon(IconData icon, VoidCallback onPressed) => IconButton(
+    icon: Icon(icon, size: 14, color: AppColors.faintText),
+    onPressed: onPressed,
+    padding: EdgeInsets.zero,
+    visualDensity: VisualDensity.compact,
+    constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+  );
+
+  Future<void> _rename(
+    BuildContext context,
+    WidgetRef ref,
+    LocalAdjustment local,
+    String shown,
+  ) async {
+    final ctrl = TextEditingController(text: local.name.isEmpty ? shown : local.name);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('rename')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: Text(tr('confirm')),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    // 名字和界面显示的默认名相同：仍然留空（不把某种语言写进文件）
+    if (newName == null || newName == local.name) return;
+    final value = newName == shown ? '' : newName;
+    if (value == local.name) return;
+    ref.read(documentProvider.notifier).apply(
+      (d) => d.updateLocal(local.id, (l) => l.copyWith(name: value)),
+      labelKeys: const ['rename'],
+    );
+  }
+}
+
+/// 一行小滑块（局部调整面板用）
+class MiniSlider extends StatelessWidget {
+  final String label;
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double>? onChanged;
+  final String Function(double)? formatter;
+  const MiniSlider({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+    this.formatter,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 64,
+            child: Text(label, style: AppTypography.labelMedium),
+          ),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(trackHeight: 2),
+              // 只读（几何不匹配）时显示但不能拖
+              child: IgnorePointer(
+                ignoring: onChanged == null,
+                child: Opacity(
+                  opacity: onChanged == null ? 0.4 : 1,
+                  child: TrackedSlider(
+                    value: value.clamp(min, max),
+                    min: min,
+                    max: max,
+                    onChanged: onChanged ?? (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 42,
+            child: Text(
+              formatter != null ? formatter!(value) : value.round().toString(),
+              textAlign: TextAlign.right,
+              style: AppTypography.labelMedium.copyWith(
+                fontFamily: 'monospace',
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

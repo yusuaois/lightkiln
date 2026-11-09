@@ -1,0 +1,647 @@
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../core/document/document.dart';
+import '../../../../core/geometry/vec.dart';
+import '../../../../core/registry/registry.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_typography.dart';
+import '../../../../services/local/sam_session.dart';
+import '../../../../state/providers.dart';
+import 'local_section.dart';
+
+/// 组件类型的名字（翻译键）
+String componentTitleKey(MaskComponent c) => switch (c) {
+  BrushComponent() => 'brush',
+  LinearGradientComponent() => 'linear',
+  RadialGradientComponent() => 'radial',
+  RasterComponent(:final provenance) => switch (provenance?.producer) {
+    'sam' => 'localBrushSubject',
+    'smartRegion' => 'localBrushIntellgentArea',
+    _ => 'localComponentRaster',
+  },
+  LuminanceRangeComponent() => 'localComponentLumRange',
+  UnknownComponent(:final missingAsset) =>
+    missingAsset ? 'localComponentMissingAsset' : 'localUnknownItem',
+};
+
+IconData componentIcon(MaskComponent c) => switch (c) {
+  BrushComponent() => Icons.brush,
+  LinearGradientComponent() => Icons.gradient,
+  RadialGradientComponent() => Icons.brightness_5,
+  RasterComponent() => Icons.center_focus_strong,
+  LuminanceRangeComponent() => Icons.contrast,
+  UnknownComponent() => Icons.help_outline,
+};
+
+/// 选中局部调整的蒙版：数量、反相、组件列表（加 / 减 / 交、开关、删除）、添加组件，
+/// 以及选中组件自己的设置（§3.2.6 5b 改动表「局部调整面板显示组件列表」）
+class LocalMaskControls extends ConsumerWidget {
+  final LocalAdjustment local;
+  final bool readOnly;
+  const LocalMaskControls({super.key, required this.local, this.readOnly = false});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final actions = LocalAdjustmentActions(ref);
+    final selectedComp = ref.watch(selectedComponentIdProvider);
+    void update(LocalAdjustment Function(LocalAdjustment l) f) =>
+        actions.updateLocal(local.id, f);
+    void apply(LocalAdjustment Function(LocalAdjustment l) f) => ref
+        .read(documentProvider.notifier)
+        .apply((d) => d.updateLocal(local.id, f), labelKeys: const ['local']);
+
+    // 选中的组件；没有选中时：有画笔组件就是最后一个画笔组件（画笔落到那里）
+    MaskComponent? current = selectedComp == null
+        ? null
+        : local.componentById(selectedComp);
+    current ??= local.components.whereType<BrushComponent>().lastOrNull;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MiniSlider(
+          label: tr('localAmount'),
+          value: local.amount,
+          min: 0,
+          max: 1,
+          formatter: (v) => (v * 100).round().toString(),
+          onChanged: readOnly ? null : (v) => update((l) => l.copyWith(amount: v)),
+        ),
+        _switchRow(
+          tr('invert'),
+          local.invert,
+          readOnly ? null : (v) => apply((l) => l.copyWith(invert: v)),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 2),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('localComponents'),
+                  style: AppTypography.labelMedium.copyWith(
+                    color: AppColors.faintText,
+                  ),
+                ),
+              ),
+              if (!readOnly) _AddComponentMenu(local: local),
+            ],
+          ),
+        ),
+        for (final c in local.components)
+          _ComponentRow(
+            local: local,
+            component: c,
+            isCurrent: identical(c, current),
+            readOnly: readOnly,
+          ),
+        if (current != null && !readOnly)
+          _ComponentControls(local: local, component: current),
+      ],
+    );
+  }
+}
+
+Widget _switchRow(String label, bool value, ValueChanged<bool>? onChanged) =>
+    Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          SizedBox(width: 64, child: Text(label, style: AppTypography.labelMedium)),
+          Switch(
+            value: value,
+            onChanged: onChanged,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+        ],
+      ),
+    );
+
+class _AddComponentMenu extends ConsumerWidget {
+  final LocalAdjustment local;
+  const _AddComponentMenu({required this.local});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return PopupMenuButton<String>(
+      tooltip: tr('localAddComponent'),
+      icon: const Icon(Icons.add, size: 16),
+      onSelected: (v) => _add(ref, v),
+      itemBuilder: (_) => [
+        PopupMenuItem(value: 'brush', child: Text(tr('brush'))),
+        PopupMenuItem(value: 'linear', child: Text(tr('linear'))),
+        PopupMenuItem(value: 'radial', child: Text(tr('radial'))),
+        PopupMenuItem(value: 'lumRange', child: Text(tr('localComponentLumRange'))),
+      ],
+    );
+  }
+
+  void _add(WidgetRef ref, String type) {
+    final doc = ref.read(documentProvider).doc;
+    if (doc == null) return;
+    final chain = doc.chain;
+    final out = chain.outputSize;
+    Vec2 toC(double x, double y) =>
+        chain.toCanonical(Vec2(x * out.width, y * out.height)) ??
+        Vec2(x * doc.source.width, y * doc.source.height);
+    final id = NodeId.generate(NodeId.component);
+    // 新组件默认「减去」以外的组合方式：第一个是加，之后渐变和范围默认交（在已有蒙版里收窄）
+    final first = local.components.isEmpty;
+    final MaskComponent c = switch (type) {
+      'linear' => LinearGradientComponent(
+        id: id,
+        op: first ? MaskOp.add : MaskOp.intersect,
+        start: toC(0.5, 0),
+        end: toC(0.5, 0.5),
+      ),
+      'radial' => () {
+        final center = toC(0.5, 0.5);
+        final s = chain.similarityAt(center)?.scale ?? 1.0;
+        final r = 0.25 * (out.width < out.height ? out.width : out.height) / s;
+        return RadialGradientComponent(
+          id: id,
+          op: first ? MaskOp.add : MaskOp.intersect,
+          center: center,
+          rx: r,
+          ry: r,
+        );
+      }(),
+      'lumRange' => LuminanceRangeComponent(
+        id: id,
+        op: first ? MaskOp.add : MaskOp.intersect,
+        curve: const LumPresetCurve(LumPreset.midtones),
+      ),
+      _ => BrushComponent(id: id),
+    };
+    ref.read(documentProvider.notifier).apply(
+      (d) => d.updateLocal(local.id, (l) => l.addComponent(c)),
+      labelKeys: const ['local'],
+    );
+    ref.read(selectedComponentIdProvider.notifier).set(id);
+  }
+}
+
+class _ComponentRow extends ConsumerWidget {
+  final LocalAdjustment local;
+  final MaskComponent component;
+  final bool isCurrent;
+  final bool readOnly;
+  const _ComponentRow({
+    required this.local,
+    required this.component,
+    required this.isCurrent,
+    required this.readOnly,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = component;
+    final unknown = c is UnknownComponent;
+    final color = isCurrent ? AppColors.textPrimary : AppColors.mediumText;
+    void apply(MaskComponent Function(MaskComponent c) f) => ref
+        .read(documentProvider.notifier)
+        .apply(
+          (d) => d.updateLocal(local.id, (l) => l.updateComponent(c.id, f)),
+          labelKeys: const ['local'],
+        );
+    return InkWell(
+      onTap: unknown
+          ? null
+          : () => ref.read(selectedComponentIdProvider.notifier).set(c.id),
+      child: Container(
+        color: isCurrent ? AppColors.subtleBorder : Colors.transparent,
+        padding: const EdgeInsets.fromLTRB(24, 0, 8, 0),
+        child: Row(
+          children: [
+            Icon(componentIcon(c), size: 13, color: color),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                tr(componentTitleKey(c)),
+                style: AppTypography.labelMedium.copyWith(color: color),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (!unknown)
+              DropdownButton<MaskOp>(
+                value: c.op,
+                isDense: true,
+                underline: const SizedBox.shrink(),
+                style: AppTypography.labelSmall,
+                onChanged: readOnly
+                    ? null
+                    : (op) {
+                        if (op != null) apply((x) => x.withHeader(op: op));
+                      },
+                items: [
+                  for (final op in MaskOp.values)
+                    DropdownMenuItem(value: op, child: Text(tr(_opKey(op)))),
+                ],
+              ),
+            if (!unknown && !readOnly)
+              IconButton(
+                icon: Icon(
+                  c.enabled ? Icons.visibility : Icons.visibility_off,
+                  size: 14,
+                  color: AppColors.faintText,
+                ),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                onPressed: () => apply((x) => x.withHeader(enabled: !x.enabled)),
+              ),
+            if (!readOnly)
+              IconButton(
+                icon: Icon(Icons.close, size: 14, color: AppColors.faintText),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                onPressed: () {
+                  ref.read(documentProvider.notifier).apply(
+                    (d) => d.updateLocal(local.id, (l) => l.removeComponent(c.id)),
+                    labelKeys: const ['local'],
+                  );
+                  if (c is RasterComponent) SamSession.instance.resetPoints();
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _opKey(MaskOp op) => switch (op) {
+    MaskOp.add => 'localOpAdd',
+    MaskOp.subtract => 'localOpSubtract',
+    MaskOp.intersect => 'localOpIntersect',
+  };
+}
+
+/// 选中组件的设置：画笔（模式 / 大小 / 硬度 / 流量 / 自动蒙版、智能选区、主体）、径向（羽化 / 反相）、
+/// 明亮度范围（预设曲线）、栅格（清除）
+class _ComponentControls extends ConsumerWidget {
+  final LocalAdjustment local;
+  final MaskComponent component;
+  const _ComponentControls({required this.local, required this.component});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = component;
+    void edit(MaskComponent Function(MaskComponent c) f) => ref
+        .read(documentProvider.notifier)
+        .edit(
+          (d) => d.updateLocal(local.id, (l) => l.updateComponent(c.id, f)),
+          labelKeys: const ['local'],
+        );
+    switch (c) {
+      case BrushComponent():
+        return BrushControls(local: local, component: c);
+      case RadialGradientComponent():
+        return Column(
+          children: [
+            MiniSlider(
+              label: tr('feather'),
+              value: c.feather,
+              min: 0,
+              max: 1,
+              formatter: (v) => (v * 100).round().toString(),
+              onChanged: (v) => edit(
+                (x) => (x as RadialGradientComponent).copyWith(feather: v),
+              ),
+            ),
+            _switchRow(
+              tr('invert'),
+              c.inverted,
+              (v) => edit(
+                (x) => (x as RadialGradientComponent).copyWith(inverted: v),
+              ),
+            ),
+          ],
+        );
+      case LuminanceRangeComponent():
+        final preset = switch (c.curve) {
+          LumPresetCurve(:final preset) => preset,
+          LumCustomCurve() => null,
+        };
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          child: SegmentedButton<LumPreset>(
+            segments: [
+              ButtonSegment(value: LumPreset.shadows, label: Text(tr('dodgeBurnShadows'), style: AppTypography.labelSmall)),
+              ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.labelSmall)),
+              ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.labelSmall)),
+            ],
+            selected: {?preset},
+            emptySelectionAllowed: true,
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            onSelectionChanged: (s) {
+              if (s.isEmpty) return;
+              ref.read(documentProvider.notifier).apply(
+                (d) => d.updateLocal(
+                  local.id,
+                  (l) => l.updateComponent(
+                    c.id,
+                    (x) => (x as LuminanceRangeComponent).copyWith(curve: LumPresetCurve(s.first)),
+                  ),
+                ),
+                labelKeys: const ['local'],
+              );
+            },
+          ),
+        );
+      case LinearGradientComponent() || RasterComponent() || UnknownComponent():
+        return const SizedBox.shrink();
+    }
+  }
+}
+
+/// 画笔组件的设置；模式里的「智能选区」「主体」点画面生成栅格组件（替换同一来源的那个）
+class BrushControls extends ConsumerWidget {
+  final LocalAdjustment local;
+  final BrushComponent component;
+  const BrushControls({super.key, required this.local, required this.component});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final brush = ref.watch(brushSettingsProvider);
+    final mode = brush.mode;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: SegmentedButton<BrushMode>(
+            segments: [
+              ButtonSegment(
+                value: BrushMode.paint,
+                label: Text(tr('brush'), style: AppTypography.labelSmall),
+                icon: const Icon(Icons.brush, size: 14),
+              ),
+              ButtonSegment(
+                value: BrushMode.wand,
+                label: Text(tr('localBrushIntellgentArea'), style: AppTypography.labelSmall),
+                icon: const Icon(Icons.auto_fix_high, size: 14),
+              ),
+              ButtonSegment(
+                value: BrushMode.subject,
+                label: Text(tr('localBrushSubject'), style: AppTypography.labelSmall),
+                icon: const Icon(Icons.center_focus_strong, size: 14),
+              ),
+            ],
+            selected: {mode},
+            showSelectedIcon: false,
+            style: const ButtonStyle(visualDensity: VisualDensity.compact),
+            onSelectionChanged: (s) {
+              ref.read(brushSettingsProvider.notifier).setMode(s.first);
+              if (s.first != BrushMode.subject) SamSession.instance.resetPoints();
+            },
+          ),
+        ),
+        if (mode == BrushMode.wand) _wandControls(ref, brush),
+        if (mode == BrushMode.subject) _subjectControls(ref, brush),
+        if (mode == BrushMode.paint) const BrushStrokeSettings(showAutoMask: true),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('localBrushStroke', args: ['${component.strokes.length}']),
+                  style: AppTypography.labelMedium.copyWith(color: AppColors.disabledText),
+                ),
+              ),
+              if (local.components.any((c) => c is RasterComponent))
+                TextButton(
+                  onPressed: () {
+                    LocalAdjustmentActions(ref).clearRasters(local.id);
+                    SamSession.instance.resetPoints();
+                  },
+                  child: Text(tr('localBrushIntellgentAreaClear'), style: AppTypography.labelSmall),
+                ),
+              if (component.strokes.isNotEmpty)
+                TextButton(
+                  onPressed: () => LocalAdjustmentActions(ref).clearBrushStrokes(local.id),
+                  child: Text(tr('localBrushStrokeClear'), style: AppTypography.labelSmall),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _hint(IconData icon, String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+    child: Row(
+      children: [
+        Icon(icon, size: 13, color: AppColors.faintText),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(text, style: AppTypography.labelMedium.copyWith(color: AppColors.faintText)),
+        ),
+      ],
+    ),
+  );
+
+  Widget _wandControls(WidgetRef ref, BrushSettings brush) => Column(
+    children: [
+      _hint(
+        brush.wandBusy ? Icons.hourglass_top : Icons.touch_app,
+        brush.wandBusy ? tr('localBrushIntellgentAreaCalculating') : tr('localBrushIntellgentAreaHint'),
+      ),
+      MiniSlider(
+        label: tr('localBrushAutoMaskTolerance'),
+        value: brush.wandTolerance,
+        min: 0.02,
+        max: 0.4,
+        formatter: (v) => (v * 100).round().toString(),
+        onChanged: (v) => ref.read(brushSettingsProvider.notifier).setWandTolerance(v),
+      ),
+      _switchRow(
+        tr('localBrushInverse'),
+        brush.wandInvert,
+        (v) => ref.read(brushSettingsProvider.notifier).setWandInvert(v),
+      ),
+    ],
+  );
+
+  Widget _subjectControls(WidgetRef ref, BrushSettings brush) => Column(
+    children: [
+      _hint(
+        brush.samBusy ? Icons.hourglass_top : Icons.touch_app,
+        brush.samUnavailable
+            ? tr('localBrushSubjectUnavailable')
+            : brush.samBusy
+            ? tr('localBrushSubjectDividing')
+            : brush.samNegative
+            ? tr('localBrushSubjectExcludeHint')
+            : tr('localBrushSubjectHint'),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+        child: SegmentedButton<bool>(
+          segments: [
+            ButtonSegment(value: false, label: Text(tr('localBrushSubjectExcludeAdd'), style: AppTypography.labelSmall), icon: const Icon(Icons.add, size: 14)),
+            ButtonSegment(value: true, label: Text(tr('localBrushSubjectExcludeSubtract'), style: AppTypography.labelSmall), icon: const Icon(Icons.remove, size: 14)),
+          ],
+          selected: {brush.samNegative},
+          showSelectedIcon: false,
+          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+          onSelectionChanged: (s) => ref.read(brushSettingsProvider.notifier).setSamNegative(s.first),
+        ),
+      ),
+      _switchRow(
+        tr('localBrushInverse'),
+        brush.wandInvert,
+        (v) => ref.read(brushSettingsProvider.notifier).setWandInvert(v),
+      ),
+    ],
+  );
+}
+
+/// 画笔的笔刷设置（局部画笔、减淡 / 加深 / 海绵预设共用）：涂抹 / 擦除、大小、硬度、流量，
+/// 可选的自动蒙版（边缘感知：参数照常写进笔画，阶段 7 才渲染，开关旁注明）
+class BrushStrokeSettings extends ConsumerWidget {
+  final bool showAutoMask;
+  final bool showErase;
+  const BrushStrokeSettings({super.key, this.showAutoMask = false, this.showErase = true});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final brush = ref.watch(brushSettingsProvider);
+    final n = ref.read(brushSettingsProvider.notifier);
+    return Column(
+      children: [
+        if (showErase)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+            child: Row(
+              children: [
+                SizedBox(width: 64, child: Text(tr('localBrushMode'), style: AppTypography.labelMedium)),
+                Expanded(
+                  child: SegmentedButton<bool>(
+                    segments: [
+                      ButtonSegment(value: false, label: Text(tr('localBrushModePaint'), style: AppTypography.labelSmall), icon: const Icon(Icons.add, size: 14)),
+                      ButtonSegment(value: true, label: Text(tr('localBrushModeErase'), style: AppTypography.labelSmall), icon: const Icon(Icons.remove, size: 14)),
+                    ],
+                    selected: {brush.erase},
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                    onSelectionChanged: (s) => n.setErase(s.first),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        MiniSlider(
+          label: tr('localBrushSize'),
+          value: brush.radius,
+          min: 0.01,
+          max: 0.30,
+          formatter: (v) => (v * 100).toStringAsFixed(0),
+          onChanged: n.setRadius,
+        ),
+        MiniSlider(
+          label: tr('localBrushHardness'),
+          value: brush.hardness,
+          min: 0,
+          max: 1,
+          formatter: (v) => (v * 100).round().toString(),
+          onChanged: n.setHardness,
+        ),
+        MiniSlider(
+          label: tr('localBrushFlow'),
+          value: brush.flow,
+          min: 0.05,
+          max: 1.0,
+          formatter: (v) => (v * 100).round().toString(),
+          onChanged: n.setFlow,
+        ),
+        if (showAutoMask) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+            child: Row(
+              children: [
+                SizedBox(width: 64, child: Text(tr('localBrushAutoMask'), style: AppTypography.labelMedium)),
+                Switch(
+                  value: brush.autoMask,
+                  onChanged: n.setAutoMask,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    tr('localBrushAutoMaskPending'),
+                    style: AppTypography.labelSmall.copyWith(color: AppColors.semanticWarning),
+                    maxLines: 2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (brush.autoMask) ...[
+            MiniSlider(
+              label: tr('localBrushAutoMaskTolerance'),
+              value: brush.tolerance,
+              min: 0.02,
+              max: 0.6,
+              formatter: (v) => (v * 100).round().toString(),
+              onChanged: n.setTolerance,
+            ),
+            MiniSlider(
+              label: tr('localBrushAutoMaskEdgeStrength'),
+              value: brush.edgeStrength,
+              min: 0.0,
+              max: 1.0,
+              formatter: (v) => (v * 100).round().toString(),
+              onChanged: n.setEdgeStrength,
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+/// 局部参数（§3.1.5 ①，`localParamDefs`）。只对参数效果
+class LocalParamsControls extends ConsumerWidget {
+  final LocalAdjustment local;
+  final bool readOnly;
+  const LocalParamsControls({super.key, required this.local, this.readOnly = false});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final values = local.paramValues;
+    if (values == null) return const SizedBox.shrink();
+    final actions = LocalAdjustmentActions(ref);
+    return Column(
+      children: [
+        for (final d in localParamDefs)
+          MiniSlider(
+            label: tr(d.labelKey),
+            value: values.valueOf(d.key, neutral: d.neutral),
+            min: d.min,
+            max: d.max,
+            formatter: d.key == 'exposure'
+                ? (v) => '${v >= 0 ? "+" : ""}${v.toStringAsFixed(2)}'
+                : d.key == 'temperatureShift'
+                ? (v) => '${v >= 0 ? "+" : ""}${v.round()}'
+                : null,
+            onChanged: readOnly
+                ? null
+                : (v) => actions.updateLocal(
+                    local.id,
+                    (l) => l.withParam(
+                      d.key,
+                      d.key == 'temperatureShift' ? v.roundToDouble() : v,
+                      neutral: d.neutral,
+                    ),
+                  ),
+          ),
+      ],
+    );
+  }
+}

@@ -48,6 +48,8 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
         return DetailSection(params: params, onChanged: onChanged);
       case DevelopTool.preset:
         return const PresetGrid();
+      case DevelopTool.local:
+        return const LocalPanel();
       case DevelopTool.watermark:
         return const WatermarkSection();
       case DevelopTool.lens:
@@ -205,6 +207,12 @@ class _ToolRail extends ConsumerWidget {
           tooltip: tr('preset'),
           selected: selected == DevelopTool.preset,
           onTap: () => onSelect(DevelopTool.preset),
+        ),
+        _RailItem(
+          icon: Icons.brush_outlined,
+          tooltip: tr('local'),
+          selected: selected == DevelopTool.local,
+          onTap: () => onSelect(DevelopTool.local),
         ),
         _RailItem(
           icon: Icons.deblur,

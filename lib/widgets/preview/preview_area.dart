@@ -20,6 +20,7 @@ import 'color_picker_overlay.dart';
 import 'crop_overlay.dart';
 import 'crop_panel.dart';
 import '../../render/graph/v2/doc_purposes.dart';
+import '../develop/sections/local/local_mask_overlay.dart';
 import 'multi_pass_preview.dart';
 import 'hi_res_tile_grid_layer.dart';
 import 'split_compare_view.dart';
@@ -446,8 +447,22 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       );
     }
 
-    // 局部调整、修饰工具的 overlay（5c 后续提交接回新文档）
-    final result = content;
+    final selectedLocalId = ref.watch(selectedLocalIdProvider);
+    final cropEditMode = ref.watch(cropEditModeProvider);
+
+    // 局部调整：选中一项时显示它的 overlay（手柄、画笔、主体 / 智能选区、蒙版）
+    Widget result = content;
+    if (selectedLocalId != null && !cropEditMode) {
+      result = Stack(
+        fit: StackFit.expand,
+        children: [
+          content,
+          Positioned.fill(
+            child: LocalMaskOverlay(imageDisplaySize: displaySize),
+          ),
+        ],
+      );
+    }
 
     // 检查是否有颜色拾取器模式
     final picker = _wrapColorPicker(

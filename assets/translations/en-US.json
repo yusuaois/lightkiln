@@ -600,5 +600,16 @@
   "timeDAgo": "{}d ago",
   "LUT": "LUT",
   "historyInitial": "Opened",
-  "syncAspectWarn": "Synced. {} photos have a different aspect ratio: local adjustments were scaled to fit and may be slightly off."
+  "syncAspectWarn": "Synced. {} photos have a different aspect ratio: local adjustments were scaled to fit and may be slightly off.",
+  "localAmount": "Amount",
+  "localComponents": "Mask components",
+  "localAddComponent": "Add component",
+  "localOpAdd": "Add",
+  "localOpSubtract": "Subtract",
+  "localOpIntersect": "Intersect",
+  "localComponentLumRange": "Luminance range",
+  "localComponentRaster": "Selection",
+  "localComponentMissingAsset": "Selection data missing",
+  "localUnknownItem": "Unrecognized item (kept as is)",
+  "localBrushAutoMaskPending": "Saved with the stroke; not applied yet (coming in a later version)"
 }

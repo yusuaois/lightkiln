@@ -37,4 +37,12 @@ final class Similarity {
     final v = q.transform(Vec2(math.cos(theta), math.sin(theta)));
     return math.atan2(v.y, v.x);
   }
+
+  /// [mapAngle] 的逆：经过 Q⁻¹ = Qᵀ（Q 是正交矩阵）。在输出空间拖径向渐变的手柄时，用它把角度换回 C
+  double unmapAngle(double theta) {
+    final c = math.cos(theta), s = math.sin(theta);
+    // Qᵀ · (c, s)
+    final x = q.a * c + q.c * s, y = q.b * c + q.d * s;
+    return math.atan2(y, x);
+  }
 }

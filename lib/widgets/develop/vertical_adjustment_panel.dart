@@ -29,6 +29,7 @@ class _VerticalAdjustmentPanelState
     DevelopTool.lut,
     DevelopTool.detail,
     DevelopTool.preset,
+    DevelopTool.local,
     DevelopTool.lens,
     DevelopTool.sr,
     DevelopTool.watermark,
@@ -113,6 +114,7 @@ class _VerticalAdjustmentPanelState
                   const Tab(text: 'LUT', height: 36),
                   Tab(text: tr('detail'), height: 36),
                   Tab(text: tr("preset"), height: 36),
+                  Tab(text: tr("local"), height: 36),
                   Tab(text: tr("lens"), height: 36),
                   Tab(text: tr('superResolution'), height: 36),
                   Tab(text: tr("watermark"), height: 36),
@@ -156,6 +158,7 @@ class _VerticalAdjustmentPanelState
                 DetailSection(params: params, onChanged: widget.onChanged),
           ),
           LazyBuild(builder: (_) => const PresetGrid()),
+          LazyBuild(builder: (_) => const LocalPanel()),
           LazyBuild(builder: (_) => const LensSection()),
           LazyBuild(
             builder: (_) =>
