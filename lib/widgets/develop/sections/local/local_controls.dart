@@ -330,29 +330,18 @@ class _ComponentControls extends ConsumerWidget {
         };
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: SegmentedButton<LumPreset>(
-            segments: [
-              ButtonSegment(value: LumPreset.shadows, label: Text(tr('dodgeBurnShadows'), style: AppTypography.labelSmall)),
-              ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.labelSmall)),
-              ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.labelSmall)),
-            ],
-            selected: {?preset},
-            emptySelectionAllowed: true,
-            showSelectedIcon: false,
-            style: const ButtonStyle(visualDensity: VisualDensity.compact),
-            onSelectionChanged: (s) {
-              if (s.isEmpty) return;
-              ref.read(documentProvider.notifier).apply(
-                (d) => d.updateLocal(
-                  local.id,
-                  (l) => l.updateComponent(
-                    c.id,
-                    (x) => (x as LuminanceRangeComponent).copyWith(curve: LumPresetCurve(s.first)),
-                  ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  tr('localComponentLumRangeHint'),
+                  style: AppTypography.labelSmall.copyWith(color: AppColors.disabledText),
                 ),
-                labelKeys: const ['local'],
-              );
-            },
+              ),
+              _lumPresetButtons(ref, local, c, preset),
+            ],
           ),
         );
       case LinearGradientComponent() || RasterComponent() || UnknownComponent():
@@ -666,3 +655,34 @@ class MaskOverlayToggle extends ConsumerWidget {
     );
   }
 }
+
+/// 明亮度范围组件的三档预设
+Widget _lumPresetButtons(
+  WidgetRef ref,
+  LocalAdjustment local,
+  LuminanceRangeComponent c,
+  LumPreset? preset,
+) => SegmentedButton<LumPreset>(
+  segments: [
+    ButtonSegment(value: LumPreset.shadows, label: Text(tr('dodgeBurnShadows'), style: AppTypography.labelSmall)),
+    ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.labelSmall)),
+    ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.labelSmall)),
+  ],
+  selected: {?preset},
+  emptySelectionAllowed: true,
+  showSelectedIcon: false,
+  style: const ButtonStyle(visualDensity: VisualDensity.compact),
+  onSelectionChanged: (s) {
+    if (s.isEmpty) return;
+    ref.read(documentProvider.notifier).apply(
+      (d) => d.updateLocal(
+        local.id,
+        (l) => l.updateComponent(
+          c.id,
+          (x) => (x as LuminanceRangeComponent).copyWith(curve: LumPresetCurve(s.first)),
+        ),
+      ),
+      labelKeys: const ['local'],
+    );
+  },
+);

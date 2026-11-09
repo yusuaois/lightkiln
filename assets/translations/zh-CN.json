@@ -621,5 +621,6 @@
   "sourceMismatchRemap": "按比例重映射",
   "sourceMismatchRemapConfirm": "局部调整和修饰笔画会按尺寸比例换算到新的尺寸（长宽比不同时位置可能略有偏差）。原编辑文件会先备份为 .e4pix.json.v2.bak。",
   "localShowMask": "显示蒙版",
-  "keyActMaskOverlay": "显示 / 隐藏蒙版"
+  "keyActMaskOverlay": "显示 / 隐藏蒙版",
+  "localComponentLumRangeHint": "只影响选定亮度范围内的像素"
 }
