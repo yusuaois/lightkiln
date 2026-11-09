@@ -3,7 +3,7 @@
 //   out = mix(T, M + detail, cov·opacity)
 //   T(p)    目标 = in(p)；S(p) = 源 = in(p + offset)
 //   M       目标外一圈（覆盖率 = 0、在 halo 内）的颜色向笔画内部的平滑插值（膜插值）。Dart 侧用
-//           推拉金字塔求，见 lib/retouch/heal_tool.dart
+//           推拉金字塔求，推的每一步把权重饱和到 min(1, 4a)（模式 3），见 lib/retouch/heal_tool.dart
 //   detail  源的**亮度**细节：lum(S) − lum(S_low)，S_low 是源窗口的低通（盒式金字塔 + 双线性），
 //           三个通道加同一个值
 //
@@ -12,12 +12,16 @@
 // 出现大片红 / 青伪色（S8 G1）；污点修复的射线填充在网格交叉处留下放射状条纹（S8 G2）。
 // 在笔画边缘 cov → 0，结果 → T，没有接缝。
 //
-// 三种模式（uOffset.w）：
+// 四种模式（uOffset.w）：
 //   0 边界：画布 = 修复 frame（覆盖率图自己的像素）。输出预乘 (T·w, w)，w = 1（笔画外）或 0。
 //     推拉金字塔对预乘值做盒式平均，正好是按 w 加权的 T 平均。
 //   1 归一化：画布 = 金字塔某一层（uMembrane，尺寸 uAux）。输出 (rgb / a, 1)；a = 0 时取 0.5 灰。
 //   2 应用：画布 = 修饰段画布。输出预乘 (clamp(M + detail)·a, a)，a = cov·opacity。
 //     源落在源图外时 detail = 0（只用膜填）。
+//   3 饱和：画布 = 金字塔某一层（uMembrane，尺寸 uAux），刚由下一层 2×2 盒式缩小得到。输出预乘
+//     (c·a', a')，c = rgb / a，a' = min(1, 4a)：块里有一个已知像素就算已知，颜色 = 已知像素的平均。
+//     不饱和时权重随层级被平均稀释，长笔画内部的颜色几乎全来自很粗的层（大范围的平均），跨过不同
+//     颜色的区域时发灰（5c 手测 C4）。
 //
 // 输入
 //   uInput      段输入（sRGB 编码，预乘 alpha = 1）。Dart 侧用 FilterQuality.low 绑定
@@ -76,6 +80,19 @@ void main() {
         float w = cov < 0.5 / 255.0 ? 1.0 : 0.0;
         vec3 t = sampleInput(fc + uCovFrame.xy);
         fragColor = vec4(t * w, w);
+        return;
+    }
+
+    if (mode > 2.5) {
+        // 饱和：a' = min(1, 4a)
+        vec4 m = texture(uMembrane, fc / max(uAux, vec2(1.0)));
+        if (m.a < 0.5 / 255.0) {
+            fragColor = vec4(0.0);
+            return;
+        }
+        vec3 c = clamp(m.rgb / max(m.a, 1.0 / 255.0), 0.0, 1.0);
+        float a2 = min(1.0, 4.0 * m.a);
+        fragColor = vec4(c * a2, a2);
         return;
     }
 

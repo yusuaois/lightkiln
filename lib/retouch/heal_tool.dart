@@ -15,7 +15,9 @@ import 'retouch_runtime.dart';
 /// 污点修复的放射状条纹（S8 G2）。
 ///
 /// 膜用推拉金字塔求：笔画外一圈的预乘 (T·w, w) 逐级盒式缩小（预乘值的平均就是按 w 加权的平均），
-/// 最粗一层归一化成不透明，再逐级放大、把本层的预乘值 srcOver 叠上去。
+/// 每缩小一级把权重饱和到 min(1, 4w)（块里有已知像素就算已知，颜色 = 已知像素的平均）；最粗一层
+/// 归一化成不透明，再逐级放大、把本层的预乘值 srcOver 叠上去。不饱和时权重被逐级平均稀释，长笔画
+/// 内部的颜色几乎都来自很粗的层，也就是外包框里大范围的平均（5c 手测 C4 的灰色涂抹）。
 ///
 /// 污点修复与修复的渲染相同，区别只在取样偏移：污点修复的偏移在提交时自动选定并写回
 /// （`spot_heal_search.dart`），还没选定（v1 迁移来的 pending）时执行器先解析
@@ -82,14 +84,20 @@ final class HealToolRuntime extends RetouchToolRuntime {
         await shaderToImage(base(0, covImg, covImg, 0, 0).shader, w, h),
       ];
       temps.add(levels.first);
-      // ② 推：逐级盒式缩小到 ≤ 2×2
+      // ② 推：逐级盒式缩小到 ≤ 2×2，每级把权重饱和到 min(1, 4w)
       while (levels.last.width > 2 || levels.last.height > 2) {
         final l = levels.last;
-        final next = await resizeImage(
+        final half = await resizeImage(
           l,
           math.max(1, (l.width + 1) ~/ 2),
           math.max(1, (l.height + 1) ~/ 2),
         );
+        final next = await shaderToImage(
+          base(3, half, covImg, half.width.toDouble(), half.height.toDouble()).shader,
+          half.width,
+          half.height,
+        );
+        half.dispose();
         temps.add(next);
         levels.add(next);
       }
