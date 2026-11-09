@@ -15,6 +15,7 @@ import '../../../../render/graph/v2/doc_executor.dart';
 import '../../../../render/graph/v2/doc_graph.dart';
 import '../../../../render/graph/v2/doc_lod.dart';
 import '../../../../render/graph/v2/doc_purposes.dart';
+import '../../../../render/raster/live_stroke_raster.dart';
 import '../../../../services/local/segmentation_service.dart';
 import '../../../../services/local/smart_region_service.dart';
 import '../../../../state/providers.dart';
@@ -83,13 +84,45 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   DocRenderExecutor? _maskExecutor;
   ui.Image? _maskSource;
 
+  /// 涂抹中这一笔的覆盖率（统一光栅化器：与松手后的蒙版同一条笔尖衰减、同样连续）。松手后留到
+  /// 包含这一笔的蒙版渲染出来（[_liveUntilRevision]）再清掉，中间不闪
+  late final LiveStrokeRaster _live = LiveStrokeRaster(
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
+  int? _liveUntilRevision;
+
   static const double _hitRadius = 14;
 
   @override
   void dispose() {
     _maskViz?.dispose();
     _maskExecutor?.dispose();
+    _live.dispose();
     super.dispose();
+  }
+
+  /// 显示坐标里的笔刷半径（相对输出宽度 ÷ 缩放）
+  double _radiusScreen() =>
+      ref.read(brushSettingsProvider).radius /
+      ref.read(zoomScaleProvider) *
+      widget.imageDisplaySize.width;
+
+  void _updateLive() {
+    final pts = _paintingScreen;
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (pts == null || pts.isEmpty || shaders == null) return;
+    final brush = ref.read(brushSettingsProvider);
+    _live.update(
+      shaders,
+      pts,
+      radius: _radiusScreen(),
+      hardness: brush.hardness,
+      // 与提交的笔画相同：「流量」是这一笔的上限（opacity）
+      opacity: brush.flow,
+      pixelsPerUnit: ref.read(zoomScaleProvider) * MediaQuery.devicePixelRatioOf(context),
+    );
   }
 
   DocRenderExecutor _maskExecutorFor(ShaderRegistry shaders, ui.Image source) {
@@ -217,6 +250,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       _paintingScreen = [pos];
       final c = _toC(chain, pos);
       _paintingC = [?c];
+      _live.clear();
+      _liveUntilRevision = null;
+      _updateLive();
       setState(() {});
       return;
     }
@@ -308,10 +344,14 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     _paintingScreen = null;
     _cursorScreen = null;
     setState(() {});
-    if (pts == null || pts.isEmpty) return;
     final preset = widget.commitPresetStroke;
     final id = ref.read(selectedLocalIdProvider);
-    if (preset == null && id == null) return;
+    if (pts == null || pts.isEmpty || (preset == null && id == null)) {
+      _live.clear();
+      return;
+    }
+    // 示意留到包含这一笔的蒙版出来
+    _liveUntilRevision = (ref.read(documentProvider).doc?.revision ?? 0) + 1;
     final brush = ref.read(brushSettingsProvider);
     final z = ref.read(zoomScaleProvider);
     // 画笔大小相对输出宽度（÷ 缩放，屏幕上大小不变）→ 输出像素 → C 像素（笔画中点处的局部尺度）
@@ -426,6 +466,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       final old = _maskViz;
       setState(() => _maskViz = r.image);
       old?.dispose();
+      final until = _liveUntilRevision;
+      if (until != null && doc.revision >= until) {
+        _liveUntilRevision = null;
+        _live.clear();
+      }
     } catch (e) {
       debugPrint('[LocalMaskOverlay] mask view failed: $e');
     } finally {
@@ -497,6 +542,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
           final c = _toC(chain, d.localPosition);
           // 落在几何定义域外的点丢弃（§3.5.12）
           if (c != null) _paintingC!.add(c);
+          _updateLive();
           setState(() {});
           return;
         }
@@ -542,7 +588,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       },
       child: CustomPaint(
         size: widget.imageDisplaySize,
-        painter: _LocalPainter(
+        painter: LocalMaskOverlayPainter(
           chain: chain,
           view: _view(chain),
           locals: locals,
@@ -550,8 +596,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
           primary: Theme.of(context).colorScheme.primary,
           maskViz: _maskViz,
           painting: _paintingScreen == null ? null : List.of(_paintingScreen!),
+          liveCoverage: _live.image,
+          liveRect: _live.rect,
           paintRadius: radiusScreen,
-          erase: brush.erase,
+          // 擦除、或者往反相的局部调整里涂：显示的蒙版变少
+          liveRemoves: brush.erase != (!presetMode && (selected?.invert ?? false)),
           cursor: isBrush || isWand || isSubject ? _cursorScreen : null,
           showBrushCursor: isBrush && !isWand && !isSubject,
         ),
@@ -587,7 +636,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   }
 }
 
-class _LocalPainter extends CustomPainter {
+/// 局部调整 overlay 的画面：蒙版提示、渐变手柄、涂抹中的笔迹、光标（字段公开给测试看）
+class LocalMaskOverlayPainter extends CustomPainter {
   final GeometryChain chain;
   final ViewTransform view;
   final List<LocalAdjustment> locals;
@@ -595,12 +645,18 @@ class _LocalPainter extends CustomPainter {
   final Color primary;
   final ui.Image? maskViz;
   final List<Offset>? painting;
+
+  /// 涂抹中这一笔的覆盖率（[LiveStrokeRaster]），覆盖显示坐标里的 [liveRect]
+  final ui.Image? liveCoverage;
+  final Rect? liveRect;
   final double paintRadius;
-  final bool erase;
+
+  /// 这一笔让显示的蒙版变少（擦除，或往反相的局部调整里涂）
+  final bool liveRemoves;
   final Offset? cursor;
   final bool showBrushCursor;
 
-  _LocalPainter({
+  LocalMaskOverlayPainter({
     required this.chain,
     required this.view,
     required this.locals,
@@ -608,8 +664,10 @@ class _LocalPainter extends CustomPainter {
     required this.primary,
     required this.maskViz,
     required this.painting,
+    this.liveCoverage,
+    this.liveRect,
     required this.paintRadius,
-    required this.erase,
+    required this.liveRemoves,
     required this.cursor,
     required this.showBrushCursor,
   });
@@ -621,17 +679,42 @@ class _LocalPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 选中局部调整的蒙版：红色半透明，透明度跟覆盖率连续变化（渲染图的 maskView，覆盖整个输出）
+    // 选中局部调整的蒙版：红色半透明，透明度跟覆盖率连续变化（渲染图的 maskView，覆盖整个输出）。
+    // 涂抹中的这一笔（与最终相同的笔尖衰减）在同一层里合成进覆盖率：涂 = srcOver，擦 = dstOut，
+    // 整层再着色。局部调整只有这一个画笔组件时与松手后的蒙版相同；有相交 / 相减的其他组件、明亮度
+    // 范围时是近似（阶段 7 的实时增量光栅化取代）
     final viz = maskViz;
-    if (viz != null) {
-      canvas.drawImageRect(
-        viz,
-        Rect.fromLTWH(0, 0, viz.width.toDouble(), viz.height.toDouble()),
-        Offset.zero & size,
-        Paint()
-          ..filterQuality = FilterQuality.low
-          ..colorFilter = kMaskTintFilter,
-      );
+    final live = liveCoverage, liveAt = liveRect;
+    final pts = painting;
+    final hasLive = (live != null && liveAt != null) || (pts != null && pts.isNotEmpty);
+    if (viz != null || hasLive) {
+      canvas.saveLayer(Offset.zero & size, Paint()..colorFilter = kMaskTintFilter);
+      if (viz != null) {
+        canvas.drawImageRect(
+          viz,
+          Rect.fromLTWH(0, 0, viz.width.toDouble(), viz.height.toDouble()),
+          Offset.zero & size,
+          Paint()..filterQuality = FilterQuality.low,
+        );
+      }
+      final blend = liveRemoves ? BlendMode.dstOut : BlendMode.srcOver;
+      if (live != null && liveAt != null) {
+        canvas.drawImageRect(
+          live,
+          Rect.fromLTWH(0, 0, live.width.toDouble(), live.height.toDouble()),
+          liveAt,
+          Paint()
+            ..filterQuality = FilterQuality.low
+            ..blendMode = blend,
+        );
+      } else if (pts != null && pts.isNotEmpty) {
+        // 光栅化结果到之前：硬边折线
+        canvas.drawPath(
+          LiveStrokeRaster.fallbackPath(pts),
+          LiveStrokeRaster.fallbackPaint(paintRadius)..blendMode = blend,
+        );
+      }
+      canvas.restore();
     }
 
     for (final l in locals) {
@@ -679,26 +762,6 @@ class _LocalPainter extends CustomPainter {
       }
     }
 
-    // 正在画的笔画：示意（松手后由渲染图给出真实结果；阶段 7 换成实时光栅化）
-    final pts = painting;
-    if (pts != null && pts.isNotEmpty) {
-      final p = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 2 * paintRadius
-        ..color = (erase ? Colors.white : primary).withValues(alpha: 0.35);
-      if (pts.length == 1) {
-        canvas.drawCircle(pts.first, paintRadius, p..style = PaintingStyle.fill);
-      } else {
-        final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-        for (final q in pts.skip(1)) {
-          path.lineTo(q.dx, q.dy);
-        }
-        canvas.drawPath(path, p);
-      }
-    }
-
     final cur = cursor;
     if (cur != null) {
       final ring = Paint()
@@ -715,5 +778,5 @@ class _LocalPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_LocalPainter old) => true;
+  bool shouldRepaint(LocalMaskOverlayPainter old) => true;
 }
