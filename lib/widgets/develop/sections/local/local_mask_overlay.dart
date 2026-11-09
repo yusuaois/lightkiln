@@ -636,7 +636,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
           // 擦除、或者往反相的局部调整里涂：显示的蒙版变少
           liveRemoves: brush.erase != (!presetMode && (selected?.invert ?? false)),
           cursor: isBrush || isWand || isSubject ? _cursorScreen : null,
-          showBrushCursor: isBrush && !isWand && !isSubject,
+          cursorStyle: isWand || isSubject
+              ? LocalCursorStyle.crosshair
+              : LocalCursorStyle.brushRing,
+          // 主体的排除点：十字中心是红点
+          negativePoint: isSubject && brush.samNegative,
         ),
       ),
     );
@@ -670,6 +674,25 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   }
 }
 
+enum LocalCursorStyle { brushRing, crosshair }
+
+/// 点选用的十字准星：黑边白线，臂长 [kCrosshairArm]，中心一个 [dot] 颜色的圆点
+const double kCrosshairArm = 11;
+
+void drawPointCrosshair(Canvas canvas, Offset c, Color dot) {
+  final outline = Paint()
+    ..color = Colors.black54
+    ..strokeWidth = 2.5;
+  final line = Paint()
+    ..color = Colors.white
+    ..strokeWidth = 1.2;
+  for (final p in [outline, line]) {
+    canvas.drawLine(c + const Offset(-kCrosshairArm, 0), c + const Offset(kCrosshairArm, 0), p);
+    canvas.drawLine(c + const Offset(0, -kCrosshairArm), c + const Offset(0, kCrosshairArm), p);
+  }
+  canvas.drawCircle(c, 3, Paint()..color = dot);
+}
+
 /// 局部调整 overlay 的画面：蒙版提示、渐变手柄、涂抹中的笔迹、光标（字段公开给测试看）
 class LocalMaskOverlayPainter extends CustomPainter {
   final GeometryChain chain;
@@ -688,7 +711,12 @@ class LocalMaskOverlayPainter extends CustomPainter {
   /// 这一笔让显示的蒙版变少（擦除，或往反相的局部调整里涂）
   final bool liveRemoves;
   final Offset? cursor;
-  final bool showBrushCursor;
+
+  /// 画笔：笔刷大小的圆圈；智能选区 / 主体：十字准星（点选用，v1 的样子）
+  final LocalCursorStyle cursorStyle;
+
+  /// 十字中心画成红点（主体的排除点）
+  final bool negativePoint;
 
   LocalMaskOverlayPainter({
     required this.chain,
@@ -703,7 +731,8 @@ class LocalMaskOverlayPainter extends CustomPainter {
     required this.paintRadius,
     required this.liveRemoves,
     required this.cursor,
-    required this.showBrushCursor,
+    required this.cursorStyle,
+    this.negativePoint = false,
   });
 
   Offset? _screen(Vec2 c) {
@@ -802,11 +831,12 @@ class LocalMaskOverlayPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2
         ..color = Colors.white;
-      if (showBrushCursor) {
-        canvas.drawCircle(cur, paintRadius, ring);
-        canvas.drawCircle(cur, paintRadius, ring..color = Colors.black54..strokeWidth = 0.6);
-      } else {
-        canvas.drawCircle(cur, 6, ring);
+      switch (cursorStyle) {
+        case LocalCursorStyle.brushRing:
+          canvas.drawCircle(cur, paintRadius, ring);
+          canvas.drawCircle(cur, paintRadius, ring..color = Colors.black54..strokeWidth = 0.6);
+        case LocalCursorStyle.crosshair:
+          drawPointCrosshair(canvas, cur, negativePoint ? Colors.redAccent : primary);
       }
     }
   }
