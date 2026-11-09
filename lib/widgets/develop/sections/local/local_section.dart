@@ -54,6 +54,7 @@ class LocalPanel extends ConsumerWidget {
           if (selected != null && !selected.isPlaceholder) ...[
             const SizedBox(height: 6),
             Divider(height: 1, color: AppColors.faintBorder),
+            const MaskOverlayToggle(),
             LocalMaskControls(local: selected, readOnly: readOnly),
             Divider(height: 1, color: AppColors.faintBorder),
             LocalParamsControls(local: selected, readOnly: readOnly),

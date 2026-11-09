@@ -456,9 +456,10 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
 
     final retouchTool = ref.watch(activeRetouchToolProvider);
     final presetBrush = ref.watch(activePresetBrushProvider);
+    final onLocalPage = ref.watch(developToolProvider) == DevelopTool.local;
 
-    // 修饰工具（工具栏选中时）优先；否则选中一个局部调整时显示它的 overlay
-    // （手柄、画笔、主体 / 智能选区、蒙版）
+    // 修饰工具（工具栏选中时）优先；减淡 / 加深 / 海绵页是预设画笔；局部调整页上选中一个局部调整时
+    // 显示它的 overlay（手柄、画笔、主体 / 智能选区、蒙版）。别的页面不显示，切走时蒙版提示随之消失
     Widget result = content;
     if (retouchTool != null && !cropEditMode) {
       result = Stack(
@@ -480,11 +481,13 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
             child: LocalMaskOverlay(
               imageDisplaySize: displaySize,
               commitPresetStroke: (s) => commitPresetStroke(ref, presetBrush, s),
+              // 只显示这支预设画笔自己的项的蒙版（切到另一支时不带着上一支的）
+              isPresetItem: (l) => isPresetLocal(l, presetBrush),
             ),
           ),
         ],
       );
-    } else if (selectedLocalId != null && !cropEditMode) {
+    } else if (onLocalPage && selectedLocalId != null && !cropEditMode) {
       result = Stack(
         fit: StackFit.expand,
         children: [

@@ -45,6 +45,18 @@ final selectedComponentIdProvider =
       SelectedComponentIdNotifier.new,
     );
 
+/// 局部调整蒙版提示（红色）的显隐：局部调整面板、减淡 / 加深 / 海绵面板的开关和快捷键（默认 O）。
+/// 只管选中项的蒙版；涂抹中的笔迹示意总是显示
+class MaskOverlayVisibleNotifier extends Notifier<bool> {
+  @override
+  bool build() => true;
+  void set(bool v) => state = v;
+  void toggle() => state = !state;
+}
+
+final maskOverlayVisibleProvider =
+    NotifierProvider<MaskOverlayVisibleNotifier, bool>(MaskOverlayVisibleNotifier.new);
+
 /// 当前选中的局部调整
 final selectedLocalProvider = Provider<LocalAdjustment?>((ref) {
   final id = ref.watch(selectedLocalIdProvider);

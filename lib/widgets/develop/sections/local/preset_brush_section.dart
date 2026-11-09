@@ -204,6 +204,7 @@ class PresetBrushSection extends ConsumerWidget {
                 onSelectionChanged: (s) => setRange(s.first),
               ),
             ),
+          const MaskOverlayToggle(),
           DevelopSliderTile(
             label: tr(sponge ? 'saturation' : 'dodgeBurnExposure'),
             value: value,

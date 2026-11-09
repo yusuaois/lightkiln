@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/document/document.dart';
+import '../../../../core/keybindings/app_action.dart';
 import '../../../../core/geometry/vec.dart';
 import '../../../../core/registry/registry.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../services/local/sam_session.dart';
 import '../../../../state/providers.dart';
+import '../shared.dart';
 import 'local_section.dart';
 
 /// 组件类型的名字（翻译键）
@@ -642,6 +644,25 @@ class LocalParamsControls extends ConsumerWidget {
                   ),
           ),
       ],
+    );
+  }
+}
+
+/// 蒙版提示（红色）的显隐开关，带快捷键提示（默认 O，可在快捷键设置里改）
+class MaskOverlayToggle extends ConsumerWidget {
+  const MaskOverlayToggle({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final visible = ref.watch(maskOverlayVisibleProvider);
+    final key = ref.watch(
+      keybindingServiceProvider.select((k) => k.keyFor(AppAction.toggleMaskOverlay)),
+    );
+    final label = key == null ? tr('localShowMask') : '${tr('localShowMask')}（${keyDisplayName(key)}）';
+    return SwitchTile.tile(
+      label: label,
+      value: visible,
+      onChanged: (v) => ref.read(maskOverlayVisibleProvider.notifier).set(v),
     );
   }
 }

@@ -30,6 +30,7 @@ enum AppAction {
   flagReject,
   nextImage,
   prevImage,
+  toggleMaskOverlay,
 }
 
 extension AppActionMeta on AppAction {
@@ -51,6 +52,7 @@ extension AppActionMeta on AppAction {
     AppAction.flagReject => 'keyActFlagReject',
     AppAction.nextImage => 'keyActNextImage',
     AppAction.prevImage => 'keyActPrevImage',
+    AppAction.toggleMaskOverlay => 'keyActMaskOverlay',
   };
 }
 
@@ -69,4 +71,5 @@ const Map<AppAction, LogicalKeyboardKey> kDefaultBindings = {
   AppAction.flagReject: LogicalKeyboardKey.keyX,
   AppAction.nextImage: LogicalKeyboardKey.arrowDown,
   AppAction.prevImage: LogicalKeyboardKey.arrowUp,
+  AppAction.toggleMaskOverlay: LogicalKeyboardKey.keyO,
 };

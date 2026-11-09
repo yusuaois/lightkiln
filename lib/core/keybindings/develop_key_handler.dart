@@ -120,6 +120,14 @@ KeyEventResult _handleAction(
       if (inCrop) return KeyEventResult.ignored;
       return _switchImage(ref, -1);
 
+    case AppAction.toggleMaskOverlay:
+      // 只在局部调整、减淡 / 加深、海绵页面上（那里才有蒙版提示）
+      if (inCrop || !kMaskOverlayTools.contains(ref.read(developToolProvider))) {
+        return KeyEventResult.ignored;
+      }
+      ref.read(maskOverlayVisibleProvider.notifier).toggle();
+      return KeyEventResult.handled;
+
     case AppAction.compareHold:
       return KeyEventResult.ignored;
   }

@@ -619,5 +619,7 @@
   "localPresetEditsCurrent": "强度和范围改的是选中的这一项（它的所有笔画一起变）",
   "sourceMismatchReadOnly": "只读：编辑文件记录的照片尺寸是 {}，这次解码是 {}（例如解码库升级后）。修改不会保存。",
   "sourceMismatchRemap": "按比例重映射",
-  "sourceMismatchRemapConfirm": "局部调整和修饰笔画会按尺寸比例换算到新的尺寸（长宽比不同时位置可能略有偏差）。原编辑文件会先备份为 .e4pix.json.v2.bak。"
+  "sourceMismatchRemapConfirm": "局部调整和修饰笔画会按尺寸比例换算到新的尺寸（长宽比不同时位置可能略有偏差）。原编辑文件会先备份为 .e4pix.json.v2.bak。",
+  "localShowMask": "显示蒙版",
+  "keyActMaskOverlay": "显示 / 隐藏蒙版"
 }

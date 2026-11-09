@@ -47,11 +47,27 @@ class LocalMaskOverlay extends ConsumerStatefulWidget {
   /// 预设画笔：提交这一笔（必要时新建局部调整）
   final void Function(Stroke stroke)? commitPresetStroke;
 
+  /// 预设画笔：哪些局部调整是这支画笔的项（只显示它们的蒙版）
+  final bool Function(LocalAdjustment l)? isPresetItem;
+
   const LocalMaskOverlay({
     super.key = const ValueKey('localMaskOverlay'),
     required this.imageDisplaySize,
     this.commitPresetStroke,
+    this.isPresetItem,
   });
+
+  /// 显示哪个局部调整的蒙版（红色提示）：选中的那个；开关关掉时不显示；预设画笔只显示自己的项
+  @visibleForTesting
+  static NodeId? maskLocalToShow({
+    required LocalAdjustment? selected,
+    required bool visible,
+    bool Function(LocalAdjustment l)? isPresetItem,
+  }) {
+    if (!visible || selected == null || selected.isPlaceholder) return null;
+    if (isPresetItem != null && !isPresetItem(selected)) return null;
+    return selected.id;
+  }
 
   @override
   ConsumerState<LocalMaskOverlay> createState() => _LocalMaskOverlayState();
@@ -350,8 +366,13 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       _live.clear();
       return;
     }
-    // 示意留到包含这一笔的蒙版出来
-    _liveUntilRevision = (ref.read(documentProvider).doc?.revision ?? 0) + 1;
+    // 示意留到包含这一笔的蒙版出来；蒙版提示关着时马上清掉（看效果）
+    if (ref.read(maskOverlayVisibleProvider)) {
+      _liveUntilRevision = (ref.read(documentProvider).doc?.revision ?? 0) + 1;
+    } else {
+      _live.clear();
+      _liveUntilRevision = null;
+    }
     final brush = ref.read(brushSettingsProvider);
     final z = ref.read(zoomScaleProvider);
     // 画笔大小相对输出宽度（÷ 缩放，屏幕上大小不变）→ 输出像素 → C 像素（笔画中点处的局部尺度）
@@ -478,7 +499,12 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       // 渲染期间文档又变了：用最新的再来一次（只在与这次请求不同时）
       if (mounted) {
         final latest = ref.read(debouncedDocumentProvider);
-        final sel = ref.read(selectedLocalIdProvider);
+        final selId = ref.read(selectedLocalIdProvider);
+        final sel = LocalMaskOverlay.maskLocalToShow(
+          selected: selId == null ? null : latest?.localById(selId),
+          visible: ref.read(maskOverlayVisibleProvider),
+          isPresetItem: widget.isPresetItem,
+        );
         if (latest != null && (!identical(latest, _maskReqDoc) || sel != _maskReqLocal)) {
           _ensureMaskViz(latest, sel);
         }
@@ -498,6 +524,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final brush = ref.watch(brushSettingsProvider);
     final zoomScale = ref.watch(zoomScaleProvider);
     final presetMode = widget.commitPresetStroke != null;
+    final maskVisible = ref.watch(maskOverlayVisibleProvider);
     final selectedHasBrush = selected != null &&
         (selected.components.any((c) => c is BrushComponent) ||
             selected.components.isEmpty);
@@ -506,7 +533,14 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final isSubject = !presetMode && isBrush && brush.mode == BrushMode.subject;
     final busy = brush.wandBusy || brush.samBusy;
 
-    _ensureMaskViz(doc, selectedId);
+    _ensureMaskViz(
+      doc,
+      LocalMaskOverlay.maskLocalToShow(
+        selected: selected,
+        visible: maskVisible,
+        isPresetItem: widget.isPresetItem,
+      ),
+    );
 
     void begin(Offset pos) => _beginInteraction(
       chain,
