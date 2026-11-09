@@ -500,6 +500,22 @@ Future<void> runFor(String label) async {
     );
     await nextPreview(g1);
   }
+  // v1 里没有笔画也没有栅格的画笔蒙版（empty 的 3 个局部调整）迁移成 v1RasterNotSaved 占位
+  // （v1 不保存栅格，分不清是空画笔还是丢了选区，§3.1.12）。场景 3、6 要往里画：换成空的画笔组件，
+  // 与基线的「3 个空画笔局部调整」相同（不计时）
+  if (_brushLocal(1) == null) {
+    c.read(documentProvider.notifier).applyLoaded(c.read(documentProvider).doc!.copyWith(
+      locals: [
+        for (final l in c.read(documentProvider).doc!.locals)
+          l.isPlaceholder
+              ? l
+              : l.copyWith(components: [
+                  for (final comp in l.components)
+                    comp is UnknownComponent ? BrushComponent(id: NodeId.generate(NodeId.component)) : comp,
+                ]),
+      ],
+    ));
+  }
   await sleep(1500);
   out({'n': label, 'event': 'open', 'docLoaded': docLoaded, 'loadedLocals': loaded?.locals.length, 'loadedMarks': gotMarks, 'sidecarMB': _r(sidecarMB), 'addFilesMs': addFilesMs, 'openToPreviewMs': firstPreview == null ? null : openMs,
     'rssPeakMB': peakRss(t0, _now()) >> 20,
