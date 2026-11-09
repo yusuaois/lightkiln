@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/document/document.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/models/tethered_shot.dart';
 import '../../core/theme/app_typography.dart';
@@ -297,5 +298,80 @@ class AIBanner extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+/// 几何不匹配（Q8）：sidecar 记录的源图尺寸与这次解码不一致（例如 LibRaw 升级后裁边规则变了）。
+/// 只读打开：画面按比例换算后显示，修改不会保存；「按比例重映射」把文档里的空间数据按比例换到
+/// 这张图的网格上，先把原文件备份成 `.v2.bak` 再写入（§3.5.4 Q8）
+class SourceMismatchBanner extends ConsumerWidget {
+  const SourceMismatchBanner({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
+    if (!readOnly) return const SizedBox.shrink();
+    final path = ref.watch(documentProvider.select((s) => s.path));
+    final recorded = ref.watch(documentProvider.select((s) => s.doc?.source));
+    final actual = ref.watch(activeSourceInfoProvider);
+    final status = ref.watch(sidecarSyncProvider.select((m) => m[path]));
+    final canRemap =
+        path != null &&
+        actual != null &&
+        status is SidecarLoaded &&
+        status.sourceMismatch;
+    String size(SourceInfo? s) => s == null ? '?' : '${s.width}×${s.height}';
+
+    return Material(
+      color: AppColors.elevatedBg.withValues(alpha: 0.95),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        child: Row(
+          children: [
+            const Icon(Icons.lock_outline, size: 16, color: AppColors.semanticWarning),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                tr('sourceMismatchReadOnly', args: [size(recorded), size(actual)]),
+                style: AppTypography.labelMedium.copyWith(color: AppColors.textPrimary),
+              ),
+            ),
+            if (canRemap)
+              TextButton(
+                onPressed: () => _confirmRemap(context, ref, path, actual),
+                child: Text(tr('sourceMismatchRemap')),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmRemap(
+    BuildContext context,
+    WidgetRef ref,
+    String path,
+    SourceInfo actual,
+  ) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('sourceMismatchRemap')),
+        content: Text(tr('sourceMismatchRemapConfirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(tr('confirm')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await ref.read(sidecarSyncProvider.notifier).remapToSource(path, actual);
   }
 }

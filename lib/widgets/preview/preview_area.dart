@@ -20,6 +20,7 @@ import 'color_picker_overlay.dart';
 import 'crop_overlay.dart';
 import 'crop_panel.dart';
 import '../../render/graph/v2/doc_purposes.dart';
+import '../develop/develop_misc_widgets.dart';
 import '../develop/sections/local/local_mask_overlay.dart';
 import '../develop/sections/local/preset_brush_section.dart';
 import '../../retouch/retouch_overlay.dart';
@@ -518,7 +519,19 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
         child: _withViewportReadout(ref, zoomableView, displaySize),
       ),
     );
-    return _withSrOverlay(ref, inner, params, displaySize, state.uiImage);
+    // 几何不匹配时只读，顶部提示并提供「按比例重映射」
+    final withBanner = Stack(
+      children: [
+        inner,
+        const Positioned(
+          top: 8,
+          left: 8,
+          right: 8,
+          child: SourceMismatchBanner(),
+        ),
+      ],
+    );
+    return _withSrOverlay(ref, withBanner, params, displaySize, state.uiImage);
   }
 
   /// 超分辨率预览小窗
