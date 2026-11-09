@@ -19,6 +19,7 @@ import '../../../../services/local/segmentation_service.dart';
 import '../../../../services/local/smart_region_service.dart';
 import '../../../../state/providers.dart';
 import '../../../../utils/single_pointer_gesture_detector.dart';
+import 'mask_tint.dart';
 
 enum _Handle {
   none,
@@ -620,7 +621,7 @@ class _LocalPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 选中局部调整的蒙版：红色半透明（渲染图的 maskView，覆盖整个输出）
+    // 选中局部调整的蒙版：红色半透明，透明度跟覆盖率连续变化（渲染图的 maskView，覆盖整个输出）
     final viz = maskViz;
     if (viz != null) {
       canvas.drawImageRect(
@@ -629,12 +630,7 @@ class _LocalPainter extends CustomPainter {
         Offset.zero & size,
         Paint()
           ..filterQuality = FilterQuality.low
-          ..colorFilter = const ColorFilter.matrix([
-            0, 0, 0, 0, 230, //
-            0, 0, 0, 0, 40,
-            0, 0, 0, 0, 40,
-            0.35, 0, 0, 0, 0,
-          ]),
+          ..colorFilter = kMaskTintFilter,
       );
     }
 
