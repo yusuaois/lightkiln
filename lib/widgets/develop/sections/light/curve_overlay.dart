@@ -61,17 +61,21 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
   @override
   Widget build(BuildContext context) {
     final curves = ref.watch(
-      currentParamsNotifierProvider.select((p) => p.curves),
+      documentProvider.select(
+        (s) => s.doc?.develop.curves ?? RgbCurves.identity,
+      ),
     );
     final curve = _curveOf(curves);
     final baseColor = _channelColor(context);
     final lineColor = baseColor.withValues(alpha: 0.55);
 
     void commit(ToneCurve next) {
-      final params = ref.read(currentParamsNotifierProvider);
-      ref
-          .read(currentParamsNotifierProvider.notifier)
-          .update(params.copyWith(curves: _withChannel(curves, next)));
+      ref.read(documentProvider.notifier).edit(
+        (d) => d.copyWith(
+          develop: d.develop.copyWith(curves: _withChannel(curves, next)),
+        ),
+        labelKeys: const ['curve'],
+      );
     }
 
     return Stack(
@@ -123,6 +127,7 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
         if (next != null) commit(next);
       },
       onPanStart: (d) {
+        ref.read(documentProvider.notifier).begin(labelKeys: const ['curve']);
         _dragIndex = hitTest(d.localPosition, size, curve);
       },
       onPanUpdate: (d) {
@@ -132,10 +137,12 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
       onPanEnd: (_) {
         _dragIndex = null;
         _throttle.flush(commit);
+        ref.read(documentProvider.notifier).commit();
       },
       onPanCancel: () {
         _dragIndex = null;
         _throttle.flush(commit);
+        ref.read(documentProvider.notifier).commit();
       },
       onLongPressStart: (d) {
         final next = handleLongPress(d.localPosition, size, curve);

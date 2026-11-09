@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../core/models/v1_document_interop.dart';
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -138,7 +139,8 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
 
   Future<void> saveCurrentAs(String name) async {
     final dir = await _presetsDir;
-    final current = ref.read(currentParamsNotifierProvider);
+    final current =
+        ref.read(documentProvider).doc?.v1Global ?? AdjustmentParams.neutral;
     final clean = current.copyWith(crop: CropParams.identity, locals: const []);
     final xmp = XmpExport.serialize(clean);
     await File(p.join(dir, '$name.xmp')).writeAsString(xmp);
@@ -194,10 +196,9 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     if (list == null) return;
     final preset = list.where((p) => p.id == id).firstOrNull;
     if (preset == null) return;
-    final current = ref.read(currentParamsNotifierProvider);
     ref
-        .read(currentParamsNotifierProvider.notifier)
-        .update(preset.applyTo(current));
+        .read(documentProvider.notifier)
+        .applyV1Global(preset.applyTo, labelKeys: const ['preset']);
   }
 }
 

@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import '../core/constants/hdr_constants.dart';
 import '../core/constants/raw_formats.dart';
 import '../core/models/adjustment_params.dart';
+import '../core/models/v1_document_interop.dart';
 import '../core/models/export_config.dart';
 import '../core/models/export_job.dart';
 import '../core/models/sync_options.dart';
@@ -52,7 +53,6 @@ import '../widgets/app/image_info_bar.dart';
 import '../widgets/develop/vertical_adjustment_panel.dart';
 import '../widgets/develop/sections/preset/preset_section.dart';
 import '../widgets/tether/tether_widgets.dart';
-import '../brushes/shared/brush_deactivate.dart';
 import 'settings_screen.dart';
 
 class DevelopScreen extends ConsumerStatefulWidget {
@@ -224,9 +224,12 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     await ref.read(tetherSessionNotifierProvider.notifier).stop();
   }
 
+  /// 全局调色面板的修改：写回文档的全局部分（滑块拖动中预览、松手提交）
   void _onParamsChanged(AdjustmentParams p) {
-    ref.read(currentParamsNotifierProvider.notifier).update(p);
+    ref.read(documentProvider.notifier).edit((d) => d.withV1Global(p));
   }
+
+
 
   void _togglePreserve(bool v) {
     ref.read(preserveParamsProvider.notifier).set(v);
@@ -269,17 +272,19 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     final shaders = ref.read(shaderRegistryProvider).value;
     final image = ref.read(imageNotifierProvider).value;
     if (shaders == null || image == null) return;
+    if (ref.read(documentProvider).doc == null) return;
 
     final result = await showDialog<AIColorSuggestion>(
       context: context,
       barrierDismissible: false,
       builder: (_) => AISuggestionDialog(
-        currentParams: ref.read(currentParamsNotifierProvider),
+        currentParams:
+            ref.read(documentProvider).doc?.v1Global ?? AdjustmentParams.neutral,
         renderPreviewToFile: () async {
           return AIInputRenderer.renderToTempFile(
             shaders,
             sourceImage: image.uiImage,
-            params: ref.read(currentParamsNotifierProvider),
+            params: ref.read(documentProvider).doc!,
             maxEdge: await AISettings.getMaxEdge(),
           );
         },
@@ -287,7 +292,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     );
 
     if (result != null && mounted) {
-      _onParamsChanged(result.applyTo(ref.read(currentParamsNotifierProvider)));
+      ref.read(documentProvider.notifier).applyV1Global(result.applyTo);
       _snack(
         tr("aiColorSuggestionApplied", args: [result.mood]),
         floating: true,
@@ -338,7 +343,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
           id: '${baseId}_$i',
           inputPath: tasks[i].path,
           displayName: p.basename(tasks[i].path),
-          params: tasks[i].params,
+          document: tasks[i].document,
           config: config,
           seq: i + 1,
         ),
@@ -809,7 +814,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
 
   Widget _buildHorizontalLayout() {
     final d = _buildLayoutData();
-    final params = ref.watch(currentParamsNotifierProvider);
+    final params =
+        ref.watch(documentProvider.select((s) => s.doc))?.v1Global ??
+        AdjustmentParams.neutral;
     final showHistogram = !ref.watch(histogramCollapsedProvider);
 
     return Padding(
@@ -907,7 +914,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
   }
 
   Widget _buildHistogram(ShaderRegistry shaders, DecodedImageState image) {
-    final params = ref.watch(effectiveParamsProvider);
+    final params = ref.watch(debouncedDocumentProvider);
     return LiveHistogramPanel(
       shaders: shaders,
       sourceImage: image.uiImage,
@@ -921,7 +928,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
       _snack(tr('syncNoTarget'));
       return;
     }
-    final src = ref.read(currentParamsNotifierProvider);
+    final src = ref.read(documentProvider).doc;
+    if (src == null) return;
 
     Set<SyncItem> items = {...kDefaultSyncItems};
     final ok = await showDialog<bool>(
@@ -991,13 +999,16 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
 
     if (!mounted || ok != true) return;
 
-    // 更新并保存被同步的图
-    ref
+    // 更新并保存被同步的图（局部调整按目标图的网格换算）
+    final aspectDiffers = await ref
         .read(shotsNotifierProvider.notifier)
-        .syncParamsToPaths(selection.selectedPaths, src, items);
+        .syncToPaths(selection.selectedPaths, src, items);
+    if (!mounted) return;
 
     _snack(
-      tr('syncDone', args: ['${selection.selectedPaths.length}']),
+      aspectDiffers > 0
+          ? tr('syncAspectWarn', args: ['$aspectDiffers'])
+          : tr('syncDone', args: ['${selection.selectedPaths.length}']),
       floating: true,
     );
   }

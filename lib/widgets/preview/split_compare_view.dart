@@ -3,16 +3,16 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/adjustment_params.dart';
+import '../../core/document/document.dart';
 import '../../core/theme/app_colors.dart';
 import '../../state/providers.dart';
-import '../../render/graph/purpose_table.dart';
+import '../../render/graph/v2/doc_purposes.dart';
 import '../../render/graph/shader_registry.dart';
 import 'multi_pass_preview.dart';
 
 class SplitCompareView extends ConsumerStatefulWidget {
   final ui.Image image;
-  final AdjustmentParams params;
+  final EditDocument params;
   final ShaderRegistry shaders;
 
   const SplitCompareView({
@@ -96,7 +96,7 @@ class _SplitCompareViewState extends ConsumerState<SplitCompareView> {
     return MultiPassPreview(
       shaders: widget.shaders,
       sourceImage: widget.image,
-      params: widget.params,
+      document: widget.params,
     );
   }
 
@@ -105,8 +105,8 @@ class _SplitCompareViewState extends ConsumerState<SplitCompareView> {
     return MultiPassPreview(
       shaders: widget.shaders,
       sourceImage: widget.image,
-      params: widget.params,
-      purpose: Purpose.compareBefore,
+      document: widget.params,
+      purpose: DocPurpose.compareBefore,
     );
   }
 

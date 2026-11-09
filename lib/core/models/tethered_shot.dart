@@ -6,11 +6,11 @@ import 'package:flutter/foundation.dart';
 import '../../native/raw_bridge.dart';
 import '../../services/image/image_loader.dart';
 import '../constants/raw_formats.dart';
-import 'adjustment_params.dart';
+import '../document/document.dart';
 
 enum ShotFlag { none, pick, reject }
 
-/// **不可变** —— 改 params / thumbnail 需要 copyWith 返回新实例
+/// **不可变** —— 改 document / thumbnail 需要 copyWith 返回新实例
 @immutable
 class TetheredShot {
   final String path;
@@ -18,7 +18,10 @@ class TetheredShot {
   final DateTime detectedAt;
   final ui.Image? thumbnail;
   final String? error;
-  final AdjustmentParams params;
+
+  /// 这张图的编辑（文档 v2）。null = 没有编辑、也还不知道源图网格（没有 sidecar、还没打开过）：
+  /// 打开时按解码出的网格建 [EditDocument.original]
+  final EditDocument? document;
   final int rating;
   final ShotFlag flag;
 
@@ -28,7 +31,7 @@ class TetheredShot {
     required this.detectedAt,
     this.thumbnail,
     this.error,
-    this.params = AdjustmentParams.neutral,
+    this.document,
     this.rating = 0,
     this.flag = ShotFlag.none,
   });
@@ -36,7 +39,8 @@ class TetheredShot {
   TetheredShot copyWith({
     ui.Image? thumbnail,
     String? error,
-    AdjustmentParams? params,
+    EditDocument? document,
+    bool clearDocument = false,
     int? rating,
     ShotFlag? flag,
   }) {
@@ -46,11 +50,14 @@ class TetheredShot {
       detectedAt: detectedAt,
       thumbnail: thumbnail ?? this.thumbnail,
       error: error ?? this.error,
-      params: params ?? this.params,
+      document: clearDocument ? null : (document ?? this.document),
       rating: rating ?? this.rating,
       flag: flag ?? this.flag,
     );
   }
+
+  /// 有没有编辑（没有文档时视为没有）
+  bool get hasEdits => document?.hasEdits ?? false;
 
   static Future<TetheredShot> loadWithThumbnail(TetheredShot shot) async {
     try {

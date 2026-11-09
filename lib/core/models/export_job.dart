@@ -1,21 +1,21 @@
 import 'package:flutter/foundation.dart';
 
-import '../models/adjustment_params.dart';
+import '../document/document.dart';
 import 'export_config.dart';
 
 enum ExportJobStatus { queued, running, cancelling, done, failed, cancelled }
 
 /// 队列中的单个导出任务（一张图）
 ///
-/// [params] 是 enqueue 时的参数快照（含 crop/locals/curves/lutIntensity）
-/// 即使之后用户继续编辑该图，队列仍用入队时的参数
+/// [document] 是 enqueue 时的文档快照（null：没编辑过的图，导出原图）
+/// 即使之后用户继续编辑该图，队列仍用入队时的文档
 /// [config] 是该批次共享的导出配置（格式/目录/LUT 引用等）
 @immutable
 class ExportJob {
   final String id;
   final String inputPath;
   final String displayName;
-  final AdjustmentParams params;
+  final EditDocument? document;
   final ExportConfig config;
   final int seq;
 
@@ -29,7 +29,7 @@ class ExportJob {
     required this.id,
     required this.inputPath,
     required this.displayName,
-    required this.params,
+    required this.document,
     required this.config,
     required this.seq,
     this.status = ExportJobStatus.queued,
@@ -54,7 +54,7 @@ class ExportJob {
     id: id,
     inputPath: inputPath,
     displayName: displayName,
-    params: params,
+    document: document,
     config: config,
     seq: seq,
     status: status ?? this.status,

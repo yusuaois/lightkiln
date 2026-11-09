@@ -2,94 +2,130 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
-import '../brushes/brush_manifest.dart';
-import '../core/models/adjustment_params.dart';
+import '../core/document/document.dart';
+import '../core/geometry/vec.dart';
 import '../core/models/lens_correction_params.dart';
-import '../core/models/local_adjustment.dart';
-import '../core/models/local_params.dart';
-import '../core/models/mask_shape.dart';
-import '../core/models/perspective_params.dart';
-import 'graph/purpose_table.dart';
-import 'graph/render_executor.dart';
-import 'graph/render_graph.dart';
+import '../core/registry/registry.dart';
 import 'graph/shader_registry.dart';
+import 'graph/v2/doc_executor.dart';
+import 'graph/v2/doc_purposes.dart';
 
-/// 让某种节点出现在渲染图里的最小文档（develop 总在图里）
-AdjustmentParams? _docWith(NodeKind kind) => switch (kind) {
-  NodeKind.develop => AdjustmentParams.neutral,
-  NodeKind.denoise => const AdjustmentParams(denoiseLuma: 10, denoiseColor: 10),
-  NodeKind.lensCorrect => const AdjustmentParams(
-    lensCorrection: LensCorrectionParams(
-      distortionEnabled: true,
-      distortionK1: 0.01,
-      vignettingEnabled: true,
-      vignettingK1: 0.1,
+const _src = SourceInfo(64, 64);
+
+Stroke _stroke(String id) => Stroke(
+  id: NodeId(id),
+  radius: 12,
+  hardness: 0.6,
+  points: StrokePoints.fromVecs(const [Vec2(16, 20), Vec2(44, 40)]),
+);
+
+RetouchStroke _retouch(String id, String tool, ToolData data) => RetouchStroke(
+  stroke: _stroke(id),
+  toolId: tool,
+  toolVersion: 1,
+  data: data,
+);
+
+/// 预热用的最小文档：每种带 shader 的节点（§3.1.6 节点表）至少在一份里出现
+final List<(String, EditDocument)> _warmupDocs = [
+  ('develop', const EditDocument(source: _src, develop: DevelopParams(exposure: 0.1))),
+  (
+    'denoise+sharpen',
+    const EditDocument(
+      source: _src,
+      develop: DevelopParams(denoiseLuma: 10, denoiseColor: 10, sharpenAmount: 10),
     ),
   ),
-  NodeKind.perspective => const AdjustmentParams(
-    perspective: PerspectiveParams(topLeftX: 0.01),
-  ),
-  NodeKind.localMask => const AdjustmentParams(
-    locals: [
-      LocalAdjustment(
-        id: 'warmup',
-        name: 'warmup',
-        mask: LinearGradientMask(startX: 0, startY: 0, endX: 1, endY: 1),
-        params: LocalParams(exposure: 0.1),
+  (
+    'geometryWarp',
+    const EditDocument(
+      source: _src,
+      geometry: DocumentGeometry(
+        lens: LensCorrectionParams(
+          distortionEnabled: true,
+          distortionK1: 0.01,
+          vignettingEnabled: true,
+          vignettingK1: 0.1,
+        ),
       ),
-    ],
+    ),
   ),
-  NodeKind.sharpen => const AdjustmentParams(sharpenAmount: 10),
-  // 源图和裁剪没有 shader；像素画笔按画笔各自预热
-  NodeKind.source || NodeKind.crop || NodeKind.pixelBrushes => null,
-};
+  (
+    'locals',
+    EditDocument(
+      source: _src,
+      locals: [
+        LocalAdjustment(
+          id: const NodeId('l_warmup'),
+          components: [
+            BrushComponent(id: const NodeId('c_wb'), strokes: [_stroke('s_wb')]),
+            const LinearGradientComponent(
+              id: NodeId('c_wl'),
+              op: MaskOp.intersect,
+              start: Vec2(0, 0),
+              end: Vec2(64, 64),
+            ),
+            const RadialGradientComponent(
+              id: NodeId('c_wr'),
+              op: MaskOp.subtract,
+              center: Vec2(32, 32),
+              rx: 10,
+              ry: 8,
+            ),
+            const LuminanceRangeComponent(
+              id: NodeId('c_wm'),
+              curve: LumPresetCurve(LumPreset.midtones),
+            ),
+          ],
+          effect: ParamsEffect(LocalParamValues(const {'exposure': 0.1})),
+        ),
+      ],
+    ),
+  ),
+  (
+    'retouch',
+    EditDocument(
+      source: _src,
+      retouch: RetouchStack(
+        layers: [
+          RetouchLayer(
+            id: const NodeId('r_warmup'),
+            strokes: [
+              _retouch('s_wc', 'clone', const OffsetToolData(Vec2(6, 0))),
+              _retouch('s_wh', 'heal', const OffsetToolData(Vec2(0, 6))),
+            ],
+          ),
+        ],
+      ),
+    ),
+  ),
+];
 
-/// 按节点类型构建有序预热任务：每种带 shader 的节点在 64×64 上真实执行一次
-/// （走执行器，与真实渲染同一条代码）；像素画笔逐支调用自己的 warmup（128 个 dab 的批次）
-///
-/// shader 没加载成功的节点跳过（真正渲染时会以 [ShaderNotReady] 失败）
+/// 按节点类型构建有序预热任务：每份最小文档经新管线的执行器在 64×64 上真实执行一次
+/// （与真实渲染同一条代码）。shader 没加载成功的节点照常失败、只打日志（真正渲染时会以
+/// [ShaderNotReady] 失败）
 List<(String, Future<void> Function())> buildWarmupTasks({
   required ShaderRegistry shaders,
   required ui.Image sample,
-  required int targetWidth,
-  required int targetHeight,
 }) {
-  final tasks = <(String, Future<void> Function())>[];
-  for (final kind in NodeKind.values) {
-    final doc = _docWith(kind);
-    if (doc == null) continue;
-    tasks.add((
-      kind.name,
-      () async {
-        final r = await RenderExecutor.renderOnce(
-          shaders,
-          RenderRequest(
-            document: doc,
-            purpose: Purpose.thumbnail,
-            source: sample,
-            lod: const RenderLod.size(64, 64),
-          ),
-        );
-        r.dispose();
-      },
-    ));
-  }
-  for (final m in brushManifests) {
-    final id = ShaderId(m.shaderAsset);
-    if (!shaders.has(id)) continue;
-    tasks.add((
-      m.id,
-      () async {
-        final layer = m.layerFactory(shaders[id]);
-        try {
-          await layer.warmup(sample, targetWidth, targetHeight);
-        } finally {
-          layer.dispose();
-        }
-      },
-    ));
-  }
-  return tasks;
+  final executor = DocRenderExecutor(shaders);
+  return [
+    for (final (name, doc) in _warmupDocs)
+      (
+        name,
+        () async {
+          final r = await executor.render(
+            DocRenderRequest(
+              document: doc,
+              purpose: DocPurpose.viewport,
+              source: CanonicalSource(sample, doc.source),
+              outputLod: 0,
+            ),
+          );
+          r.dispose();
+        },
+      ),
+  ];
 }
 
 /// Session 级守卫——整个 app 生命周期内只预热一次

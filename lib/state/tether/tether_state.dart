@@ -7,8 +7,9 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/raw_formats.dart';
-import '../../core/models/adjustment_params.dart';
+import '../../core/document/document.dart';
 import '../../core/models/sync_options.dart';
+import '../../services/image/source_probe.dart';
 import '../../core/models/tethered_shot.dart';
 import '../../services/notifications/tether_notification_service.dart';
 import '../../services/tether/tether_watcher.dart';
@@ -204,21 +205,24 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     final preserve = ref.read(preserveParamsProvider);
     final activePath = ref.read(activeShotPathProvider);
     final activeShot = activePath != null ? _byPath[activePath] : null;
-
-    final inherited = preserve && activeShot != null
-        ? activeShot.params
-        : AdjustmentParams.neutral;
+    // 沿用参数：当前图的文档按新图的网格换过去（§3.1.4 retarget）
+    final activeDoc = activeShot?.document;
+    EditDocument? inherited;
+    if (preserve && activeDoc != null && activeDoc.hasEdits) {
+      final src = await SourceProbe.of(file.path);
+      if (src != null) inherited = _retargetTo(activeDoc, src);
+    }
 
     var shot = TetheredShot(
       path: file.path,
       filename: p.basename(file.path),
       detectedAt: DateTime.now(),
-      params: inherited,
+      document: inherited,
     );
     final data = await ref.read(sidecarSyncProvider.notifier).load(file.path);
     if (data != null) {
       shot = shot.copyWith(
-        params: data.params,
+        document: data.document,
         rating: data.rating,
         flag: data.flag,
       );
@@ -260,12 +264,11 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
         path: path,
         filename: p.basename(path),
         detectedAt: DateTime.now(),
-        params: AdjustmentParams.neutral,
       );
       final data = await sidecar.load(path);
       if (data != null) {
         shot = shot.copyWith(
-          params: data.params,
+          document: data.document,
           rating: data.rating,
           flag: data.flag,
         );
@@ -293,33 +296,61 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     }
   }
 
-  /// 同步设置到选中的图，并立即保存它们
-  void syncParamsToPaths(
+  /// 同步设置到选中的图，并立即保存它们。全局参数按分组合并；局部调整按目标图的网格
+  /// retarget（§3.1.4）。目标图还没有文档时先探测它的网格。返回纵横比与 [src] 不同的目标数
+  /// （局部调整只能近似保持，调用方提示）
+  Future<int> syncToPaths(
     Set<String> paths,
-    AdjustmentParams src,
+    EditDocument src,
     Set<SyncItem> items,
-  ) {
-    final updated = List<TetheredShot>.of(state);
-    final synced = <String>[];
-    for (int i = 0; i < updated.length; i++) {
-      if (paths.contains(updated[i].path)) {
-        updated[i] = updated[i].copyWith(
-          params: mergeParams(updated[i].params, src, items),
-        );
-        synced.add(updated[i].path);
+  ) async {
+    final merged = <String, EditDocument>{};
+    var aspectDiffers = 0;
+    for (final path in paths) {
+      final shot = _byPath[path];
+      if (shot == null) continue;
+      var target = shot.document;
+      if (target == null) {
+        final info = await SourceProbe.of(path);
+        if (info == null) continue;
+        target = EditDocument.original(info);
       }
+      if (items.contains(SyncItem.locals) &&
+          !_sameAspect(src.source, target.source)) {
+        aspectDiffers++;
+      }
+      merged[path] = mergeDocument(target, src, items);
     }
+    if (_isDisposed) return aspectDiffers;
+    final updated = [
+      for (final s in state)
+        if (merged.containsKey(s.path)) s.copyWith(document: merged[s.path]) else s,
+    ];
     _setState(updated);
     final sidecar = ref.read(sidecarSyncProvider.notifier);
-    for (final path in synced) {
+    for (final path in merged.keys) {
       sidecar.saveNow(path);
     }
+    // 当前图也在目标里：作为一次可撤销的编辑载入
+    final active = ref.read(activeShotPathProvider);
+    if (active != null && merged.containsKey(active)) {
+      ref.read(documentProvider.notifier).applyLoaded(merged[active]);
+    }
+    return aspectDiffers;
   }
 
-  /// 用 sidecar 里读到的内容替换（重新读取时），不再写回
+  static bool _sameAspect(SourceInfo a, SourceInfo b) =>
+      (a.width * b.height - b.width * a.height).abs() <=
+      (a.width * b.height) * 1e-3;
+
+  static EditDocument _retargetTo(EditDocument doc, SourceInfo src) =>
+      doc.source == src ? doc : doc.retarget(src);
+
+  /// 用 sidecar 里读到的内容替换（重新读取时），不再写回。[document] 为 null：磁盘上没有
+  /// sidecar
   void applySidecar(
     String shotPath,
-    AdjustmentParams params,
+    EditDocument? document,
     int rating,
     ShotFlag flag,
   ) {
@@ -328,25 +359,54 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     _setState(
       _replaceOne(
         state,
-        entry.copyWith(params: params, rating: rating, flag: flag),
+        entry.copyWith(
+          document: document,
+          clearDocument: document == null,
+          rating: rating,
+          flag: flag,
+        ),
       ),
     );
   }
 
-  /// 单张参数更新（保存由 [CurrentParamsNotifier.update] 发起）
-  void updateParams(String shotPath, AdjustmentParams newParams) {
+  /// 文档提交（由 [DocumentNotifier] 调用；保存由它安排）。联机会话中开了「沿用参数」时，
+  /// 与 v1 相同，每次编辑都同步到所有图：空间数据按各自的网格 retarget，网格还不知道的图先探测
+  void commitDocument(String shotPath, EditDocument doc) {
     final entry = _byPath[shotPath];
     if (entry == null) return;
-    _setState(_replaceOne(state, entry.copyWith(params: newParams)));
+    final session = ref.read(tetherSessionNotifierProvider);
+    final preserve = ref.read(preserveParamsProvider);
+    if (session == null || !preserve) {
+      _setState(_replaceOne(state, entry.copyWith(document: doc)));
+      return;
+    }
+    final unknown = <String>[];
+    final updated = [
+      for (final s in state)
+        if (s.path == shotPath)
+          s.copyWith(document: doc)
+        else if ((s.document?.source ?? SourceProbe.peek(s.path)) case final src?)
+          s.copyWith(document: _retargetTo(doc, src))
+        else
+          _mark(unknown, s),
+    ];
+    _setState(updated);
+    if (unknown.isNotEmpty) _propagateLater(doc, unknown);
   }
 
-  /// 全量覆盖
-  void updateAllParams(AdjustmentParams newParams) {
-    final updated = List<TetheredShot>.of(state);
-    for (int i = 0; i < updated.length; i++) {
-      updated[i] = updated[i].copyWith(params: newParams);
+  static TetheredShot _mark(List<String> unknown, TetheredShot s) {
+    unknown.add(s.path);
+    return s;
+  }
+
+  Future<void> _propagateLater(EditDocument doc, List<String> paths) async {
+    for (final path in paths) {
+      final src = await SourceProbe.of(path);
+      if (_isDisposed || src == null) continue;
+      final entry = _byPath[path];
+      if (entry == null) continue;
+      _setState(_replaceOne(state, entry.copyWith(document: _retargetTo(doc, src))));
     }
-    _setState(updated);
   }
 
   /// 用户改星级：更新并立即保存

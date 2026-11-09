@@ -14,10 +14,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/core/models/tethered_shot.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/develop_misc_widgets.dart';
 
@@ -35,9 +37,21 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    // 照片是假字节：源图网格由测试钩子给（v1 文件迁移要用），「解码完成」由覆盖模拟
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => const SourceInfo(600, 400);
+    addTearDown(() => SourceProbe.debugOverride = null);
     dir = await Directory.systemTemp.createTemp('e4pix_sidecar_discard_');
-    c = ProviderContainer();
-    c.listen(currentParamsNotifierProvider, (_, _) {});
+    c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith(
+          (ref) => ref.watch(activeShotPathProvider) == null
+              ? null
+              : const SourceInfo(600, 400),
+        ),
+      ],
+    );
+    c.listen(documentProvider, (_, _) {});
     notices = [];
     final sub = SidecarService.notices.listen(notices.add);
     addTearDown(() async {

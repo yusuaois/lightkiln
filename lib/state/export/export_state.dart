@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
-import '../../core/models/adjustment_params.dart';
+import '../../core/document/document.dart';
 import '../../core/models/tethered_shot.dart';
 import '../providers.dart';
 
@@ -73,11 +73,12 @@ final selectedShotsProvider = Provider<List<TetheredShot>>((ref) {
 @immutable
 class ExportTask {
   final String path;
-  final AdjustmentParams params;
+  /// null：没编辑过的图
+  final EditDocument? document;
   final String filename;
   const ExportTask({
     required this.path,
-    required this.params,
+    required this.document,
     required this.filename,
   });
 }
@@ -90,13 +91,13 @@ final exportTasksProvider = Provider<List<ExportTask>>((ref) {
     return [
       for (final s in shots)
         if (selection.selectedPaths.contains(s.path))
-          ExportTask(path: s.path, params: s.params, filename: s.filename),
+          ExportTask(path: s.path, document: s.document, filename: s.filename),
     ];
   }
 
   // 单张
   final path = ref.watch(activeFilePathProvider);
   if (path == null) return const [];
-  final params = ref.watch(currentParamsNotifierProvider);
-  return [ExportTask(path: path, params: params, filename: p.basename(path))];
+  final doc = ref.watch(documentProvider.select((s) => s.doc));
+  return [ExportTask(path: path, document: doc, filename: p.basename(path))];
 });

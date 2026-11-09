@@ -6,6 +6,8 @@
 //
 // sidecar 开关在脚本自己的 ProviderContainer 里固定为「开」（不读、不改用户保存的偏好），
 // 打开后核对文档确实是写进 sidecar 的那份（输出里的 docLoaded）。
+// 5c 起 app 的状态是文档 v2：旁边写的仍是 v1 sidecar（与 S8 基线同一份合成文档），打开时
+// 按迁移规则在内存里换成 v2，所以「打开→预览」也包含迁移的耗时。编辑走 DocumentNotifier。
 // 每个 N 把源图复制成一个新文件、旁边写好合成文档的 v1 sidecar，再像用户一样打开它
 // （ShotsNotifier.addFiles），然后依次跑：
 //   1 适合窗口静止 3 s；4 适合窗口拖曝光 2 s；5 旋转 90° 再拖拉直；
@@ -27,15 +29,16 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
-import 'package:e4pix/core/models/geometry_adapter.dart';
-import 'package:e4pix/core/models/mask_shape.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/models/v1_document_interop.dart';
 import 'package:e4pix/main.dart' show E4pixApp;
+import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
 import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 
 import 'synthetic_doc.dart';
 
@@ -184,7 +187,7 @@ Rect? _overlayRect() {
   Rect? r;
   void visit(Element e) {
     if (r != null) return;
-    if (e.widget is LocalMaskOverlay) {
+    if (e.widget.key == const ValueKey('localMaskOverlay')) {
       final box = e.renderObject as RenderBox?;
       // 在 InteractiveViewer 的缩放之下：要用完整的变换，不能只平移左上角
       if (box != null && box.hasSize) r = MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
@@ -222,14 +225,12 @@ Matrix4 _zoomAbout(Size viewport, double s, {Offset pan = Offset.zero}) {
 
 /// 1:1（物理像素）的缩放倍数
 double _oneToOne() {
-  final st = c.read(imageNotifierProvider).value!;
-  final params = c.read(currentParamsNotifierProvider);
-  final out = params.geometryChain(st.uiImage.width, st.uiImage.height).sizeOf(GeoSpace.output);
+  final doc = c.read(documentProvider).doc!;
+  // 输出尺寸按 S0（全尺寸源图）的像素：1:1 指全尺寸源图的像素
+  final out = doc.chain.sizeOf(GeoSpace.output);
   final box = c.read(hiResDisplaySizeProvider)!;
   final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
-  // 预览代理是缩小过的源图；1:1 指全尺寸源图的像素
-  final full = st.width / st.uiImage.width;
-  return (out.width * full / (box.width * dpr)).clamp(1.0, 8.0);
+  return (out.width / (box.width * dpr)).clamp(1.0, 8.0);
 }
 
 bool _hiResReady() {
@@ -256,29 +257,32 @@ Future<Map<String, Object?>> s1Static() => scenario('1_fit_static_3s', () async 
 });
 
 Future<Map<String, Object?>> s4Slider() => scenario('4_fit_exposure_drag_2s', () async {
-  final base = c.read(currentParamsNotifierProvider);
+  final base = c.read(documentProvider).doc!.develop;
+  final docs = c.read(documentProvider.notifier);
+  void exposure(double v) =>
+      docs.edit((d) => d.copyWith(develop: base.copyWith(exposure: v)));
   final g0 = _gen;
   c.read(isUserDraggingSliderProvider.notifier).set(true);
   final sw = Stopwatch()..start();
   var updates = 0;
   while (sw.elapsedMilliseconds < 2000) {
     final t = sw.elapsedMilliseconds / 1000;
-    c.read(currentParamsNotifierProvider.notifier).update(base.copyWith(exposure: 0.8 * math.sin(2 * math.pi * t)));
+    exposure(0.8 * math.sin(2 * math.pi * t));
     updates++;
     await SchedulerBinding.instance.endOfFrame;
     SchedulerBinding.instance.scheduleFrame();
   }
   final rendersDuring = _gen - g0;
   final gRelease = _gen;
-  c.read(currentParamsNotifierProvider.notifier).update(base.copyWith(exposure: 0.3));
+  exposure(0.3);
   c.read(isUserDraggingSliderProvider.notifier).set(false);
   final settle = await nextPreview(gRelease);
   return {'updates': updates, 'previewRendersDuringDrag': rendersDuring, 'releaseToPreviewMs': settle};
 });
 
 Future<Map<String, Object?>> s5RotateStraighten() => scenario('5_rotate90_then_straighten', () async {
-  final cur = c.read(currentParamsNotifierProvider);
-  c.read(cropDraftProvider.notifier).reset(cur.crop);
+  final cur = c.read(documentProvider).doc!;
+  c.read(cropDraftProvider.notifier).reset(cur.geometry.cropParams);
   final g0 = _gen;
   c.read(cropEditModeProvider.notifier).set(true);
   final enter = await nextPreview(g0);
@@ -296,8 +300,7 @@ Future<Map<String, Object?>> s5RotateStraighten() => scenario('5_rotate90_then_s
   }
   final g2 = _gen;
   final draft = c.read(cropDraftProvider);
-  final now = c.read(currentParamsNotifierProvider);
-  c.read(currentParamsNotifierProvider.notifier).update(now.copyWith(crop: draft));
+  c.read(documentProvider.notifier).apply((d) => d.copyWith(geometry: d.geometry.withCropParams(draft)));
   c.read(cropEditModeProvider.notifier).set(false);
   final commit = await nextPreview(g2);
   return {'enterCropEditMs': enter, 'rotateRerenderMs': rotate, 'commitToPreviewMs': commit};
@@ -324,12 +327,11 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
 
 /// 120 Hz 合成触摸事件画一笔（压力递增）。返回每个事件的延迟（事件时间 → 包含它的帧上屏）
 Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz', () async {
-  c.read(selectedLocalIdProvider.notifier).set('l_perf_0');
+  final local = _brushLocal(0);
+  if (local == null) return {'error': 'no brush local'};
+  c.read(selectedLocalIdProvider.notifier).set(local);
   await frames(3);
-  int strokeCount() {
-    final l = c.read(currentParamsNotifierProvider).locals.where((l) => l.id == 'l_perf_0');
-    return l.isEmpty || l.first.mask is! BrushMask ? -1 : (l.first.mask as BrushMask).strokes.length;
-  }
+  int strokeCount() => _strokeCount(local);
 
   final strokesBefore = strokeCount();
   final ov = _overlayRect(), vr = _viewerGlobalRect();
@@ -403,32 +405,50 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   };
 });
 
+/// 第 [i] 个带画笔组件的局部调整（迁移后的 id 由内容派生，不再是 l_perf_i）
+NodeId? _brushLocal(int i) {
+  final ls = [
+    for (final l in c.read(documentProvider).doc!.locals)
+      if (l.components.any((c) => c is BrushComponent)) l.id,
+  ];
+  return i < ls.length ? ls[i] : null;
+}
+
+int _strokeCount(NodeId id) {
+  final l = c.read(documentProvider).doc?.localById(id);
+  if (l == null) return -1;
+  return l.components.whereType<BrushComponent>().fold(0, (n, b) => n + b.strokes.length);
+}
+
 Future<Map<String, Object?>> s6UndoRedo() async {
-  // 先造 20 条历史：每条在 l_perf_1 上加一小笔（间隔大于历史的 300 ms 防抖）
-  final st = c.read(imageNotifierProvider).value!;
-  final w = st.width, h = st.height;
+  // 先造 20 条历史：每条在第二个画笔局部调整上加一小笔（每次提交一条历史）
+  final doc = c.read(documentProvider).doc!;
+  final w = doc.source.width, h = doc.source.height;
+  final local = _brushLocal(1)!;
   for (var i = 0; i < 20; i++) {
-    final cur = c.read(currentParamsNotifierProvider);
-    final stroke = syntheticStroke([for (var k = 0; k < 30; k++) Offset(w * (0.1 + 0.04 * i), h * (0.2 + 0.02 * k))], w, h);
-    final locals = [
-      for (final l in cur.locals)
-        if (l.id == 'l_perf_1' && l.mask is BrushMask) l.copyWith(mask: (l.mask as BrushMask).addStroke(stroke)) else l,
-    ];
+    final stroke = Stroke(
+      id: NodeId.generate(NodeId.stroke),
+      radius: 0.02 * w,
+      points: StrokePoints.fromVecs([for (var k = 0; k < 30; k++) Vec2(w * (0.1 + 0.04 * i), h * (0.2 + 0.02 * k))]),
+    );
     final g0 = _gen;
-    c.read(currentParamsNotifierProvider.notifier).update(cur.copyWith(locals: locals));
+    c.read(documentProvider.notifier).apply((d) => d.updateLocal(local, (l) {
+      final b = l.components.whereType<BrushComponent>().first;
+      return l.updateComponent(b.id, (_) => b.copyWith(strokes: [...b.strokes, stroke]));
+    }));
     await nextPreview(g0);
-    await sleep(400);
+    await sleep(100);
   }
   return scenario('6_undo_redo_20x', () async {
     final undo = <int?>[], redo = <int?>[];
     for (var i = 0; i < 20; i++) {
       final g0 = _gen;
-      c.read(historyNotifierProvider.notifier).undo();
+      c.read(documentProvider.notifier).undo();
       undo.add(await nextPreview(g0));
     }
     for (var i = 0; i < 20; i++) {
       final g0 = _gen;
-      c.read(historyNotifierProvider.notifier).redo();
+      c.read(documentProvider.notifier).redo();
       redo.add(await nextPreview(g0));
     }
     List<double> ms(List<int?> v) => [for (final x in v) if (x != null) x.toDouble()];
@@ -464,19 +484,24 @@ Future<void> runFor(String label) async {
   final addFilesMs = sw0.elapsedMilliseconds;
   final firstPreview = await waitFor(() => _gen > g0 && c.read(imageNotifierProvider).value?.path == path, timeoutMs: 300000);
   final openMs = sw0.elapsedMilliseconds;
-  // 核对打开后的文档确实是写进 sidecar 的那份（局部调整数、仿制 marks 数）
-  final loaded = c.read(currentParamsNotifierProvider);
-  final wantMarks = doc.brushMarks['spot_removal']?.length ?? 0;
-  final gotMarks = loaded.brushMarks['spot_removal']?.length ?? 0;
-  final docLoaded = loaded.locals.length == doc.locals.length && gotMarks == wantMarks;
+  // 核对打开后的文档确实是写进 sidecar 的那份（局部调整数、仿制笔数：v1 同一笔的 marks 共用
+  // createdAt，迁移后是一条修饰笔画）
+  final loaded = c.read(documentProvider).doc;
+  final wantClones = {for (final m in doc.brushMarks['spot_removal'] ?? const []) m.createdAt}.length;
+  final gotClones = loaded?.retouchStrokes.length ?? -1;
+  final docLoaded = loaded != null && loaded.locals.length == doc.locals.length && gotClones == wantClones;
+  final gotMarks = gotClones;
   if (!docLoaded) {
-    // 没读到：直接载入同一份文档（记下来，打开时间对这一 N 无效）
+    // 没读到：直接载入同一份文档（迁移后；记下来，打开时间对这一 N 无效）
     final g1 = _gen;
-    c.read(currentParamsNotifierProvider.notifier).applyLoaded(doc);
+    final src = c.read(activeSourceInfoProvider)!;
+    c.read(documentProvider.notifier).applyLoaded(
+      V1ToV2.toModel({'version': 1, 'params': doc.toJson()}, src, const {}).document,
+    );
     await nextPreview(g1);
   }
   await sleep(1500);
-  out({'n': label, 'event': 'open', 'docLoaded': docLoaded, 'loadedLocals': loaded.locals.length, 'loadedMarks': gotMarks, 'sidecarMB': _r(sidecarMB), 'addFilesMs': addFilesMs, 'openToPreviewMs': firstPreview == null ? null : openMs,
+  out({'n': label, 'event': 'open', 'docLoaded': docLoaded, 'loadedLocals': loaded?.locals.length, 'loadedMarks': gotMarks, 'sidecarMB': _r(sidecarMB), 'addFilesMs': addFilesMs, 'openToPreviewMs': firstPreview == null ? null : openMs,
     'rssPeakMB': peakRss(t0, _now()) >> 20,
     'img': '${c.read(imageNotifierProvider).value?.width}x${c.read(imageNotifierProvider).value?.height}'});
 

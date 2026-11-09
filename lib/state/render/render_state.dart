@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/document/document.dart';
 import '../../render/cache/lut_texture_cache.dart';
 import '../../render/graph/shader_registry.dart';
 import '../providers.dart';
@@ -35,26 +36,21 @@ final renderedPreviewGenerationProvider =
       RenderedPreviewGenerationNotifier.new,
     );
 
-/// 最后一次渲染完成时各画笔 marks 的哈希，按 [BrushLayerProvider.id] 索引
-///
-/// overlay 用此信号判断"包含本次描边的渲染是否已完成"——
-/// 只有 hash 匹配时才清除 committed preview，避免被无关渲染误触发
-///
-/// 新画笔无需在此注册——[multi_pass_preview] 遍历活跃 provider
-/// 自动收集所有 hash
-class RenderedBrushHashesNotifier extends Notifier<Map<String, int>> {
+/// 最后一次整图预览渲染的文档（[renderedPreviewGenerationProvider] 递增时更新）。
+/// overlay 用它判断「包含这次提交的那一帧是否已经出来」，再清掉自己的临时预览
+class LastRenderedDocumentNotifier extends Notifier<EditDocument?> {
   @override
-  Map<String, int> build() => const <String, int>{};
-  void set(Map<String, int> v) => state = v;
+  EditDocument? build() => null;
+  void set(EditDocument? v) => state = v;
 }
 
-final renderedBrushHashesProvider =
-    NotifierProvider<RenderedBrushHashesNotifier, Map<String, int>>(
-      RenderedBrushHashesNotifier.new,
+final lastRenderedDocumentProvider =
+    NotifierProvider<LastRenderedDocumentNotifier, EditDocument?>(
+      LastRenderedDocumentNotifier.new,
     );
 
-/// Develop pass 输出快照（spot removal 激活时非空）
-/// spot removal overlay 用它做笔画预览，替代原始未处理源图
+/// 最近一次整图预览的输出（输出空间，预览 LOD）
+/// 修饰工具的 overlay 用它做涂抹中的临时预览
 ///
 /// 通过 [TextureNotifier] mixin 集中管理旧纹理的 dispose：
 /// [update] 自动延迟一帧释放旧图，避免 GPU 并发冲突
@@ -125,10 +121,10 @@ class LutNotifier extends Notifier<LutState> {
   @override
   LutState build() {
     final nameA = ref.watch(
-      currentParamsNotifierProvider.select((p) => p.lutNameA),
+      documentProvider.select((s) => s.doc?.develop.lutNameA ?? ''),
     );
     final nameB = ref.watch(
-      currentParamsNotifierProvider.select((p) => p.lutNameB),
+      documentProvider.select((s) => s.doc?.develop.lutNameB ?? ''),
     );
 
     // 缓存命中则同步构造（切图前已预加载，命中即不闪）；未命中则异步加载后更新

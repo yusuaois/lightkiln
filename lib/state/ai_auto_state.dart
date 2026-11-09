@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../core/models/v1_document_interop.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -122,7 +123,9 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     if (imageState.path != shotPath) return;
     if (imageState.isPreliminary) return;
 
-    final params = ref.read(currentParamsNotifierProvider);
+    final doc = ref.read(documentProvider).doc;
+    if (doc == null) return;
+    final params = doc.v1Global;
 
     state = state.copyWith(inProgress: true);
 
@@ -131,7 +134,7 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
       tempPath = await AIInputRenderer.renderToTempFile(
         shaders,
         sourceImage: imageState.uiImage,
-        params: params,
+        params: doc,
         maxEdge: await AISettings.getMaxEdge(),
       );
       final bytes = await File(tempPath).readAsBytes();
@@ -169,8 +172,7 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
   void applyPending() {
     final s = state.pendingSuggestion;
     if (s == null) return;
-    final cur = ref.read(currentParamsNotifierProvider);
-    ref.read(currentParamsNotifierProvider.notifier).update(s.applyTo(cur));
+    ref.read(documentProvider.notifier).applyV1Global(s.applyTo);
     state = state.copyWith(clearPending: true);
   }
 }

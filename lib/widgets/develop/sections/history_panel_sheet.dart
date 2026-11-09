@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../render/thumbnail_renderer.dart';
-import '../../../state/params/history_entry.dart';
 import '../../../state/providers.dart';
 
 /// 弹出 History 面板
@@ -30,9 +29,10 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
   @override
   Widget build(BuildContext context) {
     final panel = ref.watch(historyPanelProvider);
-    final entries = panel.entries;
-    final selectedIndex = panel.selectedIndex;
-    final brushSourceIndex = panel.brushSourceIndex;
+    final docState = ref.watch(documentProvider);
+    final entries = docState.history;
+    final selectedIndex = docState.index;
+    final brushSourceId = panel.brushSource?.entryId;
     final notifier = ref.read(historyPanelProvider.notifier);
     final maxH = MediaQuery.of(context).size.height * 0.7;
 
@@ -62,7 +62,7 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
               child: _buildEntryList(
                 entries,
                 selectedIndex,
-                brushSourceIndex,
+                brushSourceId,
                 notifier,
                 thumbState,
               ),
@@ -73,19 +73,22 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
     );
   }
 
-  void _requestThumbnails(dynamic thumbNotifier, List<HistoryEntry> entries) {
+  void _requestThumbnails(
+    ThumbnailRenderer thumbNotifier,
+    List<DocHistoryEntry> entries,
+  ) {
     Future.microtask(() {
       if (!mounted) return;
       for (final entry in entries) {
-        thumbNotifier.requestFull('history', entry.id, entry.params);
+        thumbNotifier.requestFull('history', '${entry.id}', entry.doc);
       }
     });
   }
 
   Widget _buildEntryList(
-    List<HistoryEntry> entries,
+    List<DocHistoryEntry> entries,
     int? selectedIndex,
-    int? brushSourceIndex,
+    int? brushSourceId,
     HistoryPanelNotifier notifier,
     ThumbnailRenderState thumbState,
   ) {
@@ -100,7 +103,7 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
           entry: entry,
           index: index,
           isSelected: selectedIndex == index,
-          isBrushSource: brushSourceIndex == index,
+          isBrushSource: brushSourceId == entry.id,
           thumbState: thumbState,
           onTap: () {
             notifier.revertTo(index);
@@ -114,7 +117,7 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
   }
 
   Widget _buildHeader(
-    List<HistoryEntry> entries,
+    List<DocHistoryEntry> entries,
     HistoryPanelNotifier notifier,
   ) {
     return Padding(
@@ -123,7 +126,7 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
         children: [
           Text(tr('history'), style: AppTypography.titleMedium),
           const Spacer(),
-          if (entries.isNotEmpty)
+          if (entries.length > 1)
             TextButton(
               onPressed: () {
                 notifier.clear();
@@ -160,7 +163,7 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
 }
 
 class _HistoryRow extends StatelessWidget {
-  final HistoryEntry entry;
+  final DocHistoryEntry entry;
   final int index;
   final bool isSelected;
   final bool isBrushSource;
@@ -244,14 +247,16 @@ class _HistoryRow extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            entry.label,
+            entry.labelKeys.isEmpty
+                ? tr('historyInitial')
+                : entry.labelKeys.map((k) => tr(k)).join(', '),
             style: AppTypography.bodyLarge,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 2),
           Text(
-            _relativeTime(entry.timestamp, context),
+            _relativeTime(entry.time, context),
             style: AppTypography.labelSmall.copyWith(
               color: AppColors.textTertiary,
             ),

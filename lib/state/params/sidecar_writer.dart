@@ -1,19 +1,43 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/models/adjustment_params.dart';
+import '../../core/constants/app_info.dart';
+import '../../core/document/document.dart';
 import '../../core/models/tethered_shot.dart';
+import '../../persistence/codec_v2/sidecar_v2.dart';
+import '../../persistence/codec_v2/sidecar_v2_io.dart';
+import '../../persistence/sidecar_envelope.dart';
+import '../../services/image/source_probe.dart';
 import '../../utils/debouncer.dart';
 import '../../services/export/sidecar_service.dart';
 import '../providers.dart';
 
-/// 一次写入的内容：发出请求时这张图的参数、星级、旗标
+/// 一次写入的内容：发出请求时这张图的文档、星级、旗标
 class SidecarWriteRequest {
-  final AdjustmentParams params;
+  /// null：这张图还没有文档（没有编辑、没打开过），写入时按探测到的网格建一份原始文档
+  final EditDocument? document;
   final int rating;
   final ShotFlag flag;
-  const SidecarWriteRequest(this.params, this.rating, this.flag);
+  const SidecarWriteRequest(this.document, this.rating, this.flag);
   SidecarWriteRequest.of(TetheredShot shot)
-    : this(shot.params, shot.rating, shot.flag);
+    : this(shot.document, shot.rating, shot.flag);
+}
+
+/// 读到的 sidecar 内容（v1 已在内存里迁移成 v2）
+class LoadedSidecar {
+  final EditDocument document;
+  final int rating;
+  final ShotFlag flag;
+
+  /// sidecar 记录的 S0 宽高与这张图不符（Q8）：只读打开，提供「按比例重映射」
+  final bool sourceMismatch;
+  const LoadedSidecar(
+    this.document,
+    this.rating,
+    this.flag, {
+    this.sourceMismatch = false,
+  });
 }
 
 /// sidecar 写入调度：参数变化防抖；同一路径同时只有一次写入在进行，
@@ -112,9 +136,12 @@ final class SidecarAbsent extends SidecarStatus {
 /// 已读到
 final class SidecarLoaded extends SidecarStatus {
   final SidecarFingerprint fingerprint;
-  const SidecarLoaded(this.fingerprint);
+
+  /// sidecar 记录的 S0 宽高与这张图不符（Q8）：只读，不写入，等用户「按比例重映射」
+  final bool sourceMismatch;
+  const SidecarLoaded(this.fingerprint, {this.sourceMismatch = false});
   @override
-  SidecarFingerprint get expected => fingerprint;
+  SidecarFingerprint? get expected => sourceMismatch ? null : fingerprint;
 }
 
 /// 读取失败：不当作中性参数，不写入、不删除，等用户重新读取
@@ -142,11 +169,16 @@ final class SidecarConflict extends SidecarStatus {
 
 /// 每张图的 sidecar 状态（路径 → 状态），以及读、写、重新读取的唯一入口。
 ///
-/// 写入只由用户的修改触发（[CurrentParamsNotifier.update]、改星级 / 旗标、
-/// 同步设置），切图不写。删除只会发生在「已读到」之后、用户把参数改回默认时。
+/// 5c 起读写 v2（`SidecarV2Io`）：v1 文件在内存里迁移，第一次写入前备份成 `.v1.bak`；
+/// §3.5.9 的保证不变（读取状态跟着图走、写入前核对指纹、读不出的原文件不覆盖不删除）。
+/// 写入只由用户的修改触发（文档提交、改星级 / 旗标、同步设置），切图不写。删除只会发生在
+/// 「已读到」之后、用户把编辑改回默认时
 class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   late final _writer = SidecarWriter(_write);
   Future<void>? _catchUp;
+
+  /// 读到的文件（带着读不懂的顶层键、资产条目和 writer）：写入时以它为底，换上文档、星级、旗标
+  final _files = <String, SidecarV2>{};
 
   @override
   Map<String, SidecarStatus> build() {
@@ -160,12 +192,17 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   SidecarStatus statusOf(String path) =>
       state[path] ?? const SidecarNotLoaded();
 
-  void _set(String path, SidecarStatus status) =>
-      state = {...state, path: status};
+  void _set(String path, SidecarStatus status) {
+    state = {...state, path: status};
+    if (ref.read(activeShotPathProvider) == path) {
+      ref.read(documentProvider.notifier).refreshReadOnly();
+    }
+  }
 
-  /// 导入时读 sidecar 并记下状态。sidecar 关闭时不读（「未读」）；不存在时
-  /// 返回 null；读取失败时返回 [SidecarData.failed]（中性参数，不会写回）
-  Future<SidecarData?> load(String path) async {
+  /// 导入时读 sidecar 并记下状态。sidecar 关闭时不读（「未读」）；不存在、读取失败时返回
+  /// null（读取失败的图记为失败状态，修改不会写回）。v1 文件需要源图网格才能迁移：只有文件
+  /// 存在时才探测（[SourceProbe]），不带 sidecar 的图导入时不碰原图
+  Future<LoadedSidecar?> load(String path) async {
     // 开关的偏好是异步读回来的，读完之前是默认值「开」（S8 B5）
     await ref.read(sidecarEnabledProvider.notifier).loaded;
     if (!ref.mounted) return null;
@@ -175,20 +212,56 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     }
     // 同一路径还有没写完的（例如移除后又导入）：先写完再读
     await _writer.flush(path, runPending: true);
-    final data = await SidecarService.read(path);
-    if (!ref.mounted) return data;
-    _set(path, switch (data) {
-      null => const SidecarAbsent(),
-      SidecarData(:final failure?, :final fingerprint) => SidecarLoadFailed(
-        failure,
-        fingerprint: fingerprint,
-      ),
-      SidecarData(:final fingerprint) => SidecarLoaded(fingerprint!),
-    });
-    return data;
+    _files.remove(path);
+    final exists = await File(SidecarV2Io.sidecarPath(path)).exists();
+    if (!ref.mounted) return null;
+    if (!exists) {
+      _set(path, const SidecarAbsent());
+      return null;
+    }
+    final source = await SourceProbe.of(path);
+    if (!ref.mounted) return null;
+    final r = source == null
+        ? const SidecarV2Failed(SidecarReadFailure.unreadable, '读不出源图尺寸')
+        : await SidecarV2Io.read(path, source: source);
+    if (!ref.mounted) return null;
+    switch (r) {
+      case SidecarV2Absent():
+        _set(path, const SidecarAbsent());
+        return null;
+      case SidecarV2Failed(:final failure, :final detail, :final fingerprint):
+        SidecarService.reportReadFailure(
+          path,
+          failure,
+          detail,
+          fingerprint: fingerprint,
+        );
+        _set(path, SidecarLoadFailed(failure, fingerprint: fingerprint));
+        return null;
+      case SidecarV2Loaded(:final file, :final fingerprint):
+        if (r.unknowns.isNotEmpty) {
+          debugPrint('[Sidecar] $path：读不懂的项原样保留 ${r.unknowns}');
+        }
+        if (r.sourceMismatch) {
+          debugPrint(
+            '[Sidecar] $path：记录的源图 ${file.document.source} 与 $source 不符，只读',
+          );
+        }
+        _files[path] = file;
+        _set(
+          path,
+          SidecarLoaded(fingerprint, sourceMismatch: r.sourceMismatch),
+        );
+        return LoadedSidecar(
+          file.document,
+          file.rating,
+          file.flag,
+          sourceMismatch: r.sourceMismatch,
+        );
+    }
   }
 
-  /// 用户改了参数：防抖写入
+  /// 用户改了编辑：防抖写入
   void schedule(String path) => _request(path, now: false);
 
   /// 用户改了星级 / 旗标、同步了设置：立即写入
@@ -213,18 +286,36 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       debugPrint('[Sidecar] 不写入 $path：${status.runtimeType}');
       return;
     }
-    final result = await SidecarService.write(
+    var doc = r.document;
+    if (doc == null) {
+      final source = await SourceProbe.of(path);
+      if (source == null) {
+        SidecarService.reportWrite(
+          path,
+          const SidecarWriteFailed('读不出源图尺寸，无法写入'),
+        );
+        return;
+      }
+      doc = EditDocument.original(source);
+    }
+    final base = _files[path];
+    final file =
+        base?.copyWith(document: doc, rating: r.rating, flag: r.flag) ??
+        SidecarV2(document: doc, rating: r.rating, flag: r.flag);
+    final result = await SidecarV2Io.write(
       path,
-      params: r.params,
-      rating: r.rating,
-      flag: r.flag,
+      file,
       expected: expected,
+      writer: sidecarWriter(app: await AppInfo.version()),
     );
+    SidecarService.reportWrite(path, result);
     if (!ref.mounted) return;
     switch (result) {
       case SidecarWritten(:final fingerprint):
+        _files[path] = file;
         _set(path, SidecarLoaded(fingerprint));
       case SidecarDeleted():
+        _files.remove(path);
         _set(path, const SidecarAbsent());
       case SidecarWriteConflict(:final found):
         _writer.cancel(path);
@@ -241,6 +332,63 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     }
   }
 
+  /// 「按比例重映射」（Q8）：sidecar 记录的源图网格与这张图不符时，把文档里的空间数据按比例换到
+  /// 这张图的网格上（[EditDocument.retarget]），先把现在的文件备份成 `.v2.bak`，再写入。
+  /// 返回换好的文档（写入被拒绝或失败时为 null）
+  Future<EditDocument?> remapToSource(String path, SourceInfo actual) async {
+    final status = statusOf(path);
+    if (status is! SidecarLoaded || !status.sourceMismatch) return null;
+    final shot = ref.read(shotsNotifierProvider.notifier).shotByPath(path);
+    final doc = shot?.document;
+    if (shot == null || doc == null) return null;
+    final remapped = doc.retarget(actual);
+    final base = _files[path];
+    final file =
+        base?.copyWith(document: remapped, rating: shot.rating, flag: shot.flag) ??
+        SidecarV2(document: remapped, rating: shot.rating, flag: shot.flag);
+    try {
+      await SidecarEnvelope.backupOnce(
+        SidecarV2Io.sidecarPath(path),
+        kSidecarV2Version,
+      );
+    } catch (e) {
+      SidecarService.reportWrite(path, SidecarWriteFailed('备份失败：$e'));
+      return null;
+    }
+    final result = await SidecarV2Io.write(
+      path,
+      file,
+      expected: status.fingerprint,
+      writer: sidecarWriter(app: await AppInfo.version()),
+    );
+    SidecarService.reportWrite(path, result);
+    if (!ref.mounted) return null;
+    switch (result) {
+      case SidecarWritten(:final fingerprint):
+        _files[path] = file;
+        _set(path, SidecarLoaded(fingerprint));
+        ref
+            .read(shotsNotifierProvider.notifier)
+            .applySidecar(path, remapped, shot.rating, shot.flag);
+        if (ref.read(activeShotPathProvider) == path) {
+          ref.read(documentProvider.notifier).applyLoaded(remapped);
+        }
+        return remapped;
+      case SidecarWriteConflict(:final found):
+        _set(
+          path,
+          SidecarConflict(
+            found.isAbsent
+                ? SidecarConflictKind.removedOnDisk
+                : SidecarConflictKind.changedOnDisk,
+          ),
+        );
+        return null;
+      default:
+        return null;
+    }
+  }
+
   /// 放弃损坏的 sidecar（只对内容读不懂的文件）：原文件改名为 `.corrupt-<时间戳>`
   /// 保留，这张图从此按「没有 sidecar」正常保存，内存里现在的修改立即写入。
   /// 文件在读失败之后变了（例如已经修好）时不动它，记为对不上
@@ -250,13 +398,15 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     if (status is! SidecarLoadFailed || !status.canDiscard) return;
     _writer.cancel(path);
     await _writer.flush(path);
-    final result = await SidecarService.discardUnreadable(
+    final result = await SidecarV2Io.discardUnreadable(
       path,
       expected: status.fingerprint!,
     );
+    SidecarService.reportWrite(path, result);
     if (!ref.mounted) return;
     switch (result) {
       case SidecarDiscarded():
+        _files.remove(path);
         _set(path, const SidecarAbsent());
         saveNow(path);
       case SidecarWriteConflict(:final found):
@@ -285,14 +435,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       case SidecarLoaded():
         _apply(path, data!);
       case SidecarAbsent():
-        _apply(
-          path,
-          const SidecarData(
-            params: AdjustmentParams.neutral,
-            rating: 0,
-            flag: ShotFlag.none,
-          ),
-        );
+        _applyAbsent(path);
       default:
         break;
     }
@@ -313,9 +456,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       final shot = shots.shotByPath(path);
       if (shot == null || statusOf(path) is! SidecarLoaded) continue;
       final untouched =
-          shot.params == AdjustmentParams.neutral &&
-          shot.rating == 0 &&
-          shot.flag == ShotFlag.none;
+          !shot.hasEdits && shot.rating == 0 && shot.flag == ShotFlag.none;
       if (untouched) {
         _apply(path, data!);
       } else {
@@ -325,12 +466,21 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     }
   }
 
-  void _apply(String path, SidecarData data) {
+  void _apply(String path, LoadedSidecar data) {
     ref
         .read(shotsNotifierProvider.notifier)
-        .applySidecar(path, data.params, data.rating, data.flag);
+        .applySidecar(path, data.document, data.rating, data.flag);
     if (ref.read(activeShotPathProvider) == path) {
-      ref.read(currentParamsNotifierProvider.notifier).applyLoaded(data.params);
+      ref.read(documentProvider.notifier).applyLoaded(data.document);
+    }
+  }
+
+  void _applyAbsent(String path) {
+    ref
+        .read(shotsNotifierProvider.notifier)
+        .applySidecar(path, null, 0, ShotFlag.none);
+    if (ref.read(activeShotPathProvider) == path) {
+      ref.read(documentProvider.notifier).applyLoaded(null);
     }
   }
 

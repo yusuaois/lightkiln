@@ -13,9 +13,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/tethered_shot.dart';
 import 'package:e4pix/core/theme/app_colors.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/develop_misc_widgets.dart';
 import 'package:e4pix/widgets/tether/tether_widgets.dart';
@@ -26,11 +28,24 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    // 照片是假字节：源图网格由测试钩子给（5c 起写的是 v2 文件，要记下源图尺寸）
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => const SourceInfo(600, 400);
     dir = Directory.systemTemp.createTempSync('e4pix_rating_flag_');
-    c = ProviderContainer();
+    // 「当前图解码完成」由覆盖模拟：不在后台真的去解码假字节（收尾时文件还开着，删不掉临时目录）
+    c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith(
+          (ref) => ref.watch(activeShotPathProvider) == null
+              ? null
+              : const SourceInfo(600, 400),
+        ),
+      ],
+    );
   });
 
   tearDown(() {
+    SourceProbe.debugOverride = null;
     c.dispose();
     dir.deleteSync(recursive: true);
   });

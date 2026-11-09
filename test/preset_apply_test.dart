@@ -2,10 +2,14 @@
 // 「原图」重置全部调色参数，只保留几何、局部调整、修饰笔画和超分设置
 //
 // 走真实调用路径：PresetNotifier.build 把内置 .xmp 释放到临时「文档目录」再解析，
-// apply() 经 currentParamsNotifierProvider.update 写入当前参数。
+// apply() 经 DocumentNotifier.applyV1Global 写入当前文档（5c 起 app 的状态是文档 v2：
+// 这份 v1 文档按读 sidecar 时的迁移规则换成 v2 后载入，结果按它的 v1 全局视图比较，
+// 局部调整、修饰层、读不懂的数据另外核对没有变）。
 
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:path/path.dart' as path_pkg;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +18,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/brushes/clone_stamp/clone_stamp_model.dart';
+import 'package:e4pix/core/document/document.dart' show EditDocument, SourceInfo;
 import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/core/models/crop_params.dart';
 import 'package:e4pix/core/models/grain_params.dart';
@@ -24,7 +29,10 @@ import 'package:e4pix/core/models/mask_shape.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/models/rgb_curves.dart';
 import 'package:e4pix/core/models/tone_curve.dart';
+import 'package:e4pix/core/models/v1_document_interop.dart';
+import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
 import 'package:e4pix/persistence/tolerant_json.dart';
+import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 
 /// .xmp 预设能表达的全局参数（XmpImport.parse 映射的字段）。
@@ -138,6 +146,18 @@ final _doc = AdjustmentParams(
   },
 );
 
+const _grid = SourceInfo(600, 400);
+
+/// [_doc] 换成 v2（与读 v1 sidecar 时同一套迁移）
+EditDocument _docV2([AdjustmentParams? p]) => V1ToV2.toModel(
+  {'version': 1, 'params': (p ?? _doc).toJson()},
+  _grid,
+  const {},
+).document;
+
+/// 文档 v1 视图里的全局字段（局部调整、画笔 marks 另外比较）
+const _localKeys = {'locals', 'brushMarks'};
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
@@ -150,7 +170,8 @@ void main() {
     docs = await Directory.systemTemp.createTemp('e4pix_preset_test_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProvider, (_) async => docs.path);
-    SharedPreferences.setMockInitialValues({});
+    // 自动保存关掉：这里只看预设怎么改文档，不写 sidecar
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     PackageInfo.setMockInitialValues(
       appName: 'e4pix',
       packageName: 'e4pix',
@@ -162,22 +183,49 @@ void main() {
     await File(
       '${docs.path}/presets/Test Full.xmp',
     ).writeAsString(_fullPresetXmp);
-    container = ProviderContainer();
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    container = _container();
   });
 
   tearDown(() async {
+    SourceProbe.debugOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProvider, null);
     await docs.delete(recursive: true);
   });
 
-  /// 打开文档、应用预设，返回结果和预设本身解析出的参数
-  Future<(AdjustmentParams, AdjustmentParams)> applyPreset(String id) async {
+  /// 打开一张图（假字节；「解码完成」由覆盖 activeSourceInfoProvider 模拟），载入 [doc]
+  Future<void> open(EditDocument doc) async {
+    final photo = path_pkg.join(docs.path, 'photo.jpg');
+    if (!File(photo).existsSync()) File(photo).writeAsBytesSync([0, 1, 2, 3]);
+    await container.read(shotsNotifierProvider.notifier).addFiles([photo]);
+    container.listen(documentProvider, (_, _) {});
+    container.read(documentProvider.notifier).applyLoaded(doc);
+  }
+
+  late EditDocument before;
+
+  /// 打开文档、应用预设，返回结果（文档和它的 v1 全局视图）和预设本身解析出的参数
+  Future<(AdjustmentParams, AdjustmentParams, EditDocument)> applyPreset(
+    String id,
+  ) async {
     final presets = await container.read(presetNotifierProvider.future);
     final preset = presets.firstWhere((p) => p.id == id);
-    container.read(currentParamsNotifierProvider.notifier).update(_doc);
+    before = _docV2();
+    await open(before);
     container.read(presetNotifierProvider.notifier).apply(id);
-    return (container.read(currentParamsNotifierProvider), preset.params);
+    final after = container.read(documentProvider).doc!;
+    return (after.v1Global, preset.params, after);
+  }
+
+  /// 局部调整、修饰层（v1 的画笔 marks）、读不懂的数据都没有变
+  void expectNonGlobalKept(EditDocument after) {
+    expect(identical(after.locals, before.locals), isTrue);
+    expect(after.retouch, before.retouch);
+    expect(after.retouch.layers, isNotEmpty, reason: '文档里确实有修饰笔画');
+    expect(after.extras, before.extras);
+    expect(after.extras.isEmpty, isFalse, reason: '读不懂的画笔 marks 在 extras 里');
   }
 
   /// 预设之外的字段里，和文档不一样的字段名
@@ -185,7 +233,10 @@ void main() {
     final a = after.toJson(), d = _doc.toJson();
     return [
       for (final k in d.keys)
-        if (!_presetKeys.contains(k) && jsonEncode(a[k]) != jsonEncode(d[k])) k,
+        if (!_presetKeys.contains(k) &&
+            !_localKeys.contains(k) &&
+            jsonEncode(a[k]) != jsonEncode(d[k]))
+          k,
       if (after.curves.luminance != _doc.curves.luminance) 'curves.luminance',
       if (after.grain.copyWith(amount: _doc.grain.amount) != _doc.grain)
         'grain（amount 以外）',
@@ -193,13 +244,11 @@ void main() {
   }
 
   test('「原图」：调色参数全部回到中性值，只保留几何、局部调整、修饰笔画和超分设置', () async {
-    final (after, _) = await applyPreset('origin');
+    final (after, _, doc) = await applyPreset('origin');
     const kept = {
       'crop',
       'lensCorrection',
       'perspective',
-      'locals',
-      'brushMarks', // toJson 里也包含读不懂的 marks
       'srEnabled', // 超分决定导出尺寸，不属于调色
       'srScale',
     };
@@ -208,9 +257,11 @@ void main() {
         n = AdjustmentParams.neutral.toJson();
     expect([
       for (final k in n.keys)
-        if (jsonEncode(a[k]) != jsonEncode(kept.contains(k) ? d[k] : n[k])) k,
+        if (!_localKeys.contains(k) &&
+            jsonEncode(a[k]) != jsonEncode(kept.contains(k) ? d[k] : n[k]))
+          k,
     ], isEmpty);
-    expect(after.unknownBrushMarks, _doc.unknownBrushMarks);
+    expectNonGlobalKept(doc);
     // 文档里这些参数确实不是中性值，上面的比较不是空比较
     expect([
       for (final k in n.keys)
@@ -221,18 +272,16 @@ void main() {
   for (final id in ['Test Full', 'Kodak Tri-X 400']) {
     group('预设 $id', () {
       test('画笔 marks、镜头、透视、局部调整、裁剪等预设之外的编辑不变', () async {
-        final (after, _) = await applyPreset(id);
+        final (after, _, doc) = await applyPreset(id);
         expect(changedNonPresetFields(after), isEmpty);
-        expect(after.brushMarks, _doc.brushMarks);
-        expect(after.unknownBrushMarks, _doc.unknownBrushMarks);
+        expectNonGlobalKept(doc);
         expect(after.lensCorrection, _doc.lensCorrection);
         expect(after.perspective, _doc.perspective);
-        expect(after.locals, _doc.locals);
         expect(after.crop, _doc.crop);
       });
 
       test('预设能表达的全局参数全部取预设的值（预设没写的回到中性值）', () async {
-        final (after, preset) = await applyPreset(id);
+        final (after, preset, _) = await applyPreset(id);
         final a = after.toJson(), p = preset.toJson();
         final differ = [
           for (final k in _presetKeys)
@@ -266,9 +315,7 @@ void main() {
       luminance: ToneCurve([Offset2(0, 0.1), Offset2(1, 0.9)]),
     );
     await container.read(presetNotifierProvider.future);
-    container
-        .read(currentParamsNotifierProvider.notifier)
-        .update(_doc.copyWith(curves: curves));
+    await open(_docV2(_doc.copyWith(curves: curves)));
     await container
         .read(presetNotifierProvider.notifier)
         .saveCurrentAs('Saved Curves');
@@ -295,7 +342,7 @@ void main() {
   });
 
   test('自定义预设的各类字段确实被解析出来（防止上面的比较变成空比较）', () async {
-    final (after, _) = await applyPreset('Test Full');
+    final (after, _, _) = await applyPreset('Test Full');
     expect(after.exposure, -0.7);
     expect(after.contrast, 30);
     expect(after.temperature, 6800);
@@ -307,8 +354,16 @@ void main() {
     expect(after.highlights, 0);
     expect(after.hsl.sats[0], 0);
 
-    final (triX, _) = await applyPreset('Kodak Tri-X 400');
+    final (triX, _, _) = await applyPreset('Kodak Tri-X 400');
     expect(triX.grain.amount, greaterThan(0));
     expect(triX.temperature, AdjustmentParams.neutral.temperature);
   });
 }
+
+ProviderContainer _container() => ProviderContainer(
+  overrides: [
+    activeSourceInfoProvider.overrideWith(
+      (ref) => ref.watch(activeShotPathProvider) == null ? null : _grid,
+    ),
+  ],
+);

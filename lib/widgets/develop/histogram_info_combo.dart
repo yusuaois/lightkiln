@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../render/graph/shader_registry.dart';
 import 'package:path/path.dart' as p;
 
-import '../../core/models/adjustment_params.dart';
+import '../../core/document/document.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../native/raw_bridge.dart';
@@ -70,7 +70,7 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
 
   @override
   Widget build(BuildContext context) {
-    final params = ref.watch(effectiveParamsProvider);
+    final params = ref.watch(debouncedDocumentProvider);
     final image = ref.watch(imageNotifierProvider).value;
     final isLoading = ref.watch(imageNotifierProvider).isLoading;
     final path = ref.watch(activeFilePathProvider);
@@ -86,7 +86,7 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
   }
 
   Widget _buildPageViewSection(
-    AdjustmentParams params,
+    EditDocument? params,
     DecodedImageState? image,
     bool isLoading,
     String? path,

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/crop_params.dart';
+import '../../core/models/v1_document_interop.dart';
 import '../providers.dart';
 
 /// 是否处于"裁剪编辑"模式
@@ -14,8 +15,8 @@ final cropEditModeProvider = NotifierProvider<CropEditModeNotifier, bool>(
   CropEditModeNotifier.new,
 );
 
-/// 编辑期间的草稿，进入模式时由 develop_screen 用当前 crop 初始化；
-/// 提交时写回 currentParams.crop；取消时直接丢弃
+/// 编辑期间的草稿，进入模式时用文档当前的方向 + 裁剪框初始化；
+/// 提交时写回文档（一次可撤销的编辑）；取消时直接丢弃
 class CropDraftNotifier extends Notifier<CropParams> {
   @override
   CropParams build() => CropParams.identity;
@@ -28,21 +29,23 @@ final cropDraftProvider = NotifierProvider<CropDraftNotifier, CropParams>(
   CropDraftNotifier.new,
 );
 
-/// 进入裁剪模式：把 currentParams.crop 拷贝到 draft，flag 翻成 true
+/// 进入裁剪模式：把文档的方向 + 裁剪框拷贝到 draft，flag 翻成 true
 void enterCropMode(WidgetRef ref) {
-  final cur = ref.read(currentParamsNotifierProvider);
-  ref.read(cropDraftProvider.notifier).reset(cur.crop);
+  final doc = ref.read(documentProvider).doc;
+  if (doc == null || !ref.read(documentProvider.notifier).canEdit) return;
+  ref.read(cropDraftProvider.notifier).reset(doc.geometry.cropParams);
   ref.read(cropEditModeProvider.notifier).set(true);
 }
 
-/// 提交：把 draft 写回 currentParams.crop（触发撤销栈），关闭模式
+/// 提交：把 draft 写回文档（一次可撤销的编辑），关闭模式
 void commitCrop(WidgetRef ref) {
   final draft = ref.read(cropDraftProvider);
-  final cur = ref.read(currentParamsNotifierProvider);
-  if (cur.crop != draft) {
-    ref
-        .read(currentParamsNotifierProvider.notifier)
-        .update(cur.copyWith(crop: draft));
+  final doc = ref.read(documentProvider).doc;
+  if (doc != null && doc.geometry.cropParams != draft) {
+    ref.read(documentProvider.notifier).apply(
+      (d) => d.copyWith(geometry: d.geometry.withCropParams(draft)),
+      labelKeys: const ['crop'],
+    );
   }
   ref.read(cropEditModeProvider.notifier).set(false);
 }

@@ -5,13 +5,14 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/adjustment_params.dart';
+import '../../core/document/document.dart';
 import '../../core/geometry/raster_frame.dart';
 import '../../core/geometry/vec.dart';
 import '../../core/geometry/view_transform.dart';
-import '../../render/graph/purpose_table.dart';
-import '../../render/graph/render_executor.dart';
 import '../../render/graph/shader_registry.dart';
+import '../../render/graph/v2/doc_executor.dart';
+import '../../render/graph/v2/doc_lod.dart';
+import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
 import '../../utils/single_pointer_gesture_detector.dart';
 
@@ -22,7 +23,7 @@ import '../../utils/single_pointer_gesture_detector.dart';
 class ColorPickerOverlay extends ConsumerStatefulWidget {
   final ShaderRegistry shaders;
   final ui.Image sourceImage;
-  final AdjustmentParams params;
+  final EditDocument params;
   final Size displaySize;
 
   const ColorPickerOverlay({
@@ -44,7 +45,7 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   int _rbW = 0, _rbH = 0;
   bool _rendering = false;
   Offset? _cursor; // 当前光标位置
-  late RenderExecutor _executor = RenderExecutor(widget.shaders);
+  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders);
 
   @override
   void initState() {
@@ -56,20 +57,13 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   void didUpdateWidget(ColorPickerOverlay old) {
     super.didUpdateWidget(old);
     if (old.shaders != widget.shaders) {
-      _executor.dispose();
-      _executor = RenderExecutor(widget.shaders);
+      _executor = DocRenderExecutor(widget.shaders);
     }
-    if (old.params != widget.params ||
+    if (!identical(old.params, widget.params) ||
         old.sourceImage != widget.sourceImage ||
         old.shaders != widget.shaders) {
       _render();
     }
-  }
-
-  @override
-  void dispose() {
-    _executor.dispose();
-    super.dispose();
   }
 
   Future<void> _render() async {
@@ -77,18 +71,15 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
     _rendering = true;
     try {
       final src = widget.sourceImage;
-      final longest = src.width > src.height ? src.width : src.height;
-      final scale = _readbackEdge / longest;
-      final dw = (src.width * scale).round().clamp(16, _readbackEdge);
-      final dh = (src.height * scale).round().clamp(16, _readbackEdge);
+      final doc = widget.params;
 
       // 与预览同一张渲染图（用途只决定 LOD），读数才与画面一致
       final result = await _executor.render(
-        RenderRequest(
-          document: widget.params,
-          purpose: Purpose.colorPicker,
-          source: src,
-          lod: RenderLod.size(dw, dh),
+        DocRenderRequest(
+          document: doc,
+          purpose: DocPurpose.colorPicker,
+          source: CanonicalSource(src, doc.source),
+          outputLod: wholeImageLod(doc, DocPurpose.colorPicker, _readbackEdge),
         ),
       );
       final rendered = result.image;

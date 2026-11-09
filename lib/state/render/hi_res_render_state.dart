@@ -4,10 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/adjustment_params.dart';
-import '../../render/crop_transform.dart';
-import '../../render/graph/purpose_table.dart';
-import '../../render/graph/render_executor.dart';
+import '../../core/document/document.dart';
+import '../../render/graph/v2/doc_executor.dart';
+import '../../render/graph/v2/doc_purposes.dart';
 import '../../render/hi_res/hi_res_pyramid.dart';
 import '../../utils/debouncer.dart';
 import '../providers.dart';
@@ -30,7 +29,7 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
 
   /// [state] 里的层级都是用这张源图和这份参数渲染的（输入一变就全部逐出）
   ui.Image? _renderedSource;
-  AdjustmentParams? _renderedParams;
+  EditDocument? _renderedParams;
   final _settle = Debouncer();
 
   @override
@@ -49,8 +48,8 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
     ref.listen(isUserDraggingSliderProvider, (prev, next) {
       if (prev == true && next == false) _triggerRender();
     });
-    ref.listen(debouncedParamsProvider, (prev, next) {
-      if (next == prev) return;
+    ref.listen(debouncedDocumentProvider, (prev, next) {
+      if (identical(next, prev)) return;
       // 不在超清时也要逐出：缩回阈值以下后层级还会保留 2 s，期间改了参数再放大会复用旧层级
       _invalidate();
       if (ref.read(hiResActiveProvider)) _triggerRender();
@@ -88,10 +87,12 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
     final displaySize = ref.read(hiResDisplaySizeProvider);
     if (displaySize == null) return;
 
-    final params = ref.read(debouncedParamsProvider);
+    final params = ref.read(debouncedDocumentProvider);
+    if (params == null) return;
     final zoom = ref.read(zoomScaleProvider);
     final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
-    final fullOutSize = cropOutputSize(params.crop, src.width, src.height);
+    final out = params.chain.outputSize;
+    final fullOutSize = ui.Size(out.width.toDouble(), out.height.toDouble());
     final targetLevel = selectPyramidLevel(
       zoom: zoom,
       devicePixelRatio: dpr,
@@ -102,7 +103,7 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
     // 该层级已按当前源图和参数渲染过 → 复用
     if (state.levels.containsKey(targetLevel) &&
         identical(src, _renderedSource) &&
-        params == _renderedParams) {
+        identical(params, _renderedParams)) {
       return;
     }
 
@@ -113,14 +114,13 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
     _pending = false;
     final gen = ++_gen;
     try {
-      // 与预览同一张渲染图，LOD = 金字塔层级（每次从头算，不复用缓存）
-      final result = await RenderExecutor.renderOnce(
-        shaders,
-        RenderRequest(
+      // 与预览同一张渲染图，输出 LOD = 金字塔层级（每次从头算，阶段 6 才有缓存）
+      final result = await DocRenderExecutor(shaders).render(
+        DocRenderRequest(
           document: params,
-          purpose: Purpose.viewport,
-          source: src,
-          lod: RenderLod.level(targetLevel),
+          purpose: DocPurpose.viewport,
+          source: CanonicalSource(src, params.source),
+          outputLod: targetLevel,
         ),
       );
       if (_disposed || gen != _gen) {
@@ -130,7 +130,7 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
 
       // 层级表里只放同一份输入的结果
       final sameInputs =
-          identical(src, _renderedSource) && params == _renderedParams;
+          identical(src, _renderedSource) && identical(params, _renderedParams);
       if (!sameInputs) _disposeLevels(state.levels);
       final levels = sameInputs
           ? Map<int, ui.Image>.from(state.levels)

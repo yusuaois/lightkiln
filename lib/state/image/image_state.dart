@@ -5,7 +5,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/raw_formats.dart';
-import '../../core/models/adjustment_params.dart';
 import '../../native/raw_bridge.dart';
 import '../../render/cache/decoded_image_cache.dart';
 import '../../render/cache/lut_texture_cache.dart';
@@ -30,18 +29,16 @@ class ActiveFilePathNotifier extends Notifier<String?> {
   }
 
   Future<void> _preloadLut(String path) async {
-    final shots = ref.read(shotsNotifierProvider);
-    AdjustmentParams params = ref.read(currentParamsNotifierProvider); // 默认当前
-    for (final s in shots) {
-      if (s.path == path) {
-        params = s.params;
-        break;
-      }
-    }
+    final develop = ref
+        .read(shotsNotifierProvider.notifier)
+        .shotByPath(path)
+        ?.document
+        ?.develop;
+    if (develop == null) return;
     final cache = LutTextureCache.instance;
     try {
-      if (params.lutNameA.isNotEmpty) await cache.load(params.lutNameA);
-      if (params.lutNameB.isNotEmpty) await cache.load(params.lutNameB);
+      if (develop.lutNameA.isNotEmpty) await cache.load(develop.lutNameA);
+      if (develop.lutNameB.isNotEmpty) await cache.load(develop.lutNameB);
     } catch (e) {
       debugPrint('[ImageNotifier] LUT preload failed: $e');
     }

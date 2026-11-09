@@ -22,9 +22,10 @@ import 'named_uniforms.dart';
 import 'passes.dart';
 import 'warp_pass.dart';
 
-/// 新管线的开关（§3.2.6）。阶段 5b：app 仍然用旧管线，新管线只由测试和黄金样本对比使用；
-/// 5c 打开它、删除旧路径
-const kUseGraphV2 = false;
+/// 新管线的开关（§3.2.6）。5c 起打开：app 的预览、导出、缩略图、直方图、取色器、AI 输入都走新管线。
+/// 旧管线（`render_executor.dart` 及其节点、旧 shader）暂时保留、只由测试使用，手测通过后单独删除；
+/// 关掉它不会让 app 回到旧管线（app 的状态已经是 [EditDocument]）
+const kUseGraphV2 = true;
 
 /// 规范空间 C 的源图：S0（或代理图）。[image] 覆盖 `[0, W]×[0, H]`
 @immutable
@@ -137,6 +138,19 @@ class DocManifest {
     this.region = 'whole',
     this.outputStages = const [],
   });
+
+  /// 加上导出阶段（超分 → 水印 → 编码）
+  DocManifest withOutputStages(List<String> stages) => DocManifest(
+    purpose: purpose,
+    graphFp: graphFp,
+    nodes: nodes,
+    tap: tap,
+    outputLod: outputLod,
+    canonical: canonical,
+    sourceIdentity: sourceIdentity,
+    region: region,
+    outputStages: List.unmodifiable(stages),
+  );
 
   /// 结构是否一致：只比渲染图、节点和截断点
   bool sameGraphAs(DocManifest other) =>

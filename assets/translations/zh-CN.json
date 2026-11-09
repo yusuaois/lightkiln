@@ -597,5 +597,8 @@
   "timeSAgo": "{}秒前",
   "timeMAgo": "{}分钟前",
   "timeHAgo": "{}小时前",
-  "timeDAgo": "{}天前"
+  "timeDAgo": "{}天前",
+  "LUT": "LUT",
+  "historyInitial": "打开时",
+  "syncAspectWarn": "已同步。其中 {} 张的长宽比不同，局部调整按比例缩放过去，位置可能有偏差。"
 }

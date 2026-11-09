@@ -175,6 +175,18 @@ class SidecarService {
     return result;
   }
 
+  /// v2 读写（5c 起 app 走 `SidecarV2Io`）的写入结果走同一条提示
+  static void reportWrite(String rawPath, SidecarWriteResult result) =>
+      _report(rawPath, result);
+
+  /// v2 读取失败走同一条提示
+  static void reportReadFailure(
+    String rawPath,
+    SidecarReadFailure failure,
+    String detail, {
+    SidecarFingerprint? fingerprint,
+  }) => _readFailed(rawPath, failure, detail, fingerprint: fingerprint);
+
   /// 状态层发现的冲突（例如 sidecar 关闭期间改过的图，打开后发现磁盘上也有
   /// 编辑）走同一条提示
   static void reportConflict(String rawPath, SidecarConflictKind kind) {

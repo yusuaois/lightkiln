@@ -18,6 +18,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/preview/hi_res_tile_grid_layer.dart';
 
@@ -82,6 +83,10 @@ void main() {
       overrides: [
         hiResSourceProvider.overrideWith(_Source.new),
         hiResRenderProvider.overrideWith(_Levels.new),
+        // 瓦片层按文档的输出尺寸切瓦片（没有文档时不画）
+        renderDocumentProvider.overrideWith(
+          (ref) => const EditDocument(source: SourceInfo(1600, 1200)),
+        ),
       ],
     );
     c.read(zoomScaleProvider.notifier).set(2);

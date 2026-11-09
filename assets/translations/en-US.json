@@ -597,5 +597,8 @@
   "timeSAgo": "{}s ago",
   "timeMAgo": "{}m ago",
   "timeHAgo": "{}h ago",
-  "timeDAgo": "{}d ago"
+  "timeDAgo": "{}d ago",
+  "LUT": "LUT",
+  "historyInitial": "Opened",
+  "syncAspectWarn": "Synced. {} photos have a different aspect ratio: local adjustments were scaled to fit and may be slightly off."
 }

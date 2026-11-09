@@ -21,19 +21,23 @@ class _LensSectionState extends ConsumerState<LensSection> {
   bool _detecting = false;
 
   void _setLens(LensCorrectionParams v) {
-    ref
-        .read(currentParamsNotifierProvider.notifier)
-        .update(
-          ref.read(currentParamsNotifierProvider).copyWith(lensCorrection: v),
-        );
+    ref.read(documentProvider.notifier).edit(
+      (d) => d.copyWith(geometry: d.geometry.copyWith(lens: v)),
+    );
+  }
+
+  /// 自动检测：一次离散的修改（不跟随滑块拖动）
+  void _applyLens(LensCorrectionParams v) {
+    ref.read(documentProvider.notifier).apply(
+      (d) => d.copyWith(geometry: d.geometry.copyWith(lens: v)),
+      labelKeys: const ['lens'],
+    );
   }
 
   void _setPersp(PerspectiveParams v) {
-    ref
-        .read(currentParamsNotifierProvider.notifier)
-        .update(
-          ref.read(currentParamsNotifierProvider).copyWith(perspective: v),
-        );
+    ref.read(documentProvider.notifier).edit(
+      (d) => d.copyWith(geometry: d.geometry.copyWith(perspective: v)),
+    );
   }
 
   Future<void> _autoDetect() async {
@@ -70,13 +74,8 @@ class _LensSectionState extends ConsumerState<LensSection> {
 
       // TCA poly3: R 通道缩放 vr + br*r²，B 通道缩放 vb + bb*r²
       // UI 的 caRed/caBlue 是常数缩放因子，取线性项 vr/vb 做主校正
-      ref
-          .read(currentParamsNotifierProvider.notifier)
-          .update(
-            ref
-                .read(currentParamsNotifierProvider)
-                .copyWith(
-                  lensCorrection: LensCorrectionParams(
+      _applyLens(
+                  LensCorrectionParams(
                     enabled: true,
                     caRed: cal.tcaVr,
                     caBlue: cal.tcaVb,
@@ -89,8 +88,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
                     vignettingK2: cal.vignettingK2,
                     vignettingK3: cal.vignettingK3,
                   ),
-                ),
-          );
+      );
     } finally {
       if (mounted) setState(() => _detecting = false);
     }
@@ -212,10 +210,14 @@ class _LensSectionState extends ConsumerState<LensSection> {
   @override
   Widget build(BuildContext context) {
     final lens = ref.watch(
-      currentParamsNotifierProvider.select((p) => p.lensCorrection),
+      documentProvider.select(
+        (s) => s.doc?.geometry.lens ?? LensCorrectionParams.neutral,
+      ),
     );
     final persp = ref.watch(
-      currentParamsNotifierProvider.select((p) => p.perspective),
+      documentProvider.select(
+        (s) => s.doc?.geometry.perspective ?? PerspectiveParams.identity,
+      ),
     );
 
     return SingleChildScrollView(
@@ -263,16 +265,14 @@ class _LensSectionState extends ConsumerState<LensSection> {
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () {
-                ref
-                    .read(currentParamsNotifierProvider.notifier)
-                    .update(
-                      ref
-                          .read(currentParamsNotifierProvider)
-                          .copyWith(
-                            lensCorrection: LensCorrectionParams.neutral,
-                            perspective: PerspectiveParams.identity,
-                          ),
-                    );
+                ref.read(documentProvider.notifier).apply(
+                  (d) => d.copyWith(
+                    geometry: d.geometry.copyWith(
+                      lens: LensCorrectionParams.neutral,
+                      perspective: PerspectiveParams.identity,
+                    ),
+                  ),
+                );
               },
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

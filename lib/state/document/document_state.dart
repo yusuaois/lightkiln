@@ -1,0 +1,504 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/constants/raw_formats.dart';
+import '../../core/document/document.dart';
+import '../../core/models/adjustment_params.dart';
+import '../../core/models/v1_document_interop.dart';
+import '../../persistence/migrations/v1_locals.dart';
+import '../../services/image/source_probe.dart';
+import '../../utils/debouncer.dart';
+import '../providers.dart';
+
+export 'edit_labels.dart';
+
+/// 一条历史（§3.1.11）：撤销栈和历史面板是同一个列表
+@immutable
+class DocHistoryEntry {
+  /// 会话内唯一（历史缩略图的键）
+  final int id;
+  final EditDocument doc;
+
+  /// 改了什么（翻译键，显示时翻译；见 [describeChange]）。空 = 打开时的版本
+  final List<String> labelKeys;
+  final DateTime time;
+
+  const DocHistoryEntry({
+    required this.id,
+    required this.doc,
+    required this.labelKeys,
+    required this.time,
+  });
+}
+
+/// 当前图的文档、事务和历史
+@immutable
+class DocumentState {
+  /// 当前图（`activeShotPathProvider`）；没有图时为 null
+  final String? path;
+
+  /// 当前文档（事务进行中时是预览的版本）。还不知道源图网格时为 null（没有 sidecar 的图在
+  /// 解码完成之前）
+  final EditDocument? doc;
+
+  /// 是否有进行中的事务（滑块按下、拖手柄……）
+  final bool inTransaction;
+
+  /// 历史：第 0 条是打开时的版本。撤销 / 重做在条目之间移动，不产生新条目
+  final List<DocHistoryEntry> history;
+  final int index;
+
+  /// 几何不匹配（Q8，sidecar 记录的 S0 与这张图不符）：只能看，不能改，不写 sidecar
+  final bool readOnly;
+
+  const DocumentState({
+    this.path,
+    this.doc,
+    this.inTransaction = false,
+    this.history = const [],
+    this.index = 0,
+    this.readOnly = false,
+  });
+
+  bool get canUndo => !readOnly && index > 0;
+  bool get canRedo => !readOnly && index < history.length - 1;
+
+  DocumentState copyWith({
+    EditDocument? doc,
+    bool? inTransaction,
+    List<DocHistoryEntry>? history,
+    int? index,
+    bool? readOnly,
+  }) => DocumentState(
+    path: path,
+    doc: doc ?? this.doc,
+    inTransaction: inTransaction ?? this.inTransaction,
+    history: history ?? this.history,
+    index: index ?? this.index,
+    readOnly: readOnly ?? this.readOnly,
+  );
+}
+
+/// 文档与事务式历史（§3.1.11），取代 v1 的 `CurrentParamsNotifier` + `HistoryNotifier`。
+///
+/// - 提交边界是显式的：[begin] / [preview] / [commit] / [cancel]；离散操作用 [apply]。
+///   滑块用 [edit]：拖动中（`isUserDraggingSliderProvider`）预览，松手时提交。
+///   不再有 300 ms 防抖，快速连续的两笔是两步撤销
+/// - 提交：revision + 1、追加一条历史、写回这张图（`ShotsNotifier.commitDocument`，联机沿用参数时
+///   同时换到其他图上）、安排写 sidecar。事务中的预览只参与渲染，不进历史、不写盘
+/// - 每张图的历史只在内存里；「保留编辑历史」打开时切图保留
+class DocumentNotifier extends Notifier<DocumentState> {
+  static const maxHistory = 100;
+
+  EditDocument? _txBase;
+  List<String>? _txLabels;
+  int _entryCounter = 0;
+  final _saved = <String, (List<DocHistoryEntry>, int)>{};
+
+  @override
+  DocumentState build() {
+    ref.listen<String?>(activeShotPathProvider, (prev, next) {
+      if (prev != next) _switchTo(prev, next);
+    });
+    ref.listen<SourceInfo?>(activeSourceInfoProvider, (prev, next) {
+      if (next != null) _onSourceKnown(next);
+    });
+    ref.listen<bool>(isUserDraggingSliderProvider, (prev, next) {
+      if (prev == true && !next) commit();
+    });
+    return _stateFor(ref.read(activeShotPathProvider));
+  }
+
+  // ── 切图 ──
+
+  DocumentState _stateFor(String? path) {
+    if (path == null) return const DocumentState();
+    final doc = _docFor(path);
+    final saved = ref.read(preserveHistoryProvider) ? _saved[path] : null;
+    if (saved != null && doc != null && identical(saved.$1[saved.$2].doc, doc)) {
+      return DocumentState(
+        path: path,
+        doc: doc,
+        history: saved.$1,
+        index: saved.$2,
+        readOnly: _readOnlyFor(path, doc),
+      );
+    }
+    return DocumentState(
+      path: path,
+      doc: doc,
+      history: doc == null ? const [] : [_entry(doc, const [])],
+      readOnly: doc != null && _readOnlyFor(path, doc),
+    );
+  }
+
+  EditDocument? _docFor(String path) {
+    final shot = ref.read(shotsNotifierProvider.notifier).shotByPath(path);
+    final doc = shot?.document;
+    if (doc != null) return doc;
+    final src = ref.read(activeSourceInfoProvider);
+    return src == null ? null : EditDocument.original(src);
+  }
+
+  void _switchTo(String? prev, String? next) {
+    commit();
+    if (prev != null && state.history.isNotEmpty) {
+      if (ref.read(preserveHistoryProvider)) {
+        _saved[prev] = (state.history, state.index);
+      } else {
+        _saved.remove(prev);
+      }
+    }
+    state = _stateFor(next);
+  }
+
+  /// 没有 sidecar 的图解码完成：按解码出的网格建原始文档（不算编辑、不写盘）
+  void _onSourceKnown(SourceInfo source) {
+    final path = state.path;
+    if (path == null) return;
+    SourceProbe.remember(path, source);
+    if (state.doc == null) {
+      final doc = EditDocument.original(source);
+      state = DocumentState(
+        path: path,
+        doc: doc,
+        history: [_entry(doc, const [])],
+      );
+    } else {
+      _refreshReadOnly();
+    }
+  }
+
+  bool _readOnlyFor(String path, EditDocument doc) {
+    final status = ref.read(sidecarSyncProvider.notifier).statusOf(path);
+    if (status is SidecarLoaded && status.sourceMismatch) return true;
+    final src = ref.read(activeSourceInfoProvider);
+    return src != null && !doc.source.sameGrid(src);
+  }
+
+  /// sidecar 状态变了（`SidecarSyncNotifier` 调用：它读这里，这里不能反过来监听它）
+  void refreshReadOnly() => _refreshReadOnly();
+
+  void _refreshReadOnly() {
+    final path = state.path, doc = state.doc;
+    if (path == null || doc == null) return;
+    final ro = _readOnlyFor(path, doc);
+    if (ro != state.readOnly) state = state.copyWith(readOnly: ro);
+  }
+
+  // ── 编辑 ──
+
+  /// 现在能不能改（有文档、不是只读）
+  bool get canEdit => state.doc != null && !state.readOnly;
+
+  /// 开始一个事务（滑块按下 / 落笔 / 开始拖手柄）。已有事务时先提交它
+  void begin({List<String>? labelKeys}) {
+    if (!canEdit) return;
+    if (state.inTransaction) commit();
+    _txBase = state.doc;
+    _txLabels = labelKeys;
+    state = state.copyWith(inTransaction: true);
+  }
+
+  /// 事务内的中间状态：参与渲染，不进历史，不写盘。没有事务时什么都不做
+  void preview(EditDocument Function(EditDocument doc) f) {
+    final base = _txBase;
+    final cur = state.doc;
+    if (!state.inTransaction || base == null || cur == null) return;
+    final next = f(cur);
+    if (identical(next, cur)) return;
+    // 预览时就带上这次提交的 revision：提交后的文档与最后一次预览是同一个对象，不会多渲染一次
+    state = state.copyWith(doc: next.copyWith(revision: base.revision + 1));
+  }
+
+  /// 松手：没有变化时只结束事务；否则 revision + 1、生成一条历史、写回、安排保存
+  void commit() {
+    if (!state.inTransaction) return;
+    final base = _txBase;
+    final labels = _txLabels;
+    _txBase = null;
+    _txLabels = null;
+    final cur = state.doc;
+    if (base == null || cur == null || _sameContent(base, cur)) {
+      state = state.copyWith(doc: base, inTransaction: false);
+      return;
+    }
+    _record(cur, labels ?? describeChange(base, cur), save: true);
+  }
+
+  /// Esc：回到事务开始前
+  void cancel() {
+    if (!state.inTransaction) return;
+    final base = _txBase;
+    _txBase = null;
+    _txLabels = null;
+    state = state.copyWith(doc: base, inTransaction: false);
+  }
+
+  /// 离散操作 = begin + preview + commit
+  void apply(
+    EditDocument Function(EditDocument doc) f, {
+    List<String>? labelKeys,
+  }) {
+    if (!canEdit) return;
+    begin(labelKeys: labelKeys);
+    preview(f);
+    commit();
+  }
+
+  /// 滑块类的修改：拖动中（`isUserDraggingSliderProvider`）放进事务预览，松手时提交；
+  /// 不在拖动时与 [apply] 相同
+  void edit(
+    EditDocument Function(EditDocument doc) f, {
+    List<String>? labelKeys,
+  }) {
+    if (!canEdit) return;
+    if (state.inTransaction) {
+      preview(f);
+    } else if (ref.read(isUserDraggingSliderProvider)) {
+      begin(labelKeys: labelKeys);
+      preview(f);
+    } else {
+      apply(f, labelKeys: labelKeys);
+    }
+  }
+
+  /// 还在产出 v1 形状全局参数的修改（预设、XMP 导入、AI 建议）：在文档的 v1 全局视图上执行 [f]，
+  /// 全局部分写回文档（局部调整、修饰层不动）；[f] 新加的 v1 局部调整（输出归一化坐标，例如 AI
+  /// 建议的渐变）按当前几何换到 C 后追加
+  void applyV1Global(
+    AdjustmentParams Function(AdjustmentParams g) f, {
+    List<String>? labelKeys,
+  }) {
+    apply((d) {
+      final g = f(d.v1Global);
+      final next = d.withV1Global(g);
+      if (g.locals.isEmpty) return next;
+      return next.copyWith(
+        locals: [...next.locals, ...convertV1Locals(d, g.locals)],
+      );
+    }, labelKeys: labelKeys);
+  }
+
+  /// 重新读取 sidecar 后载入（[doc] 为 null：磁盘上没有 sidecar，回到原图）：算一次可以撤销的
+  /// 编辑，但不写回（图的文档已由调用方换成读到的内容）
+  void applyLoaded(EditDocument? doc) {
+    commit();
+    final path = state.path;
+    if (path == null) return;
+    final next = doc ?? _originalFor(path);
+    if (next == null) {
+      state = _stateFor(path);
+      return;
+    }
+    final readOnly = _readOnlyFor(path, next);
+    if (state.doc == null) {
+      state = DocumentState(
+        path: path,
+        doc: next,
+        history: [_entry(next, const [])],
+        readOnly: readOnly,
+      );
+      return;
+    }
+    _record(next, const ['sidecarReload'], save: false, writeShot: false);
+    if (readOnly != state.readOnly) state = state.copyWith(readOnly: readOnly);
+  }
+
+  /// 不进历史地替换当前版本（例如污点修复提交后写回自动选定的源点：同一次编辑的一部分）。
+  /// 当前条目一起换掉；写回并安排保存
+  void amend(EditDocument Function(EditDocument doc) f) {
+    final path = state.path, cur = state.doc;
+    if (path == null || cur == null || state.readOnly || state.inTransaction) return;
+    final next = f(cur);
+    if (identical(next, cur)) return;
+    final history = [...state.history];
+    final e = history[state.index];
+    history[state.index] = DocHistoryEntry(
+      id: e.id,
+      doc: next,
+      labelKeys: e.labelKeys,
+      time: e.time,
+    );
+    state = state.copyWith(doc: next, history: history);
+    _writeBack(path, next, save: true);
+  }
+
+  EditDocument? _originalFor(String path) {
+    final src = ref.read(activeSourceInfoProvider) ?? SourceProbe.peek(path);
+    return src == null ? null : EditDocument.original(src);
+  }
+
+  // ── 撤销 / 重做 ──
+
+  void undo() => jumpTo(state.index - 1);
+  void redo() => jumpTo(state.index + 1);
+
+  /// 跳到第 [i] 条历史（历史面板点条目）。后面的条目保留，直到下一次新的编辑
+  void jumpTo(int i) {
+    commit();
+    final path = state.path;
+    if (path == null || state.readOnly) return;
+    if (i < 0 || i >= state.history.length || i == state.index) return;
+    final doc = state.history[i].doc;
+    state = state.copyWith(doc: doc, index: i);
+    _writeBack(path, doc, save: true);
+  }
+
+  /// 清空历史（只留当前版本）
+  void clearHistory() {
+    commit();
+    final doc = state.doc;
+    if (doc == null) return;
+    final path = state.path;
+    if (path != null) _saved.remove(path);
+    state = state.copyWith(history: [_entry(doc, const [])], index: 0);
+  }
+
+  // ── 内部 ──
+
+  DocHistoryEntry _entry(EditDocument doc, List<String> labels) =>
+      DocHistoryEntry(
+        id: _entryCounter++,
+        doc: doc,
+        labelKeys: labels,
+        time: DateTime.now(),
+      );
+
+  void _record(
+    EditDocument doc,
+    List<String> labels, {
+    required bool save,
+    bool writeShot = true,
+  }) {
+    final path = state.path;
+    if (path == null) return;
+    final prevRevision = state.history.isEmpty
+        ? 0
+        : state.history[state.index].doc.revision;
+    final next = doc.revision == prevRevision + 1
+        ? doc
+        : doc.copyWith(revision: prevRevision + 1);
+    final history = [
+      ...state.history.take(state.index + 1),
+      _entry(next, labels),
+    ];
+    final drop = history.length - maxHistory;
+    if (drop > 0) history.removeRange(0, drop);
+    state = state.copyWith(
+      doc: next,
+      inTransaction: false,
+      history: history,
+      index: history.length - 1,
+    );
+    if (writeShot) _writeBack(path, next, save: save);
+  }
+
+  void _writeBack(String path, EditDocument doc, {required bool save}) {
+    ref.read(shotsNotifierProvider.notifier).commitDocument(path, doc);
+    if (save) ref.read(sidecarSyncProvider.notifier).schedule(path);
+  }
+
+  /// 只差 revision 的两份文档算同一份（事务里预览后又拖回原值）
+  static bool _sameContent(EditDocument a, EditDocument b) =>
+      identical(a, b) || a == b.copyWith(revision: a.revision);
+}
+
+final documentProvider = NotifierProvider<DocumentNotifier, DocumentState>(
+  DocumentNotifier.new,
+);
+
+/// 当前图解码出的源图网格（规范空间 C，§3.1.2）。RAW：`e4pix_decode_preview` 的元数据里的
+/// S0 与 LibRaw flip；标准图：解码出的网格。不是当前图、或还没解码完时为 null。
+/// [DocumentNotifier] 只从这里知道「当前图解码好了、网格是多少」（测试覆盖它代替真实解码）
+final activeSourceInfoProvider = Provider<SourceInfo?>((ref) {
+  final st = ref.watch(imageNotifierProvider).value;
+  final path = ref.watch(activeShotPathProvider);
+  if (st == null || st.path != path) return null;
+  return decodedSourceInfo(st);
+});
+
+/// 解码结果的源图描述。文档记录的解码器是导出用的 AHD（网格与预览的 PPG 相同，S4）
+SourceInfo decodedSourceInfo(DecodedImageState st) {
+  final m = st.metadata;
+  final info = RawFormats.isStandard(st.path)
+      ? m?.standardSourceInfo()
+      : m?.rawSourceInfo(
+          librawVersion: SourceProbe.librawVersion(),
+          demosaic: Demosaic.ahd,
+        );
+  return info ?? SourceInfo(st.width, st.height);
+}
+
+// ── 对比原图 ──
+
+class CompareBypassNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+  void set(bool v) => state = v;
+}
+
+final compareBypassProvider = NotifierProvider<CompareBypassNotifier, bool>(
+  CompareBypassNotifier.new,
+);
+
+/// 预览实际渲染的文档：按住对比时是原图；几何不匹配（只读）时按比例换到解码出的网格上显示
+/// （不保存，「按比例重映射」之后才写回）
+final renderDocumentProvider = Provider<EditDocument?>((ref) {
+  final doc = ref.watch(documentProvider.select((s) => s.doc));
+  if (doc == null) return null;
+  final src = ref.watch(activeSourceInfoProvider);
+  final shown = src != null && !doc.source.sameGrid(src) ? doc.retarget(src) : doc;
+  if (ref.watch(compareBypassProvider) ||
+      ref.watch(compareViewModeProvider) == CompareViewMode.hold) {
+    return EditDocument.original(shown.source);
+  }
+  return shown;
+});
+
+/// 对 [renderDocumentProvider] 做拖拽感知的节流（渲染组件专用）：滑块拖动中最多 33 ms 更新一次，
+/// 松手时立即给出最终值
+class _DebouncedDocumentNotifier extends Notifier<EditDocument?> {
+  final _debouncer = Debouncer();
+  DateTime _lastEmit = DateTime(2000);
+  bool _isDragging = false;
+
+  static const _interval = Duration(milliseconds: 33);
+
+  @override
+  EditDocument? build() {
+    ref.onDispose(_debouncer.dispose);
+    ref.listen<bool>(isUserDraggingSliderProvider, (prev, next) {
+      _isDragging = next;
+      if (prev == true && !next) {
+        _debouncer.cancel();
+        _lastEmit = DateTime(2000);
+        state = ref.read(renderDocumentProvider);
+      }
+    });
+    ref.listen<EditDocument?>(renderDocumentProvider, (prev, next) {
+      if (identical(prev, next)) return;
+      if (!_isDragging) {
+        _lastEmit = DateTime(2000);
+        state = next;
+        return;
+      }
+      final elapsed = DateTime.now().difference(_lastEmit);
+      if (elapsed >= _interval) {
+        _lastEmit = DateTime.now();
+        state = next;
+        return;
+      }
+      _debouncer.run(_interval - elapsed, () {
+        _lastEmit = DateTime.now();
+        state = ref.read(renderDocumentProvider);
+      });
+    });
+    return ref.read(renderDocumentProvider);
+  }
+}
+
+final debouncedDocumentProvider =
+    NotifierProvider<_DebouncedDocumentNotifier, EditDocument?>(
+      _DebouncedDocumentNotifier.new,
+    );

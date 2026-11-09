@@ -1,174 +1,260 @@
-import 'dart:typed_data';
+import 'dart:math' as math;
 
-import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/local_adjustment.dart';
-import '../../core/models/mask_shape.dart';
+import '../../core/document/document.dart';
+import '../../core/geometry/geometry_chain.dart';
+import '../../core/geometry/vec.dart';
+import '../../core/registry/registry.dart';
 import '../providers.dart';
 
-/// 当前正在编辑的 LocalAdjustment 的 id；null 表示在编辑全局
-class SelectedLocalIdNotifier extends Notifier<String?> {
+/// 当前正在编辑的局部调整；null 表示在编辑全局
+class SelectedLocalIdNotifier extends Notifier<NodeId?> {
   @override
-  String? build() => null;
-  void set(String? v) => state = v;
+  NodeId? build() {
+    // 换图：选中的局部调整属于那张图
+    ref.listen(documentProvider.select((s) => s.path), (prev, next) {
+      if (prev != next) state = null;
+    });
+    return null;
+  }
+
+  void set(NodeId? v) => state = v;
 }
 
 final selectedLocalIdProvider =
-    NotifierProvider<SelectedLocalIdNotifier, String?>(
+    NotifierProvider<SelectedLocalIdNotifier, NodeId?>(
       SelectedLocalIdNotifier.new,
     );
 
-/// 当前选中的 local
+/// 选中的局部调整里正在编辑的组件（画笔落到哪个画笔组件、拖哪个渐变）；null = 自动选
+class SelectedComponentIdNotifier extends Notifier<NodeId?> {
+  @override
+  NodeId? build() {
+    ref.listen(selectedLocalIdProvider, (prev, next) {
+      if (prev != next) state = null;
+    });
+    return null;
+  }
+
+  void set(NodeId? v) => state = v;
+}
+
+final selectedComponentIdProvider =
+    NotifierProvider<SelectedComponentIdNotifier, NodeId?>(
+      SelectedComponentIdNotifier.new,
+    );
+
+/// 当前选中的局部调整
 final selectedLocalProvider = Provider<LocalAdjustment?>((ref) {
   final id = ref.watch(selectedLocalIdProvider);
   if (id == null) return null;
-  final all = ref.watch(currentParamsNotifierProvider).locals;
-  for (final l in all) {
-    if (l.id == id) return l;
-  }
-  return null;
+  return ref.watch(documentProvider.select((s) => s.doc?.localById(id)));
 });
 
+/// 局部调整的修改。所有坐标在规范空间 C（§3.1.2）：界面上的默认位置按当前几何从输出空间换过来
 class LocalAdjustmentActions {
   final WidgetRef ref;
   LocalAdjustmentActions(this.ref);
 
-  static const int maxLocals = 8;
+  DocumentNotifier get _doc => ref.read(documentProvider.notifier);
+  EditDocument? get _current => ref.read(documentProvider).doc;
 
-  String _newId() => 'm_${DateTime.now().millisecondsSinceEpoch}';
+  LocalAdjustment _newLocal(
+    List<MaskComponent> components, {
+    LocalParamValues? params,
+    String? presetId,
+  }) => LocalAdjustment(
+    id: NodeId.generate(NodeId.local),
+    components: components,
+    effect: ParamsEffect(params ?? LocalParamValues(const {})),
+    presetId: presetId,
+  );
 
-  bool _full() =>
-      ref.read(currentParamsNotifierProvider).locals.length >= maxLocals;
+  NodeId? _add(LocalAdjustment l) {
+    if (!_doc.canEdit) return null;
+    _doc.apply((d) => d.addLocal(l), labelKeys: const ['local']);
+    ref.read(selectedLocalIdProvider.notifier).set(l.id);
+    return l.id;
+  }
 
-  /// 添加一个 LinearGradient mask；返回新 id（如果已满返回 null）
-  String? addLinear() {
-    if (_full()) return null;
-    final id = _newId();
-    final cur = ref.read(currentParamsNotifierProvider);
-    final next = cur.copyWith(
-      locals: [
-        ...cur.locals,
-        LocalAdjustment(
-          id: id,
-          name: tr("localLinearName", args: ["${cur.locals.length + 1}"]),
-          mask: LinearGradientMask.defaultTopToBottom,
+  /// 输出空间（L0 像素）里的点 → C；落在定义域外时退回源图里同一相对位置
+  static Vec2 _toC(GeometryChain chain, double ox, double oy) {
+    final out = chain.outputSize;
+    final c = chain.toCanonical(Vec2(ox * out.width, oy * out.height));
+    return c ?? Vec2(ox * chain.source.width, oy * chain.source.height);
+  }
+
+  /// 线性渐变：画面上从顶边中点到中心（与 v1 的默认值相同，按当前几何换到 C）
+  NodeId? addLinear() {
+    final d = _current;
+    if (d == null) return null;
+    final chain = d.chain;
+    return _add(
+      _newLocal([
+        LinearGradientComponent(
+          id: NodeId.generate(NodeId.component),
+          start: _toC(chain, 0.5, 0),
+          end: _toC(chain, 0.5, 0.5),
         ),
-      ],
+      ]),
     );
-    ref.read(currentParamsNotifierProvider.notifier).update(next);
-    ref.read(selectedLocalIdProvider.notifier).set(id);
-    return id;
   }
 
-  /// 添加一个 RadialGradient mask
-  String? addRadial() {
-    if (_full()) return null;
-    final id = _newId();
-    final cur = ref.read(currentParamsNotifierProvider);
-    final next = cur.copyWith(
-      locals: [
-        ...cur.locals,
-        LocalAdjustment(
-          id: id,
-          name: tr("localRadialName", args: ["${cur.locals.length + 1}"]),
-          mask: RadialGradientMask.defaultCircle,
+  /// 径向渐变：画面中心、直径为画面短边一半的圆
+  NodeId? addRadial() {
+    final d = _current;
+    if (d == null) return null;
+    final chain = d.chain;
+    final center = _toC(chain, 0.5, 0.5);
+    final out = chain.outputSize;
+    final rOut = 0.25 * math.min(out.width, out.height);
+    final s = chain.similarityAt(center)?.scale ?? 1.0;
+    final r = rOut / math.max(s, 1e-6);
+    return _add(
+      _newLocal([
+        RadialGradientComponent(
+          id: NodeId.generate(NodeId.component),
+          center: center,
+          rx: r,
+          ry: r,
         ),
-      ],
+      ]),
     );
-    ref.read(currentParamsNotifierProvider.notifier).update(next);
-    ref.read(selectedLocalIdProvider.notifier).set(id);
-    return id;
   }
 
-  /// 添加一个空的画笔 mask
-  String? addBrush() {
-    if (_full()) return null;
-    final id = _newId();
-    final cur = ref.read(currentParamsNotifierProvider);
-    final next = cur.copyWith(
-      locals: [
-        ...cur.locals,
-        LocalAdjustment(
-          id: id,
-          name: tr("localBrushName", args: ["${cur.locals.length + 1}"]),
-          mask: const BrushMask(),
-        ),
-      ],
-    );
-    ref.read(currentParamsNotifierProvider.notifier).update(next);
-    ref.read(selectedLocalIdProvider.notifier).set(id);
-    return id;
-  }
+  /// 空的画笔局部调整
+  NodeId? addBrush() => _add(
+    _newLocal([BrushComponent(id: NodeId.generate(NodeId.component))]),
+  );
 
-  /// 给指定画笔 mask 追加一笔（UI 涂抹时调用）
-  void addStrokeTo(String id, BrushStroke stroke) {
-    updateLocal(id, (l) {
-      final m = l.mask;
-      if (m is! BrushMask) return l;
-      return l.copyWith(mask: m.addStroke(stroke));
-    });
-  }
-
-  /// 清空笔画（保留智能区域基底）
-  void clearBrushStrokes(String id) {
-    updateLocal(id, (l) {
-      final m = l.mask;
-      if (m is! BrushMask) return l;
-      return l.copyWith(mask: m.copyWith(strokes: const []));
-    });
-  }
-
-  /// 设置智能区域 / AI 基底栅格
-  ///
-  /// [guideSpace] 是生成时用的 guide 所在空间，[extent] 是栅格覆盖的 guide 参考图
-  /// 像素矩形 `[left, top, right, bottom]`；两者随栅格写进 sidecar，供阶段 5a 迁移
-  void setBaseRaster(
-    String id,
-    Uint8List raster,
-    int w,
-    int h, {
-    required RasterGuideSpace guideSpace,
-    required List<int> extent,
+  /// 按画笔预设新建（减淡 / 加深 / 海绵，§3.1.5 ③）：组件配方 + 局部参数。[range] 覆盖配方里
+  /// 范围组件的预设曲线；[firstStroke] 直接放进画笔组件（落笔时新建：新建和这一笔是同一次编辑）
+  NodeId? addFromPreset(
+    BrushToolPreset preset, {
+    double paramValue = 0,
+    LumPreset? range,
+    Stroke? firstStroke,
   }) {
-    updateLocal(id, (l) {
-      final m = l.mask;
-      if (m is! BrushMask) return l;
-      return l.copyWith(
-        mask: m.copyWith(
-          baseRaster: raster,
-          baseW: w,
-          baseH: h,
-          baseGuideSpace: guideSpace,
-          baseExtent: extent,
-        ),
-      );
-    });
+    final components = <MaskComponent>[
+      for (final r in preset.recipe)
+        switch (r.typeId) {
+          'lumRange' => LuminanceRangeComponent(
+            id: NodeId.generate(NodeId.component),
+            op: r.op,
+            curve: LumPresetCurve(range ?? r.lumPreset ?? LumPreset.midtones),
+          ),
+          _ => BrushComponent(
+            id: NodeId.generate(NodeId.component),
+            op: r.op,
+            strokes: [?firstStroke],
+          ),
+        },
+    ];
+    final key = preset.paramKey;
+    return _add(
+      _newLocal(
+        components,
+        params: LocalParamValues({
+          if (key != null && paramValue != 0) key: paramValue,
+        }),
+        presetId: preset.id,
+      ),
+    );
   }
 
-  /// 更新指定 id 的局部（mask 或 params 或开关或名字）
-  void updateLocal(String id, LocalAdjustment Function(LocalAdjustment) f) {
-    final cur = ref.read(currentParamsNotifierProvider);
-    final idx = cur.locals.indexWhere((l) => l.id == id);
-    if (idx < 0) return;
-    final updated = f(cur.locals[idx]);
-    final next = cur.copyWith(
-      locals: [
-        ...cur.locals.sublist(0, idx),
-        updated,
-        ...cur.locals.sublist(idx + 1),
+  /// 给 [id] 追加一笔（C 坐标）。落到选中的画笔组件；没有选中时落到最后一个画笔组件，
+  /// 没有画笔组件时新建一个（add）
+  void addStroke(NodeId id, Stroke stroke, {EdgeRefine? refine}) {
+    final selected = ref.read(selectedComponentIdProvider);
+    _doc.apply((d) => d.updateLocal(id, (l) {
+      BrushComponent? target;
+      final sel = selected == null ? null : l.componentById(selected);
+      if (sel is BrushComponent) {
+        target = sel;
+      } else {
+        for (final c in l.components.reversed) {
+          if (c is BrushComponent) {
+            target = c;
+            break;
+          }
+        }
+      }
+      if (target == null) {
+        return l.addComponent(
+          BrushComponent(
+            id: NodeId.generate(NodeId.component),
+            strokes: [stroke],
+            refine: refine,
+          ),
+        );
+      }
+      final t = target;
+      return l.updateComponent(t.id, (_) {
+        final next = t.copyWith(strokes: [...t.strokes, stroke]);
+        // 边缘感知（阶段 7 才渲染）：打开时写进组件，关掉时不去掉已有的
+        return refine == null || t.refine == refine
+            ? next
+            : BrushComponent(
+                id: t.id,
+                op: t.op,
+                enabled: t.enabled,
+                opacity: t.opacity,
+                strokes: next.strokes,
+                refine: refine,
+                extras: t.extras,
+              );
+      });
+    }), labelKeys: const ['brush']);
+  }
+
+  /// 清空 [id] 里所有画笔组件的笔画（保留组件本身和其他组件）
+  void clearBrushStrokes(NodeId id) {
+    _doc.apply((d) => d.updateLocal(id, (l) => l.copyWith(
+      components: [
+        for (final c in l.components)
+          if (c is BrushComponent) c.copyWith(strokes: const []) else c,
       ],
-    );
-    ref.read(currentParamsNotifierProvider.notifier).update(next);
+    )), labelKeys: const ['localBrushStrokeClear']);
   }
 
-  /// 删除指定 id
-  void deleteLocal(String id) {
-    final cur = ref.read(currentParamsNotifierProvider);
-    final next = cur.copyWith(
-      locals: cur.locals.where((l) => l.id != id).toList(),
-    );
-    ref.read(currentParamsNotifierProvider.notifier).update(next);
+  /// SAM / 智能选区的结果：替换 [id] 里同一来源（[RasterProvenance.producer]）的栅格组件，
+  /// 没有时追加一个
+  void setRaster(NodeId id, RasterComponent raster) {
+    final producer = raster.provenance?.producer;
+    _doc.apply((d) => d.updateLocal(id, (l) {
+      final i = l.components.indexWhere(
+        (c) => c is RasterComponent && c.provenance?.producer == producer,
+      );
+      if (i < 0) return l.addComponent(raster);
+      final old = l.components[i];
+      final replaced = RasterComponent(
+        id: old.id,
+        op: old.op,
+        enabled: old.enabled,
+        opacity: old.opacity,
+        asset: raster.asset,
+        frame: raster.frame,
+        provenance: raster.provenance,
+      );
+      return l.updateComponent(old.id, (_) => replaced);
+    }), labelKeys: const ['local']);
+  }
+
+  /// 去掉 [id] 里所有栅格组件（SAM / 智能选区），其余不动
+  void clearRasters(NodeId id) {
+    _doc.apply((d) => d.updateLocal(id, (l) => l.copyWith(
+      components: [for (final c in l.components) if (c is! RasterComponent) c],
+    )), labelKeys: const ['localBrushIntellgentAreaClear']);
+  }
+
+  /// 改 [id] 那一项（滑块类：拖动中预览、松手提交）
+  void updateLocal(NodeId id, LocalAdjustment Function(LocalAdjustment l) f) {
+    _doc.edit((d) => d.updateLocal(id, f), labelKeys: const ['local']);
+  }
+
+  void deleteLocal(NodeId id) {
+    _doc.apply((d) => d.removeLocal(id), labelKeys: const ['local']);
     if (ref.read(selectedLocalIdProvider) == id) {
       ref.read(selectedLocalIdProvider.notifier).set(null);
     }
@@ -178,17 +264,4 @@ class LocalAdjustmentActions {
   void deselect() {
     ref.read(selectedLocalIdProvider.notifier).set(null);
   }
-
-  /// 清除智能区域基底（保留笔画）
-  void clearBaseRaster(String id) {
-    updateLocal(id, (l) {
-      final m = l.mask;
-      if (m is! BrushMask) return l;
-      return l.copyWith(mask: BrushMask(strokes: m.strokes));
-    });
-  }
 }
-
-final localActionsProvider = Provider.family<LocalAdjustmentActions, WidgetRef>(
-  (ref, widgetRef) => LocalAdjustmentActions(widgetRef),
-);

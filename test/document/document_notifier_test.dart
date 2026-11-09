@@ -1,0 +1,203 @@
+// 事务式历史（§3.1.11，DocumentNotifier）：显式提交边界、撤销 / 重做在同一个列表里移动、
+// 跳到某条之后新的编辑截掉后面的条目、历史上限、只读时拒绝编辑、提交写回这张图并安排保存
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/models/tethered_shot.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+
+const _grid = SourceInfo(600, 400);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory dir;
+  late ProviderContainer c;
+
+  setUp(() async {
+    // 只测内存里的状态：自动保存关掉
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    dir = await Directory.systemTemp.createTemp('e4pix_doc_notifier_');
+    c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith(
+          (ref) => ref.watch(activeShotPathProvider) == null ? null : _grid,
+        ),
+      ],
+    );
+    c.listen(documentProvider, (_, _) {});
+    addTearDown(() async {
+      SourceProbe.debugOverride = null;
+      await dir.delete(recursive: true);
+    });
+  });
+
+  Future<String> open(String name) async {
+    final path = p.join(dir.path, name);
+    File(path).writeAsBytesSync([0, 1, 2, 3]);
+    await c.read(shotsNotifierProvider.notifier).addFiles([path]);
+    c.read(selectShotProvider)(
+      c.read(shotsNotifierProvider.notifier).shotByPath(path)!,
+    );
+    return path;
+  }
+
+  DocumentNotifier docs() => c.read(documentProvider.notifier);
+  DocumentState st() => c.read(documentProvider);
+  double exposure() => st().doc!.develop.exposure;
+  EditDocument Function(EditDocument) setExposure(double v) =>
+      (d) => d.copyWith(develop: d.develop.copyWith(exposure: v));
+
+  test('没有 sidecar 的图解码后有一份原始文档，历史只有「打开时」一条', () async {
+    await open('a.jpg');
+    expect(st().doc, EditDocument.original(_grid));
+    expect(st().history, hasLength(1));
+    expect(st().history.single.labelKeys, isEmpty);
+    expect(st().canUndo, isFalse);
+  });
+
+  test('事务：预览参与文档但不进历史；提交生成一条；取消回到开始前', () async {
+    await open('a.jpg');
+    docs().begin();
+    docs().preview(setExposure(0.3));
+    docs().preview(setExposure(0.6));
+    expect(exposure(), 0.6);
+    expect(st().history, hasLength(1), reason: '预览不进历史');
+    expect(st().inTransaction, isTrue);
+    docs().commit();
+    expect(st().history, hasLength(2));
+    expect(st().history.last.labelKeys, ['exposure']);
+    expect(st().doc!.revision, 1);
+
+    docs().begin();
+    docs().preview(setExposure(2));
+    docs().cancel();
+    expect(exposure(), 0.6);
+    expect(st().history, hasLength(2));
+  });
+
+  test('预览后又拖回原值：只结束事务，不生成历史', () async {
+    await open('a.jpg');
+    docs().begin();
+    docs().preview(setExposure(1));
+    docs().preview(setExposure(0));
+    docs().commit();
+    expect(st().history, hasLength(1));
+    expect(st().doc!.revision, 0);
+  });
+
+  test('快速连续的两次离散修改是两步撤销（没有防抖合并）', () async {
+    await open('a.jpg');
+    docs().apply(setExposure(0.1));
+    docs().apply(setExposure(0.2));
+    expect(st().history, hasLength(3));
+    docs().undo();
+    expect(exposure(), 0.1);
+    docs().undo();
+    expect(exposure(), 0);
+    expect(st().canUndo, isFalse);
+    docs().redo();
+    docs().redo();
+    expect(exposure(), 0.2);
+    expect(st().canRedo, isFalse);
+  });
+
+  test('滑块：拖动中预览，松手时提交为一条', () async {
+    await open('a.jpg');
+    final drag = c.read(isUserDraggingSliderProvider.notifier);
+    drag.set(true);
+    for (final v in [0.1, 0.2, 0.3]) {
+      docs().edit(setExposure(v));
+    }
+    expect(st().history, hasLength(1));
+    drag.set(false);
+    expect(st().history, hasLength(2));
+    expect(exposure(), 0.3);
+  });
+
+  test('跳到某条：后面的条目保留，直到新的编辑把它们截掉', () async {
+    await open('a.jpg');
+    for (final v in [0.1, 0.2, 0.3]) {
+      docs().apply(setExposure(v));
+    }
+    docs().jumpTo(1);
+    expect(exposure(), 0.1);
+    expect(st().history, hasLength(4));
+    docs().apply(setExposure(0.9));
+    expect(st().history.map((e) => e.doc.develop.exposure), [0, 0.1, 0.9]);
+    expect(st().doc!.revision, 2, reason: '跳回后再改：revision 接在那一条后面');
+  });
+
+  test('历史最多 ${DocumentNotifier.maxHistory} 条，丢最早的', () async {
+    await open('a.jpg');
+    for (var i = 1; i <= DocumentNotifier.maxHistory + 5; i++) {
+      docs().apply(setExposure(i / 1000));
+    }
+    expect(st().history, hasLength(DocumentNotifier.maxHistory));
+    expect(st().index, DocumentNotifier.maxHistory - 1);
+    expect(st().history.first.doc.develop.exposure, 6 / 1000);
+  });
+
+  for (final preserve in [true, false]) {
+    test('提交写回这张图；切图再切回：文档在，历史${preserve ? '保留' : '只剩一条'}'
+        '（「保留编辑历史」${preserve ? '开' : '关'}）', () async {
+      await c.read(preserveHistoryProvider.notifier).set(preserve);
+      final a = await open('a.jpg');
+      docs().apply(setExposure(0.5));
+      expect(
+        c.read(shotsNotifierProvider.notifier).shotByPath(a)!.document!.develop.exposure,
+        0.5,
+      );
+      final b = await open('b.jpg');
+      expect(st().path, b);
+      expect(exposure(), 0);
+      c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(a)!);
+      expect(exposure(), 0.5);
+      expect(st().history, hasLength(preserve ? 2 : 1));
+      if (preserve) {
+        docs().undo();
+        expect(exposure(), 0, reason: '保留下来的历史可以接着撤销');
+      }
+    });
+  }
+
+  test('只读（sidecar 记录的网格与这张图不符）：编辑、撤销都被拒绝', () async {
+    await open('a.jpg');
+    final path = st().path!;
+    // 这张图的文档记录的是另一种网格（例如 LibRaw 升级后裁边变了）
+    c.read(shotsNotifierProvider.notifier).applySidecar(
+      path,
+      const EditDocument(source: SourceInfo(602, 400), develop: DevelopParams(exposure: 1)),
+      0,
+      ShotFlag.none,
+    );
+    docs().applyLoaded(c.read(shotsNotifierProvider.notifier).shotByPath(path)!.document);
+    expect(st().readOnly, isTrue);
+    docs().apply(setExposure(2));
+    expect(exposure(), 1, reason: '只读时不改');
+    expect(st().canUndo, isFalse);
+    // 显示时按比例换到解码出的网格上
+    expect(c.read(renderDocumentProvider)!.source.width, 600);
+  });
+
+  test('重置：回到原图，读不懂的数据保留；可以撤销', () async {
+    await open('a.jpg');
+    final extras = JsonExtras(const {'future': 1});
+    docs().applyLoaded(
+      EditDocument(source: _grid, develop: const DevelopParams(exposure: 1), extras: extras),
+    );
+    docs().apply((d) => EditDocument(source: d.source, extras: d.extras));
+    expect(exposure(), 0);
+    expect(st().doc!.extras, extras);
+    docs().undo();
+    expect(exposure(), 1);
+  });
+}

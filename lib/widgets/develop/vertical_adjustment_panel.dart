@@ -2,9 +2,8 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../brushes/brush_manifest.dart';
-import '../../brushes/shared/brush_deactivate.dart';
 import '../../core/models/adjustment_params.dart';
+import '../../core/models/v1_document_interop.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
@@ -30,8 +29,6 @@ class _VerticalAdjustmentPanelState
     DevelopTool.lut,
     DevelopTool.detail,
     DevelopTool.preset,
-    DevelopTool.local,
-    for (final m in brushManifests) m.tool,
     DevelopTool.lens,
     DevelopTool.sr,
     DevelopTool.watermark,
@@ -59,12 +56,6 @@ class _VerticalAdjustmentPanelState
 
   DevelopTool _toolForIndex(int index) => _toolOrder[index];
 
-  Widget _brushSection(DevelopTool tool, AdjustmentParams params) {
-    final m = manifestForTool(tool);
-    return m?.sectionFactory(params, widget.onChanged) ??
-        const SizedBox.shrink();
-  }
-
   @override
   void dispose() {
     _tabController.removeListener(_onTabChanged);
@@ -74,7 +65,9 @@ class _VerticalAdjustmentPanelState
 
   @override
   Widget build(BuildContext context) {
-    final params = ref.watch(currentParamsNotifierProvider);
+    final params =
+        ref.watch(documentProvider.select((s) => s.doc))?.v1Global ??
+        AdjustmentParams.neutral;
     final overlay = ref.watch(activeOverlayProvider);
     final microBar = overlay.buildMicroBar(
       context,
@@ -120,9 +113,6 @@ class _VerticalAdjustmentPanelState
                   const Tab(text: 'LUT', height: 36),
                   Tab(text: tr('detail'), height: 36),
                   Tab(text: tr("preset"), height: 36),
-                  Tab(text: tr("local"), height: 36),
-                  for (final m in brushManifests)
-                    Tab(text: tr(m.titleKey), height: 36),
                   Tab(text: tr("lens"), height: 36),
                   Tab(text: tr('superResolution'), height: 36),
                   Tab(text: tr("watermark"), height: 36),
@@ -138,7 +128,7 @@ class _VerticalAdjustmentPanelState
           IconButton(
             icon: const Icon(Icons.refresh, size: 18),
             tooltip: tr("reset"),
-            onPressed: () => widget.onChanged(AdjustmentParams.neutral),
+            onPressed: () => resetDocument(ref),
           ),
         ],
       ),
@@ -166,9 +156,6 @@ class _VerticalAdjustmentPanelState
                 DetailSection(params: params, onChanged: widget.onChanged),
           ),
           LazyBuild(builder: (_) => const PresetGrid()),
-          LazyBuild(builder: (_) => const LocalPanel()),
-          for (final m in brushManifests)
-            LazyBuild(builder: (_) => _brushSection(m.tool, params)),
           LazyBuild(builder: (_) => const LensSection()),
           LazyBuild(
             builder: (_) =>

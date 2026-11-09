@@ -1,4 +1,6 @@
+import '../document/document.dart';
 import 'adjustment_params.dart';
+import 'v1_document_interop.dart';
 
 /// 可选择性同步的调整项分组
 enum SyncItem {
@@ -58,4 +60,24 @@ AdjustmentParams mergeParams(
     lensCorrection: items.contains(SyncItem.lens) ? src.lensCorrection : null,
     perspective: items.contains(SyncItem.perspective) ? src.perspective : null,
   );
+}
+
+/// 文档版的 [mergeParams]：全局参数按分组合并（经 v1 全局视图，分组规则不变）；
+/// 选了局部调整时，用 [src] 的局部调整替换 [target] 的，坐标按 [target] 的网格 retarget
+/// （§3.1.4；纵横比不同时只能近似，由调用方提示）。修饰层不同步（v1 的画笔 marks 也不同步）
+EditDocument mergeDocument(
+  EditDocument target,
+  EditDocument src,
+  Set<SyncItem> items,
+) {
+  var out = target.withV1Global(
+    mergeParams(target.v1Global, src.v1Global, items),
+  );
+  if (items.contains(SyncItem.locals)) {
+    final locals = src.source == target.source
+        ? src.locals
+        : src.retarget(target.source).locals;
+    out = out.copyWith(locals: locals);
+  }
+  return out;
 }

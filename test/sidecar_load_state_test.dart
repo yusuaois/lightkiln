@@ -1,10 +1,14 @@
 // sidecar 加载状态（03-architecture §3.5.9 记下的丢数据路径）
 //
 // 用真实文件和真实调用路径：导入（ShotsNotifier.addFiles）、切图
-// （selectShotProvider）、编辑（CurrentParamsNotifier.update）、改星级
+// （selectShotProvider）、编辑（DocumentNotifier.apply）、改星级
 // （ShotsNotifier.updateRating）、打开「自动保存编辑」（sidecarEnabledProvider）、
 // 重新读取（SidecarSyncNotifier.reload）。每个用例在修复前都会失败：sidecar 被删除，
 // 或被「中性参数 + 这次改动」覆盖，或切图时被改写。
+//
+// 5c 起读写 v2：磁盘上放的是 v1 文件（上次会话写下的），读取时在内存里迁移、第一次写入前备份成
+// `.v1.bak`。照片是假字节：源图网格由 SourceProbe 的测试钩子给，「当前图解码完成」由覆盖
+// activeSourceInfoProvider 模拟
 
 import 'dart:convert';
 import 'dart:io';
@@ -14,12 +18,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 
 import 'helpers/sidecar_helpers.dart';
+
+const _grid = SourceInfo(600, 400);
+
+/// 当前图「解码完成」：网格就是 [_grid]
+ProviderContainer _container() => ProviderContainer(
+  overrides: [
+    activeSourceInfoProvider.overrideWith(
+      (ref) => ref.watch(activeShotPathProvider) == null ? null : _grid,
+    ),
+  ],
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,9 +47,12 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    addTearDown(() => SourceProbe.debugOverride = null);
     dir = await Directory.systemTemp.createTemp('e4pix_sidecar_state_');
-    c = ProviderContainer();
-    c.listen(currentParamsNotifierProvider, (_, _) {});
+    c = _container();
+    c.listen(documentProvider, (_, _) {});
     notices = [];
     final sub = SidecarService.notices.listen(notices.add);
     addTearDown(() async {
@@ -67,16 +87,26 @@ void main() {
   Map<String, dynamic> onDisk(String path) =>
       jsonDecode(sidecarOf(path).readAsStringSync()) as Map<String, dynamic>;
 
+  /// v2 文件里的曝光（develop 稀疏编码：中性值可能不写）
+  double diskExposure(String path) =>
+      ((onDisk(path)['document'] as Map)['develop'] as Map)['exposure'] as double? ??
+      0;
+
+
   ShotsNotifier shots() => c.read(shotsNotifierProvider.notifier);
   SidecarSyncNotifier sync() => c.read(sidecarSyncProvider.notifier);
+  double? shotExposure(String path) =>
+      shots().shotByPath(path)!.document?.develop.exposure;
+
+  double? docExposure() => c.read(documentProvider).doc?.develop.exposure;
   SidecarStatus status(String path) => sync().statusOf(path);
   Future<void> import(List<String> paths) => shots().addFiles(paths);
   void select(String path) =>
       c.read(selectShotProvider)(shots().shotByPath(path)!);
   void edit(double exposure) => c
-      .read(currentParamsNotifierProvider.notifier)
-      .update(
-        c.read(currentParamsNotifierProvider).copyWith(exposure: exposure),
+      .read(documentProvider.notifier)
+      .apply(
+        (d) => d.copyWith(develop: d.develop.copyWith(exposure: exposure)),
       );
   Future<void> setAutoSave(bool on) =>
       c.read(sidecarEnabledProvider.notifier).set(on);
@@ -99,14 +129,14 @@ void main() {
     await setAutoSave(true);
     await settle();
     expect(status(b), isA<SidecarLoaded>());
-    expect(shots().shotByPath(b)!.params.exposure, 1.0);
+    expect(shotExposure(b), 1.0);
     expect(shots().shotByPath(b)!.rating, 3);
 
     edit(0.5); // 当前图是 a
     select(b);
     await settle();
     expect(sidecarOf(b).readAsBytesSync(), original);
-    expect(c.read(currentParamsNotifierProvider).exposure, 1.0);
+    expect(docExposure(), 1.0);
   });
 
   test('「自动保存编辑」关着时重启：第一次导入也不读 sidecar（S8 B5）', () async {
@@ -115,7 +145,7 @@ void main() {
     // 同一批的第一个文件读了 sidecar，其余的没读
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     c.dispose();
-    c = ProviderContainer();
+    c = _container();
 
     final a = photo('a.jpg'), b = photo('b.jpg');
     final onDiskA = putSidecar(a);
@@ -123,7 +153,7 @@ void main() {
     await import([a, b]);
     for (final path in [a, b]) {
       expect(status(path), isA<SidecarNotLoaded>(), reason: path);
-      expect(shots().shotByPath(path)!.params, AdjustmentParams.neutral);
+      expect(shots().shotByPath(path)!.document, isNull);
       expect(shots().shotByPath(path)!.rating, 0);
     }
     expect(c.read(sidecarEnabledProvider), isFalse);
@@ -166,12 +196,18 @@ void main() {
     await sync().reload(b);
     expect(status(b), isA<SidecarLoaded>());
     expect(shots().shotByPath(b)!.rating, 3, reason: '以磁盘为准');
-    expect(c.read(currentParamsNotifierProvider).exposure, 1.0);
+    expect(docExposure(), 1.0);
 
     shots().updateRating(b, 4);
     await settle();
     expect(onDisk(b)['rating'], 4, reason: '重新读到之后照常保存');
-    expect(onDisk(b)['params']['exposure'], 1.0);
+    expect(onDisk(b)['version'], 2, reason: '写成 v2');
+    expect(diskExposure(b), 1.0);
+    expect(
+      File(SidecarEnvelope.backupPath(sidecarOf(b).path, 1)).readAsBytesSync(),
+      original,
+      reason: '第一次写入前 v1 原文件备份成 .v1.bak',
+    );
   });
 
   test('读时文件尚不存在：之后出现的 sidecar 切图不删、改星级不覆盖', () async {
@@ -202,7 +238,7 @@ void main() {
     await sync().reload(b);
     expect(status(b), isA<SidecarLoaded>());
     expect(shots().shotByPath(b)!.rating, 2);
-    expect(c.read(currentParamsNotifierProvider).exposure, 1.0);
+    expect(docExposure(), 1.0);
   });
 
   test('读之后被外部修改：编辑不覆盖，重新读取载入磁盘上的版本', () async {
@@ -219,7 +255,7 @@ void main() {
     expect(noticed<SidecarConflictNotice>(), [b]);
 
     await sync().reload(b);
-    expect(c.read(currentParamsNotifierProvider).exposure, 2.0);
+    expect(docExposure(), 2.0);
     expect(shots().shotByPath(b)!.rating, 1);
   });
 
@@ -263,7 +299,7 @@ void main() {
     await import([b]);
     edit(0.4);
     await settle();
-    expect(onDisk(b)['params']['exposure'], 0.4);
+    expect(diskExposure(b), 0.4);
 
     edit(0);
     await settle();
@@ -272,6 +308,6 @@ void main() {
 
     edit(0.2);
     await settle();
-    expect(onDisk(b)['params']['exposure'], 0.2, reason: '删除后可以再写');
+    expect(diskExposure(b), 0.2, reason: '删除后可以再写');
   });
 }

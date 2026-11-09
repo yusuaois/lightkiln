@@ -147,7 +147,6 @@ class ImageLoader {
   ///
   /// 用 `decodeJpgExif` 只读 EXIF 段：`decodeJpg` 会完整解码一遍像素，并且把方向烘焙进像素、
   /// 清掉 `Orientation`，读出来永远是 1（spike S4 的 B2 / B3）
-  @visibleForTesting
   static RawMetadata? readExif(Uint8List bytes) {
     try {
       final exif = img_pkg.decodeJpgExif(bytes);

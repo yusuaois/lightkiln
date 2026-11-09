@@ -1,143 +1,81 @@
-import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/adjustment_params.dart';
-import '../../render/graph/purpose_table.dart';
-import '../../render/graph/render_executor.dart';
+import '../../core/document/document.dart';
 import '../../render/thumbnail_renderer.dart';
 import '../providers.dart';
-import 'history_entry.dart';
 
-/// History Brush 快照图像
+/// 旧管线的历史画笔快照图像：只有旧管线的 `history_brush_layer`（测试里）还读它。
+/// 5c 起 app 不再写它：历史画笔（H1）的源是文档里的快照（[HistoryPanelNotifier.brushSource]）
 final historyBrushSnapshot = ValueNotifier<ui.Image?>(null);
+
+/// 历史画笔的源：某条历史生成的快照（§3.5.2：develop + 修饰层 + 局部调整，不含几何）
+@immutable
+class HistoryBrushSource {
+  /// 来自哪条历史（[DocHistoryEntry.id]）
+  final int entryId;
+
+  /// 第一笔提交时以这个 id 写进 `doc.snapshots`
+  final NodeId snapshotId;
+  final HistorySnapshot snapshot;
+
+  const HistoryBrushSource(this.entryId, this.snapshotId, this.snapshot);
+}
 
 @immutable
 class HistoryPanelState {
-  final List<HistoryEntry> entries;
-  final int? selectedIndex;
-  final int? brushSourceIndex;
-
-  const HistoryPanelState({
-    this.entries = const [],
-    this.selectedIndex,
-    this.brushSourceIndex,
-  });
-
-  HistoryPanelState copyWith({
-    List<HistoryEntry>? entries,
-    int? selectedIndex,
-    bool clearSelected = false,
-    int? brushSourceIndex,
-    bool clearBrushSource = false,
-  }) => HistoryPanelState(
-    entries: entries ?? this.entries,
-    selectedIndex: clearSelected ? null : (selectedIndex ?? this.selectedIndex),
-    brushSourceIndex: clearBrushSource
-        ? null
-        : (brushSourceIndex ?? this.brushSourceIndex),
-  );
+  final HistoryBrushSource? brushSource;
+  const HistoryPanelState({this.brushSource});
 }
 
-/// 历史面板可视化层——条目生成/防抖/隔离由 [HistoryNotifier] 负责
-///
-/// 仅负责：同步 panelEntries、UI 选中状态、revertTo / brushSource 操作
+/// 历史面板的操作。条目本身就是 [DocumentState.history]（撤销栈和面板是同一个列表，§3.1.11）
 class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
   @override
   HistoryPanelState build() {
-    // 从 HistoryNotifier 读取初始 entry 列表
-    final initial = ref.read(historyNotifierProvider);
-    final initialState = HistoryPanelState(entries: initial.panelEntries);
-
-    ref.listen(historyNotifierProvider, (prev, next) {
-      if (prev?.panelVersion == next.panelVersion) return;
-      final isReset = next.panelVersion == 0;
-      state = state.copyWith(
-        entries: next.panelEntries,
-        clearSelected: isReset,
-        clearBrushSource: isReset,
-      );
+    // 换图：历史画笔的源属于那张图，清掉
+    ref.listen(documentProvider.select((s) => s.path), (prev, next) {
+      if (prev != next) state = const HistoryPanelState();
     });
-
-    return initialState;
+    return const HistoryPanelState();
   }
 
-  // ── 公开操作 ──
+  /// 跳到第 [index] 条（后面的条目保留，直到下一次新的编辑）
+  void revertTo(int index) =>
+      ref.read(documentProvider.notifier).jumpTo(index);
 
-  void revertTo(int index) {
-    if (index < 0 || index >= state.entries.length) return;
-    final entry = state.entries[index];
-    ref
-        .read(historyNotifierProvider.notifier)
-        .applyWithoutHistory(entry.params);
-    state = state.copyWith(selectedIndex: index);
-  }
-
-  Future<void> selectBrushSource(int index) async {
-    if (index < 0 || index >= state.entries.length) return;
-    final entry = state.entries[index];
-
-    final snapshot = await _renderSnapshot(entry.params);
-    if (snapshot == null) return;
-
-    final old = historyBrushSnapshot.value;
-    historyBrushSnapshot.value = snapshot;
-    old?.dispose();
-
-    state = state.copyWith(brushSourceIndex: index);
-  }
-
-  void clearBrushSource() {
-    final old = historyBrushSnapshot.value;
-    historyBrushSnapshot.value = null;
-    old?.dispose();
-    state = state.copyWith(clearBrushSource: true);
-  }
-
-  Future<ui.Image?> _renderSnapshot(AdjustmentParams params) async {
-    final sourceImage = ref.read(imageNotifierProvider).value?.uiImage;
-    final shaders = ref.read(shaderRegistryProvider).value;
-    if (sourceImage == null || shaders == null) return null;
-
-    final safe = sourceImage.clone();
-    try {
-      // 用途表把文档换成「不裁剪」的版本，源图全尺寸
-      final result = await RenderExecutor.renderOnce(
-        shaders,
-        RenderRequest(
-          document: params,
-          purpose: Purpose.historySnapshot,
-          source: safe,
+  /// 设为历史画笔源：从这条历史的文档生成快照（不含几何，渲染时套用当前几何）
+  void selectBrushSource(int index) {
+    final doc = ref.read(documentProvider);
+    if (index < 0 || index >= doc.history.length) return;
+    final entry = doc.history[index];
+    final d = entry.doc;
+    final existing = state.brushSource;
+    if (existing != null && existing.entryId == entry.id) return;
+    state = HistoryPanelState(
+      brushSource: HistoryBrushSource(
+        entry.id,
+        NodeId.generate(NodeId.snapshot),
+        HistorySnapshot(
+          label: entry.labelKeys.join(','),
+          at: DateTime.now().toUtc(),
+          fromRevision: d.revision,
+          develop: d.develop,
+          retouch: d.retouch,
+          locals: d.locals,
         ),
-      );
-      return result.image;
-    } catch (e) {
-      debugPrint('[HistoryPanel] snapshot render failed: $e');
-      return null;
-    } finally {
-      safe.dispose();
-    }
+      ),
+    );
   }
 
+  void clearBrushSource() => state = const HistoryPanelState();
+
+  /// 清空当前图的历史（只留当前版本）和它们的缩略图
   void clear() {
-    // 清空 HistoryNotifier 中的面板条目
-    ref.read(historyNotifierProvider.notifier).clearPanel();
-    // 清空缩略图 + 画笔快照
+    ref.read(documentProvider.notifier).clearHistory();
     ref.read(thumbnailRendererProvider.notifier).removeNamespace('history');
-    final oldSnapshot = historyBrushSnapshot.value;
-    historyBrushSnapshot.value = null;
-    oldSnapshot?.dispose();
-    // 重置面板 UI 状态（包括 selectedIndex / brushSourceIndex）
     state = const HistoryPanelState();
-  }
-
-  /// 同步释放画笔快照 ValueNotifier
-  void dispose() {
-    final old = historyBrushSnapshot.value;
-    historyBrushSnapshot.value = null;
-    old?.dispose();
   }
 }
 

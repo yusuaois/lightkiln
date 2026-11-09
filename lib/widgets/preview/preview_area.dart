@@ -12,17 +12,14 @@ import '../../core/constants/raw_formats.dart';
 import '../../core/geometry/geometry_chain.dart';
 import '../../core/geometry/vec.dart';
 import '../../core/geometry/view_transform.dart';
-import '../../core/models/adjustment_params.dart';
-import '../../core/models/crop_params.dart';
+import '../../core/document/document.dart';
 import '../../core/models/geometry_adapter.dart';
 import '../../screens/folder_import_screen.dart';
 import '../../state/providers.dart';
 import 'color_picker_overlay.dart';
 import 'crop_overlay.dart';
 import 'crop_panel.dart';
-import '../develop/sections/local/local_mask_overlay.dart';
-import '../../brushes/brush_manifest.dart';
-import '../../render/graph/purpose_table.dart';
+import '../../render/graph/v2/doc_purposes.dart';
 import 'multi_pass_preview.dart';
 import 'hi_res_tile_grid_layer.dart';
 import 'split_compare_view.dart';
@@ -122,7 +119,10 @@ class _PreviewContent extends ConsumerStatefulWidget {
 class _PreviewContentState extends ConsumerState<_PreviewContent> {
   @override
   Widget build(BuildContext context) {
-    final params = ref.watch(effectiveParamsProvider);
+    final params = ref.watch(debouncedDocumentProvider);
+    if (params == null) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    }
     final cropEditMode = ref.watch(cropEditModeProvider);
 
     if (cropEditMode) {
@@ -130,7 +130,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     }
     final compareMode = ref.watch(compareViewModeProvider);
     if (compareMode == CompareViewMode.split) {
-      return _buildSplitCompare(widget.state, ref);
+      return _buildSplitCompare(widget.state, params, ref);
     }
     final watermarkOn = ref.watch(
       watermarkConfigProvider.select((c) => c.enabled),
@@ -141,15 +141,22 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     return _buildCroppedPreview(widget.state, params, ref);
   }
 
-  Widget _buildSplitCompare(DecodedImageState state, WidgetRef ref) {
+  Widget _buildSplitCompare(
+    DecodedImageState state,
+    EditDocument effective,
+    WidgetRef ref,
+  ) {
     final shaders = ref.watch(shaderRegistryProvider).value;
     if (shaders == null) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
-    final effective = ref.watch(effectiveParamsProvider);
-    final splitParams = effective.crop.isIdentity
+    // 左右对比：两边都不做方向 / 拉直 / 翻转 / 裁剪（镜头、透视保留），与原图同一画幅
+    final g = effective.geometry;
+    final splitParams = g.orient.isIdentity && g.crop.isFull
         ? effective
-        : effective.copyWith(crop: CropParams.identity);
+        : effective.copyWith(
+            geometry: g.copyWith(orient: OrientGeometry.none, crop: CropBox.full),
+          );
     return Container(
       color: Colors.black,
       child: SplitCompareView(
@@ -162,7 +169,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
 
   Widget _buildCropEdit(
     DecodedImageState state,
-    AdjustmentParams params,
+    EditDocument params,
     WidgetRef ref,
   ) {
     final draft = ref.watch(cropDraftProvider);
@@ -181,10 +188,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                 }
 
                 // 裁剪编辑：显示整幅 oriented 图（不含裁剪框），矩阵由几何链的 O 段生成
-                final chain = GeometryChain.of(
-                  SourceInfo(state.uiImage.width, state.uiImage.height),
-                  draft.geometry,
-                );
+                final chain = GeometryChain.of(params.source, draft.geometry);
                 final displaySize = applyBoxFit(
                   BoxFit.contain,
                   chain.sizeOf(GeoSpace.oriented),
@@ -224,8 +228,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                           child: MultiPassPreview(
                             shaders: shaders,
                             sourceImage: state.uiImage,
-                            params: params,
-                            purpose: Purpose.cropEditor,
+                            document: params,
+                            purpose: DocPurpose.cropEditor,
                             idleMaxEdge: 2400,
                             draggingMaxEdge: 800,
                           ),
@@ -265,7 +269,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
 
   Widget _buildCroppedPreview(
     DecodedImageState state,
-    AdjustmentParams params,
+    EditDocument params,
     WidgetRef ref,
   ) {
     final shaders = ref.watch(shaderRegistryProvider).value;
@@ -279,9 +283,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
         final (idle, dragging) = previewQ.edges(isVertical: isVertical);
         final box = applyBoxFit(
           BoxFit.contain,
-          params
-              .geometryChain(state.uiImage.width, state.uiImage.height)
-              .sizeOf(GeoSpace.output),
+          params.chain.sizeOf(GeoSpace.output),
           constraints.biggest,
         ).destination;
         // hi-res 按需渲染需要 displaySize 选层级（build 期间改 provider 会重入，故 microtask 延迟）
@@ -291,7 +293,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
         final preview = MultiPassPreview(
           shaders: shaders,
           sourceImage: state.uiImage,
-          params: params,
+          document: params,
           idleMaxEdge: idle,
           draggingMaxEdge: dragging,
         );
@@ -310,7 +312,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
 
   Widget _buildWatermarkPreview(
     DecodedImageState state,
-    AdjustmentParams params,
+    EditDocument params,
     WidgetRef ref,
   ) {
     return Container(
@@ -326,7 +328,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     Widget content,
     Size displaySize,
     DecodedImageState state,
-    AdjustmentParams params,
+    EditDocument params,
   ) {
     final pickerOn = ref.watch(colorPickerModeProvider);
     if (!pickerOn) return null;
@@ -419,35 +421,12 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     );
   }
 
-  /// 若画笔活跃则构建 overlay widget，否则返回 null
-  /// 通过 manifest 的 [overlayFactory] 创建 overlay，活跃检查内聚在工厂中
-  Widget? _buildOverlayIfActive(
-    BrushManifest m,
-    WidgetRef ref,
-    Size displaySize,
-    DecodedImageState state,
-    AdjustmentParams params,
-  ) {
-    final overlaySource = ref.watch(developOutputProvider) ?? state.uiImage;
-    return m.overlayFactory(
-      OverlayFactoryParams(
-        ref: ref,
-        imageDisplaySize: displaySize,
-        geometry: params.geometryChain(
-          state.uiImage.width,
-          state.uiImage.height,
-        ),
-        sourceImage: overlaySource,
-      ),
-    );
-  }
-
   Widget _wrapPreviewContent(
     WidgetRef ref,
     Widget content,
     Size displaySize,
     DecodedImageState state,
-    AdjustmentParams params, {
+    EditDocument params, {
     bool enableHiResTiles = false,
     Size? viewportSize,
   }) {
@@ -467,42 +446,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       );
     }
 
-    // 画笔 overlay
-    for (final m in brushManifests) {
-      final overlay = _buildOverlayIfActive(m, ref, displaySize, state, params);
-      if (overlay != null) {
-        if (m.id != 'spot_heal' && m.id != 'dodge_burn' && m.id != 'sponge') {
-          ref.watch(renderedPreviewGenerationProvider);
-        }
-        content = SizedBox.fromSize(
-          size: displaySize,
-          child: Stack(
-            children: [
-              content,
-              Positioned.fill(child: overlay),
-            ],
-          ),
-        );
-      }
-    }
-
-    final selectedLocalId = ref.watch(selectedLocalIdProvider);
-    final cropEditMode = ref.watch(cropEditModeProvider);
-
-    Widget result;
-    if (selectedLocalId != null && !cropEditMode) {
-      result = Stack(
-        fit: StackFit.expand,
-        children: [
-          content,
-          Positioned.fill(
-            child: LocalMaskOverlay(imageDisplaySize: displaySize),
-          ),
-        ],
-      );
-    } else {
-      result = content;
-    }
+    // 局部调整、修饰工具的 overlay（5c 后续提交接回新文档）
+    final result = content;
 
     // 检查是否有颜色拾取器模式
     final picker = _wrapColorPicker(
@@ -534,11 +479,11 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
   Widget _withSrOverlay(
     WidgetRef ref,
     Widget child,
-    AdjustmentParams params,
+    EditDocument params,
     Size displaySize,
     ui.Image sourceImage,
   ) {
-    if (!params.srEnabled || !ref.watch(srPreviewEnabledProvider)) {
+    if (!params.output.srEnabled || !ref.watch(srPreviewEnabledProvider)) {
       return child;
     }
     return Stack(

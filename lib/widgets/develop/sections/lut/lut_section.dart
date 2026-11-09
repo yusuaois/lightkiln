@@ -23,10 +23,10 @@ class LutSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final lut = ref.watch(lutNotifierProvider);
     final lutIntensity = ref.watch(
-      currentParamsNotifierProvider.select((p) => p.lutIntensity),
+      documentProvider.select((s) => s.doc?.develop.lutIntensityA ?? 1.0),
     );
     final lutIntensityB = ref.watch(
-      currentParamsNotifierProvider.select((p) => p.lutIntensityB),
+      documentProvider.select((s) => s.doc?.develop.lutIntensityB ?? 1.0),
     );
     final library = ref.watch(lutLibraryNotifierProvider).value ?? const [];
 
@@ -140,11 +140,14 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
   }
 
   void _writeLutName(String name) {
-    final p = ref.read(currentParamsNotifierProvider);
-    final np = widget.slot == 0
-        ? p.copyWith(lutNameA: name)
-        : p.copyWith(lutNameB: name);
-    ref.read(currentParamsNotifierProvider.notifier).update(np);
+    ref.read(documentProvider.notifier).apply(
+      (d) => d.copyWith(
+        develop: widget.slot == 0
+            ? d.develop.copyWith(lutNameA: name)
+            : d.develop.copyWith(lutNameB: name),
+      ),
+      labelKeys: const ['LUT'],
+    );
   }
 
   Future<void> _onSelect(LutEntry? entry) async {
@@ -169,24 +172,34 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
   }
 
   Future<void> _onDeleteEntry(LutEntry entry) async {
-    final cur = ref.read(currentParamsNotifierProvider);
+    final cur = ref.read(documentProvider).doc?.develop;
     final target = entry.name.toLowerCase();
-    var np = cur;
-    if (cur.lutNameA.toLowerCase() == target) np = np.copyWith(lutNameA: '');
-    if (cur.lutNameB.toLowerCase() == target) np = np.copyWith(lutNameB: '');
-    if (!identical(np, cur)) {
-      ref.read(currentParamsNotifierProvider.notifier).update(np);
+    if (cur != null &&
+        (cur.lutNameA.toLowerCase() == target ||
+            cur.lutNameB.toLowerCase() == target)) {
+      ref.read(documentProvider.notifier).apply(
+        (d) => d.copyWith(
+          develop: d.develop.copyWith(
+            lutNameA: d.develop.lutNameA.toLowerCase() == target ? '' : null,
+            lutNameB: d.develop.lutNameB.toLowerCase() == target ? '' : null,
+          ),
+        ),
+        labelKeys: const ['LUT'],
+      );
     }
     LutTextureCache.instance.invalidate(entry.name);
     await ref.read(lutLibraryNotifierProvider.notifier).delete(entry);
   }
 
   void _onIntensityChanged(double v) {
-    final p = ref.read(currentParamsNotifierProvider);
-    final np = widget.slot == 0
-        ? p.copyWith(lutIntensity: v)
-        : p.copyWith(lutIntensityB: v);
-    ref.read(currentParamsNotifierProvider.notifier).update(np);
+    ref.read(documentProvider.notifier).edit(
+      (d) => d.copyWith(
+        develop: widget.slot == 0
+            ? d.develop.copyWith(lutIntensityA: v)
+            : d.develop.copyWith(lutIntensityB: v),
+      ),
+      labelKeys: const ['LUT'],
+    );
   }
 
   Widget _buildSelectorRow(

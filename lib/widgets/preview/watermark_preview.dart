@@ -5,16 +5,14 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/adjustment_params.dart';
+import '../../core/document/document.dart';
 import '../../core/models/watermark_config.dart';
 import '../../native/raw_bridge.dart';
 import '../../utils/image_loader_util.dart';
 import '../../render/watermark_geometry.dart';
-import '../../core/geometry/geometry_chain.dart';
-import '../../core/models/geometry_adapter.dart';
-import '../../render/graph/purpose_table.dart';
-import '../../render/graph/render_executor.dart';
 import '../../render/graph/shader_registry.dart';
+import '../../render/graph/v2/doc_executor.dart';
+import '../../render/graph/v2/doc_purposes.dart';
 import '../../services/watermark/watermark_logo_loader.dart';
 import '../../state/providers.dart';
 import 'multi_pass_preview.dart';
@@ -30,7 +28,7 @@ import 'multi_pass_preview.dart';
 /// Layer 2: 清晰调色原图
 class WatermarkPreview extends ConsumerWidget {
   final DecodedImageState state;
-  final AdjustmentParams params;
+  final EditDocument params;
 
   const WatermarkPreview({super.key, required this.state, required this.params});
 
@@ -38,12 +36,8 @@ class WatermarkPreview extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final config = ref.watch(watermarkConfigProvider);
 
-    final srcW = state.uiImage.width;
-    final srcH = state.uiImage.height;
-    final cropAspect = params.crop.outAspectFor(
-      srcW.toDouble(),
-      srcH.toDouble(),
-    );
+    final out = params.chain.outputSize;
+    final cropAspect = out.width / out.height;
     final hasLogo = watermarkHasLogo(config);
     final exifStr = resolveWatermarkExif(config, state.metadata);
     final showExif = watermarkShowExif(config, exifText: exifStr);
@@ -214,7 +208,7 @@ class _WatermarkCanvas extends StatelessWidget {
 class _ComplexImageLayer extends ConsumerWidget {
   final ShaderRegistry shaders;
   final ui.Image sourceImage;
-  final AdjustmentParams params;
+  final EditDocument params;
   final WatermarkGeometry geometry;
 
   const _ComplexImageLayer({
@@ -240,7 +234,7 @@ class _ComplexImageLayer extends ConsumerWidget {
       child: MultiPassPreview(
         shaders: shaders,
         sourceImage: sourceImage,
-        params: params,
+        document: params,
         idleMaxEdge: slotLongest,
         draggingMaxEdge: (slotLongest * 0.5).ceil().clamp(200, dragging),
       ),
@@ -257,7 +251,7 @@ class _ComplexImageLayer extends ConsumerWidget {
 class _BlurredBackgroundLayer extends ConsumerStatefulWidget {
   final ShaderRegistry shaders;
   final ui.Image image;
-  final AdjustmentParams params;
+  final EditDocument params;
   final double blurSigma;
   final Size canvasSize;
 
@@ -276,7 +270,7 @@ class _BlurredBackgroundLayer extends ConsumerStatefulWidget {
 
 class _BlurredBackgroundLayerState
     extends ConsumerState<_BlurredBackgroundLayer> {
-  late RenderExecutor _executor = RenderExecutor(widget.shaders);
+  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders);
   ui.Image? _background;
   int _gen = 0;
 
@@ -290,12 +284,11 @@ class _BlurredBackgroundLayerState
   void didUpdateWidget(_BlurredBackgroundLayer old) {
     super.didUpdateWidget(old);
     if (old.shaders != widget.shaders) {
-      _executor.dispose();
-      _executor = RenderExecutor(widget.shaders);
+      _executor = DocRenderExecutor(widget.shaders);
     }
     if (old.shaders != widget.shaders ||
         old.image != widget.image ||
-        old.params != widget.params) {
+        !identical(old.params, widget.params)) {
       _render();
     }
   }
@@ -304,20 +297,19 @@ class _BlurredBackgroundLayerState
   void dispose() {
     _gen++;
     _background?.dispose();
-    _executor.dispose();
     super.dispose();
   }
 
   Future<void> _render() async {
     final gen = ++_gen;
-    final isDragging = ref.read(isUserDraggingSliderProvider);
     try {
+      // 缩略图用途：长边 ≥ 240 的最粗一层（拖动中与静止相同，模糊后看不出差别）
+      final doc = widget.params;
       final r = await _executor.render(
-        RenderRequest(
-          document: widget.params,
-          purpose: Purpose.thumbnail,
-          source: widget.image,
-          lod: RenderLod.maxEdge(isDragging ? 64 : 256),
+        DocRenderRequest(
+          document: doc,
+          purpose: DocPurpose.thumbnail,
+          source: CanonicalSource(widget.image, doc.source),
         ),
       );
       if (!mounted || gen != _gen) {
@@ -334,24 +326,18 @@ class _BlurredBackgroundLayerState
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(isUserDraggingSliderProvider, (prev, next) {
-      if (prev != next) _render();
-    });
-    final isDragging = ref.watch(isUserDraggingSliderProvider);
     final bg = _background;
     if (bg == null) return const SizedBox.shrink();
 
-    // 模糊量按输出图（预览分辨率下的裁剪后尺寸）计算，与以前按源图算的量级一致
-    final out = widget.params
-        .geometryChain(widget.image.width, widget.image.height)
-        .sizeOf(GeoSpace.output);
+    // 模糊量按输出图（裁剪后 L0 尺寸）和实际渲染出的背景图尺寸计算
+    final out = widget.params.chain.outputSize;
     final b = computeBlurParams(
-      srcWidth: out.width,
-      srcHeight: out.height,
+      srcWidth: out.width.toDouble(),
+      srcHeight: out.height.toDouble(),
       blurSigma: widget.blurSigma,
       refCanvasWidth: widget.canvasSize.width,
       refCanvasHeight: widget.canvasSize.height,
-      maxThumbEdge: isDragging ? 64.0 : 256.0,
+      maxThumbEdge: math.max(bg.width, bg.height).toDouble(),
     );
 
     return ClipRect(

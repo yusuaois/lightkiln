@@ -20,7 +20,9 @@ class CurveMicroBar extends ConsumerWidget {
     final overlay = ref.watch(activeOverlayProvider) as CurveActiveOverlay;
     final channel = overlay.channel;
     final curves = ref.watch(
-      currentParamsNotifierProvider.select((p) => p.curves),
+      documentProvider.select(
+        (s) => s.doc?.develop.curves ?? RgbCurves.identity,
+      ),
     );
     final curve = switch (channel) {
       1 => curves.red,
@@ -60,10 +62,10 @@ class CurveMicroBar extends ConsumerWidget {
       4 => curves.copyWith(luminance: ToneCurve.identity),
       _ => curves.copyWith(master: ToneCurve.identity),
     };
-    final params = ref.read(currentParamsNotifierProvider);
-    ref
-        .read(currentParamsNotifierProvider.notifier)
-        .update(params.copyWith(curves: next));
+    ref.read(documentProvider.notifier).apply(
+      (d) => d.copyWith(develop: d.develop.copyWith(curves: next)),
+      labelKeys: const ['curve'],
+    );
   }
 
   Widget _buildHeader(BuildContext context) {

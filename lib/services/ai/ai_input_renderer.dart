@@ -6,26 +6,28 @@ import 'dart:ui' as ui;
 import 'package:image/image.dart' as img_pkg;
 import 'package:path_provider/path_provider.dart';
 
-import '../../core/models/adjustment_params.dart';
-import '../../render/graph/purpose_table.dart';
-import '../../render/graph/render_executor.dart';
+import '../../core/document/document.dart';
 import '../../render/graph/shader_registry.dart';
+import '../../render/graph/v2/doc_executor.dart';
+import '../../render/graph/v2/doc_lod.dart';
+import '../../render/graph/v2/doc_purposes.dart';
 
 class AIInputRenderer {
-  /// 与预览同一张渲染图（[Purpose.aiInput]：源图全尺寸），再在 isolate 里缩到 [maxEdge]
+  /// 与预览同一张渲染图（[DocPurpose.aiInput]：长边不超过 2 × [maxEdge] 的一层），再在 isolate
+  /// 里缩到 [maxEdge]
   static Future<String> renderToTempFile(
     ShaderRegistry shaders, {
     required ui.Image sourceImage,
-    required AdjustmentParams params,
+    required EditDocument params,
     int maxEdge = 768,
     int jpegQuality = 85,
   }) async {
-    final result = await RenderExecutor.renderOnce(
-      shaders,
-      RenderRequest(
+    final result = await DocRenderExecutor(shaders).render(
+      DocRenderRequest(
         document: params,
-        purpose: Purpose.aiInput,
-        source: sourceImage,
+        purpose: DocPurpose.aiInput,
+        source: CanonicalSource(sourceImage, params.source),
+        outputLod: wholeImageLod(params, DocPurpose.aiInput, 2 * maxEdge),
       ),
     );
     final rendered = result.image;

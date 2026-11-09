@@ -7,10 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
-import '../../core/models/adjustment_params.dart';
-import '../../render/graph/purpose_table.dart';
-import '../../render/graph/render_executor.dart';
+import '../../core/document/document.dart';
 import '../../render/graph/shader_registry.dart';
+import '../../render/graph/v2/doc_executor.dart';
+import '../../render/graph/v2/doc_purposes.dart';
 import '../../utils/debouncer.dart';
 import '../../utils/shader_pass_util.dart';
 import '../../state/providers.dart';
@@ -76,7 +76,7 @@ enum HistogramMode { rgb, luma, color }
 class LiveHistogramPanel extends ConsumerStatefulWidget {
   final ShaderRegistry shaders;
   final ui.Image? sourceImage;
-  final AdjustmentParams params;
+  final EditDocument? params;
   final double? height;
   final EdgeInsetsGeometry? margin;
 
@@ -99,11 +99,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   final _debounce = Debouncer();
   bool _computing = false;
   ProviderSubscription<bool>? _dragSub;
-  // 128px 缩略图足够直方图统计（256 bins × 128px = 2px/bin 平均）
-  // 相比 256px 减少 4× 像素数，大幅降低渲染和回读开销
-  static const _thumbDim = 128;
-  // 执行器的缓存：同一组基础参数下直方图只需重跑 mask/sharpen 等后续 pass
-  late RenderExecutor _executor = RenderExecutor(widget.shaders);
+  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders);
 
   @override
   void initState() {
@@ -122,10 +118,9 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   void didUpdateWidget(LiveHistogramPanel old) {
     super.didUpdateWidget(old);
     if (old.shaders != widget.shaders) {
-      _executor.dispose();
-      _executor = RenderExecutor(widget.shaders);
+      _executor = DocRenderExecutor(widget.shaders);
     }
-    if (old.params != widget.params ||
+    if (!identical(old.params, widget.params) ||
         old.sourceImage != widget.sourceImage ||
         old.shaders != widget.shaders) {
       // 拖动期间不算
@@ -138,7 +133,6 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   void dispose() {
     _debounce.dispose();
     _dragSub?.close();
-    _executor.dispose();
     super.dispose();
   }
 
@@ -148,25 +142,20 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   }
 
   Future<void> _recompute() async {
-    if (_computing || widget.sourceImage == null) return;
+    final doc = widget.params;
+    if (_computing || widget.sourceImage == null || doc == null) return;
     _computing = true;
     final captured = widget.sourceImage!;
     try {
       final src = captured;
-      final scale =
-          _thumbDim / (src.width > src.height ? src.width : src.height);
-      final w = (src.width * scale).round().clamp(16, _thumbDim);
-      final h = (src.height * scale).round().clamp(16, _thumbDim);
-
       if (!mounted || widget.sourceImage != captured) return;
 
-      // 与预览同一张渲染图（用途只决定 LOD），读数才与画面一致
+      // 与预览同一张渲染图（用途只决定 LOD：长边 ≥ 256 的最粗一层），读数才与画面一致
       final result = await _executor.render(
-        RenderRequest(
-          document: widget.params,
-          purpose: Purpose.histogram,
-          source: src,
-          lod: RenderLod.size(w, h),
+        DocRenderRequest(
+          document: doc,
+          purpose: DocPurpose.histogram,
+          source: CanonicalSource(src, doc.source),
         ),
       );
       final rendered = result.image;

@@ -474,20 +474,14 @@ void main() {
 
   group('写入调度与外层', () {
     test('SidecarWriter：写入进行中连续来的请求只保留最新一次', () async {
+      // 请求只是载体（5c 起是 v2 文档），这里用星级区分每一次请求，写入仍走 v1 的 write
       final written = <double>[];
       final writer = SidecarWriter((path, r) async {
-        written.add(r.params.exposure);
-        await write(r.params);
+        written.add(r.rating / 10);
+        await write(AdjustmentParams(exposure: r.rating / 10));
       });
       for (var i = 1; i <= 5; i++) {
-        writer.writeNow(
-          rawPath,
-          SidecarWriteRequest(
-            AdjustmentParams(exposure: i / 10),
-            0,
-            ShotFlag.none,
-          ),
-        );
+        writer.writeNow(rawPath, SidecarWriteRequest(null, i, ShotFlag.none));
       }
       await writer.flush(rawPath);
       writer.dispose();

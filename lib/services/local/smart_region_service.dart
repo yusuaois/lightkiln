@@ -3,99 +3,67 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/geometry/geometry_chain.dart';
-import '../../core/geometry/raster_frame.dart';
+import '../../core/document/document.dart';
 import '../../core/geometry/vec.dart';
-import '../../core/models/geometry_adapter.dart';
-import '../../core/models/mask_shape.dart';
-import '../../render/brush/brush_rasterizer.dart';
-import '../../render/graph/purpose_table.dart';
-import '../../render/graph/render_executor.dart';
+import '../../render/brush/brush_rasterizer.dart' show refineMaskEdges;
+import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
+import 'canonical_guide.dart';
 
 class SmartRegionService {
-  /// 从种子点（裁剪后输出归一化坐标）按颜色连通生长 + 导向滤波收边，写回基底
-  static Future<void> compute(
+  /// 智能选区：从种子点（输出空间归一化坐标）按颜色连通生长 + 导向滤波收边，写成局部调整
+  /// [localId] 的栅格组件。guide 走 [DocPurpose.smartRegionGuide]（`retouched`，C，长边 ≤ 1280）。
+  /// 种子点在几何定义域外时返回 false
+  static Future<bool> compute(
     WidgetRef ref, {
-    required String maskId,
+    required NodeId localId,
     required ui.Offset seed,
   }) async {
-    final shaders = ref.read(shaderRegistryProvider).value;
-    final image = ref.read(imageNotifierProvider).value;
-    if (shaders == null || image == null) return;
-
-    final params = ref.read(currentParamsNotifierProvider);
+    final doc = ref.read(documentProvider).doc;
+    if (doc == null) return false;
     final brush = ref.read(brushSettingsProvider);
     final tol = brush.wandTolerance.clamp(0.01, 1.0);
     final invert = brush.wandInvert;
 
     try {
-      // guide 由渲染图产生（Purpose.smartRegionGuide，长边 ≤ 1280）：有像素画笔时截到画笔
-      // 合成之后（镜头校正后的空间），否则只做 develop（C 中）。所在空间由结果给出
-      final src = image.uiImage;
-      final rendered = await RenderExecutor.renderOnce(
-        shaders,
-        RenderRequest(
-          document: params,
-          purpose: Purpose.smartRegionGuide,
-          source: src,
-        ),
+      final guide = await CanonicalGuide.render(
+        ref,
+        doc,
+        DocPurpose.smartRegionGuide,
       );
-      final guideImg = rendered.image;
-      final guideSpace = rendered.space;
+      if (guide == null) return false;
+      final px = CanonicalGuide.seedToGuide(doc, guide.frame, seed);
+      if (px == null) return false;
+      final gw = guide.width, gh = guide.height;
+      final mask = _floodFill(guide.rgba, gw, gh, px, tol);
 
-      final gw = guideImg.width;
-      final gh = guideImg.height;
-      final bd = await guideImg.toByteData(format: ui.ImageByteFormat.rawRgba);
-      guideImg.dispose();
-      if (bd == null) return;
-      final guide = bd.buffer.asUint8List();
-
-      // 3) flood fill（种子点经整条几何链的逆变换到 guide 所在的空间）
-      final srcSeed = params
-          .geometryChain(src.width, src.height)
-          .mapNorm(
-            Vec2.fromOffset(seed),
-            from: GeoSpace.output,
-            to: guideSpace,
-          )
-          ?.toOffset();
-      if (srcSeed == null) return;
-      final mask = _floodFill(guide, gw, gh, srcSeed, tol);
-
-      // 4) 导向滤波收边
+      // 导向滤波收边
       final r = (gw * 0.006).round().clamp(2, 32);
-      refineMaskEdges(mask, guide, gw, gh, r, 0.0025);
+      refineMaskEdges(mask, guide.rgba, gw, gh, r, 0.0025);
 
-      // 5) 反选
       if (invert) {
         for (int i = 0; i < mask.length; i++) {
           mask[i] = 1.0 - mask[i];
         }
       }
-
-      // 6) 转单通道并写回
-      final raster = Uint8List(gw * gh);
-      for (int i = 0; i < gw * gh; i++) {
-        int v = (mask[i] * 255.0).round();
-        if (v < 0) v = 0;
-        if (v > 255) v = 255;
-        raster[i] = v;
-      }
-      LocalAdjustmentActions(ref).setBaseRaster(
-        maskId,
-        raster,
-        gw,
-        gh,
-        guideSpace: guideSpace == GeoSpace.lensCorrected
-            ? RasterGuideSpace.lensCorrected
-            : RasterGuideSpace.source,
-        // 两种 guide 都覆盖整幅图；image.width/height 是全尺寸解码的宽高
-        extent: [0, 0, image.width, image.height],
+      final c = guide.toCanonical(px);
+      LocalAdjustmentActions(ref).setRaster(
+        localId,
+        guide.toRaster(
+          mask,
+          provenance: RasterProvenance(
+            producer: 'smartRegion',
+            seeds: [(c.x, c.y, 1)],
+            guideTap: 'retouched',
+            guideMaxEdge: 1280,
+          ),
+        ),
       );
+      return true;
     } catch (e, st) {
       debugPrint('[SmartRegion] compute failed: $e');
       debugPrint('[SmartRegion] $st');
+      return false;
     }
   }
 
@@ -103,12 +71,11 @@ class SmartRegionService {
     Uint8List guide,
     int w,
     int h,
-    ui.Offset seedNorm,
+    Vec2 u,
     double tol,
   ) {
     final out = Float32List(w * h);
-    // 包含种子点的像素（以前用 round，有一半情况取到右 / 下边的邻居）
-    final u = RasterFrame.covering(1, 1, w, h).toPixel(Vec2.fromOffset(seedNorm));
+    // 包含种子点的像素（guide 像素的连续坐标取 floor）
     final sx = u.x.floor().clamp(0, w - 1);
     final sy = u.y.floor().clamp(0, h - 1);
     final si = sy * w + sx;

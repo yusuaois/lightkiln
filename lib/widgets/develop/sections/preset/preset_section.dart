@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../../../core/models/v1_document_interop.dart';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
@@ -490,8 +491,9 @@ Future<void> exportXmpPreset(BuildContext ctx, WidgetRef ref) async {
   if (_exportingXmp) return;
   _exportingXmp = true;
   try {
-    final params = ref.read(currentParamsNotifierProvider);
-    final xmp = XmpExport.serialize(params);
+    final doc = ref.read(documentProvider).doc;
+    if (doc == null) return;
+    final xmp = XmpExport.serialize(doc.v1Global);
     final dir = await FilePicker.getDirectoryPath(
       dialogTitle: tr("exportPreset"),
     );
@@ -524,13 +526,16 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
 
   try {
     final content = await File(path).readAsString();
-    final base = ref.read(currentParamsNotifierProvider);
-    final (newParams, hit) = XmpImport.parse(content, base);
+    final doc = ref.read(documentProvider).doc;
+    if (doc == null) return;
+    final (newParams, hit) = XmpImport.parse(content, doc.v1Global);
     if (hit.isEmpty) {
       messenger.showSnackBar(SnackBar(content: Text(tr('xmpNoFields'))));
       return;
     }
-    ref.read(currentParamsNotifierProvider.notifier).update(newParams);
+    ref
+        .read(documentProvider.notifier)
+        .applyV1Global((_) => newParams, labelKeys: const ['preset']);
     messenger.showSnackBar(
       SnackBar(
         content: Text(

@@ -10,7 +10,7 @@ import '../providers.dart';
 /// 导出队列：串行执行，后台运行，可取消
 /// - enqueue 后立即返回，任务在后台串行跑
 /// - 取消：排队中的直接标记 cancelled；正在跑的靠 exporter 的阶段检查点中止
-/// - shader 注册表执行时 ref.read；LUT、曲线由执行器按每张图自己的 params 解析
+/// - shader 注册表执行时 ref.read；LUT、曲线由执行器按每张图自己的文档解析
 class ExportQueueNotifier extends Notifier<List<ExportJob>> {
   bool _running = false;
   final Set<String> _cancelled = {};
@@ -169,7 +169,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     final cfg = job.config;
 
     try {
-      final file = await Exporter.exportFullRes(
+      final file = await Exporter.exportDocument(
         inputPath: job.inputPath,
         outputDir: cfg.outputDir,
         filenameTemplate: cfg.filenameTemplate,
@@ -177,7 +177,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         usedNames: _usedNames,
         format: cfg.format,
         shaders: shaders,
-        params: job.params,
+        document: job.document,
         jpegQuality: cfg.jpegQuality,
         writeExif: cfg.writeExif,
         onProgress: (f, s) => _patch(job.id, progress: f, stage: s),

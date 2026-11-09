@@ -3,103 +3,94 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/geometry/geometry_chain.dart';
-import '../../core/geometry/vec.dart';
-import '../../core/models/crop_params.dart';
-import '../../core/models/geometry_adapter.dart';
-import '../../core/models/mask_shape.dart';
-import '../../render/graph/purpose_table.dart';
-import '../../render/graph/render_executor.dart';
+import '../../core/document/document.dart';
+import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
+import 'canonical_guide.dart';
 import 'sam_session.dart';
 
+/// [SegmentationService.compute] 的结果
+enum SegmentationResult {
+  ok,
+
+  /// 模型没加载（文件缺失、运行库不可用）
+  modelUnavailable,
+
+  /// 点在几何定义域外（强桶形折叠区、透视地平线以外）
+  seedOutside,
+
+  /// 其他失败（渲染、推理出错），日志里有原因
+  failed,
+}
+
 class SegmentationService {
-  static Future<bool> compute(
+  /// 这一轮 SAM 点击的种子（C 坐标，正 1 / 负 −1），写进栅格组件的 provenance。
+  /// 与 [SamSession] 累积的点同步：会话只剩一个点时重新开始
+  static final _seeds = <(double, double, int)>[];
+
+  /// 主体分割（SAM）：guide 走 [DocPurpose.samGuide]（`retouched`，C，长边 ≤ 1024），
+  /// 结果写成局部调整 [localId] 的栅格组件（§3.1.10）。[seed] 是输出空间的归一化坐标
+  static Future<SegmentationResult> compute(
     WidgetRef ref, {
-    required String maskId,
+    required NodeId localId,
     required ui.Offset seed,
     bool invert = false,
     bool negative = false,
   }) async {
-    final shaders = ref.read(shaderRegistryProvider).value;
-    final image = ref.read(imageNotifierProvider).value;
-    if (shaders == null || image == null) return false;
-    if (!await SamSession.instance.ensureLoaded()) return false;
-
+    final doc = ref.read(documentProvider).doc;
+    if (doc == null) return SegmentationResult.failed;
+    if (!await SamSession.instance.ensureLoaded()) {
+      return SegmentationResult.modelUnavailable;
+    }
     try {
-      final params = ref.read(currentParamsNotifierProvider);
-      final src = image.uiImage;
+      final guide = await CanonicalGuide.render(ref, doc, DocPurpose.samGuide);
+      if (guide == null) return SegmentationResult.failed;
+      final px = CanonicalGuide.seedToGuide(doc, guide.frame, seed);
+      if (px == null) return SegmentationResult.seedOutside;
 
-      // guide 由渲染图产生（Purpose.samGuide，长边 ≤ 1024）：有像素画笔时截到画笔合成之后
-      // （镜头校正后的空间），否则只做 develop（C 中）。所在空间由结果给出
-      final rendered = await RenderExecutor.renderOnce(
-        shaders,
-        RenderRequest(document: params, purpose: Purpose.samGuide, source: src),
-      );
-      final guideImg = rendered.image;
-      final guideSpace = rendered.space;
-      final gw = guideImg.width, gh = guideImg.height;
-      final bd = await guideImg.toByteData(format: ui.ImageByteFormat.rawRgba);
-      guideImg.dispose();
-      if (bd == null) return false;
-      final guide = bd.buffer.asUint8List();
-
-      final sig = Object.hash(
-        identityHashCode(src),
-        params.copyWith(locals: const [], crop: CropParams.identity).hashCode,
-        gw,
-        gh,
-      );
       await SamSession.instance.ensureEmbedding(
-        guide: guide,
-        gw: gw,
-        gh: gh,
-        signature: sig,
+        guide: guide.rgba,
+        gw: guide.width,
+        gh: guide.height,
+        signature: Object.hash(guide.signature, guide.width, guide.height),
       );
-      // 种子点从输出空间经整条几何链的逆变换到 guide 所在的空间
-      final srcSeed = params
-          .geometryChain(src.width, src.height)
-          .mapNorm(
-            Vec2.fromOffset(seed),
-            from: GeoSpace.output,
-            to: guideSpace,
-          )
-          ?.toOffset();
-      if (srcSeed == null) return false;
       final mask = await SamSession.instance.decode(
-        srcSeed,
+        ui.Offset(px.x / guide.width, px.y / guide.height),
         negative: negative,
       );
-      if (mask == null) return false;
+      if (mask == null) return SegmentationResult.failed;
 
-      _featherBox(mask, gw, gh, (gw * 0.0015).round().clamp(1, 3));
+      if (SamSession.instance.pointCount <= 1) _seeds.clear();
+      final c = guide.toCanonical(px);
+      _seeds.add((c.x, c.y, negative ? -1 : 1));
+
+      _featherBox(
+        mask,
+        guide.width,
+        guide.height,
+        (guide.width * 0.0015).round().clamp(1, 3),
+      );
       if (invert) {
-        for (int i = 0; i < mask.length; i++) {
+        for (var i = 0; i < mask.length; i++) {
           mask[i] = 1.0 - mask[i];
         }
       }
-
-      final raster = Uint8List(gw * gh);
-      for (int i = 0; i < gw * gh; i++) {
-        int v = (mask[i] * 255.0).round();
-        raster[i] = v < 0 ? 0 : (v > 255 ? 255 : v);
-      }
-      LocalAdjustmentActions(ref).setBaseRaster(
-        maskId,
-        raster,
-        gw,
-        gh,
-        guideSpace: guideSpace == GeoSpace.lensCorrected
-            ? RasterGuideSpace.lensCorrected
-            : RasterGuideSpace.source,
-        // 两种 guide 都覆盖整幅图；image.width/height 是全尺寸解码的宽高
-        extent: [0, 0, image.width, image.height],
+      final raster = guide.toRaster(
+        mask,
+        provenance: RasterProvenance(
+          producer: 'sam',
+          model: 'edge_sam_3x',
+          seeds: List.of(_seeds),
+          guideTap: 'retouched',
+          guideMaxEdge: 1024,
+        ),
       );
-      return true;
+      LocalAdjustmentActions(ref).setRaster(localId, raster);
+      return SegmentationResult.ok;
     } catch (e, st) {
       debugPrint('[Segmentation] compute failed: $e');
       debugPrint('[Segmentation] $st');
-      return false;
+      return SegmentationResult.failed;
     }
   }
 

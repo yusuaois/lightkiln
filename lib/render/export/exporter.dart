@@ -13,14 +13,18 @@ import 'package:path/path.dart' as p;
 import '../../services/sr/sr_service.dart';
 
 import '../../core/constants/raw_formats.dart';
+import '../../core/document/document.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/models/watermark_config.dart';
 import '../../native/raw_bridge.dart';
 import '../../services/image/image_loader.dart';
+import '../../services/image/source_probe.dart';
 import '../graph/pass_manifest.dart';
 import '../graph/purpose_table.dart';
 import '../graph/render_executor.dart';
 import '../graph/shader_registry.dart';
+import '../graph/v2/doc_executor.dart';
+import '../graph/v2/doc_purposes.dart';
 import '../pixel_convert.dart';
 import 'exif_writer.dart';
 import 'export_template.dart';
@@ -136,7 +140,151 @@ class Exporter {
       ),
       '导出清单与预览清单不一致：${result.manifest}',
     );
-    final output = result.image;
+    return _finish(
+      output: result.image,
+      srEnabled: params.srEnabled,
+      onStages: (stages) {
+        final manifest = result.manifest.withOutputStages(stages);
+        dev.log('[Export] $manifest');
+        onManifest?.call(manifest);
+      },
+      inputPath: inputPath,
+      outputDir: outputDir,
+      filenameTemplate: filenameTemplate,
+      seq: seq,
+      usedNames: usedNames,
+      format: format,
+      metadata: metadata,
+      jpegQuality: jpegQuality,
+      writeExif: writeExif,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+      watermarkConfig: watermarkConfig,
+      srService: srService,
+      watermarkCompositor: watermarkCompositor,
+    );
+  }
+
+  /// 5c 起 app 的导出：新管线（[DocPurpose.export]，与预览同一张渲染图，源图是全尺寸 AHD 解码）。
+  ///
+  /// [document] 为 null（没编辑过、没打开过的图）时按解码出的网格导出原图；文档记录的网格与
+  /// 这次解码不符（Q8 只读）时按比例换过来导出，与预览显示的一致。其余与 [exportFullRes] 相同：
+  /// 渲染 → 超分 → 水印 → 编码 → 写文件，任何一步失败整个任务失败
+  static Future<File> exportDocument({
+    required String inputPath,
+    required String outputDir,
+    required String filenameTemplate,
+    required int seq,
+    required Set<String> usedNames,
+    required ExportFormat format,
+    required ShaderRegistry shaders,
+    required EditDocument? document,
+    int jpegQuality = 95,
+    bool writeExif = true,
+    ExportProgress? onProgress,
+    CancelCheck? isCancelled,
+    WatermarkConfig? watermarkConfig,
+    SrService? srService,
+
+    /// 这次导出的清单（渲染图 + 导出阶段）
+    void Function(DocManifest manifest)? onManifest,
+    @visibleForTesting WatermarkCompositor? watermarkCompositor,
+  }) async {
+    _checkCancel(isCancelled);
+    onProgress?.call(0.05, tr('exportDecodingImage'));
+
+    final ui.Image sourceImage;
+    final RawMetadata metadata;
+    final SourceInfo grid;
+    if (RawFormats.isStandard(inputPath)) {
+      final (image, meta) = await ImageLoader.decodeFull(inputPath);
+      sourceImage = image;
+      metadata = meta;
+      grid =
+          meta.standardSourceInfo() ?? SourceInfo(image.width, image.height);
+    } else {
+      final raw = await RawBridge.decodeFull(inputPath);
+      metadata = raw.metadata;
+      onProgress?.call(0.40, tr('exportTransformingColorSpace'));
+      sourceImage = await PixelConvert.rawToImage(raw);
+      grid =
+          metadata.rawSourceInfo(
+            librawVersion: SourceProbe.librawVersion(),
+            demosaic: Demosaic.ahd,
+          ) ??
+          SourceInfo(sourceImage.width, sourceImage.height);
+    }
+
+    var doc = document ?? EditDocument.original(grid);
+    if (!doc.source.sameGrid(grid)) doc = doc.retarget(grid);
+
+    final DocRenderResult result;
+    try {
+      _checkCancel(isCancelled); // 解码后检查点
+      onProgress?.call(0.80, tr('exportRenderingImage'));
+      result = await DocRenderExecutor(shaders).render(
+        DocRenderRequest(
+          document: doc,
+          purpose: DocPurpose.export,
+          source: CanonicalSource(sourceImage, doc.source),
+        ),
+      );
+    } finally {
+      // 源图渲染后即可释放
+      sourceImage.dispose();
+    }
+    // 导出的渲染图必须与同一份文档在预览里的渲染图一致（只差 LOD）
+    assert(
+      result.manifest.sameGraphAs(
+        DocRenderExecutor.plan(doc, DocPurpose.viewport),
+      ),
+      '导出清单与预览清单不一致：${result.manifest}',
+    );
+    return _finish(
+      output: result.image,
+      srEnabled: doc.output.srEnabled,
+      onStages: (stages) {
+        final manifest = result.manifest.withOutputStages(stages);
+        dev.log('[Export] $manifest');
+        onManifest?.call(manifest);
+      },
+      inputPath: inputPath,
+      outputDir: outputDir,
+      filenameTemplate: filenameTemplate,
+      seq: seq,
+      usedNames: usedNames,
+      format: format,
+      metadata: metadata,
+      jpegQuality: jpegQuality,
+      writeExif: writeExif,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+      watermarkConfig: watermarkConfig,
+      srService: srService,
+      watermarkCompositor: watermarkCompositor,
+    );
+  }
+
+  /// 渲染之后的导出阶段：超分 → 水印 → 编码 → 写文件。[output] 归这里所有
+  static Future<File> _finish({
+    required ui.Image output,
+    required bool srEnabled,
+    required void Function(List<String> stages) onStages,
+    required String inputPath,
+    required String outputDir,
+    required String filenameTemplate,
+    required int seq,
+    required Set<String> usedNames,
+    required ExportFormat format,
+    required RawMetadata metadata,
+    required int jpegQuality,
+    required bool writeExif,
+    required ExportProgress? onProgress,
+    required CancelCheck? isCancelled,
+    required WatermarkConfig? watermarkConfig,
+    required SrService? srService,
+    required WatermarkCompositor? watermarkCompositor,
+  }) async {
     final outputStages = <String>[];
     var outputHandedOver = false;
 
@@ -145,7 +293,7 @@ class Exporter {
 
       // 超分辨率后处理
       ui.Image finalOutput = output;
-      if (params.srEnabled) {
+      if (srEnabled) {
         _checkCancel(isCancelled);
         onProgress?.call(0.83, tr('exportSuperRes'));
 
@@ -189,9 +337,7 @@ class Exporter {
         outputStages.add('watermark');
       }
       outputStages.add('encode:${format.extension}');
-      final manifest = result.manifest.withOutputStages(outputStages);
-      dev.log('[Export] $manifest');
-      onManifest?.call(manifest);
+      onStages(outputStages);
       outputHandedOver = true;
 
       try {

@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../render/crop_transform.dart';
 import '../../render/hi_res/hi_res_geometry.dart';
 import '../../render/hi_res/hi_res_pyramid.dart';
 import '../../render/hi_res/hi_res_tile_grid.dart';
@@ -54,16 +53,18 @@ class _HiResTileGridLayerState extends ConsumerState<HiResTileGridLayer> {
       return const SizedBox.shrink();
     }
 
-    final params = ref.read(debouncedParamsProvider);
+    final doc = ref.read(debouncedDocumentProvider);
+    if (doc == null) return const SizedBox.shrink();
 
-    // 图片切换 / 参数变化：清空旧图瓦片缓存
-    if (!identical(src, _cacheSrc) || params.hashCode != _cacheParamsHash) {
+    // 图片切换 / 文档变化：清空旧图瓦片缓存
+    if (!identical(src, _cacheSrc) || identityHashCode(doc) != _cacheParamsHash) {
       _cacheSrc = src;
-      _cacheParamsHash = params.hashCode;
+      _cacheParamsHash = identityHashCode(doc);
       _clearCache();
     }
 
-    final fullOutSize = cropOutputSize(params.crop, src.width, src.height);
+    final out = doc.chain.outputSize;
+    final fullOutSize = Size(out.width.toDouble(), out.height.toDouble());
     final dpr = MediaQuery.devicePixelRatioOf(context);
 
     final desiredLevel = selectPyramidLevel(

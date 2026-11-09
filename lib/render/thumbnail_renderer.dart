@@ -5,18 +5,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/document/document.dart';
 import '../core/models/adjustment_params.dart';
-import '../core/models/crop_params.dart';
-import '../core/models/lens_correction_params.dart';
-import '../core/models/perspective_params.dart';
 import '../core/models/rgb_curves.dart';
+import '../core/models/v1_document_interop.dart';
 import 'cache/lut_texture_cache.dart';
-import 'graph/purpose_table.dart';
-import 'graph/render_executor.dart';
 import 'graph/shader_registry.dart';
+import 'graph/v2/doc_executor.dart';
+import 'graph/v2/doc_purposes.dart';
 import '../services/lut/lut_library.dart';
+import '../state/document/document_state.dart';
 import '../state/image/image_state.dart';
-import '../state/params/params_state.dart';
 import '../state/render/render_state.dart';
 import '../utils/debouncer.dart';
 
@@ -58,14 +57,13 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   final _presetDebouncer = Debouncer();
   final _pendingPresets = <String, _PresetRequest>{};
 
-  // 渲染执行器（保留画笔增量缓存等），随 shader 注册表重建
-  RenderExecutor? _executor;
+  // 新管线的执行器，随 shader 注册表重建
+  DocRenderExecutor? _executor;
 
-  RenderExecutor _executorFor(ShaderRegistry shaders) {
+  DocRenderExecutor _executorFor(ShaderRegistry shaders) {
     final e = _executor;
     if (e != null && identical(e.shaders, shaders)) return e;
-    e?.dispose();
-    return _executor = RenderExecutor(shaders);
+    return _executor = DocRenderExecutor(shaders);
   }
 
   @override
@@ -81,7 +79,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       _onSourceChanged();
       if (next.hasValue && prev is AsyncLoading) _retryPending();
     });
-    ref.listen(currentParamsNotifierProvider, (_, _) => _onSourceChanged());
+
     ref.listen(shaderRegistryProvider, (prev, next) {
       if (next.hasValue && prev is AsyncLoading) _retryPending();
     });
@@ -93,7 +91,6 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
           img.dispose();
         } catch (_) {}
       }
-      _executor?.dispose();
       _executor = null;
     });
     return const ThumbnailRenderState();
@@ -122,7 +119,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         key: key,
         entry: entry,
         source: image.uiImage,
-        params: ref.read(currentParamsNotifierProvider),
+        develop: ref.read(documentProvider).doc?.develop ?? DevelopParams.neutral,
         shaders: shaders,
         sourceKey: _sourceKey(image.uiImage),
         w: w,
@@ -132,7 +129,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     if (!_lutRunning) _processLutQueue();
   }
 
-  /// 基础 develop-pass 缩略图（默认 80×56，首帧防抖批量触发）
+  /// 预设缩略图：只渲染全局调色（预设是 v1 形状的全局参数，见 [swatchDocument]），首帧防抖批量触发
   void request(String id, AdjustmentParams params, {int w = 80, int h = 56}) {
     final key = 'preset:$id';
     if (_disposed ||
@@ -140,23 +137,16 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         state.rendering.contains(key)) {
       return;
     }
-    _pendingPresets[key] = _PresetRequest(params: params, w: w, h: h);
+    _pendingPresets[key] = _PresetRequest(develop: params.toDevelop(), w: w, h: h);
     _presetDebouncer.run(const Duration(milliseconds: 100), () {
       _renderPresetBatch(Map.of(_pendingPresets));
     });
   }
 
-  /// 全管线缩略图（[Purpose.thumbnail]，与预览同一张渲染图）
+  /// 全管线缩略图（[DocPurpose.thumbnail]，与预览同一张渲染图，长边 ≥ 240 的最粗一层）
   ///
   /// [namespace] = 键前缀（如 `history`），[id] = 唯一标识符，key 格式 `namespace:id`
-  /// [w] / [h] = 输出像素尺寸
-  void requestFull(
-    String namespace,
-    String id,
-    AdjustmentParams params, {
-    int w = 120,
-    int h = 80,
-  }) {
+  void requestFull(String namespace, String id, EditDocument document) {
     final key = '$namespace:$id';
     if (_disposed ||
         state.thumbs.containsKey(key) ||
@@ -164,15 +154,11 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       return;
     }
     final image = ref.read(imageNotifierProvider).value;
-    if (image == null) {
-      // 依赖未就绪：暂存以待 _retryPending 重播
-      _pendingPresets[key] = _PresetRequest(params: params, w: w, h: h);
-      return;
-    }
+    if (image == null) return;
     final gen = ++_gen;
     final sourceKey = _sourceKey(image.uiImage);
     state = state.copyWith(rendering: {...state.rendering, key});
-    _renderFull(key, params, image.uiImage, gen, sourceKey, w, h);
+    _renderFull(key, document, image.uiImage, gen, sourceKey);
   }
 
   // LUT 渲染
@@ -216,9 +202,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       final result = await _renderSwatch(
         task.shaders,
         safe,
-        task.params,
-        task.w,
-        task.h,
+        task.develop,
         lutNameA: task.entry.name,
       );
       if (_disposed || task.sourceKey != _lastSourceKey || gen != _gen) {
@@ -248,26 +232,22 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     for (final entry in batch.entries) {
       _renderPreset(
         entry.key,
-        entry.value.params,
+        entry.value.develop,
         image.uiImage,
         shaders,
         gen,
         sourceKey,
-        entry.value.w,
-        entry.value.h,
       );
     }
   }
 
   Future<void> _renderPreset(
     String key,
-    AdjustmentParams params,
+    DevelopParams develop,
     ui.Image source,
     ShaderRegistry shaders,
     int gen,
     int sourceKey,
-    int w,
-    int h,
   ) async {
     await Future.delayed(const Duration(milliseconds: 16));
     if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
@@ -276,7 +256,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
     final safe = source.clone();
     try {
-      final result = await _renderSwatch(shaders, safe, params, w, h);
+      final result = await _renderSwatch(shaders, safe, develop);
       if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
         result?.dispose();
         return;
@@ -293,12 +273,10 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
 
   Future<void> _renderFull(
     String key,
-    AdjustmentParams params,
+    EditDocument document,
     ui.Image source,
     int gen,
     int sourceKey,
-    int w,
-    int h,
   ) async {
     await Future.delayed(const Duration(milliseconds: 16));
     if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
@@ -315,11 +293,10 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     final safe = source.clone();
     try {
       final result = await _executorFor(shaders).render(
-        RenderRequest(
-          document: params,
-          purpose: Purpose.thumbnail,
-          source: safe,
-          lod: RenderLod.size(w, h),
+        DocRenderRequest(
+          document: document,
+          purpose: DocPurpose.thumbnail,
+          source: CanonicalSource(safe, document.source),
         ),
       );
       if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
@@ -354,41 +331,41 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   // LUT / 预设缩略图
 
   /// 「这个风格在这张图上什么样」：只保留全局调色（develop），去掉 LUT B、曲线、几何、
-  /// 局部调整、像素画笔、降噪和锐化，与以前只跑 develop pass 的结果相同。
+  /// 局部调整、修饰、降噪和锐化，与以前只跑 develop pass 的结果相同。
   /// 渲染这份派生文档的完整渲染图（只剩 develop）
-  static AdjustmentParams swatchDocument(
-    AdjustmentParams params, {
+  static EditDocument swatchDocument(
+    SourceInfo source,
+    DevelopParams develop, {
     String lutNameA = '',
-  }) => params.copyWith(
-    lutNameA: lutNameA,
-    lutIntensity: lutNameA.isEmpty ? 0.0 : 1.0,
-    lutNameB: '',
-    lutIntensityB: 0.0,
-    curves: RgbCurves.identity,
-    locals: const [],
-    sharpenAmount: 0,
-    denoiseLuma: 0,
-    denoiseColor: 0,
-    crop: CropParams.identity,
-    lensCorrection: LensCorrectionParams.neutral,
-    perspective: PerspectiveParams.identity,
-    brushMarks: const {},
+  }) => EditDocument(
+    source: source,
+    develop: develop.copyWith(
+      lutNameA: lutNameA,
+      lutIntensityA: lutNameA.isEmpty ? 0.0 : 1.0,
+      lutNameB: '',
+      lutIntensityB: 0.0,
+      curves: RgbCurves.identity,
+      sharpenAmount: 0,
+      denoiseLuma: 0,
+      denoiseColor: 0,
+    ),
   );
 
   Future<ui.Image?> _renderSwatch(
     ShaderRegistry shaders,
     ui.Image source,
-    AdjustmentParams params,
-    int w,
-    int h, {
+    DevelopParams develop, {
     String lutNameA = '',
   }) async {
+    final grid =
+        ref.read(documentProvider).doc?.source ??
+        SourceInfo(source.width, source.height);
+    final doc = swatchDocument(grid, develop, lutNameA: lutNameA);
     final result = await _executorFor(shaders).render(
-      RenderRequest(
-        document: swatchDocument(params, lutNameA: lutNameA),
-        purpose: Purpose.thumbnail,
-        source: source,
-        lod: RenderLod.size(w, h),
+      DocRenderRequest(
+        document: doc,
+        purpose: DocPurpose.thumbnail,
+        source: CanonicalSource(source, doc.source),
       ),
     );
     return result.image;
@@ -439,9 +416,6 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     _presetDebouncer.cancel();
     _pendingPresets.clear();
 
-    // 使 brush layer 缓存失效
-    _executor?.invalidateBrushLayers();
-
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (_disposed) return;
       final old = Map<String, ui.Image>.from(state.thumbs);
@@ -466,7 +440,7 @@ class _LutTask {
   final String key;
   final LutEntry entry;
   final ui.Image source;
-  final AdjustmentParams params;
+  final DevelopParams develop;
   final ShaderRegistry shaders;
   final int sourceKey;
   final int w;
@@ -475,7 +449,7 @@ class _LutTask {
     required this.key,
     required this.entry,
     required this.source,
-    required this.params,
+    required this.develop,
     required this.shaders,
     required this.sourceKey,
     required this.w,
@@ -484,11 +458,11 @@ class _LutTask {
 }
 
 class _PresetRequest {
-  final AdjustmentParams params;
+  final DevelopParams develop;
   final int w;
   final int h;
   const _PresetRequest({
-    required this.params,
+    required this.develop,
     required this.w,
     required this.h,
   });

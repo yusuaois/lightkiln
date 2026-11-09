@@ -1,8 +1,8 @@
 // 高清按需渲染（HiResRenderNotifier）不能把旧参数的结果当成当前结果复用
 //
-// 真实调用路径：ProviderContainer 里的 HiResRenderNotifier，参数走真实的
-// effectiveParams → debouncedParams 链，渲染走 RenderExecutor（Purpose.viewport）
-// （真实 shader、真实画笔图层）。只替换源图、「是否处于超清」两个 provider。
+// 真实调用路径：ProviderContainer 里的 HiResRenderNotifier，文档走真实的
+// renderDocument → debouncedDocument 链，渲染走新管线的 DocRenderExecutor（DocPurpose.viewport，
+// 真实 shader、真实修饰工具）。只替换源图、「是否处于超清」和文档本身三个 provider。
 //
 // 1. 某一层级的渲染进行中提交新笔画：渲染结束后，当前层级和之前缓存过的其他层级都显示
 //    新笔画（以前渲染结束时把旧参数的结果存进去，之后因为「该层级已存在」一直复用）；
@@ -16,17 +16,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:e4pix/brushes/clone_stamp/clone_stamp_model.dart';
-import 'package:e4pix/core/models/adjustment_params.dart';
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/raster_frame.dart';
+import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
-import 'package:e4pix/core/models/local_adjustment.dart';
-import 'package:e4pix/core/models/local_params.dart';
-import 'package:e4pix/core/models/mask_shape.dart';
-import 'package:e4pix/render/crop_transform.dart';
+import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/persistence/asset_store.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/hi_res/hi_res_pyramid.dart';
 import 'package:e4pix/state/providers.dart';
-
-import 'helpers/render_helpers.dart';
 
 const int kW = 1600, kH = 1200;
 const kDisplay = Size(100, 75);
@@ -43,13 +42,15 @@ class _Active extends HiResActiveNotifier {
   void set(bool v) => state = v;
 }
 
-class _Params extends Notifier<AdjustmentParams> {
+class _Params extends Notifier<EditDocument?> {
   @override
-  AdjustmentParams build() => AdjustmentParams.neutral;
-  void set(AdjustmentParams p) => state = p;
+  EditDocument? build() => null;
+  void set(EditDocument p) => state = p;
 }
 
-final _testParams = NotifierProvider<_Params, AdjustmentParams>(_Params.new);
+final _testParams = NotifierProvider<_Params, EditDocument?>(_Params.new);
+
+const _grid = SourceInfo(kW, kH);
 
 Future<ui.Image> _imageFromRgba(Uint8List rgba, int w, int h) {
   final c = Completer<ui.Image>();
@@ -74,19 +75,33 @@ Future<double> _diff(ui.Image a, ui.Image b) async {
   return s / (pa.length / 4 * 3);
 }
 
-/// 仿制：把亮块 (0.3, 0.3) 复制到暗处的 [target]
-SpotMark _clone(Offset target, int second) => SpotMark(
-  source: const Offset(0.3, 0.3),
-  target: target,
-  radius: 0.04,
-  createdAt: DateTime(2026, 10, 28, 12, 0, second),
+/// 仿制：把亮块 (0.3, 0.3)（相对源图）复制到暗处的 [target]，一笔一个点（C 像素）
+RetouchStroke _clone(Offset target, String id) {
+  final t = Vec2(target.dx * kW, target.dy * kH);
+  return RetouchStroke(
+    stroke: Stroke(
+      id: NodeId(id),
+      radius: 0.04 * kW,
+      hardness: 1,
+      points: StrokePoints.fromVecs([t]),
+    ),
+    toolId: 'clone',
+    toolVersion: 1,
+    data: OffsetToolData(Vec2(0.3 * kW - t.x, 0.3 * kH - t.y)),
+  );
+}
+
+EditDocument _withClones(EditDocument d, List<RetouchStroke> s) => d.copyWith(
+  retouch: RetouchStack(
+    layers: [RetouchLayer(id: const NodeId('r_test'), strokes: s)],
+  ),
 );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late ProviderContainer container;
-  late AdjustmentParams p0, p1, p2;
+  late EditDocument p0, p1, p2;
   late Map<int, double> zoomFor; // 层级 → 选中该层级的缩放
 
   setUpAll(() async {
@@ -105,7 +120,8 @@ void main() {
     }
     _Source.image = await _imageFromRgba(px, kW, kH);
 
-    // 与手测 4a 相同的组合：镜头 + SAM 局部调整（CPU 逐像素光栅化，让渲染持续一段时间）
+    // 与手测 4a 相同的组合：镜头 + SAM 栅格局部调整（flutter_tester 上新管线渲染一个层级要几秒，
+    // 足够在渲染途中提交新笔画）
     const bw = 512, bh = 384;
     final base = Uint8List(bw * bh);
     for (var y = 0; y < bh; y++) {
@@ -113,34 +129,39 @@ void main() {
         base[y * bw + x] = 255;
       }
     }
-    p0 = AdjustmentParams(
-      lensCorrection: const LensCorrectionParams(
-        enabled: true,
-        distortionEnabled: true,
-        distortionK1: 0.1,
+    final asset = MaskAsset(base, bw, bh);
+    p0 = EditDocument(
+      source: _grid,
+      geometry: const DocumentGeometry(
+        lens: LensCorrectionParams(
+          enabled: true,
+          distortionEnabled: true,
+          distortionK1: 0.1,
+        ),
       ),
       locals: [
         LocalAdjustment(
-          id: 'sam',
-          name: 'SAM',
-          mask: BrushMask(
-            baseRaster: base,
-            baseW: bw,
-            baseH: bh,
-            baseGuideSpace: RasterGuideSpace.source,
-          ),
-          params: const LocalParams(exposure: 1.0),
+          id: const NodeId('l_sam'),
+          components: [
+            RasterComponent(
+              id: const NodeId('c_sam'),
+              asset: AssetRef(asset.id, bw, bh, base),
+              frame: RasterFrame.covering(kW.toDouble(), kH.toDouble(), bw, bh),
+            ),
+          ],
+          effect: ParamsEffect(LocalParamValues(const {'exposure': 1.0})),
         ),
       ],
     );
-    final a = _clone(const Offset(0.65, 0.3), 1);
-    final b = _clone(const Offset(0.65, 0.7), 2);
-    p1 = p0.copyWith(brushMarks: {'spot_removal': [a]});
-    p2 = p0.copyWith(brushMarks: {'spot_removal': [a, b]});
+    final a = _clone(const Offset(0.65, 0.3), 's_a');
+    final b = _clone(const Offset(0.65, 0.7), 's_bb');
+    p1 = _withClones(p0, [a]);
+    p2 = _withClones(p0, [a, b]);
 
     // 按测试环境的 DPR 找出选中每个层级的缩放
     final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
-    final full = cropOutputSize(p0.crop, kW, kH);
+    final out = p0.chain.outputSize;
+    final full = Size(out.width.toDouble(), out.height.toDouble());
     zoomFor = {};
     for (var z = 0.25; z <= 64; z *= 1.25) {
       zoomFor.putIfAbsent(
@@ -163,7 +184,7 @@ void main() {
       overrides: [
         hiResSourceProvider.overrideWith(_Source.new),
         hiResActiveProvider.overrideWith(_Active.new),
-        effectiveParamsProvider.overrideWith((ref) => ref.watch(_testParams)),
+        renderDocumentProvider.overrideWith((ref) => ref.watch(_testParams)),
       ],
     );
     await container.read(shaderRegistryProvider.future);
@@ -171,14 +192,16 @@ void main() {
     container.read(hiResDisplaySizeProvider.notifier).set(kDisplay);
   });
 
-  Future<ui.Image> direct(AdjustmentParams p, int level) async {
-    final s = 1 << level;
-    final r = await renderAt(
+  Future<ui.Image> direct(EditDocument p, int level) async {
+    final r = await DocRenderExecutor(
       container.read(shaderRegistryProvider).value!,
-      _Source.image!,
-      p,
-      width: kW ~/ s,
-      height: kH ~/ s,
+    ).render(
+      DocRenderRequest(
+        document: p,
+        purpose: DocPurpose.viewport,
+        source: CanonicalSource(_Source.image!, p.source),
+        outputLod: level,
+      ),
     );
     return r.image;
   }
@@ -209,8 +232,8 @@ void main() {
   Future<void> expectShows(
     ui.Image shown,
     int level,
-    AdjustmentParams want,
-    AdjustmentParams notWant,
+    EditDocument want,
+    EditDocument notWant,
     String what,
   ) async {
     final w = await direct(want, level);

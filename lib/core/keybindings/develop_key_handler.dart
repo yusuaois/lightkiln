@@ -23,7 +23,7 @@ KeyEventResult handleDevelopKeyEvent(
   if (event is KeyDownEvent &&
       ctrl &&
       event.logicalKey == LogicalKeyboardKey.keyZ) {
-    final n = ref.read(historyNotifierProvider.notifier);
+    final n = ref.read(documentProvider.notifier);
     HardwareKeyboard.instance.isShiftPressed ? n.redo() : n.undo();
     return KeyEventResult.handled;
   }

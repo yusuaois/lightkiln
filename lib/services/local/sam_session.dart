@@ -292,4 +292,7 @@ class SamSession {
   }
 
   void resetPoints() => _clearPoints();
+
+  /// 当前累积的提示点数（[decode] 追加一个；[resetPoints] 清零）
+  int get pointCount => _ptX.length;
 }

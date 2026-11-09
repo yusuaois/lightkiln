@@ -3,12 +3,12 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../brushes/brush_manifest.dart';
-import '../../brushes/shared/brush_deactivate.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../state/providers.dart';
 import 'develop_sections.dart';
 
+/// 桌面布局的右侧工具面板。全局调色的各节沿用 v1 形状的全局参数（[params] 是文档的
+/// `v1Global` 视图，[onChanged] 写回文档的全局部分，见 develop_screen）
 class HorizontalAdjustmentPanel extends ConsumerWidget {
   final AdjustmentParams params;
   final ValueChanged<AdjustmentParams> onChanged;
@@ -26,10 +26,6 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
   });
 
   Widget _section(DevelopTool tool, WidgetRef ref) {
-    final m = manifestForTool(tool);
-    if (m != null) {
-      return m.sectionFactory(params, onChanged);
-    }
     switch (tool) {
       case DevelopTool.light:
         return LightSection(
@@ -52,8 +48,6 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
         return DetailSection(params: params, onChanged: onChanged);
       case DevelopTool.preset:
         return const PresetGrid();
-      case DevelopTool.local:
-        return const LocalPanel();
       case DevelopTool.watermark:
         return const WatermarkSection();
       case DevelopTool.lens:
@@ -97,7 +91,7 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
           _ToolRail(
             selected: tool,
             onSelect: (t) => ref.read(developToolProvider.notifier).set(t),
-            onReset: () => onChanged(AdjustmentParams.neutral),
+            onReset: () => resetDocument(ref),
           ),
         ],
       ),
@@ -218,19 +212,6 @@ class _ToolRail extends ConsumerWidget {
           selected: selected == DevelopTool.detail,
           onTap: () => onSelect(DevelopTool.detail),
         ),
-        _RailItem(
-          icon: Icons.brush_outlined,
-          tooltip: tr('local'),
-          selected: selected == DevelopTool.local,
-          onTap: () => onSelect(DevelopTool.local),
-        ),
-        for (final m in brushManifests)
-          _RailItem(
-            icon: m.icon,
-            tooltip: tr(m.titleKey),
-            selected: selected == m.tool,
-            onTap: () => onSelect(m.tool),
-          ),
         _RailItem(
           icon: Icons.camera_outlined,
           tooltip: tr('lens'),

@@ -199,9 +199,9 @@ class DevelopTopBar extends ConsumerWidget {
     final cameraState = ref.watch(cameraNotifierProvider);
     final selection = ref.watch(exportSelectionNotifierProvider);
     final shots = ref.watch(shotsNotifierProvider);
-    final canUndo = ref.watch(historyNotifierProvider.select((h) => h.canUndo));
-    final canRedo = ref.watch(historyNotifierProvider.select((h) => h.canRedo));
-    final notifier = ref.read(historyNotifierProvider.notifier);
+    final canUndo = ref.watch(documentProvider.select((h) => h.canUndo));
+    final canRedo = ref.watch(documentProvider.select((h) => h.canRedo));
+    final notifier = ref.read(documentProvider.notifier);
     final filterActive = ref.watch(shotFilterProvider).isActive;
     final compareMode = ref.watch(compareViewModeProvider);
 
