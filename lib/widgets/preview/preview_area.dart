@@ -21,6 +21,8 @@ import 'crop_overlay.dart';
 import 'crop_panel.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../develop/sections/local/local_mask_overlay.dart';
+import '../../retouch/retouch_overlay.dart';
+import '../../retouch/retouch_tool_state.dart';
 import 'multi_pass_preview.dart';
 import 'hi_res_tile_grid_layer.dart';
 import 'split_compare_view.dart';
@@ -450,9 +452,22 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     final selectedLocalId = ref.watch(selectedLocalIdProvider);
     final cropEditMode = ref.watch(cropEditModeProvider);
 
-    // 局部调整：选中一项时显示它的 overlay（手柄、画笔、主体 / 智能选区、蒙版）
+    final retouchTool = ref.watch(activeRetouchToolProvider);
+
+    // 修饰工具（工具栏选中时）优先；否则选中一个局部调整时显示它的 overlay
+    // （手柄、画笔、主体 / 智能选区、蒙版）
     Widget result = content;
-    if (selectedLocalId != null && !cropEditMode) {
+    if (retouchTool != null && !cropEditMode) {
+      result = Stack(
+        fit: StackFit.expand,
+        children: [
+          content,
+          Positioned.fill(
+            child: RetouchOverlay(imageDisplaySize: displaySize, tool: retouchTool),
+          ),
+        ],
+      );
+    } else if (selectedLocalId != null && !cropEditMode) {
       result = Stack(
         fit: StackFit.expand,
         children: [
@@ -722,7 +737,10 @@ class _ZoomableViewState extends State<_ZoomableView> {
 
   double get _scale => _tc.value.getMaxScaleOnAxis();
 
-  bool get _panEnabled => widget.ref.read(selectedLocalIdProvider) == null;
+  /// 单指在画面上画东西的工具（局部调整、修饰工具）激活时，单指不平移（双指缩放照常）
+  bool get _panEnabled =>
+      widget.ref.read(selectedLocalIdProvider) == null &&
+      widget.ref.read(activeRetouchToolProvider) == null;
 
   @override
   void initState() {

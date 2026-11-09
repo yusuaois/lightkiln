@@ -3,8 +3,10 @@
 // 点按识别器的 onTapDown 要等 100 ms 按压超时才触发；触摸在这之前移动超过拖动阈值时，
 // 拖动识别器先赢，onTapDown 永远不触发。overlay 必须从 onPanStart 自己开始一笔。
 //
-// 真实控件、真实手势识别、真实 DocumentNotifier：WidgetTester 合成触摸事件。判据：笔画提交了，
-// 并且从手指落下的位置开始（C 坐标）；落下后停 150 ms 再移动，结果相同；点一下也是一笔。
+// 真实控件、真实手势识别、真实 DocumentNotifier：WidgetTester 合成触摸事件。局部调整画笔
+// （LocalMaskOverlay）、修饰工具（仿制）各测一遍。判据：笔画提交了，
+// 并且从手指落下的位置开始（C 坐标）；落下后停 150 ms 再移动，结果相同；点一下也是一笔；
+// 仿制在点击时取样（onTapUp），拖动不会先取样再画。
 
 import 'dart:io';
 
@@ -16,6 +18,10 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/retouch/retouch_overlay.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
@@ -144,6 +150,40 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(strokes(), hasLength(1));
       expect(strokes().single.points.length, 1);
+      await tester.pump(const Duration(seconds: 1));
+    });
+  });
+
+  group('仿制', () {
+    testWidgets('点击取样（onTapUp），之后快速拖动画一笔：偏移 = 源点 − 落点', (tester) async {
+      await open(tester, EditDocument(source: _grid));
+      await tester.pumpWidget(
+        _host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)),
+      );
+      // 还没有源点：点一下就是取样，不画
+      await _tap(tester, const Offset(300, 60));
+      expect(c.read(retouchToolProvider).source, const Vec2(600, 120));
+      expect(doc().retouchStrokes, isEmpty);
+
+      await _touchStroke(tester);
+      final s = doc().retouchStrokes.single;
+      expect(s.toolId, 'clone');
+      expectStartsAtDown(s.stroke);
+      expect((s.data as OffsetToolData).offset, const Vec2(600 - 200, 120 - 300));
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('取样按钮打开时拖动只取样（取在落点），不画', (tester) async {
+      await open(tester, EditDocument(source: _grid));
+      await tester.pumpWidget(
+        _host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)),
+      );
+      c.read(retouchToolProvider.notifier).setSource(const Vec2(10, 10));
+      c.read(retouchToolProvider.notifier).toggleSampling();
+      await _touchStroke(tester);
+      expect(doc().retouchStrokes, isEmpty);
+      expect(c.read(retouchToolProvider).source, Vec2(_down.dx * 2, _down.dy * 2));
+      expect(c.read(retouchToolProvider).sampling, isFalse);
       await tester.pump(const Duration(seconds: 1));
     });
   });

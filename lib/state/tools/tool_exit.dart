@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
+import '../../retouch/retouch_tool_state.dart';
 
 import '../providers.dart';
 
@@ -12,6 +13,10 @@ void exitToolOnChange(
 }) {
   if (prev == null || prev == next) return;
   if (prev == DevelopTool.local) exitLocalTool(ref);
+  // 修饰工具：离开时关掉取样按钮（源点保留，回来接着用）
+  if (RetouchToolKind.ofTool(prev) != null && ref.read(retouchToolProvider).sampling) {
+    ref.read(retouchToolProvider.notifier).toggleSampling();
+  }
 }
 
 /// 退出局部调整工具：清除选中，画笔模式回到手绘

@@ -1,0 +1,353 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/document/document.dart';
+import '../core/geometry/geometry_chain.dart';
+import '../core/geometry/vec.dart';
+import '../core/geometry/view_transform.dart';
+import '../core/registry/registry.dart';
+import '../render/graph/v2/doc_executor.dart';
+import '../state/providers.dart';
+import '../utils/single_pointer_gesture_detector.dart';
+import 'retouch_tool_state.dart';
+
+/// 修饰工具的 overlay（5c，从 `lib/brushes` 的各画笔 overlay 迁来）：取样、涂抹，一笔提交成文档里的
+/// 一条修饰笔画（C 坐标，§3.1.4）。渲染由新管线完成（修饰层在 develop 之前、几何之前，§3.1.8）。
+///
+/// 涂抹中的示意：笔迹范围；仿制 / 修复另外从当前显示的输出图按偏移取内容（硬边近似，几何是相似变换
+/// 时位置准确）。松手后等包含这一笔的那一帧出来再清掉。阶段 7 换成实时光栅化（「实时 = 最终」）
+class RetouchOverlay extends ConsumerStatefulWidget {
+  final Size imageDisplaySize;
+  final RetouchToolKind tool;
+  const RetouchOverlay({
+    super.key,
+    required this.imageDisplaySize,
+    required this.tool,
+  });
+
+  @override
+  ConsumerState<RetouchOverlay> createState() => _RetouchOverlayState();
+}
+
+class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
+  List<Offset>? _screen;
+  List<Vec2>? _canon;
+  Offset? _cursor;
+  bool _sampleThis = false;
+
+  /// 这次交互的落点（拖动时在落点取样，S8 B1）
+  Offset? _downPos;
+
+  /// 涂抹开始时源点相对落点的偏移（显示坐标，示意用）
+  Offset? _previewOffset;
+
+  /// 已提交、还在等管线出图的笔画示意
+  List<Offset>? _pending;
+  EditDocument? _pendingDoc;
+
+  ViewTransform _view(GeometryChain chain) => ViewTransform(
+    outputSize: chain.sizeOf(GeoSpace.output),
+    displaySize: widget.imageDisplaySize,
+  );
+
+  Vec2? _toC(GeometryChain chain, Offset d) =>
+      chain.toCanonical(_view(chain).displayToOutput(d));
+
+  Offset? _toScreen(GeometryChain chain, Vec2 c) {
+    final o = chain.toOutput(c);
+    return o == null ? null : _view(chain).outputToDisplay(o);
+  }
+
+  bool get _altPressed =>
+      HardwareKeyboard.instance.isAltPressed ||
+      HardwareKeyboard.instance.logicalKeysPressed.contains(LogicalKeyboardKey.altLeft);
+
+  void _begin(GeometryChain chain, Offset pos) {
+    final st = ref.read(retouchToolProvider);
+    _downPos = pos;
+    _sampleThis = widget.tool.needsSource && (st.sampling || _altPressed || st.source == null);
+    if (_sampleThis) {
+      setState(() => _cursor = pos);
+      return;
+    }
+    if (widget.tool == RetouchToolKind.history &&
+        ref.read(historyPanelProvider).brushSource == null) {
+      return; // 没有历史源：面板上有提示
+    }
+    final c = _toC(chain, pos);
+    _screen = [pos];
+    _canon = [?c];
+    _cursor = pos;
+    final src = st.source;
+    if (widget.tool.needsSource && src != null && c != null) {
+      final s = _toScreen(chain, src);
+      _previewOffset = s == null ? null : s - pos;
+    } else {
+      _previewOffset = null;
+    }
+    setState(() {});
+  }
+
+  void _move(GeometryChain chain, Offset pos) {
+    _cursor = pos;
+    final s = _screen;
+    if (s != null) {
+      s.add(pos);
+      final c = _toC(chain, pos);
+      // 落在几何定义域外的点丢弃（§3.5.12）
+      if (c != null) _canon!.add(c);
+    }
+    setState(() {});
+  }
+
+  void _end(GeometryChain chain, Offset? tapPos) {
+    if (_sampleThis) {
+      _sampleThis = false;
+      final pos = tapPos ?? _downPos;
+      if (pos == null) return;
+      final c = _toC(chain, pos);
+      if (c != null) ref.read(retouchToolProvider.notifier).setSource(c);
+      setState(() {});
+      return;
+    }
+    final pts = _canon;
+    final screen = _screen;
+    _canon = null;
+    _screen = null;
+    if (pts == null || pts.isEmpty) {
+      setState(() {});
+      return;
+    }
+    _commit(chain, pts);
+    setState(() {
+      _pending = screen;
+      _pendingDoc = ref.read(documentProvider).doc;
+    });
+  }
+
+  void _commit(GeometryChain chain, List<Vec2> pts) {
+    final tool = widget.tool;
+    final st = ref.read(retouchToolProvider);
+    final brush = st.brushOf(tool);
+    final z = ref.read(zoomScaleProvider);
+    final rOut = brush.radius / z * chain.outputSize.width;
+    final mid = pts[pts.length ~/ 2];
+    final scale = chain.similarityAt(mid)?.scale ?? 1.0;
+    final stroke = Stroke(
+      id: NodeId.generate(NodeId.stroke),
+      radius: rOut / math.max(scale, 1e-9),
+      hardness: brush.hardness,
+      points: StrokePoints.fromVecs(pts),
+    );
+    final first = pts.first;
+    ToolData data;
+    HistoryBrushSource? snap;
+    switch (tool) {
+      case RetouchToolKind.clone || RetouchToolKind.heal:
+        final src = st.source;
+        if (src == null) return;
+        data = OffsetToolData(Vec2(src.x - first.x, src.y - first.y));
+      case RetouchToolKind.spotHeal:
+        data = SpotHealData.pending;
+      case RetouchToolKind.history:
+        snap = ref.read(historyPanelProvider).brushSource;
+        if (snap == null) return;
+        data = HistoryToolData(snapshotId: snap.snapshotId);
+    }
+    final rs = RetouchStroke(
+      stroke: stroke,
+      toolId: tool.toolId,
+      toolVersion: retouchToolById(tool.toolId)!.version,
+      data: data,
+    );
+    final docs = ref.read(documentProvider.notifier);
+    docs.apply((d) {
+      var next = d;
+      // 历史画笔：第一次用这个源时把快照写进文档（§3.5.2；与这一笔是同一次编辑）
+      if (snap != null && !d.snapshots.containsKey(snap.snapshotId)) {
+        next = next.withSnapshot(snap.snapshotId, snap.snapshot);
+      }
+      return next.appendRetouchStroke(rs);
+    }, labelKeys: [tool.titleKey]);
+    if (tool == RetouchToolKind.spotHeal) _resolveSpotHeal(rs.id);
+  }
+
+  /// 污点修复：提交后在这一笔下面的内容上选定源点，写回同一条历史（§3.1.8 resolveOnCommit，
+  /// §3.5.12「5c 提交时写回」）。以后渲染不再搜索，结果与去马赛克质量无关
+  Future<void> _resolveSpotHeal(NodeId strokeId) async {
+    final doc = ref.read(documentProvider).doc;
+    final shaders = ref.read(shaderRegistryProvider).value;
+    final image = ref.read(imageNotifierProvider).value;
+    if (doc == null || shaders == null || image == null) return;
+    try {
+      final resolved = await DocRenderExecutor(shaders).resolvePendingSpotHeals(
+        doc,
+        CanonicalSource(image.uiImage, doc.source),
+      );
+      RetouchStroke? found;
+      for (final s in resolved.retouchStrokes) {
+        if (s.id == strokeId) found = s;
+      }
+      final f = found;
+      if (f == null || !mounted) return;
+      ref.read(documentProvider.notifier).amend(
+        (d) => d.replaceRetouchStroke(strokeId, f),
+      );
+    } catch (e) {
+      debugPrint('[RetouchOverlay] spot heal resolve failed: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final doc = ref.watch(debouncedDocumentProvider);
+    if (doc == null) return const SizedBox.shrink();
+    final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
+    final chain = doc.chain;
+    final st = ref.watch(retouchToolProvider);
+    final zoom = ref.watch(zoomScaleProvider);
+    final rendered = ref.watch(lastRenderedDocumentProvider);
+    final preview = ref.watch(developOutputProvider);
+    // 包含这一笔的那一帧出来了：清掉示意
+    final pendingDoc = _pendingDoc;
+    if (_pending != null &&
+        rendered != null &&
+        (pendingDoc == null || rendered.revision >= pendingDoc.revision)) {
+      _pending = null;
+      _pendingDoc = null;
+    }
+    final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
+    final src = st.source;
+    final srcScreen = src == null ? null : _toScreen(chain, src);
+
+    final painter = CustomPaint(
+      size: widget.imageDisplaySize,
+      painter: _RetouchPainter(
+        stroke: _screen ?? _pending,
+        radius: radiusScreen,
+        cursor: _cursor,
+        source: _screen != null && _previewOffset != null && _cursor != null
+            ? _cursor! + _previewOffset!
+            : srcScreen,
+        sampling: widget.tool.needsSource && (st.sampling || src == null),
+        content: widget.tool.needsSource ? preview : null,
+        contentOffset: _previewOffset,
+        primary: Theme.of(context).colorScheme.primary,
+      ),
+    );
+    if (readOnly) return IgnorePointer(child: painter);
+
+    return MouseRegion(
+      onHover: (e) => setState(() => _cursor = e.localPosition),
+      onExit: (_) {
+        if (_screen == null) setState(() => _cursor = null);
+      },
+      child: SinglePointerGestureDetector(
+        behavior: HitTestBehavior.translucent,
+        // 落点就是笔画起点（S8 B1：触摸落下后马上移动时 onTapDown 不触发）
+        dragStartBehavior: DragStartBehavior.down,
+        onPanStart: (d) => _begin(chain, d.localPosition),
+        onPanUpdate: (d) => _sampleThis
+            ? setState(() => _cursor = d.localPosition)
+            : _move(chain, d.localPosition),
+        onPanEnd: (_) => _end(chain, null),
+        onPanCancel: () => _end(chain, null),
+        // 点击：在 onTapUp 取样或点一下（慢按不会先取样再画一笔，S8 B1）
+        onTapUp: (d) {
+          _begin(chain, d.localPosition);
+          _end(chain, d.localPosition);
+        },
+        child: painter,
+      ),
+    );
+  }
+}
+
+class _RetouchPainter extends CustomPainter {
+  final List<Offset>? stroke;
+  final double radius;
+  final Offset? cursor;
+  final Offset? source;
+  final bool sampling;
+  final ui.Image? content;
+  final Offset? contentOffset;
+  final Color primary;
+
+  _RetouchPainter({
+    required this.stroke,
+    required this.radius,
+    required this.cursor,
+    required this.source,
+    required this.sampling,
+    required this.content,
+    required this.contentOffset,
+    required this.primary,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pts = stroke;
+    if (pts != null && pts.isNotEmpty) {
+      final path = Path();
+      for (final p in pts) {
+        path.addOval(Rect.fromCircle(center: p, radius: radius));
+      }
+      final img = content, off = contentOffset;
+      if (img != null && off != null) {
+        // 仿制 / 修复的内容示意：显示中的输出图按偏移取（输出图覆盖整个显示框）
+        canvas.save();
+        canvas.clipPath(path);
+        canvas.drawImageRect(
+          img,
+          Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+          (Offset.zero & size).shift(-off),
+          Paint()..filterQuality = FilterQuality.low,
+        );
+        canvas.restore();
+      } else {
+        canvas.drawPath(path, Paint()..color = primary.withValues(alpha: 0.25));
+      }
+    }
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..color = Colors.white;
+    final cur = cursor;
+    if (cur != null) {
+      if (sampling) {
+        _crosshair(canvas, cur, primary);
+      } else {
+        canvas.drawCircle(cur, radius, ring);
+        canvas.drawCircle(cur, radius, ring..color = Colors.black54..strokeWidth = 0.6);
+      }
+    }
+    final s = source;
+    if (s != null) {
+      _crosshair(canvas, s, Colors.white);
+      canvas.drawCircle(
+        s,
+        radius,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = Colors.white70,
+      );
+    }
+  }
+
+  void _crosshair(Canvas canvas, Offset c, Color color) {
+    final p = Paint()
+      ..strokeWidth = 1.5
+      ..color = color;
+    canvas.drawLine(c - const Offset(8, 0), c + const Offset(8, 0), p);
+    canvas.drawLine(c - const Offset(0, 8), c + const Offset(0, 8), p);
+  }
+
+  @override
+  bool shouldRepaint(_RetouchPainter old) => true;
+}

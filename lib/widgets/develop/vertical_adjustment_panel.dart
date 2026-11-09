@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/adjustment_params.dart';
 import '../../core/models/v1_document_interop.dart';
+import '../../retouch/retouch_section.dart';
+import '../../retouch/retouch_tool_state.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
@@ -30,6 +32,7 @@ class _VerticalAdjustmentPanelState
     DevelopTool.detail,
     DevelopTool.preset,
     DevelopTool.local,
+    for (final k in RetouchToolKind.values) k.tool,
     DevelopTool.lens,
     DevelopTool.sr,
     DevelopTool.watermark,
@@ -115,6 +118,8 @@ class _VerticalAdjustmentPanelState
                   Tab(text: tr('detail'), height: 36),
                   Tab(text: tr("preset"), height: 36),
                   Tab(text: tr("local"), height: 36),
+                  for (final k in RetouchToolKind.values)
+                    Tab(text: tr(k.titleKey), height: 36),
                   Tab(text: tr("lens"), height: 36),
                   Tab(text: tr('superResolution'), height: 36),
                   Tab(text: tr("watermark"), height: 36),
@@ -159,6 +164,8 @@ class _VerticalAdjustmentPanelState
           ),
           LazyBuild(builder: (_) => const PresetGrid()),
           LazyBuild(builder: (_) => const LocalPanel()),
+          for (final k in RetouchToolKind.values)
+            LazyBuild(builder: (_) => RetouchSection(tool: k)),
           LazyBuild(builder: (_) => const LensSection()),
           LazyBuild(
             builder: (_) =>

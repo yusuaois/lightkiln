@@ -4,6 +4,8 @@ import '../../core/theme/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/adjustment_params.dart';
+import '../../retouch/retouch_section.dart';
+import '../../retouch/retouch_tool_state.dart';
 import '../../state/providers.dart';
 import 'develop_sections.dart';
 
@@ -26,6 +28,8 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
   });
 
   Widget _section(DevelopTool tool, WidgetRef ref) {
+    final retouch = RetouchToolKind.ofTool(tool);
+    if (retouch != null) return RetouchSection(tool: retouch);
     switch (tool) {
       case DevelopTool.light:
         return LightSection(
@@ -214,6 +218,13 @@ class _ToolRail extends ConsumerWidget {
           selected: selected == DevelopTool.local,
           onTap: () => onSelect(DevelopTool.local),
         ),
+        for (final (k, icon) in _retouchRail)
+          _RailItem(
+            icon: icon,
+            tooltip: tr(k.titleKey),
+            selected: selected == k.tool,
+            onTap: () => onSelect(k.tool),
+          ),
         _RailItem(
           icon: Icons.deblur,
           tooltip: tr('detail'),
@@ -288,3 +299,11 @@ class _RailItem extends StatelessWidget {
     );
   }
 }
+
+/// 修饰工具在工具栏上的图标（与 v1 的画笔相同）
+const _retouchRail = [
+  (RetouchToolKind.clone, Icons.healing),
+  (RetouchToolKind.heal, Icons.auto_fix_high),
+  (RetouchToolKind.spotHeal, Icons.auto_fix_normal),
+  (RetouchToolKind.history, Icons.history),
+];

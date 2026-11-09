@@ -611,5 +611,7 @@
   "localComponentRaster": "Selection",
   "localComponentMissingAsset": "Selection data missing",
   "localUnknownItem": "Unrecognized item (kept as is)",
-  "localBrushAutoMaskPending": "Saved with the stroke; not applied yet (coming in a later version)"
+  "localBrushAutoMaskPending": "Saved with the stroke; not applied yet (coming in a later version)",
+  "historyBrushRetouchOnly": "Restores only clone, heal and other retouching from the chosen history state, not color adjustments",
+  "historyBrushSourceLabel": "Source: {}"
 }

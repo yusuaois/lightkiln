@@ -231,7 +231,7 @@ class DocRenderExecutor {
       '源图网格 ${req.source.info} 与文档的 ${req.document.source} 不符',
     );
     var doc = spec.document(req.document);
-    doc = await _resolvePendingSpotHeals(doc, req.source);
+    doc = await resolvePendingSpotHeals(doc, req.source);
     final graph = DocGraphBuilder.build(doc);
     final tap = _tapOf(spec, req.maskLocal);
     final nodes = graph.nodesFor(tap);
@@ -334,10 +334,11 @@ class DocRenderExecutor {
   /// 已解析的污点修复：按笔画对象 + 源图身份记忆（同一个进程里同一笔只搜索一次）
   static final _resolved = Expando<Map<int, SpotHealData>>('spotHealResolved');
 
-  /// v1 迁移来的污点修复笔画还没有源点（pending）：在这一笔下面的 retouched 图上搜索（§3.1.8）。
-  /// 结果只用于这次渲染；5c 起在下一次提交时写回文档。搜索分辨率只由笔画半径和源图尺寸决定，
+  /// 还没有源点（pending）的污点修复笔画（v1 迁移来的、刚画的）：在这一笔下面的 retouched 图上
+  /// 搜索（§3.1.8 resolveOnCommit）。渲染时调用一次（结果只用于这次渲染）；5c 起修饰工具在提交后
+  /// 也调用它，把选定的源点写回文档（之后的渲染不再搜索）。搜索分辨率只由笔画半径和源图尺寸决定，
   /// 所以各用途、各 LOD 选到同一个偏移
-  Future<EditDocument> _resolvePendingSpotHeals(EditDocument doc, CanonicalSource source) async {
+  Future<EditDocument> resolvePendingSpotHeals(EditDocument doc, CanonicalSource source) async {
     var out = doc;
     final layers = doc.retouch.layers;
     for (var li = 0; li < layers.length; li++) {
