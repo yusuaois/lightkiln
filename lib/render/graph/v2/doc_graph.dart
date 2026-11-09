@@ -441,11 +441,17 @@ abstract final class DocGraphBuilder {
           effect is ParamsEffect &&
           !effect.params.isNeutral;
       if (!applies && !shown) continue;
-      final comps = [
+      final enabled = [
         for (final c in local.components)
           if (c.enabled && c is! UnknownComponent) c,
       ];
-      if (comps.isEmpty) continue;
+      if (enabled.isEmpty) continue;
+      // 不起作用的组件不进图：结果与带着它们组合完全相同（mask_compose.frag 从 0 开始折叠）。
+      // 只剩这种组件、又不反相时整个局部调整没有作用（例如新建后还没画的画笔），跳过。
+      // 显示蒙版时照原样组合
+      final live = shown ? enabled : [for (final c in enabled) if (!_inert(c)) c];
+      if (live.isEmpty && !local.invert) continue;
+      final comps = live.isEmpty ? enabled : live;
       for (final c in comps) {
         switch (c) {
           case BrushComponent():
@@ -466,6 +472,12 @@ abstract final class DocGraphBuilder {
       if (applies) nodes.add(LocalApplyNode(local, effect));
     }
   }
+
+  /// 组合时不改变结果的组件：不透明度为 0（三种运算都是恒等），或没有笔画的画笔做相加 / 相减
+  /// （覆盖率处处为 0；相交则会把结果清零，不算）
+  static bool _inert(MaskComponent c) =>
+      c.opacity <= 0 ||
+      (c is BrushComponent && c.strokes.isEmpty && c.op != MaskOp.intersect);
 }
 
 /// 依赖分段（§3.1.8）：第 k 笔的读取区域与当前段里已有笔画的目标相交，就从第 k 笔开新段。
