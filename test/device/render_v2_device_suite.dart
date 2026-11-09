@@ -13,18 +13,25 @@
 //
 // SUITE（逗号分隔，不给时全跑）：
 //   sampler      sampler 绑定（坐标图，看 shader 读的是哪张图、哪个纹素）
-//   raster       统一光栅化器（笔尖横截面、flow < 1 累积与 Dart 参考、笔画合成）
+//   raster       统一光栅化器（笔尖横截面、flow < 1 累积与 Dart 参考、笔画合成）；涂抹中的示意
+//                （LiveStrokeRaster：连续折线、横截面）
 //   retouch      修饰层语义（仿制链、依赖分段、历史画笔、层不透明度、污点修复选源）
 //   consistency  §3.1.6 ①②③（结构、同 LOD、跨 LOD）
 //   alignment    对齐矩阵（日常 96 种）
 //   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
-//   cache        整图预览的跨次缓存（覆盖率接着画 = 从头画、retouched 检查点）与从头渲染逐字节相同
+//   cache        跨次缓存（覆盖率接着画 = 从头画、retouched / beforeMask 检查点）与从头渲染逐字节相同
+//   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
+//                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率
 import 'package:flutter_test/flutter_test.dart';
 
 import '../render/v2/alignment_matrix_test.dart' as alignment;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
+import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
+import '../render/v2/mask_view_checkpoint_test.dart' as mask_checkpoint;
+import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
+import '../render/v2/mask_view_tint_test.dart' as mask_tint;
 import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
@@ -34,17 +41,29 @@ const _suite = String.fromEnvironment('SUITE');
 
 const _groups = <String, void Function()>{
   'sampler': sampler.main,
-  'raster': raster.main,
+  'raster': _raster,
   'retouch': retouch.main,
   'consistency': consistency.main,
   'alignment': alignment.main,
   'crop': crop.main,
   'cache': _cache,
+  'mask': _mask,
 };
+
+void _raster() {
+  group('rasterizer', raster.main);
+  group('live', live_stroke.main);
+}
 
 void _cache() {
   group('coverage', coverage_cache.main);
   group('retouched', retouch_checkpoint.main);
+  group('beforeMask', mask_checkpoint.main);
+}
+
+void _mask() {
+  group('tint', mask_tint.main);
+  group('effect', mask_effect.main);
 }
 
 void main() {
