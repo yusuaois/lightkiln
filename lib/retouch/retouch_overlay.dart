@@ -19,6 +19,9 @@ import 'retouch_tool_state.dart';
 /// 修饰工具的 overlay（5c，从 `lib/brushes` 的各画笔 overlay 迁来）：取样、涂抹，一笔提交成文档里的
 /// 一条修饰笔画（C 坐标，§3.1.4）。渲染由新管线完成（修饰层在 develop 之前、几何之前，§3.1.8）。
 ///
+/// 仿制 / 修复按 PS 默认的「对齐」取样：取样后的第一笔定下源与目标的偏移，之后每一笔都按这个偏移
+/// 取样，取样点跟着光标走；重新取样（Alt + 点击 / 「取样」按钮）后重新定偏移。
+///
 /// 涂抹中的示意：笔迹范围；仿制 / 修复另外从当前显示的输出图按偏移取内容（硬边近似，几何是相似变换
 /// 时位置准确）。松手后等包含这一笔的那一帧出来再清掉。阶段 7 换成实时光栅化（「实时 = 最终」）
 class RetouchOverlay extends ConsumerStatefulWidget {
@@ -83,8 +86,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _screen = [pos];
     _canon = [?c];
     _cursor = pos;
-    final src = st.source;
-    if (widget.tool.needsSource && src != null && c != null) {
+    // 这一笔的源点：对齐之后是落点 + 对齐偏移，否则是取样点（第一笔由它定下对齐偏移）
+    final src = c == null ? null : st.sourceFor(c);
+    if (widget.tool.needsSource && src != null) {
       final s = _toScreen(chain, src);
       _previewOffset = s == null ? null : s - pos;
     } else {
@@ -149,9 +153,10 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     HistoryBrushSource? snap;
     switch (tool) {
       case RetouchToolKind.clone || RetouchToolKind.heal:
-        final src = st.source;
-        if (src == null) return;
-        data = OffsetToolData(Vec2(src.x - first.x, src.y - first.y));
+        // 对齐：取样后的第一笔定下偏移，之后每一笔都用它
+        final o = ref.read(retouchToolProvider.notifier).offsetForStroke(first);
+        if (o == null) return;
+        data = OffsetToolData(o);
       case RetouchToolKind.spotHeal:
         data = SpotHealData.pending;
       case RetouchToolKind.history:
@@ -174,6 +179,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       }
       return next.appendRetouchStroke(rs);
     }, labelKeys: [tool.titleKey]);
+    if (tool.needsSource) ref.read(retouchToolProvider.notifier).strokeEnded(pts.last);
     if (tool == RetouchToolKind.spotHeal) _resolveSpotHeal(rs.id);
   }
 
@@ -223,11 +229,14 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     }
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     final src = st.source;
-    final srcScreen = src == null ? null : _toScreen(chain, src);
+    // 取样点：对齐之后跟着光标走（不按下时也显示），否则停在取样处
+    final cursor = _cursor;
+    final srcMark = st.sourceFor(cursor == null ? null : _toC(chain, cursor));
+    final srcScreen = srcMark == null ? null : _toScreen(chain, srcMark);
 
     final painter = CustomPaint(
       size: widget.imageDisplaySize,
-      painter: _RetouchPainter(
+      painter: RetouchOverlayPainter(
         stroke: _screen ?? _pending,
         radius: radiusScreen,
         cursor: _cursor,
@@ -268,7 +277,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   }
 }
 
-class _RetouchPainter extends CustomPainter {
+/// 修饰工具 overlay 的画面：笔迹示意、光标、取样点（字段公开给测试看）
+class RetouchOverlayPainter extends CustomPainter {
   final List<Offset>? stroke;
   final double radius;
   final Offset? cursor;
@@ -278,7 +288,7 @@ class _RetouchPainter extends CustomPainter {
   final Offset? contentOffset;
   final Color primary;
 
-  _RetouchPainter({
+  RetouchOverlayPainter({
     required this.stroke,
     required this.radius,
     required this.cursor,
@@ -349,5 +359,5 @@ class _RetouchPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_RetouchPainter old) => true;
+  bool shouldRepaint(RetouchOverlayPainter old) => true;
 }
