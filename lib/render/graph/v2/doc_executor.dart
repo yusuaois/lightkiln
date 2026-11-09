@@ -207,15 +207,24 @@ class DocRenderExecutor {
   /// 跨次渲染保留中间结果（整图预览用；5c 的过渡措施，阶段 6 由按 tile 的 TileKey 缓存取代）：
   /// - `retouched` 检查点（源图 → 降噪 → 修饰层的结果）：改调色、局部调整、撤销时修饰层不用重算
   ///   （S8 场景里 100 笔仿制约 1 s）。键 = 这几个节点的指纹 + 快照 id + 源图身份 + 规范 frame；
-  /// - 画笔组件的覆盖率（[CoverageCache]）：只补画新增的笔画，撤销时从较短的前缀补画。
-  /// 两者的结果都与从头渲染相同（retouch_checkpoint_test、coverage_cache_test）
+  /// - 画笔组件的覆盖率（[CoverageCache]）：只补画新增的笔画，撤销时从较短的前缀补画；
+  /// - 蒙版显示（maskView）的 `beforeMask` 检查点：要看的局部调整自己的蒙版节点之前（几何、调色、
+  ///   前面的局部调整）的结果。拖渐变手柄、改这一项的组件时只重算它自己的蒙版节点（5c 手测 B2）。
+  ///   键 = 这些节点的指纹 + 快照 id + 源图身份 + 规范 frame + 输出 LOD。
+  /// 三者的结果都与从头渲染相同（retouch_checkpoint_test、coverage_cache_test、
+  /// mask_view_checkpoint_test），清单照样列出全部节点
   final bool cacheAcrossRenders;
   (int, ui.Image)? _retouched;
+  (int, ui.Image, ui.Image?)? _beforeMask;
   final _coverage = CoverageCache();
 
   /// 用上 `retouched` 检查点的次数（测试用）
   @visibleForTesting
   int debugRetouchedHits = 0;
+
+  /// 用上 `beforeMask` 检查点的次数（测试用）
+  @visibleForTesting
+  int debugBeforeMaskHits = 0;
 
   /// 覆盖率缓存的统计（测试用）
   @visibleForTesting
@@ -227,6 +236,9 @@ class DocRenderExecutor {
   void clearCache() {
     _retouched?.$2.dispose();
     _retouched = null;
+    _beforeMask?.$2.dispose();
+    _beforeMask?.$3?.dispose();
+    _beforeMask = null;
     _coverage.clear();
   }
 
@@ -535,6 +547,24 @@ class _Run {
     set(v);
   }
 
+  /// [local] 自己的蒙版节点（覆盖率、渐变、明亮度范围、组合）从第几个开始：它们在清单的末尾
+  static int _ownMaskStart(List<DocNode> nodes, NodeId local) {
+    var i = nodes.length;
+    while (i > 0) {
+      final own = switch (nodes[i - 1]) {
+        CoverageRasterNode(:final local) ||
+        CoverageWarpNode(:final local) ||
+        AnalyticMaskNode(:final local) ||
+        RangeMaskNode(:final local) => local,
+        MaskComposeNode(:final local) => local.id,
+        _ => null,
+      };
+      if (own != local) break;
+      i--;
+    }
+    return i;
+  }
+
   /// 修饰层及之前的节点（源图、降噪、修饰段）的个数
   static int _retouchPrefix(List<DocNode> nodes) {
     var i = 0;
@@ -560,8 +590,31 @@ class _Run {
           )
         : null;
     var start = 0;
+    // 蒙版显示：这个局部调整自己的蒙版节点之前的结果与上一次相同时直接取用（只用到它的尺寸和
+    // 调色后的图，见 _compose / _range）
+    final maskStart = tap.kind == DocTapKind.mask ? _ownMaskStart(nodes, tap.local!) : 0;
+    final maskKey = cache && maskStart > 0
+        ? Object.hash(
+            source.identity,
+            canonFrame.width,
+            canonFrame.height,
+            canonFrame.extent,
+            k,
+            supersample,
+            needDeveloped,
+            Object.hashAll([for (final n in nodes.take(maskStart)) Object.hash(n.id, n.fp)]),
+            Object.hashAll(doc.snapshots.keys),
+          )
+        : null;
     final hit = ex._retouched;
-    if (key != null && hit != null && hit.$1 == key) {
+    final maskHit = ex._beforeMask;
+    if (maskKey != null && maskHit != null && maskHit.$1 == maskKey) {
+      _image = maskHit.$2.clone();
+      _developed = maskHit.$3?.clone();
+      ex.debugBeforeMaskHits++;
+      executed.addAll(nodes.take(maskStart));
+      start = maskStart;
+    } else if (key != null && hit != null && hit.$1 == key) {
       _canon = hit.$2.clone();
       ex.debugRetouchedHits++;
       executed.addAll(nodes.take(prefix));
@@ -643,6 +696,11 @@ class _Run {
       if (key != null && i == prefix - 1) {
         ex._retouched?.$2.dispose();
         ex._retouched = (key, _canon!.clone());
+      }
+      if (maskKey != null && i == maskStart - 1) {
+        ex._beforeMask?.$2.dispose();
+        ex._beforeMask?.$3?.dispose();
+        ex._beforeMask = (maskKey, _image!.clone(), _developed?.clone());
       }
       // 几何之后不再需要规范空间的图
       if (n is GeometryWarpNode) _set(() => _canon, (v) => _canon = v, null);
