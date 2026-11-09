@@ -613,5 +613,8 @@
   "localUnknownItem": "无法识别的项（原样保留）",
   "localBrushAutoMaskPending": "随笔画保存，暂不生效（之后的版本支持）",
   "historyBrushRetouchOnly": "只恢复所选历史时刻的仿制、修复等修饰内容，不含调色",
-  "historyBrushSourceLabel": "源：{}"
+  "historyBrushSourceLabel": "源：{}",
+  "localPresetNew": "新建",
+  "localPresetNextNew": "下一笔会用这些设置新建一项",
+  "localPresetEditsCurrent": "强度和范围改的是选中的这一项（它的所有笔画一起变）"
 }

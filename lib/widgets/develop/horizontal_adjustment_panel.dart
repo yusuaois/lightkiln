@@ -54,6 +54,10 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
         return const PresetGrid();
       case DevelopTool.local:
         return const LocalPanel();
+      case DevelopTool.dodgeBurn:
+        return const PresetBrushSection(sponge: false);
+      case DevelopTool.sponge:
+        return const PresetBrushSection(sponge: true);
       case DevelopTool.watermark:
         return const WatermarkSection();
       case DevelopTool.lens:
@@ -217,6 +221,18 @@ class _ToolRail extends ConsumerWidget {
           tooltip: tr('local'),
           selected: selected == DevelopTool.local,
           onTap: () => onSelect(DevelopTool.local),
+        ),
+        _RailItem(
+          icon: Icons.tonality,
+          tooltip: tr('dodgeBurnTitle'),
+          selected: selected == DevelopTool.dodgeBurn,
+          onTap: () => onSelect(DevelopTool.dodgeBurn),
+        ),
+        _RailItem(
+          icon: Icons.water_drop,
+          tooltip: tr('spongeTitle'),
+          selected: selected == DevelopTool.sponge,
+          onTap: () => onSelect(DevelopTool.sponge),
         ),
         for (final (k, icon) in _retouchRail)
           _RailItem(

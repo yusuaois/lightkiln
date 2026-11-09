@@ -32,6 +32,8 @@ class _VerticalAdjustmentPanelState
     DevelopTool.detail,
     DevelopTool.preset,
     DevelopTool.local,
+    DevelopTool.dodgeBurn,
+    DevelopTool.sponge,
     for (final k in RetouchToolKind.values) k.tool,
     DevelopTool.lens,
     DevelopTool.sr,
@@ -118,6 +120,8 @@ class _VerticalAdjustmentPanelState
                   Tab(text: tr('detail'), height: 36),
                   Tab(text: tr("preset"), height: 36),
                   Tab(text: tr("local"), height: 36),
+                  Tab(text: tr('dodgeBurnTitle'), height: 36),
+                  Tab(text: tr('spongeTitle'), height: 36),
                   for (final k in RetouchToolKind.values)
                     Tab(text: tr(k.titleKey), height: 36),
                   Tab(text: tr("lens"), height: 36),
@@ -164,6 +168,8 @@ class _VerticalAdjustmentPanelState
           ),
           LazyBuild(builder: (_) => const PresetGrid()),
           LazyBuild(builder: (_) => const LocalPanel()),
+          LazyBuild(builder: (_) => const PresetBrushSection(sponge: false)),
+          LazyBuild(builder: (_) => const PresetBrushSection(sponge: true)),
           for (final k in RetouchToolKind.values)
             LazyBuild(builder: (_) => RetouchSection(tool: k)),
           LazyBuild(builder: (_) => const LensSection()),

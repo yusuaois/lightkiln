@@ -4,7 +4,7 @@
 // 拖动识别器先赢，onTapDown 永远不触发。overlay 必须从 onPanStart 自己开始一笔。
 //
 // 真实控件、真实手势识别、真实 DocumentNotifier：WidgetTester 合成触摸事件。局部调整画笔
-// （LocalMaskOverlay）、修饰工具（仿制）各测一遍。判据：笔画提交了，
+// （LocalMaskOverlay）、预设画笔（减淡）、修饰工具（仿制）各测一遍。判据：笔画提交了，
 // 并且从手指落下的位置开始（C 坐标）；落下后停 150 ms 再移动，结果相同；点一下也是一笔；
 // 仿制在点击时取样（onTapUp），拖动不会先取样再画。
 
@@ -25,6 +25,7 @@ import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
 
 /// overlay 的显示尺寸，与源图同比例：显示坐标 × 2 = C 坐标（没有几何）
 const _size = Size(400, 300);
@@ -154,9 +155,38 @@ void main() {
     });
   });
 
+  testWidgets('减淡：第一笔新建减淡局部调整并带着这一笔（一步撤销）；第二笔加到同一项', (tester) async {
+    await open(tester, const EditDocument(source: _grid));
+    await tester.pumpWidget(
+      _host(
+        c,
+        Consumer(
+          builder: (context, ref, _) => LocalMaskOverlay(
+            imageDisplaySize: _size,
+            commitPresetStroke: (s) => commitPresetStroke(ref, PresetBrush.dodge, s),
+          ),
+        ),
+      ),
+    );
+    final before = c.read(documentProvider).history.length;
+    await _touchStroke(tester);
+    final l = doc().locals.single;
+    expect(l.presetId, BrushToolPreset.dodgeId);
+    expect(l.paramValues!.valueOf('exposure'), greaterThan(0));
+    expect(l.components.whereType<LuminanceRangeComponent>(), hasLength(1));
+    final brush = l.components.whereType<BrushComponent>().single;
+    expectStartsAtDown(brush.strokes.single);
+    expect(c.read(documentProvider).history.length, before + 1, reason: '新建和第一笔是同一次编辑');
+
+    await _touchStroke(tester, holdMs: 150);
+    expect(doc().locals, hasLength(1));
+    expect(doc().locals.single.components.whereType<BrushComponent>().single.strokes, hasLength(2));
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   group('仿制', () {
     testWidgets('点击取样（onTapUp），之后快速拖动画一笔：偏移 = 源点 − 落点', (tester) async {
-      await open(tester, EditDocument(source: _grid));
+      await open(tester, const EditDocument(source: _grid));
       await tester.pumpWidget(
         _host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)),
       );
@@ -174,7 +204,7 @@ void main() {
     });
 
     testWidgets('取样按钮打开时拖动只取样（取在落点），不画', (tester) async {
-      await open(tester, EditDocument(source: _grid));
+      await open(tester, const EditDocument(source: _grid));
       await tester.pumpWidget(
         _host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)),
       );

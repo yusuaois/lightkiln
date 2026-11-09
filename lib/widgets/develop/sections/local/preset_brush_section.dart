@@ -1,0 +1,240 @@
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../core/document/document.dart';
+import '../../../../core/registry/registry.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_typography.dart';
+import '../../../../state/providers.dart';
+import '../shared.dart';
+import 'local_controls.dart';
+
+/// 减淡 / 加深 / 海绵：局部调整的画笔预设（D4、§3.1.5 ③）。
+///
+/// LR 式（2026-11-08 决定）：落笔时如果选中的不是同一预设（同一方向）生成的局部调整，就新建一个并选中；
+/// 强度和范围改的是当前这一项（它的所有笔画一起变，多涂只会让蒙版趋近 100%）；「新建」另起一项
+enum PresetBrush { dodge, burn, saturate, desaturate }
+
+extension PresetBrushSpec on PresetBrush {
+  BrushToolPreset get preset => switch (this) {
+    PresetBrush.dodge => _presetById(BrushToolPreset.dodgeId),
+    PresetBrush.burn => _presetById(BrushToolPreset.burnId),
+    PresetBrush.saturate || PresetBrush.desaturate => _presetById(BrushToolPreset.spongeId),
+  };
+
+  /// 参数的正负：减淡 +EV，加深 −EV；海绵加饱和 +，降饱和 −
+  double get sign => this == PresetBrush.burn || this == PresetBrush.desaturate ? -1 : 1;
+
+  bool get isSponge => this == PresetBrush.saturate || this == PresetBrush.desaturate;
+}
+
+BrushToolPreset _presetById(String id) =>
+    brushToolPresets.firstWhere((p) => p.id == id);
+
+@immutable
+class PresetBrushState {
+  final PresetBrush dodgeBurn;
+  final PresetBrush sponge;
+
+  /// 新建时的强度（绝对值）：减淡 / 加深的 EV，海绵的饱和度
+  final double ev;
+  final double saturation;
+  final LumPreset range;
+
+  const PresetBrushState({
+    this.dodgeBurn = PresetBrush.dodge,
+    this.sponge = PresetBrush.desaturate,
+    this.ev = 0.5,
+    this.saturation = 40,
+    this.range = LumPreset.midtones,
+  });
+
+  PresetBrushState copyWith({
+    PresetBrush? dodgeBurn,
+    PresetBrush? sponge,
+    double? ev,
+    double? saturation,
+    LumPreset? range,
+  }) => PresetBrushState(
+    dodgeBurn: dodgeBurn ?? this.dodgeBurn,
+    sponge: sponge ?? this.sponge,
+    ev: ev ?? this.ev,
+    saturation: saturation ?? this.saturation,
+    range: range ?? this.range,
+  );
+}
+
+class PresetBrushNotifier extends Notifier<PresetBrushState> {
+  @override
+  PresetBrushState build() => const PresetBrushState();
+  void set(PresetBrushState s) => state = s;
+}
+
+final presetBrushProvider =
+    NotifierProvider<PresetBrushNotifier, PresetBrushState>(PresetBrushNotifier.new);
+
+/// 当前工具对应的预设画笔（减淡 / 加深页、海绵页）；其他工具为 null
+final activePresetBrushProvider = Provider<PresetBrush?>((ref) {
+  final st = ref.watch(presetBrushProvider);
+  return switch (ref.watch(developToolProvider)) {
+    DevelopTool.dodgeBurn => st.dodgeBurn,
+    DevelopTool.sponge => st.sponge,
+    _ => null,
+  };
+});
+
+/// [l] 是不是 [b] 这支预设画笔（同一预设、同一方向）生成的
+bool isPresetLocal(LocalAdjustment l, PresetBrush b) {
+  if (l.isPlaceholder || l.presetId != b.preset.id) return false;
+  final key = b.preset.paramKey;
+  final v = key == null ? 0.0 : (l.paramValues?.valueOf(key) ?? 0);
+  // 海绵：加饱和 / 降饱和是同一个预设，按参数的正负区分
+  return !b.isSponge || v == 0 || v.sign == b.sign;
+}
+
+/// 提交一笔预设画笔：选中的是同一预设生成的局部调整就加到它里面，否则新建一个（带着这一笔，
+/// 同一次编辑）并选中
+void commitPresetStroke(WidgetRef ref, PresetBrush b, Stroke stroke) {
+  final doc = ref.read(documentProvider).doc;
+  if (doc == null) return;
+  final actions = LocalAdjustmentActions(ref);
+  final selected = ref.read(selectedLocalIdProvider);
+  final cur = selected == null ? null : doc.localById(selected);
+  if (cur != null && isPresetLocal(cur, b)) {
+    actions.addStroke(cur.id, stroke);
+    return;
+  }
+  final st = ref.read(presetBrushProvider);
+  actions.addFromPreset(
+    b.preset,
+    paramValue: b.sign * (b.isSponge ? st.saturation : st.ev),
+    range: b.isSponge ? null : st.range,
+    firstStroke: stroke,
+  );
+}
+
+/// 减淡 / 加深页和海绵页
+class PresetBrushSection extends ConsumerWidget {
+  final bool sponge;
+  const PresetBrushSection({super.key, required this.sponge});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final st = ref.watch(presetBrushProvider);
+    final n = ref.read(presetBrushProvider.notifier);
+    final brush = sponge ? st.sponge : st.dodgeBurn;
+    final selected = ref.watch(selectedLocalProvider);
+    final current = selected != null && isPresetLocal(selected, brush) ? selected : null;
+    final key = brush.preset.paramKey!;
+    final value = current == null
+        ? (sponge ? st.saturation : st.ev)
+        : (current.paramValues?.valueOf(key) ?? 0).abs();
+    final range = current == null
+        ? st.range
+        : switch (current.components.whereType<LuminanceRangeComponent>().firstOrNull?.curve) {
+            LumPresetCurve(:final preset) => preset,
+            _ => st.range,
+          };
+
+    void setValue(double v) {
+      if (current != null) {
+        LocalAdjustmentActions(ref).updateLocal(current.id, (l) => l.withParam(key, brush.sign * v));
+      } else {
+        n.set(sponge ? st.copyWith(saturation: v) : st.copyWith(ev: v));
+      }
+    }
+
+    void setRange(LumPreset r) {
+      n.set(st.copyWith(range: r));
+      if (current == null) return;
+      ref.read(documentProvider.notifier).apply(
+        (d) => d.updateLocal(current.id, (l) => l.copyWith(
+          components: [
+            for (final c in l.components)
+              if (c is LuminanceRangeComponent) c.copyWith(curve: LumPresetCurve(r)) else c,
+          ],
+        )),
+        labelKeys: [brush.preset.titleKey],
+      );
+    }
+
+    final modes = sponge
+        ? [(PresetBrush.saturate, 'spongeSaturate'), (PresetBrush.desaturate, 'spongeDesaturate')]
+        : [(PresetBrush.dodge, 'dodgeBurnDodge'), (PresetBrush.burn, 'dodgeBurnBurn')];
+
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionLabel(title: tr(sponge ? 'spongeTitle' : 'dodgeBurnTitle')),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Text(
+              tr(sponge ? 'spongeHint' : 'dodgeBurnHint'),
+              style: AppTypography.labelSmall.copyWith(color: AppColors.disabledText),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: SegmentedButton<PresetBrush>(
+              segments: [
+                for (final (b, k) in modes)
+                  ButtonSegment(value: b, label: Text(tr(k), style: AppTypography.labelSmall)),
+              ],
+              selected: {brush},
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              onSelectionChanged: (s) =>
+                  n.set(sponge ? st.copyWith(sponge: s.first) : st.copyWith(dodgeBurn: s.first)),
+            ),
+          ),
+          if (!sponge)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: SegmentedButton<LumPreset>(
+                segments: [
+                  ButtonSegment(value: LumPreset.shadows, label: Text(tr('dodgeBurnShadows'), style: AppTypography.labelSmall)),
+                  ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.labelSmall)),
+                  ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.labelSmall)),
+                ],
+                selected: {range},
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                onSelectionChanged: (s) => setRange(s.first),
+              ),
+            ),
+          DevelopSliderTile(
+            label: tr(sponge ? 'saturation' : 'dodgeBurnExposure'),
+            value: value,
+            min: 0,
+            max: sponge ? 100 : 2,
+            fractionDigits: sponge ? 0 : 2,
+            onChanged: setValue,
+          ),
+          const BrushStrokeSettings(showErase: true),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Text(
+              current == null ? tr('localPresetNextNew') : tr('localPresetEditsCurrent'),
+              style: AppTypography.labelSmall.copyWith(color: AppColors.disabledText),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: current == null
+                    ? null
+                    : () => ref.read(selectedLocalIdProvider.notifier).set(null),
+                icon: const Icon(Icons.add, size: 16),
+                label: Text(tr('localPresetNew')),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

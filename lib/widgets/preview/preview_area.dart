@@ -21,6 +21,7 @@ import 'crop_overlay.dart';
 import 'crop_panel.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../develop/sections/local/local_mask_overlay.dart';
+import '../develop/sections/local/preset_brush_section.dart';
 import '../../retouch/retouch_overlay.dart';
 import '../../retouch/retouch_tool_state.dart';
 import 'multi_pass_preview.dart';
@@ -453,6 +454,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     final cropEditMode = ref.watch(cropEditModeProvider);
 
     final retouchTool = ref.watch(activeRetouchToolProvider);
+    final presetBrush = ref.watch(activePresetBrushProvider);
 
     // 修饰工具（工具栏选中时）优先；否则选中一个局部调整时显示它的 overlay
     // （手柄、画笔、主体 / 智能选区、蒙版）
@@ -464,6 +466,20 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           content,
           Positioned.fill(
             child: RetouchOverlay(imageDisplaySize: displaySize, tool: retouchTool),
+          ),
+        ],
+      );
+    } else if (presetBrush != null && !cropEditMode) {
+      // 减淡 / 加深 / 海绵：局部调整的预设画笔，一笔交给 commitPresetStroke
+      result = Stack(
+        fit: StackFit.expand,
+        children: [
+          content,
+          Positioned.fill(
+            child: LocalMaskOverlay(
+              imageDisplaySize: displaySize,
+              commitPresetStroke: (s) => commitPresetStroke(ref, presetBrush, s),
+            ),
           ),
         ],
       );
@@ -740,7 +756,8 @@ class _ZoomableViewState extends State<_ZoomableView> {
   /// 单指在画面上画东西的工具（局部调整、修饰工具）激活时，单指不平移（双指缩放照常）
   bool get _panEnabled =>
       widget.ref.read(selectedLocalIdProvider) == null &&
-      widget.ref.read(activeRetouchToolProvider) == null;
+      widget.ref.read(activeRetouchToolProvider) == null &&
+      widget.ref.read(activePresetBrushProvider) == null;
 
   @override
   void initState() {
