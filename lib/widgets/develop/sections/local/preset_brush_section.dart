@@ -9,6 +9,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../state/providers.dart';
 import '../shared.dart';
 import 'local_controls.dart';
+import 'local_section.dart';
 
 /// 减淡 / 加深 / 海绵：局部调整的画笔预设（D4、§3.1.5 ③）。
 ///
@@ -83,6 +84,17 @@ final activePresetBrushProvider = Provider<PresetBrush?>((ref) {
     _ => null,
   };
 });
+
+/// 这一页（减淡 / 加深页或海绵页）的画笔里，生成 [l] 的那一支；不是这一页的项时为 null
+PresetBrush? presetBrushOf(LocalAdjustment l, {required bool sponge}) {
+  final pages = sponge
+      ? const [PresetBrush.saturate, PresetBrush.desaturate]
+      : const [PresetBrush.dodge, PresetBrush.burn];
+  for (final b in pages) {
+    if (isPresetLocal(l, b)) return b;
+  }
+  return null;
+}
 
 /// [l] 是不是 [b] 这支预设画笔（同一预设、同一方向）生成的
 bool isPresetLocal(LocalAdjustment l, PresetBrush b) {
@@ -163,6 +175,28 @@ class PresetBrushSection extends ConsumerWidget {
         ? [(PresetBrush.saturate, 'spongeSaturate'), (PresetBrush.desaturate, 'spongeDesaturate')]
         : [(PresetBrush.dodge, 'dodgeBurnDodge'), (PresetBrush.burn, 'dodgeBurnBurn')];
 
+    // 这一页画出来的项（减淡和加深、加饱和和降饱和都列出）：选中哪一项，强度和范围就改哪一项，
+    // 并切到它的方向（之后的笔画加到它里面）
+    final locals = ref.watch(
+      documentProvider.select((s) => s.doc?.locals ?? const <LocalAdjustment>[]),
+    );
+    final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
+    final selectedId = ref.watch(selectedLocalIdProvider);
+    final items = [
+      for (var i = 0; i < locals.length; i++)
+        if (presetBrushOf(locals[i], sponge: sponge) != null) i,
+    ];
+
+    void select(LocalAdjustment l) {
+      if (l.id == selectedId) {
+        ref.read(selectedLocalIdProvider.notifier).set(null);
+        return;
+      }
+      ref.read(selectedLocalIdProvider.notifier).set(l.id);
+      final b = presetBrushOf(l, sponge: sponge)!;
+      n.set(sponge ? st.copyWith(sponge: b) : st.copyWith(dodgeBurn: b));
+    }
+
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -175,6 +209,18 @@ class PresetBrushSection extends ConsumerWidget {
               style: AppTypography.labelSmall.copyWith(color: AppColors.disabledText),
             ),
           ),
+          if (items.isNotEmpty) ...[
+            for (final i in items)
+              LocalRow(
+                key: ValueKey(locals[i].id),
+                locals: locals,
+                index: i,
+                isSelected: locals[i].id == selectedId,
+                readOnly: readOnly,
+                onTap: () => select(locals[i]),
+              ),
+            const SizedBox(height: 4),
+          ],
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
             child: SegmentedButton<PresetBrush>(

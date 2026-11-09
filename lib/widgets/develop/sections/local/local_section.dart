@@ -45,7 +45,7 @@ class LocalPanel extends ConsumerWidget {
               ),
             ),
           for (var i = 0; i < locals.length; i++)
-            _LocalRow(
+            LocalRow(
               locals: locals,
               index: i,
               isSelected: locals[i].id == selectedId,
@@ -140,16 +140,23 @@ IconData localIcon(LocalAdjustment l) {
   return Icons.layers_outlined;
 }
 
-class _LocalRow extends ConsumerWidget {
+/// 局部调整列表的一行：图标、名字（空名按默认名显示）、改名、显隐、删除。局部调整面板和减淡 / 加深、
+/// 海绵面板共用
+class LocalRow extends ConsumerWidget {
   final List<LocalAdjustment> locals;
   final int index;
   final bool isSelected;
   final bool readOnly;
-  const _LocalRow({
+
+  /// 点这一行（默认：选中 / 取消选中）
+  final VoidCallback? onTap;
+  const LocalRow({
+    super.key,
     required this.locals,
     required this.index,
     required this.isSelected,
     required this.readOnly,
+    this.onTap,
   });
 
   @override
@@ -165,12 +172,13 @@ class _LocalRow extends ConsumerWidget {
       child: InkWell(
         onTap: placeholder
             ? null
-            : () {
-                ref
-                    .read(selectedLocalIdProvider.notifier)
-                    .set(isSelected ? null : local.id);
-                SamSession.instance.resetPoints();
-              },
+            : onTap ??
+                  () {
+                    ref
+                        .read(selectedLocalIdProvider.notifier)
+                        .set(isSelected ? null : local.id);
+                    SamSession.instance.resetPoints();
+                  },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           color: isSelected ? AppColors.subtleBorder : Colors.transparent,
