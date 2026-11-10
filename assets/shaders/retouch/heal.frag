@@ -21,8 +21,10 @@
 //   1 归一化：画布 = 金字塔某一层（uMembrane，尺寸 uAux）。输出 (rgb / a, 1)；a = 0 时取 0.5 灰。
 //   2 应用：画布 = 修饰段画布。输出预乘 (clamp(M_T + D′)·a, a)，a = cov·opacity。
 //     源落在源图外时 D = 0（只用 M_T 填）。
-//   3 饱和：画布 = 金字塔某一层（uMembrane，尺寸 uAux），刚由下一层 2×2 盒式缩小得到。输出预乘
-//     (c·a', a')，c = rgb / a，a' = min(1, 4a)：块里有一个已知像素就算已知，颜色 = 已知像素的平均。
+//   3 推（缩小 + 饱和）：画布 = 金字塔下一层（尺寸 uAux），uMembrane = 上一层（尺寸 uSrcLimit.xy）。
+//     每个像素读上一层对应的 2×2 纹素（奇数边时最后一列 / 行钳到边上，重复读一次），预乘值求平均
+//     得 (rgb, a)，输出预乘 (c·a', a')，c = rgb / a，a' = min(1, 4a)：块里有一个已知像素就算已知，
+//     颜色 = 已知像素的平均。
 //     不饱和时权重随层级被平均稀释，长笔画内部的颜色几乎全来自很粗的层（大范围的平均），跨过不同
 //     颜色的区域时发灰（5c 手测 C4）。
 //
@@ -33,7 +35,7 @@
 //   uSourceMembrane 模式 2：M_S（不透明），覆盖与 uCovFrame 相同的局部 uv
 //   uOffset         x, y = 取样偏移（段画布像素，源 = 目标 + 偏移）；z = opacity；w = 模式
 //   uCovFrame       覆盖率 / 膜在段画布上的位置：left, top, width, height
-//   uSrcLimit       有效源图在段画布上的范围：left, top, right, bottom
+//   uSrcLimit       模式 2：有效源图在段画布上的范围：left, top, right, bottom；模式 3：xy = 上一层尺寸
 //   uInSize         uInput 的像素尺寸
 //   uAux            模式 1 / 3：画布尺寸；模式 2：x = 色度限幅 k（sRGB 编码值的单位）
 //
@@ -91,8 +93,17 @@ void main() {
     }
 
     if (mode > 2.5) {
-        // 饱和：a' = min(1, 4a)
-        vec4 m = texture(uMembrane, fc / max(uAux, vec2(1.0)));
+        // 推：上一层 2×2 纹素的预乘平均，再饱和 a' = min(1, 4a)
+        vec2 fine = max(uSrcLimit.xy, vec2(1.0));
+        vec2 base = floor(fc) * 2.0 + vec2(0.5);
+        vec4 m = vec4(0.0);
+        for (int dy = 0; dy < 2; dy++) {
+            for (int dx = 0; dx < 2; dx++) {
+                vec2 t = min(base + vec2(float(dx), float(dy)), fine - vec2(0.5));
+                m += texture(uMembrane, t / fine);
+            }
+        }
+        m *= 0.25;
         if (m.a < 0.5 / 255.0) {
             fragColor = vec4(0.0);
             return;

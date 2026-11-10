@@ -68,7 +68,12 @@ final class HealToolRuntime extends RetouchToolRuntime {
       u.vec4('uOffset', o.x, o.y, 1, mode);
       u.vec4('uCovFrame', rect.left, rect.top, rect.width, rect.height);
       final lim = ctx.sourcePixels;
-      u.vec4('uSrcLimit', lim.left, lim.top, lim.right, lim.bottom);
+      if (mode == 3) {
+        // 推：uSrcLimit.xy = 上一层尺寸（membrane 就是上一层）
+        u.vec4('uSrcLimit', membrane.width.toDouble(), membrane.height.toDouble(), 0, 0);
+      } else {
+        u.vec4('uSrcLimit', lim.left, lim.top, lim.right, lim.bottom);
+      }
       u.vec2('uInSize', ctx.input.width.toDouble(), ctx.input.height.toDouble());
       u.vec2('uAux', auxX, auxY);
       u.sampler('uInput', ctx.input, filterQuality: ui.FilterQuality.low);
@@ -80,6 +85,10 @@ final class HealToolRuntime extends RetouchToolRuntime {
     }
 
     final temps = <ui.Image>[];
+    // 推到第几层就够了：笔画（含抗锯齿边）里最大的正方形边长 ≤ (R + 2)·√2，块边长 2^j 超过它时
+    // 每个块都含有笔画外的像素（frame 里笔画外的像素都是已知的）
+    final rCanvas = s.stroke.radius * math.max(ctx.scaleX, 1e-9);
+    final topLevel = (math.log(math.max(2.0, (rCanvas + 2) * math.sqrt2)) / math.ln2).ceil() + 1;
 
     /// 外一圈（模式 0：目标；模式 4：源）的膜，修复 frame 大小、不透明
     Future<ui.Image> membrane(double boundaryMode) async {
@@ -88,20 +97,16 @@ final class HealToolRuntime extends RetouchToolRuntime {
         await shaderToImage(base(boundaryMode, covImg, covImg, 0, 0).shader, w, h),
       ];
       temps.add(levels.first);
-      // ② 推：逐级盒式缩小到 ≤ 2×2，每级把权重饱和到 min(1, 4w)
-      while (levels.last.width > 2 || levels.last.height > 2) {
+      // ② 推：逐级 2×2 盒式缩小并把权重饱和到 min(1, 4w)（一个 pass），到 ≤ 2×2，或者到块已经
+      //    比笔画宽（[topLevel]：那一层每个块都含有笔画外的像素，饱和后处处已知，更粗的层不影响结果）
+      while ((levels.last.width > 2 || levels.last.height > 2) && levels.length <= topLevel) {
         final l = levels.last;
-        final half = await resizeImage(
-          l,
-          math.max(1, (l.width + 1) ~/ 2),
-          math.max(1, (l.height + 1) ~/ 2),
-        );
+        final nw = math.max(1, (l.width + 1) ~/ 2), nh = math.max(1, (l.height + 1) ~/ 2);
         final next = await shaderToImage(
-          base(3, half, covImg, half.width.toDouble(), half.height.toDouble()).shader,
-          half.width,
-          half.height,
+          base(3, l, covImg, nw.toDouble(), nh.toDouble()).shader,
+          nw,
+          nh,
         );
-        half.dispose();
         temps.add(next);
         levels.add(next);
       }
@@ -112,7 +117,8 @@ final class HealToolRuntime extends RetouchToolRuntime {
         top.width,
         top.height,
       );
-      // ④ 拉：放大上一层（不透明）作底，再把本层的预乘值 srcOver 叠上去
+      // ④ 拉：上一层（不透明）正好放大 2 倍作底（与推的 2×2 块对齐；奇数边多出的一行 / 一列在画布
+      //    外），再把本层的预乘值 srcOver 叠上去
       for (var i = levels.length - 2; i >= 0; i--) {
         final l = levels[i];
         final coarse = filled;
@@ -120,7 +126,7 @@ final class HealToolRuntime extends RetouchToolRuntime {
           c.drawImageRect(
             coarse,
             ui.Rect.fromLTWH(0, 0, coarse.width.toDouble(), coarse.height.toDouble()),
-            ui.Rect.fromLTWH(0, 0, l.width.toDouble(), l.height.toDouble()),
+            ui.Rect.fromLTWH(0, 0, 2.0 * coarse.width, 2.0 * coarse.height),
             ui.Paint()..filterQuality = ui.FilterQuality.low,
           );
           c.drawImage(l, ui.Offset.zero, ui.Paint());
