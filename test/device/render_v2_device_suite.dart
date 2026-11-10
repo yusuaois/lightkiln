@@ -15,7 +15,8 @@
 //   sampler      sampler 绑定（坐标图，看 shader 读的是哪张图、哪个纹素）
 //   raster       统一光栅化器（笔尖横截面、flow < 1 累积与 Dart 参考、笔画合成）；涂抹中的示意
 //                （LiveStrokeRaster：连续折线、横截面）
-//   retouch      修饰层语义（仿制链、依赖分段、历史画笔、层不透明度、污点修复选源）
+//   retouch      修饰层语义（仿制链、依赖分段、历史画笔、层不透明度、污点修复选源）；修复的膜插值、
+//                颜色模型（PS 式 + 色度限幅）、污点修复选源（就近、不压在瑕疵上）
 //   consistency  §3.1.6 ①②③（结构、同 LOD、跨 LOD）
 //   alignment    对齐矩阵（日常 96 种）
 //   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
@@ -28,6 +29,8 @@ import '../render/v2/alignment_matrix_test.dart' as alignment;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
+import '../render/v2/heal_color_test.dart' as heal_color;
+import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
 import '../render/v2/mask_view_checkpoint_test.dart' as mask_checkpoint;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
@@ -36,19 +39,27 @@ import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
+import '../retouch/spot_heal_search_test.dart' as spot_search;
 
 const _suite = String.fromEnvironment('SUITE');
 
 const _groups = <String, void Function()>{
   'sampler': sampler.main,
   'raster': _raster,
-  'retouch': retouch.main,
+  'retouch': _retouch,
   'consistency': consistency.main,
   'alignment': alignment.main,
   'crop': crop.main,
   'cache': _cache,
   'mask': _mask,
 };
+
+void _retouch() {
+  group('semantics', retouch.main);
+  group('healMembrane', heal_membrane.main);
+  group('healColor', heal_color.main);
+  group('spotSearch', spot_search.main);
+}
 
 void _raster() {
   group('rasterizer', raster.main);
