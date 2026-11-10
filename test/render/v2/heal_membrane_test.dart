@@ -69,8 +69,8 @@ void main() {
                   stroke: strokeOf('s_long', [for (var t = 90.0; t <= 422; t += 8) Vec2(t, t)], radius: 24, hardness: 0.8),
                   toolId: tool,
                   toolVersion: 1,
-                  // 源沿着色带挪一段（仍在深绿带里）
-                  data: tool == 'heal' ? const OffsetToolData(Vec2(-40, 40)) : const SpotHealData(offset: Vec2(-40, 40)),
+                  // 源沿着色带挪一段（仍在深绿带里；横穿色带时源会把浅灰带过来，那是对的）
+                  data: tool == 'heal' ? const OffsetToolData(Vec2(60, 60)) : const SpotHealData(offset: Vec2(60, 60)),
                 ),
               ],
             ),

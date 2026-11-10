@@ -161,7 +161,7 @@ void main() {
     u.sampler('uInput', coord, filterQuality: ui.FilterQuality.low);
     u.sampler('uCoverage', zero);
     u.sampler('uMembrane', full);
-    u.sampler('uSourceLow', full);
+    u.sampler('uSourceMembrane', full);
     final px = await _draw(const ui.Rect.fromLTWH(0, 0, _w * 1.0, _h * 1.0), u);
     for (final (x, y) in probes) {
       expect(_px(px, x, y), [x, y, 0x40, 255], reason: '($x, $y)');

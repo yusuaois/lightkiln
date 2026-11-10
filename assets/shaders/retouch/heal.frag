@@ -1,42 +1,47 @@
-// heal.frag —— 修复 / 污点修复笔画（§3.1.8）
+// heal.frag —— 修复 / 污点修复笔画（§3.1.8，颜色模型见 §3.5.16）
 //
-//   out = mix(T, M + detail, cov·opacity)
+//   out = mix(T, M_T + D′, cov·opacity)
 //   T(p)    目标 = in(p)；S(p) = 源 = in(p + offset)
-//   M       目标外一圈（覆盖率 = 0、在 halo 内）的颜色向笔画内部的平滑插值（膜插值）。Dart 侧用
-//           推拉金字塔求，推的每一步把权重饱和到 min(1, 4a)（模式 3），见 lib/retouch/heal_tool.dart
-//   detail  源的**亮度**细节：lum(S) − lum(S_low)，S_low 是源窗口的低通（盒式金字塔 + 双线性），
-//           三个通道加同一个值
+//   M_T     目标外一圈（覆盖率 = 0、在 halo 内）的颜色向笔画内部的平滑插值（膜插值）；
+//   M_S     源外一圈（同样的形状平移 offset）的膜。两张膜都由 Dart 侧用推拉金字塔求，推的每一步把
+//           权重饱和到 min(1, 4a)（模式 3），见 lib/retouch/heal_tool.dart
+//   D       源相对它自己外一圈的偏差 S − M_S；D′ = 亮度(D) + 限幅(色度(D), k)
 //
-// 颜色只来自目标周围（M），源只贡献亮度纹理，所以源跨过另一种颜色的物体时不会把颜色带进来。
-// v1 的 healing.frag 逐 dab 采 12 个边界点做逐通道的颜色平移，源落在青色圆盘边上时，修复区域里
-// 出现大片红 / 青伪色（S8 G1）；污点修复的射线填充在网格交叉处留下放射状条纹（S8 G2）。
-// 在笔画边缘 cov → 0，结果 → T，没有接缝。
+// M_T + D 就是 PS 修复画笔 / 泊松融合的做法：源的纹理（含颜色）原样带过来，边界颜色和目标对齐
+// （笔画外一圈上 M_T = T、M_S = S，所以 M_T + D = T，边缘无缝）。纯泊松在源跨过另一种颜色的物体时
+// 会把那种颜色整块带进来（S8 G1 的红 / 青伪色同一类）；所以 D 的色度部分（D 减去它的亮度，三个
+// 通道的向量）长度限制在 k（uAux.x，默认 0.03 ≈ 7.6 / 255）以内：树叶、布料这类细的颜色纹理基本
+// 都在 k 以内，大块的异色只剩亮度。亮度部分不限。
+// 5b / 5c 只带源的亮度细节（颜色全来自 M_T），彩色纹理被压平（§3.5.13 第 1 条、5c 手测 C4）。
 //
 // 四种模式（uOffset.w）：
-//   0 边界：画布 = 修复 frame（覆盖率图自己的像素）。输出预乘 (T·w, w)，w = 1（笔画外）或 0。
-//     推拉金字塔对预乘值做盒式平均，正好是按 w 加权的 T 平均。
+//   0 / 4 边界：画布 = 修复 frame（覆盖率图自己的像素）。输出预乘 (X·w, w)，w = 1（笔画外）或 0；
+//     X = T（模式 0），或 X = S（模式 4，同一个位置平移 offset）。推拉金字塔对预乘值做盒式平均，
+//     正好是按 w 加权的 X 平均。
 //   1 归一化：画布 = 金字塔某一层（uMembrane，尺寸 uAux）。输出 (rgb / a, 1)；a = 0 时取 0.5 灰。
-//   2 应用：画布 = 修饰段画布。输出预乘 (clamp(M + detail)·a, a)，a = cov·opacity。
-//     源落在源图外时 detail = 0（只用膜填）。
+//   2 应用：画布 = 修饰段画布。输出预乘 (clamp(M_T + D′)·a, a)，a = cov·opacity。
+//     源落在源图外时 D = 0（只用 M_T 填）。
 //   3 饱和：画布 = 金字塔某一层（uMembrane，尺寸 uAux），刚由下一层 2×2 盒式缩小得到。输出预乘
 //     (c·a', a')，c = rgb / a，a' = min(1, 4a)：块里有一个已知像素就算已知，颜色 = 已知像素的平均。
 //     不饱和时权重随层级被平均稀释，长笔画内部的颜色几乎全来自很粗的层（大范围的平均），跨过不同
 //     颜色的区域时发灰（5c 手测 C4）。
 //
 // 输入
-//   uInput      段输入（sRGB 编码，预乘 alpha = 1）。Dart 侧用 FilterQuality.low 绑定
-//   uCoverage   这一笔的覆盖率（预乘白色，读 .a），在段画布的 uCovFrame 矩形里
-//   uMembrane   模式 1：金字塔层；模式 2：拉回到修复 frame 的膜（不透明）
-//   uSourceLow  模式 2：源窗口（uCovFrame 平移 offset）的低通，覆盖与 uCovFrame 相同的局部 uv
-//   uOffset     x, y = 取样偏移（段画布像素，源 = 目标 + 偏移）；z = opacity；w = 模式
-//   uCovFrame   覆盖率 / 膜在段画布上的位置：left, top, width, height
-//   uSrcLimit   有效源图在段画布上的范围：left, top, right, bottom
-//   uInSize     uInput 的像素尺寸；uAux 模式 1 的画布尺寸
+//   uInput          段输入（sRGB 编码，预乘 alpha = 1）。Dart 侧用 FilterQuality.low 绑定
+//   uCoverage       这一笔的覆盖率（预乘白色，读 .a），在段画布的 uCovFrame 矩形里
+//   uMembrane       模式 1 / 3：金字塔层；模式 2：拉回到修复 frame 的 M_T（不透明）
+//   uSourceMembrane 模式 2：M_S（不透明），覆盖与 uCovFrame 相同的局部 uv
+//   uOffset         x, y = 取样偏移（段画布像素，源 = 目标 + 偏移）；z = opacity；w = 模式
+//   uCovFrame       覆盖率 / 膜在段画布上的位置：left, top, width, height
+//   uSrcLimit       有效源图在段画布上的范围：left, top, right, bottom
+//   uInSize         uInput 的像素尺寸
+//   uAux            模式 1 / 3：画布尺寸；模式 2：x = 色度限幅 k（sRGB 编码值的单位）
 //
 // 坐标约定：画布像素中心 = FlutterFragCoord（S1）。
-// 颜色空间：膜插值在 **sRGB 编码值**上做；亮度 = sRGB 编码值的 BT.709 加权和（与 v1 修复画笔、
-//   范围蒙版的约定相同）；结果钳到 [0, 1]。
-// 保护：尺寸下限 1；纹理坐标钳到纹素中心范围内；归一化时 a 下限 1/255；所有输出钳到 [0, 1]。
+// 颜色空间：膜插值、D、限幅都在 **sRGB 编码值**上做；亮度 = sRGB 编码值的 BT.709 加权和（与 v1
+//   修复画笔、范围蒙版的约定相同），色度 = 三个通道各减去亮度；结果钳到 [0, 1]。
+// 保护：尺寸下限 1；纹理坐标钳到纹素中心范围内；归一化 / 饱和时 a 下限 1/255；色度长度下限
+//   1e-6 再除；k 钳到 ≥ 0；所有输出钳到 [0, 1]。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -51,7 +56,7 @@ uniform vec2 uAux;
 uniform sampler2D uInput;
 uniform sampler2D uCoverage;
 uniform sampler2D uMembrane;
-uniform sampler2D uSourceLow;
+uniform sampler2D uSourceMembrane;
 
 out vec4 fragColor;
 
@@ -73,13 +78,15 @@ void main() {
     vec2 fc = FlutterFragCoord().xy;
     float mode = uOffset.w;
 
-    if (mode < 0.5) {
-        // 边界：fc 是修复 frame 里的像素
+    if (mode < 0.5 || mode > 3.5) {
+        // 边界：fc 是修复 frame 里的像素；模式 4 取源（平移 offset）
         vec2 frameSize = max(uCovFrame.zw, vec2(1.0));
         float cov = texture(uCoverage, fc / frameSize).a;
         float w = cov < 0.5 / 255.0 ? 1.0 : 0.0;
-        vec3 t = sampleInput(fc + uCovFrame.xy);
-        fragColor = vec4(t * w, w);
+        vec2 at = fc + uCovFrame.xy;
+        if (mode > 3.5) at += uOffset.xy;
+        vec3 x = sampleInput(at);
+        fragColor = vec4(x * w, w);
         return;
     }
 
@@ -112,11 +119,17 @@ void main() {
         return;
     }
     vec2 s = fc + uOffset.xy;
-    float detail = 0.0;
+    vec3 d = vec3(0.0);
     if (sourceValid(s)) {
-        detail = luma(sampleInput(s)) - luma(clamp(texture(uSourceLow, local).rgb, 0.0, 1.0));
+        d = sampleInput(s) - clamp(texture(uSourceMembrane, local).rgb, 0.0, 1.0);
+        float dl = luma(d);
+        vec3 dc = d - vec3(dl);
+        float len = length(dc);
+        float k = max(uAux.x, 0.0);
+        if (len > k) dc *= k / max(len, 1e-6);
+        d = vec3(dl) + dc;
     }
-    vec3 m = clamp(texture(uMembrane, local).rgb, 0.0, 1.0);
-    vec3 healed = clamp(m + vec3(detail), 0.0, 1.0);
+    vec3 mt = clamp(texture(uMembrane, local).rgb, 0.0, 1.0);
+    vec3 healed = clamp(mt + d, 0.0, 1.0);
     fragColor = vec4(healed * a, a);
 }

@@ -19,7 +19,9 @@
 //
 // 预期不同（S8 记下的旧渲染器缺陷，新管线不复现，§3.5.10「对 5a」第 2 条）：
 // - G1 修复画笔的红 / 青伪色：修复区域里每个改动过的像素，在 Lab 的 (a*, b*) 平面上离「周围一圈
-//   出现过的颜色」的距离，95% 分位 ≤ 12（新管线的颜色只来自目标周围，见 heal.frag）；
+//   出现过的颜色」的距离，95% 分位 ≤ 15（§3.5.16）。原判据 ≤ 12 是按 5b 的「颜色只来自目标周围」
+//   定的；现在修复按 PS 式把源的纹理（含颜色）带过来，本来就会出现周围没有的颜色，只是色度偏差
+//   限幅到 k = 0.03（heal.frag）。旧渲染器的整块伪色 35.2 仍然远超这个判据（见最后一个用例）；
 // - G2 污点修复的放射状条纹：单击的污点，在半径 0.6r 的圆上数暗的局部极小（比中位数暗 8 以上），
 //   不超过 4 个（网格交叉处最多 4 条线穿过）；
 // - pixel_history_no_snapshot：v1 与 v2 都不生效（快照缺失），按全局判据比较。
@@ -348,6 +350,10 @@ double falseColor(Rgba8 im, List<bool> changed, ui.Rect rect) {
   return ds[((ds.length - 1) * 0.95).round()];
 }
 
+
+/// G1 伪色判据（95% 分位，Lab (a*, b*) 距离）。12 → 15：§3.5.16，PS 式修复本来就会带入源的颜色
+const double _g1Limit = 15;
+
 void main() {
   late ShaderRegistry shaders;
   late ui.Image source;
@@ -675,7 +681,7 @@ void main() {
           worstFc = math.max(worstFc, falseColor(mine, changed, rect));
         }
         if (worstFc > 0) report.add('修复区域的颜色离周围最远（95% 分位）${worstFc.toStringAsFixed(1)}');
-        check(worstFc, lessThanOrEqualTo(12), reason: '$name：G1 伪色 $worstFc');
+        check(worstFc, lessThanOrEqualTo(_g1Limit), reason: '$name：G1 伪色 $worstFc');
         final r1 = await renderV1(withoutMarks(v1, _retouchIds));
         addEdited(dilate(union(threshold(maxDelta(golden, r1), 2), threshold(maxDelta(mine, r2), 2)), w, h, 3));
       }
@@ -926,7 +932,7 @@ void main() {
     }
     // ignore: avoid_print
     print('G1 黄金样本：$g1');
-    expect(g1, greaterThan(12), reason: '黄金样本应当有 G1 伪色');
+    expect(g1, greaterThan(_g1Limit), reason: '黄金样本应当有 G1 伪色');
 
     // G2：pixel_spot_heal（条纹出现在 V 形笔画穿过网格线的地方）
     final sdoc = migrateFixtureModel('pixel_spot_heal').document;

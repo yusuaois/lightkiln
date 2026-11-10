@@ -142,7 +142,7 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ],
   ShaderId.retouchHeal: const [
     'uOffset', 'uCovFrame', 'uSrcLimit', 'uInSize', 'uAux', 'uInput', 'uCoverage', 'uMembrane', //
-    'uSourceLow',
+    'uSourceMembrane',
   ],
   ShaderId.retouchHistory: const ['uCovFrame', 'uSize', 'uOpacity', 'uSnapshot', 'uCoverage'],
 };
@@ -156,6 +156,6 @@ const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.rangeMask: ['uImage'],
   ShaderId.localApply: ['uInput', 'uCoverage'],
   ShaderId.retouchClone: ['uInput', 'uCoverage'],
-  ShaderId.retouchHeal: ['uInput', 'uCoverage', 'uMembrane', 'uSourceLow'],
+  ShaderId.retouchHeal: ['uInput', 'uCoverage', 'uMembrane', 'uSourceMembrane'],
   ShaderId.retouchHistory: ['uSnapshot', 'uCoverage'],
 };
