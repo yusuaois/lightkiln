@@ -4,12 +4,20 @@ import 'dart:typed_data';
 import '../core/document/stroke.dart';
 import '../core/geometry/raster_frame.dart';
 import '../core/geometry/vec.dart';
+import 'retouch_runtime.dart';
 
-/// 污点修复的自动选源（§3.1.8 `resolveOnCommit`）：在这一笔下面的 retouched 图（低分辨率读回，
-/// [rgba] 覆盖 [frame]）上搜索取样偏移，按「目标外一圈」与「候选外一圈」的**亮度细节**
-/// （亮度减去半径约一个笔尖的盒式平均）的平均 SSD 打分，返回偏移（C 像素，源 = 目标 + 偏移）。
-/// 只比细节是因为修复的颜色来自目标周围（`heal.frag` 的膜），源只贡献亮度纹理：背景的颜色渐变
-/// 不该影响选源，细线、纹理要对齐。
+/// 污点修复的自动选源（§3.1.8 `resolveOnCommit`，§3.5.16 决定 C）：在这一笔下面的 retouched 图
+/// （低分辨率读回，[rgba] 覆盖 [frame]）上搜索取样偏移，返回偏移（C 像素，源 = 目标 + 偏移）。
+///
+/// 打分 =（「目标外一圈」与「候选外一圈」**亮度细节**的平均 SSD + 源笔画内部细节能量超出目标外一圈
+/// 的部分）×（1 + 0.02·距离 / 外包半径）。亮度细节 = 亮度减去半径约一个笔尖的盒式平均：修复的
+/// 边界颜色由膜对齐（`heal.frag` 的 M_T − M_S），背景的颜色渐变不该影响选源，细线、纹理要对齐。
+/// 内部能量那一项：外一圈相似、内部却有枝条、叶片这类强纹理的位置不选（修复会把源内部的纹理整个
+/// 带过去，平滑区域里就是一串碎点，5c 手测 C4）。
+///
+/// 候选要求：源笔画连同它外一圈（修复的 halo，求源的膜 M_S 时用）不压在目标笔画上，按笔画足迹
+/// （到折线的距离）判断。以前按外包框判断，斜的长笔画外包框很大，只能选很远的地方（实测左塔尖
+/// 那一笔选到 1050 px 外）；源的外一圈压在瑕疵上时 S + M_T − M_S 会把瑕疵反着带进来。
 ///
 /// 两级搜索：先在半径 `max(8·外包, 64 px)` 的圆里按半个笔尖半径的步长遍历全部偏移（周期性的纹理，
 /// 例如网格，能找到对齐的位置），再在最好的 5 个候选周围按 1 像素细化。纯函数、确定性：
@@ -30,6 +38,8 @@ Vec2? searchSpotHealOffset({
   if (pts.isEmpty) return null;
   final r = math.max(1.0, stroke.radius * math.sqrt(sx * sy));
   final band = math.max(2.0, 0.5 * r);
+  // 修复的 halo（源的膜从这一圈求）
+  final halo = healHalo(stroke) * math.sqrt(sx * sy);
 
   double distToPolyline(double x, double y) {
     final p = Vec2(x, y);
@@ -52,7 +62,7 @@ Vec2? searchSpotHealOffset({
     maxX = math.max(maxX, p.x);
     maxY = math.max(maxY, p.y);
   }
-  final pad = r + band;
+  final pad = r + math.max(band, halo);
   final x0 = math.max(0, (minX - pad).floor()), y0 = math.max(0, (minY - pad).floor());
   final x1 = math.min(w - 1, (maxX + pad).ceil()), y1 = math.min(h - 1, (maxY + pad).ceil());
   // 目标外一圈（搜索图的像素索引）
@@ -88,22 +98,56 @@ Vec2? searchSpotHealOffset({
       detail[y * w + x] = lum[y * w + x] - sum / ((xb - xa) * (yb - ya));
     }
   }
+  var ringEnergy = 0.0;
+  for (final i in ring) {
+    ringEnergy += detail[i] * detail[i];
+  }
+  ringEnergy /= ring.length;
   final bw = x1 - x0 + 1, bh = y1 - y0 + 1;
   final ext = math.max(bw, bh) / 2;
+
+  // 足迹：目标笔画（d ≤ r，留一个采样步长的余量）的位图；源笔画连同外一圈（d ≤ r + halo）的稀疏
+  // 采样点；源笔画内部（d ≤ r）的稀疏采样点
+  final cstep = math.max(1, (r / 3).round());
+  final targetCore = Uint8List(w * h);
+  final sourceFoot = <int>[];
+  final coreSamples = <int>[];
+  for (var y = y0; y <= y1; y++) {
+    for (var x = x0; x <= x1; x++) {
+      final d = distToPolyline(pixelCenter(x), pixelCenter(y));
+      final i = y * w + x;
+      if (d <= r + cstep) targetCore[i] = 1;
+      final sampled = (x - x0) % cstep == 0 && (y - y0) % cstep == 0;
+      if (sampled && d <= r + halo) sourceFoot.add(i);
+      if (sampled && d <= r) coreSamples.add(i);
+    }
+  }
+  if (coreSamples.isEmpty) {
+    // 很小的笔画：采样网格没落在里面，用起点所在的像素
+    final px = pts.first.x.floor().clamp(0, w - 1), py = pts.first.y.floor().clamp(0, h - 1);
+    coreSamples.add(py * w + px);
+  }
 
   double? score(int dx, int dy) {
     // 源区域（含外圈）在图内，且不与目标区域重叠
     if (x0 + dx < 0 || y0 + dy < 0 || x1 + dx >= w || y1 + dy >= h) return null;
-    if (dx.abs() < bw && dy.abs() < bh) return null;
-    var ssd = 0.0;
     final shift = dy * w + dx;
+    for (final i in sourceFoot) {
+      if (targetCore[i + shift] != 0) return null;
+    }
+    var ssd = 0.0;
     for (final i in ring) {
       final d = detail[i] - detail[i + shift];
       ssd += d * d;
     }
-    // 平均 SSD，近处略优先
+    var energy = 0.0;
+    for (final i in coreSamples) {
+      energy += detail[i + shift] * detail[i + shift];
+    }
+    energy /= coreSamples.length;
+    // 平均 SSD + 超出的内部能量，近处略优先
     final dist = math.sqrt((dx * dx + dy * dy).toDouble());
-    return ssd / ring.length * (1 + 0.02 * dist / ext);
+    return (ssd / ring.length + math.max(0.0, energy - ringEnergy)) * (1 + 0.02 * dist / ext);
   }
 
   final reach = math.max(8 * ext, 64.0).round();
