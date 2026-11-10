@@ -1,21 +1,28 @@
 // 污点修复的自动选源（§3.5.16 决定 C；5c 手测 C4：长笔画的自动选源质量）：
 // ① 斜的长笔画就近选源（紧挨着的平行位置）。以前要求源和目标的外包框不重叠，斜笔画的外包框很大，
 //    只能选很远的地方（实测左塔尖那一笔选到 1050 px 外的天线和树梢）；
-// ② 源连同它外一圈（修复用它求源的膜 M_S）不压在目标的笔画上：否则 S + M_T − M_S 会把瑕疵反着
-//    带进来（淡斑旁边是平的天空时最明显）；
+// ② 源连同它外一圈的内半圈（修复用外一圈求源的膜 M_S）不压在目标的笔画上：否则 S + M_T − M_S
+//    会把瑕疵反着带进来（淡斑旁边是平的天空时最明显；渲染出来不能有鬼影）；
 // ③ 源笔画内部的纹理比目标外一圈强得多时扣分：外一圈相似、内部却有一根枝条的位置不选；
 // ④ 确定：同样的输入总选同一个偏移。
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/raster_frame.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/retouch/retouch_runtime.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/retouch/spot_heal_search.dart';
 
 import '../helpers/doc_v2_samples.dart';
+import '../helpers/render_helpers.dart';
 
 /// [w]×[h] 的 RGBA：[f] 给出灰度
 Uint8List _gray(int w, int h, double Function(int x, int y) f) {
@@ -77,7 +84,7 @@ void main() {
     final o = searchSpotHealOffset(rgba: rgba, frame: frame, stroke: s)!;
     // 以前外包框不能重叠：|dx| 或 |dy| ≥ 外包框（约 390 px）
     expect(o.length, lessThan(8 * s.radius), reason: '偏移 $o');
-    expect(_gap(line, o), greaterThanOrEqualTo(2 * s.radius + healHalo(s) - 2), reason: '偏移 $o');
+    expect(_gap(line, o), greaterThanOrEqualTo(2 * s.radius + 0.5 * healHalo(s) - 2), reason: '偏移 $o');
   });
 
   test('② 淡斑旁边是平的天空：源（含外一圈）不压在淡斑上', () {
@@ -88,7 +95,56 @@ void main() {
     });
     final s = strokeOf('s', const [spot], radius: 10, hardness: 0.6);
     final o = searchSpotHealOffset(rgba: rgba, frame: frame, stroke: s)!;
-    expect(o.length, greaterThanOrEqualTo(2 * s.radius + healHalo(s) - 2), reason: '偏移 $o');
+    expect(o.length, greaterThanOrEqualTo(2 * s.radius + 0.5 * healHalo(s) - 2), reason: '偏移 $o');
+  });
+
+  test('② 淡斑旁边是平的天空：渲染出来没有反着的鬼影', () async {
+    // 天空：平缓的渐变；淡斑：比周围暗 10，半径 7；污点修复一笔点在淡斑上（半径 12）
+    const sw = 320, sh = 240;
+    const spot = Vec2(160, 120);
+    double sky(int x, int y) => 150 + 0.1 * x + 0.05 * y;
+    final rgba = _gray(sw, sh, (x, y) {
+      final d = (Vec2(x + 0.5, y + 0.5) - spot).length;
+      return sky(x, y) - (d < 7 ? 10 : 0);
+    });
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(rgba, sw, sh, ui.PixelFormat.rgba8888, done.complete);
+    final image = await done.future;
+    addTearDown(image.dispose);
+    final src = sourceOf(sw, sh);
+    final doc = EditDocument(
+      source: src,
+      retouch: RetouchStack(
+        layers: [
+          RetouchLayer(
+            id: const NodeId('r_main'),
+            strokes: [
+              RetouchStroke(
+                stroke: strokeOf('s_spot', const [spot], radius: 12, hardness: 0.6),
+                toolId: 'spotHeal',
+                toolVersion: 1,
+                data: SpotHealData.pending,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final shaders = await loadShaderRegistry();
+    final r = await DocRenderExecutor(shaders).render(
+      DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: CanonicalSource(image, src), outputLod: 0),
+    );
+    final bd = await r.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    r.dispose();
+    final px = bd!.buffer.asUint8List();
+    var worst = 0.0;
+    for (var y = 100; y < 140; y++) {
+      for (var x = 140; x < 180; x++) {
+        worst = math.max(worst, (px[(y * sw + x) * 4] - sky(x, y)).abs());
+      }
+    }
+    // 淡斑去掉了（原来差 10），也没有反着变亮的鬼影
+    expect(worst, lessThanOrEqualTo(3), reason: '修复区域离天空最多差 $worst');
   });
 
   test('③ 外一圈相似、内部有一根枝条的位置不选', () {
