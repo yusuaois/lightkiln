@@ -118,9 +118,9 @@ Vec2? searchSpotHealOffset({
     for (var x = x0; x <= x1; x++) {
       final d = distToPolyline(pixelCenter(x), pixelCenter(y));
       final i = y * w + x;
-      if (d <= r + 0.5 * cstep) targetCore[i] = 1;
+      if (d <= r + cstep / 2) targetCore[i] = 1;
       final sampled = (x - x0) % cstep == 0 && (y - y0) % cstep == 0;
-      if (sampled && d <= r + 0.5 * halo) sourceFoot.add(i);
+      if (sampled && d <= r + halo / 2) sourceFoot.add(i);
       if (sampled && d <= r) coreSamples.add(i);
     }
   }
