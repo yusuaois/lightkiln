@@ -571,15 +571,3 @@ double _colorFalloff(double dist, double tol) {
   if (t >= 1) return 0.0;
   return 1.0 - t * t * (3 - 2 * t);
 }
-
-/// 对整张 mask 跑导向滤波收边（智能区域服务用）
-void refineMaskEdges(
-  Float32List mask,
-  Uint8List guide,
-  int w,
-  int h,
-  int r,
-  double eps,
-) {
-  _fastGuidedRefineBuf(mask, guide, w, 0, 0, w, h, r, eps);
-}

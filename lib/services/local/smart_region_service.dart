@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/document/document.dart';
 import '../../core/geometry/vec.dart';
-import '../../render/brush/brush_rasterizer.dart' show refineMaskEdges;
+import 'guided_filter.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
 import 'canonical_guide.dart';
