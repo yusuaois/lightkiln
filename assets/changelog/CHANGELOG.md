@@ -40,7 +40,7 @@
 * shader 统一由注册表加载，缺失时渲染报错（预览保留上一帧），不再静默跳过某一步；每次创建 shader 先把全部参数清零
 * RAW 元数据补上源图的规范尺寸（非 half-size 解码、按相机方向摆正后的宽高，与解码结果一致），方向字段明确为 LibRaw 的 flip 值（不是 EXIF 1–8）；标准图记下文件里的 EXIF 方向原值
 * 新增编辑文件 v2：文档模型（`lib/core/document/`）、扩展点注册表（`lib/core/registry/`）、编解码（`lib/persistence/codec_v2/`，内容指纹由编解码器派生）和 v1 → v2 迁移（`lib/persistence/migrations/`，按 v1 实际渲染出的位置换算）。app 读写 v2：读到 v1 时迁移，第一次写入前把原文件备份为 `.v1.bak`
-* app 的状态改为文档 v2（`EditDocument`）与事务式历史（`DocumentNotifier`），取代 `currentParamsNotifierProvider` / `HistoryNotifier`；所有画面和导出经新的渲染图（`DocRenderExecutor`）。旧渲染器和旧 shader 暂时保留，只供测试使用，确认无误后删除
+* app 的状态改为文档 v2（`EditDocument`）与事务式历史（`DocumentNotifier`），取代 `currentParamsNotifierProvider` / `HistoryNotifier`；所有画面和导出经新的渲染图（`DocRenderExecutor`）。旧渲染器、旧 shader（旧镜头 / 透视 / 局部蒙版和六支旧画笔的 shader）以及只服务于它们的代码已删除；读取和迁移旧编辑文件的代码保留，迁移的视觉回归测试改用入库的旧版本参考数据
 * 所有坐标统一在源图规范空间：画笔笔画、渐变、主体 / 智能选区结果、仿制偏移都随内容走，改裁剪、旋转、透视、镜头校正后仍然对齐
 * 主体 / 智能选区的引导图改为修饰之后、调色之前的源图（规范空间），改调色或几何不再让主体分割重新计算特征
 * 仿制、修复、污点修复、历史画笔迁到 `lib/retouch`，作为修饰层在调色和几何之前执行
