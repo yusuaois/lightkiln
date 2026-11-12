@@ -23,11 +23,6 @@ import 'named_uniforms.dart';
 import 'passes.dart';
 import 'warp_pass.dart';
 
-/// 新管线的开关（§3.2.6）。5c 起打开：app 的预览、导出、缩略图、直方图、取色器、AI 输入都走新管线。
-/// 旧管线（`render_executor.dart` 及其节点、旧 shader）暂时保留、只由测试使用，手测通过后单独删除；
-/// 关掉它不会让 app 回到旧管线（app 的状态已经是 [EditDocument]）
-const kUseGraphV2 = true;
-
 /// 规范空间 C 的源图：S0（或代理图）。[image] 覆盖 `[0, W]×[0, H]`
 @immutable
 final class CanonicalSource {

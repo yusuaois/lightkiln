@@ -103,8 +103,7 @@ Mat3 solveHomography(List<Vec2> src, List<Vec2> dst) {
 /// H 段：镜头校正后的空间 → 透视校正后的空间（同一个 W×H 网格）
 ///
 /// [sourceQuad] 是输出单位正方形四角（左上、右上、右下、左下）在输入里的归一化位置，
-/// 与 `PerspectiveParams.sourceQuad` 相同。`perspective.frag` 用的 uInvHomography
-/// 就是 [normalizedInverse]（输出 uv → 输入 uv）
+/// 与 `PerspectiveParams.sourceQuad` 相同。[normalizedInverse] 是输出 uv → 输入 uv
 final class PerspectiveStage extends GeoStage {
   /// 输出 uv → 输入 uv
   final Mat3 normalizedInverse;
@@ -137,7 +136,7 @@ final class PerspectiveStage extends GeoStage {
     return PerspectiveStage._(hn, inv, fwd, p.isIdentity);
   }
 
-  /// `perspective.frag` 的 uInvHomography：GLSL mat3 列主序
+  /// [normalizedInverse] 写成 GLSL mat3 列主序（旧管线 perspective.frag 的 uniform 格式）
   Float32List shaderMatrix() {
     final m = normalizedInverse.m;
     return Float32List.fromList([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]);

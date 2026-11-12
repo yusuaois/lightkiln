@@ -2,18 +2,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
-import '../../brushes/brush_manifest.dart';
-
 /// 一个 shader 资源（`pubspec.yaml` 的 `flutter: shaders:` 中的一项）
 extension type const ShaderId(String asset) {
+  // ── 按下标绑定 float uniform 的（develop 的个数由 develop_uniforms.dart 的断言钉住）──
   static const develop = ShaderId('assets/shaders/develop.frag');
-  static const localMask = ShaderId('assets/shaders/develop_mask.frag');
   static const sharpen = ShaderId('assets/shaders/sharpen.frag');
   static const denoise = ShaderId('assets/shaders/denoise.frag');
-  static const perspective = ShaderId('assets/shaders/perspective.frag');
-  static const lensCorrect = ShaderId('assets/shaders/lens_correct.frag');
 
-  // ── 新管线（阶段 5b，`lib/render/graph/v2/`）：按名字绑定 uniform ──
+  // ── 阶段 5b 起的新 shader（`lib/render/graph/v2/`）：按名字绑定 uniform ──
   static const geometryWarp = ShaderId('assets/shaders/core/geometry_warp.frag');
   static const localApply = ShaderId('assets/shaders/core/local_apply.frag');
   static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
@@ -35,42 +31,25 @@ extension type const ShaderId(String asset) {
     retouchHistory,
   };
 
-  /// 像素画笔 [BrushManifest.id] 对应的 shader
-  static ShaderId brush(String brushId) =>
-      ShaderId(brushManifests.firstWhere((m) => m.id == brushId).shaderAsset);
-
   /// shader 声明的 float uniform 个数（数组按元素展开，samplers 不算）
   ///
   /// 引擎的 uniform 缓冲是未初始化内存（S1），[newShader] 按这个数整块写 0；
   /// `test/architecture_test.dart` 核对它与 .frag 里的声明一致
   int get floatCount => _floatCounts[asset]!;
 
-  /// 渲染图里所有节点可能用到的 shader：核心节点 + 全部像素画笔
+  /// 渲染图里所有节点可能用到的 shader
   static Set<ShaderId> get all => {
     develop,
-    localMask,
     sharpen,
     denoise,
-    perspective,
-    lensCorrect,
-    for (final m in brushManifests) ShaderId(m.shaderAsset),
     ...v2,
   };
 }
 
 const _floatCounts = <String, int>{
   'assets/shaders/develop.frag': 59,
-  'assets/shaders/develop_mask.frag': 24,
   'assets/shaders/sharpen.frag': 5,
   'assets/shaders/denoise.frag': 5,
-  'assets/shaders/perspective.frag': 11,
-  'assets/shaders/lens_correct.frag': 17,
-  'assets/shaders/brushes/spot_remove.frag': 4,
-  'assets/shaders/brushes/healing.frag': 4,
-  'assets/shaders/brushes/spot_heal.frag': 3,
-  'assets/shaders/brushes/dodge_burn.frag': 5,
-  'assets/shaders/brushes/sponge.frag': 4,
-  'assets/shaders/brushes/history_brush.frag': 4,
   'assets/shaders/core/geometry_warp.frag': 46,
   'assets/shaders/core/local_apply.frag': 12,
   'assets/shaders/raster/dab_coverage.frag': 168,

@@ -14,14 +14,10 @@ import '../../services/sr/sr_service.dart';
 
 import '../../core/constants/raw_formats.dart';
 import '../../core/document/document.dart';
-import '../../core/models/adjustment_params.dart';
 import '../../core/models/watermark_config.dart';
 import '../../native/raw_bridge.dart';
 import '../../services/image/image_loader.dart';
 import '../../services/image/source_probe.dart';
-import '../graph/pass_manifest.dart';
-import '../graph/purpose_table.dart';
-import '../graph/render_executor.dart';
 import '../graph/shader_registry.dart';
 import '../graph/v2/doc_executor.dart';
 import '../graph/v2/doc_purposes.dart';
@@ -61,10 +57,10 @@ class ExportCancelledException implements Exception {
 
 /// 全分辨率导出
 ///
-/// 解码 → 转 8-bit sRGB → [Purpose.export] 渲染（与预览同一张渲染图，降噪也是同一个 GPU
-/// 节点）→ 超分 → 水印 → 编码 → 写文件。任何一步失败整个任务失败，不导出缺效果的图
+/// 解码 → 转 8-bit sRGB → [DocPurpose.export] 渲染（与预览同一张渲染图）→ 超分 → 水印 → 编码 →
+/// 写文件。任何一步失败整个任务失败，不导出缺效果的图
 ///
-/// LUT、曲线：执行器按本图 params 里的 LUT 名和曲线解析
+/// LUT、曲线：执行器按文档里的 LUT 名和曲线解析
 ///
 /// 中断：[isCancelled] 在各阶段之间检查；命中则抛 [ExportCancelledException]
 /// 中断粒度为阶段间（解码后 / 渲染后 / 编码后），最坏等当前阶段结束
@@ -75,101 +71,11 @@ class Exporter {
     if (isCancelled?.call() ?? false) throw const ExportCancelledException();
   }
 
-  static Future<File> exportFullRes({
-    required String inputPath,
-    required String outputDir,
-    required String filenameTemplate,
-    required int seq,
-    required Set<String> usedNames,
-    required ExportFormat format,
-    required ShaderRegistry shaders,
-    required AdjustmentParams params,
-    int jpegQuality = 95,
-    bool writeExif = true,
-    ExportProgress? onProgress,
-    CancelCheck? isCancelled,
-    WatermarkConfig? watermarkConfig,
-
-    /// 超分服务，测试时换成假的；默认 [SrService.instance]
-    SrService? srService,
-
-    /// 这次导出的清单（渲染图 + 导出阶段）
-    void Function(PassManifest manifest)? onManifest,
-
-    /// 水印合成，测试时换成假的；默认 [WatermarkExporter.composite]
-    @visibleForTesting WatermarkCompositor? watermarkCompositor,
-  }) async {
-    _checkCancel(isCancelled);
-    onProgress?.call(0.05, tr('exportDecodingImage'));
-
-    final ui.Image sourceImage;
-    final RawMetadata metadata;
-
-    if (RawFormats.isStandard(inputPath)) {
-      final (image, meta) = await ImageLoader.decodeFull(inputPath);
-      sourceImage = image;
-      metadata = meta;
-    } else {
-      // RAW：解码 16-bit linear → 8-bit sRGB
-      final raw = await RawBridge.decodeFull(inputPath);
-      metadata = raw.metadata;
-      onProgress?.call(0.40, tr('exportTransformingColorSpace'));
-      sourceImage = await PixelConvert.rawToImage(raw);
-    }
-
-    final RenderResult result;
-    try {
-      _checkCancel(isCancelled); // 解码后检查点
-      onProgress?.call(0.80, tr('exportRenderingImage'));
-      result = await RenderExecutor.renderOnce(
-        shaders,
-        RenderRequest(
-          document: params,
-          purpose: Purpose.export,
-          source: sourceImage,
-        ),
-      );
-    } finally {
-      // 源图渲染后即可释放
-      sourceImage.dispose();
-    }
-    // 导出的渲染图必须与同一份文档在预览里的渲染图一致（只差 LOD）
-    assert(
-      result.manifest.sameGraphAs(
-        RenderExecutor.plan(params, Purpose.viewport),
-      ),
-      '导出清单与预览清单不一致：${result.manifest}',
-    );
-    return _finish(
-      output: result.image,
-      srEnabled: params.srEnabled,
-      onStages: (stages) {
-        final manifest = result.manifest.withOutputStages(stages);
-        dev.log('[Export] $manifest');
-        onManifest?.call(manifest);
-      },
-      inputPath: inputPath,
-      outputDir: outputDir,
-      filenameTemplate: filenameTemplate,
-      seq: seq,
-      usedNames: usedNames,
-      format: format,
-      metadata: metadata,
-      jpegQuality: jpegQuality,
-      writeExif: writeExif,
-      onProgress: onProgress,
-      isCancelled: isCancelled,
-      watermarkConfig: watermarkConfig,
-      srService: srService,
-      watermarkCompositor: watermarkCompositor,
-    );
-  }
-
-  /// 5c 起 app 的导出：新管线（[DocPurpose.export]，与预览同一张渲染图，源图是全尺寸 AHD 解码）。
+  /// app 的导出（[DocPurpose.export]，与预览同一张渲染图，源图是全尺寸 AHD 解码）。
   ///
   /// [document] 为 null（没编辑过、没打开过的图）时按解码出的网格导出原图；文档记录的网格与
-  /// 这次解码不符（Q8 只读）时按比例换过来导出，与预览显示的一致。其余与 [exportFullRes] 相同：
-  /// 渲染 → 超分 → 水印 → 编码 → 写文件，任何一步失败整个任务失败
+  /// 这次解码不符（Q8 只读）时按比例换过来导出，与预览显示的一致。渲染 → 超分 → 水印 → 编码 →
+  /// 写文件，任何一步失败整个任务失败
   static Future<File> exportDocument({
     required String inputPath,
     required String outputDir,

@@ -37,8 +37,7 @@ sealed class MaskShape {
 
 /// 读不懂的蒙版（较新版本的蒙版类型、字段损坏）。
 ///
-/// 渲染时不生效：渲染器对非线性 / 径向 / 画笔的蒙版绑定全黑的 dummy 蒙版纹理
-/// （`LocalMaskNode` 的 `_getDummyMask`），覆盖率为 0。
+/// 渲染时不生效（v1 的渲染器给它绑全黑的 dummy 蒙版，覆盖率为 0；迁移成 v2 的读不懂组件）。
 /// 写回时原样输出 [raw]。
 @immutable
 class UnknownMask extends MaskShape {

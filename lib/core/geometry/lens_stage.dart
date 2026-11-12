@@ -2,7 +2,7 @@ part of 'geometry_chain.dart';
 
 /// 镜头畸变多项式 g(r) = 1 + k1·r² + k2·r⁴ + k3·r⁶ + k4·r⁸ + k5·r¹⁰
 ///
-/// r 以半对角线归一化（Lensfun poly5，与 `lens_correct.frag` 相同）。
+/// r 以半对角线归一化（Lensfun poly5，与 `core/geometry_warp.frag` 相同）。
 /// 源图半径 ρ 处的内容出现在输出半径 f(ρ) = ρ·g(ρ) 处
 @immutable
 final class LensPoly {

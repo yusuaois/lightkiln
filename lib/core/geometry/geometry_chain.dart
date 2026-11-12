@@ -216,8 +216,7 @@ sealed class GeoStage {
 /// 像素（像素 i 的中心在 i + 0.5，见 [pixelCenter]）；需要归一化坐标时用 [normToPx] /
 /// [pxToNorm]，不要在调用方手写「÷ 宽」。
 ///
-/// 旧管线里镜头、透视、裁剪在渲染分辨率上执行，所以「真实渲染器」的链要按渲染尺寸构建
-/// （例如 `FullPipelineRenderer.render` 的 targetWidth × targetHeight）
+/// （旧管线里镜头、透视、裁剪在渲染分辨率上执行，链按渲染尺寸构建；旧管线已在 5c 收尾时删除）
 @immutable
 final class GeometryChain {
   final SourceInfo source;
@@ -600,6 +599,7 @@ final class GeometryChain {
     );
   }
 
-  /// `perspective.frag` 的 uInvHomography（输出 uv → 输入 uv，GLSL mat3 列主序）
+  /// 透视段的逆单应（输出 uv → 输入 uv，GLSL mat3 列主序；旧管线 perspective.frag 的 uniform 格式，
+  /// 现在测试用它比较单应）
   Float32List perspectiveShaderMatrix() => perspective.shaderMatrix();
 }

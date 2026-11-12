@@ -2,15 +2,13 @@ import 'dart:ui' as ui;
 import 'dart:ui';
 
 import '../core/document/develop_params.dart';
-import '../core/models/adjustment_params.dart';
 import '../core/models/grain_params.dart';
 import '../core/models/hsl_bands.dart';
 
 /// 颗粒噪声场的位置（develop.frag 的 uGrainOrigin / uGrainLodScale / uGrainRefHeight）
 ///
 /// 新管线（阶段 5b）在输出 L0 全局坐标上生成颗粒：[origin] 是这次绘制区域左上角的 L0 位置，
-/// [lodScale] = 2^k（1 个渲染像素 = 几个 L0 像素），[refHeight] 是颗粒尺寸的参考高度（L0 像素）。
-/// 旧管线用 [GrainPlacement.render]：原点 0、比例 1、参考高度 = 渲染高度，与改动前逐位相同
+/// [lodScale] = 2^k（1 个渲染像素 = 几个 L0 像素），[refHeight] 是颗粒尺寸的参考高度（L0 像素）
 class GrainPlacement {
   final double originX;
   final double originY;
@@ -23,59 +21,9 @@ class GrainPlacement {
     required this.lodScale,
     required this.refHeight,
   });
-
-  /// 旧管线：在渲染分辨率上、以渲染高度为参考
-  GrainPlacement.render(Size renderSize)
-    : originX = 0,
-      originY = 0,
-      lodScale = 1,
-      refHeight = renderSize.height;
 }
 
-/// 旧管线（[AdjustmentParams]）的 develop uniform
-void applyDevelopUniforms({
-  required ui.FragmentShader shader,
-  required Size renderSize,
-  required AdjustmentParams params,
-  required ui.Image image,
-  ui.Image? lutTexture,
-  int lutSize = 0,
-  ui.Image? lutTextureB,
-  int lutSizeB = 0,
-  ui.Image? curveTexture,
-}) {
-  final p = params;
-  _apply(
-    shader: shader,
-    renderSize: renderSize,
-    tone: [
-      p.exposure,
-      ((p.temperature - 5500) / 4500).clamp(-1.0, 1.0),
-      p.tint / 100.0,
-      p.contrast / 100.0,
-      p.highlights / 100.0,
-      p.shadows / 100.0,
-      p.whites / 100.0,
-      p.blacks / 100.0,
-      p.saturation / 100.0,
-      p.vibrance / 100.0,
-    ],
-    hsl: p.hsl,
-    lutIntensityA: p.lutIntensity,
-    lutIntensityB: p.lutIntensityB,
-    grain: p.grain,
-    placement: GrainPlacement.render(renderSize),
-    image: image,
-    lutTexture: lutTexture,
-    lutSize: lutSize,
-    lutTextureB: lutTextureB,
-    lutSizeB: lutSizeB,
-    curveTexture: curveTexture,
-  );
-}
-
-/// 新管线（[DevelopParams]）的 develop uniform：布局与 [applyDevelopUniforms] 完全相同，
-/// 只是颗粒按 [placement] 放在输出 L0 全局坐标上
+/// develop.frag 的 uniform（[DevelopParams]）：颗粒按 [placement] 放在输出 L0 全局坐标上
 void applyDocDevelopUniforms({
   required ui.FragmentShader shader,
   required Size renderSize,

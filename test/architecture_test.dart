@@ -4,9 +4,9 @@
 // 1. 像素中心只在 RasterFrame / pixelCenter 里写：其他地方不允许出现「± 0.5」的算式；
 // 2. 不允许用 canvas.rotate / Matrix4.rotateZ 旋转图像内容（Canvas 矩阵从 GeometryChain 取）；
 // 3. 旧的换算函数（CropParams.inverseMap / outputToSourceNorm / forwardToOutputNorm、
-//    screenToSourceNorm、canvasApplyCrop、drawSourceImageCropped）只保留为 shim，
-//    lib/ 里不允许再有新的调用方；单应求解只在几何模块。
-// 4. 渲染图（阶段 4）：shader 只从 ShaderRegistry 取，develop 的 uniform 只在 develop 节点里绑定；
+//    screenToSourceNorm、canvasApplyCrop、drawSourceImageCropped）随旧管线删除（5c 收尾），
+//    lib/ 里不允许再出现；单应求解只在几何模块。
+// 4. 渲染图（阶段 4）：shader 只从 ShaderRegistry 取，旧管线的 develop uniform 绑定函数不再出现；
 //    pubspec.yaml 的 `flutter: shaders:` 与 ShaderId.all 一一对应；每个 shader 声明的 float
 //    uniform 个数与 .frag 一致（引擎的 uniform 缓冲不清零，注册表按这个数整块写 0，见 S1）。
 //
@@ -53,8 +53,6 @@ final _homography = RegExp(r'\b(solveHomography|computeInverseHomography8x8)\(')
 const _halfPixelAllowed = <String, int>{
   // SAM 输入缩放、mask 回采样里的像素中心（阶段 5b 改走 samGuide + RasterFrame）
   'lib/services/local/sam_session.dart': 8,
-  // 局部画笔的 CPU 光栅化（阶段 5c 删除）
-  'lib/render/brush/brush_rasterizer.dart': 4,
   // HDR 合成、对齐（与编辑几何无关的独立工具）
   'lib/services/hdr/hdr_fusion_service.dart': 7,
   'lib/services/hdr/image_warper.dart': 2,
@@ -70,25 +68,20 @@ const _rotateAllowed = <String, int>{
   'lib/widgets/preview/crop_overlay.dart': 1,
 };
 
-/// 旧换算函数只允许出现在定义它们的 shim 文件里
-const _shimFiles = {
-  'lib/core/models/crop_params.dart',
-  'lib/utils/brush_coord_utils.dart',
-  'lib/utils/brush_preview_utils.dart',
-};
+/// 旧换算函数只允许出现在定义它们的 shim 文件里（5c 收尾时连同 shim 一起删除，现在一个都不允许）
+const _shimFiles = <String>{};
 
-/// 单应求解只允许在几何模块和 shader 矩阵的 shim 里
-const _homographyFiles = {'lib/render/homography.dart'};
+/// 单应求解只允许在几何模块（旧管线 shader 矩阵的 shim 随旧管线删除）
+const _homographyFiles = <String>{};
 
 /// 加载 / 创建 shader：只在注册表里
 final _shaderCreation = RegExp(r'\bFragmentProgram\.fromAsset\(|\.fragmentShader\(\)');
 const _shaderCreationFiles = {'lib/render/graph/shader_registry.dart'};
 
-/// develop 的 uniform 绑定：只在 develop 节点（和定义它的文件）里
+/// 旧管线的 develop uniform 绑定函数：只在定义它的文件里（它和旧管线的 develop 节点一起删除）
 final _developUniforms = RegExp(r'\bapplyDevelopUniforms\(');
 const _developUniformFiles = {
   'lib/render/develop_uniforms.dart',
-  'lib/render/graph/nodes/develop_node.dart',
 };
 
 /// 渲染节点的采样档位（§3.5.10）：medium / high 在 Skia 和 Impeller 上语义不同，Impeller 上 high
@@ -96,21 +89,16 @@ const _developUniformFiles = {
 final _highFilter = RegExp(r'FilterQuality\.(medium|high)\b');
 const _filterScanDirs = ['lib/render/', 'lib/retouch/'];
 const _highFilterAllowed = <String, int>{
-  // 旧管线的裁剪 pass（阶段 5c 删除；新管线由 geometry_warp 的 low 取代）
-  'lib/render/crop_transform.dart': 1,
   // 旧超清层的瓦片提取（阶段 6 删除）
   'lib/render/hi_res/hi_res_geometry.dart': 1,
   // 导出阶段的水印 / 边框合成：不属于渲染图，在 SR 之后对最终图做缩放
   'lib/render/export/watermark_exporter.dart': 2,
 };
 
-/// 几何逆：只有 geometry_warp.frag（和 5c 删除的旧 pass）可以有镜头多项式 / 单应逆的 uniform
+/// 几何逆：只有 geometry_warp.frag 可以有镜头多项式 / 单应逆的 uniform
 final _geometryInverseShader = RegExp(r'\b(uK1|uInvHomography|uRowW|NEWTON_ITERATIONS)\b');
 const _geometryInverseShaders = {
   'assets/shaders/core/geometry_warp.frag',
-  // 旧管线，阶段 5c 删除
-  'assets/shaders/lens_correct.frag',
-  'assets/shaders/perspective.frag',
 };
 
 /// 不参与渲染的能力探针 shader（S1），只给 test/shader_capability_test.dart 用
@@ -260,7 +248,7 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('develop 的 uniform 只在 develop 节点里绑定', () {
+  test('旧管线的 develop uniform 绑定函数不再出现', () {
     final hits = _scan(_developUniforms);
     final bad = [
       for (final e in hits.entries)
