@@ -32,10 +32,11 @@
 // 另外两项行为变化也按预期不同处理：
 // - autoMask：v2 的 EdgeRefine 在阶段 7，5b 渲染时不收边。v1 的收边主要是去掉覆盖（导向滤波在边缘处
 //   也会外扩一点），所以要求 v1 的覆盖区域绝大部分在 v2 里（召回 ≥ 0.95），不要求 IoU；
-// - 颗粒：裁剪后噪声场挪到输出 L0 全局坐标上（§3.1.6），逐像素不可比，只比颗粒强度（高通标准差）的
-//   比值 [0.9, 1.35]（旧管线的裁剪 pass 用三次卷积，把颗粒柔化了约 20%，新管线没有这一步）。以前
-//   另外两项（不裁剪时、关掉颗粒后的全局 ΔE00）要逐像素比 v1 的整张变体渲染，没法用数值表达，
-//   旧渲染器删除后去掉（§3.5.17）。
+// - 颗粒：不裁剪时两边的噪声在同一组 L0 坐标上生成，按全局判据比较（算法相同）；裁剪后噪声场挪到
+//   输出 L0 全局坐标上（§3.1.6），逐像素不可比：关掉颗粒后按全局判据比较，颗粒强度（高通标准差）
+//   比值在 [0.9, 1.35]（旧管线的裁剪 pass 用三次卷积，把颗粒柔化了约 20%，新管线没有这一步）。
+//   前两项要逐像素比 v1 的整张变体渲染，没法用数值表达：这两张图作为例外存在 m2_reference/
+//   （global_grain_uncropped_v1.png、global_grain_no_grain_v1.png，§3.5.18）。
 //
 // 设置环境变量 E4PIX_M2_ONLY=<名字,名字> 时只跑这几个 fixture；E4PIX_M2_OUT=<目录> 时把每个 fixture 的
 // 「黄金样本 | 新管线 | 差异 ×4」写成 PNG，供人工查看。
@@ -49,7 +50,9 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart' show CropBox, OrientGeometry;
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/models/grain_params.dart';
 import 'package:e4pix/core/registry/registry.dart' show BrushToolPreset;
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
@@ -464,12 +467,33 @@ void main() {
 
       // ── 全局与几何 ──
       if (v1.grain.amount > 0) {
-        // 裁剪后噪声场挪到输出坐标上（图样不同）；旧管线的裁剪 pass 用 FilterQuality.high（三次卷积）
+        // 不裁剪时两边在同一组 L0 坐标上生成噪声，算法相同，逐像素可比。v1 一侧是旧渲染器删除前存下的
+        // 整图变体渲染（m2_reference 不存图片的例外，§3.5.18）
+        final uncropped1 = loadM2ReferenceImage(name, 'uncropped');
+        final uncropped2 = await renderV2(
+          doc.copyWith(
+            geometry: doc.geometry.copyWith(orient: OrientGeometry.none, crop: CropBox.full),
+          ),
+        );
+        expect((uncropped2.w, uncropped2.h), (uncropped1.w, uncropped1.h), reason: '不裁剪时的输出尺寸');
+        final (_, deUncropped) = deltaEOutside(uncropped1, uncropped2, null);
+        // 裁剪后：噪声场挪到输出坐标上（图样不同）；旧管线的裁剪 pass 用 FilterQuality.high（三次卷积）
         // 又把颗粒柔化了一次，新管线没有这一步，所以颗粒更清楚，只比统计量
         final ratio = highPassStd(mine) / highPassStd(golden);
-        report.add('颗粒：高通标准差比 ${ratio.toStringAsFixed(3)}（旧管线的三次卷积裁剪柔化了颗粒）');
+        final off1 = loadM2ReferenceImage(name, 'no_grain');
+        final off2 = await renderV2(
+          doc.copyWith(develop: doc.develop.copyWith(grain: GrainParams.neutral)),
+        );
+        expect((off2.w, off2.h), (off1.w, off1.h), reason: '关掉颗粒后的输出尺寸');
+        final (deOffFull, deOff) = deltaEOutside(off1, off2, edited);
+        report.add(
+          '颗粒：不裁剪时 ΔE00 ${deUncropped.toStringAsFixed(3)}；裁剪后（预期变化）关掉颗粒 ΔE00 '
+          '${deOff.toStringAsFixed(3)}（全分辨率 ${deOffFull.toStringAsFixed(3)}），'
+          '高通标准差比 ${ratio.toStringAsFixed(3)}（旧管线的三次卷积裁剪柔化了颗粒）',
+        );
+        check(deUncropped, lessThanOrEqualTo(0.5), reason: '$name：不裁剪时 ΔE00 $deUncropped');
+        check(deOff, lessThanOrEqualTo(0.5), reason: '$name：关掉颗粒后 ΔE00 $deOff');
         check(ratio, inInclusiveRange(0.9, 1.35), reason: '$name：颗粒强度比 $ratio');
-        // 不裁剪时 / 关掉颗粒后的全局 ΔE00 要逐像素比 v1 的整张变体渲染，旧渲染器删除后去掉（§3.5.17）
       } else {
         final (deFull, de) = deltaEOutside(golden, mine, edited);
         report.add('全局 / 几何：编辑区域外 ΔE00 均值 ${de.toStringAsFixed(3)}（全分辨率 ${deFull.toStringAsFixed(3)}）');

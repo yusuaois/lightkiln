@@ -21,6 +21,7 @@ import 'package:e4pix/core/models/local_params.dart';
 
 import '../fixtures/sidecar_v1/golden_source.dart';
 import 'image_metrics.dart';
+import 'm2_reference.dart';
 import 'sidecar_v2_helpers.dart';
 
 const m2RetouchIds = {'spot_removal', 'healing', 'spot_heal'};
@@ -31,8 +32,14 @@ Future<Rgba8> readback(ui.Image image) async {
   return Rgba8(bd!.buffer.asUint8List(), image.width, image.height);
 }
 
-Rgba8 loadGolden(String name) {
-  final g = img.decodePng(File('$kV1FixtureDir/golden/$name.png').readAsBytesSync())!;
+Rgba8 loadGolden(String name) => _loadPng('$kV1FixtureDir/golden/$name.png');
+
+/// m2_reference 里的 v1 整图变体渲染（不存图片的例外，只有 global_grain 的 uncropped / no_grain，§3.5.18）
+Rgba8 loadM2ReferenceImage(String name, String variant) =>
+    _loadPng('$kM2ReferenceDir/${name}_${variant}_v1.png');
+
+Rgba8 _loadPng(String path) {
+  final g = img.decodePng(File(path).readAsBytesSync())!;
   return Rgba8(g.convert(numChannels: 4).getBytes(order: img.ChannelOrder.rgba), g.width, g.height);
 }
 
