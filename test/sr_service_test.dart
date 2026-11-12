@@ -2,7 +2,7 @@
 // 同一时间只跑一个，后来的请求排队等待，不会被跳过。
 //
 // 走真实的 Isolate.spawn / kill；只把 isolate 里的推理换成假的（不需要 ONNX）。
-// 假推理按源图宽度决定行为。最后一组走真实的 Exporter.exportFullRes（标准图片路径）。
+// 假推理按源图宽度决定行为。最后一组走真实的 Exporter.exportDocument（app 的导出入口，标准图片路径）。
 
 import 'dart:async';
 import 'dart:io';
@@ -13,7 +13,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/core/models/adjustment_params.dart';
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/services/sr/sr_service.dart';
@@ -149,7 +149,7 @@ void main() {
       final img = await _image(behavior);
       final png = await img.toByteData(format: ui.ImageByteFormat.png);
       File(input).writeAsBytesSync(png!.buffer.asUint8List());
-      final f = await Exporter.exportFullRes(
+      final f = await Exporter.exportDocument(
         inputPath: input,
         outputDir: tmp.path,
         filenameTemplate: 'out_$behavior',
@@ -157,7 +157,7 @@ void main() {
         usedNames: {},
         format: ExportFormat.png,
         shaders: shaders,
-        params: const AdjustmentParams(srEnabled: true),
+        document: EditDocument(source: SourceInfo(behavior, 2), output: const OutputParams(srEnabled: true)),
         writeExif: false,
         isCancelled: isCancelled,
         srService: sr,
