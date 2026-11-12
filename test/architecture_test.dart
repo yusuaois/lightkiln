@@ -6,7 +6,7 @@
 // 3. 旧的换算函数（CropParams.inverseMap / outputToSourceNorm / forwardToOutputNorm、
 //    screenToSourceNorm、canvasApplyCrop、drawSourceImageCropped）随旧管线删除（5c 收尾），
 //    lib/ 里不允许再出现；单应求解只在几何模块。
-// 4. 渲染图（阶段 4）：shader 只从 ShaderRegistry 取，旧管线的 develop uniform 绑定函数不再出现；
+// 4. 渲染图（阶段 4）：shader 只从 ShaderRegistry 取，develop uniform 只在一处按下标写；
 //    pubspec.yaml 的 `flutter: shaders:` 与 ShaderId.all 一一对应；每个 shader 声明的 float
 //    uniform 个数与 .frag 一致（引擎的 uniform 缓冲不清零，注册表按这个数整块写 0，见 S1）。
 //
@@ -78,10 +78,14 @@ const _homographyFiles = <String>{};
 final _shaderCreation = RegExp(r'\bFragmentProgram\.fromAsset\(|\.fragmentShader\(\)');
 const _shaderCreationFiles = {'lib/render/graph/shader_registry.dart'};
 
-/// 旧管线的 develop uniform 绑定函数：只在定义它的文件里（它和旧管线的 develop 节点一起删除）
-final _developUniforms = RegExp(r'\bapplyDevelopUniforms\(');
+/// develop.frag 的 uniform 只在一处按下标写：定义 `applyDocDevelopUniforms` 的文件和唯一的调用者
+/// （新管线的 develop 节点）。这条规则原来守的是旧管线的 `applyDevelopUniforms`（只许 develop_uniforms
+/// 和旧 develop 节点调用），旧函数在 5c 收尾时删除，规则迁到新函数上（§3.5.18）：白名单里的
+/// doc_executor.dart 是新函数的调用者，对应原来的旧 develop 节点，不是新增的例外
+final _developUniforms = RegExp(r'\bapplyDocDevelopUniforms\(');
 const _developUniformFiles = {
   'lib/render/develop_uniforms.dart',
+  'lib/render/graph/v2/doc_executor.dart',
 };
 
 /// 渲染节点的采样档位（§3.5.10）：medium / high 在 Skia 和 Impeller 上语义不同，Impeller 上 high
@@ -248,7 +252,7 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('旧管线的 develop uniform 绑定函数不再出现', () {
+  test('develop uniform 只由 applyDocDevelopUniforms 写，只在新管线的 develop 节点调用', () {
     final hits = _scan(_developUniforms);
     final bad = [
       for (final e in hits.entries)
