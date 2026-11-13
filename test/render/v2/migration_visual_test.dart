@@ -43,6 +43,10 @@
 // 不判），局部覆盖、修饰足迹、减淡 / 海绵作用区域等位置、范围、几何类判据不变。哪些 fixture 受影响
 // 由文档参数推出（_auditChanges），不按「谁失败了」来列：
 // - E1：HSL 的三项调整按饱和度加权（灰色、低饱和像素不再被 HSL 改动）。
+// 镜头暗角（E4：补偿从 sRGB 编码值挪到线性光里）不算「预期变化」：旧的暗角是编码值上的乘法，与
+// 之后编码值上的重采样可以交换，黄金样本乘回暗角多项式就是旧渲染器关掉暗角的结果
+// （removeEncodedVignette）；新管线同样关掉暗角渲染一次，两边照常比全局色差。这样几何类 fixture
+// （geom_lens_barrel_keystone 等）仍然由全局判据守住几何；暗角本身由 vignette_linear_test.dart 守。
 //
 // 设置环境变量 E4PIX_M2_ONLY=<名字,名字> 时只跑这几个 fixture；E4PIX_M2_OUT=<目录> 时把每个 fixture 的
 // 「黄金样本 | 新管线 | 差异 ×4」写成 PNG，供人工查看。
@@ -71,6 +75,7 @@ import '../../helpers/m2_helpers.dart';
 import '../../helpers/m2_reference.dart';
 import '../../helpers/render_helpers.dart';
 import '../../helpers/sidecar_v2_helpers.dart';
+import '../../helpers/vignette_reference.dart';
 
 /// G1 伪色判据（95% 分位，Lab (a*, b*) 距离）。12 → 15：§3.5.16，PS 式修复本来就会带入源的颜色
 const double _g1Limit = 15;
@@ -513,9 +518,23 @@ void main() {
         }
         check(ratio, inInclusiveRange(0.9, 1.35), reason: '$name：颗粒强度比 $ratio');
       } else {
-        final (deFull, de) = deltaEOutside(golden, mine, edited);
+        // 暗角（E4）：两边都去掉暗角再比；黄金样本里还原不出来的（钳过的）像素不比
+        var reference = golden, compared = mine;
+        var compareMask = edited;
+        var vignette = '';
+        final lens = doc.geometry.lens;
+        if (lens.vignettingEnabled) {
+          final (removed, clipped) = removeEncodedVignette(golden, doc);
+          reference = removed;
+          compared = await renderV2(
+            doc.copyWith(geometry: doc.geometry.copyWith(lens: lens.copyWith(vignettingEnabled: false))),
+          );
+          compareMask = compareMask == null ? clipped : union(compareMask, clipped);
+          vignette = '两边去掉暗角后，';
+        }
+        final (deFull, de) = deltaEOutside(reference, compared, compareMask);
         final why = _auditChanges(doc);
-        final values = '编辑区域外 ΔE00 均值 ${de.toStringAsFixed(3)}（全分辨率 ${deFull.toStringAsFixed(3)}）';
+        final values = '$vignette编辑区域外 ΔE00 均值 ${de.toStringAsFixed(3)}（全分辨率 ${deFull.toStringAsFixed(3)}）';
         if (why.isEmpty) {
           report.add('全局 / 几何：$values');
           check(de, lessThanOrEqualTo(0.5), reason: '$name：ΔE00 均值 $de');

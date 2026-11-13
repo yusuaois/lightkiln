@@ -38,10 +38,13 @@
 // 坐标约定：像素 (i, j) 覆盖 [i, i+1)×[j, j+1)，中心 (i+0.5, j+0.5)；FlutterFragCoord 返回绘制
 // 坐标系里的像素中心（S1，补偿常量 0）。输出 LOD k 的像素 i 覆盖 L0 的 [i·2^k, (i+1)·2^k)。
 //
-// 颜色空间：不做调色运算。暗角增益直接乘在 sRGB 编码值上并钳到 [0, 1]，与 lens_correct.frag
-// （旧管线）相同，保证迁移前后暗角校正的观感一致。
+// 颜色空间：除暗角补偿外不做调色运算。暗角补偿在**线性光**里做（Lensfun 的模型
+// Cd = Cs·(1 + k1 r² + k2 r⁴ + k3 r⁶) 描述的是线性光）：取样到的 sRGB 编码值 → 线性 → 除以多项式 →
+// 钳到 [0, 1] → 编码。以前（与旧管线的 lens_correct.frag 相同）直接除编码值，线性增益多了约 2.2 次方，
+// 边角过度补偿 0.3–1.2 EV（shader 审计 E4）。
 //
-// 保护：w ≤ 0、R ≤ 0、f'(ρ) → 0、rOut = 0、暗角多项式 → 0 都有下限；纹理坐标钳到纹素中心范围内。
+// 保护：w ≤ 0、R ≤ 0、f'(ρ) → 0、rOut = 0、暗角多项式 → 0 都有下限；pow 的底数钳到 ≥ 0；纹理坐标钳到
+// 纹素中心范围内。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -134,6 +137,18 @@ vec2 toCanonical(vec2 p, out bool valid, out float rOut) {
     return c;
 }
 
+vec3 srgbToLinear(vec3 c) {
+    return mix(c / 12.92,
+               pow(max((c + 0.055) / 1.055, vec3(0.0)), vec3(2.4)),
+               step(0.04045, c));
+}
+
+vec3 linearToSrgb(vec3 c) {
+    return mix(c * 12.92,
+               1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055,
+               step(0.0031308, c));
+}
+
 // 图像：源图外钳边；TCA 只改 R / B 通道的取样位置；G 通道就是几何；暗角按镜头校正后空间的半径
 vec3 sampleImage(vec2 c, float rOut) {
     vec2 o = uLens.xy;
@@ -150,11 +165,12 @@ vec3 sampleImage(vec2 c, float rOut) {
     } else {
         color = texture(uInput, toUv(cg)).rgb;
     }
-    // Lensfun 存自然暗角量，取倒数补偿（与 lens_correct.frag 相同）
+    // Lensfun 存自然暗角量，在线性光里取倒数补偿（E4）
     if (uColor.w > 0.5) {
         float r2 = rOut * rOut;
         float poly = 1.0 + r2 * (uVig.x + r2 * (uVig.y + r2 * uVig.z));
-        color = clamp(color / max(poly, 0.01), 0.0, 1.0);
+        vec3 lin = srgbToLinear(clamp(color, 0.0, 1.0)) / max(poly, 0.01);
+        color = linearToSrgb(clamp(lin, 0.0, 1.0));
     }
     return clamp(color, 0.0, 1.0);
 }

@@ -21,6 +21,7 @@
 //   alignment    对齐矩阵（日常 96 种）
 //   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
 //   cache        跨次缓存（覆盖率接着画 = 从头画、retouched / beforeMask 检查点）与从头渲染逐字节相同
+//   develop      调色的绝对语义：HSL 只作用于有颜色的像素、暗角在线性光里补偿（与 Dart 参照逐像素比）
 //   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
 //                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,7 @@ import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
 import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
+import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
 import '../render/v2/mask_view_checkpoint_test.dart' as mask_checkpoint;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
@@ -39,6 +41,7 @@ import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
+import '../render/v2/vignette_linear_test.dart' as vignette;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
 
 const _suite = String.fromEnvironment('SUITE');
@@ -52,7 +55,13 @@ const _groups = <String, void Function()>{
   'crop': crop.main,
   'cache': _cache,
   'mask': _mask,
+  'develop': _develop,
 };
+
+void _develop() {
+  group('hsl', hsl.main);
+  group('vignette', vignette.main);
+}
 
 void _retouch() {
   group('semantics', retouch.main);
