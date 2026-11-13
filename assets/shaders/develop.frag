@@ -18,8 +18,8 @@
 //
 // 各步的颜色空间（顺序见 main）：
 //   1 sRGB → 线性；2 白平衡、3 曝光、4 白色 / 黑色、5 高光 / 阴影、6 对比度：线性光；
-//   7 钳到 [0, 1] 后编码；8 曲线、9 HSL、10 饱和度 / 自然饱和度（BT.709 亮度）、11 LUT、12 颗粒：
-//   sRGB 编码值。
+//   7 钳到 [0, 1] 后编码；8 曲线、9 HSL（三项都按 HSL 饱和度加权）、10 饱和度 / 自然饱和度（BT.709
+//   亮度）、11 LUT、12 颗粒：sRGB 编码值。
 //
 // 保护：pow 的底数钳到 ≥ 0；uSize 下限 1；LUT 的 N 下限 2；HSL 的除法分母有下限；曲线的明度比
 // 在 y ≤ 1e-4 时不做；颗粒的格子尺寸下限 0.5、uGrainLodScale / uGrainRefHeight 下限 1、Box-Muller 的
@@ -146,21 +146,6 @@ vec3 hsl2rgb(vec3 hsl) {
                 h2c(p, q, hsl.x - 1.0/3.0));
 }
 
-// 环形 hue 距离
-float hueDist(float h, float c) {
-    float d = abs(h - c);
-    return min(d, 1.0 - d);
-}
-
-// 单段权重 高斯型衰减
-float bandWeight(float h, float s, float center) {
-    float dist = hueDist(h, center);
-    float sigma = 0.09;
-    float distW = exp(-(dist * dist) / (2.0 * sigma * sigma));
-    float satW  = smoothstep(0.02, 0.20, s);
-    return distW * satW;
-}
-
 // ============================================================================
 // HSL 8 段应用
 // ============================================================================
@@ -200,13 +185,16 @@ vec3 applyHsl8(vec3 rgb) {
     else if (h < HC7) { iA = 6; iB = 7; t = (h - HC6) / (HC7 - HC6); }
     else              { iA = 7; iB = 0; t = (h - HC7) / (1.0  - HC7); }
 
-    // 相邻两段权重 (1-t)、t
-    float hAdj = mix(pickBand(uHueROYG, uHueCBPM, iA),
-                    pickBand(uHueROYG, uHueCBPM, iB), t);
-    float sAdj = mix(pickBand(uSatROYG, uSatCBPM, iA),
-                    pickBand(uSatROYG, uSatCBPM, iB), t);
-    float lAdj = mix(pickBand(uLumROYG, uLumCBPM, iA),
-                    pickBand(uLumROYG, uLumCBPM, iB), t);
+    // 相邻两段权重 (1-t)、t；三项都乘以饱和度权重 satW：灰色（s = 0）的色相没有意义（rgb2hsl 返回 0，
+    // 落在红–橙段），低饱和像素的色相是噪声。s ≤ 0.02 时不调整，s ≥ 0.20 时全量（shader 审计 E1；
+    // 以前明度一项是加法、不看饱和度，红色明度 −100 把所有灰、白、黑压暗 0.3）
+    float satW = smoothstep(0.02, 0.20, hsl.y);
+    float hAdj = satW * mix(pickBand(uHueROYG, uHueCBPM, iA),
+                            pickBand(uHueROYG, uHueCBPM, iB), t);
+    float sAdj = satW * mix(pickBand(uSatROYG, uSatCBPM, iA),
+                            pickBand(uSatROYG, uSatCBPM, iB), t);
+    float lAdj = satW * mix(pickBand(uLumROYG, uLumCBPM, iA),
+                            pickBand(uLumROYG, uLumCBPM, iB), t);
 
     hsl.x = mod(hsl.x + hAdj * 0.083, 1.0);          // 色相 ±~30°
     hsl.y = clamp(hsl.y * (1.0 + sAdj), 0.0, 1.0);   // 饱和度

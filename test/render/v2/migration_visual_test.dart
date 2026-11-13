@@ -38,6 +38,12 @@
 //   前两项要逐像素比 v1 的整张变体渲染，没法用数值表达：这两张图作为例外存在 m2_reference/
 //   （global_grain_uncropped_v1.png、global_grain_no_grain_v1.png，§3.5.18）。
 //
+// shader 审计（阶段 6 之前）修掉的调色错误会改变用到这些参数的 fixture 的颜色。按决定不加处理版本
+// （docs/plan/03-architecture.md 的决策记录）：这类 fixture 的全局色差判据改为「预期变化」（只记录，
+// 不判），局部覆盖、修饰足迹、减淡 / 海绵作用区域等位置、范围、几何类判据不变。哪些 fixture 受影响
+// 由文档参数推出（_auditChanges），不按「谁失败了」来列：
+// - E1：HSL 的三项调整按饱和度加权（灰色、低饱和像素不再被 HSL 改动）。
+//
 // 设置环境变量 E4PIX_M2_ONLY=<名字,名字> 时只跑这几个 fixture；E4PIX_M2_OUT=<目录> 时把每个 fixture 的
 // 「黄金样本 | 新管线 | 差异 ×4」写成 PNG，供人工查看。
 
@@ -68,6 +74,14 @@ import '../../helpers/sidecar_v2_helpers.dart';
 
 /// G1 伪色判据（95% 分位，Lab (a*, b*) 距离）。12 → 15：§3.5.16，PS 式修复本来就会带入源的颜色
 const double _g1Limit = 15;
+
+/// shader 审计修掉的、会改变 [doc] 全局颜色的错误（见文件头）；非空时全局色差只记录不判
+List<String> _auditChanges(EditDocument doc) {
+  final d = doc.develop;
+  return [
+    if (!d.hsl.isNeutral) 'HSL 按饱和度加权（E1）',
+  ];
+}
 
 /// 窗口 [rect]（x0, y0, x1, y1）里的掩码铺回 [w]×[h] 的全图（窗口外为 false）
 List<bool> _uncrop(List<bool> m, List<double> rect, int w, int h) {
@@ -491,13 +505,23 @@ void main() {
           '${deOff.toStringAsFixed(3)}（全分辨率 ${deOffFull.toStringAsFixed(3)}），'
           '高通标准差比 ${ratio.toStringAsFixed(3)}（旧管线的三次卷积裁剪柔化了颗粒）',
         );
-        check(deUncropped, lessThanOrEqualTo(0.5), reason: '$name：不裁剪时 ΔE00 $deUncropped');
-        check(deOff, lessThanOrEqualTo(0.5), reason: '$name：关掉颗粒后 ΔE00 $deOff');
+        if (_auditChanges(doc).isEmpty) {
+          check(deUncropped, lessThanOrEqualTo(0.5), reason: '$name：不裁剪时 ΔE00 $deUncropped');
+          check(deOff, lessThanOrEqualTo(0.5), reason: '$name：关掉颗粒后 ΔE00 $deOff');
+        } else {
+          report.add('（预期变化：${_auditChanges(doc).join('、')}，上面两项 ΔE00 只记录）');
+        }
         check(ratio, inInclusiveRange(0.9, 1.35), reason: '$name：颗粒强度比 $ratio');
       } else {
         final (deFull, de) = deltaEOutside(golden, mine, edited);
-        report.add('全局 / 几何：编辑区域外 ΔE00 均值 ${de.toStringAsFixed(3)}（全分辨率 ${deFull.toStringAsFixed(3)}）');
-        check(de, lessThanOrEqualTo(0.5), reason: '$name：ΔE00 均值 $de');
+        final why = _auditChanges(doc);
+        final values = '编辑区域外 ΔE00 均值 ${de.toStringAsFixed(3)}（全分辨率 ${deFull.toStringAsFixed(3)}）';
+        if (why.isEmpty) {
+          report.add('全局 / 几何：$values');
+          check(de, lessThanOrEqualTo(0.5), reason: '$name：ΔE00 均值 $de');
+        } else {
+          report.add('全局（预期变化：${why.join('、')}，只记录）：$values');
+        }
       }
 
       // ignore: avoid_print
