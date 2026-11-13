@@ -166,6 +166,40 @@ void main() {
       expect(t.extras.keys['futureTopLevel'], {'note': 'kept verbatim'});
     });
 
+    test('全局黑色取反（v1「正 = 压暗」→ v2「正 = 提亮」，Lightroom 方向）；局部黑色不变', () {
+      // global_tone：v1 黑色 −15（v1 里是提亮暗部）→ v2 +15
+      final v1 = v1FixtureJson('global_tone')['params'] as Map;
+      expect(v1['blacks'], -15.0);
+      expect(migrateFixtureModel('global_tone').document.develop.blacks, 15.0);
+
+      Map<String, dynamic> withBlacks(Object? global, double local) => {
+        'version': 1,
+        'params': {
+          'blacks': ?global,
+          'locals': [
+            {
+              'id': 'l1',
+              'name': '',
+              'params': {'blacks': local},
+              'mask': {'type': 'linear', 'startX': 0.1, 'startY': 0.1, 'endX': 0.9, 'endY': 0.9},
+              'enabled': true,
+            },
+          ],
+        },
+      };
+      final doc = V1ToV2.toModel(withBlacks(40, 25), kFixtureSource, const {}).document;
+      expect(doc.develop.blacks, -40.0);
+      expect(doc.locals.single.isPlaceholder, isFalse, reason: '${doc.locals.single.unparsed}');
+      final local = doc.locals.single.effect as ParamsEffect;
+      expect(local.params.valueOf('blacks', neutral: 0), 25.0);
+      // 0 和缺省仍是 0（不写成 −0.0）
+      for (final g in [0, null]) {
+        final b = V1ToV2.toModel(withBlacks(g, 0), kFixtureSource, const {}).document.develop.blacks;
+        expect(b, 0.0);
+        expect(b.isNegative, isFalse);
+      }
+    });
+
     test('线性 / 径向渐变：等值线族与 v1 相同（含 270° + 翻转 + 拉直 + 裁剪）', () {
       for (final crop in [
         null,

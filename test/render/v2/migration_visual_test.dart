@@ -40,9 +40,14 @@
 //
 // shader 审计（阶段 6 之前）修掉的调色错误会改变用到这些参数的 fixture 的颜色。按决定不加处理版本
 // （docs/plan/03-architecture.md 的决策记录）：这类 fixture 的全局色差判据改为「预期变化」（只记录，
-// 不判），局部覆盖、修饰足迹、减淡 / 海绵作用区域等位置、范围、几何类判据不变。哪些 fixture 受影响
+// 不判），修饰足迹、减淡 / 海绵作用区域等位置、范围、几何类判据不变。局部覆盖图 IoU 例外，放宽到
+// ≥ 0.96（其余 fixture 仍是 0.98）：上面的量法靠「两边底图相同」把 Δ 还原成覆盖率，全局影调一变，
+// 底图和 Δ 的分母都跟着变，IoU 会掉一点（everything：0.975）；0.96 仍能抓到明显的错位。哪些 fixture 受影响
 // 由文档参数推出（_auditChanges），不按「谁失败了」来列：
-// - E1：HSL 的三项调整按饱和度加权（灰色、低饱和像素不再被 HSL 改动）。
+// - E1：HSL 的三项调整按饱和度加权（灰色、低饱和像素不再被 HSL 改动）；
+// - E2 / E3 / Q3 / Q4：全局对比度、高光、阴影、白色、黑色合成一条单调影调曲线（黑色同时改为 Lightroom
+//   方向，v1 迁移时取反）。局部调整的影调五项也换成同一条曲线，但只作用在局部调整的覆盖区域里，
+//   那里本来就不比全局色差（编辑区域）。
 // 镜头暗角（E4：补偿从 sRGB 编码值挪到线性光里）不算「预期变化」：旧的暗角是编码值上的乘法，与
 // 之后编码值上的重采样可以交换，黄金样本乘回暗角多项式就是旧渲染器关掉暗角的结果
 // （removeEncodedVignette）；新管线同样关掉暗角渲染一次，两边照常比全局色差。这样几何类 fixture
@@ -85,6 +90,8 @@ List<String> _auditChanges(EditDocument doc) {
   final d = doc.develop;
   return [
     if (!d.hsl.isNeutral) 'HSL 按饱和度加权（E1）',
+    if (d.contrast != 0 || d.highlights != 0 || d.shadows != 0 || d.whites != 0 || d.blacks != 0)
+      '影调曲线（E2 / E3 / Q3 / Q4）',
   ];
 }
 
@@ -210,8 +217,10 @@ void main() {
           check(r, greaterThanOrEqualTo(0.95), reason: '$name：召回 $r');
         } else {
           final u = iou(m1, m2, w, h, valid: valid);
-          report.add('局部覆盖图 IoU ${u.toStringAsFixed(4)}');
-          check(u, greaterThanOrEqualTo(0.98), reason: '$name：局部覆盖图 IoU $u');
+          // 全局颜色属于「预期变化」的 fixture 放宽到 0.96（见文件头）
+          final limit = _auditChanges(doc).isEmpty ? 0.98 : 0.96;
+          report.add('局部覆盖图 IoU ${u.toStringAsFixed(4)}（阈值 $limit）');
+          check(u, greaterThanOrEqualTo(limit), reason: '$name：局部覆盖图 IoU $u < $limit');
         }
         addEdited(dilate(union(threshold(d1, 2), threshold(d2, 2)), w, h, 3));
       } else {

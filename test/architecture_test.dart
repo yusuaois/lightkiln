@@ -29,6 +29,7 @@ import 'package:e4pix/core/geometry/geometry_chain.dart' show kWarpNewtonIterati
 import 'package:e4pix/persistence/codec_v2/fingerprint.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/named_uniforms.dart';
+import 'package:e4pix/render/tone_curve.dart';
 
 import 'helpers/codec_field_audit.dart';
 
@@ -347,6 +348,32 @@ void main() {
             if (line.contains('getImageSampler(')) '${f.path}: ${line.trim()}',
     ];
     expect(uses, isEmpty);
+  });
+
+  test('影调曲线：develop.frag 与 local_apply.frag 的实现逐字相同，表的常量与 ToneCurve 一致', () {
+    String block(String asset) {
+      final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
+      final a = src.indexOf('// ---- 影调曲线：');
+      final b = src.indexOf('// ---- 影调曲线（结束） ----');
+      expect(a, greaterThanOrEqualTo(0), reason: asset);
+      expect(b, greaterThan(a), reason: asset);
+      return src.substring(a, b);
+    }
+
+    final dev = block('assets/shaders/develop.frag');
+    expect(block('assets/shaders/core/local_apply.frag'), dev);
+    double constant(String name) =>
+        double.parse(RegExp('const (?:int|float) $name = ([0-9.]+);').firstMatch(dev)!.group(1)!);
+    expect(constant('TONE_VEC4') * 4, ToneCurve.samples);
+    expect(constant('TONE_VMAX'), ToneCurve.vMax);
+    expect(constant('TONE_KNEE'), ToneCurve.knee);
+    for (final asset in ['assets/shaders/develop.frag', 'assets/shaders/core/local_apply.frag']) {
+      expect(
+        File(asset).readAsStringSync(),
+        contains('uniform vec4 ${asset.contains('develop') ? ' ' : ''}uTone[${ToneCurve.samples ~/ 4}];'),
+        reason: asset,
+      );
+    }
   });
 
   test('扫描本身能发现违例（反例）', () {

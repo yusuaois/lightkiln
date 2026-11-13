@@ -43,11 +43,11 @@ extension type const ShaderId(String asset) {
 }
 
 const _floatCounts = <String, int>{
-  'assets/shaders/develop.frag': 59,
+  'assets/shaders/develop.frag': 184,
   'assets/shaders/sharpen.frag': 5,
   'assets/shaders/denoise.frag': 5,
   'assets/shaders/core/geometry_warp.frag': 46,
-  'assets/shaders/core/local_apply.frag': 12,
+  'assets/shaders/core/local_apply.frag': 137,
   'assets/shaders/raster/dab_coverage.frag': 168,
   'assets/shaders/mask/mask_compose.frag': 22,
   'assets/shaders/mask/range_mask.frag': 6,

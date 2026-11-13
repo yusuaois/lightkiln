@@ -4,7 +4,9 @@
 //   uImage       geometry_warp 的输出：sRGB 编码、预乘 alpha = 1，与画布同尺寸；uSize = 画布尺寸（像素）
 //   uExposure    曝光（EV，−5..5），线性光里乘 2^EV
 //   uTempScale   色温：(K − 5500) / 4500，钳到 [−1, 1]；uTint 色调（滑块 / 100）
-//   uContrast、uHighlights、uShadows、uWhites、uBlacks、uSaturation、uVibrance：滑块 / 100，[−1, 1]
+//   uTone[32]、uToneInfo  影调曲线（对比度、高光、阴影、白色、黑色五个滑块在 Dart 侧合成的单调 1D
+//                亮度曲线，ToneCurve；格式见 applyTone）
+//   uSaturation、uVibrance：滑块 / 100，[−1, 1]
 //   uHue* / uSat* / uLum*  HSL 8 段（红 橙 黄 绿 | 青 蓝 紫 品红），滑块 / 100
 //   uLut / uLutB 3D LUT，HALD 条带布局（N 个 N×N 的块横排：宽 N²、高 N），存 sRGB 编码值；uLutSize = N，
 //                uHasLut 开关，uLutIntensity 混合量（B 同理）。不用时绑 uImage 占位，开关为 0 时不读
@@ -17,11 +19,11 @@
 // 坐标约定：像素 (i, j) 覆盖 [i, i+1)；FlutterFragCoord 是画布像素中心（S1），与 uImage 的纹素一一对应。
 //
 // 各步的颜色空间（顺序见 main）：
-//   1 sRGB → 线性；2 白平衡、3 曝光、4 白色 / 黑色、5 高光 / 阴影、6 对比度：线性光；
-//   7 钳到 [0, 1] 后编码；8 曲线、9 HSL（三项都按 HSL 饱和度加权）、10 饱和度 / 自然饱和度（BT.709
-//   亮度）、11 LUT、12 颗粒：sRGB 编码值。
+//   1 sRGB → 线性；2 白平衡、3 曝光：线性光；4 影调曲线：在感知亮度上查表，按比例作用于线性 RGB；
+//   5 钳到 [0, 1] 后编码；6 曲线、7 HSL（三项都按 HSL 饱和度加权）、8 饱和度 / 自然饱和度（BT.709
+//   亮度）、9 LUT、10 颗粒：sRGB 编码值。
 //
-// 保护：pow 的底数钳到 ≥ 0；uSize 下限 1；LUT 的 N 下限 2；HSL 的除法分母有下限；曲线的明度比
+// 保护：pow 的底数钳到 ≥ 0；uSize 下限 1；影调曲线的 Y 下限 1e-6；LUT 的 N 下限 2；HSL 的除法分母有下限；曲线的明度比
 // 在 y ≤ 1e-4 时不做；颗粒的格子尺寸下限 0.5、uGrainLodScale / uGrainRefHeight 下限 1、Box-Muller 的
 // u1 下限 1e-4；输出钳到 [0, 1]。
 
@@ -34,13 +36,12 @@ uniform vec2  uSize;
 uniform float uExposure;
 uniform float uTempScale;
 uniform float uTint;
-uniform float uContrast;
-uniform float uHighlights;
-uniform float uShadows;
-uniform float uWhites;
-uniform float uBlacks;
 uniform float uSaturation;
 uniform float uVibrance;
+
+// ---- 影调曲线（对比度、高光、阴影、白色、黑色，见 applyTone）----
+uniform vec4  uTone[32];
+uniform vec2  uToneInfo;
 
 // ---- HSL 8 段 ----
 // 顺序：红(R) 橙(O) 黄(Y) 绿(G) 青(C) 蓝(B) 紫(P) 品红(M)
@@ -210,20 +211,6 @@ vec3 applyWB(vec3 c, float t, float tint) {
     return c * vec3(1.0 + t * 0.4, 1.0 - tint * 0.2, 1.0 - t * 0.4);
 }
 vec3 applyExposure(vec3 c, float ev) { return c * pow(2.0, ev); }
-vec3 applyWhitesBlacks(vec3 c, float w, float b) {
-    float bp = b * 0.15;
-    c = (c - bp) / max(1.0 - bp, 0.0001);
-    return c * (1.0 + w * 0.3);
-}
-vec3 applyToneRegions(vec3 c, float hi, float sh) {
-    float l = luma(c);
-    float hiMask = smoothstep(0.5, 1.0, l);
-    float shMask = 1.0 - smoothstep(0.0, 0.5, l);
-    return c * pow(2.0, hi * 0.8 * hiMask) * pow(2.0, sh * 0.8 * shMask);
-}
-vec3 applyContrast(vec3 c, float k) {
-    return (c - 0.18) * (1.0 + k) + 0.18;
-}
 vec3 applySaturation(vec3 c, float s) { return mix(vec3(luma(c)), c, 1.0 + s); }
 vec3 applyVibrance(vec3 c, float v) {
     float maxC = max(max(c.r, c.g), c.b);
@@ -233,6 +220,48 @@ vec3 applyVibrance(vec3 c, float v) {
     float amount = v * (1.0 - chroma) * (1.0 - skin * 0.5);
     return mix(vec3(luma(c)), c, 1.0 + amount);
 }
+
+// ============================================================================
+// ---- 影调曲线：develop.frag 与 local_apply.frag 逐字相同（architecture test 核对），
+// Dart 侧是 lib/render/tone_curve.dart 的 ToneCurve ----
+// 表：uTone 的 128 个点是 F(vᵢ)，vᵢ 在 [0, 1.5] 上按 u = ln(1 + v/0.1) 等距（暗部密），v 是感知亮度（sRGB 编码函数作用在线性 BT.709 亮度上，
+// 亮度 > 1 时按同一个幂函数延伸）；F 单调递增、F(0) = 0。v > 1.5 时 F 是直线，斜率 uToneInfo.y。
+// uToneInfo.x > 0.5 时启用（五个滑块全为 0 时整段跳过）。
+// 作用方式：rgb *= P⁻¹(F(P(Y))) / Y（线性光里按比例缩放，保色相）。
+// 保护：Y 下限 1e-6（F(0) = 0 且表在 0 附近是直线，比值有限）；pow 的底数钳到 ≥ 0。
+// 表的索引不能是运行时的值（SkSL 只允许常量 / 循环下标），所以用帽子权重把 128 个点各乘一遍：
+// 分段线性插值，结果与 ToneCurve.lookup 相同。
+const int TONE_VEC4 = 32;
+const float TONE_VMAX = 1.5;
+const float TONE_KNEE = 0.1;
+
+float toneEncode(float y) {
+    return y <= 0.0031308 ? 12.92 * y : 1.055 * pow(max(y, 0.0), 1.0 / 2.4) - 0.055;
+}
+
+float toneDecode(float v) {
+    return v <= 0.04045 ? v / 12.92 : pow(max((v + 0.055) / 1.055, 0.0), 2.4);
+}
+
+float toneLookup(float v) {
+    float x = log(1.0 + clamp(v, 0.0, TONE_VMAX) / TONE_KNEE) / log(1.0 + TONE_VMAX / TONE_KNEE)
+        * (float(TONE_VEC4 * 4) - 1.0);
+    float acc = 0.0;
+    for (int i = 0; i < TONE_VEC4; i++) {
+        float k = float(i * 4);
+        vec4 w = max(vec4(0.0), vec4(1.0) - abs(vec4(x) - vec4(k, k + 1.0, k + 2.0, k + 3.0)));
+        acc += dot(w, uTone[i]);
+    }
+    return acc + max(v - TONE_VMAX, 0.0) * uToneInfo.y;
+}
+
+vec3 applyTone(vec3 lin) {
+    if (uToneInfo.x < 0.5) return lin;
+    float y = max(dot(lin, vec3(0.2126, 0.7152, 0.0722)), 1e-6);
+    float y2 = toneDecode(toneLookup(toneEncode(y)));
+    return lin * (y2 / y);
+}
+// ---- 影调曲线（结束） ----
 
 // ============================================================================
 // 3D LUT (HALD-strip 布局：N×N tile 横向排列，宽 N², 高 N)
@@ -430,9 +459,7 @@ void main() {
     vec3 c = srgbToLinear(src);
     c = applyWB(c, uTempScale, uTint);
     c = applyExposure(c, uExposure);
-    c = applyWhitesBlacks(c, uWhites, uBlacks);
-    c = applyToneRegions(c, uHighlights, uShadows);
-    c = applyContrast(c, uContrast);
+    c = applyTone(c);
 
     vec3 disp = linearToSrgb(c);
     if (uHasCurve > 0.5) {

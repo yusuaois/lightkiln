@@ -21,7 +21,8 @@
 //   alignment    对齐矩阵（日常 96 种）
 //   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
 //   cache        跨次缓存（覆盖率接着画 = 从头画、retouched / beforeMask 检查点）与从头渲染逐字节相同
-//   develop      调色的绝对语义：HSL 只作用于有颜色的像素、暗角在线性光里补偿（与 Dart 参照逐像素比）
+//   develop      调色的绝对语义：HSL 只作用于有颜色的像素、暗角在线性光里补偿、影调曲线（uniform 数组查表）
+//                与 Dart 的 ToneCurve 逐像素相同
 //   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
 //                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率
 import 'package:flutter_test/flutter_test.dart';
@@ -41,6 +42,7 @@ import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
+import '../render/v2/tone_render_test.dart' as tone;
 import '../render/v2/vignette_linear_test.dart' as vignette;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
 
@@ -61,6 +63,7 @@ const _groups = <String, void Function()>{
 void _develop() {
   group('hsl', hsl.main);
   group('vignette', vignette.main);
+  group('tone', tone.main);
 }
 
 void _retouch() {

@@ -3,6 +3,13 @@ import 'dart:ui' as ui;
 import '../core/document/develop_params.dart';
 import 'graph/shader_registry.dart';
 import 'graph/v2/named_uniforms.dart';
+import 'tone_curve.dart';
+
+/// develop.frag / local_apply.frag 的 `uTone[32]`、`uToneInfo`（格式见 shader 里的 applyTone）
+void bindToneCurve(NamedUniforms u, ToneCurve curve) {
+  u.vec4Array('uTone', curve.table);
+  u.vec2('uToneInfo', curve.isIdentity ? 0 : 1, curve.tailSlope);
+}
 
 /// 颗粒噪声场的位置（develop.frag 的 uGrainOrigin / uGrainLodScale / uGrainRefHeight）
 ///
@@ -48,13 +55,20 @@ void applyDocDevelopUniforms({
   u.float('uExposure', p.exposure);
   u.float('uTempScale', ((p.temperature - 5500) / 4500).clamp(-1.0, 1.0));
   u.float('uTint', p.tint / 100.0);
-  u.float('uContrast', p.contrast / 100.0);
-  u.float('uHighlights', p.highlights / 100.0);
-  u.float('uShadows', p.shadows / 100.0);
-  u.float('uWhites', p.whites / 100.0);
-  u.float('uBlacks', p.blacks / 100.0);
   u.float('uSaturation', p.saturation / 100.0);
   u.float('uVibrance', p.vibrance / 100.0);
+
+  // 影调五项合成一条单调曲线（黑色：正 = 提亮，Lightroom 方向）
+  bindToneCurve(
+    u,
+    ToneCurve.of(
+      contrast: p.contrast,
+      highlights: p.highlights,
+      shadows: p.shadows,
+      whites: p.whites,
+      blacks: p.blacks,
+    ),
+  );
 
   // HSL 8 段 × 3：红 橙 黄 绿 | 青 蓝 紫 品红
   void bands(String roygName, String cbpmName, List<double> v) {

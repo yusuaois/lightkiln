@@ -14,7 +14,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/registry/local_params.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/develop_uniforms.dart';
 import 'package:e4pix/render/graph/v2/named_uniforms.dart';
+import 'package:e4pix/render/tone_curve.dart';
 import 'package:e4pix/render/graph/v2/passes.dart';
 
 import '../../helpers/render_helpers.dart';
@@ -139,8 +141,9 @@ void main() {
     final u = NamedUniforms.of(shaders, ShaderId.localApply);
     u.vec2('uSize', _w * 1.0, _h * 1.0);
     for (final d in localParamDefs) {
-      u.float(d.uniformName, d.uniformName == 'uExposure' ? 1.0 : d.neutral);
+      if (d.uniformName case final n?) u.float(n, n == 'uExposure' ? 1.0 : d.neutral);
     }
+    bindToneCurve(u, ToneCurve.identity);
     u.sampler('uInput', coord);
     u.sampler('uCoverage', zero);
     // 覆盖率为 0：输出 = 输入（对调时读到透明的覆盖率图当输入）

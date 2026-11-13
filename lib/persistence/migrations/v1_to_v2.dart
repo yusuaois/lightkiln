@@ -200,6 +200,9 @@ final class _Migrator {
 
   // ── 全局参数：与 v1 `AdjustmentParams.fromJson` 相同的默认值和类型要求 ──
 
+  /// 取反（0 仍写 0，不写成 −0.0）
+  static double _negate(double v) => v == 0 ? 0 : -v;
+
   DevelopParams _develop(Map<String, dynamic> j) {
     double d(String k, double fallback) => (j[k] as num?)?.toDouble() ?? fallback;
     return DevelopParams(
@@ -210,7 +213,9 @@ final class _Migrator {
       highlights: d('highlights', 0),
       shadows: d('shadows', 0),
       whites: d('whites', 0),
-      blacks: d('blacks', 0),
+      // v1 的全局黑色是「正 = 压暗」（黑点上移），v2 起与 Lightroom 一致「正 = 提亮」（shader 审计 Q3）：
+      // 取反后意图不变。局部调整的黑色在 v1 里本来就是「正 = 提亮」，不取反
+      blacks: _negate(d('blacks', 0)),
       saturation: d('saturation', 0),
       vibrance: d('vibrance', 0),
       sharpenAmount: d('sharpenAmount', 0),

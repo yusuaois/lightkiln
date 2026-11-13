@@ -15,6 +15,7 @@ import '../../cache/lut_texture_cache.dart';
 import '../../curve_baker.dart';
 import '../../develop_uniforms.dart';
 import '../../raster/stroke_rasterizer.dart';
+import '../../tone_curve.dart';
 import '../shader_registry.dart';
 import 'coverage_cache.dart';
 import 'doc_graph.dart';
@@ -973,9 +974,25 @@ class _Run {
   Future<ui.Image> _apply(LocalApplyNode n, ui.Image input, ui.Image coverage) {
     final u = NamedUniforms.of(shaders, ShaderId.localApply);
     u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
-    for (final d in localParamDefs) {
-      u.float(d.uniformName, d.clamp(n.effect.params.valueOf(d.key, neutral: d.neutral)));
+    double param(String key) {
+      final d = localParamDefByKey[key]!;
+      return d.clamp(n.effect.params.valueOf(d.key, neutral: d.neutral));
     }
+
+    for (final d in localParamDefs) {
+      if (d.uniformName case final name?) u.float(name, param(d.key));
+    }
+    // 影调五项：与全局同一个函数（ToneCurve）
+    bindToneCurve(
+      u,
+      ToneCurve.of(
+        contrast: param('contrast'),
+        highlights: param('highlights'),
+        shadows: param('shadows'),
+        whites: param('whites'),
+        blacks: param('blacks'),
+      ),
+    );
     u.sampler('uInput', input);
     u.sampler('uCoverage', coverage);
     u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);

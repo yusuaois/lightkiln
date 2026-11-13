@@ -123,8 +123,8 @@ final class NamedUniforms {
 /// [NamedUniforms.debugExpectAll] 核对自己写满了这些名字
 final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.develop: const [
-    'uSize', 'uExposure', 'uTempScale', 'uTint', 'uContrast', 'uHighlights', 'uShadows', 'uWhites', //
-    'uBlacks', 'uSaturation', 'uVibrance', 'uHueROYG', 'uHueCBPM', 'uSatROYG', 'uSatCBPM',
+    'uSize', 'uExposure', 'uTempScale', 'uTint', 'uSaturation', 'uVibrance', 'uTone', 'uToneInfo', //
+    'uHueROYG', 'uHueCBPM', 'uSatROYG', 'uSatCBPM',
     'uLumROYG', 'uLumCBPM', 'uLutIntensity', 'uLutSize', 'uHasLut', 'uLutIntensityB', 'uLutSizeB',
     'uHasLutB', 'uHasCurve', 'uGrainAmount', 'uGrainSize', 'uGrainShadowThr', 'uGrainHighlightThr',
     'uGrainShadowStr', 'uGrainHighlightStr', 'uGrainShadowSize', 'uGrainHighlightSize',
@@ -145,7 +145,9 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.rangeMask: const ['uRange', 'uSize', 'uImage'],
   ShaderId.localApply: [
     'uSize',
-    for (final d in localParamDefs) d.uniformName,
+    for (final d in localParamDefs) ?d.uniformName,
+    'uTone',
+    'uToneInfo',
     'uInput',
     'uCoverage',
   ],
