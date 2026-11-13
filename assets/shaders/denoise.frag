@@ -9,7 +9,8 @@
 //
 // 坐标约定：画布像素中心 = FlutterFragCoord（S1），与 uImage 的纹素一一对应。
 // 颜色空间：在 **sRGB 编码值**的 YCbCr（BT.709 系数）上做，不先转线性（与改动前相同）。
-// 保护：权重和为 0 时保留中心像素；颜色半径下限 1 个渲染像素；uLodScale 下限 1；输出钳到 [0, 1]。
+// 保护：uSize 下限 1；权重和为 0 时保留中心像素；颜色半径下限 1 个渲染像素；uLodScale 下限 1；
+// 值域 σ 下限 0.004 / 2^k > 0（除数不为 0）；输出钳到 [0, 1]。邻域取样靠 sampler 钳边（S5，阶段 6 改）。
 
 #include <flutter/runtime_effect.glsl>
 precision highp float;
@@ -43,8 +44,9 @@ vec3 ycbcr2rgb(vec3 ycc) {
 }
 
 void main() {
-    vec2 texel = 1.0 / uSize;
-    vec2 uv = FlutterFragCoord().xy / uSize;
+    vec2 size = max(uSize, vec2(1.0));
+    vec2 texel = 1.0 / size;
+    vec2 uv = FlutterFragCoord().xy / size;
 
     vec3 centerRgb = texture(uImage, uv).rgb;
     vec3 centerYcc = rgb2ycbcr(centerRgb);

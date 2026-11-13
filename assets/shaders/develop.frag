@@ -1,8 +1,35 @@
+// develop.frag —— 全局调色（§3.1.6 的 Develop 节点；输出空间 O，在 geometry_warp 之后、局部调整之前）
+//
+// 输入（全部按名字绑定，名字表在 named_uniforms.dart 的 shaderUniformNames；sampler 按声明顺序）
+//   uImage       geometry_warp 的输出：sRGB 编码、预乘 alpha = 1，与画布同尺寸；uSize = 画布尺寸（像素）
+//   uExposure    曝光（EV，−5..5），线性光里乘 2^EV
+//   uTempScale   色温：(K − 5500) / 4500，钳到 [−1, 1]；uTint 色调（滑块 / 100）
+//   uContrast、uHighlights、uShadows、uWhites、uBlacks、uSaturation、uVibrance：滑块 / 100，[−1, 1]
+//   uHue* / uSat* / uLum*  HSL 8 段（红 橙 黄 绿 | 青 蓝 紫 品红），滑块 / 100
+//   uLut / uLutB 3D LUT，HALD 条带布局（N 个 N×N 的块横排：宽 N²、高 N），存 sRGB 编码值；uLutSize = N，
+//                uHasLut 开关，uLutIntensity 混合量（B 同理）。不用时绑 uImage 占位，开关为 0 时不读
+//   uCurve       曲线表 256×5（8 位，curve_baker.dart）：第 0 行主曲线、1–3 行 R / G / B、4 行明度；
+//                uHasCurve 开关
+//   uGrain*      颗粒参数（见 applyGrain）；uGrainOriginX / Y、uGrainLodScale、uGrainRefHeight：
+//                颗粒噪声场放在输出 L0 全局坐标上（§3.5.10）
+// 输出          (rgb, 1)，sRGB 编码
+//
+// 坐标约定：像素 (i, j) 覆盖 [i, i+1)；FlutterFragCoord 是画布像素中心（S1），与 uImage 的纹素一一对应。
+//
+// 各步的颜色空间（顺序见 main）：
+//   1 sRGB → 线性；2 白平衡、3 曝光、4 白色 / 黑色、5 高光 / 阴影、6 对比度：线性光；
+//   7 钳到 [0, 1] 后编码；8 曲线、9 HSL、10 饱和度 / 自然饱和度（BT.709 亮度）、11 LUT、12 颗粒：
+//   sRGB 编码值。
+//
+// 保护：pow 的底数钳到 ≥ 0；uSize 下限 1；LUT 的 N 下限 2；HSL 的除法分母有下限；曲线的明度比
+// 在 y ≤ 1e-4 时不做；颗粒的格子尺寸下限 0.5、uGrainLodScale / uGrainRefHeight 下限 1、Box-Muller 的
+// u1 下限 1e-4；输出钳到 [0, 1]。
+
 #include <flutter/runtime_effect.glsl>
 
 precision highp float;
 
-// ---- 基础调整 (0-11) ----
+// ---- 基础调整 ----
 uniform vec2  uSize;
 uniform float uExposure;
 uniform float uTempScale;
@@ -15,53 +42,52 @@ uniform float uBlacks;
 uniform float uSaturation;
 uniform float uVibrance;
 
-// ---- HSL 8 段 (12-35) ----
+// ---- HSL 8 段 ----
 // 顺序：红(R) 橙(O) 黄(Y) 绿(G) 青(C) 蓝(B) 紫(P) 品红(M)
-uniform vec4  uHueROYG;     // 12-15
-uniform vec4  uHueCBPM;     // 16-19
-uniform vec4  uSatROYG;     // 20-23
-uniform vec4  uSatCBPM;     // 24-27
-uniform vec4  uLumROYG;     // 28-31
-uniform vec4  uLumCBPM;     // 32-35
+uniform vec4  uHueROYG;
+uniform vec4  uHueCBPM;
+uniform vec4  uSatROYG;
+uniform vec4  uSatCBPM;
+uniform vec4  uLumROYG;
+uniform vec4  uLumCBPM;
 
-// ---- LUT A (36-38) ----
-uniform float uLutIntensity;     // 36
-uniform float uLutSize;          // 37
-uniform float uHasLut;           // 38
-// ---- LUT B (39-41) ----
-uniform float uLutIntensityB;    // 39
-uniform float uLutSizeB;         // 40
-uniform float uHasLutB;          // 41
+// ---- LUT A ----
+uniform float uLutIntensity;
+uniform float uLutSize;
+uniform float uHasLut;
+// ---- LUT B ----
+uniform float uLutIntensityB;
+uniform float uLutSizeB;
+uniform float uHasLutB;
 
-// ---- 曲线 (42) ----
-uniform float uHasCurve;         // 42  >0.5 启用
+// ---- 曲线 ----
+uniform float uHasCurve;         // >0.5 启用
 
-// ---- 颗粒 (43-54)：顺序必须与 develop_uniforms.dart 的 setFloat 一致 ----
-uniform float uGrainAmount;        // 43  强度 0-1
-uniform float uGrainSize;          // 44  尺寸(相对) 0.1-10
-uniform float uGrainShadowThr;     // 45  阴影阈值 0-1
-uniform float uGrainHighlightThr;  // 46  高光阈值 0-1
-uniform float uGrainShadowStr;     // 47  阴影强度比
-uniform float uGrainHighlightStr;  // 48  高光强度比
-uniform float uGrainShadowSize;    // 49  阴影尺寸比
-uniform float uGrainHighlightSize; // 50  高光尺寸比
-uniform float uGrainRedRatio;      // 51  红通道系数
-uniform float uGrainBlueRatio;     // 52  蓝通道系数
-uniform float uGrainCorrelation;   // 53  通道相关性
-uniform float uGrainColorPreserve; // 54  色彩保护
+// ---- 颗粒 ----
+uniform float uGrainAmount;      // 强度 0-1
+uniform float uGrainSize;        // 尺寸(相对) 0.1-10
+uniform float uGrainShadowThr;   // 阴影阈值 0-1
+uniform float uGrainHighlightThr;// 高光阈值 0-1
+uniform float uGrainShadowStr;   // 阴影强度比
+uniform float uGrainHighlightStr;// 高光强度比
+uniform float uGrainShadowSize;  // 阴影尺寸比
+uniform float uGrainHighlightSize;// 高光尺寸比
+uniform float uGrainRedRatio;    // 红通道系数
+uniform float uGrainBlueRatio;   // 蓝通道系数
+uniform float uGrainCorrelation; // 通道相关性
+uniform float uGrainColorPreserve;// 色彩保护
 
-// ---- 颗粒的全局坐标 (55-58)：新管线（阶段 5b）在输出 L0 全局坐标上生成噪声，与渲染分辨率、
-// 绘制区域的原点无关；LOD k 下取 L0 噪声场在 2^k 足迹内的平均（§3.5.10）。
-// 旧管线传 (0, 0, 1, 渲染高度)，与改动前逐位相同 ----
-uniform float uGrainOriginX;       // 55  这次绘制区域左上角的 L0 x
-uniform float uGrainOriginY;       // 56  这次绘制区域左上角的 L0 y
-uniform float uGrainLodScale;      // 57  1 个渲染像素 = 几个 L0 像素（2^k）
-uniform float uGrainRefHeight;     // 58  颗粒尺寸的参考高度（L0 像素）
+// ---- 颗粒的全局坐标：在输出 L0 全局坐标上生成噪声，与渲染分辨率、绘制区域的原点无关；
+// LOD k 下取 L0 噪声场在 2^k 足迹内的平均（§3.5.10） ----
+uniform float uGrainOriginX;     // 这次绘制区域左上角的 L0 x
+uniform float uGrainOriginY;     // 这次绘制区域左上角的 L0 y
+uniform float uGrainLodScale;    // 1 个渲染像素 = 几个 L0 像素（2^k）
+uniform float uGrainRefHeight;   // 颗粒尺寸的参考高度（L0 像素）
 
-uniform sampler2D uImage;        // sampler 0
-uniform sampler2D uLut;          // sampler 1  (A)
-uniform sampler2D uLutB;         // sampler 2  (B)
-uniform sampler2D uCurve;        // sampler 3
+uniform sampler2D uImage;
+uniform sampler2D uLut;          // LUT A
+uniform sampler2D uLutB;         // LUT B
+uniform sampler2D uCurve;
 
 out vec4 fragColor;
 
@@ -71,7 +97,7 @@ out vec4 fragColor;
 vec3 srgbToLinear(vec3 c) {
     bvec3 cutoff = lessThanEqual(c, vec3(0.04045));
     vec3 lo = c / 12.92;
-    vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+    vec3 hi = pow(max((c + 0.055) / 1.055, vec3(0.0)), vec3(2.4));
     return mix(hi, lo, vec3(cutoff));
 }
 vec3 linearToSrgb(vec3 c) {
@@ -231,6 +257,7 @@ vec3 sampleLutCell(float r, float g, float b, float N) {
 }
 
 vec3 sampleLut3D(vec3 c, float N) {
+    N = max(N, 2.0);
     c = clamp(c, 0.0, 1.0);
     vec3 idx = c * (N - 1.0);
     vec3 i0 = floor(idx);
@@ -262,6 +289,7 @@ vec3 sampleLutCellB(float r, float g, float b, float N) {
 }
 
 vec3 sampleLut3DB(vec3 c, float N) {
+    N = max(N, 2.0);
     c = clamp(c, 0.0, 1.0);
     vec3 idx = c * (N - 1.0);
     vec3 i0 = floor(idx);
@@ -408,7 +436,7 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
 // Main
 // ============================================================================
 void main() {
-    vec2 uv = FlutterFragCoord().xy / uSize;
+    vec2 uv = FlutterFragCoord().xy / max(uSize, vec2(1.0));
     vec3 src = texture(uImage, uv).rgb;
 
     vec3 c = srgbToLinear(src);
