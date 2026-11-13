@@ -1,9 +1,8 @@
 import 'dart:ui' as ui;
-import 'dart:ui';
 
 import '../core/document/develop_params.dart';
-import '../core/models/grain_params.dart';
-import '../core/models/hsl_bands.dart';
+import 'graph/shader_registry.dart';
+import 'graph/v2/named_uniforms.dart';
 
 /// 颗粒噪声场的位置（develop.frag 的 uGrainOrigin / uGrainLodScale / uGrainRefHeight）
 ///
@@ -23,10 +22,12 @@ class GrainPlacement {
   });
 }
 
-/// develop.frag 的 uniform（[DevelopParams]）：颗粒按 [placement] 放在输出 L0 全局坐标上
+/// develop.frag 的 uniform（[DevelopParams]）：按名字绑定（[NamedUniforms]），颗粒按 [placement]
+/// 放在输出 L0 全局坐标上。sampler 按声明顺序（uImage、uLut、uLutB、uCurve）；没有 LUT / 曲线时
+/// 绑 [image] 占位（shader 里由 uHasLut / uHasCurve 跳过，不会读）
 void applyDocDevelopUniforms({
-  required ui.FragmentShader shader,
-  required Size renderSize,
+  required NamedUniforms u,
+  required ui.Size renderSize,
   required DevelopParams params,
   required GrainPlacement placement,
   required ui.Image image,
@@ -36,126 +37,69 @@ void applyDocDevelopUniforms({
   int lutSizeB = 0,
   ui.Image? curveTexture,
 }) {
+  assert(u.id == ShaderId.develop);
   final p = params;
-  _apply(
-    shader: shader,
-    renderSize: renderSize,
-    tone: [
-      p.exposure,
-      ((p.temperature - 5500) / 4500).clamp(-1.0, 1.0),
-      p.tint / 100.0,
-      p.contrast / 100.0,
-      p.highlights / 100.0,
-      p.shadows / 100.0,
-      p.whites / 100.0,
-      p.blacks / 100.0,
-      p.saturation / 100.0,
-      p.vibrance / 100.0,
-    ],
-    hsl: p.hsl,
-    lutIntensityA: p.lutIntensityA,
-    lutIntensityB: p.lutIntensityB,
-    grain: p.grain,
-    placement: placement,
-    image: image,
-    lutTexture: lutTexture,
-    lutSize: lutSize,
-    lutTextureB: lutTextureB,
-    lutSizeB: lutSizeB,
-    curveTexture: curveTexture,
-  );
-}
+  final h = p.hsl;
+  final g = p.grain;
 
-void _apply({
-  required ui.FragmentShader shader,
-  required Size renderSize,
-  required List<double> tone,
-  required HslBands hsl,
-  required double lutIntensityA,
-  required double lutIntensityB,
-  required GrainParams grain,
-  required GrainPlacement placement,
-  required ui.Image image,
-  ui.Image? lutTexture,
-  int lutSize = 0,
-  ui.Image? lutTextureB,
-  int lutSizeB = 0,
-  ui.Image? curveTexture,
-}) {
-  final h = hsl;
-  final g = grain;
-  int i = 0;
+  u.vec2('uSize', renderSize.width, renderSize.height);
 
-  // 索引 0-1: 分辨率
-  shader.setFloat(i++, renderSize.width);
-  shader.setFloat(i++, renderSize.height);
+  // 基础调光调色
+  u.float('uExposure', p.exposure);
+  u.float('uTempScale', ((p.temperature - 5500) / 4500).clamp(-1.0, 1.0));
+  u.float('uTint', p.tint / 100.0);
+  u.float('uContrast', p.contrast / 100.0);
+  u.float('uHighlights', p.highlights / 100.0);
+  u.float('uShadows', p.shadows / 100.0);
+  u.float('uWhites', p.whites / 100.0);
+  u.float('uBlacks', p.blacks / 100.0);
+  u.float('uSaturation', p.saturation / 100.0);
+  u.float('uVibrance', p.vibrance / 100.0);
 
-  // 索引 2-11: 基础调光调色
-  assert(tone.length == 10);
-  for (final v in tone) {
-    shader.setFloat(i++, v);
+  // HSL 8 段 × 3：红 橙 黄 绿 | 青 蓝 紫 品红
+  void bands(String roygName, String cbpmName, List<double> v) {
+    u.vec4(roygName, v[0] / 100.0, v[1] / 100.0, v[2] / 100.0, v[3] / 100.0);
+    u.vec4(cbpmName, v[4] / 100.0, v[5] / 100.0, v[6] / 100.0, v[7] / 100.0);
   }
 
-  // 索引 12-35: HSL 8 波段 × 3 通道
-  for (int k = 0; k < 4; k++) {
-    shader.setFloat(i++, h.hues[k] / 100.0);
-  }
-  for (int k = 4; k < 8; k++) {
-    shader.setFloat(i++, h.hues[k] / 100.0);
-  }
-  for (int k = 0; k < 4; k++) {
-    shader.setFloat(i++, h.sats[k] / 100.0);
-  }
-  for (int k = 4; k < 8; k++) {
-    shader.setFloat(i++, h.sats[k] / 100.0);
-  }
-  for (int k = 0; k < 4; k++) {
-    shader.setFloat(i++, h.lums[k] / 100.0);
-  }
-  for (int k = 4; k < 8; k++) {
-    shader.setFloat(i++, h.lums[k] / 100.0);
-  }
+  bands('uHueROYG', 'uHueCBPM', h.hues);
+  bands('uSatROYG', 'uSatCBPM', h.sats);
+  bands('uLumROYG', 'uLumCBPM', h.lums);
 
-  // 索引 36-38: LUT A
+  // LUT A / B
   final hasLut = lutTexture != null && lutSize > 0;
-  shader.setFloat(i++, hasLut ? lutIntensityA : 0.0);
-  shader.setFloat(i++, lutSize.toDouble());
-  shader.setFloat(i++, hasLut ? 1.0 : 0.0);
-
-  // 索引 39-41: LUT B
+  u.float('uLutIntensity', hasLut ? p.lutIntensityA : 0.0);
+  u.float('uLutSize', lutSize.toDouble());
+  u.float('uHasLut', hasLut ? 1.0 : 0.0);
   final hasLutB = lutTextureB != null && lutSizeB > 0;
-  shader.setFloat(i++, hasLutB ? lutIntensityB : 0.0);
-  shader.setFloat(i++, lutSizeB.toDouble());
-  shader.setFloat(i++, hasLutB ? 1.0 : 0.0);
+  u.float('uLutIntensityB', hasLutB ? p.lutIntensityB : 0.0);
+  u.float('uLutSizeB', lutSizeB.toDouble());
+  u.float('uHasLutB', hasLutB ? 1.0 : 0.0);
 
-  // 索引 42: 曲线标记
-  final hasCurve = curveTexture != null;
-  shader.setFloat(i++, hasCurve ? 1.0 : 0.0);
+  // 曲线
+  u.float('uHasCurve', curveTexture != null ? 1.0 : 0.0);
 
-  // 索引 43-54: 颗粒
-  shader.setFloat(i++, g.amount / 100.0);
-  shader.setFloat(i++, g.size);
-  shader.setFloat(i++, g.shadowThreshold / 255.0);
-  shader.setFloat(i++, g.highlightThreshold / 255.0);
-  shader.setFloat(i++, g.shadowStrength);
-  shader.setFloat(i++, g.highlightStrength);
-  shader.setFloat(i++, g.shadowSize);
-  shader.setFloat(i++, g.highlightSize);
-  shader.setFloat(i++, g.redRatio);
-  shader.setFloat(i++, g.blueRatio);
-  shader.setFloat(i++, g.correlation);
-  shader.setFloat(i++, g.colorPreservation);
+  // 颗粒
+  u.float('uGrainAmount', g.amount / 100.0);
+  u.float('uGrainSize', g.size);
+  u.float('uGrainShadowThr', g.shadowThreshold / 255.0);
+  u.float('uGrainHighlightThr', g.highlightThreshold / 255.0);
+  u.float('uGrainShadowStr', g.shadowStrength);
+  u.float('uGrainHighlightStr', g.highlightStrength);
+  u.float('uGrainShadowSize', g.shadowSize);
+  u.float('uGrainHighlightSize', g.highlightSize);
+  u.float('uGrainRedRatio', g.redRatio);
+  u.float('uGrainBlueRatio', g.blueRatio);
+  u.float('uGrainCorrelation', g.correlation);
+  u.float('uGrainColorPreserve', g.colorPreservation);
+  u.float('uGrainOriginX', placement.originX);
+  u.float('uGrainOriginY', placement.originY);
+  u.float('uGrainLodScale', placement.lodScale);
+  u.float('uGrainRefHeight', placement.refHeight);
 
-  // 索引 55-58: 颗粒的全局坐标
-  shader.setFloat(i++, placement.originX);
-  shader.setFloat(i++, placement.originY);
-  shader.setFloat(i++, placement.lodScale);
-  shader.setFloat(i++, placement.refHeight);
-
-  assert(i == 59, 'Uniform count mismatch: expected 59, got $i');
-
-  shader.setImageSampler(0, image);
-  shader.setImageSampler(1, lutTexture ?? image);
-  shader.setImageSampler(2, lutTextureB ?? image);
-  shader.setImageSampler(3, curveTexture ?? image);
+  u.sampler('uImage', image);
+  u.sampler('uLut', lutTexture ?? image);
+  u.sampler('uLutB', lutTextureB ?? image);
+  u.sampler('uCurve', curveTexture ?? image);
+  u.debugExpectAll(shaderUniformNames[ShaderId.develop]!);
 }

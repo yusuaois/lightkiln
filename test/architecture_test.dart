@@ -6,7 +6,7 @@
 // 3. 旧的换算函数（CropParams.inverseMap / outputToSourceNorm / forwardToOutputNorm、
 //    screenToSourceNorm、canvasApplyCrop、drawSourceImageCropped）随旧管线删除（5c 收尾），
 //    lib/ 里不允许再出现；单应求解只在几何模块。
-// 4. 渲染图（阶段 4）：shader 只从 ShaderRegistry 取，develop uniform 只在一处按下标写；
+// 4. 渲染图（阶段 4）：shader 只从 ShaderRegistry 取，develop uniform 只在一处写；
 //    pubspec.yaml 的 `flutter: shaders:` 与 ShaderId.all 一一对应；每个 shader 声明的 float
 //    uniform 个数与 .frag 一致（引擎的 uniform 缓冲不清零，注册表按这个数整块写 0，见 S1）。
 //
@@ -14,8 +14,9 @@
 //    renderIrrelevant 里（逐字段改动后比较指纹，见 helpers/codec_field_audit.dart）。
 //
 // 6. 新管线（阶段 5b）：渲染节点只用 FilterQuality.none / low 采样（§3.5.10）；几何逆只在
-//    geometry_warp.frag 里（它的牛顿次数与 Dart 的 kWarpNewtonIterations 相同）；新 shader 按名字
-//    绑定，shaderUniformNames 与 .frag 的声明逐一对应。
+//    geometry_warp.frag 里（它的牛顿次数与 Dart 的 kWarpNewtonIterations 相同）；shader 按名字
+//    绑定，shaderUniformNames 与 .frag 的声明逐一对应（develop / denoise / sharpen 从 shader 审计 S3 起
+//    也按名字，表里是全部 shader）。
 //
 // 现有的例外列在白名单里，按文件记数量：新增文件或数量变多时失败；数量变少时也失败，
 // 提示把白名单收紧（白名单只能逐步变小）。
@@ -78,7 +79,7 @@ const _homographyFiles = <String>{};
 final _shaderCreation = RegExp(r'\bFragmentProgram\.fromAsset\(|\.fragmentShader\(\)');
 const _shaderCreationFiles = {'lib/render/graph/shader_registry.dart'};
 
-/// develop.frag 的 uniform 只在一处按下标写：定义 `applyDocDevelopUniforms` 的文件和唯一的调用者
+/// develop.frag 的 uniform 只在一处写：定义 `applyDocDevelopUniforms` 的文件和唯一的调用者
 /// （新管线的 develop 节点）。这条规则原来守的是旧管线的 `applyDevelopUniforms`（只许 develop_uniforms
 /// 和旧 develop 节点调用），旧函数在 5c 收尾时删除，规则迁到新函数上（§3.5.18）：白名单里的
 /// doc_executor.dart 是新函数的调用者，对应原来的旧 develop 节点，不是新增的例外
@@ -319,7 +320,7 @@ void main() {
     expect(int.parse(m!.group(1)!), kWarpNewtonIterations);
   });
 
-  test('新管线的 shader 按名字绑定：shaderUniformNames 与 .frag 的声明逐一对应', () {
+  test('shader 按名字绑定：shaderUniformNames 与 .frag 的声明逐一对应', () {
     expect(shaderUniformNames.keys.toSet(), ShaderId.v2);
     for (final e in shaderUniformNames.entries) {
       expect(e.value.toSet(), _declaredUniformNames(e.key.asset).toSet(), reason: e.key.asset);
@@ -327,7 +328,7 @@ void main() {
     }
   });
 
-  test('新管线的 sampler 按声明顺序的下标绑定：shaderSamplerNames 与 .frag 的 sampler 声明顺序相同', () {
+  test('sampler 按声明顺序的下标绑定：shaderSamplerNames 与 .frag 的 sampler 声明顺序相同', () {
     // dart:ui 的 getImageSampler(name) 在 Impeller（Vulkan）上给出的下标不是声明顺序，引擎却按声明
     // 顺序绑定（named_uniforms.dart 的说明），所以下标只能来自这张表，lib/ 里不能用 getImageSampler
     expect(shaderSamplerNames.keys.toSet(), ShaderId.v2);

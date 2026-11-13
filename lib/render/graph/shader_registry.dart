@@ -4,12 +4,9 @@ import 'package:flutter/foundation.dart';
 
 /// 一个 shader 资源（`pubspec.yaml` 的 `flutter: shaders:` 中的一项）
 extension type const ShaderId(String asset) {
-  // ── 按下标绑定 float uniform 的（develop 的个数由 develop_uniforms.dart 的断言钉住）──
   static const develop = ShaderId('assets/shaders/develop.frag');
   static const sharpen = ShaderId('assets/shaders/sharpen.frag');
   static const denoise = ShaderId('assets/shaders/denoise.frag');
-
-  // ── 阶段 5b 起的新 shader（`lib/render/graph/v2/`）：按名字绑定 uniform ──
   static const geometryWarp = ShaderId('assets/shaders/core/geometry_warp.frag');
   static const localApply = ShaderId('assets/shaders/core/local_apply.frag');
   static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
@@ -19,8 +16,12 @@ extension type const ShaderId(String asset) {
   static const retouchHeal = ShaderId('assets/shaders/retouch/heal.frag');
   static const retouchHistory = ShaderId('assets/shaders/retouch/history.frag');
 
-  /// 新管线的 shader（全部按名字绑定，见 `named_uniforms.dart`）
+  /// 渲染图的全部 shader，全部按名字绑定（`named_uniforms.dart` 的 `shaderUniformNames` /
+  /// `shaderSamplerNames`）。develop / denoise / sharpen 原来按下标绑定，shader 审计 S3 改成按名字
   static const v2 = {
+    develop,
+    sharpen,
+    denoise,
     geometryWarp,
     localApply,
     dabCoverage,
@@ -38,12 +39,7 @@ extension type const ShaderId(String asset) {
   int get floatCount => _floatCounts[asset]!;
 
   /// 渲染图里所有节点可能用到的 shader
-  static Set<ShaderId> get all => {
-    develop,
-    sharpen,
-    denoise,
-    ...v2,
-  };
+  static Set<ShaderId> get all => v2;
 }
 
 const _floatCounts = <String, int>{

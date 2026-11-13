@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import '../../../core/registry/local_params.dart';
 import '../shader_registry.dart';
 
-/// 新管线的 uniform 绑定：float / vecN / 数组按名字，sampler 按 [shaderSamplerNames] 里的**声明顺序**
+/// 渲染图的 uniform 绑定（全部 shader）：float / vecN / 数组按名字，sampler 按 [shaderSamplerNames] 里的**声明顺序**
 ///
 /// sampler 不能用 dart:ui 的 `getImageSampler(name)`：它按运行时 shader 包的反射列表数下标，
 /// Impeller（Vulkan）上这个列表里 sampler 的顺序不是声明顺序，而引擎绑定纹理用的是声明顺序。
@@ -118,10 +118,22 @@ final class NamedUniforms {
   }
 }
 
-/// 每个新 shader 声明的全部 uniform 名（float / vecN / 数组 / sampler）。
+/// 每个 shader 声明的全部 uniform 名（float / vecN / 数组 / sampler）。
 /// `test/architecture_test.dart` 核对它与 .frag 的声明逐一对应；各节点的绑定函数用
 /// [NamedUniforms.debugExpectAll] 核对自己写满了这些名字
 final Map<ShaderId, List<String>> shaderUniformNames = {
+  ShaderId.develop: const [
+    'uSize', 'uExposure', 'uTempScale', 'uTint', 'uContrast', 'uHighlights', 'uShadows', 'uWhites', //
+    'uBlacks', 'uSaturation', 'uVibrance', 'uHueROYG', 'uHueCBPM', 'uSatROYG', 'uSatCBPM',
+    'uLumROYG', 'uLumCBPM', 'uLutIntensity', 'uLutSize', 'uHasLut', 'uLutIntensityB', 'uLutSizeB',
+    'uHasLutB', 'uHasCurve', 'uGrainAmount', 'uGrainSize', 'uGrainShadowThr', 'uGrainHighlightThr',
+    'uGrainShadowStr', 'uGrainHighlightStr', 'uGrainShadowSize', 'uGrainHighlightSize',
+    'uGrainRedRatio', 'uGrainBlueRatio', 'uGrainCorrelation', 'uGrainColorPreserve',
+    'uGrainOriginX', 'uGrainOriginY', 'uGrainLodScale', 'uGrainRefHeight', //
+    'uImage', 'uLut', 'uLutB', 'uCurve',
+  ],
+  ShaderId.denoise: const ['uSize', 'uLuma', 'uColor', 'uLodScale', 'uImage'],
+  ShaderId.sharpen: const ['uSize', 'uAmount', 'uRadius', 'uMasking', 'uImage'],
   ShaderId.geometryWarp: const [
     'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uClampRect', //
     'uColor', 'uVig', 'uSrcTexels', 'uDebug', 'uMode', 'uTaps', 'uInput',
@@ -147,9 +159,12 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.retouchHistory: const ['uCovFrame', 'uSize', 'uOpacity', 'uSnapshot', 'uCoverage'],
 };
 
-/// 每个新 shader 的 sampler，按 .frag 里的**声明顺序**：下标就是 `setImageSampler` 的下标
+/// 每个 shader 的 sampler，按 .frag 里的**声明顺序**：下标就是 `setImageSampler` 的下标
 /// （见 [NamedUniforms] 的说明）。`test/architecture_test.dart` 核对它与 .frag 的声明顺序相同
 const Map<ShaderId, List<String>> shaderSamplerNames = {
+  ShaderId.develop: ['uImage', 'uLut', 'uLutB', 'uCurve'],
+  ShaderId.denoise: ['uImage'],
+  ShaderId.sharpen: ['uImage'],
   ShaderId.geometryWarp: ['uInput'],
   ShaderId.dabCoverage: [],
   ShaderId.maskCompose: ['uPrev', 'uComp'],

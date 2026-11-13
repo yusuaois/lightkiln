@@ -755,16 +755,15 @@ class _Run {
   }
 
   Future<ui.Image> _denoise(DocDenoiseNode n, ui.Image input) {
-    final s = shaders.shader(ShaderId.denoise);
-    var i = 0;
-    s.setFloat(i++, input.width.toDouble());
-    s.setFloat(i++, input.height.toDouble());
-    s.setFloat(i++, n.luma);
-    s.setFloat(i++, n.color);
+    final u = NamedUniforms.of(shaders, ShaderId.denoise);
+    u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
+    u.float('uLuma', n.luma);
+    u.float('uColor', n.color);
     // 规范层的缩放：1 个规范像素 = 几个 C 的 L0 像素（降噪的值域 σ、颜色半径按它缩小，§3.5.10）
-    s.setFloat(i++, doc.source.width / canonFrame.width);
-    s.setImageSampler(0, input);
-    return shaderToImage(s, input.width, input.height);
+    u.float('uLodScale', doc.source.width / canonFrame.width);
+    u.sampler('uImage', input);
+    u.debugExpectAll(shaderUniformNames[ShaderId.denoise]!);
+    return shaderToImage(u.shader, input.width, input.height);
   }
 
   /// 源图 [0, W]×[0, H] 在规范画布上的像素范围
@@ -870,10 +869,10 @@ class _Run {
     final lutBImg = lutB?.texture.clone();
     final curve = p.curves.isIdentity ? null : await bakeCurveTexture(p.curves);
     try {
-      final s = shaders.shader(ShaderId.develop);
+      final u = NamedUniforms.of(shaders, ShaderId.develop);
       final size = ui.Size(input.width.toDouble(), input.height.toDouble());
       applyDocDevelopUniforms(
-        shader: s,
+        u: u,
         renderSize: size,
         params: p,
         placement: GrainPlacement(
@@ -889,7 +888,7 @@ class _Run {
         lutSizeB: lutB?.size ?? 0,
         curveTexture: curve,
       );
-      return await shaderToImage(s, input.width, input.height);
+      return await shaderToImage(u.shader, input.width, input.height);
     } finally {
       lutAImg?.dispose();
       lutBImg?.dispose();
@@ -986,15 +985,14 @@ class _Run {
   /// 锐化：半径按 LOD 缩放（半径 / 2^k，§3.5.10）。双线性采样，半径小于 1 个 LOD 像素时
   /// 3×3 核的细节量自然按半径² 减小（相当于同时减小强度）
   Future<ui.Image> _sharpen(DocSharpenNode n, ui.Image input) {
-    final s = shaders.shader(ShaderId.sharpen);
-    var i = 0;
-    s.setFloat(i++, input.width.toDouble());
-    s.setFloat(i++, input.height.toDouble());
-    s.setFloat(i++, n.amount);
-    s.setFloat(i++, n.radius / lodScale);
-    s.setFloat(i++, n.masking);
-    s.setImageSampler(0, input, filterQuality: ui.FilterQuality.low);
-    return shaderToImage(s, input.width, input.height);
+    final u = NamedUniforms.of(shaders, ShaderId.sharpen);
+    u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
+    u.float('uAmount', n.amount);
+    u.float('uRadius', n.radius / lodScale);
+    u.float('uMasking', n.masking);
+    u.sampler('uImage', input, filterQuality: ui.FilterQuality.low);
+    u.debugExpectAll(shaderUniformNames[ShaderId.sharpen]!);
+    return shaderToImage(u.shader, input.width, input.height);
   }
 }
 
