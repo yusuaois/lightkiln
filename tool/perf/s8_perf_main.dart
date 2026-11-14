@@ -329,13 +329,20 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
 Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz', () async {
   final local = _brushLocal(0);
   if (local == null) return {'error': 'no brush local'};
+  // 局部调整的 overlay 只在局部调整页上显示（5c 手测 D4）：先切到那一页，结束时切回
+  final toolBefore = c.read(developToolProvider);
+  c.read(developToolProvider.notifier).set(DevelopTool.local);
   c.read(selectedLocalIdProvider.notifier).set(local);
   await frames(3);
   int strokeCount() => _strokeCount(local);
 
   final strokesBefore = strokeCount();
   final ov = _overlayRect(), vr = _viewerGlobalRect();
-  if (ov == null || vr == null) return {'error': 'overlay not found'};
+  if (ov == null || vr == null) {
+    c.read(selectedLocalIdProvider.notifier).set(null);
+    c.read(developToolProvider.notifier).set(toolBefore);
+    return {'error': 'overlay not found'};
+  }
   final area = ov.intersect(vr).deflate(40);
   const n = 240, pointer = 7;
   Offset pos(int i) {
@@ -397,6 +404,7 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
     lat.add((fs[j].timestampInMicroseconds(ui.FramePhase.rasterFinish) + _clockOffset - te) / 1000);
   }
   c.read(selectedLocalIdProvider.notifier).set(null);
+  c.read(developToolProvider.notifier).set(toolBefore);
   return {
     'events': eventTimes.length, 'dispatchLag_p50': _r(_pct(lagMs, .5)), 'dispatchLag_p90': _r(_pct(lagMs, .9)),
     'latency_p50': _r(_pct(lat, .5)), 'latency_p90': _r(_pct(lat, .9)), 'latency_p99': _r(_pct(lat, .99)),
