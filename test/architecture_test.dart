@@ -18,6 +18,10 @@
 //    绑定，shaderUniformNames 与 .frag 的声明逐一对应（develop / denoise / sharpen 从 shader 审计 S3 起
 //    也按名字，表里是全部 shader）。
 //
+// 7. 阶段 6 子步骤 b：渲染节点不用高级混合（lighten / darken / screen / multiply / …）和 saveLayer。
+//    Impeller 上高级混合每次 draw 0.9–3.9 ms、每个 saveLayer 约 6 ms（S10）；需要的合成在 shader
+//    里做，画布上只用 Porter-Duff 混合（srcOver / dstOut / src / plus …）。
+//
 // 现有的例外列在白名单里，按文件记数量：新增文件或数量变多时失败；数量变少时也失败，
 // 提示把白名单收紧（白名单只能逐步变小）。
 
@@ -29,6 +33,7 @@ import 'package:e4pix/core/geometry/geometry_chain.dart' show kWarpNewtonIterati
 import 'package:e4pix/persistence/codec_v2/fingerprint.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/named_uniforms.dart';
+import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 import 'package:e4pix/render/tone_curve.dart';
 
 import 'helpers/codec_field_audit.dart';
@@ -99,6 +104,19 @@ const _highFilterAllowed = <String, int>{
   'lib/render/hi_res/hi_res_geometry.dart': 1,
   // 导出阶段的水印 / 边框合成：不属于渲染图，在 SR 之后对最终图做缩放
   'lib/render/export/watermark_exporter.dart': 2,
+};
+
+/// 高级混合和 saveLayer（阶段 6 子步骤 b，S10）。扫描 lib/render/ 和 lib/retouch/。
+/// 高级混合 = Porter-Duff 之外的混合模式：Impeller 上要先把目标读成纹理，在 shader 里混合
+final _slowCompositing = RegExp(
+  r'\bsaveLayer\(|BlendMode\.(lighten|darken|screen|multiply|overlay|colorDodge|colorBurn|hardLight|'
+  r'softLight|difference|exclusion|hue|saturation|color|luminosity)\b',
+);
+const _slowCompositingAllowed = <String, int>{
+  // 导出阶段的水印背景模糊：不属于渲染图，每次导出一次
+  'lib/render/export/watermark_exporter.dart': 1,
+  // 修饰工具 overlay 的笔迹示意（界面绘制，每帧一个图层；阶段 7 的实时光栅化取代）
+  'lib/retouch/retouch_overlay.dart': 1,
 };
 
 /// 几何逆：只有 geometry_warp.frag 可以有镜头多项式 / 单应逆的 uniform
@@ -303,6 +321,33 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
+  test('渲染节点不用高级混合和 saveLayer（阶段 6 子步骤 b）', () {
+    final bad = _checkCounts(
+      _scan(_slowCompositing, onlyDirs: _filterScanDirs),
+      _slowCompositingAllowed,
+    );
+    expect(bad, isEmpty, reason: bad.join('\n'));
+  });
+
+  test('光栅化器的常量与 dab_coverage.frag 一致；uniform 不超过 Impeller 的上限', () {
+    final frag = File('assets/shaders/raster/dab_coverage.frag').readAsStringSync();
+    int constant(String name) =>
+        int.parse(RegExp('const int $name = (\\d+);').firstMatch(frag)!.group(1)!);
+    int array(String name) =>
+        int.parse(RegExp('uniform vec4 $name\\[(\\d+)\\];').firstMatch(frag)!.group(1)!);
+    expect(constant('MAX_CHUNKS'), kStrokeChunksPerDraw);
+    expect(constant('CHUNK_PTS'), kStrokeChunkPoints);
+    // 每块自己存 32 个点、8 组
+    expect(array('uPts'), kStrokeChunksPerDraw * kStrokeChunkPoints);
+    expect(array('uGroups'), kStrokeChunksPerDraw * constant('CHUNK_GROUPS'));
+    expect(array('uChunkBox'), kStrokeChunksPerDraw);
+    expect(array('uChunk'), kStrokeChunksPerDraw);
+    // impellerc 对 runtime stage（Vulkan）的 uniform 缓冲有 6208 字节的上限，超过时编译失败
+    for (final id in ShaderId.all) {
+      expect(id.floatCount * 4, lessThanOrEqualTo(6208), reason: id.asset);
+    }
+  });
+
   test('几何逆只在 geometry_warp.frag；牛顿次数与 kWarpNewtonIterations 相同', () {
     final bad = <String>[];
     for (final f in Directory('assets/shaders').listSync(recursive: true).whereType<File>()) {
@@ -378,6 +423,12 @@ void main() {
 
   test('扫描本身能发现违例（反例）', () {
     expect(_highFilter.hasMatch('..filterQuality = ui.FilterQuality.high'), isTrue);
+    expect(_slowCompositing.hasMatch('canvas.saveLayer(rect, paint);'), isTrue);
+    expect(_slowCompositing.hasMatch('..blendMode = ui.BlendMode.lighten'), isTrue);
+    expect(_slowCompositing.hasMatch('..blendMode = ui.BlendMode.colorDodge;'), isTrue);
+    expect(_slowCompositing.hasMatch('..blendMode = ui.BlendMode.srcOver'), isFalse);
+    expect(_slowCompositing.hasMatch('..blendMode = ui.BlendMode.dstOut'), isFalse);
+    expect(_slowCompositing.hasMatch('..blendMode = ui.BlendMode.plus'), isFalse);
     expect(_highFilter.hasMatch('filterQuality: FilterQuality.low'), isFalse);
     expect(_geometryInverseShader.hasMatch('uniform float uK1;'), isTrue);
     expect(_halfPixel.hasMatch('final x = (i + 0.5) / w;'), isTrue);

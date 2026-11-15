@@ -78,14 +78,27 @@ int debugDetachCount = 0;
 ///    （[detachImage]，一次读回），把链切断；要留到这次渲染之后的图（最终结果、检查点、缓存）由
 ///    持有者自己 [detachImage]。
 ///
-/// [heavy]：画面小但栅化贵的 pass（笔画光栅化），每个都等
+/// [heavy]：画面小但栅化贵的 pass（笔画光栅化），每个都等。
+///
+/// [deferred]：这个 pass 的结果只给同一个调用方紧接着的 pass 用（光栅化器里一笔的中间图），调用方
+/// 保证后面有一个会等的 pass。**两个后端都用 `toImageSync`、不等它**：一笔的几个中间 pass 和最后
+/// 那个 pass 连着栅化，中间不出帧（与 6b 之前「一笔画在一张图里」一样）。Impeller 上每个 pass 都
+/// `toImage` 的话，每个多一次线程往返（2304FPN6DC：约 1.9 ms / pass，500 笔的预览级覆盖率 1.1 s →
+/// 0.56 s，S10）。调用方的责任：
+/// - 它栅化失败不会在这里报出来：后面那个 pass 等完之后用 [throwIfRasterizationFailed] 检查；
+/// - 这里不切断链、不限制累计的字节数：攒多了用 [settleDeferredPass]
 Future<ui.Image> rasterizePass(
   ui.Picture picture,
   int width,
   int height, {
   bool heavy = false,
+  bool deferred = false,
 }) async {
   await GpuLimits.ensureFits(width, height);
+  if (deferred) {
+    if (_useSyncRaster) _chainBytes += width * height * 4;
+    return picture.toImageSync(width, height);
+  }
   if (!_useSyncRaster) return picture.toImage(width, height);
   final image = switch (kIntermediateFormat) {
     IntermediateFormat.rgba8 => picture.toImageSync(width, height),
@@ -119,7 +132,7 @@ Future<ui.Image> detachImage(ui.Image image) async {
   try {
     final out = await picture.toImage(image.width, image.height);
     try {
-      _throwIfRasterizationFailed(image);
+      throwIfRasterizationFailed(image);
     } catch (_) {
       out.dispose();
       rethrow;
@@ -136,6 +149,24 @@ Future<ui.Image> detachImage(ui.Image image) async {
       requestFrameForGpuCleanup?.call();
     }
   }
+}
+
+/// 等一个 `deferred` 的 pass（[rasterizePass]）完成，并切断它前面的链；返回接着用的图（[image] 本身，
+/// 或者它的一份独立的副本，这时 [image] 已经释放）。栅化失败时抛 [ui.PictureRasterizationException]。
+/// 失败时 [image] 已经释放。之后可以检查（[throwIfRasterizationFailed]）并释放排在它前面的那些
+/// deferred 的图，它们的纹理才会真正释放。
+///
+/// Skia 上是 [detachImage]（它的绘制记录引用着前面的图，只有另存才能切断）；Impeller 上图不带着
+/// 输入，等它完成就够了
+Future<ui.Image> settleDeferredPass(ui.Image image) async {
+  if (_useSyncRaster) return detachImage(image);
+  try {
+    await settlePass(image);
+  } catch (_) {
+    image.dispose();
+    rethrow;
+  }
+  return image;
 }
 
 /// 等 [image]（`toImageSync` 的结果）栅化完成；栅化失败时抛 [ui.PictureRasterizationException]。
@@ -156,11 +187,35 @@ Future<void> settlePass(ui.Image image) async {
   } finally {
     picture.dispose();
   }
-  _throwIfRasterizationFailed(image);
+  throwIfRasterizationFailed(image);
 }
 
-/// 引擎在 `drawImage` 时报告这张图之前的栅化失败：往一个不用的画布上画一次
-void _throwIfRasterizationFailed(ui.Image image) {
+ui.Image? _blankSampler;
+
+/// 不用的 sampler 绑定的 1×1 透明图。sampler 不能空着：Skia 上带着没绑定的 sampler 去画，进程直接
+/// 崩溃。shader 在这种情况下不读它，内容无所谓。
+///
+/// 整个进程共用一张，不释放。同步创建（两个后端都用 `toImageSync`，不经过 [rasterizePass]）：它没有
+/// 输入图，不会拖住别的纹理；调用方不用为了一张占位图多等一次（widget 测试的假时钟里异步建图完不成）
+ui.Image blankSamplerImage() {
+  final existing = _blankSampler;
+  if (existing != null) return existing;
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder);
+  final picture = recorder.endRecording();
+  try {
+    return _blankSampler = picture.toImageSync(1, 1);
+  } finally {
+    picture.dispose();
+  }
+}
+
+/// [image]（`toImageSync` 的结果）的栅化任务已经执行过、并且失败了的话，抛
+/// [ui.PictureRasterizationException]。任务还没执行时查不出来：先等一个排在它后面的 pass
+/// （[settlePass]、[detachImage]，或者 [rasterizePass] 里会等的那些）。
+///
+/// 做法：引擎在 `drawImage` 时报告这张图之前的栅化失败，所以往一个不用的画布上画一次
+void throwIfRasterizationFailed(ui.Image image) {
   final check = ui.PictureRecorder();
   try {
     ui.Canvas(check).drawImage(image, ui.Offset.zero, ui.Paint());

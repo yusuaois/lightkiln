@@ -92,13 +92,25 @@ final class NamedUniforms {
     _set.add(name);
   }
 
-  /// `uniform vec4 name[n]`：[values] 按 4 个 float 一组，不足的元素写 0
+  /// 每个 vec4 数组上一次写了多少个 float：下一次只把「上次写过、这次没写到」的那一段清零
+  final Map<String, int> _arrayWritten = {};
+
+  /// `uniform vec4 name[n]`：[values] 按 4 个 float 一组，不足的元素是 0。
+  ///
+  /// 新建的 shader 整块是 0（[ShaderRegistry.shader]），所以只需要清掉上一次写过的部分：大数组
+  /// （`dab_coverage.frag` 的 `uPts[256]`）每次 draw 只写用到的那一段
   void vec4Array(String name, List<double> values) {
     final s = _slot(name, vec4Array: true);
     assert(values.length <= s.size, '$name 只有 ${s.size ~/ 4} 个元素');
-    for (var i = 0; i < s.size; i++) {
-      shader.setFloat(s.offset + i, i < values.length ? _finite(name, values[i]) : 0.0);
+    final n = values.length;
+    for (var i = 0; i < n; i++) {
+      shader.setFloat(s.offset + i, _finite(name, values[i]));
     }
+    final before = _arrayWritten[name] ?? 0;
+    for (var i = n; i < before; i++) {
+      shader.setFloat(s.offset + i, 0.0);
+    }
+    _arrayWritten[name] = n;
     _set.add(name);
   }
 
@@ -159,7 +171,9 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uClampRect', //
     'uColor', 'uVig', 'uSrcTexels', 'uDebug', 'uMode', 'uTaps', 'uInput',
   ],
-  ShaderId.dabCoverage: const ['uPts', 'uGroups', 'uTip', 'uInfo'],
+  ShaderId.dabCoverage: const [
+    'uPts', 'uGroups', 'uChunkBox', 'uChunk', 'uLast', 'uTip', 'uOut', 'uPrevRect', 'uPrev',
+  ],
   ShaderId.maskCompose: const [
     'uAnalyticA', 'uAnalyticB', 'uOutput', 'uOp', 'uFinal', 'uSize', 'uPrev', 'uComp',
   ],
@@ -189,7 +203,7 @@ const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.denoise: ['uImage'],
   ShaderId.sharpen: ['uImage'],
   ShaderId.geometryWarp: ['uInput'],
-  ShaderId.dabCoverage: [],
+  ShaderId.dabCoverage: ['uPrev'],
   ShaderId.maskCompose: ['uPrev', 'uComp'],
   ShaderId.rangeMask: ['uImage'],
   ShaderId.localApply: ['uInput', 'uCoverage'],

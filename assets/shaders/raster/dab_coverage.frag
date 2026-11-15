@@ -1,51 +1,83 @@
-// dab_coverage.frag —— 统一光栅化器的一块笔画（§3.1.7、§3.5.11 第 1 条）
+// dab_coverage.frag —— 统一光栅化器：一次 draw 画一笔的若干块（§3.1.7、§3.5.11 第 1 条、§3.5.22）
 //
-// 一笔是一条折线（输入点直接作为顶点，不按间距重采样）。每次 draw 最多 32 个点（31 段），
-// 相邻两块共用一个端点，所以每段只属于一块。一笔的覆盖率
+// 一笔是一条折线（输入点直接作为顶点，不按间距重采样），按 32 个点（31 段）分块，相邻两块的首尾是
+// 同一个点，所以每段只属于一块。一笔的覆盖率
 //
 //     c = min(fMax, 1 − (1 − flow)^F)
 //
-//   fMax = 笔尖衰减曲线在「到折线的距离」处的值（mode 0，块之间用 lighten = max 合成）。
-//          flow = 1 时 c = fMax，直线笔画的横截面就是笔尖曲线，与点的疏密、LOD 无关。
-//   F    = 沿折线对笔尖曲线做弧长积分 / L_ref（L_ref = 0.25·直径 = 0.5·R），两端各加半个
-//          L_ref 的端帽（单击时 F = f(d)）。mode 1 输出 1 − (1 − flow)^F_块，块之间用
-//          screen（1 − ∏(1 − a)）合成，等价于把各块的 F 相加。积分是解析的：硬核部分是弦长，
-//          软边部分用 4 点 Gauss–Legendre，所以 F 与点的疏密无关；同一笔里来回涂抹 F 变大，
-//          c 逐渐加深，但不超过 fMax。
-//   两者在 Dart 侧用 darken（min）合成，再把灰度换成预乘白色的 alpha（见 stroke_rasterizer.dart）。
+//   fMax = 笔尖衰减曲线在「到折线的距离」处的值。flow = 1 时 c = fMax，直线笔画的横截面就是笔尖
+//          曲线，与点的疏密、LOD 无关。
+//   F    = 沿折线对笔尖曲线做弧长积分 / L_ref（L_ref = 0.25·直径 = 0.5·R），两端各加半个 L_ref 的
+//          端帽（单击时 F = f(d)）。积分是解析的：硬核部分是弦长，软边部分用 4 点 Gauss–Legendre，
+//          所以 F 与点的疏密无关；同一笔里来回涂抹 F 变大，c 逐渐加深，但不超过 fMax。
+//
+// 块之间的合成在这个 shader 里做，不用混合模式（Impeller 上 lighten / screen / darken 每次 draw
+// 0.9–3.9 ms，每个 saveLayer 约 6 ms，S10）：
+//   fRun ← q8(max(fRun, fMax_块))                 （原来是块之间 lighten）
+//   aRun ← q8(a + aRun − a·aRun)，a = 1 − (1 − flow)^F_块   （原来是块之间 screen）
+//   c    = min(fRun, aRun)                        （原来是 darken；全部点 flow = 1 时 c = fRun）
+// q8 = 量化到 8 位。每块之后量化一次，是为了让结果与「一次 draw 画哪几块」无关（也与 6b 之前
+// 逐块画进 8 位图层的结果相同）。一笔的块数超过 MAX_CHUNKS 时，Dart 把这一笔的外包分成互不重叠的
+// 区域，每个区域一次 draw（模式 1），只带与它相交的块：别的块在那里的贡献恰好是 0，对 fRun / aRun
+// 的那一步是恒等的。分到很小还超过 MAX_CHUNKS 的区域按组接力：前面的组把 (fRun, aRun) 写进一张
+// 8 位的中间图（模式 0），后面的组从 uPrev 读回来接着算，最后一组用模式 1 画进覆盖率画布。
 //
 // 输入
-//   uPts[i]    第 i 个点：x, y（画布像素 = 覆盖率 frame 的 LOD 像素，原点在 frame 左上角），
-//              R（这一点的半径，LOD 像素，已含压力映射），ln(1 − flow_i)（≤ 0；flow = 1 时 Dart
-//              传 −30）
-//   uGroups[g] 第 g 组线段（点 4g … 4g + 4，即线段 4g … 4g + 3）的外包：minX, minY, maxX, maxY
-//              （画布像素，已按组里每个点的 R + 抗锯齿宽度外扩）。像素在外包之外时这一组的线段对
-//              fMax 和 F 都没有贡献（笔尖在 R + 抗锯齿宽度 / 2 之外为 0），整组跳过
-//   uTip       x = 硬度 0..1；y = 抗锯齿宽度（LOD 像素，软边宽度不足它时按它展开，0.5 等值线不动）；
-//              z = 模式（0 = fMax，1 = 1 − (1 − flow)^F）
-//   uInfo      x = 点数（1..32）；y = 第一个点是这一笔的起点（1）或块之间的接缝（0）；
-//              z = 最后一个点是这一笔的终点（1）或接缝（0）；w = 这一块所有点的 R 相同（1）时，
-//              fMax 模式只求到折线的最短距离、最后算一次笔尖曲线（笔尖曲线随距离单调，结果相同）
-// 输出      不透明灰度 (v, v, v, 1)：v = fMax 或 1 − (1 − flow)^F_块
+//   uPts[i]      折线的点，第 k 块的第 n 个点在 k·32 + n（每块自己存 32 个点；一次 draw 里的块按笔画
+//                里的顺序排，但不必相邻）：x, y（画布像素 = 覆盖率 frame 的 LOD 像素，原点在 frame
+//                左上角），R（这一点的半径，LOD 像素，已含压力映射），ln(1 − flow_i)（≤ 0；flow = 1 时
+//                Dart 传 −30）
+//   uGroups[i]   第 k 块第 g 组线段（块内的点 4g … 4g + 4）的外包，在 k·8 + g：minX, minY, maxX, maxY
+//                （画布像素，已按组里每个点的 R + 抗锯齿宽度外扩）。像素在外包之外时这一组的线段对
+//                fMax 和 F 都没有贡献（笔尖在 R + 抗锯齿宽度 / 2 之外为 0），整组跳过
+//   uChunkBox[k] 第 k 块全部点的外包（同样的外扩）；像素在它之外时整块跳过（贡献恰好是 0）
+//   uChunk[k]    x = 这一块的点数（1..32）；y = 第一个点是这一笔的起点（1）或块之间的接缝（0）；
+//                z = 最后一个点是这一笔的终点（1）或接缝（0）；w = 这一块所有点的 R 相同（1）时，
+//                fMax 只求到折线的最短距离、最后算一次笔尖曲线（笔尖曲线随距离单调，结果相同）
+//   uLast        这一笔的终点（与 uPts 的元素同样的四个分量）；只有 uChunk[k].z = 1 的那一块用它
+//   uTip         x = 硬度 0..1；y = 抗锯齿宽度（LOD 像素，软边宽度不足它时按它展开，0.5 等值线不动）；
+//                z = 这一笔要不要算累积（1 = 有 flow < 1 的点；0 = 全部 flow = 1，c = fMax）；
+//                w = 这一笔的不透明度 0..1（只在模式 1 用）
+//   uOut         x = 这次 draw 里的块数（1..MAX_CHUNKS）；y = 模式（0 = 写中间图；1 = 写覆盖率）；
+//                z = 有没有 uPrev（1 = 这个区域前面几组的块已经画进 uPrev）
+//   uPrevRect    uPrev 在画布上的位置（接力的那个区域）：x, y = 左上角，z, w = 尺寸（画布像素，
+//                整数）。像素在它之外时不读 uPrev（fRun = aRun = 0）
+//   uPrev        这个区域前面几组的 (fRun, aRun)：R = fRun，G = aRun，8 位，线性数值（不是颜色，
+//                不预乘）。FilterQuality.none，与画布像素 1:1。没有时也必须绑定（绑任意图）
+// 输出
+//   模式 0：(fRun, aRun, 0, 1)，调用方用 BlendMode.src 写进中间图。
+//   模式 1：预乘白色 (a, a, a, a)，a = 不透明度 · c；调用方用 srcOver（paint）或 dstOut（erase）
+//           合成进覆盖率画布（覆盖率只读 alpha）。
 //
-// 坐标约定：FlutterFragCoord 是画布像素中心（S1）。
+// 坐标约定：像素 (i, j) 覆盖 [i, i+1)；FlutterFragCoord 是画布像素中心（S1），画布平移过时是平移前
+//           的坐标（中间图的画布平移到它那个区域的左上角，shader 里的坐标仍是覆盖率画布的像素）。
+//           画布只做整数平移、不缩放，所以像素中心总是 (i + 0.5, j + 0.5)；main 里先把坐标吸附到
+//           这个值：Impeller 上 FlutterFragCoord 是按三角形插值出来的，同一个像素在不同的 draw
+//           （不同的三角形）里差几个浮点末位，不吸附的话结果会随「这次 draw 画的是哪个矩形」差 1 级
+//           （2304FPN6DC：12 万像素里 1–3 个）。Skia 上本来就是精确的。
 // 颜色空间：不涉及颜色，只有覆盖率（线性 0..1）。
-// 保护：段长 → 0 时退化成点；R、L_ref 有下限；smoothstep 两端相等时走分支，不调用；
-//       sqrt 的参数先钳到 ≥ 0；点数钳到 [0, 32]。
+// 保护：段长 → 0 时退化成点；R、L_ref 有下限；smoothstep 两端相等时走分支，不调用；sqrt 的参数先钳
+//       到 ≥ 0；点数、块数钳到上限；读 uPrev 的坐标钳到纹素中心；输出钳到 [0, 1]。
 
 #include <flutter/runtime_effect.glsl>
 
 precision highp float;
 
-uniform vec4 uPts[32];
-uniform vec4 uGroups[8];
+uniform vec4 uPts[256];
+uniform vec4 uGroups[64];
+uniform vec4 uChunkBox[8];
+uniform vec4 uChunk[8];
+uniform vec4 uLast;
 uniform vec4 uTip;
-uniform vec4 uInfo;
+uniform vec4 uOut;
+uniform vec4 uPrevRect;
+uniform sampler2D uPrev;
 
 out vec4 fragColor;
 
-const int MAX_PTS = 32;
-const int MAX_GROUPS = 8;   // 每组 4 段：8 组覆盖 31 段
+const int MAX_CHUNKS = 8;      // 一次 draw 最多的块数（Dart：kStrokeChunksPerDraw）
+const int CHUNK_PTS = 32;      // 一块的点数（Dart：kStrokeChunkPoints）；第 k 块的点从 k·32 开始
+const int CHUNK_GROUPS = 8;    // 每组 4 段：8 组覆盖 31 段
 const int GROUP_SEGS = 4;
 
 // 笔尖衰减的内外边：(inner, outer)。全系统唯一的衰减曲线：d ≤ inner 为 1，到 outer 之间 smoothstep
@@ -101,43 +133,67 @@ float segmentIntegral(vec2 p, vec2 a, vec2 b, vec2 io) {
     return ringIntegral(max(u0, -aOut), min(u1, aOut), h, io);
 }
 
-bool inGroup(vec2 p, vec4 b) {
+bool inBox(vec2 p, vec4 b) {
     return p.x >= b.x && p.y >= b.y && p.x <= b.z && p.y <= b.w;
 }
 
+// 量化到 8 位（与写进 8 位纹理时的取整相同：四舍五入）
+float q8(float v) {
+    return floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5) / 255.0;
+}
+
 void main() {
-    vec2 p = FlutterFragCoord().xy;
-    int count = int(clamp(uInfo.x, 0.0, float(MAX_PTS)) + 0.5);
+    // 吸附到像素中心（见文件头的坐标约定）
+    vec2 p = floor(FlutterFragCoord().xy) + 0.5;
+    int chunks = int(clamp(uOut.x, 0.0, float(MAX_CHUNKS)) + 0.5);
     bool accum = uTip.z > 0.5;
-    bool sameRadius = uInfo.w > 0.5;
 
-    float fMax = 0.0;
-    float logT = 0.0; // Σ ln(1 − flow)·F，≤ 0
+    float fRun = 0.0; // 到目前为止各块 fMax 的最大值（8 位）
+    float aRun = 0.0; // 到目前为止 1 − ∏(1 − a_块)（8 位）
+    if (uOut.z > 0.5 && inBox(p, vec4(uPrevRect.xy, uPrevRect.xy + uPrevRect.zw))) {
+        vec2 size = max(uPrevRect.zw, vec2(1.0));
+        vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);
+        vec4 prev = texture(uPrev, uv);
+        // 读回的 k / 255 再过一次 q8：与 shader 里量化出来的同一个 k 是同一个浮点数（纹理归一化和
+        // 这里的除法可能差一个末位，乘上不透明度后正好落在取整边界上时会取到不同的一边）
+        fRun = q8(prev.r);
+        aRun = q8(prev.g);
+    }
 
-    if (count == 1) {
-        vec4 a = uPts[0];
-        vec2 io = tipEdges(a.z);
-        float f = tipF(length(p - a.xy), io);
-        fMax = f;
-        // 单点：两个端帽各半个 L_ref → F = f
-        logT = a.w * f * (uInfo.y + uInfo.z) * 0.5;
-    } else {
-        float minD2 = 1e30;
-        for (int g = 0; g < MAX_GROUPS; g++) {
-            if (g * GROUP_SEGS + 1 >= count) break;
-            if (!inGroup(p, uGroups[g])) continue;
-            for (int j = 0; j < GROUP_SEGS; j++) {
-                // SkSL 只允许循环下标（及其与常量的组合）做数组下标
-                if (g * GROUP_SEGS + j + 1 >= count) break;
-                vec4 a = uPts[g * GROUP_SEGS + j];
-                vec4 b = uPts[g * GROUP_SEGS + j + 1];
-                vec2 ab = b.xy - a.xy;
-                float l2 = dot(ab, ab);
-                if (accum) {
-                    float r = 0.5 * (a.z + b.z);
-                    float lref = max(0.5 * r, 1e-3);
-                    logT += 0.5 * (a.w + b.w) * segmentIntegral(p, a.xy, b.xy, tipEdges(r)) / lref;
-                } else {
+    for (int k = 0; k < MAX_CHUNKS; k++) {
+        if (k >= chunks) break;
+        if (!inBox(p, uChunkBox[k])) continue;
+        vec4 info = uChunk[k];
+        int count = int(clamp(info.x, 0.0, float(CHUNK_PTS)) + 0.5);
+        bool sameRadius = info.w > 0.5;
+
+        float fMax = 0.0;
+        float logT = 0.0; // Σ ln(1 − flow)·F，≤ 0
+
+        // SkSL 只允许循环下标（及其与常量的组合）做数组下标，所以下标都写成 k、g、j 的算式
+        if (count == 1) {
+            vec4 a = uPts[k * CHUNK_PTS];
+            vec2 io = tipEdges(a.z);
+            float f = tipF(length(p - a.xy), io);
+            fMax = f;
+            // 单点：两个端帽各半个 L_ref → F = f
+            logT = a.w * f * (info.y + info.z) * 0.5;
+        } else {
+            float minD2 = 1e30;
+            for (int g = 0; g < CHUNK_GROUPS; g++) {
+                if (g * GROUP_SEGS + 1 >= count) break;
+                if (!inBox(p, uGroups[k * CHUNK_GROUPS + g])) continue;
+                for (int j = 0; j < GROUP_SEGS; j++) {
+                    if (g * GROUP_SEGS + j + 1 >= count) break;
+                    vec4 a = uPts[k * CHUNK_PTS + g * GROUP_SEGS + j];
+                    vec4 b = uPts[k * CHUNK_PTS + g * GROUP_SEGS + j + 1];
+                    vec2 ab = b.xy - a.xy;
+                    float l2 = dot(ab, ab);
+                    if (accum) {
+                        float r = 0.5 * (a.z + b.z);
+                        float lref = max(0.5 * r, 1e-3);
+                        logT += 0.5 * (a.w + b.w) * segmentIntegral(p, a.xy, b.xy, tipEdges(r)) / lref;
+                    }
                     float t = l2 > 1e-12 ? clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0) : 0.0;
                     vec2 d = p - (a.xy + ab * t);
                     if (sameRadius) {
@@ -147,25 +203,29 @@ void main() {
                     }
                 }
             }
-        }
-        if (!accum && sameRadius) {
-            fMax = minD2 < 1e29 ? tipF(sqrt(max(minD2, 0.0)), tipEdges(uPts[0].z)) : 0.0;
-        }
-        if (accum) {
-            // 端帽：每个真正的端点加半个 L_ref 的沉积（F += 0.5·f(d)）。SkSL 不能用 count − 1 做下标，
-            // 最后一个点用一个只取值的短循环拿到
-            vec4 first = uPts[0];
-            logT += uInfo.y * first.w * 0.5 * tipF(length(p - first.xy), tipEdges(first.z));
-            vec4 last = uPts[0];
-            for (int i = 1; i < MAX_PTS; i++) {
-                if (i >= count) break;
-                last = uPts[i];
+            if (sameRadius) {
+                fMax = minD2 < 1e29 ? tipF(sqrt(max(minD2, 0.0)), tipEdges(uPts[k * CHUNK_PTS].z)) : 0.0;
             }
-            logT += uInfo.z * last.w * 0.5 * tipF(length(p - last.xy), tipEdges(last.z));
+            if (accum) {
+                // 端帽：每个真正的端点加半个 L_ref 的沉积（F += 0.5·f(d)）
+                vec4 first = uPts[k * CHUNK_PTS];
+                logT += info.y * first.w * 0.5 * tipF(length(p - first.xy), tipEdges(first.z));
+                logT += info.z * uLast.w * 0.5 * tipF(length(p - uLast.xy), tipEdges(uLast.z));
+            }
+        }
+
+        fRun = q8(max(fRun, clamp(fMax, 0.0, 1.0)));
+        if (accum) {
+            float a = clamp(1.0 - exp(min(logT, 0.0)), 0.0, 1.0);
+            aRun = q8(a + aRun - a * aRun);
         }
     }
 
-    float v = accum ? 1.0 - exp(min(logT, 0.0)) : fMax;
-    v = clamp(v, 0.0, 1.0);
-    fragColor = vec4(v, v, v, 1.0);
+    if (uOut.y < 0.5) {
+        fragColor = vec4(fRun, aRun, 0.0, 1.0);
+        return;
+    }
+    float c = accum ? min(fRun, aRun) : fRun;
+    float alpha = clamp(clamp(uTip.w, 0.0, 1.0) * c, 0.0, 1.0);
+    fragColor = vec4(alpha);
 }

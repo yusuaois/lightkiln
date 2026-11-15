@@ -3,6 +3,9 @@
 // ① flow = 1：直线笔画的横截面等于笔尖衰减曲线，与点的疏密、LOD 无关；
 // ② flow < 1：同一笔里重复涂抹逐渐加深，加深程度与点的疏密无关，且不超过 flow = 1 的结果；
 // 另外：与 Dart 的数值积分参考一致（多块、端帽、单击）；paint / erase / opacity 的合成。
+// ③ 阶段 6 子步骤 b：不用高级混合和 saveLayer。一笔一次 draw（最多 8 块），更长的笔画分成几次
+//    笔画按空间分成区域、每个区域一次 draw，分不开的小区域用 8 位的中间图接力：每次 draw 几块
+//    （区域怎么分）、中途要不要先把画布栅格化，结果都逐字节相同。
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -13,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/raster_frame.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 
@@ -236,6 +240,185 @@ void main() {
       expect(halfOnly[30 * 200 + 100], closeTo(0.5, 1 / 255), reason: 'opacity 0.5 是上限');
       // 先 half 再 paint：srcOver 后 = 1
       expect(c[50 * 200 + 100], closeTo(1, 1 / 255));
+    });
+  });
+
+  group('③ 一笔分成几次 draw（阶段 6 子步骤 b）', () {
+    tearDown(() {
+      StrokeRasterizer.debugChunksPerDraw = null;
+      StrokeRasterizer.debugTempBudgetBytes = null;
+      debugUseSyncRaster = null;
+    });
+
+    /// 确定的随机游走：[n] 个点，步长 [step]，碰到 [w]×[h] 的边反弹
+    List<Vec2> walk(int seed, int n, double step, double w, double h) {
+      final r = math.Random(seed);
+      var x = r.nextDouble() * w, y = r.nextDouble() * h, th = r.nextDouble() * 6.28;
+      final out = <Vec2>[Vec2(x, y)];
+      for (var i = 1; i < n; i++) {
+        th += (r.nextDouble() - 0.5) * 0.9;
+        x += math.cos(th) * step;
+        y += math.sin(th) * step;
+        if (x < 0 || x > w) th = math.pi - th;
+        if (y < 0 || y > h) th = -th;
+        x = x.clamp(0, w);
+        y = y.clamp(0, h);
+        out.add(Vec2(x, y));
+      }
+      return out;
+    }
+
+    Future<Uint8List> alphaBytes(RasterFrame f, List<Stroke> strokes) async {
+      final img = await raster.rasterize(f, strokes);
+      final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      img.dispose();
+      final px = bd!.buffer.asUint8List();
+      return Uint8List.fromList([for (var i = 3; i < px.length; i += 4) px[i]]);
+    }
+
+    // 一幅 400×300 的画布；另一幅只盖住规范空间的一部分、原点不在 0（修饰笔画的子 frame）
+    const whole = RasterFrame(ui.Rect.fromLTWH(0, 0, 400, 300), 400, 300);
+    const part = RasterFrame(ui.Rect.fromLTWH(37, 21, 240, 180), 240, 180);
+    final sets = <String, List<Stroke>>{
+      '14 块，flow < 1': [stroke(walk(4, 420, 4, 400, 300), flow: 0.15, hardness: 0.5, radius: 22)],
+      '40 块，flow = 1': [stroke(walk(5, 1230, 2.5, 400, 300), hardness: 0.8, radius: 9)],
+      '40 块，flow < 1': [stroke(walk(6, 1230, 2.5, 400, 300), flow: 0.1, hardness: 0.2, radius: 12)],
+      '几笔叠在一起（不透明度、擦除）': [
+        stroke(walk(10, 80, 7, 400, 300), radius: 30, hardness: 0.2, id: 'a'),
+        stroke(walk(11, 300, 5, 400, 300), radius: 16, opacity: 0.5, flow: 0.6, id: 'b'),
+        stroke(walk(12, 90, 7, 400, 300), radius: 25, mode: StrokeMode.erase, hardness: 0.7, id: 'c'),
+        stroke(walk(13, 500, 3, 400, 300), radius: 12, opacity: 0.37, flow: 0.3, mode: StrokeMode.erase, id: 'd'),
+        stroke(walk(14, 60, 9, 400, 300), radius: 40, opacity: 0.8, hardness: 0, id: 'e'),
+      ],
+      '从画布外面画进来': [
+        stroke(
+          [for (var i = 0; i < 400; i++) Vec2(-700 + i * 3.0, 150 + 60 * math.sin(i / 17))],
+          radius: 20,
+          flow: 0.4,
+        ),
+      ],
+    };
+
+    for (final e in sets.entries) {
+      test('${e.key}：每次 draw 几块、中途栅格化都不改变结果', () async {
+        for (final frame in [whole, part]) {
+          final byApi = <Uint8List>[];
+          // 两种栅化 API 各自比较（真实设备上一个后端只用一种）
+          for (final sync in [true, false]) {
+            debugUseSyncRaster = sync;
+            final want = await alphaBytes(frame, e.value);
+            byApi.add(want);
+            for (final (k, budget) in <(int, int?)>[(1, null), (3, null), (3, 1), (8, 1), (2, 1)]) {
+              StrokeRasterizer.debugChunksPerDraw = k;
+              StrokeRasterizer.debugTempBudgetBytes = budget;
+              final got = await alphaBytes(frame, e.value);
+              StrokeRasterizer.debugChunksPerDraw = null;
+              StrokeRasterizer.debugTempBudgetBytes = null;
+              var diff = 0;
+              for (var i = 0; i < want.length; i++) {
+                if (want[i] != got[i]) diff++;
+              }
+              expect(diff, 0, reason: '${e.key}：sync $sync、每次 $k 块、预算 $budget 时有 $diff 个像素不同');
+            }
+          }
+          debugUseSyncRaster = null;
+          // 两种 API 之间：flutter_tester 里 toImage 和 toImageSync 对恰好落在取整边界上的混合结果
+          // （不透明度 0.5 的笔画：0.5 · k / 255 · 255 = k / 2）取整方向不同，差 1 级
+          var maxDiff = 0;
+          for (var i = 0; i < byApi[0].length; i++) {
+            maxDiff = math.max(maxDiff, (byApi[0][i] - byApi[1][i]).abs());
+          }
+          expect(maxDiff, lessThanOrEqualTo(1), reason: '${e.key}：两种栅化 API 之间差 $maxDiff 级');
+        }
+      });
+    }
+
+    test('长笔画按空间分成区域，每个区域一次 draw；只有分不开的小区域才用中间 pass', () async {
+      Future<(int, int)> run(List<Vec2> pts, {double radius = 8}) async {
+        (await raster.rasterize(whole, [stroke(pts, radius: radius)])).dispose();
+        return (raster.debugLastDraws, raster.debugLastIntermediatePasses);
+      }
+
+      // 8 块以内：一次 draw，不分
+      expect(await run(walk(21, 8 * 31 + 1, 3, 400, 300)), (1, 0));
+      // 一条不回头的长笔画（40 块，沿对角线）：分成几个区域，没有中间 pass
+      final long = [for (var i = 0; i < 40 * 31 + 1; i++) Vec2(10 + i * 0.3, 10 + i * 0.22)];
+      final (draws, passes) = await run(long, radius: 6);
+      expect(draws, inInclusiveRange(2, 40));
+      expect(passes, 0);
+      // 在一小块地方来回涂 20 块：分不开，一个区域里接力（20 块 = 2 个中间 pass + 1 次 draw）
+      final blob = [
+        for (var i = 0; i < 20 * 31 + 1; i++)
+          Vec2(200 + 10 * math.cos(i * 0.7), 150 + 10 * math.sin(i * 1.1)),
+      ];
+      final (blobDraws, blobPasses) = await run(blob, radius: 20);
+      expect(blobPasses, greaterThanOrEqualTo(2));
+      expect(blobPasses, blobDraws * 2, reason: '每个区域 20 块：2 个中间 pass + 1 次 draw');
+    });
+
+    test('区域互不重叠、盖住全部块，每个区域带着与它相交的块', () {
+      final rnd = math.Random(5);
+      for (var round = 0; round < 40; round++) {
+        final rects = [
+          for (var i = 0; i < 2 + rnd.nextInt(40); i++)
+            ui.Rect.fromLTWH(
+              rnd.nextInt(900).toDouble(),
+              rnd.nextInt(700).toDouble(),
+              8.0 + rnd.nextInt(round.isEven ? 120 : 600),
+              8.0 + rnd.nextInt(round.isEven ? 120 : 600),
+            ),
+        ];
+        final bounds = rects.reduce((a, b) => a.expandToInclude(b));
+        final regions = StrokeRasterizer.planRegions(bounds, rects, 8);
+        for (final (i, a) in regions.indexed) {
+          // 带的块正好是与它相交的那些，顺序不变
+          expect(a.chunks, [for (var k = 0; k < rects.length; k++) if (rects[k].overlaps(a.rect)) k]);
+          expect(a.chunks, isNotEmpty);
+          // 超过 8 块的区域（要接力）不大于接力的上限
+          if (a.chunks.length > 8) {
+            expect(math.max(a.rect.width, a.rect.height), lessThanOrEqualTo(kStrokeMaxChainRegion));
+          }
+          for (final b in regions.skip(i + 1)) {
+            expect(a.rect.overlaps(b.rect), isFalse, reason: '第 $round 轮：${a.rect} 与 ${b.rect} 重叠');
+          }
+        }
+        // 中间 pass 不比「整个外包接力」多（外包不超过接力的上限时）
+        if (math.max(bounds.width, bounds.height) <= kStrokeMaxChainRegion) {
+          final passes = regions.fold(0, (n, a) => n + (a.chunks.length - 1) ~/ 8);
+          expect(passes, lessThanOrEqualTo((rects.length - 1) ~/ 8), reason: '第 $round 轮');
+        }
+        // 每个块的面积都被区域盖住
+        for (final (k, r) in rects.indexed) {
+          var covered = 0.0;
+          for (final a in regions) {
+            final x = a.rect.intersect(r);
+            if (x.width > 0 && x.height > 0) covered += x.width * x.height;
+          }
+          expect(covered, r.width * r.height, reason: '第 $round 轮：第 $k 块没有被盖全');
+        }
+      }
+    });
+
+    test('多次 draw 的笔画与 Dart 的弧长积分参考一致', () async {
+      // 14 块：分成几个区域，各带不同的块。每块量化一次，误差比 4 块的略大
+      final s = stroke(
+        [for (var i = 0; i < 420; i++) Vec2(20 + i * 0.85, 150 + 90 * math.sin(i / 419 * math.pi * 6))],
+        flow: 0.3,
+        hardness: 0.3,
+        radius: 14,
+      );
+      final c = await coverage(raster, whole, [s]);
+      expect(raster.debugLastDraws, greaterThan(1));
+      var maxErr = 0.0;
+      for (var y = 0; y < 300; y += 3) {
+        for (var x = 0; x < 400; x += 3) {
+          final want = reference(s, Vec2(x + 0.5, y + 0.5), 1);
+          maxErr = math.max(maxErr, (c[y * 400 + x] - want).abs());
+        }
+      }
+      // ignore: avoid_print
+      print('多次 draw 对 Dart 参考：最大误差 ${(maxErr * 255).toStringAsFixed(2)}/255');
+      expect(maxErr, lessThanOrEqualTo(4 / 255), reason: '${maxErr * 255}/255');
     });
   });
 }
