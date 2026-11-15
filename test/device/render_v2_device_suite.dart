@@ -23,6 +23,8 @@
 //   cache        跨次缓存（覆盖率接着画 = 从头画、retouched / beforeMask 检查点）与从头渲染逐字节相同
 //   develop      调色的绝对语义：HSL 只作用于有颜色的像素、暗角在线性光里补偿、影调曲线（uniform 数组查表）
 //                与 Dart 的 ToneCurve 逐像素相同
+//   rasterApi    中间纹理的栅化方式：toImageSync 与 toImage 的结果逐字节相同、渲染后没有残留的 shader、
+//                超过最大纹理边长时失败、最大纹理边长探测（阶段 6 子步骤 a）
 //   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
 //                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +40,7 @@ import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
 import '../render/v2/mask_view_checkpoint_test.dart' as mask_checkpoint;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
 import '../render/v2/mask_view_tint_test.dart' as mask_tint;
+import '../render/v2/raster_api_equivalence_test.dart' as raster_api;
 import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
@@ -58,6 +61,7 @@ const _groups = <String, void Function()>{
   'cache': _cache,
   'mask': _mask,
   'develop': _develop,
+  'rasterApi': raster_api.main,
 };
 
 void _develop() {

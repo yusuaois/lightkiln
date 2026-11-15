@@ -122,7 +122,7 @@ class ShaderRegistry {
         (id) => ui.FragmentProgram.fromAsset(id.asset).then(
           (p) {
             _programFloatCount[p] = id.floatCount;
-            newShader(p);
+            newShader(p).dispose();
             programs[id] = p;
           },
           onError: (Object e) {

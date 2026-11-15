@@ -96,6 +96,7 @@ Future<ui.Image> runGeometryWarp({
     ui.Paint()..shader = u.shader,
   );
   final pic = recorder.endRecording();
+  u.dispose();
   try {
     return await rasterizePass(pic, w, h);
   } finally {

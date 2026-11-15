@@ -1,17 +1,170 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
+
+import '../gpu_limits.dart';
+
 /// 渲染图中间纹理的格式（D9）：只在这里切换
 ///
-/// `rgbaFloat32` 只有 `toImageSync` 接受，后端是否真的生成浮点纹理待 S5 验证，
-/// 本次重构不切换
+/// 阶段 6 不切换（§3.5.20 决定 1）：`rgbaFloat32` 在 Windows（Skia）上不生效、静默退回 8 位，只在
+/// Impeller 上是真正的浮点纹理（S5）。Flutter 升级时再测
 enum IntermediateFormat { rgba8 }
 
 const kIntermediateFormat = IntermediateFormat.rgba8;
 
+/// 像素数不少于这个值的 pass 栅化后单独等它完成（[settlePass]）；更小的 pass 攒到
+/// [kSettleEveryPasses] 个等一次。只用于 `toImageSync` 的路径
+const int kSettleMinPixels = 256 * 256;
+
+/// 连续这么多个小 pass 没等过，就等一次
+const int kSettleEveryPasses = 4;
+
+/// 一条链上还没切断的中间纹理累计到这么多字节时，把当前这个 pass 的结果另存成独立的图
+/// （[detachImage]）。见 [rasterizePass]
+const int kChainBudgetBytes = 256 << 20;
+
+/// 上次请求出帧之后切断的链的累计字节数：攒够这么多才请求一帧（小的链等画面自己更新时一起回收）
+const int _kFrameRequestBytes = 64 << 20;
+
+/// 用哪种方式栅化中间纹理：Skia 上用 `Picture.toImageSync`，Impeller 上用 `Picture.toImage`。
+/// `ImageFilter.isShaderFilterSupported` 就是「Impeller 是否启用」（F10）。
+///
+/// - Skia（Windows）：`toImage` 每次都把结果读回 CPU（约 6.7 ms / MP，中间图还进了进程内存），比
+///   shader 本身贵得多；`toImageSync` 留在 GPU 上，每个 pass 便宜 4–12 倍（S2）。
+/// - Impeller（Android）：两者都留在 GPU 上、一样快（S2）。`toImageSync` 不等结果，要么小 pass 的
+///   栅化任务一口气排在帧前面（2304FPN6DC：画笔延迟 p50 24 → 50–83 ms），要么每个 pass 再等一次
+///   （多一个 raster 任务，预览更新率 31 → 27 次 / 2 s）。所以保持 `toImage`
+bool get _useSyncRaster => debugUseSyncRaster ?? !ui.ImageFilter.isShaderFilterSupported;
+
+/// 测试钩子：强制用 `toImageSync`（true）/ `toImage`（false）；null = 按后端。用来核对两种做法的
+/// 结果逐字节相同，以及在任何后端上测试链的切断（`test/render/v2/raster_api_equivalence_test.dart`）
+@visibleForTesting
+bool? debugUseSyncRaster;
+
+/// 请求出一帧。app 启动时设成 `SchedulerBinding.instance.scheduleFrame`（`installGpuFrameHook`）；
+/// 测试里不设。
+///
+/// 为什么需要：Skia 上已经释放的 `toImageSync` 纹理要到下一帧栅化时才真正回收（实测：没有新帧时
+/// 2.7 GB 的纹理 20 秒都不回收，出一帧立刻回到 35 MB）。渲染常常发生在画面静止的时候（放大后的
+/// 超清渲染、导出），所以切断一条够大的链之后主动请求一帧
+void Function()? requestFrameForGpuCleanup;
+
+int _unsettledPasses = 0;
+int _chainBytes = 0;
+int _releasedSinceFrame = 0;
+
+/// 还没切断的中间纹理的累计字节数（测试用）
+@visibleForTesting
+int get debugChainBytes => _chainBytes;
+
+/// [detachImage] 另存的次数（测试用）
+@visibleForTesting
+int debugDetachCount = 0;
+
 /// 把一个 pass 的 [picture] 栅格化成 [width]×[height] 的中间纹理
 ///
-/// 节点分配渲染目标只能走这里，不自己选格式
-Future<ui.Image> rasterizePass(ui.Picture picture, int width, int height) =>
-    switch (kIntermediateFormat) {
-      IntermediateFormat.rgba8 => picture.toImage(width, height),
-    };
+/// 节点分配渲染目标只能走这里，不自己选格式、不自己选 API（[_useSyncRaster]）。
+///
+/// `toImageSync`（Skia）有三个要处理的性质：
+/// 1. 不等结果：返回时还没有栅化，栅化任务排在 raster 线程上。一口气录制一整条链的话，这些任务
+///    全部排在帧的前面，期间不出帧（Windows 上连续的 512² 链最长帧 95–305 ms）。所以 pass 之后
+///    [settlePass] 等它完成，帧可以插在 pass 之间（与 `toImage` 相同）：大的 pass
+///    （[kSettleMinPixels]）和 [heavy] 的 pass 每个都等，其余小 pass 每 [kSettleEveryPasses] 个等一次。
+/// 2. 栅化失败时不抛异常、只得到一张黑图：[settlePass] / [detachImage] 里检查，失败时抛
+///    [ui.PictureRasterizationException]。
+/// 3. 结果一直引用着生成它的绘制记录，记录里又引用着输入图：只要链尾的图还活着，整条链的纹理都
+///    不释放（实测：150 个 2048² 的 pass 连成一串、每张用完就 dispose，只拿着最后一张，GPU 内存
+///    2.7 GB = 全部 150 张）。所以累计到 [kChainBudgetBytes] 时把当前结果另存成独立的图
+///    （[detachImage]，一次读回），把链切断；要留到这次渲染之后的图（最终结果、检查点、缓存）由
+///    持有者自己 [detachImage]。
+///
+/// [heavy]：画面小但栅化贵的 pass（笔画光栅化），每个都等
+Future<ui.Image> rasterizePass(
+  ui.Picture picture,
+  int width,
+  int height, {
+  bool heavy = false,
+}) async {
+  await GpuLimits.ensureFits(width, height);
+  if (!_useSyncRaster) return picture.toImage(width, height);
+  final image = switch (kIntermediateFormat) {
+    IntermediateFormat.rgba8 => picture.toImageSync(width, height),
+  };
+  _chainBytes += width * height * 4;
+  if (_chainBytes >= kChainBudgetBytes) return detachImage(image);
+  if (heavy || width * height >= kSettleMinPixels || ++_unsettledPasses >= kSettleEveryPasses) {
+    _unsettledPasses = 0;
+    try {
+      await settlePass(image);
+    } catch (_) {
+      image.dispose();
+      rethrow;
+    }
+  }
+  return image;
+}
+
+/// [image] 的一份独立的副本（逐字节相同），不再引用生成它的绘制记录和输入图；[image] 被释放。
+/// 要留到这次渲染之后的图都要经过这里（见 [rasterizePass] 第 3 条）。[image] 栅化失败时抛
+/// [ui.PictureRasterizationException]。
+///
+/// `toImageSync` 的路径上的做法是 `Picture.toImage`（Skia 上读回 CPU，约 6.7 ms / MP）；dart:ui
+/// 没有不读回的办法。`toImage` 的路径上图本来就是独立的、已经栅化完成，原样返回
+Future<ui.Image> detachImage(ui.Image image) async {
+  if (!_useSyncRaster) return image;
+  debugDetachCount++;
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawImage(image, ui.Offset.zero, ui.Paint()..blendMode = ui.BlendMode.src);
+  final picture = recorder.endRecording();
+  try {
+    final out = await picture.toImage(image.width, image.height);
+    try {
+      _throwIfRasterizationFailed(image);
+    } catch (_) {
+      out.dispose();
+      rethrow;
+    }
+    return out;
+  } finally {
+    picture.dispose();
+    image.dispose();
+    _releasedSinceFrame += _chainBytes;
+    _chainBytes = 0;
+    _unsettledPasses = 0;
+    if (_releasedSinceFrame >= _kFrameRequestBytes) {
+      _releasedSinceFrame = 0;
+      requestFrameForGpuCleanup?.call();
+    }
+  }
+}
+
+/// 等 [image]（`toImageSync` 的结果）栅化完成；栅化失败时抛 [ui.PictureRasterizationException]。
+///
+/// 做法：把它左上角的一个像素画进一张 1×1 的图并等那张图完成（raster 线程上的任务按顺序执行，
+/// 那张图完成时 [image] 的栅化任务已经完成）。只取 1×1 的区域、不缩放
+Future<void> settlePass(ui.Image image) async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawImageRect(
+    image,
+    const ui.Rect.fromLTWH(0, 0, 1, 1),
+    const ui.Rect.fromLTWH(0, 0, 1, 1),
+    ui.Paint(),
+  );
+  final picture = recorder.endRecording();
+  try {
+    (await picture.toImage(1, 1)).dispose();
+  } finally {
+    picture.dispose();
+  }
+  _throwIfRasterizationFailed(image);
+}
+
+/// 引擎在 `drawImage` 时报告这张图之前的栅化失败：往一个不用的画布上画一次
+void _throwIfRasterizationFailed(ui.Image image) {
+  final check = ui.PictureRecorder();
+  try {
+    ui.Canvas(check).drawImage(image, ui.Offset.zero, ui.Paint());
+  } finally {
+    check.endRecording().dispose();
+  }
+}

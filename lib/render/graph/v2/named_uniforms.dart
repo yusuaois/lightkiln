@@ -32,9 +32,30 @@ final class NamedUniforms {
 
   NamedUniforms._(this.id, this.shader);
 
-  /// 新建 [id] 的 shader 并包一层
-  factory NamedUniforms.of(ShaderRegistry registry, ShaderId id) =>
-      NamedUniforms._(id, registry.shader(id));
+  /// 新建 [id] 的 shader 并包一层。用完（最后一次 draw 录进画布之后）必须 [dispose]
+  factory NamedUniforms.of(ShaderRegistry registry, ShaderId id) {
+    assert(() {
+      debugLiveCount++;
+      return true;
+    }());
+    return NamedUniforms._(id, registry.shader(id));
+  }
+
+  /// 还没 [dispose] 的个数（只在 debug 下计数）。一次渲染结束后应当回到渲染前的值
+  /// （`raster_api_equivalence_test.dart`）
+  static int debugLiveCount = 0;
+
+  /// 释放 shader。draw 录进画布时引擎已经复制了 uniform 和 sampler（S1 ④），之后不再需要 shader 对象。
+  ///
+  /// 必须调用：`FragmentShader` 一直引用着绑定给它的图，图 dispose 了、shader 还在，纹理就不释放；
+  /// 不显式释放的话要等 Dart GC（S10：120 个 1024² 的 pass，shader 都活着时多占 480 MB）
+  void dispose() {
+    shader.dispose();
+    assert(() {
+      debugLiveCount--;
+      return true;
+    }());
+  }
 
   /// (shader, 名字) → float 偏移与个数。同一个 ShaderId 的所有 FragmentShader 布局相同
   static final Map<ShaderId, Map<String, ({int offset, int size})>> _layout = {};

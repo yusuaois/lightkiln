@@ -17,6 +17,7 @@ import '../../develop_uniforms.dart';
 import '../../raster/stroke_rasterizer.dart';
 import '../../tone_curve.dart';
 import '../shader_registry.dart';
+import '../intermediate_format.dart';
 import 'coverage_cache.dart';
 import 'doc_graph.dart';
 import 'doc_purposes.dart';
@@ -331,7 +332,9 @@ class DocRenderExecutor {
       cancelled: req.isCancelled,
     );
     try {
-      final image = await run.execute(nodes, tap);
+      // 交出去的结果是一张独立的图：不带着整条链的中间纹理（rasterizePass 第 3 条），栅化失败时
+      // 在这里抛出、整次渲染失败，不交出一张黑图
+      final image = await detachImage(await run.execute(nodes, tap));
       final manifest = DocManifest(
         purpose: req.purpose,
         graphFp: graph.fp,
@@ -650,7 +653,10 @@ class _Run {
                   n.id,
                   frame,
                   n.component.strokes,
-                  (strokes, base) => ex._raster.rasterize(frame, strokes, base: base),
+                  // 缓存的覆盖率要留到以后的渲染：另存成独立的图，否则每次「接着画」都把之前的图
+                  // 一张张串在后面，永远不释放
+                  (strokes, base) async =>
+                      detachImage(await ex._raster.rasterize(frame, strokes, base: base)),
                 )
               : await ex._raster.rasterize(frame, n.component.strokes);
           _covC[n.id] = (img, frame);
@@ -689,11 +695,15 @@ class _Run {
           _set(() => _image, (v) => _image = v, await _sharpen(n, _image!));
       }
       executed.add(n);
+      // 检查点要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
       if (key != null && i == prefix - 1) {
+        _canon = await detachImage(_canon!);
         ex._retouched?.$2.dispose();
         ex._retouched = (key, _canon!.clone());
       }
       if (maskKey != null && i == maskStart - 1) {
+        _image = await detachImage(_image!);
+        if (_developed != null) _developed = await detachImage(_developed!);
         ex._beforeMask?.$2.dispose();
         ex._beforeMask?.$3?.dispose();
         ex._beforeMask = (maskKey, _image!.clone(), _developed?.clone());
@@ -764,7 +774,7 @@ class _Run {
     u.float('uLodScale', doc.source.width / canonFrame.width);
     u.sampler('uImage', input);
     u.debugExpectAll(shaderUniformNames[ShaderId.denoise]!);
-    return shaderToImage(u.shader, input.width, input.height);
+    return passToImage(u, input.width, input.height);
   }
 
   /// 源图 [0, W]×[0, H] 在规范画布上的像素范围
@@ -799,7 +809,7 @@ class _Run {
       }
       final pic = recorder.endRecording();
       try {
-        out = await pic.toImage(input.width, input.height);
+        out = await rasterizePass(pic, input.width, input.height);
       } finally {
         pic.dispose();
       }
@@ -889,7 +899,7 @@ class _Run {
         lutSizeB: lutB?.size ?? 0,
         curveTexture: curve,
       );
-      return await shaderToImage(u.shader, input.width, input.height);
+      return await passToImage(u, input.width, input.height);
     } finally {
       lutAImg?.dispose();
       lutBImg?.dispose();
@@ -909,7 +919,7 @@ class _Run {
     u.vec2('uSize', developed.width.toDouble(), developed.height.toDouble());
     u.sampler('uImage', developed);
     u.debugExpectAll(shaderUniformNames[ShaderId.rangeMask]!);
-    return shaderToImage(u.shader, developed.width, developed.height);
+    return passToImage(u, developed.width, developed.height);
   }
 
   Future<ui.Image> _compose(MaskComposeNode n) async {
@@ -958,7 +968,7 @@ class _Run {
         u.sampler('uPrev', prev ?? dummy);
         u.sampler('uComp', comp ?? dummy);
         u.debugExpectAll(shaderUniformNames[ShaderId.maskCompose]!);
-        final next = await shaderToImage(u.shader, w, h);
+        final next = await passToImage(u, w, h);
         comp?.dispose();
         prev?.dispose();
         prev = next;
@@ -996,7 +1006,7 @@ class _Run {
     u.sampler('uInput', input);
     u.sampler('uCoverage', coverage);
     u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);
-    return shaderToImage(u.shader, input.width, input.height);
+    return passToImage(u, input.width, input.height);
   }
 
   /// 锐化：半径按 LOD 缩放（半径 / 2^k，§3.5.10）。双线性采样，半径小于 1 个 LOD 像素时
@@ -1009,7 +1019,7 @@ class _Run {
     u.float('uMasking', n.masking);
     u.sampler('uImage', input, filterQuality: ui.FilterQuality.low);
     u.debugExpectAll(shaderUniformNames[ShaderId.sharpen]!);
-    return shaderToImage(u.shader, input.width, input.height);
+    return passToImage(u, input.width, input.height);
   }
 }
 

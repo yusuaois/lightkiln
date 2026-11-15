@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../intermediate_format.dart';
+import 'named_uniforms.dart';
 
 /// 录制一个 [width]×[height] 的画布并栅格化（新管线分配渲染目标只走这里和
 /// [rasterizePass]，格式由中间格式开关决定）
@@ -16,16 +17,18 @@ Future<ui.Image> drawToImage(int width, int height, void Function(ui.Canvas canv
   }
 }
 
-/// 用 [shader] 画满 [width]×[height]
-Future<ui.Image> shaderToImage(ui.FragmentShader shader, int width, int height) =>
-    drawToImage(
-      width,
-      height,
-      (c) => c.drawRect(
-        ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
-        ui.Paint()..shader = shader,
-      ),
-    );
+/// 用 [u] 的 shader 画满 [width]×[height]，然后释放 shader（[NamedUniforms.dispose]）：
+/// 一个 pass 一个 shader，录制完就不再需要它，留着会一直占着输入图
+Future<ui.Image> passToImage(NamedUniforms u, int width, int height) {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawRect(
+    ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+    ui.Paint()..shader = u.shader,
+  );
+  final pic = recorder.endRecording();
+  u.dispose();
+  return rasterizePass(pic, width, height).whenComplete(pic.dispose);
+}
 
 /// 把 [src] 整张缩放到 [width]×[height]（FilterQuality.low：双线性；缩小一半时正好是 2×2 盒式平均）
 Future<ui.Image> resizeImage(ui.Image src, int width, int height) => drawToImage(

@@ -6,15 +6,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
 import '../../render/cache/lut_texture_cache.dart';
+import '../../render/gpu_warmup.dart';
 import '../../render/graph/shader_registry.dart';
 import '../providers.dart';
 import 'texture_notifier.dart';
 
 /// 全部节点的 shader（[ShaderId.all]）。某个加载失败时，只有用到它的渲染以
 /// [ShaderNotReady] 失败，其余照常
-final shaderRegistryProvider = FutureProvider<ShaderRegistry>(
-  (ref) => ShaderRegistry.load(ShaderId.all),
-);
+final shaderRegistryProvider = FutureProvider<ShaderRegistry>((ref) {
+  // 渲染都从这里拿 shader：在第一次渲染之前装好「请求出一帧」的钩子（已释放的纹理到下一帧才回收）
+  installGpuFrameHook();
+  return ShaderRegistry.load(ShaderId.all);
+});
 
 /// 启动时预加载所有 shader 文件到内存（CPU 侧），不执行 GPU PSO 创建
 /// GPU 预热由 [MultiPassPreview] 在首次渲染后按节点类型逐帧触发

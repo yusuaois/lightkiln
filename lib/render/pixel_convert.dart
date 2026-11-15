@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import '../core/color/srgb_lut.dart';
 import '../native/raw_bridge.dart';
+import 'gpu_limits.dart';
 
 /// 像素格式转换：RAW 解码结果（16-bit 线性）→ 8-bit sRGB [ui.Image]
 ///
@@ -23,7 +24,7 @@ class PixelConvert {
 
   // ── 内部 ──────────────────────────────────────────────────
 
-  static Future<ui.Image> _decode(Uint8List rgba, int w, int h) {
+  static Future<ui.Image> _decode(Uint8List rgba, int w, int h) async {
     final completer = Completer<ui.Image>();
     ui.decodeImageFromPixels(
       rgba,
@@ -32,7 +33,8 @@ class PixelConvert {
       ui.PixelFormat.rgba8888,
       completer.complete,
     );
-    return completer.future;
+    // 超过最大纹理边长时引擎不报错、悄悄给一张缩小的图（S3）：核对尺寸
+    return checkDecodedSize(await completer.future, w, h);
   }
 
   /// RAW 像素（16-bit 线性或 8-bit）→ 8-bit sRGB RGBA

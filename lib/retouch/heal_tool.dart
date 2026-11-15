@@ -94,7 +94,7 @@ final class HealToolRuntime extends RetouchToolRuntime {
     Future<ui.Image> membrane(double boundaryMode) async {
       // ① 边界：(X·w, w)
       final levels = <ui.Image>[
-        await shaderToImage(base(boundaryMode, covImg, covImg, 0, 0).shader, w, h),
+        await passToImage(base(boundaryMode, covImg, covImg, 0, 0), w, h),
       ];
       temps.add(levels.first);
       // ② 推：逐级 2×2 盒式缩小并把权重饱和到 min(1, 4w)（一个 pass），到 ≤ 2×2，或者到块已经
@@ -102,18 +102,14 @@ final class HealToolRuntime extends RetouchToolRuntime {
       while ((levels.last.width > 2 || levels.last.height > 2) && levels.length <= topLevel) {
         final l = levels.last;
         final nw = math.max(1, (l.width + 1) ~/ 2), nh = math.max(1, (l.height + 1) ~/ 2);
-        final next = await shaderToImage(
-          base(3, l, covImg, nw.toDouble(), nh.toDouble()).shader,
-          nw,
-          nh,
-        );
+        final next = await passToImage(base(3, l, covImg, nw.toDouble(), nh.toDouble()), nw, nh);
         temps.add(next);
         levels.add(next);
       }
       // ③ 最粗一层归一化成不透明
       final top = levels.last;
-      var filled = await shaderToImage(
-        base(1, top, covImg, top.width.toDouble(), top.height.toDouble()).shader,
+      var filled = await passToImage(
+        base(1, top, covImg, top.width.toDouble(), top.height.toDouble()),
         top.width,
         top.height,
       );
@@ -143,6 +139,7 @@ final class HealToolRuntime extends RetouchToolRuntime {
       // ⑤ 应用：画到段画布上
       final a = base(2, mt, ms, kHealChromaLimit, 0);
       ctx.canvas.drawRect(rect, ui.Paint()..shader = a.shader);
+      a.dispose();
     } finally {
       for (final t in temps) {
         t.dispose();

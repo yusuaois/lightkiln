@@ -147,6 +147,7 @@ final class StrokeRasterizer {
       u ??= NamedUniforms.of(shaders, ShaderId.dabCoverage);
       _paintStroke(canvas, u, s, line, rect);
     }
+    u?.dispose();
   }
 
   /// [strokes] 在 [frame] 上的覆盖率图（调用方持有）。
@@ -163,7 +164,7 @@ final class StrokeRasterizer {
     paintCoverage(canvas, frame, strokes);
     final pic = recorder.endRecording();
     try {
-      return await rasterizePass(pic, frame.width, frame.height);
+      return await rasterizePass(pic, frame.width, frame.height, heavy: true);
     } finally {
       pic.dispose();
     }

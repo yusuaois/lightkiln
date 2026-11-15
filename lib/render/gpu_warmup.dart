@@ -1,11 +1,14 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../core/document/document.dart';
 import '../core/geometry/vec.dart';
 import '../core/models/lens_correction_params.dart';
 import '../core/registry/registry.dart';
+import 'gpu_limits.dart';
+import 'graph/intermediate_format.dart';
 import 'graph/shader_registry.dart';
 import 'graph/v2/doc_executor.dart';
 import 'graph/v2/doc_purposes.dart';
@@ -101,6 +104,12 @@ final List<(String, EditDocument)> _warmupDocs = [
   ),
 ];
 
+/// app 启动时调用一次：渲染切断一条中间纹理的链之后请求出一帧，让已经释放的纹理真正被回收
+/// （[requestFrameForGpuCleanup]）
+void installGpuFrameHook() {
+  requestFrameForGpuCleanup = () => SchedulerBinding.instance.scheduleFrame();
+}
+
 /// 按节点类型构建有序预热任务：每份最小文档经新管线的执行器在 64×64 上真实执行一次
 /// （与真实渲染同一条代码）。shader 没加载成功的节点照常失败、只打日志（真正渲染时会以
 /// [ShaderNotReady] 失败）
@@ -110,6 +119,8 @@ List<(String, Future<void> Function())> buildWarmupTasks({
 }) {
   final executor = DocRenderExecutor(shaders);
   return [
+    // 最大纹理边长（dart:ui 没有查询接口，建几张 1 像素高的图探测）：之后分配渲染目标时按它检查
+    ('gpuLimits', () async => GpuLimits.probe()),
     for (final (name, doc) in _warmupDocs)
       (
         name,

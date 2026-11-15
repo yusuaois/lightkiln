@@ -45,5 +45,6 @@ final class HistoryToolRuntime extends RetouchToolRuntime {
     u.sampler('uCoverage', img);
     u.debugExpectAll(shaderUniformNames[ShaderId.retouchHistory]!);
     ctx.canvas.drawRect(rect, ui.Paint()..shader = u.shader);
+    u.dispose();
   }
 }

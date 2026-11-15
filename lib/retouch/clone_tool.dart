@@ -40,5 +40,6 @@ final class CloneToolRuntime extends RetouchToolRuntime {
     u.sampler('uCoverage', img);
     u.debugExpectAll(shaderUniformNames[ShaderId.retouchClone]!);
     ctx.canvas.drawRect(rect, ui.Paint()..shader = u.shader);
+    u.dispose();
   }
 }
