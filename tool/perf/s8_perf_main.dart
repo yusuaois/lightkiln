@@ -1,5 +1,8 @@
 // S8 ① 性能基线（§3.2.10）：启动真实的 app，用合成文档跑 6 个场景，输出 JSON。
 //
+// Android 上先开主机侧看门狗（tool/perf/android_watchdog.ps1）；Windows 上的 GPU 内存用
+// tool/perf/gpu_sampler.ps1 采样。
+//
 //   flutter run --profile -t tool/perf/s8_perf_main.dart \
 //     --dart-define=S8_SOURCE=<RAW 或标准图> --dart-define=S8_WORK=<可写目录> \
 //     [--dart-define=S8_N=empty,0,100,500,1000,2000] [--dart-define=S8_SKIP=2,3]
@@ -273,11 +276,18 @@ Future<Map<String, Object?>> s4Slider() => scenario('4_fit_exposure_drag_2s', ()
     SchedulerBinding.instance.scheduleFrame();
   }
   final rendersDuring = _gen - g0;
+  final dragMs = sw.elapsedMilliseconds;
   final gRelease = _gen;
   exposure(0.3);
   c.read(isUserDraggingSliderProvider.notifier).set(false);
   final settle = await nextPreview(gRelease);
-  return {'updates': updates, 'previewRendersDuringDrag': rendersDuring, 'releaseToPreviewMs': settle};
+  // 拖动中预览的更新率（次 / 秒）：只看帧时间会把「预览冻住、UI 流畅」判成通过（S8 建议的指标 1）
+  return {
+    'updates': updates,
+    'previewRendersDuringDrag': rendersDuring,
+    'previewUpdatesPerSec': _r(rendersDuring * 1000 / dragMs),
+    'releaseToPreviewMs': settle,
+  };
 });
 
 Future<Map<String, Object?>> s5RotateStraighten() => scenario('5_rotate90_then_straighten', () async {

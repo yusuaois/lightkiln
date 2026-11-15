@@ -33,6 +33,7 @@ import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/native/raw_bridge.dart';
 import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
+import 'package:e4pix/render/gpu_warmup.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
@@ -90,6 +91,7 @@ Future<(int, int)> timed(Future<ui.Image> Function() run) async {
 }
 
 Future<void> probe() async {
+  installGpuFrameHook();
   final shaders = await ShaderRegistry.load(ShaderId.all);
   if (shaders.failures.isNotEmpty) throw StateError('shader 加载失败：${shaders.failures}');
   final raw = await RawBridge.decodePreview(_source);
