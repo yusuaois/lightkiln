@@ -46,7 +46,7 @@ const _floatCounts = <String, int>{
   'assets/shaders/develop.frag': 184,
   'assets/shaders/sharpen.frag': 5,
   'assets/shaders/denoise.frag': 5,
-  'assets/shaders/core/geometry_warp.frag': 46,
+  'assets/shaders/core/geometry_warp.frag': 52,
   'assets/shaders/core/local_apply.frag': 137,
   'assets/shaders/raster/dab_coverage.frag': 1360,
   'assets/shaders/mask/mask_compose.frag': 22,

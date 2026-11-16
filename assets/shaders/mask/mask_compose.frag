@@ -20,7 +20,10 @@
 //   uPrev / uComp  预乘白色的覆盖率（读 .a），与输出同尺寸。不用的那个也必须绑定（绑任意图）
 // 输出      预乘白色 (c, c, c, c)
 //
-// 坐标约定：输出像素中心 = FlutterFragCoord（S1）；L0 位置 p = FlutterFragCoord·2^k + 原点。
+// 坐标约定：输出像素中心 = FlutterFragCoord（S1）；L0 位置 p = 像素中心·2^k + 原点。画布是输出层的整层
+// 或其中一个矩形（tile），不缩放；像素中心先吸附到 floor(p) + 0.5（Impeller 上 FlutterFragCoord 差几个
+// 浮点末位，§3.5.22），之后的乘加都是精确的，同一个像素在整层和在 tile 里得到同一个 p。
+// uPrev / uComp 按最近邻读，不受那几个末位影响。
 // 颜色空间：只有覆盖率（线性 0..1），不涉及颜色。
 // 保护：‖e' − s'‖² → 0 时 x = 0（与 v1 相同）；rx'、ry' 下限 1e-3 px；feather → 0 时硬边，
 //       不调用两端相等的 smoothstep；所有覆盖率钳到 [0, 1]。
@@ -63,7 +66,7 @@ float radialMask(vec2 p) {
 }
 
 void main() {
-    vec2 fc = FlutterFragCoord().xy;
+    vec2 fc = floor(FlutterFragCoord().xy) + 0.5;
     vec2 uv = fc / max(uSize, vec2(1.0));
     vec2 p = fc * uOutput.z + uOutput.xy;
 

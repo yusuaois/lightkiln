@@ -292,8 +292,11 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           constraints.biggest,
         ).destination;
         // hi-res 按需渲染需要 displaySize 选层级（build 期间改 provider 会重入，故 microtask 延迟）
+        final viewport = constraints.biggest;
         Future.microtask(() {
           ref.read(hiResDisplaySizeProvider.notifier).set(box);
+          // 超清只渲染视口里看得见的 tile
+          ref.read(hiResViewportSizeProvider.notifier).set(viewport);
         });
         final preview = MultiPassPreview(
           shaders: shaders,
@@ -442,10 +445,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
         child: Stack(
           children: [
             content,
-            HiResTileGridLayer(
-              displaySize: displaySize,
-              viewportSize: viewportSize,
-            ),
+            HiResTileGridLayer(displaySize: displaySize),
           ],
         ),
       );

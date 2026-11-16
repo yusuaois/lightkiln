@@ -168,8 +168,8 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.denoise: const ['uSize', 'uLuma', 'uColor', 'uLodScale', 'uImage'],
   ShaderId.sharpen: const ['uSize', 'uAmount', 'uRadius', 'uMasking', 'uImage'],
   ShaderId.geometryWarp: const [
-    'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uClampRect', //
-    'uColor', 'uVig', 'uSrcTexels', 'uDebug', 'uMode', 'uTaps', 'uInput',
+    'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uTexRect', 'uClampRect', //
+    'uColor', 'uVig', 'uDebug', 'uSrcTexels', 'uMode', 'uTaps', 'uInput',
   ],
   ShaderId.dabCoverage: const [
     'uPts', 'uGroups', 'uChunkBox', 'uChunk', 'uLast', 'uTip', 'uOut', 'uPrevRect', 'uPrev',

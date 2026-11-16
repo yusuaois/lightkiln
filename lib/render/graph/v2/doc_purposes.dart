@@ -67,12 +67,17 @@ class DocPurposeSpec {
   /// 渲染之后还有导出阶段（超分 → 水印 → 编码），写进清单
   final bool exportStages;
 
+  /// 区域规则：可以只请求输出层的若干 tile（`DocRenderExecutor.renderTiles`）。其余用途只有整图
+  /// （导出在阶段 6 子步骤 f 改成逐 tile 流式）
+  final bool tiles;
+
   const DocPurposeSpec({
     required this.tap,
     required this.document,
     required this.space,
     required this.lod,
     this.exportStages = false,
+    this.tiles = false,
   });
 }
 
@@ -94,6 +99,7 @@ const Map<DocPurpose, DocPurposeSpec> docPurposeTable = {
     document: _same,
     space: GeoSpace.output,
     lod: OutLodByCaller(),
+    tiles: true,
   ),
   DocPurpose.export: DocPurposeSpec(
     tap: DocTapKind.full,
@@ -131,6 +137,7 @@ const Map<DocPurpose, DocPurposeSpec> docPurposeTable = {
     document: _same,
     space: GeoSpace.output,
     lod: OutLodByCaller(),
+    tiles: true,
   ),
   DocPurpose.samGuide: DocPurposeSpec(
     tap: DocTapKind.retouched,

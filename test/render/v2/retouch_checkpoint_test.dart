@@ -2,6 +2,9 @@
 // TileKey 缓存取代）：再次渲染时源图 → 降噪 → 修饰层与上一次相同就直接取用。
 // 判据：用上检查点的结果与不带缓存的执行器逐字节相同，清单照样列出全部节点；改了修饰笔画、降噪、
 // LOD、源图，或 clearCache 之后不用旧的检查点。
+//
+// 源图的规范层（阶段 6 子步骤 c）：按（源图身份, 尺寸）记住，检查点用不上时（改了降噪、修饰笔画）不再
+// 从全尺寸的源图缩小一遍；规范层只有源图一个节点时不做检查点。结果同样与从头渲染逐字节相同。
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -107,5 +110,40 @@ void main() {
     // 对照：什么都没变时确实会用上
     await expectSameAsFresh(ex, denoised, lod: lod, src: CanonicalSource(other, sourceOf(kW, kH)));
     expect(ex.debugRetouchedHits, 1);
+  });
+
+  test('源图的规范层记住：改降噪、修饰笔画时不再从源图缩小；只有源图时不做检查点', () async {
+    final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true);
+    addTearDown(ex.dispose);
+    // 选一个规范层比源图小的输出 LOD（要缩小）
+    const lod = 3;
+    expect(doc.chain.warpSourceLodFor(lod), greaterThan(0));
+    await expectSameAsFresh(ex, doc, lod: lod);
+    expect(ex.debugSourceLevelHits, 0);
+
+    final denoised = doc.copyWith(develop: doc.develop.copyWith(denoiseLuma: doc.develop.denoiseLuma + 20));
+    await expectSameAsFresh(ex, denoised, lod: lod);
+    expect(ex.debugRetouchedHits, 0, reason: '降噪变了，检查点用不上');
+    expect(ex.debugSourceLevelHits, 1, reason: '源图的这一层不用再缩小');
+
+    final first = denoised.retouchStrokes.first;
+    await expectSameAsFresh(ex, denoised.removeRetouchStrokesWhere((s) => identical(s, first)), lod: lod);
+    expect(ex.debugSourceLevelHits, 2);
+
+    // 没有修饰层、没有降噪：规范层就是源图的那一层，每次从记住的层取，不做检查点
+    final plain = sampleDocs(kW, kH)['locals']!;
+    expect(plain.chain.warpSourceLodFor(lod), isNot(doc.chain.warpSourceLodFor(lod)), reason: '不插值的文档读的是另一层');
+    await expectSameAsFresh(ex, plain, lod: lod);
+    await expectSameAsFresh(ex, plain, lod: lod);
+    expect(ex.debugRetouchedHits, 0);
+    expect(ex.debugSourceLevelHits, 3, reason: '另一层：第一次要缩小，第二次取用');
+
+    // 换源图：旧图的层不再用
+    final other = await photoLikeSource(kW, kH, seed: 9);
+    addTearDown(other.dispose);
+    await expectSameAsFresh(ex, plain, lod: lod, src: CanonicalSource(other, sourceOf(kW, kH)));
+    expect(ex.debugSourceLevelHits, 3);
+    await expectSameAsFresh(ex, plain, lod: lod, src: CanonicalSource(other, sourceOf(kW, kH)));
+    expect(ex.debugSourceLevelHits, 4);
   });
 }

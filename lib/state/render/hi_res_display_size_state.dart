@@ -15,3 +15,17 @@ final hiResDisplaySizeProvider =
     NotifierProvider<HiResDisplaySizeNotifier, Size?>(
       HiResDisplaySizeNotifier.new,
     );
+
+/// 预览视口（InteractiveViewer）的逻辑尺寸。与 [hiResDisplaySizeProvider] 一起由 `preview_area`
+/// 写入；`HiResRenderNotifier` 用它和 `viewportTransformProvider` 算出视口里看得见哪些 tile。
+/// 还不知道时（null）按整张图都可见处理
+class HiResViewportSizeNotifier extends Notifier<Size?> {
+  @override
+  Size? build() => null;
+  void set(Size? v) => state = v;
+}
+
+final hiResViewportSizeProvider =
+    NotifierProvider<HiResViewportSizeNotifier, Size?>(
+      HiResViewportSizeNotifier.new,
+    );

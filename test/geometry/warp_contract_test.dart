@@ -99,7 +99,7 @@ Future<(int, int, List<Vec2?>)> gpuCanonical(
     chain: chain,
     outputLod: lod,
     input: source,
-    inputFrame: _srcFrame,
+    inputLayer: _srcFrame,
     mode: WarpMode.debugX,
   );
   final ys = await runGeometryWarp(
@@ -107,7 +107,7 @@ Future<(int, int, List<Vec2?>)> gpuCanonical(
     chain: chain,
     outputLod: lod,
     input: source,
-    inputFrame: _srcFrame,
+    inputLayer: _srcFrame,
     mode: WarpMode.debugY,
   );
   final w = xs.width, h = xs.height;
@@ -280,14 +280,14 @@ void main() {
         chain: chain,
         outputLod: 0,
         input: coord,
-        inputFrame: _srcFrame,
+        inputLayer: _srcFrame,
       );
       final cov = await runGeometryWarp(
         shaders: shaders,
         chain: chain,
         outputLod: 0,
         input: blank,
-        inputFrame: _srcFrame,
+        inputLayer: _srcFrame,
         mode: WarpMode.coverage,
       );
       final a = await readRgba(img), c = await readRgba(cov);
@@ -345,7 +345,7 @@ void main() {
             chain: chain,
             outputLod: 0,
             input: coord,
-            inputFrame: _srcFrame,
+            inputLayer: _srcFrame,
           );
           final a = await readRgba(img);
           final w = img.width, h = img.height;

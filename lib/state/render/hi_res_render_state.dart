@@ -5,32 +5,64 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
+import '../../render/graph/shader_registry.dart';
 import '../../render/graph/v2/doc_executor.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../../render/hi_res/hi_res_pyramid.dart';
+import '../../render/hi_res/hi_res_tiles.dart';
+import '../../render/tiles/tile_id.dart';
 import '../../utils/debouncer.dart';
 import '../providers.dart';
 
 @immutable
 class HiResRenderState {
-  /// 各层级渲染出的裁剪后输出（key = 层级，0 = 全尺寸）
-  final Map<int, ui.Image> levels;
-  const HiResRenderState({this.levels = const {}});
+  /// 已渲染的 tile（输出空间；`TileId.lod` = 金字塔层级，0 = 全尺寸）。都是用当前的源图和文档
+  /// 渲染的：输入一变全部逐出
+  final Map<TileId, ui.Image> tiles;
+
+  /// 当前缩放对应的层级下，视口里可见的 tile 都已渲染（性能脚本的「可见区域已经清晰」）
+  final bool complete;
+
+  const HiResRenderState({this.tiles = const {}, this.complete = false});
+
+  /// 有 tile 的层级
+  Set<int> get levels => {for (final t in tiles.keys) t.lod};
 }
 
-/// 超清按需分辨率渲染：按 zoom 所需层级跑管线（target = src ~/ 2^k），缓存各层级
+/// 超清的 tile 占用上限（标称字节，8 位 RGBA）。超过时先丢视口外、最久没用的。
+/// Android 上离屏图实际占标称的 2 倍（S3）
+int get _tileBudgetBytes =>
+    defaultTargetPlatform == TargetPlatform.android ? 96 << 20 : 256 << 20;
+
+/// 超清执行器的覆盖率缓存预算（规范空间的覆盖率 tile）
+int get _coverageBudgetBytes =>
+    defaultTargetPlatform == TargetPlatform.android ? 96 << 20 : 192 << 20;
+
+/// 超清按需渲染：按 zoom 所需的层级，**只渲染视口里看得见的 tile**（阶段 6 子步骤 c；之前是把
+/// 这一层整层渲染出来再切）。平移后补渲染新露出来的 tile，已有的留着。
 ///
-/// 不写 developOutputProvider / renderedPreviewGenerationProvider
+/// 执行器带跨次缓存：规范空间的结果（源图 → 降噪 → 修饰层）和画笔覆盖率的规范 tile 留着，平移、
+/// 画一笔局部画笔之后不用重算修饰层，覆盖率只补画相交的 tile。
+///
+/// 文档或源图一变，已渲染的 tile 全部逐出（退回下面的整图预览，再重新变清楚；「新 tile 就绪才
+/// 替换」在子步骤 h）。不写 developOutputProvider / renderedPreviewGenerationProvider
 class HiResRenderNotifier extends Notifier<HiResRenderState> {
   int _gen = 0;
   bool _rendering = false;
   bool _pending = false;
   bool _disposed = false;
 
-  /// [state] 里的层级都是用这张源图和这份参数渲染的（输入一变就全部逐出）
+  /// [state] 里的 tile 都是用这张源图和这份参数渲染的（输入一变就全部逐出）
   ui.Image? _renderedSource;
   EditDocument? _renderedParams;
   final _settle = Debouncer();
+
+  DocRenderExecutor? _executor;
+  ShaderRegistry? _executorShaders;
+
+  /// tile 最近一次可见是第几次调度（淘汰时先丢最久没用的）
+  final _lastUse = <TileId, int>{};
+  int _clock = 0;
 
   @override
   HiResRenderState build() {
@@ -40,9 +72,21 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
     });
     ref.listen(hiResSourceProvider, (_, _) {
       _invalidate();
+      // 源图身份变了，旧图的检查点和覆盖率不再有用
+      _executor?.clearCache();
       _triggerRender();
     });
     ref.listen(zoomScaleProvider, (prev, next) {
+      if (prev != next && ref.read(hiResActiveProvider)) _triggerRender();
+    });
+    // 平移：补渲染新露出来的 tile
+    ref.listen(viewportTransformProvider, (_, _) {
+      if (ref.read(hiResActiveProvider)) _triggerRender();
+    });
+    ref.listen(hiResViewportSizeProvider, (prev, next) {
+      if (prev != next && ref.read(hiResActiveProvider)) _triggerRender();
+    });
+    ref.listen(hiResDisplaySizeProvider, (prev, next) {
       if (prev != next && ref.read(hiResActiveProvider)) _triggerRender();
     });
     ref.listen(isUserDraggingSliderProvider, (prev, next) {
@@ -50,33 +94,48 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
     });
     ref.listen(debouncedDocumentProvider, (prev, next) {
       if (identical(next, prev)) return;
-      // 不在超清时也要逐出：缩回阈值以下后层级还会保留 2 s，期间改了参数再放大会复用旧层级
+      // 不在超清时也要逐出：缩回阈值以下后 tile 还会保留 2 s，期间改了参数再放大会复用旧的
       _invalidate();
       if (ref.read(hiResActiveProvider)) _triggerRender();
     });
     ref.onDispose(() {
       _disposed = true;
       _settle.dispose();
-      _disposeLevels(state.levels);
+      _disposeTiles(state.tiles);
+      _executor?.dispose();
     });
     return const HiResRenderState();
   }
 
-  /// 渲染输入（源图或参数）变了：进行中的渲染作废（结果到手后丢弃），已渲染的层级全部逐出。
+  /// 渲染输入（源图或参数）变了：进行中的渲染作废（结果到手后丢弃），已渲染的 tile 全部逐出。
   /// 以前参数在渲染途中变化时，渲染结束仍把旧参数的结果存进去，之后一直被当成当前结果复用
   void _invalidate() {
     _gen++;
-    if (state.levels.isNotEmpty) _evict(immediate: true);
+    if (state.tiles.isNotEmpty) _evict(immediate: true);
   }
 
   /// 延迟触发渲染：交互（缩放/平移/拖滑块）停止 200ms 后才真正渲染，
-  /// 避免全尺寸 GPU 管线渲染与交互帧竞争导致掉帧。
+  /// 避免 GPU 管线渲染与交互帧竞争导致掉帧。
   void _triggerRender() {
     _settle.run(const Duration(milliseconds: 200), _schedule);
   }
 
+  DocRenderExecutor _executorFor(ShaderRegistry shaders) {
+    if (!identical(shaders, _executorShaders)) {
+      _executor?.dispose();
+      _executor = DocRenderExecutor(
+        shaders,
+        cacheAcrossRenders: true,
+        coverageBudgetBytes: _coverageBudgetBytes,
+      );
+      _executorShaders = shaders;
+    }
+    return _executor!;
+  }
+
   Future<void> _schedule() async {
     if (_rendering) {
+      // 进行中的渲染在交出下一个 tile 之后让位（isCancelled），然后按最新的视口重排
       _pending = true;
       return;
     }
@@ -99,11 +158,31 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       displaySize: displaySize,
       fullOutSize: fullOutSize,
     );
+    final layer = DocRenderExecutor.outputLayer(params, DocPurpose.viewport, targetLevel);
+    final visible = visibleTiles(
+      layer: layer,
+      fullOutSize: fullOutSize,
+      displaySize: displaySize,
+      viewportSize: ref.read(hiResViewportSizeProvider),
+      viewerMatrix: ref.read(viewportTransformProvider),
+    );
 
-    // 该层级已按当前源图和参数渲染过 → 复用
-    if (state.levels.containsKey(targetLevel) &&
-        identical(src, _renderedSource) &&
-        identical(params, _renderedParams)) {
+    // state 里只放同一份输入的结果
+    final sameInputs = identical(src, _renderedSource) && identical(params, _renderedParams);
+    if (!sameInputs && state.tiles.isNotEmpty) _evict(immediate: true);
+
+    final stamp = ++_clock;
+    for (final t in visible) {
+      _lastUse[t] = stamp;
+    }
+    final missing = [
+      for (final t in visible)
+        if (!state.tiles.containsKey(t)) t,
+    ];
+    if (missing.isEmpty) {
+      if (visible.isNotEmpty && !state.complete) {
+        state = HiResRenderState(tiles: state.tiles, complete: true);
+      }
       return;
     }
 
@@ -113,38 +192,44 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
     _rendering = true;
     _pending = false;
     final gen = ++_gen;
+    if (state.complete) state = HiResRenderState(tiles: state.tiles);
+    final keep = visible.toSet();
+    var delivered = 0;
     try {
-      // 与预览同一张渲染图，输出 LOD = 金字塔层级（每次从头算，阶段 6 才有缓存）
-      final result = await DocRenderExecutor(shaders).render(
+      // 与预览同一张渲染图，输出 LOD = 金字塔层级；只画看得见、还没有的 tile
+      await _executorFor(shaders).renderTiles(
         DocRenderRequest(
           document: params,
           purpose: DocPurpose.viewport,
           source: CanonicalSource(src, params.source),
           outputLod: targetLevel,
-          // 输入变了（_invalidate）就放弃：L0 一次要好几秒，画完也是过时的，还挡住预览的 pass
-          isCancelled: () => _disposed || gen != _gen,
+          // 输入变了（_invalidate）就放弃：画完也是过时的，还挡住预览的 pass。
+          // 视口变了（_pending）：交出过 tile 之后让位，按新的视口重排（规范层那时已经在检查点里）
+          isCancelled: () => _disposed || gen != _gen || (_pending && delivered > 0),
         ),
+        missing,
+        (id, image) {
+          if (_disposed || gen != _gen) {
+            image.dispose();
+            return;
+          }
+          delivered++;
+          final tiles = Map<TileId, ui.Image>.from(state.tiles);
+          final old = tiles[id];
+          tiles[id] = image;
+          if (old != null) _disposeLater(old);
+          _lastUse[id] = stamp;
+          _trim(tiles, keep);
+          _renderedSource = src;
+          _renderedParams = params;
+          state = HiResRenderState(tiles: tiles);
+        },
       );
-      if (_disposed || gen != _gen) {
-        result.dispose();
-        return;
+      if (!_disposed && gen == _gen && !_pending) {
+        state = HiResRenderState(tiles: state.tiles, complete: true);
       }
-
-      // 层级表里只放同一份输入的结果
-      final sameInputs =
-          identical(src, _renderedSource) && identical(params, _renderedParams);
-      if (!sameInputs) _disposeLevels(state.levels);
-      final levels = sameInputs
-          ? Map<int, ui.Image>.from(state.levels)
-          : <int, ui.Image>{};
-      final old = levels[targetLevel];
-      levels[targetLevel] = result.image;
-      if (old != null) _disposeLater(old);
-      state = HiResRenderState(levels: levels);
-      _renderedSource = src;
-      _renderedParams = params;
     } on DocRenderCancelled {
-      // 输入变了：finally 里按最新的输入重排
+      // 输入或视口变了：finally 里按最新的状态重排
     } catch (e) {
       debugPrint('[HiResRender] failed: $e');
     } finally {
@@ -156,32 +241,52 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
     }
   }
 
+  /// 超过预算时丢 tile：不丢 [keep]（这次调度可见的），其余最久没用的先丢
+  void _trim(Map<TileId, ui.Image> tiles, Set<TileId> keep) {
+    int bytes() => tiles.values.fold(0, (a, img) => a + img.width * img.height * 4);
+    var total = bytes();
+    if (total <= _tileBudgetBytes) return;
+    final candidates = [
+      for (final t in tiles.keys)
+        if (!keep.contains(t)) t,
+    ]..sort((a, b) => (_lastUse[a] ?? 0).compareTo(_lastUse[b] ?? 0));
+    for (final t in candidates) {
+      if (total <= _tileBudgetBytes) break;
+      final img = tiles.remove(t)!;
+      total -= img.width * img.height * 4;
+      _lastUse.remove(t);
+      _disposeLater(img);
+    }
+  }
+
   void _evict({required bool immediate}) {
     if (immediate) {
-      _disposeLevels(state.levels);
-      _clearLevels();
+      _disposeTiles(state.tiles);
+      _clearTiles();
       return;
     }
-    final levels = state.levels;
-    if (levels.isEmpty) return;
+    final tiles = state.tiles;
     // 缩回低阈值后延迟逐出（2s 宽限，避免来回缩放反复重渲）
     Future.delayed(const Duration(seconds: 2), () {
       if (_disposed) return;
-      if (!ref.read(hiResActiveProvider) && identical(state.levels, levels)) {
-        _disposeLevels(state.levels);
-        _clearLevels();
+      if (!ref.read(hiResActiveProvider) && identical(state.tiles, tiles)) {
+        _disposeTiles(state.tiles);
+        _clearTiles();
+        // 不在超清了：规范层的检查点（全尺寸时 96 MB）和覆盖率 tile 也放掉
+        _executor?.clearCache();
       }
     });
   }
 
-  void _clearLevels() {
+  void _clearTiles() {
     state = const HiResRenderState();
     _renderedSource = null;
     _renderedParams = null;
+    _lastUse.clear();
   }
 
-  void _disposeLevels(Map<int, ui.Image> levels) {
-    for (final img in levels.values) {
+  void _disposeTiles(Map<TileId, ui.Image> tiles) {
+    for (final img in tiles.values) {
       _disposeLater(img);
     }
   }

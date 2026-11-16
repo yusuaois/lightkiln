@@ -15,6 +15,9 @@ import '../../cache/lut_texture_cache.dart';
 import '../../curve_baker.dart';
 import '../../develop_uniforms.dart';
 import '../../raster/stroke_rasterizer.dart';
+import '../../tiles/region_assembler.dart';
+import '../../tiles/stroke_index.dart';
+import '../../tiles/tile_id.dart';
 import '../../tone_curve.dart';
 import '../shader_registry.dart';
 import '../intermediate_format.dart';
@@ -134,7 +137,7 @@ class DocManifest {
   /// 源图身份（含去马赛克质量）
   final int sourceIdentity;
 
-  /// 区域：阶段 5b 只有整图
+  /// 区域：`whole`（整图），或 `tiles:<这次渲染的个数>/<这一层的 tile 总数>`
   final String region;
   final List<String> outputStages;
 
@@ -193,27 +196,39 @@ class DocRenderResult {
   void dispose() => image.dispose();
 }
 
-/// 新管线的执行器（阶段 5b：每层一个 tile，没有跨次缓存；tile / 缓存 / 调度在阶段 6）
+/// 新管线的执行器
 ///
 /// 只接受文档 + 用途；渲染图由 [DocGraphBuilder] 只从文档构建，shader 只从 [ShaderRegistry] 取。
-/// 缺 program 时以 [ShaderNotReady] 失败；任何节点出错整次渲染失败，不输出缺了某个 pass 的结果
+/// 缺 program 时以 [ShaderNotReady] 失败；任何节点出错整次渲染失败，不输出缺了某个 pass 的结果。
+///
+/// 两个入口（阶段 6 子步骤 c）：[render] 把整层当作一个矩形画；[renderTiles] 画输出层的若干 tile
+/// （[DocPurposeSpec.tiles] 的用途）。两者走同一段「画输出空间的一个矩形」的代码，同一个像素的结果
+/// 逐位相同（`test/render/v2/tile_seam_test.dart`）。规范空间的节点（源图、降噪、修饰层）在这一步仍是
+/// 整层算一次；缓存、调度在后面的子步骤
 class DocRenderExecutor {
   final ShaderRegistry shaders;
   late final StrokeRasterizer _raster = StrokeRasterizer(shaders);
 
-  /// 跨次渲染保留中间结果（整图预览用；5c 的过渡措施，阶段 6 由按 tile 的 TileKey 缓存取代）：
+  /// 跨次渲染保留中间结果（5c 的过渡措施，阶段 6 子步骤 g 由按 tile 的 TileKey 缓存取代）：
   /// - `retouched` 检查点（源图 → 降噪 → 修饰层的结果）：改调色、局部调整、撤销时修饰层不用重算
   ///   （S8 场景里 100 笔仿制约 1 s）。键 = 这几个节点的指纹 + 快照 id + 源图身份 + 规范 frame；
-  /// - 画笔组件的覆盖率（[CoverageCache]）：只补画新增的笔画，撤销时从较短的前缀补画；
-  /// - 蒙版显示（maskView）的 `beforeMask` 检查点：要看的局部调整自己的蒙版节点之前（几何、调色、
-  ///   前面的局部调整）的结果。拖渐变手柄、改这一项的组件时只重算它自己的蒙版节点（5c 手测 B2）。
-  ///   键 = 这些节点的指纹 + 快照 id + 源图身份 + 规范 frame + 输出 LOD。
-  /// 三者的结果都与从头渲染相同（retouch_checkpoint_test、coverage_cache_test、
-  /// mask_view_checkpoint_test），清单照样列出全部节点
+  ///   [renderTiles] 也用它，平移时新出现的 tile 不用重算修饰层；
+  /// - 画笔组件的覆盖率（[CoverageCache]）：只补画新增的笔画，撤销时从较短的前缀补画。整图渲染按
+  ///   整幅存，[renderTiles] 按这次请求用到的区域存；
+  /// - 蒙版显示（maskView）整图渲染的 `beforeMask` 检查点：要看的局部调整自己的蒙版节点之前（几何、
+  ///   调色、前面的局部调整）的结果。拖渐变手柄、改这一项的组件时只重算它自己的蒙版节点（5c 手测 B2）。
+  ///   键 = 这些节点的指纹 + 快照 id + 源图身份 + 规范 frame + 输出 LOD；
+  /// - 源图的规范层（源图身份 + 尺寸）：不再每次从全尺寸的源图逐级缩小。
+  /// 结果都与从头渲染相同（retouch_checkpoint_test、coverage_cache_test、mask_view_checkpoint_test、
+  /// tile_seam_test），清单照样列出全部节点
   final bool cacheAcrossRenders;
   (int, ui.Image)? _retouched;
   (int, ui.Image, ui.Image?)? _beforeMask;
-  final _coverage = CoverageCache();
+  final CoverageCache _coverage;
+
+  /// 源图的规范层：(源图身份, 宽, 高) → 图。最多留 [_kMaxSourceLevels] 层（最近用的在后面）
+  final _levels = <(int, int, int), ui.Image>{};
+  static const _kMaxSourceLevels = 2;
 
   /// 用上 `retouched` 检查点的次数（测试用）
   @visibleForTesting
@@ -223,11 +238,36 @@ class DocRenderExecutor {
   @visibleForTesting
   int debugBeforeMaskHits = 0;
 
+  /// 用上缓存的源图规范层的次数（测试用）
+  @visibleForTesting
+  int debugSourceLevelHits = 0;
+
   /// 覆盖率缓存的统计（测试用）
   @visibleForTesting
   CoverageCache get debugCoverageCache => _coverage;
 
-  DocRenderExecutor(this.shaders, {this.cacheAcrossRenders = false});
+  /// 测试用：geometry_warp 需要的纹素落在给它的输入区域之外时输出品红（平时钳到区域边上）
+  @visibleForTesting
+  static bool debugWarpOutOfBounds = false;
+
+  /// 测试用：[renderTiles] 里图像的 warp 也只把算出的输入区域裁出来交给 shader（现在规范层是整层，
+  /// 平时直接交整层；子步骤 d 起规范层按 tile，图像的 warp 就走这条路径）
+  @visibleForTesting
+  static bool debugCropWarpInput = false;
+
+  /// 上一次 [renderTiles]：有多少块覆盖率区域画了笔画（缓存里已有、不用画的不算），
+  /// 有多少次退回整幅覆盖率（测试用）
+  @visibleForTesting
+  int debugCoverageRegionsDrawn = 0;
+  @visibleForTesting
+  int debugCoverageWholeFallbacks = 0;
+
+  /// [coverageBudgetBytes]：覆盖率缓存的预算（标称字节，8 位 RGBA）
+  DocRenderExecutor(
+    this.shaders, {
+    this.cacheAcrossRenders = false,
+    int coverageBudgetBytes = CoverageCache.defaultBudgetBytes,
+  }) : _coverage = CoverageCache(budgetBytes: coverageBudgetBytes);
 
   /// 丢掉缓存的中间结果（换了源图时调用；之后照常可用）
   void clearCache() {
@@ -237,10 +277,18 @@ class DocRenderExecutor {
     _beforeMask?.$3?.dispose();
     _beforeMask = null;
     _coverage.clear();
+    for (final img in _levels.values) {
+      img.dispose();
+    }
+    _levels.clear();
   }
 
   /// 释放缓存的中间结果（[cacheAcrossRenders] 时由持有者在不用时调用）
   void dispose() => clearCache();
+
+  /// [document] 在 [purpose] 下输出 LOD [outputLod] 的层（[renderTiles] 的 tile 属于它）
+  static TileLayer outputLayer(EditDocument document, DocPurpose purpose, int outputLod) =>
+      TileLayer.output(purpose.spec.document(document).chain.outputSize, outputLod);
 
   /// 不执行，只给出这份文档在这个用途下的清单（契约测试用）
   static DocManifest plan(
@@ -274,12 +322,96 @@ class DocRenderExecutor {
     ),
   };
 
+  /// 整图渲染：把整层当作一个矩形画
   Future<DocRenderResult> render(DocRenderRequest req) =>
       _render(req, cache: cacheAcrossRenders);
+
+  /// 画输出层的 [tiles]（[outputLayer] 的 tile，按给的顺序），每画完一个调用 [onTile]（图交给它）。
+  /// 只有 [DocPurposeSpec.tiles] 的用途可以。每个 tile 与整图渲染在那里的结果相同：不带锐化时逐位
+  /// 相同；带锐化时可以差 1 级（锐化的取样与纹理尺寸有关，子步骤 d 收紧）。
+  ///
+  /// 规范空间的节点整层算一次（[cacheAcrossRenders] 时用 `retouched` 检查点）；输出空间的节点只算这些
+  /// tile；画笔组件的覆盖率只光栅化这些 tile 合起来用到的那一块区域、只画与它相交的笔画。
+  /// [DocRenderRequest.isCancelled] 在节点之间检查：取消时已经交出去的 tile 仍然有效
+  Future<DocManifest> renderTiles(
+    DocRenderRequest req,
+    Iterable<TileId> tiles,
+    void Function(TileId id, ui.Image image) onTile,
+  ) async {
+    if (!req.purpose.spec.tiles) {
+      throw ArgumentError('${req.purpose} 不能按 tile 渲染');
+    }
+    final p = await _prepare(req, cache: cacheAcrossRenders);
+    final run = p.run;
+    debugCoverageRegionsDrawn = 0;
+    debugCoverageWholeFallbacks = 0;
+    try {
+      final layer = TileLayer.output(run.chain.outputSize, p.k!);
+      final ids = List.of(tiles);
+      run.planCoverage(p.nodes, [for (final id in ids) layer.rectOf(id)], layer.bounds);
+      await run.prepareCanon(p.nodes);
+      var count = 0;
+      for (final id in ids) {
+        run.checkCancelled();
+        // tile 要留到这次渲染之后：另存成独立的图（不带着规范层等输入纹理）
+        final image = await detachImage(
+          await run.renderRect(p.nodes, p.tap, layer.rectOf(id), layer.bounds),
+        );
+        count++;
+        onTile(id, image);
+      }
+      return DocManifest(
+        purpose: req.purpose,
+        graphFp: p.graph.fp,
+        nodes: [for (final n in p.nodes) DocManifestNode(n.id, n.kind, n.fp)],
+        tap: p.tap,
+        outputLod: p.k,
+        canonical: (width: p.canonFrame.width, height: p.canonFrame.height),
+        sourceIdentity: req.source.identity,
+        region: 'tiles:$count/${layer.tiles.length}',
+      );
+    } finally {
+      run.disposeAll();
+    }
+  }
 
   /// 快照子图、污点修复选源的子渲染不用缓存（它们的规范 frame 和修饰层与主图不同，会把主图的
   /// 检查点挤掉）
   Future<DocRenderResult> _render(DocRenderRequest req, {required bool cache}) async {
+    final p = await _prepare(req, cache: cache);
+    final run = p.run;
+    try {
+      // 交出去的结果是一张独立的图：不带着整条链的中间纹理（rasterizePass 第 3 条），栅化失败时
+      // 在这里抛出、整次渲染失败，不交出一张黑图
+      final image = await detachImage(await run.execute(p.nodes, p.tap));
+      final manifest = DocManifest(
+        purpose: req.purpose,
+        graphFp: p.graph.fp,
+        nodes: [for (final n in run.executed) DocManifestNode(n.id, n.kind, n.fp)],
+        tap: p.tap,
+        outputLod: p.k,
+        canonical: (width: p.canonFrame.width, height: p.canonFrame.height),
+        sourceIdentity: req.source.identity,
+      );
+      assert(
+        listEquals(manifest.nodes, [
+          for (final n in p.nodes) DocManifestNode(n.id, n.kind, n.fp),
+        ]),
+        '执行的节点与渲染图不一致：$manifest',
+      );
+      return DocRenderResult(
+        image: image,
+        manifest: manifest,
+        space: req.purpose.spec.space,
+        canonicalFrame: p.tap.canonical ? p.canonFrame : null,
+      );
+    } finally {
+      run.disposeAll();
+    }
+  }
+
+  /// 两个入口共用的准备：选文档、建图、检查 shader、定 LOD 和规范层
+  Future<_Prepared> _prepare(DocRenderRequest req, {required bool cache}) async {
     final spec = req.purpose.spec;
     assert(
       req.source.info.sameGrid(req.document.source),
@@ -331,34 +463,7 @@ class DocRenderExecutor {
       cache: cache,
       cancelled: req.isCancelled,
     );
-    try {
-      // 交出去的结果是一张独立的图：不带着整条链的中间纹理（rasterizePass 第 3 条），栅化失败时
-      // 在这里抛出、整次渲染失败，不交出一张黑图
-      final image = await detachImage(await run.execute(nodes, tap));
-      final manifest = DocManifest(
-        purpose: req.purpose,
-        graphFp: graph.fp,
-        nodes: [for (final n in run.executed) DocManifestNode(n.id, n.kind, n.fp)],
-        tap: tap,
-        outputLod: k,
-        canonical: (width: canonFrame.width, height: canonFrame.height),
-        sourceIdentity: req.source.identity,
-      );
-      assert(
-        listEquals(manifest.nodes, [
-          for (final n in nodes) DocManifestNode(n.id, n.kind, n.fp),
-        ]),
-        '执行的节点与渲染图不一致：$manifest',
-      );
-      return DocRenderResult(
-        image: image,
-        manifest: manifest,
-        space: spec.space,
-        canonicalFrame: tap.canonical ? canonFrame : null,
-      );
-    } finally {
-      run.disposeAll();
-    }
+    return _Prepared(graph, tap, nodes, k, canonFrame, run);
   }
 
   static int _outputLod(DocLodRule rule, GeometryChain chain, DocRenderRequest req) {
@@ -494,7 +599,42 @@ class DocRenderExecutor {
   }
 }
 
-/// 一次渲染的执行状态。图像的所有权：每个字段持有自己那张图，换掉时释放旧的
+/// [DocRenderExecutor._prepare] 的结果
+class _Prepared {
+  final DocGraph graph;
+  final DocTap tap;
+  final List<DocNode> nodes;
+
+  /// 输出 LOD（规范空间的截断点为 null）
+  final int? k;
+  final RasterFrame canonFrame;
+  final _Run run;
+
+  const _Prepared(this.graph, this.tap, this.nodes, this.k, this.canonFrame, this.run);
+}
+
+/// develop pass 用的纹理（LUT、曲线表）：一次渲染准备一次，各个 tile 共用
+class _DevelopAssets {
+  final ui.Image? lutA;
+  final int lutSizeA;
+  final ui.Image? lutB;
+  final int lutSizeB;
+  final ui.Image? curve;
+
+  const _DevelopAssets(this.lutA, this.lutSizeA, this.lutB, this.lutSizeB, this.curve);
+
+  void dispose() {
+    lutA?.dispose();
+    lutB?.dispose();
+    curve?.dispose();
+  }
+}
+
+/// 一次渲染的执行状态。图像的所有权：每个字段持有自己那张图，换掉时释放旧的。
+///
+/// 规范空间的节点（源图、降噪、修饰层）在这里整层执行一次（[prepareCanon]）；输出空间的节点在
+/// [_RectRun] 里对一个矩形执行：整图渲染（[execute]）的矩形是整层，[renderRect] 的矩形是一个 tile
+/// （带锐化时外扩 halo）
 class _Run {
   final DocRenderExecutor ex;
   final EditDocument doc;
@@ -520,30 +660,50 @@ class _Run {
     this.cancelled,
   });
 
-  void _checkCancelled() {
+  void checkCancelled() {
     if (cancelled?.call() ?? false) throw const DocRenderCancelled();
   }
 
-
-
+  /// 整图渲染执行过的节点（清单用）
   final executed = <DocNode>[];
   ui.Image? _canon;
   ui.Image? _layerInput;
-  ui.Image? _image;
-  ui.Image? _developed;
-  ui.Image? _composed;
-  final _covC = <String, (ui.Image, RasterFrame)>{};
-  final _covO = <String, ui.Image>{};
   final _snapshots = <NodeId, ui.Image?>{};
-  final _temps = <ui.Image>[];
+
+  // ── 输出空间的各个矩形共用，一次渲染里只准备一次 ──
+  _DevelopAssets? _devAssets;
+
+  /// 栅格组件的资产图（按组件 id）
+  final _rasterImages = <String, ui.Image>{};
+
+  /// 按 tile 渲染时退回整幅的覆盖率（按覆盖率节点 id）：几个 tile 都退回时只画一次
+  final _wholeCoverage = <String, ui.Image>{};
+
+  /// 画笔组件的空间索引（按覆盖率节点 id）
+  final _strokeIndex = <String, StrokeIndex>{};
+
+  /// 按 tile 渲染时各个 tile 合用的覆盖率区域（[_covFrame] 的像素矩形，[planCoverage]）；
+  /// null = 没有合并。[_groupCoverage]：这一块上各个画笔组件的覆盖率（按覆盖率节点 id）
+  TileRect? _covGroup;
+  final _groupCoverage = <String, ui.Image>{};
+
+  /// 画笔覆盖率的层：规范层的像素网格上的矩形（可以比源图大），和它的 frame
+  late final TileRect _covBounds = coverageBoundsFor(chain, canonFrame);
+  late final RasterFrame _covFrame = coverageFrameOf(_covBounds, chain, canonFrame);
 
   ShaderRegistry get shaders => ex.shaders;
   double get lodScale => (1 << k).toDouble();
 
-  void _set(ui.Image? Function() get, void Function(ui.Image?) set, ui.Image? v) {
-    final old = get();
+  /// 输出层（LOD k）的像素范围
+  TileRect get _outputLayer {
+    final size = chain.warpGeometry(outputLod: k).outputSize;
+    return TileRect(0, 0, size.width, size.height);
+  }
+
+  void _setCanon(ui.Image? v) {
+    final old = _canon;
     if (old != null && !identical(old, v)) old.dispose();
-    set(v);
+    _canon = v;
   }
 
   /// [local] 自己的蒙版节点（覆盖率、渐变、明亮度范围、组合）从第几个开始：它们在清单的末尾
@@ -574,11 +734,13 @@ class _Run {
     return i;
   }
 
-  Future<ui.Image> execute(List<DocNode> nodes, DocTap tap) async {
-    final needDeveloped = nodes.any((n) => n is RangeMaskNode);
-    // 检查点：修饰层及之前的结果与上一次相同时直接取用（清单里照样列出这些节点）
+  /// 规范空间的节点（[nodes] 开头的源图、降噪、修饰段）：整层执行，结果在 [_canon]。
+  /// 检查点：这些节点的结果与上一次相同时直接取用（清单里照样列出这些节点）。只有源图一个节点时
+  /// 不做检查点：结果就是源图的那一层（[_sourceLevel] 自己记着），再另存一份只是多一次读回和一张
+  /// 同样大的图（全尺寸时 96 MB）
+  Future<void> prepareCanon(List<DocNode> nodes) async {
     final prefix = _retouchPrefix(nodes);
-    final key = cache && prefix > 0
+    final key = cache && prefix > 1
         ? Object.hash(
             source.identity,
             canonFrame.width,
@@ -588,7 +750,45 @@ class _Run {
             Object.hashAll(doc.snapshots.keys),
           )
         : null;
-    var start = 0;
+    final hit = ex._retouched;
+    if (key != null && hit != null && hit.$1 == key) {
+      _setCanon(hit.$2.clone());
+      ex.debugRetouchedHits++;
+      return;
+    }
+    for (var i = 0; i < prefix; i++) {
+      checkCancelled();
+      switch (nodes[i]) {
+        case DocSourceNode():
+          _setCanon(await _sourceLevel());
+        case final DocDenoiseNode n:
+          _setCanon(await _denoise(n, _canon!));
+        case final RetouchSegmentNode n:
+          await _retouch(n);
+        default:
+          throw StateError('不是规范空间的节点：${nodes[i]}');
+      }
+    }
+    // 检查点要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
+    if (key != null) {
+      _canon = await detachImage(_canon!);
+      ex._retouched?.$2.dispose();
+      ex._retouched = (key, _canon!.clone());
+    }
+  }
+
+  /// 整图渲染：输出空间的矩形 = 整层
+  Future<ui.Image> execute(List<DocNode> nodes, DocTap tap) async {
+    final prefix = _retouchPrefix(nodes);
+    if (tap.canonical) {
+      assert(prefix == nodes.length);
+      await prepareCanon(nodes);
+      executed.addAll(nodes);
+      final out = _canon!;
+      _canon = null;
+      return out;
+    }
+    final needDeveloped = nodes.any((n) => n is RangeMaskNode);
     // 蒙版显示：这个局部调整自己的蒙版节点之前的结果与上一次相同时直接取用（只用到它的尺寸和
     // 调色后的图，见 _compose / _range）
     final maskStart = tap.kind == DocTapKind.mask ? _ownMaskStart(nodes, tap.local!) : 0;
@@ -605,150 +805,124 @@ class _Run {
             Object.hashAll(doc.snapshots.keys),
           )
         : null;
-    final hit = ex._retouched;
-    final maskHit = ex._beforeMask;
-    if (maskKey != null && maskHit != null && maskHit.$1 == maskKey) {
-      _image = maskHit.$2.clone();
-      _developed = maskHit.$3?.clone();
-      ex.debugBeforeMaskHits++;
-      executed.addAll(nodes.take(maskStart));
-      start = maskStart;
-    } else if (key != null && hit != null && hit.$1 == key) {
-      _canon = hit.$2.clone();
-      ex.debugRetouchedHits++;
-      executed.addAll(nodes.take(prefix));
-      start = prefix;
-    }
-    for (var i = start; i < nodes.length; i++) {
-      final n = nodes[i];
-      _checkCancelled();
-      switch (n) {
-        case DocSourceNode():
-          _set(() => _canon, (v) => _canon = v, await _sourceLevel());
-        case DocDenoiseNode():
-          _set(() => _canon, (v) => _canon = v, await _denoise(n, _canon!));
-        case RetouchSegmentNode():
-          await _retouch(n);
-        case GeometryWarpNode():
-          _set(
-            () => _image,
-            (v) => _image = v,
-            await runGeometryWarp(
-              shaders: shaders,
-              chain: chain,
-              outputLod: k,
-              input: _canon!,
-              inputFrame: canonFrame,
-              lensColor: n.lens,
-              supersample: supersample,
-            ),
-          );
-        case DocDevelopNode():
-          _set(() => _image, (v) => _image = v, await _develop(n, _image!));
-          if (needDeveloped) _developed = _image!.clone();
-        case CoverageRasterNode():
-          final frame = coverageFrameFor(chain, canonFrame);
-          final img = cache
-              ? await ex._coverage.rasterize(
-                  n.id,
-                  frame,
-                  n.component.strokes,
-                  // 缓存的覆盖率要留到以后的渲染：另存成独立的图，否则每次「接着画」都把之前的图
-                  // 一张张串在后面，永远不释放
-                  (strokes, base) async =>
-                      detachImage(await ex._raster.rasterize(frame, strokes, base: base)),
-                )
-              : await ex._raster.rasterize(frame, n.component.strokes);
-          _covC[n.id] = (img, frame);
-        case CoverageWarpNode():
-          final (img, frame) = switch (n.component) {
-            BrushComponent() => _covC.remove('cov:${n.local.value}:${n.component.id.value}')!,
-            final RasterComponent r => (
-              await maskToImage(r.asset.pixels, r.asset.width, r.asset.height),
-              r.frame,
-            ),
-            _ => throw StateError('CoverageWarp 不支持 ${n.component.runtimeType}'),
-          };
-          try {
-            _covO[n.component.id.value] = await runGeometryWarp(
-              shaders: shaders,
-              chain: chain,
-              outputLod: k,
-              input: img,
-              inputFrame: frame,
-              mode: WarpMode.coverage,
-              supersample: supersample,
-            );
-          } finally {
-            img.dispose();
-          }
-        case AnalyticMaskNode():
-          break; // 在 MaskCompose 的 pass 里求值（mask_compose.frag）
-        case RangeMaskNode():
-          _covO[n.component.id.value] = await _range(n, _developed!);
-        case MaskComposeNode():
-          _set(() => _composed, (v) => _composed = v, await _compose(n));
-        case LocalApplyNode():
-          _set(() => _image, (v) => _image = v, await _apply(n, _image!, _composed!));
-          _set(() => _composed, (v) => _composed = v, null);
-        case DocSharpenNode():
-          _set(() => _image, (v) => _image = v, await _sharpen(n, _image!));
+    final layer = _outputLayer;
+    final rr = _RectRun(this, layer, whole: true, needDeveloped: needDeveloped);
+    try {
+      var start = prefix;
+      final maskHit = ex._beforeMask;
+      if (maskKey != null && maskHit != null && maskHit.$1 == maskKey) {
+        rr.image = maskHit.$2.clone();
+        rr.developed = maskHit.$3?.clone();
+        ex.debugBeforeMaskHits++;
+        executed.addAll(nodes.take(maskStart));
+        start = maskStart;
+      } else {
+        await prepareCanon(nodes);
+        executed.addAll(nodes.take(prefix));
       }
-      executed.add(n);
-      // 检查点要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
-      if (key != null && i == prefix - 1) {
-        _canon = await detachImage(_canon!);
-        ex._retouched?.$2.dispose();
-        ex._retouched = (key, _canon!.clone());
+      for (var i = start; i < nodes.length; i++) {
+        final n = nodes[i];
+        checkCancelled();
+        await rr.exec(n);
+        executed.add(n);
+        // 检查点要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
+        if (maskKey != null && i == maskStart - 1) {
+          rr.image = await detachImage(rr.image!);
+          if (rr.developed != null) rr.developed = await detachImage(rr.developed!);
+          ex._beforeMask?.$2.dispose();
+          ex._beforeMask?.$3?.dispose();
+          ex._beforeMask = (maskKey, rr.image!.clone(), rr.developed?.clone());
+        }
+        // 整图：几何之后不再需要规范空间的图
+        if (n is GeometryWarpNode) _setCanon(null);
       }
-      if (maskKey != null && i == maskStart - 1) {
-        _image = await detachImage(_image!);
-        if (_developed != null) _developed = await detachImage(_developed!);
-        ex._beforeMask?.$2.dispose();
-        ex._beforeMask?.$3?.dispose();
-        ex._beforeMask = (maskKey, _image!.clone(), _developed?.clone());
-      }
-      // 几何之后不再需要规范空间的图
-      if (n is GeometryWarpNode) _set(() => _canon, (v) => _canon = v, null);
-    }
-    switch (tap.kind) {
-      case DocTapKind.retouched:
-        final out = _canon!;
-        _canon = null;
-        return out;
-      case DocTapKind.mask:
-        final out = _composed!;
-        _composed = null;
-        return out;
-      case DocTapKind.developed || DocTapKind.full:
-        final out = _image!;
-        _image = null;
-        return out;
+      return rr.take(tap);
+    } finally {
+      rr.dispose();
     }
   }
 
+  /// 输出层里的一个 tile（[tile]，层的像素矩形；[layer] 是整层的范围）。之前要先 [prepareCanon]。
+  ///
+  /// 带锐化时在「tile ⊕ halo」的矩形上执行（裁到层内），最后裁掉 halo：锐化之前的节点都是逐像素的，
+  /// 在这个矩形上画出来就是整层在那里的内容，所以锐化读到的邻域与整层渲染相同（层的边上照样钳边）
+  Future<ui.Image> renderRect(List<DocNode> nodes, DocTap tap, TileRect tile, TileRect layer) async {
+    final prefix = _retouchPrefix(nodes);
+    final rect = _withHalo(nodes, tile, layer);
+    final rr = _RectRun(
+      this,
+      rect,
+      whole: rect == layer,
+      needDeveloped: nodes.any((n) => n is RangeMaskNode),
+    );
+    try {
+      for (var i = prefix; i < nodes.length; i++) {
+        checkCancelled();
+        await rr.exec(nodes[i]);
+      }
+      final out = rr.take(tap);
+      if (rect == tile) return out;
+      try {
+        return await cropRegion(out, rect, tile);
+      } finally {
+        out.dispose();
+      }
+    } finally {
+      rr.dispose();
+    }
+  }
+
+  /// [tile] 外扩锐化的 halo（`ceil(半径 / 2^k) + 1`，没有锐化时为 0），裁到层内
+  TileRect _withHalo(List<DocNode> nodes, TileRect tile, TileRect layer) {
+    var halo = 0;
+    for (final n in nodes) {
+      if (n is DocSharpenNode) halo = (n.radius / lodScale).ceil() + 1;
+    }
+    return tile.inflate(halo).intersect(layer);
+  }
+
   void disposeAll() {
-    for (final img in [_canon, _layerInput, _image, _developed, _composed, ..._temps]) {
+    for (final img in [_canon, _layerInput]) {
       img?.dispose();
-    }
-    for (final (img, _) in _covC.values) {
-      img.dispose();
-    }
-    for (final img in _covO.values) {
-      img.dispose();
     }
     for (final img in _snapshots.values) {
       img?.dispose();
     }
+    for (final img in _rasterImages.values) {
+      img.dispose();
+    }
+    for (final img in _wholeCoverage.values) {
+      img.dispose();
+    }
+    for (final img in _groupCoverage.values) {
+      img.dispose();
+    }
+    _devAssets?.dispose();
   }
 
   // ── 规范空间 C ──
 
-  /// 源图在 [canonFrame] 上的像素：逐级减半（每次正好是 2×2 盒式平均），最后一步缩放到目标尺寸
+  /// 源图在 [canonFrame] 上的像素：逐级减半（每次正好是 2×2 盒式平均），最后一步缩放到目标尺寸。
+  /// 用跨次缓存时按（源图身份, 尺寸）记住，下次直接取用（改降噪、画修饰笔画时不再从全尺寸的源图
+  /// 缩小一遍；完整的金字塔在子步骤 g）。
+  ///
+  /// 记住的图**不**另存（[detachImage]）：Skia 上它带着的只有源图（本来就活着）和中间的几级
+  /// （加起来不到源图的 1 / 3），链不会再变长；另存要把它读回 CPU（约 6.7 ms / MP），比重新缩小一遍
+  /// 还贵。换源图时 [DocRenderExecutor.clearCache] 把它们放掉
   Future<ui.Image> _sourceLevel() async {
+    final tw = canonFrame.width, th = canonFrame.height;
+    if (source.image.width == tw && source.image.height == th) return source.image.clone();
+    final key = (source.identity, tw, th);
+    if (cache) {
+      final hit = ex._levels.remove(key);
+      if (hit != null) {
+        ex._levels[key] = hit; // 最近用的放最后
+        ex.debugSourceLevelHits++;
+        return hit.clone();
+      }
+    }
     var img = source.image;
     var owned = false;
-    final tw = canonFrame.width, th = canonFrame.height;
     while ((img.width + 1) ~/ 2 >= tw && (img.height + 1) ~/ 2 >= th &&
         (img.width > tw || img.height > th)) {
       final next = await resizeImage(img, (img.width + 1) ~/ 2, (img.height + 1) ~/ 2);
@@ -762,7 +936,18 @@ class _Run {
       img = next;
       owned = true;
     }
-    return owned ? img : img.clone();
+    if (cache) {
+      ex._levels.removeWhere((k, v) {
+        final stale = k.$1 != source.identity;
+        if (stale) v.dispose();
+        return stale;
+      });
+      while (ex._levels.length >= DocRenderExecutor._kMaxSourceLevels) {
+        ex._levels.remove(ex._levels.keys.first)!.dispose();
+      }
+      ex._levels[key] = img.clone();
+    }
+    return img;
   }
 
   Future<ui.Image> _denoise(DocDenoiseNode n, ui.Image input) {
@@ -788,7 +973,8 @@ class _Run {
   Future<void> _retouch(RetouchSegmentNode n) async {
     final input = _canon!;
     if (n.firstOfLayer && n.layer.opacity < 1) {
-      _set(() => _layerInput, (v) => _layerInput = v, input.clone());
+      _layerInput?.dispose();
+      _layerInput = input.clone();
     }
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
@@ -818,7 +1004,7 @@ class _Run {
         img.dispose();
       }
     }
-    _set(() => _canon, (v) => _canon = v, out);
+    _setCanon(out);
     final layerInput = _layerInput;
     if (n.lastOfLayer && layerInput != null) {
       // 层的不透明度：mix(层输入, 层结果, opacity)
@@ -831,8 +1017,9 @@ class _Run {
           ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, n.layer.opacity.clamp(0.0, 1.0)),
         );
       });
-      _set(() => _canon, (v) => _canon = v, blended);
-      _set(() => _layerInput, (v) => _layerInput = v, null);
+      _setCanon(blended);
+      layerInput.dispose();
+      _layerInput = null;
     }
   }
 
@@ -870,41 +1057,255 @@ class _Run {
     return img;
   }
 
-  // ── 输出空间 O ──
+  // ── 输出空间 O（[rect]：输出层里要画的像素矩形）──
 
-  Future<ui.Image> _develop(DocDevelopNode n, ui.Image input) async {
-    final p = n.params;
+  Future<ui.Image> _warpImage(GeometryWarpNode n, TileRect rect, {required bool whole}) async {
+    final canon = _canon!;
+    TileRect? inRect;
+    ui.Image? cropped;
+    if (!whole && DocRenderExecutor.debugCropWarpInput) {
+      inRect = warpInputRect(
+        chain: chain,
+        outputLod: k,
+        outputRect: rect,
+        inputLayer: canonFrame,
+        lensColor: n.lens,
+      );
+      if (inRect != null) {
+        cropped = await cropRegion(canon, TileRect(0, 0, canon.width, canon.height), inRect);
+      }
+    }
+    try {
+      return await runGeometryWarp(
+        shaders: shaders,
+        chain: chain,
+        outputLod: k,
+        input: cropped ?? canon,
+        inputLayer: canonFrame,
+        inputRect: inRect,
+        outputRect: rect,
+        lensColor: n.lens,
+        supersample: supersample,
+        debugOutOfBounds: DocRenderExecutor.debugWarpOutOfBounds,
+      );
+    } finally {
+      cropped?.dispose();
+    }
+  }
+
+  Future<_DevelopAssets> _developAssets(DevelopParams p) async {
+    final existing = _devAssets;
+    if (existing != null) return existing;
     final lutA = p.lutNameA.isEmpty ? null : await LutTextureCache.instance.load(p.lutNameA);
     final lutB = p.lutNameB.isEmpty ? null : await LutTextureCache.instance.load(p.lutNameB);
     final lutAImg = lutA?.texture.clone();
     final lutBImg = lutB?.texture.clone();
-    final curve = p.curves.isIdentity ? null : await bakeCurveTexture(p.curves);
+    ui.Image? curve;
     try {
-      final u = NamedUniforms.of(shaders, ShaderId.develop);
-      final size = ui.Size(input.width.toDouble(), input.height.toDouble());
-      applyDocDevelopUniforms(
-        u: u,
-        renderSize: size,
-        params: p,
-        placement: GrainPlacement(
-          originX: 0,
-          originY: 0,
-          lodScale: lodScale,
-          refHeight: n.grainRefHeight.toDouble(),
-        ),
-        image: input,
-        lutTexture: lutAImg,
-        lutSize: lutA?.size ?? 0,
-        lutTextureB: lutBImg,
-        lutSizeB: lutB?.size ?? 0,
-        curveTexture: curve,
-      );
-      return await passToImage(u, input.width, input.height);
-    } finally {
+      curve = p.curves.isIdentity ? null : await bakeCurveTexture(p.curves);
+    } catch (_) {
       lutAImg?.dispose();
       lutBImg?.dispose();
-      curve?.dispose();
+      rethrow;
     }
+    return _devAssets = _DevelopAssets(lutAImg, lutA?.size ?? 0, lutBImg, lutB?.size ?? 0, curve);
+  }
+
+  Future<ui.Image> _develop(DocDevelopNode n, ui.Image input, TileRect rect) async {
+    final assets = await _developAssets(n.params);
+    final u = NamedUniforms.of(shaders, ShaderId.develop);
+    applyDocDevelopUniforms(
+      u: u,
+      renderSize: ui.Size(input.width.toDouble(), input.height.toDouble()),
+      params: n.params,
+      // 颗粒在输出 L0 全局坐标上：这个矩形左上角的 L0 位置
+      placement: GrainPlacement(
+        originX: rect.left * lodScale,
+        originY: rect.top * lodScale,
+        lodScale: lodScale,
+        refHeight: n.grainRefHeight.toDouble(),
+      ),
+      image: input,
+      lutTexture: assets.lutA,
+      lutSize: assets.lutSizeA,
+      lutTextureB: assets.lutB,
+      lutSizeB: assets.lutSizeB,
+      curveTexture: assets.curve,
+    );
+    return passToImage(u, input.width, input.height);
+  }
+
+  /// C 里的覆盖率（画笔组件：光栅化；栅格组件：资产图）经 geometry_warp 的覆盖率模式到 [rect]
+  Future<ui.Image> _coverageWarp(CoverageWarpNode n, TileRect rect, {required bool whole}) async {
+    final ui.Image input;
+    final RasterFrame layer;
+    TileRect? inRect;
+    var owned = false;
+    switch (n.component) {
+      case final BrushComponent c:
+        final id = 'cov:${n.local.value}:${c.id.value}';
+        final cov = await _brushCoverage(id, c, rect, whole: whole);
+        input = cov.image;
+        inRect = cov.rect;
+        layer = _covFrame;
+        owned = true;
+      case final RasterComponent r:
+        // 资产最大 1280 px：整张当输入，不取子区域
+        input = _rasterImages[r.id.value] ??=
+            await maskToImage(r.asset.pixels, r.asset.width, r.asset.height);
+        layer = r.frame;
+      default:
+        throw StateError('CoverageWarp 不支持 ${n.component.runtimeType}');
+    }
+    try {
+      return await runGeometryWarp(
+        shaders: shaders,
+        chain: chain,
+        outputLod: k,
+        input: input,
+        inputLayer: layer,
+        inputRect: inRect,
+        outputRect: rect,
+        mode: WarpMode.coverage,
+        supersample: supersample,
+        debugOutOfBounds: DocRenderExecutor.debugWarpOutOfBounds,
+      );
+    } finally {
+      if (owned) input.dispose();
+    }
+  }
+
+  /// 按 tile 渲染之前调用：把这次请求的各个 tile（[tiles]，输出层的像素矩形）需要的覆盖率区域合成
+  /// 一块（[_covGroup]），每个画笔组件在这一块上只光栅化一次，各个 tile 的 warp 都读它。
+  ///
+  /// 为什么不按规范空间的 512 网格光栅化再拼（第一版是这样）：几何需要插值的文档读细一层的规范图，
+  /// 一个输出 tile 的原像跨 12–16 个规范 tile；每一笔在它碰到的每个规范 tile 里各画一次。
+  /// 2304FPN6DC（Impeller，每次 draw 约 0.5 ms、每个 pass 约 2 ms）上 4 个可见 tile 是 90 次光栅化、
+  /// 约 1400 次 draw，1.5 s，比整幅画一次（约 500 次 draw）还慢。合成一块之后每一笔只画一次，
+  /// 与区域不相交的笔画不画。
+  ///
+  /// 合起来的区域超过 [kWarpInputMaxPixels] 时不合并（各个 tile 用各自的区域）；算不出保守区域的
+  /// tile 不参加合并（它读整幅）
+  void planCoverage(List<DocNode> nodes, Iterable<TileRect> tiles, TileRect layer) {
+    if (!nodes.any((n) => n is CoverageRasterNode)) return;
+    TileRect? union;
+    for (final tile in tiles) {
+      final rect = _withHalo(nodes, tile, layer);
+      if (rect == layer) return; // 整层：读整幅
+      final r = warpInputRect(
+        chain: chain,
+        outputLod: k,
+        outputRect: rect,
+        inputLayer: _covFrame,
+        mode: WarpMode.coverage,
+      );
+      if (r == null) continue;
+      union = union == null ? r : union.expandToInclude(r);
+    }
+    if (union == null ||
+        union.area > kWarpInputMaxPixels ||
+        union.width > kWarpInputMaxEdge ||
+        union.height > kWarpInputMaxEdge) {
+      return;
+    }
+    _covGroup = union;
+  }
+
+  /// 画笔组件 [c]（覆盖率节点 [id]）给输出矩形 [rect] 用的覆盖率：图（调用方释放）和它在覆盖率层
+  /// （[_covFrame]）里的像素矩形（null = 整幅）。
+  ///
+  /// 整图渲染、或算不出保守的输入区域（[warpInputRect] 为 null）时是整幅。按 tile 渲染时只光栅化
+  /// 用到的区域、只画外包与区域相交的笔画（空间索引）：区域是这次请求合用的那一块（[planCoverage]），
+  /// 这个矩形不在那一块里时是它自己需要的区域
+  Future<({ui.Image image, TileRect? rect})> _brushCoverage(
+    String id,
+    BrushComponent c,
+    TileRect rect, {
+    required bool whole,
+  }) async {
+    if (whole) return (image: await _coverageWhole(id, c, memo: false), rect: null);
+    final local = warpInputRect(
+      chain: chain,
+      outputLod: k,
+      outputRect: rect,
+      inputLayer: _covFrame,
+      mode: WarpMode.coverage,
+    );
+    if (local == null) {
+      ex.debugCoverageWholeFallbacks++;
+      return (image: await _coverageWhole(id, c, memo: true), rect: null);
+    }
+    final group = _covGroup;
+    if (group != null && group.contains(local)) {
+      return (image: await _coverageRegion(id, c, group, memo: true), rect: group);
+    }
+    return (image: await _coverageRegion(id, c, local, memo: false), rect: local);
+  }
+
+  /// 整幅覆盖率：规范层的像素网格上 [_covBounds] 那么大（调用方释放）。
+  /// [memo]：这次渲染里记住它（按 tile 渲染时几个 tile 都退回整幅，只画一次）
+  Future<ui.Image> _coverageWhole(String id, BrushComponent c, {required bool memo}) async {
+    final kept = _wholeCoverage[id];
+    if (kept != null) return kept.clone();
+    final region = _covBounds.toRect();
+    final img = cache
+        ? await ex._coverage.rasterize(
+            id,
+            _covFrame,
+            c.strokes,
+            // 缓存的覆盖率要留到以后的渲染：另存成独立的图，否则每次「接着画」都把之前的图
+            // 一张张串在后面，永远不释放
+            (strokes, base) async => detachImage(
+              await ex._raster.rasterize(canonFrame, strokes, base: base, region: region),
+            ),
+          )
+        : await ex._raster.rasterize(canonFrame, c.strokes, region: region);
+    if (memo) _wholeCoverage[id] = img.clone();
+    return img;
+  }
+
+  /// 覆盖率层里 [region]（[_covFrame] 的像素矩形）那一块的覆盖率（调用方释放）。只画外包与它相交的
+  /// 笔画。经过覆盖率缓存（键里带区域）：笔画列表没变直接用，末尾多了一笔只补画那一笔。
+  /// [memo]：这次渲染里记住它（各个 tile 合用的那一块）
+  Future<ui.Image> _coverageRegion(
+    String id,
+    BrushComponent c,
+    TileRect region, {
+    required bool memo,
+  }) async {
+    if (memo) {
+      final kept = _groupCoverage[id];
+      if (kept != null) return kept.clone();
+    }
+    // 覆盖率层的像素（原点在 _covBounds 的左上角）→ 规范层的像素网格
+    final abs = region.shift(_covBounds.left, _covBounds.top);
+    final index = _strokeIndex[id] ??= StrokeIndex(c.strokes);
+    // 区域在 C 里的范围，外扩抗锯齿边再加 1 个像素（索引只要求保守）
+    const pad = kStrokeAaPx + 1;
+    final lo = canonFrame.fromPixel(Vec2(abs.left - pad, abs.top - pad));
+    final hi = canonFrame.fromPixel(Vec2(abs.right + pad, abs.bottom + pad));
+    final strokes = index.query(ui.Rect.fromLTRB(lo.x, lo.y, hi.x, hi.y));
+    final r = abs.toRect();
+    final ui.Image img;
+    if (cache) {
+      final tl = canonFrame.fromPixel(Vec2(abs.left.toDouble(), abs.top.toDouble()));
+      final br = canonFrame.fromPixel(Vec2(abs.right.toDouble(), abs.bottom.toDouble()));
+      img = await ex._coverage.rasterize(
+        id,
+        RasterFrame(ui.Rect.fromLTRB(tl.x, tl.y, br.x, br.y), abs.width, abs.height),
+        strokes,
+        (strokes, base) async => detachImage(
+          await ex._raster.rasterize(canonFrame, strokes, base: base, region: r),
+        ),
+        region: abs,
+      );
+      if (ex._coverage.lastDrawn > 0) ex.debugCoverageRegionsDrawn++;
+    } else {
+      img = await ex._raster.rasterize(canonFrame, strokes, region: r);
+      ex.debugCoverageRegionsDrawn++;
+    }
+    if (memo) _groupCoverage[id] = img.clone();
+    return img;
   }
 
   Future<ui.Image> _range(RangeMaskNode n, ui.Image developed) {
@@ -922,14 +1323,21 @@ class _Run {
     return passToImage(u, developed.width, developed.height);
   }
 
-  Future<ui.Image> _compose(MaskComposeNode n) async {
-    final w = _image!.width, h = _image!.height;
+  /// 按顺序组合一个局部调整的组件。[image] 只用它的尺寸（也当不用的 sampler 的占位）；
+  /// [covO]：已经在输出空间的组件覆盖率（按组件 id），用掉的从里面拿走并释放
+  Future<ui.Image> _compose(
+    MaskComposeNode n,
+    TileRect rect,
+    ui.Image image,
+    Map<String, ui.Image> covO,
+  ) async {
+    final w = image.width, h = image.height;
     ui.Image? prev;
     try {
       for (var i = 0; i < n.components.length; i++) {
         final c = n.components[i];
         final u = NamedUniforms.of(shaders, ShaderId.maskCompose);
-        final comp = _covO.remove(c.id.value);
+        final comp = covO.remove(c.id.value);
         var source = 0.0;
         var a = (0.0, 0.0, 0.0, 0.0), b = (0.0, 0.0, 0.0, 0.0);
         switch (c) {
@@ -960,16 +1368,20 @@ class _Run {
         final last = i == n.components.length - 1;
         u.vec4('uAnalyticA', a.$1, a.$2, a.$3, a.$4);
         u.vec4('uAnalyticB', b.$1, b.$2, b.$3, b.$4);
-        u.vec4('uOutput', 0, 0, lodScale, 0);
+        // 这个矩形左上角的 L0 位置
+        u.vec4('uOutput', rect.left * lodScale, rect.top * lodScale, lodScale, 0);
         u.vec4('uOp', op, c.opacity.clamp(0.0, 1.0), prev == null ? 0 : 1, source);
         u.vec4('uFinal', last ? 1 : 0, n.local.amount.clamp(0.0, 1.0), n.local.invert ? 1 : 0, 0);
         u.vec2('uSize', w.toDouble(), h.toDouble());
-        final dummy = _image!;
-        u.sampler('uPrev', prev ?? dummy);
-        u.sampler('uComp', comp ?? dummy);
+        u.sampler('uPrev', prev ?? image);
+        u.sampler('uComp', comp ?? image);
         u.debugExpectAll(shaderUniformNames[ShaderId.maskCompose]!);
-        final next = await passToImage(u, w, h);
-        comp?.dispose();
+        final ui.Image next;
+        try {
+          next = await passToImage(u, w, h);
+        } finally {
+          comp?.dispose();
+        }
         prev?.dispose();
         prev = next;
       }
@@ -1023,9 +1435,101 @@ class _Run {
   }
 }
 
-/// 局部调整画笔组件在规范空间的覆盖率 frame：源图矩形 ∪ 输出画面在 C 里的原像（伸出源图的
-/// 笔画在钳边区域照常生效），按 [level] 的像素网格对齐。原像限制在源图的 3 倍范围内
-RasterFrame coverageFrameFor(GeometryChain chain, RasterFrame level) {
+/// 输出空间的一个矩形上的执行状态：整层（整图渲染），或一个 tile（带锐化时外扩了 halo）。
+/// 图像的所有权：每个字段持有自己那张图，换掉时释放旧的
+class _RectRun {
+  final _Run run;
+
+  /// 输出层（LOD k）里的像素矩形
+  final TileRect rect;
+
+  /// [rect] 就是整层
+  final bool whole;
+
+  /// 图里有明亮度范围组件：调色之后的图要留一份
+  final bool needDeveloped;
+
+  ui.Image? image;
+  ui.Image? developed;
+  ui.Image? composed;
+
+  /// 已经在输出空间的组件覆盖率（按组件 id），等着组合
+  final covO = <String, ui.Image>{};
+
+  _RectRun(this.run, this.rect, {required this.whole, required this.needDeveloped});
+
+  void _setImage(ui.Image v) {
+    final old = image;
+    if (old != null && !identical(old, v)) old.dispose();
+    image = v;
+  }
+
+  /// 执行输出空间的一个节点（穷尽的 switch：新增节点种类不处理就编译不过）
+  Future<void> exec(DocNode n) async {
+    switch (n) {
+      case DocSourceNode() || DocDenoiseNode() || RetouchSegmentNode():
+        throw StateError('规范空间的节点由 _Run.prepareCanon 执行：$n');
+      case GeometryWarpNode():
+        _setImage(await run._warpImage(n, rect, whole: whole));
+      case DocDevelopNode():
+        _setImage(await run._develop(n, image!, rect));
+        if (needDeveloped) {
+          developed?.dispose();
+          developed = image!.clone();
+        }
+      case CoverageRasterNode():
+        break; // 在它的 CoverageWarp 里按这个矩形需要的区域光栅化（_Run._brushCoverage）
+      case CoverageWarpNode():
+        final id = n.component.id.value;
+        covO.remove(id)?.dispose();
+        covO[id] = await run._coverageWarp(n, rect, whole: whole);
+      case AnalyticMaskNode():
+        break; // 在 MaskCompose 的 pass 里求值（mask_compose.frag）
+      case RangeMaskNode():
+        final id = n.component.id.value;
+        covO.remove(id)?.dispose();
+        covO[id] = await run._range(n, developed!);
+      case MaskComposeNode():
+        final out = await run._compose(n, rect, image!, covO);
+        composed?.dispose();
+        composed = out;
+      case LocalApplyNode():
+        _setImage(await run._apply(n, image!, composed!));
+        composed?.dispose();
+        composed = null;
+      case DocSharpenNode():
+        _setImage(await run._sharpen(n, image!));
+    }
+  }
+
+  /// 截断点的结果（交给调用方）
+  ui.Image take(DocTap tap) {
+    switch (tap.kind) {
+      case DocTapKind.retouched:
+        throw StateError('规范空间的截断点不在输出空间取');
+      case DocTapKind.mask:
+        final out = composed!;
+        composed = null;
+        return out;
+      case DocTapKind.developed || DocTapKind.full:
+        final out = image!;
+        image = null;
+        return out;
+    }
+  }
+
+  void dispose() {
+    for (final img in [image, developed, composed, ...covO.values]) {
+      img?.dispose();
+    }
+    covO.clear();
+  }
+}
+
+/// 局部调整画笔组件在规范空间的覆盖率范围：[level]（规范层）的像素网格上的整数矩形。
+/// = 源图矩形 ∪ 输出画面在 C 里的原像（伸出源图的笔画在钳边区域照常生效），向外取整到像素；
+/// 原像限制在源图的 3 倍范围内。左上角可以是负的
+TileRect coverageBoundsFor(GeometryChain chain, RasterFrame level) {
   final w = chain.source.width.toDouble(), h = chain.source.height.toDouble();
   var ext = ui.Rect.fromLTWH(0, 0, w, h);
   final out = chain.outputSize;
@@ -1038,9 +1542,19 @@ RasterFrame coverageFrameFor(GeometryChain chain, RasterFrame level) {
   final sx = level.width / w, sy = level.height / h;
   final x0 = (ext.left * sx).floor(), y0 = (ext.top * sy).floor();
   final x1 = (ext.right * sx).ceil(), y1 = (ext.bottom * sy).ceil();
+  return TileRect(x0, y0, math.max(x0 + 1, x1), math.max(y0 + 1, y1));
+}
+
+/// [bounds]（[coverageBoundsFor]）对应的 frame：像素 (0, 0) 是 [bounds] 的左上角
+RasterFrame coverageFrameOf(TileRect bounds, GeometryChain chain, RasterFrame level) {
+  final sx = level.width / chain.source.width, sy = level.height / chain.source.height;
   return RasterFrame(
-    ui.Rect.fromLTRB(x0 / sx, y0 / sy, x1 / sx, y1 / sy),
-    math.max(1, x1 - x0),
-    math.max(1, y1 - y0),
+    ui.Rect.fromLTRB(bounds.left / sx, bounds.top / sy, bounds.right / sx, bounds.bottom / sy),
+    bounds.width,
+    bounds.height,
   );
 }
+
+/// 局部调整画笔组件在规范空间的覆盖率 frame（见 [coverageBoundsFor]）
+RasterFrame coverageFrameFor(GeometryChain chain, RasterFrame level) =>
+    coverageFrameOf(coverageBoundsFor(chain, level), chain, level);

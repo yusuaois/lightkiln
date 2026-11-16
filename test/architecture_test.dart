@@ -100,8 +100,6 @@ const _developUniformFiles = {
 final _highFilter = RegExp(r'FilterQuality\.(medium|high)\b');
 const _filterScanDirs = ['lib/render/', 'lib/retouch/'];
 const _highFilterAllowed = <String, int>{
-  // 旧超清层的瓦片提取（阶段 6 删除）
-  'lib/render/hi_res/hi_res_geometry.dart': 1,
   // 导出阶段的水印 / 边框合成：不属于渲染图，在 SR 之后对最终图做缩放
   'lib/render/export/watermark_exporter.dart': 2,
 };

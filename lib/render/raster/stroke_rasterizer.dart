@@ -190,11 +190,29 @@ final class StrokeRasterizer {
 
   /// [strokes] 在 [frame] 上的覆盖率图（调用方持有）。画布像素 = [frame] 的像素。
   ///
-  /// [base]：同一个 [frame] 上前面那些笔画的覆盖率图，接着往上画。笔画按顺序合成进画布，画布与中间图
-  /// 都是 8 位，所以结果与把前面的笔画和 [strokes] 一起从头画相同（跨次渲染的覆盖率缓存靠这一点）
-  Future<ui.Image> rasterize(RasterFrame frame, Iterable<Stroke> strokes, {ui.Image? base}) async {
-    final width = frame.width, height = frame.height;
-    final canvasRect = ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble());
+  /// [region]：只画 [frame] 的像素网格上的这个矩形（整数；可以伸到 `[0, width) × [0, height)` 之外，
+  /// 例如比源图大的覆盖率 frame、规范空间的一个 tile），结果是矩形那么大的图。不给时是整个 frame。
+  /// 画布平移到矩形的左上角，**点的坐标和 shader 里的像素坐标都不变**，所以矩形里每个像素的结果与
+  /// 画整个 frame 时逐位相同（把点平移到矩形局部的话 float32 的舍入不同，会差 1 级）；外包与矩形
+  /// 不相交的笔画和块直接跳过。
+  ///
+  /// [base]：同一个 [frame]、同一个 [region] 上前面那些笔画的覆盖率图，接着往上画。笔画按顺序合成进
+  /// 画布，画布与中间图都是 8 位，所以结果与把前面的笔画和 [strokes] 一起从头画相同（跨次渲染的
+  /// 覆盖率缓存靠这一点）
+  Future<ui.Image> rasterize(
+    RasterFrame frame,
+    Iterable<Stroke> strokes, {
+    ui.Image? base,
+    ui.Rect? region,
+  }) async {
+    final canvasRect =
+        region ?? ui.Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble());
+    assert(
+      canvasRect == _pixelAligned(canvasRect) && canvasRect.width >= 1 && canvasRect.height >= 1,
+      'region 要在整像素上：$canvasRect',
+    );
+    final width = canvasRect.width.toInt(), height = canvasRect.height.toInt();
+    final origin = canvasRect.topLeft;
     final perDraw = (debugChunksPerDraw ?? kStrokeChunksPerDraw).clamp(1, kStrokeChunksPerDraw);
     final budget = debugTempBudgetBytes ?? kStrokeTempBudgetBytes;
     // 没有 uPrev 的 draw 也要绑一张图
@@ -202,12 +220,18 @@ final class StrokeRasterizer {
     debugLastIntermediatePasses = 0;
     debugLastDraws = 0;
 
-    ui.PictureRecorder? recorder = ui.PictureRecorder();
-    var canvas = ui.Canvas(recorder);
-    if (base != null) {
-      assert(base.width == width && base.height == height);
-      canvas.drawImage(base, ui.Offset.zero, ui.Paint()..blendMode = ui.BlendMode.src);
+    // 画布平移到 region 的左上角（整数）；之后的 draw 都用 frame 的像素坐标
+    ui.Canvas begin(ui.PictureRecorder r, ui.Image? under) {
+      final c = ui.Canvas(r)..translate(-origin.dx, -origin.dy);
+      if (under != null) {
+        c.drawImage(under, origin, ui.Paint()..blendMode = ui.BlendMode.src);
+      }
+      return c;
     }
+
+    ui.PictureRecorder? recorder = ui.PictureRecorder();
+    assert(base == null || (base.width == width && base.height == height));
+    var canvas = begin(recorder, base);
     // 覆盖率画布这个 pass 的 shader（一个 pass 一个，录制完释放）
     NamedUniforms? u;
     // 还没检查、没释放的图：中间图（deferred，画布这个 pass 等完之后检查）、上一次中途栅格化的
@@ -321,8 +345,7 @@ final class StrokeRasterizer {
               ..add(soFar);
             pendingBytes = 0;
             recorder = ui.PictureRecorder();
-            canvas = ui.Canvas(recorder);
-            canvas.drawImage(soFar, ui.Offset.zero, ui.Paint()..blendMode = ui.BlendMode.src);
+            canvas = begin(recorder, soFar);
           }
         }
       }

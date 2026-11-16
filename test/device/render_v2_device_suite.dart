@@ -25,6 +25,9 @@
 //                与 Dart 的 ToneCurve 逐像素相同
 //   rasterApi    中间纹理的栅化方式：toImageSync 与 toImage 的结果逐字节相同、渲染后没有残留的 shader、
 //                超过最大纹理边长时失败、最大纹理边长探测（阶段 6 子步骤 a）
+//   seam         tile 接缝（阶段 6 子步骤 c）：按 tile 渲染与整层渲染逐位相同（warp 的输入区域、颗粒 /
+//                解析蒙版的坐标、规范 tile 的覆盖率）。Impeller 上 FlutterFragCoord 不是精确的像素中心，
+//                这一组只有在真机上才查得到
 //   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
 //                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +48,7 @@ import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
+import '../render/v2/tile_seam_test.dart' as seam;
 import '../render/v2/tone_render_test.dart' as tone;
 import '../render/v2/vignette_linear_test.dart' as vignette;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
@@ -62,6 +66,7 @@ const _groups = <String, void Function()>{
   'mask': _mask,
   'develop': _develop,
   'rasterApi': raster_api.main,
+  'seam': seam.main,
 };
 
 void _develop() {

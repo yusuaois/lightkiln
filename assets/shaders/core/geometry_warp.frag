@@ -1,21 +1,33 @@
 // geometry_warp.frag —— 全项目唯一实现几何逆变换的 shader（§3.1.3）
 //
-// 一次采样完成 K⁻¹·O⁻¹·H⁻¹·L⁻¹：输出 LOD 像素 → 规范空间 C → 输入纹理。图像（uMode = 0）和
+// 一次采样完成 K⁻¹·O⁻¹·H⁻¹·L⁻¹：输出 LOD 像素 → 规范空间 C → 输入层。图像（uMode = 0）和
 // 覆盖率（uMode = 1）都经过它，镜头和透视不再各自重采样。
 //
+// 整层和 tile 画出来的同一个像素逐位相同（阶段 6 子步骤 c）：
+//   - 坐标是**输出层的像素坐标**，与画的是哪个矩形无关。画一个 tile 时 Dart 把画布平移到 tile 的
+//     左上角、矩形仍画在层的坐标上，所以 FlutterFragCoord 不变，下面的矩阵也不变（不把 tile 原点
+//     乘进矩阵：那样 float32 的舍入不同，C 坐标差在末位）。
+//   - 双线性插值在这里做，不用 sampler 的：下标和权重按**层**的像素坐标算，再按纹素中心取 4 个纹素
+//     （最近邻）。输入纹理可以只是层的一部分（uTexRect），换一块纹理不改变下标和权重。sampler 的
+//     双线性由 uv·纹理尺寸算权重，纹理的原点和尺寸一变权重就差在末位（GPU 上权重只有 8 位）。
+//
 // 输入
-//   uInput        规范空间 C 里的位图（源图金字塔层级 / retouched 截断点 / 覆盖率）。
-//                 Dart 侧必须用 FilterQuality.low（双线性，无 mipmap，S1）绑定。
+//   uInput        规范空间 C 里的位图（源图金字塔层级 / retouched 截断点 / 覆盖率），或其中的一块。
+//                 Dart 侧必须用 FilterQuality.none 绑定（这里只按纹素中心取样）。
 //                 图像模式：sRGB 编码、预乘 alpha = 1 的 RGBA；
 //                 覆盖率模式：预乘白色 (c, c, c, c)，只读 .a。
-//   uSrcFrame     uInput 在 C 里覆盖的矩形（RasterFrame.extent：left, top, width, height，
-//                 C 的 L0 像素）；uSrcTexels = uInput 的像素尺寸。
+//   uSrcFrame     输入**层**在 C 里覆盖的矩形（RasterFrame.extent：left, top, width, height，C 的 L0
+//                 像素）；uSrcTexels = 层的像素尺寸。层就是有效范围：取样位置钳到层的纹素中心之间
+//                 （覆盖率 frame 之外按边上的纹素延伸，与整层渲染相同）。
+//   uTexRect      uInput 在层里占的像素矩形：x, y = 左上角的像素下标，z, w = 尺寸（= uInput 的像素
+//                 尺寸）。整层时是 (0, 0, uSrcTexels)。只用来把层的纹素下标换成纹理坐标；需要的纹素
+//                 落在它之外说明 Dart 侧给的区域不够（见 uDebug.z），平时钳到纹理边上。
 //   uClampRect    图像模式下 C 坐标先钳到这个矩形（源图 [0, W]×[0, H]）：源图外但有原像的
 //                 区域按「钳边、不透明」显示（阶段 1 的决定）。覆盖率模式不钳（覆盖率 frame
 //                 可以比源图大，伸出画面的笔画照常生效）。
-//   uRowX/Y/W     3×3 齐次矩阵的三行（.xyz）：输出 LOD 像素（绘制坐标，FlutterFragCoord）→
-//                 镜头校正后空间的 L0 像素。由 GeometryChain.warpGeometry 生成（含 LOD 缩放、
-//                 L0 取整的裁剪框平移、方向 / 拉直 / 翻转的逆、透视的逆）。定义域内 w > 0。
+//   uRowX/Y/W     3×3 齐次矩阵的三行（.xyz）：输出层的 LOD 像素（FlutterFragCoord）→ 镜头校正后
+//                 空间的 L0 像素。由 GeometryChain.warpGeometry 生成（含 LOD 缩放、L0 取整的裁剪框
+//                 平移、方向 / 拉直 / 翻转的逆、透视的逆）。定义域内 w > 0。
 //   uLens         光心 x, y（L0 像素），半对角线 R（L0 像素），镜头开关（> 0.5 为开）。
 //   uK1234, uK5   畸变多项式 g(r) = 1 + k1 r² + … + k5 r¹⁰（r 以半对角线归一化，Lensfun poly5，
 //                 与 Dart 的 LensPoly 同一个多项式）；uK5.y = rMono（单调区上限），
@@ -23,7 +35,9 @@
 //   uColor        TCA 的 R / B 缩放、TCA 开关、暗角开关；uVig = 暗角多项式 k1..k3。
 //   uMode         0 图像；1 覆盖率；2 / 3 调试：把算出的 C 坐标 x / y 编码成 16 位输出
 //                 （契约测试用，见 uDebug）。
-//   uDebug        调试编码：v = (coord + uDebug.x) · uDebug.y，写成 R = 高 8 位、G = 低 8 位。
+//   uDebug        x, y：调试编码 v = (coord + x) · y，写成 R = 高 8 位、G = 低 8 位。
+//                 z > 0.5：越界检查——这个像素需要的纹素有落在 uTexRect 之外的，就输出品红
+//                 (1, 0, 1, 1)（tile 接缝测试用它确认 Dart 侧给的输入区域是保守的）。
 //   uTaps         每轴的采样数（1 或 2）。执行器读比 canonicalLodFor 细一层的规范图时（几何需要插值的
 //                 文档，GeometryChain.warpSourceLodFor）用 2：在输出像素的足迹里取 2×2 个点平均，
 //                 相当于先在细一层上做盒式预滤波，避免细一层直接点采样带来的混叠。调试模式总是 1。
@@ -32,19 +46,22 @@
 //   图像：(rgb, 1)。没有原像的像素（透视 w ≤ 0、镜头折叠区之外）也输出不透明：
 //         镜头折叠区径向钳到 rMono（把「钳边」推广到径向，2026-11-02 的决定），透视 w ≤ 0 按
 //         w = 1e-6 求值后钳边。
-//   覆盖率：(c, c, c, c)；没有原像的像素 c = 0（落笔点在那里也被丢弃，与 toCanonical == null 一致）。
+//   覆盖率：(c, c, c, c)；没有原像的像素 c = 0（落笔点在那里也被丢弃，与 toCanonical == null 一致），
+//         不取样。
 //   调试：(高 8 位, 低 8 位, 0, 1)；没有原像时 (1, 1, 1, 1)。
 //
-// 坐标约定：像素 (i, j) 覆盖 [i, i+1)×[j, j+1)，中心 (i+0.5, j+0.5)；FlutterFragCoord 返回绘制
-// 坐标系里的像素中心（S1，补偿常量 0）。输出 LOD k 的像素 i 覆盖 L0 的 [i·2^k, (i+1)·2^k)。
+// 坐标约定：像素 (i, j) 覆盖 [i, i+1)×[j, j+1)，中心 (i+0.5, j+0.5)。画布不缩放（LOD 的缩放在矩阵
+// 里），只做整数平移，所以 FlutterFragCoord 就是输出层的像素中心；main 里先吸附到 floor(p) + 0.5：
+// Impeller 上它是按三角形插值出来的，同一个像素在不同的 draw 里差几个浮点末位（§3.5.22）。
+// 输出 LOD k 的像素 i 覆盖 L0 的 [i·2^k, (i+1)·2^k)。
 //
-// 颜色空间：除暗角补偿外不做调色运算。暗角补偿在**线性光**里做（Lensfun 的模型
-// Cd = Cs·(1 + k1 r² + k2 r⁴ + k3 r⁶) 描述的是线性光）：取样到的 sRGB 编码值 → 线性 → 除以多项式 →
-// 钳到 [0, 1] → 编码。以前（与旧管线的 lens_correct.frag 相同）直接除编码值，线性增益多了约 2.2 次方，
-// 边角过度补偿 0.3–1.2 EV（shader 审计 E4）。
+// 颜色空间：除暗角补偿外不做调色运算；双线性插值在输入的编码值上做（与 sampler 的双线性相同）。
+// 暗角补偿在**线性光**里做（Lensfun 的模型 Cd = Cs·(1 + k1 r² + k2 r⁴ + k3 r⁶) 描述的是线性光）：
+// 取样到的 sRGB 编码值 → 线性 → 除以多项式 → 钳到 [0, 1] → 编码。以前（与旧管线的 lens_correct.frag
+// 相同）直接除编码值，线性增益多了约 2.2 次方，边角过度补偿 0.3–1.2 EV（shader 审计 E4）。
 //
-// 保护：w ≤ 0、R ≤ 0、f'(ρ) → 0、rOut = 0、暗角多项式 → 0 都有下限；pow 的底数钳到 ≥ 0；纹理坐标钳到
-// 纹素中心范围内。
+// 保护：w ≤ 0、R ≤ 0、f'(ρ) → 0、rOut = 0、暗角多项式 → 0 都有下限；pow 的底数钳到 ≥ 0；取样位置钳到
+// 层的纹素中心之间，纹素下标钳到纹理内；层和纹理的尺寸下限 1。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -58,11 +75,12 @@ uniform vec4 uLens;
 uniform vec4 uK1234;
 uniform vec4 uK5;
 uniform vec4 uSrcFrame;
+uniform vec4 uTexRect;
 uniform vec4 uClampRect;
 uniform vec4 uColor;
 uniform vec4 uVig;
+uniform vec4 uDebug;
 uniform vec2 uSrcTexels;
-uniform vec2 uDebug;
 uniform float uMode;
 uniform float uTaps;
 
@@ -85,13 +103,30 @@ float lensDf(float r) {
         + r2 * (9.0 * uK1234.w + r2 * 11.0 * uK5.x))));
 }
 
-// C 坐标 → uInput 的纹理坐标，钳到纹素中心范围内（双线性采样不读到纹理外）
-vec2 toUv(vec2 c) {
+// 层里下标为 idx（整数）的纹素。下标不在 uTexRect 里时 oob 置 1，并钳到纹理边上
+vec4 fetchTexel(vec2 idx, inout float oob) {
+    vec2 tsz = max(uTexRect.zw, vec2(1.0));
+    vec2 t = idx - uTexRect.xy;
+    if (t.x < 0.0 || t.y < 0.0 || t.x > tsz.x - 1.0 || t.y > tsz.y - 1.0) oob = 1.0;
+    t = clamp(t, vec2(0.0), tsz - vec2(1.0));
+    return texture(uInput, (t + 0.5) / tsz);
+}
+
+// 在 C 坐标 c 处对输入层做双线性插值。下标和权重只由层的像素坐标决定（与 uTexRect 无关）
+vec4 sampleLayer(vec2 c, inout float oob) {
     vec2 texels = max(uSrcTexels, vec2(1.0));
     vec2 size = max(uSrcFrame.zw, vec2(1e-6));
-    vec2 px = (c - uSrcFrame.xy) * (texels / size);
-    px = clamp(px, vec2(0.5), texels - vec2(0.5));
-    return px / texels;
+    // 层的像素坐标，钳到纹素中心之间（层外按边上的纹素延伸）
+    vec2 px = clamp((c - uSrcFrame.xy) * (texels / size), vec2(0.5), texels - vec2(0.5));
+    vec2 u = px - 0.5;
+    vec2 i0 = floor(u);
+    vec2 f = u - i0;
+    vec2 i1 = min(i0 + 1.0, texels - 1.0);
+    vec4 t00 = fetchTexel(i0, oob);
+    vec4 t10 = fetchTexel(vec2(i1.x, i0.y), oob);
+    vec4 t01 = fetchTexel(vec2(i0.x, i1.y), oob);
+    vec4 t11 = fetchTexel(i1, oob);
+    return mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y);
 }
 
 vec4 encodeDebug(float v, bool valid) {
@@ -150,7 +185,7 @@ vec3 linearToSrgb(vec3 c) {
 }
 
 // 图像：源图外钳边；TCA 只改 R / B 通道的取样位置；G 通道就是几何；暗角按镜头校正后空间的半径
-vec3 sampleImage(vec2 c, float rOut) {
+vec3 sampleImage(vec2 c, float rOut, inout float oob) {
     vec2 o = uLens.xy;
     vec2 lo = uClampRect.xy;
     vec2 hi = uClampRect.xy + uClampRect.zw;
@@ -159,11 +194,11 @@ vec3 sampleImage(vec2 c, float rOut) {
     if (uColor.z > 0.5) {
         vec2 cr = clamp(o + (c - o) * uColor.x, lo, hi);
         vec2 cb = clamp(o + (c - o) * uColor.y, lo, hi);
-        color = vec3(texture(uInput, toUv(cr)).r,
-                     texture(uInput, toUv(cg)).g,
-                     texture(uInput, toUv(cb)).b);
+        color = vec3(sampleLayer(cr, oob).r,
+                     sampleLayer(cg, oob).g,
+                     sampleLayer(cb, oob).b);
     } else {
-        color = texture(uInput, toUv(cg)).rgb;
+        color = sampleLayer(cg, oob).rgb;
     }
     // Lensfun 存自然暗角量，在线性光里取倒数补偿（E4）
     if (uColor.w > 0.5) {
@@ -176,7 +211,8 @@ vec3 sampleImage(vec2 c, float rOut) {
 }
 
 void main() {
-    vec2 fc = FlutterFragCoord().xy;
+    // 吸附到像素中心（见文件头的坐标约定）
+    vec2 fc = floor(FlutterFragCoord().xy) + 0.5;
     bool valid;
     float rOut;
 
@@ -191,6 +227,7 @@ void main() {
     float n = float(taps);
     vec3 color = vec3(0.0);
     float cov = 0.0;
+    float oob = 0.0;
     for (int a = 0; a < 2; a++) {
         if (a >= taps) break;
         for (int b = 0; b < 2; b++) {
@@ -198,12 +235,16 @@ void main() {
             vec2 p = fc + (vec2(float(a), float(b)) + 0.5) / n - 0.5;
             vec2 c = toCanonical(p, valid, rOut);
             if (uMode > 0.5) {
-                // 覆盖率：C 里的预乘白色，读 alpha；没有原像的点为 0
-                cov += valid ? clamp(texture(uInput, toUv(c)).a, 0.0, 1.0) : 0.0;
+                // 覆盖率：C 里的预乘白色，读 alpha；没有原像的点为 0（不取样）
+                if (valid) cov += clamp(sampleLayer(c, oob).a, 0.0, 1.0);
             } else {
-                color += sampleImage(c, rOut);
+                color += sampleImage(c, rOut, oob);
             }
         }
+    }
+    if (uDebug.z > 0.5 && oob > 0.5) {
+        fragColor = vec4(1.0, 0.0, 1.0, 1.0);
+        return;
     }
     float inv = 1.0 / (n * n);
     if (uMode > 0.5) {

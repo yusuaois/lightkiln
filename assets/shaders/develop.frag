@@ -16,7 +16,11 @@
 //                颗粒噪声场放在输出 L0 全局坐标上（§3.5.10）
 // 输出          (rgb, 1)，sRGB 编码
 //
-// 坐标约定：像素 (i, j) 覆盖 [i, i+1)；FlutterFragCoord 是画布像素中心（S1），与 uImage 的纹素一一对应。
+// 坐标约定：像素 (i, j) 覆盖 [i, i+1)；FlutterFragCoord 是画布像素中心（S1），与 uImage 的纹素一一对应
+// （uImage 按最近邻读）。画布是输出层的整层或其中一个矩形（tile），不缩放；颗粒的位置
+// = 像素中心·2^k + 这个矩形左上角的 L0 位置（uGrainOriginX / Y），先把像素中心吸附到 floor(p) + 0.5
+// （Impeller 上 FlutterFragCoord 差几个浮点末位，§3.5.22）：整数 + 0.5 乘 2 的幂再加整数都是精确的，
+// 所以同一个像素在整层和在 tile 里得到同一个位置，颗粒逐位相同。
 //
 // 各步的颜色空间（顺序见 main）：
 //   1 sRGB → 线性；2 白平衡、3 曝光：线性光；4 影调曲线：在感知亮度上查表，按比例作用于线性 RGB；
@@ -480,7 +484,7 @@ void main() {
     }
 
     // 颗粒
-    disp = applyGrain(disp, FlutterFragCoord().xy);
+    disp = applyGrain(disp, floor(FlutterFragCoord().xy) + 0.5);
 
     fragColor = vec4(clamp(disp, 0.0, 1.0), 1.0);
 }

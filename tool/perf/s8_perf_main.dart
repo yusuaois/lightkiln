@@ -52,6 +52,10 @@ const _ns = String.fromEnvironment('S8_N', defaultValue: 'empty,0,100,500,1000,2
 /// 跳过的场景编号（逗号分隔），例如 `2,3`：PLK110 上 N ≥ 100 放大到 1:1 时进程会被系统杀掉
 const _skip = String.fromEnvironment('S8_SKIP');
 
+/// 场景 3（画一笔）开始前多等的毫秒数。用来区分「画笔期间每一帧变慢了」和「前面的场景变快以后，
+/// 画笔撞上了还没做完的后台工作（缩略图等）」：后者多等一会儿就消失
+const _preStrokeWaitMs = int.fromEnvironment('S8_PRE_STROKE_WAIT_MS');
+
 late ProviderContainer c;
 final _timings = <ui.FrameTiming>[];
 final _rss = <(int, int)>[]; // (Timeline 微秒, 字节)
@@ -236,10 +240,8 @@ double _oneToOne() {
   return (out.width / (box.width * dpr)).clamp(1.0, 8.0);
 }
 
-bool _hiResReady() {
-  final levels = c.read(hiResRenderProvider).levels;
-  return levels.isNotEmpty;
-}
+/// 当前缩放对应的层级下，视口里可见的 tile 都已渲染（阶段 6 子步骤 c 之前：这一层整层渲染完）
+bool _hiResReady() => c.read(hiResRenderProvider).complete;
 
 // ── 场景 ──
 
@@ -332,11 +334,12 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
     await SchedulerBinding.instance.endOfFrame;
     SchedulerBinding.instance.scheduleFrame();
   }
-  return {'zoom': _r(s), 'firstZoomIncludesHiResSource': true, 'zoomToHiResLevelMs': sharp, 'zoomToSharpFrameMs': sharpMs, 'hiResLevels': c.read(hiResRenderProvider).levels.keys.toList()};
+  return {'zoom': _r(s), 'firstZoomIncludesHiResSource': true, 'zoomToHiResLevelMs': sharp, 'zoomToSharpFrameMs': sharpMs, 'hiResLevels': c.read(hiResRenderProvider).levels.toList(), 'hiResTiles': c.read(hiResRenderProvider).tiles.length};
 });
 
 /// 120 Hz 合成触摸事件画一笔（压力递增）。返回每个事件的延迟（事件时间 → 包含它的帧上屏）
 Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz', () async {
+  if (_preStrokeWaitMs > 0) await sleep(_preStrokeWaitMs);
   final local = _brushLocal(0);
   if (local == null) return {'error': 'no brush local'};
   // 局部调整的 overlay 只在局部调整页上显示（5c 手测 D4）：先切到那一页，结束时切回
@@ -347,6 +350,8 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   int strokeCount() => _strokeCount(local);
 
   final strokesBefore = strokeCount();
+  // 落笔前超清的状态：画的过程中又渲染了 tile（数量变了、complete 变过）说明有别的东西触发了超清
+  final hiAtDown = c.read(hiResRenderProvider);
   final ov = _overlayRect(), vr = _viewerGlobalRect();
   if (ov == null || vr == null) {
     c.read(selectedLocalIdProvider.notifier).set(null);
@@ -390,6 +395,7 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   await done.future;
   final g0 = _gen;
   final hiBefore = c.read(hiResRenderProvider);
+  final hiChangedDuringStroke = !identical(hiBefore, hiAtDown);
   final up = _now();
   GestureBinding.instance.handlePointerEvent(PointerUpEvent(
       pointer: pointer, position: pos(n - 1), kind: PointerDeviceKind.touch, timeStamp: Duration(microseconds: up)));
@@ -419,6 +425,8 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
     'events': eventTimes.length, 'dispatchLag_p50': _r(_pct(lagMs, .5)), 'dispatchLag_p90': _r(_pct(lagMs, .9)),
     'latency_p50': _r(_pct(lat, .5)), 'latency_p90': _r(_pct(lat, .9)), 'latency_p99': _r(_pct(lat, .99)),
     'upToPreviewMs': commitPreview, 'upToHiResMs': commitSharp,
+    'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
+    'hiResTilesAtUp': hiBefore.tiles.length, 'hiResChangedDuringStroke': hiChangedDuringStroke,
     'strokeCommitted': strokeCount() == strokesBefore + 1, 'area': '${area.left.round()},${area.top.round()} ${area.width.round()}x${area.height.round()}',
   };
 });

@@ -6,7 +6,11 @@
 //
 // 1. 某一层级的渲染进行中提交新笔画：渲染结束后，当前层级和之前缓存过的其他层级都显示
 //    新笔画（以前渲染结束时把旧参数的结果存进去，之后因为「该层级已存在」一直复用）；
-// 2. 缩回超清阈值以下时改参数，2 s 内再放大：不复用旧层级（以前这期间不逐出）。
+// 2. 缩回超清阈值以下时改参数，2 s 内再放大：不复用旧层级（以前这期间不逐出）；
+// 3. 只渲染视口里看得见的 tile，平移后补渲染新露出来的（阶段 6 子步骤 c）。
+//
+// 状态里是 tile（HiResRenderState.tiles）。1、2 里整张图都在视口里、每层不超过 2048²，所以每层
+// 就是一个 tile (0, 0)；3 用测试钩子把 tile 调小。
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -25,6 +29,8 @@ import 'package:e4pix/persistence/asset_store.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/hi_res/hi_res_pyramid.dart';
+import 'package:e4pix/render/hi_res/hi_res_tiles.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
 
 const int kW = 1600, kH = 1200;
@@ -206,21 +212,33 @@ void main() {
     return r.image;
   }
 
-  /// 等到层级 [level] 渲染完，且层级表 0.6 s 不再变化
-  Future<ui.Image> settled(int level) async {
+  /// 等到层级 [level] 可见的 tile 都渲染完，且 tile 表 0.6 s 不再变化
+  Future<Map<TileId, ui.Image>> settledTiles(int level) async {
     var last = '';
     var stable = 0;
     for (var i = 0; i < 600; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      final levels = container.read(hiResRenderProvider).levels;
-      final now = levels.entries
+      final st = container.read(hiResRenderProvider);
+      final now = st.tiles.entries
           .map((e) => '${e.key}:${identityHashCode(e.value)}')
           .join(',');
       stable = now == last ? stable + 1 : 0;
       last = now;
-      if (stable >= 6 && levels.containsKey(level)) return levels[level]!;
+      if (stable >= 6 && st.complete && st.levels.contains(level)) {
+        return {
+          for (final e in st.tiles.entries)
+            if (e.key.lod == level) e.key: e.value,
+        };
+      }
     }
     fail('层级 $level 60 s 内没有渲染完');
+  }
+
+  /// 整张图可见、一层一个 tile 时：层级 [level] 的那张图
+  Future<ui.Image> settled(int level) async {
+    final tiles = await settledTiles(level);
+    expect(tiles.keys, [TileId(TileSpace.output, level, 0, 0)]);
+    return tiles.values.single;
   }
 
   void zoomTo(int level) =>
@@ -255,7 +273,7 @@ void main() {
     await settled(2);
     zoomTo(1);
     await settled(1);
-    expect(container.read(hiResRenderProvider).levels.keys, containsAll([1, 2]));
+    expect(container.read(hiResRenderProvider).levels, containsAll([1, 2]));
 
     // 层级 1 的渲染要持续一段时间，才能在进行中提交新笔画
     final sw = Stopwatch()..start();
@@ -287,5 +305,69 @@ void main() {
     active().set(true);
 
     await expectShows(await settled(1), 1, p2, p1, '层级 1');
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  test('只渲染视口里看得见的 tile；平移后补渲染新露出来的，已有的留着', () async {
+    TileLayer.debugTileEdge = 128;
+    TileLayer.debugSingleTileMaxEdge = 256;
+    addTearDown(() {
+      TileLayer.debugTileEdge = null;
+      TileLayer.debugSingleTileMaxEdge = null;
+    });
+    const level = 1;
+    final out = p0.chain.outputSize;
+    final full = Size(out.width.toDouble(), out.height.toDouble());
+    final layer = DocRenderExecutor.outputLayer(p0, DocPurpose.viewport, level);
+    expect(layer.isSingle, isFalse);
+
+    // 视口 = 显示区域那么大，放大 3 倍看左上角：只看得见一部分 tile
+    Matrix4 view(Offset pan) => Matrix4.identity()
+      ..translateByDouble(-pan.dx, -pan.dy, 0, 1)
+      ..scaleByDouble(3, 3, 1, 1);
+    List<TileId> visibleAt(Offset pan) => visibleTiles(
+      layer: layer,
+      fullOutSize: full,
+      displaySize: kDisplay,
+      viewportSize: kDisplay,
+      viewerMatrix: view(pan),
+    );
+    final first = visibleAt(Offset.zero).toSet();
+    expect(first, isNotEmpty);
+    expect(first.length, lessThan(layer.tiles.length), reason: '应当只看得见一部分');
+
+    container.read(_testParams.notifier).set(p0);
+    container.read(hiResViewportSizeProvider.notifier).set(kDisplay);
+    container.read(viewportTransformProvider.notifier).set(view(Offset.zero));
+    zoomTo(level);
+    active().set(true);
+    final t1 = await settledTiles(level);
+    expect(t1.keys.toSet(), first, reason: '只渲染看得见的 tile');
+
+    // 每个 tile 等于整图渲染在那里的内容
+    final whole = await direct(p0, level);
+    final wholeBytes = await _rgba(whole);
+    for (final e in t1.entries) {
+      final r = layer.rectOf(e.key);
+      final tb = await _rgba(e.value);
+      expect((e.value.width, e.value.height), (r.width, r.height));
+      for (var y = 0; y < r.height; y += 7) {
+        for (var x = 0; x < r.width; x += 5) {
+          final a = ((r.top + y) * whole.width + r.left + x) * 4, b = (y * r.width + x) * 4;
+          expect(tb.sublist(b, b + 4), wholeBytes.sublist(a, a + 4), reason: '${e.key} ($x, $y)');
+        }
+      }
+    }
+    whole.dispose();
+
+    // 平移到右下：新露出来的 tile 补上，原来的还在（同一张图）
+    final pan = Offset(kDisplay.width * 2, kDisplay.height * 2);
+    final second = visibleAt(pan).toSet();
+    expect(second.difference(first), isNotEmpty);
+    container.read(viewportTransformProvider.notifier).set(view(pan));
+    final t2 = await settledTiles(level);
+    expect(t2.keys.toSet(), first.union(second));
+    for (final id in first) {
+      expect(identical(t2[id], t1[id]), isTrue, reason: '$id 不应重新渲染');
+    }
   }, timeout: const Timeout(Duration(minutes: 3)));
 }
