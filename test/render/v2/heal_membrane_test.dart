@@ -15,11 +15,15 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/raster_frame.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/graph/v2/named_uniforms.dart';
+import 'package:e4pix/render/graph/v2/passes.dart';
+import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -101,4 +105,60 @@ void main() {
       }
     });
   }
+
+  // 审计 Q10「膜存成 8 位预乘值，低权重时颜色精度下降」：§3.5.16 起推的每一步把权重饱和到 min(1, 4w)，
+  // 边界层的权重只有 0 / 1（覆盖率 > 0 就是 0），所以推出来的每一层权重也只有 0 / 1——金字塔里没有低权重的
+  // 预乘值，颜色是满精度存的（子步骤 d 据此没有改存储格式）。用软笔尖（覆盖率有大量中间值）核对。
+  // 2304FPN6DC（Impeller）上推出来的层里有 254：推的 pass 用 FilterQuality.low 在纹素中心取样，坐标换算的末位误差
+  // 让双线性混进约 1/256 的邻居。这不影响颜色精度，审计说的是 0.25–0.75 的低权重，所以判据是「没有 (0, 250) 的权重」
+  test('Q10：推出来的每一层没有低权重（只有 0 或接近 255）', () async {
+    const w = 160, h = 120;
+    final image = await photoLikeSource(w, h);
+    addTearDown(image.dispose);
+    const frame = RasterFrame(ui.Rect.fromLTWH(0, 0, w * 1.0, h * 1.0), w, h);
+    final cov = await StrokeRasterizer(shaders).rasterize(frame, [
+      strokeOf('soft', [const Vec2(30, 40), const Vec2(90, 70), const Vec2(130, 60)], radius: 22, hardness: 0.1),
+    ]);
+    addTearDown(cov.dispose);
+
+    NamedUniforms bind(double mode, ui.Image membrane, double ax, double ay) {
+      final u = NamedUniforms.of(shaders, ShaderId.retouchHeal);
+      u.vec4('uOffset', 0, 0, 1, mode);
+      u.vec4('uCovFrame', 0, 0, w * 1.0, h * 1.0);
+      if (mode == 3) {
+        u.vec4('uSrcLimit', membrane.width.toDouble(), membrane.height.toDouble(), 0, 0);
+      } else {
+        u.vec4('uSrcLimit', 0, 0, w * 1.0, h * 1.0);
+      }
+      u.vec4('uInRect', 0, 0, w * 1.0, h * 1.0);
+      u.vec4('uValidRect', 0, 0, w * 1.0, h * 1.0);
+      u.vec2('uAux', ax, ay);
+      u.sampler('uInput', image);
+      u.sampler('uCoverage', cov);
+      u.sampler('uMembrane', membrane, filterQuality: ui.FilterQuality.low);
+      u.sampler('uSourceMembrane', membrane, filterQuality: ui.FilterQuality.low);
+      u.debugExpectAll(shaderUniformNames[ShaderId.retouchHeal]!);
+      return u;
+    }
+
+    final covBytes = (await cov.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+    final partial = [for (var i = 3; i < covBytes.length; i += 4) covBytes[i]].where((a) => a > 0 && a < 255).length;
+    expect(partial, greaterThan(500), reason: '软笔尖的覆盖率要有中间值');
+
+    var level = await passToImage(bind(0, cov, 0, 0), w, h);
+    var depth = 0;
+    while (true) {
+      final bd = (await level.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+      final low = {for (var i = 3; i < bd.length; i += 4) if (bd[i] > 0 && bd[i] < 250) bd[i]};
+      expect(low, isEmpty, reason: '第 $depth 层（${level.width}×${level.height}）的权重');
+      if (level.width <= 2 && level.height <= 2) break;
+      final nw = (level.width + 1) ~/ 2, nh = (level.height + 1) ~/ 2;
+      final next = await passToImage(bind(3, level, nw.toDouble(), nh.toDouble()), nw, nh);
+      level.dispose();
+      level = next;
+      depth++;
+    }
+    level.dispose();
+    expect(depth, greaterThan(4));
+  });
 }

@@ -421,6 +421,26 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
 
+    test('缓存预算极小（一次渲染里不断淘汰）：结果仍 = 整层；用到的补丁 / 膜先取出来，不受淘汰影响', () async {
+      tileSize(0);
+      final doc = hardRetouch(denoise: 30);
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+      final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true, patchBudgetBytes: 1, membraneBudgetBytes: 1);
+      addTearDown(ex.dispose);
+      final t1 = await tiles(doc, 0, layer.tiles, executor: ex);
+      await expectSame('预算 1 字节', doc, 0, t1);
+      final t2 = await tiles(doc, 0, layer.tiles.reversed.toList(), executor: ex, oneByOne: true);
+      await expectSame('预算 1 字节，逐个 tile', doc, 0, t2);
+      final r = await ex.render(req(doc, 1));
+      final fresh = await DocRenderExecutor(shaders).render(req(doc, 1));
+      try {
+        expect(await _bytes(r.image), await _bytes(fresh.image), reason: '整层入口的膜缓存也一样');
+      } finally {
+        r.dispose();
+        fresh.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 15)));
+
     test('改快照的修饰层、改第二层的不透明度、改中间一笔的偏移（id 不变）：结果 = 整层，且 ≠ 改之前', () async {
       tileSize(0);
       final doc = hardRetouch();
