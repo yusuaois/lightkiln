@@ -36,6 +36,34 @@ abstract class RetouchToolRuntime {
 
   /// 在段画布上画这一笔（一笔一次 draw，srcOver）
   Future<void> paint(RetouchPaintContext ctx, RetouchStroke s);
+
+  /// 覆盖率矩形在笔画外包之外再扩的宽度（C 像素）：修复类工具要读目标外一圈（[retouchCoverageRect]）
+  double coverageHalo(Stroke s) => 0;
+
+  /// 画 [rect]（这一笔的覆盖率矩形，或其中一块）时从段输入读的像素矩形（[frame] 的像素网格，含双线性的
+  /// 一圈，钳到层内：取样位置在层外时 shader 钳到边上的纹素，所以矩形也收到边上）；null = 不读段输入
+  /// （例如历史画笔读快照）。按区域渲染时段输入只拼这一块（[RetouchPlan]）
+  TileRect? readPixels(RetouchStroke s, TileRect rect, RasterFrame frame) => null;
+
+  /// 一笔的覆盖率矩形太大时能不能按网格切成几块分别画（每块一个补丁）。修复的膜是整笔求的，不能切
+  bool get splittable => true;
+
+  /// 画这一笔要先求膜（修复类）：膜只取决于段输入，执行器按键缓存（[RetouchPaintContext.membranes]）
+  bool get hasMembranes => false;
+}
+
+/// [rect] 平移 [o]（像素，可以是小数）后向外取整、再扩 1 个像素（双线性多读一圈），收到层（[frame] 的像素
+/// 范围）里：整个落在层外时收成边上的一行 / 一列（shader 把取样位置钳到边上的纹素）
+TileRect shiftedReadRect(TileRect rect, Vec2 o, RasterFrame frame) {
+  final w = frame.width, h = frame.height;
+  final l = (rect.left + o.x).floor() - 1, t = (rect.top + o.y).floor() - 1;
+  final r = (rect.right + o.x).ceil() + 1, b = (rect.bottom + o.y).ceil() + 1;
+  return TileRect(
+    l.clamp(0, w - 1),
+    t.clamp(0, h - 1),
+    r.clamp(1, w),
+    b.clamp(1, h),
+  );
 }
 
 /// 这一笔写到的区域（C 像素）：笔画外包 + 抗锯齿边。依赖分段的「目标」
@@ -105,6 +133,13 @@ final class RetouchPaintContext {
   /// 为 null
   final Future<RetouchSnapshotImage?> Function(NodeId id, TileRect rect) snapshot;
 
+  /// 修复类工具（[RetouchToolRuntime.hasMembranes]）的膜：执行器按键缓存（膜只取决于段输入，与画在哪张画布上
+  /// 无关）。给出时工具调用它，缺的时候它调用 `compute` 求；返回的图归调用方（放进 [keepAlive]）。null = 直接求
+  final Future<List<ui.Image>> Function(
+    RetouchStroke s,
+    Future<List<ui.Image>> Function() compute,
+  )? membranes;
+
   /// 录制进画布的 draw 引用的图：段栅格化之后由执行器释放
   final List<ui.Image> keepAlive = [];
 
@@ -118,6 +153,7 @@ final class RetouchPaintContext {
     required this.sourcePixels,
     required this.snapshot,
     this.clip,
+    this.membranes,
   });
 
   /// C 像素 → 画布像素的比例（frame 各向同性时两者相等）

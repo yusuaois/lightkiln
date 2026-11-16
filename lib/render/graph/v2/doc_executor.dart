@@ -9,6 +9,8 @@ import '../../../core/geometry/raster_frame.dart';
 import '../../../core/geometry/vec.dart';
 import '../../../core/registry/local_params.dart';
 import '../../../core/registry/retouch_tools.dart';
+import '../../../persistence/codec_v2/codec_v2.dart';
+import '../../../retouch/retouch_plan.dart';
 import '../../../retouch/retouch_runtime.dart';
 import '../../../retouch/spot_heal_search.dart';
 import '../../cache/lut_texture_cache.dart';
@@ -24,6 +26,7 @@ import '../intermediate_format.dart';
 import 'coverage_cache.dart';
 import 'doc_graph.dart';
 import 'doc_purposes.dart';
+import 'image_lru.dart';
 import 'named_uniforms.dart';
 import 'passes.dart';
 import 'warp_pass.dart';
@@ -201,18 +204,20 @@ class DocRenderResult {
 /// 只接受文档 + 用途；渲染图由 [DocGraphBuilder] 只从文档构建，shader 只从 [ShaderRegistry] 取。
 /// 缺 program 时以 [ShaderNotReady] 失败；任何节点出错整次渲染失败，不输出缺了某个 pass 的结果。
 ///
-/// 两个入口（阶段 6 子步骤 c）：[render] 把整层当作一个矩形画；[renderTiles] 画输出层的若干 tile
+/// 两个入口（阶段 6 子步骤 c / d）：[render] 把整层当作一个矩形画；[renderTiles] 画输出层的若干 tile
 /// （[DocPurposeSpec.tiles] 的用途）。两者走同一段「画输出空间的一个矩形」的代码，同一个像素的结果
-/// 逐位相同（`test/render/v2/tile_seam_test.dart`）。规范空间的节点（源图、降噪、修饰层）在这一步仍是
-/// 整层算一次；缓存、调度在后面的子步骤
+/// 逐位相同（`test/render/v2/tile_seam_test.dart`、`retouch_region_test.dart`）。规范空间的节点（源图、降噪、
+/// 修饰层）：[render] 整层算（修饰层每段一个整层 pass）；[renderTiles] 只算这次的 tile 要读的那一块，修饰层
+/// 按笔画补丁拼（[RetouchPlan]）。统一的缓存、调度在后面的子步骤
 class DocRenderExecutor {
   final ShaderRegistry shaders;
   late final StrokeRasterizer _raster = StrokeRasterizer(shaders);
 
-  /// 跨次渲染保留中间结果（5c 的过渡措施，阶段 6 子步骤 g 由按 tile 的 TileKey 缓存取代）：
-  /// - `retouched` 检查点（源图 → 降噪 → 修饰层的结果）：改调色、局部调整、撤销时修饰层不用重算
-  ///   （S8 场景里 100 笔仿制约 1 s）。键 = 这几个节点的指纹 + 快照 id + 源图身份 + 规范 frame；
-  ///   [renderTiles] 也用它，平移时新出现的 tile 不用重算修饰层；
+  /// 跨次渲染保留中间结果（5c / 6 的过渡措施，阶段 6 子步骤 g 由按 tile 的 TileKey 缓存取代）：
+  /// - `retouched` 检查点（[render]：源图 → 降噪 → 修饰层的整层结果）：改调色、局部调整、撤销时修饰层不用
+  ///   重算（S8 场景里 100 笔仿制约 1 s）。键 = 这几个节点的指纹 + 快照 id + 源图身份 + 规范 frame；
+  /// - 修饰层的笔画补丁（[renderTiles]）和修复的膜（两个入口）：按 [RetouchPlan] 的键，平移、改调色、在别处
+  ///   加一笔时已有的笔画不用重算；
   /// - 画笔组件的覆盖率（[CoverageCache]）：只补画新增的笔画，撤销时从较短的前缀补画。整图渲染按
   ///   整幅存，[renderTiles] 按这次请求用到的区域存；
   /// - 蒙版显示（maskView）整图渲染的 `beforeMask` 检查点：要看的局部调整自己的蒙版节点之前（几何、
@@ -250,8 +255,8 @@ class DocRenderExecutor {
   @visibleForTesting
   static bool debugWarpOutOfBounds = false;
 
-  /// 测试用：[renderTiles] 里图像的 warp 也只把算出的输入区域裁出来交给 shader（现在规范层是整层，
-  /// 平时直接交整层；子步骤 d 起规范层按 tile，图像的 warp 就走这条路径）
+  /// 测试用：[renderTiles] 里图像的 warp 只把这个 tile 自己算出的输入区域裁出来交给 shader（平时交的是这次
+  /// 请求的各个 tile 合用的规范层区域，或者只有源图时的整层）
   @visibleForTesting
   static bool debugCropWarpInput = false;
 
@@ -262,15 +267,47 @@ class DocRenderExecutor {
   @visibleForTesting
   int debugCoverageWholeFallbacks = 0;
 
-  /// [coverageBudgetBytes]：覆盖率缓存的预算（标称字节，8 位 RGBA）
+  /// 修饰层的笔画补丁（[renderTiles] 的规范层按区域算，阶段 6 子步骤 d）：按 [RetouchUnit.key]。
+  /// 修复的膜：按 [RetouchUnit.membraneKey]（两种入口都用）。只在 [cacheAcrossRenders] 时跨次保留
+  final ImageLru _patches;
+  final ImageLru _membranes;
+
+  /// 补丁 / 膜：算了几个、从缓存里取了几个（测试用，只增不减）
+  @visibleForTesting
+  int debugPatchesComputed = 0;
+  @visibleForTesting
+  int debugPatchHits = 0;
+  @visibleForTesting
+  int debugMembranesComputed = 0;
+  @visibleForTesting
+  int debugMembraneHits = 0;
+
+  /// 上一次 [renderTiles] 的规范层区域（规范层的像素；null = 整层，或者不需要算规范层）（测试用）
+  @visibleForTesting
+  TileRect? debugLastCanonRegion;
+
+  /// [coverageBudgetBytes]：覆盖率缓存的预算；[patchBudgetBytes]、[membraneBudgetBytes]：修饰层的笔画补丁、
+  /// 修复的膜的预算（都是标称字节，8 位 RGBA）
   DocRenderExecutor(
     this.shaders, {
     this.cacheAcrossRenders = false,
     int coverageBudgetBytes = CoverageCache.defaultBudgetBytes,
-  }) : _coverage = CoverageCache(budgetBytes: coverageBudgetBytes);
+    int? patchBudgetBytes,
+    int? membraneBudgetBytes,
+  }) : _coverage = CoverageCache(budgetBytes: coverageBudgetBytes),
+       _patches = ImageLru(patchBudgetBytes ?? defaultPatchBudgetBytes),
+       _membranes = ImageLru(membraneBudgetBytes ?? defaultMembraneBudgetBytes);
+
+  /// 默认预算（标称字节）：Android 上离屏图实际占 2 倍（S3），给得小
+  static int get defaultPatchBudgetBytes =>
+      defaultTargetPlatform == TargetPlatform.android ? 64 << 20 : 192 << 20;
+  static int get defaultMembraneBudgetBytes =>
+      defaultTargetPlatform == TargetPlatform.android ? 16 << 20 : 64 << 20;
 
   /// 丢掉缓存的中间结果（换了源图时调用；之后照常可用）
   void clearCache() {
+    _patches.clear();
+    _membranes.clear();
     _retouched?.$2.dispose();
     _retouched = null;
     _beforeMask?.$2.dispose();
@@ -330,8 +367,9 @@ class DocRenderExecutor {
   /// 只有 [DocPurposeSpec.tiles] 的用途可以。每个 tile 与整图渲染在那里的结果相同：不带锐化时逐位
   /// 相同；带锐化时可以差 1 级（锐化的取样与纹理尺寸有关，子步骤 d 收紧）。
   ///
-  /// 规范空间的节点整层算一次（[cacheAcrossRenders] 时用 `retouched` 检查点）；输出空间的节点只算这些
-  /// tile；画笔组件的覆盖率只光栅化这些 tile 合起来用到的那一块区域、只画与它相交的笔画。
+  /// 规范空间的节点只算这些 tile 合起来要读的那一块区域（[_Run.prepareCanonRegion]：修饰层按笔画补丁，
+  /// [cacheAcrossRenders] 时补丁跨次保留，不保留整层）；输出空间的节点只算这些 tile；画笔组件的覆盖率只光栅化
+  /// 这些 tile 合起来用到的那一块区域、只画与它相交的笔画。
   /// [DocRenderRequest.isCancelled] 在节点之间检查：取消时已经交出去的 tile 仍然有效
   Future<DocManifest> renderTiles(
     DocRenderRequest req,
@@ -349,7 +387,8 @@ class DocRenderExecutor {
       final layer = TileLayer.output(run.chain.outputSize, p.k!);
       final ids = List.of(tiles);
       run.planCoverage(p.nodes, [for (final id in ids) layer.rectOf(id)], layer.bounds);
-      await run.prepareCanon(p.nodes);
+      await run.prepareCanonRegion(p.nodes, [for (final id in ids) layer.rectOf(id)], layer.bounds);
+      debugLastCanonRegion = run._canonRect;
       var count = 0;
       for (final id in ids) {
         run.checkCancelled();
@@ -666,9 +705,18 @@ class _Run {
 
   /// 整图渲染执行过的节点（清单用）
   final executed = <DocNode>[];
+
+  /// 规范空间的结果：整层（[prepareCanon]），或者层里 [_canonRect] 那一块（[prepareCanonRegion]）
   ui.Image? _canon;
+  TileRect? _canonRect;
   ui.Image? _layerInput;
   final _snapshots = <NodeId, ui.Image?>{};
+
+  /// 整层渲染时修饰层的计划（只用来查修复的膜的键）
+  RetouchPlan? _wholePlan;
+
+  /// 按区域渲染时要留到这次渲染结束的图（快照的区域等）
+  final _regionKeep = <ui.Image>[];
 
   // ── 输出空间的各个矩形共用，一次渲染里只准备一次 ──
   _DevelopAssets? _devAssets;
@@ -755,6 +803,12 @@ class _Run {
       _setCanon(hit.$2.clone());
       ex.debugRetouchedHits++;
       return;
+    }
+    // 修饰层的计划（与按区域渲染同一套）：修复的膜跨次缓存的键；层不透明度 < 1 时混合只作用在这一层的
+    // 单元矩形里
+    final segs = nodes.take(prefix).whereType<RetouchSegmentNode>();
+    if ((cache && segs.any(_hasMembranes)) || segs.any((n) => n.layer.opacity < 1)) {
+      _wholePlan = _planFor(doc, nodes.take(prefix));
     }
     for (var i = 0; i < prefix; i++) {
       checkCancelled();
@@ -888,6 +942,9 @@ class _Run {
     for (final img in _snapshots.values) {
       img?.dispose();
     }
+    for (final img in _regionKeep) {
+      img.dispose();
+    }
     for (final img in _rasterImages.values) {
       img.dispose();
     }
@@ -1002,6 +1059,9 @@ class _Run {
         final img = await _snapshot(id);
         return img == null ? null : (image: img, rect: layer);
       },
+      membranes: !cache || _wholePlan == null
+          ? null
+          : (s, compute) => _membranesFor(_wholePlan!.membraneKeys[s], compute),
     );
     ui.Image out;
     try {
@@ -1022,15 +1082,24 @@ class _Run {
     _setCanon(out);
     final layerInput = _layerInput;
     if (n.lastOfLayer && layerInput != null) {
-      // 层的不透明度：mix(层输入, 层结果, opacity)
+      // 层的不透明度：mix(层输入, 层结果, opacity)，只在这一层的笔画写过的矩形里（与按区域渲染的混合补丁
+      // 相同）。别处层结果就是层输入，但 Impeller 上 x·α + x·(1 − α) 不一定取整回 x，整层混合会让没有笔画的
+      // 地方差 1 级
       final result = _canon!;
+      final clip = ui.Path();
+      for (final u in _wholePlan!.units) {
+        if (!u.isMix && u.layer == n.layer.id) clip.addRect(u.rect.toRect());
+      }
       final blended = await drawToImage(result.width, result.height, (c) {
         c.drawImage(layerInput, ui.Offset.zero, ui.Paint());
+        c.save();
+        c.clipPath(clip, doAntiAlias: false);
         c.drawImage(
           result,
           ui.Offset.zero,
           ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, n.layer.opacity.clamp(0.0, 1.0)),
         );
+        c.restore();
       });
       _setCanon(blended);
       layerInput.dispose();
@@ -1072,22 +1141,352 @@ class _Run {
     return img;
   }
 
+  // ── 规范空间按区域（[renderTiles]，阶段 6 子步骤 d）──
+
+  static bool _hasMembranes(DocNode n) =>
+      n is RetouchSegmentNode &&
+      n.strokes.any((s) => retouchRuntimeFor(s.toolId)?.hasMembranes ?? false);
+
+  /// [doc] 的修饰层（[prefix] 里的修饰段）在规范 frame 上的计划
+  RetouchPlan _planFor(EditDocument doc, Iterable<DocNode> prefix) {
+    final denoise = prefix.whereType<DocDenoiseNode>().firstOrNull;
+    return RetouchPlan.build(
+      segments: prefix.whereType<RetouchSegmentNode>().toList(),
+      frame: canonFrame,
+      baseKey: retouchKey([
+        'base',
+        source.info.width,
+        source.info.height,
+        '${source.info.decoder}',
+        source.image.width,
+        source.image.height,
+        identityHashCode(source.image),
+        canonFrame.width,
+        canonFrame.height,
+        canonFrame.extent.left,
+        canonFrame.extent.top,
+        canonFrame.extent.width,
+        canonFrame.extent.height,
+        denoise?.luma ?? -1.0,
+        denoise?.color ?? -1.0,
+      ]),
+      snapshotKey: (id) => _snapshotKey(doc, id),
+    );
+  }
+
+  /// 历史画笔引用的快照的内容键：快照本身和比它早的快照（快照子文档里的历史画笔只能引用更早的）
+  static int _snapshotKey(EditDocument doc, NodeId id) {
+    final snap = doc.snapshots[id];
+    if (snap is! HistorySnapshot) return 0;
+    return retouchKey([
+      'snapshot',
+      snap.fp,
+      [
+        for (final e in doc.snapshots.values)
+          if (e is HistorySnapshot && e.at.isBefore(snap.at)) e.fp,
+      ],
+    ]);
+  }
+
+  /// 修复的膜：按 [key] 查缓存（[cache] 时），缺的时候 [compute]。返回的图归调用方
+  Future<List<ui.Image>> _membranesFor(int? key, Future<List<ui.Image>> Function() compute) async {
+    if (!cache || key == null) {
+      ex.debugMembranesComputed++;
+      return compute();
+    }
+    final a = ex._membranes.get((key, 0));
+    final b = ex._membranes.get((key, 1));
+    if (a != null && b != null) {
+      ex.debugMembraneHits++;
+      return [a, b];
+    }
+    a?.dispose();
+    b?.dispose();
+    ex.debugMembranesComputed++;
+    // 膜要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
+    final pair = [for (final img in await compute()) await detachImage(img)];
+    ex._membranes.put((key, 0), pair[0].clone());
+    ex._membranes.put((key, 1), pair[1].clone());
+    return pair;
+  }
+
+  /// 按 tile 渲染之前调用：规范空间的节点只算这次请求的各个 tile（[outRects]，输出层的像素矩形；[outLayer]
+  /// 是整层）要读的那一块区域 R0（warp 输入区域的并），结果在 [_canon]、[_canonRect]。
+  ///
+  /// - 只有源图：直接用源图的那一层（整层，执行器记着），不另拼；
+  /// - 有降噪 / 修饰层：底图（源图层级，或它在要用的区域上降噪的结果）+ 与 R0 相交的笔画补丁拼成 R0
+  ///   （[_canonRegionOf]）。补丁 = 一笔（或长笔画的一块）在它的覆盖率矩形上的完整合成结果，按
+  ///   [RetouchUnit.key] 缓存，所以平移、改调色、在别处加一笔都不用重算已有的笔画；不保留整层。
+  ///
+  /// 有 tile 算不出保守的输入区域、或者 R0 超过上限时 R0 是整层
+  Future<void> prepareCanonRegion(List<DocNode> nodes, List<TileRect> outRects, TileRect outLayer) async {
+    final prefix = _retouchPrefix(nodes);
+    final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
+    if (prefix <= 1) {
+      _setCanon(await _sourceLevel());
+      _canonRect = null;
+      return;
+    }
+    final warp = nodes.whereType<GeometryWarpNode>().firstOrNull;
+    TileRect? r0;
+    for (final out in outRects) {
+      final rect = _withHalo(nodes, out, outLayer);
+      final r = rect == outLayer || warp == null
+          ? null
+          : warpInputRect(
+              chain: chain,
+              outputLod: k,
+              outputRect: rect,
+              inputLayer: canonFrame,
+              lensColor: warp.lens,
+            );
+      if (r == null) {
+        r0 = layer;
+        break;
+      }
+      r0 = r0 == null ? r : r0.expandToInclude(r);
+    }
+    if (r0 == null ||
+        r0.area > kWarpInputMaxPixels ||
+        r0.width > kWarpInputMaxEdge ||
+        r0.height > kWarpInputMaxEdge) {
+      r0 = layer;
+    }
+    final region = await _canonRegionOf(doc, nodes.take(prefix).toList(), r0.intersect(layer));
+    _setCanon(region.image);
+    _canonRect = region.rect == layer ? null : region.rect;
+  }
+
+  /// [doc] 的规范空间节点（[prefix]：源图、降噪、修饰段）在层里 [r0] 上的结果：图和它在层里的矩形（包住 [r0]；
+  /// 没有修饰笔画碰到 [r0] 时直接是底图，可能更大）。图归调用方。
+  ///
+  /// 与整层渲染逐位相同：补丁里一笔的画法、取样与整层时相同（shader 按层的像素下标取样，画布平移），读的段输入
+  /// 由段号更小的补丁拼成、写在下标更小的补丁之上（[RetouchPlan]）
+  Future<({ui.Image image, TileRect rect})> _canonRegionOf(
+    EditDocument doc,
+    List<DocNode> prefix,
+    TileRect r0,
+  ) async {
+    final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
+    final denoise = prefix.whereType<DocDenoiseNode>().firstOrNull;
+    final plan = _planFor(doc, prefix);
+    final units = plan.units;
+
+    // 要用的补丁：缓存里有的先取出来（这次渲染里钉住），其余的按下标顺序算
+    final patches = <int, ui.Image>{};
+    try {
+      final toCompute = <int>[];
+      final need = plan.needed([r0], have: cache ? (u) => ex._patches.contains(u.key) : null);
+      for (final i in need) {
+        final hit = cache ? ex._patches.get(units[i].key) : null;
+        if (hit != null) {
+          patches[i] = hit;
+          ex.debugPatchHits++;
+        } else {
+          toCompute.add(i);
+        }
+      }
+
+      // 底图：源图的那一层；有降噪时在这次要拼的所有矩形的外包上降噪一次（输入是整层的源图层级）
+      final level = await _sourceLevel();
+      final ui.Image base;
+      final TileRect baseRect;
+      if (denoise == null) {
+        base = level;
+        baseRect = layer;
+      } else {
+        var d = r0;
+        for (final i in toCompute) {
+          final u = units[i];
+          d = d.expandToInclude(u.rect);
+          if (u.read != null) d = d.expandToInclude(u.read!);
+        }
+        d = d.intersect(layer);
+        try {
+          base = await _denoise(denoise, level, outRect: d);
+        } finally {
+          level.dispose();
+        }
+        baseRect = d;
+      }
+
+      var baseOwned = true;
+      try {
+        for (final i in toCompute) {
+          checkCancelled();
+          final u = units[i];
+          var img = u.isMix
+              ? await _mixPatch(u, units, patches, base, baseRect)
+              : await _strokePatch(doc, plan, u, patches, base, baseRect);
+          ex.debugPatchesComputed++;
+          if (cache) {
+            // 补丁要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
+            img = await detachImage(img);
+            ex._patches.put(u.key, img.clone());
+          }
+          patches[i] = img;
+        }
+        final over = plan.overlapping(r0);
+        if (over.isEmpty && baseRect.contains(r0)) {
+          // 没有补丁碰到 R0：就是底图
+          baseOwned = false;
+          return (image: base, rect: baseRect);
+        }
+        return (image: await _composite(r0, over, units, patches, base, baseRect), rect: r0);
+      } finally {
+        if (baseOwned) base.dispose();
+      }
+    } finally {
+      for (final img in patches.values) {
+        img.dispose();
+      }
+    }
+  }
+
+  /// 层里 [rect] 上「底图 + [deps] 的补丁（按下标顺序，后面的盖住前面的）」的合成结果
+  Future<ui.Image> _composite(
+    TileRect rect,
+    List<int> deps,
+    List<RetouchUnit> units,
+    Map<int, ui.Image> patches,
+    ui.Image base,
+    TileRect baseRect,
+  ) => drawToImage(
+    rect.width,
+    rect.height,
+    (c) => _drawUnder(c, rect, deps, units, patches, base, baseRect),
+  );
+
+  /// 把画布平移到 [rect]，画底图和 [deps] 的补丁（逐字节复制：整数位置、最近邻、src）
+  static void _drawUnder(
+    ui.Canvas c,
+    TileRect rect,
+    List<int> deps,
+    List<RetouchUnit> units,
+    Map<int, ui.Image> patches,
+    ui.Image base,
+    TileRect baseRect,
+  ) {
+    final copy = ui.Paint()..blendMode = ui.BlendMode.src;
+    c.translate(-rect.left.toDouble(), -rect.top.toDouble());
+    c.drawImage(base, ui.Offset(baseRect.left.toDouble(), baseRect.top.toDouble()), copy);
+    for (final d in deps) {
+      final r = units[d].rect;
+      c.drawImage(patches[d]!, ui.Offset(r.left.toDouble(), r.top.toDouble()), copy);
+    }
+  }
+
+  /// 一笔（或它的一块）的补丁：[RetouchUnit.rect] 上先画这一笔之前的状态（底图 + [RetouchUnit.dst]），再按整层
+  /// 时同样的画法画这一笔；它读的段输入是底图 + [RetouchUnit.src] 拼在 [RetouchUnit.read] 上（没有更早的段
+  /// 碰到读取区域时直接读底图）
+  Future<ui.Image> _strokePatch(
+    EditDocument doc,
+    RetouchPlan plan,
+    RetouchUnit u,
+    Map<int, ui.Image> patches,
+    ui.Image base,
+    TileRect baseRect,
+  ) async {
+    final s = u.stroke!;
+    final read = u.read;
+    ui.Image? srcImage;
+    if (read != null && (u.src.isNotEmpty || !baseRect.contains(read))) {
+      srcImage = await _composite(read, u.src, plan.units, patches, base, baseRect);
+    }
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    _drawUnder(canvas, u.rect, u.dst, plan.units, patches, base, baseRect);
+    final ctx = RetouchPaintContext(
+      shaders: shaders,
+      rasterizer: ex._raster,
+      canvas: canvas,
+      input: srcImage ?? base,
+      inputRect: srcImage != null ? read! : baseRect,
+      frame: canonFrame,
+      sourcePixels: _sourcePixels,
+      clip: u.piece ? u.rect : null,
+      snapshot: (id, rect) => _snapshotRegion(doc, id, rect),
+      membranes: (_, compute) => _membranesFor(u.membraneKey, compute),
+    );
+    try {
+      await retouchRuntimeFor(s.toolId)!.paint(ctx, s);
+      final pic = recorder.endRecording();
+      try {
+        return await rasterizePass(pic, u.rect.width, u.rect.height);
+      } finally {
+        pic.dispose();
+      }
+    } finally {
+      for (final img in ctx.keepAlive) {
+        img.dispose();
+      }
+      srcImage?.dispose();
+    }
+  }
+
+  /// 层不透明度的混合补丁：mix(层输入, 层结果, opacity)，与整层时同一种画法（层输入上画半透明的层结果）
+  Future<ui.Image> _mixPatch(
+    RetouchUnit u,
+    List<RetouchUnit> units,
+    Map<int, ui.Image> patches,
+    ui.Image base,
+    TileRect baseRect,
+  ) async {
+    final after = await _composite(u.rect, u.src, units, patches, base, baseRect);
+    try {
+      return await drawToImage(u.rect.width, u.rect.height, (c) {
+        _drawUnder(c, u.rect, u.dst, units, patches, base, baseRect);
+        c.drawImage(
+          after,
+          ui.Offset(u.rect.left.toDouble(), u.rect.top.toDouble()),
+          ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, u.mixOpacity!),
+        );
+      });
+    } finally {
+      after.dispose();
+    }
+  }
+
+  /// H1（按区域）：快照在同一个 frame 上的 retouched 图里包住 [rect] 的一块，同样按区域算（快照子文档的补丁）
+  Future<RetouchSnapshotImage?> _snapshotRegion(EditDocument doc, NodeId id, TileRect rect) async {
+    final snap = doc.snapshots[id];
+    if (snap is! HistorySnapshot) return null;
+    final earlier = {
+      for (final e in doc.snapshots.entries)
+        if (e.value is HistorySnapshot && (e.value as HistorySnapshot).at.isBefore(snap.at))
+          e.key: e.value,
+    };
+    final sub = EditDocument(
+      source: doc.source,
+      develop: snap.develop,
+      geometry: doc.geometry,
+      retouch: snap.retouch,
+      snapshots: earlier,
+    );
+    final prefix = DocGraphBuilder.build(sub).nodesFor(DocTap.retouched);
+    final r = await _canonRegionOf(sub, prefix, rect);
+    _regionKeep.add(r.image);
+    return (image: r.image, rect: r.rect);
+  }
+
   // ── 输出空间 O（[rect]：输出层里要画的像素矩形）──
 
   Future<ui.Image> _warpImage(GeometryWarpNode n, TileRect rect, {required bool whole}) async {
     final canon = _canon!;
-    TileRect? inRect;
+    // 规范层是整层，或者这次请求用到的那一块（[prepareCanonRegion]，包住每个 tile 要读的区域）
+    TileRect? inRect = _canonRect;
     ui.Image? cropped;
     if (!whole && DocRenderExecutor.debugCropWarpInput) {
-      inRect = warpInputRect(
+      final need = warpInputRect(
         chain: chain,
         outputLod: k,
         outputRect: rect,
         inputLayer: canonFrame,
         lensColor: n.lens,
       );
-      if (inRect != null) {
-        cropped = await cropRegion(canon, TileRect(0, 0, canon.width, canon.height), inRect);
+      if (need != null) {
+        cropped = await cropRegion(canon, inRect ?? TileRect(0, 0, canon.width, canon.height), need);
+        inRect = need;
       }
     }
     try {

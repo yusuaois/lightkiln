@@ -25,9 +25,9 @@
 //                与 Dart 的 ToneCurve 逐像素相同
 //   rasterApi    中间纹理的栅化方式：toImageSync 与 toImage 的结果逐字节相同、渲染后没有残留的 shader、
 //                超过最大纹理边长时失败、最大纹理边长探测（阶段 6 子步骤 a）
-//   seam         tile 接缝（阶段 6 子步骤 c）：按 tile 渲染与整层渲染逐位相同（warp 的输入区域、颗粒 /
-//                解析蒙版的坐标、规范 tile 的覆盖率）。Impeller 上 FlutterFragCoord 不是精确的像素中心，
-//                这一组只有在真机上才查得到
+//   seam         tile 接缝（阶段 6 子步骤 c / d）：按 tile 渲染与整层渲染逐位相同（warp 的输入区域、颗粒 /
+//                解析蒙版的坐标、覆盖率、锐化的 halo；修饰层按区域的笔画补丁、补丁 / 膜的缓存）。Impeller 上
+//                FlutterFragCoord 不是精确的像素中心，这一组只有在真机上才查得到
 //   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
 //                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +45,7 @@ import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
 import '../render/v2/mask_view_tint_test.dart' as mask_tint;
 import '../render/v2/raster_api_equivalence_test.dart' as raster_api;
 import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
+import '../render/v2/retouch_region_test.dart' as retouch_region;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
@@ -66,7 +67,7 @@ const _groups = <String, void Function()>{
   'mask': _mask,
   'develop': _develop,
   'rasterApi': raster_api.main,
-  'seam': seam.main,
+  'seam': _seam,
 };
 
 void _develop() {
@@ -91,6 +92,11 @@ void _cache() {
   group('coverage', coverage_cache.main);
   group('retouched', retouch_checkpoint.main);
   group('beforeMask', mask_checkpoint.main);
+}
+
+void _seam() {
+  group('tiles', seam.main);
+  group('retouchRegion', retouch_region.main);
 }
 
 void _mask() {

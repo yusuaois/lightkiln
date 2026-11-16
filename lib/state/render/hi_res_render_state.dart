@@ -34,15 +34,21 @@ class HiResRenderState {
 int get _tileBudgetBytes =>
     defaultTargetPlatform == TargetPlatform.android ? 96 << 20 : 256 << 20;
 
-/// 超清执行器的覆盖率缓存预算（规范空间的覆盖率 tile）
+/// 超清执行器的覆盖率缓存预算（可见区域的画笔覆盖率）
 int get _coverageBudgetBytes =>
     defaultTargetPlatform == TargetPlatform.android ? 96 << 20 : 192 << 20;
+
+/// 超清执行器的修饰层补丁、修复的膜的预算（标称字节；Android 上实际占 2 倍）
+int get _patchBudgetBytes =>
+    defaultTargetPlatform == TargetPlatform.android ? 64 << 20 : 192 << 20;
+int get _membraneBudgetBytes =>
+    defaultTargetPlatform == TargetPlatform.android ? 16 << 20 : 64 << 20;
 
 /// 超清按需渲染：按 zoom 所需的层级，**只渲染视口里看得见的 tile**（阶段 6 子步骤 c；之前是把
 /// 这一层整层渲染出来再切）。平移后补渲染新露出来的 tile，已有的留着。
 ///
-/// 执行器带跨次缓存：规范空间的结果（源图 → 降噪 → 修饰层）和画笔覆盖率的规范 tile 留着，平移、
-/// 画一笔局部画笔之后不用重算修饰层，覆盖率只补画相交的 tile。
+/// 执行器带跨次缓存：修饰层的笔画补丁、修复的膜、可见区域的画笔覆盖率留着（规范层不整层保留，只算可见的
+/// tile 要读的那一块），平移、改调色、画一笔局部画笔之后不用重算已有的修饰笔画，覆盖率只补画新的一笔。
 ///
 /// 文档或源图一变，已渲染的 tile 全部逐出（退回下面的整图预览，再重新变清楚；「新 tile 就绪才
 /// 替换」在子步骤 h）。不写 developOutputProvider / renderedPreviewGenerationProvider
@@ -127,6 +133,8 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
         shaders,
         cacheAcrossRenders: true,
         coverageBudgetBytes: _coverageBudgetBytes,
+        patchBudgetBytes: _patchBudgetBytes,
+        membraneBudgetBytes: _membraneBudgetBytes,
       );
       _executorShaders = shaders;
     }
@@ -272,7 +280,7 @@ class HiResRenderNotifier extends Notifier<HiResRenderState> {
       if (!ref.read(hiResActiveProvider) && identical(state.tiles, tiles)) {
         _disposeTiles(state.tiles);
         _clearTiles();
-        // 不在超清了：规范层的检查点（全尺寸时 96 MB）和覆盖率 tile 也放掉
+        // 不在超清了：修饰层的补丁、膜、覆盖率、源图层级也放掉
         _executor?.clearCache();
       }
     });

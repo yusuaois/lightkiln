@@ -2,11 +2,13 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import '../core/document/document.dart';
+import '../core/geometry/raster_frame.dart';
 import '../core/geometry/vec.dart';
 import '../core/registry/retouch_tools.dart';
 import '../render/graph/shader_registry.dart';
 import '../render/graph/v2/named_uniforms.dart';
 import '../render/graph/v2/passes.dart';
+import '../render/tiles/tile_id.dart';
 import 'retouch_runtime.dart';
 
 /// 色度限幅 k（sRGB 编码值的单位）：源相对它外一圈的膜的偏差里，色度部分的长度上限（§3.5.16）
@@ -51,6 +53,27 @@ final class HealToolRuntime extends RetouchToolRuntime {
     final target = retouchTargetBounds(s).inflate(healHalo(s.stroke));
     return target.expandToInclude(target.shift(ui.Offset(o.x, o.y))).inflate(2);
   }
+
+  @override
+  double coverageHalo(Stroke s) => healHalo(s);
+
+  /// 目标外一圈（边界、膜）和平移到源的同一形状（源的边界、源的偏差）
+  @override
+  TileRect? readPixels(RetouchStroke s, TileRect rect, RasterFrame frame) {
+    final o = _offset(s) ?? Vec2.zero;
+    final shifted = shiftedReadRect(
+      rect,
+      Vec2(o.x * frame.width / frame.extent.width, o.y * frame.height / frame.extent.height),
+      frame,
+    );
+    return shifted.expandToInclude(shiftedReadRect(rect, Vec2.zero, frame));
+  }
+
+  @override
+  bool get splittable => false;
+
+  @override
+  bool get hasMembranes => true;
 
   @override
   Future<void> paint(RetouchPaintContext ctx, RetouchStroke s) async {
@@ -129,13 +152,24 @@ final class HealToolRuntime extends RetouchToolRuntime {
         });
         coarse.dispose();
       }
-      ctx.keepAlive.add(filled);
       return filled;
     }
 
     try {
-      final mt = await membrane(0);
-      final ms = await membrane(4);
+      // 两张膜只取决于段输入：执行器按键缓存（ctx.membranes），缺的时候才求
+      Future<List<ui.Image>> compute() async {
+        final mt = await membrane(0);
+        try {
+          return [mt, await membrane(4)];
+        } catch (_) {
+          mt.dispose();
+          rethrow;
+        }
+      }
+
+      final pair = await (ctx.membranes?.call(s, compute) ?? compute());
+      ctx.keepAlive.addAll(pair);
+      final mt = pair[0], ms = pair[1];
       // ⑤ 应用：画到段画布上
       final a = base(2, mt, ms, kHealChromaLimit, 0);
       ctx.canvas.drawRect(rect, ui.Paint()..shader = a.shader);
