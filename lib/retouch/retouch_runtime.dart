@@ -6,7 +6,9 @@ import '../core/geometry/raster_frame.dart';
 import '../core/geometry/vec.dart';
 import '../core/registry/retouch_tools.dart';
 import '../render/graph/shader_registry.dart';
+import '../render/graph/v2/named_uniforms.dart';
 import '../render/raster/stroke_rasterizer.dart';
+import '../render/tiles/tile_id.dart';
 import 'clone_tool.dart';
 import 'heal_tool.dart';
 import 'history_tool.dart';
@@ -61,23 +63,47 @@ RetouchToolRuntime? retouchRuntimeFor(String toolId) {
   return null;
 }
 
+/// 快照在规范层里一块的 retouched 图（[RetouchPaintContext.snapshot]）
+typedef RetouchSnapshotImage = ({ui.Image image, TileRect rect});
+
+/// [s] 的覆盖率矩形：[frame]（规范层）的像素网格上「笔画外包 ⊕ [halo] ⊕ 抗锯齿边」向外取整再各加 2 个像素，
+/// 裁到层内；与层不相交时为 null。修饰工具画一笔、依赖分析都用这个矩形（像素矩形，不是 C 的矩形：粗 LOD 上
+/// 抗锯齿边和取整比 C 里的余量大）
+TileRect? retouchCoverageRect(Stroke s, RasterFrame frame, {double halo = 0}) {
+  final b = s.bounds;
+  if (b == null) return null;
+  final c = b.inflate(halo);
+  final x0 = math.max(0, frame.toPixelX(c.left).floor() - 2);
+  final y0 = math.max(0, frame.toPixelY(c.top).floor() - 2);
+  final x1 = math.min(frame.width, frame.toPixelX(c.right).ceil() + 2);
+  final y1 = math.min(frame.height, frame.toPixelY(c.bottom).ceil() + 2);
+  if (x1 <= x0 || y1 <= y0) return null;
+  return TileRect(x0, y0, x1, y1);
+}
+
 /// 修饰工具画一笔时能用的东西
 final class RetouchPaintContext {
   final ShaderRegistry shaders;
   final StrokeRasterizer rasterizer;
 
-  /// 段画布：像素 = [frame] 的像素（规范空间 C 的某个 LOD）。已经画了段输入
+  /// 画布：坐标是规范层的像素（[frame] 的像素网格）。整层画时画布就是整层；只画一块时画布已经平移到那一块
+  /// 的左上角，照样按层的坐标画。已经画了这一笔之前的内容
   final ui.Canvas canvas;
 
-  /// 段输入（同一段里的笔画都读它，§3.1.8 依赖分段）
+  /// 段输入（同一段里的笔画都读它，§3.1.8 依赖分段）在层里 [inputRect] 那一块。要包住这一笔读的区域
   final ui.Image input;
+  final TileRect inputRect;
   final RasterFrame frame;
 
   /// 源图 [0, W]×[0, H] 在画布上的像素范围（仿制 / 修复的源落在外面时不取）
   final ui.Rect sourcePixels;
 
-  /// H1：快照 [id] 在同一个 frame 上的 retouched 图（执行器渲染、持有）；不能渲染时为 null
-  final Future<ui.Image?> Function(NodeId id) snapshot;
+  /// 只画这一块（层的像素矩形）；null = 这一笔的整个覆盖率矩形
+  final TileRect? clip;
+
+  /// H1：快照 [id] 在同一个 frame 上的 retouched 图，至少包住层里的 [rect]（执行器渲染、持有）；不能渲染时
+  /// 为 null
+  final Future<RetouchSnapshotImage?> Function(NodeId id, TileRect rect) snapshot;
 
   /// 录制进画布的 draw 引用的图：段栅格化之后由执行器释放
   final List<ui.Image> keepAlive = [];
@@ -87,43 +113,40 @@ final class RetouchPaintContext {
     required this.rasterizer,
     required this.canvas,
     required this.input,
+    required this.inputRect,
     required this.frame,
     required this.sourcePixels,
     required this.snapshot,
+    this.clip,
   });
 
   /// C 像素 → 画布像素的比例（frame 各向同性时两者相等）
   double get scaleX => frame.width / frame.extent.width;
   double get scaleY => frame.height / frame.extent.height;
 
+  /// 层的像素范围
+  TileRect get layerRect => TileRect(0, 0, frame.width, frame.height);
+
   /// C 里的偏移 → 画布像素
   Vec2 offsetToPixels(Vec2 o) => Vec2(o.x * scaleX, o.y * scaleY);
 
-  /// 这一笔的覆盖率：在画布上「笔画外包 ⊕ [halo] ⊕ 抗锯齿边」的整像素矩形里光栅化。
-  /// 返回 (覆盖率图, 在画布上的像素矩形)；矩形与画布不相交时返回 null。图由调用方释放
+  /// 把段输入绑到 [u] 的 `uInput`，连同它在层里的矩形（`uInRect`）和层的范围（`uValidRect`）：shader 按层的
+  /// 像素下标取样，与输入是层里的哪一块无关
+  void bindInput(NamedUniforms u) {
+    final r = inputRect;
+    u.vec4('uInRect', r.left.toDouble(), r.top.toDouble(), r.width.toDouble(), r.height.toDouble());
+    u.vec4('uValidRect', 0, 0, frame.width.toDouble(), frame.height.toDouble());
+    u.sampler('uInput', input);
+  }
+
+  /// 这一笔的覆盖率：在层的像素网格上光栅化覆盖率矩形（[retouchCoverageRect]，再与 [clip] 相交）那一块
+  /// （画布平移、点坐标不变，所以同一个像素与在别的矩形里光栅化逐位相同）。返回 (覆盖率图, 在层里的像素
+  /// 矩形)；矩形为空时返回 null。图由调用方释放
   Future<(ui.Image, ui.Rect)?> coverage(Stroke s, {double halo = 0}) async {
-    final b = s.bounds;
-    if (b == null) return null;
-    final c = b.inflate(halo);
-    final x0 = math.max(0, frame.toPixelX(c.left).floor() - 2);
-    final y0 = math.max(0, frame.toPixelY(c.top).floor() - 2);
-    final x1 = math.min(frame.width, frame.toPixelX(c.right).ceil() + 2);
-    final y1 = math.min(frame.height, frame.toPixelY(c.bottom).ceil() + 2);
-    if (x1 <= x0 || y1 <= y0) return null;
-    final sub = RasterFrame(
-      ui.Rect.fromLTRB(
-        frame.fromPixel(Vec2(x0.toDouble(), y0.toDouble())).x,
-        frame.fromPixel(Vec2(x0.toDouble(), y0.toDouble())).y,
-        frame.fromPixel(Vec2(x1.toDouble(), y1.toDouble())).x,
-        frame.fromPixel(Vec2(x1.toDouble(), y1.toDouble())).y,
-      ),
-      x1 - x0,
-      y1 - y0,
-    );
-    final img = await rasterizer.rasterize(sub, [s]);
-    return (
-      img,
-      ui.Rect.fromLTRB(x0.toDouble(), y0.toDouble(), x1.toDouble(), y1.toDouble()),
-    );
+    var r = retouchCoverageRect(s, frame, halo: halo);
+    if (r != null && clip != null) r = r.intersect(clip!);
+    if (r == null || r.isEmpty) return null;
+    final img = await rasterizer.rasterize(frame, [s], region: r.toRect());
+    return (img, r.toRect());
   }
 }

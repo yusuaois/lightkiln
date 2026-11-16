@@ -4,6 +4,7 @@ import '../core/document/document.dart';
 import '../core/registry/retouch_tools.dart';
 import '../render/graph/shader_registry.dart';
 import '../render/graph/v2/named_uniforms.dart';
+import '../render/tiles/tile_id.dart';
 import 'retouch_runtime.dart';
 
 /// H1 历史修饰画笔（§3.1.8、§3.5.2）：读快照文档的 `Tap.retouched` 的同一位置（没有偏移）。
@@ -31,17 +32,18 @@ final class HistoryToolRuntime extends RetouchToolRuntime {
   Future<void> paint(RetouchPaintContext ctx, RetouchStroke s) async {
     final id = (s.data as HistoryToolData).snapshotId;
     if (id == null) return;
-    final snap = await ctx.snapshot(id);
-    if (snap == null) return;
     final cov = await ctx.coverage(s.stroke);
     if (cov == null) return;
     final (img, rect) = cov;
     ctx.keepAlive.add(img);
+    final snap = await ctx.snapshot(id, TileRect.enclosing(rect));
+    if (snap == null) return;
     final u = NamedUniforms.of(ctx.shaders, ShaderId.retouchHistory);
     u.vec4('uCovFrame', rect.left, rect.top, rect.width, rect.height);
-    u.vec2('uSize', snap.width.toDouble(), snap.height.toDouble());
+    final r = snap.rect;
+    u.vec4('uInRect', r.left.toDouble(), r.top.toDouble(), r.width.toDouble(), r.height.toDouble());
     u.float('uOpacity', 1);
-    u.sampler('uSnapshot', snap);
+    u.sampler('uSnapshot', snap.image);
     u.sampler('uCoverage', img);
     u.debugExpectAll(shaderUniformNames[ShaderId.retouchHistory]!);
     ctx.canvas.drawRect(rect, ui.Paint()..shader = u.shader);

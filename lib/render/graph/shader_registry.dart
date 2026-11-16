@@ -51,9 +51,9 @@ const _floatCounts = <String, int>{
   'assets/shaders/raster/dab_coverage.frag': 1360,
   'assets/shaders/mask/mask_compose.frag': 22,
   'assets/shaders/mask/range_mask.frag': 6,
-  'assets/shaders/retouch/clone.frag': 14,
-  'assets/shaders/retouch/heal.frag': 16,
-  'assets/shaders/retouch/history.frag': 7,
+  'assets/shaders/retouch/clone.frag': 20,
+  'assets/shaders/retouch/heal.frag': 22,
+  'assets/shaders/retouch/history.frag': 9,
 };
 
 /// 注册表里每个 program 对应的 float uniform 个数

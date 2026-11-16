@@ -92,7 +92,7 @@ void main() {
   test('history.frag：uSnapshot 读快照、uCoverage 读覆盖率（声明顺序与首次使用的顺序相反）', () async {
     final u = NamedUniforms.of(shaders, ShaderId.retouchHistory);
     u.vec4('uCovFrame', 0, 0, _w * 1.0, _h * 1.0);
-    u.vec2('uSize', _w * 1.0, _h * 1.0);
+    u.vec4('uInRect', 0, 0, _w * 1.0, _h * 1.0);
     u.float('uOpacity', 1);
     u.sampler('uSnapshot', coord);
     u.sampler('uCoverage', full);
@@ -107,8 +107,9 @@ void main() {
     u.vec4('uOffset', 7, -5, 1, 0);
     u.vec4('uCovFrame', 0, 0, _w * 1.0, _h * 1.0);
     u.vec4('uSrcLimit', 0, 0, _w * 1.0, _h * 1.0);
-    u.vec2('uInSize', _w * 1.0, _h * 1.0);
-    u.sampler('uInput', coord, filterQuality: ui.FilterQuality.low);
+    u.vec4('uInRect', 0, 0, _w * 1.0, _h * 1.0);
+    u.vec4('uValidRect', 0, 0, _w * 1.0, _h * 1.0);
+    u.sampler('uInput', coord);
     u.sampler('uCoverage', full);
     final px = await _draw(rect, u);
     for (final (x, y) in probes) {
@@ -159,9 +160,10 @@ void main() {
     u.vec4('uOffset', 0, 0, 1, 0);
     u.vec4('uCovFrame', 0, 0, _w * 1.0, _h * 1.0);
     u.vec4('uSrcLimit', 0, 0, _w * 1.0, _h * 1.0);
-    u.vec2('uInSize', _w * 1.0, _h * 1.0);
+    u.vec4('uInRect', 0, 0, _w * 1.0, _h * 1.0);
+    u.vec4('uValidRect', 0, 0, _w * 1.0, _h * 1.0);
     u.vec2('uAux', 0, 0);
-    u.sampler('uInput', coord, filterQuality: ui.FilterQuality.low);
+    u.sampler('uInput', coord);
     u.sampler('uCoverage', zero);
     u.sampler('uMembrane', full);
     u.sampler('uSourceMembrane', full);

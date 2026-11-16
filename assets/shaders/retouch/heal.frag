@@ -28,21 +28,33 @@
 //     不饱和时权重随层级被平均稀释，长笔画内部的颜色几乎全来自很粗的层（大范围的平均），跨过不同
 //     颜色的区域时发灰（5c 手测 C4）。
 //
+// 坐标（阶段 6 子步骤 d）：模式 2 的画布坐标是**规范层的像素坐标**（整层渲染时画布就是整层；按区域渲染
+// 的笔画补丁把画布平移到补丁的左上角，FlutterFragCoord 不变）；模式 0 / 1 / 3 / 4 的画布是修复 frame /
+// 金字塔层，与画在哪里无关。所以同一个像素无论画在哪张画布上，shader 拿到的浮点输入都相同、结果逐位
+// 相同。段输入在小数位置（偏移是小数），双线性自己做：下标和权重按层的像素坐标算，再按纹素中心取 4 个
+// 纹素；输入纹理只是层里的一块（uInRect），换一块纹理不改变下标和权重。
+//
 // 输入
-//   uInput          段输入（sRGB 编码，预乘 alpha = 1）。Dart 侧用 FilterQuality.low 绑定
+//   uInput          段输入（sRGB 编码，预乘 alpha = 1）在层里 uInRect 那一块。Dart 侧用 FilterQuality.none
+//                   绑定
 //   uCoverage       这一笔的覆盖率（预乘白色，读 .a），在段画布的 uCovFrame 矩形里
 //   uMembrane       模式 1 / 3：金字塔层；模式 2：拉回到修复 frame 的 M_T（不透明）
 //   uSourceMembrane 模式 2：M_S（不透明），覆盖与 uCovFrame 相同的局部 uv
 //   uOffset         x, y = 取样偏移（段画布像素，源 = 目标 + 偏移）；z = opacity；w = 模式
 //   uCovFrame       覆盖率 / 膜在段画布上的位置：left, top, width, height
 //   uSrcLimit       模式 2：有效源图在段画布上的范围：left, top, right, bottom；模式 3：xy = 上一层尺寸
-//   uInSize         uInput 的像素尺寸
+//   uInRect         uInput 在层里占的像素矩形：x, y = 左上角的下标，z, w = 尺寸。要包住这一笔的读取区域
+//                   （readFootprint）；读到它外面时钳到纹理边上
+//   uValidRect      层的范围（像素）：left, top, right, bottom。段输入的取样位置钳到它的纹素中心之间（与整层
+//                   渲染时 sampler 的钳边相同）
 //   uAux            模式 1 / 3：画布尺寸；模式 2：x = 色度限幅 k（sRGB 编码值的单位）
 //
-// 坐标约定：画布像素中心 = FlutterFragCoord（S1）。
+// 坐标约定：像素 (i, j) 覆盖 [i, i+1)，中心 (i+0.5, j+0.5)。FlutterFragCoord 在 Impeller 上是插值出来的，
+// 先吸附到 floor(p) + 0.5（§3.5.22）。
 // 颜色空间：膜插值、D、限幅都在 **sRGB 编码值**上做；亮度 = sRGB 编码值的 BT.709 加权和（与 v1
 //   修复画笔、范围蒙版的约定相同），色度 = 三个通道各减去亮度；结果钳到 [0, 1]。
-// 保护：尺寸下限 1；纹理坐标钳到纹素中心范围内；归一化 / 饱和时 a 下限 1/255；色度长度下限
+// 保护：尺寸下限 1；段输入的取样位置钳到层的纹素中心之间、纹素下标钳到纹理内；其余纹理坐标钳到纹素中心
+//   范围内；归一化 / 饱和时 a 下限 1/255；色度长度下限
 //   1e-6 再除；k 钳到 ≥ 0；所有输出钳到 [0, 1]。
 
 #include <flutter/runtime_effect.glsl>
@@ -52,7 +64,8 @@ precision highp float;
 uniform vec4 uOffset;
 uniform vec4 uCovFrame;
 uniform vec4 uSrcLimit;
-uniform vec2 uInSize;
+uniform vec4 uInRect;
+uniform vec4 uValidRect;
 uniform vec2 uAux;
 
 uniform sampler2D uInput;
@@ -62,10 +75,25 @@ uniform sampler2D uSourceMembrane;
 
 out vec4 fragColor;
 
-vec3 sampleInput(vec2 px) {
-    vec2 size = max(uInSize, vec2(1.0));
-    vec2 uv = clamp(px, vec2(0.5), size - vec2(0.5)) / size;
-    return clamp(texture(uInput, uv).rgb, 0.0, 1.0);
+vec3 fetchTexel(vec2 idx) {
+    vec2 tsz = max(uInRect.zw, vec2(1.0));
+    vec2 t = clamp(idx - uInRect.xy, vec2(0.0), tsz - vec2(1.0));
+    return texture(uInput, (t + 0.5) / tsz).rgb;
+}
+
+// 段输入在层的像素位置 p 处的双线性插值（位置先钳到层的纹素中心之间）
+vec3 sampleInput(vec2 p) {
+    vec2 lo = uValidRect.xy + 0.5;
+    vec2 hi = max(uValidRect.zw - 0.5, lo);
+    vec2 u = clamp(p, lo, hi) - 0.5;
+    vec2 i0 = floor(u);
+    vec2 f = u - i0;
+    vec2 i1 = min(i0 + 1.0, max(uValidRect.zw - 1.0, uValidRect.xy));
+    vec3 t00 = fetchTexel(i0);
+    vec3 t10 = fetchTexel(vec2(i1.x, i0.y));
+    vec3 t01 = fetchTexel(vec2(i0.x, i1.y));
+    vec3 t11 = fetchTexel(i1);
+    return clamp(mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y), 0.0, 1.0);
 }
 
 float luma(vec3 c) {
@@ -77,7 +105,7 @@ bool sourceValid(vec2 s) {
 }
 
 void main() {
-    vec2 fc = FlutterFragCoord().xy;
+    vec2 fc = floor(FlutterFragCoord().xy) + 0.5;
     float mode = uOffset.w;
 
     if (mode < 0.5 || mode > 3.5) {

@@ -35,8 +35,8 @@ final class CloneToolRuntime extends RetouchToolRuntime {
     u.vec4('uCovFrame', rect.left, rect.top, rect.width, rect.height);
     final lim = ctx.sourcePixels;
     u.vec4('uSrcLimit', lim.left, lim.top, lim.right, lim.bottom);
-    u.vec2('uInSize', ctx.input.width.toDouble(), ctx.input.height.toDouble());
-    u.sampler('uInput', ctx.input, filterQuality: ui.FilterQuality.low);
+    // 源在小数位置：shader 按层的像素下标自己做双线性
+    ctx.bindInput(u);
     u.sampler('uCoverage', img);
     u.debugExpectAll(shaderUniformNames[ShaderId.retouchClone]!);
     ctx.canvas.drawRect(rect, ui.Paint()..shader = u.shader);

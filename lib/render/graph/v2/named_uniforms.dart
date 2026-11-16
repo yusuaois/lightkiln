@@ -187,13 +187,13 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uCoverage',
   ],
   ShaderId.retouchClone: const [
-    'uOffset', 'uCovFrame', 'uSrcLimit', 'uInSize', 'uInput', 'uCoverage',
+    'uOffset', 'uCovFrame', 'uSrcLimit', 'uInRect', 'uValidRect', 'uInput', 'uCoverage',
   ],
   ShaderId.retouchHeal: const [
-    'uOffset', 'uCovFrame', 'uSrcLimit', 'uInSize', 'uAux', 'uInput', 'uCoverage', 'uMembrane', //
-    'uSourceMembrane',
+    'uOffset', 'uCovFrame', 'uSrcLimit', 'uInRect', 'uValidRect', 'uAux', 'uInput', 'uCoverage', //
+    'uMembrane', 'uSourceMembrane',
   ],
-  ShaderId.retouchHistory: const ['uCovFrame', 'uSize', 'uOpacity', 'uSnapshot', 'uCoverage'],
+  ShaderId.retouchHistory: const ['uCovFrame', 'uInRect', 'uOpacity', 'uSnapshot', 'uCoverage'],
 };
 
 /// 每个 shader 的 sampler，按 .frag 里的**声明顺序**：下标就是 `setImageSampler` 的下标

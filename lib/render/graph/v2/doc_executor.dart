@@ -989,14 +989,19 @@ class _Run {
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     canvas.drawImage(input, ui.Offset.zero, ui.Paint());
+    final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
     final ctx = RetouchPaintContext(
       shaders: shaders,
       rasterizer: ex._raster,
       canvas: canvas,
       input: input,
+      inputRect: layer,
       frame: canonFrame,
       sourcePixels: _sourcePixels,
-      snapshot: _snapshot,
+      snapshot: (id, _) async {
+        final img = await _snapshot(id);
+        return img == null ? null : (image: img, rect: layer);
+      },
     );
     ui.Image out;
     try {

@@ -74,9 +74,9 @@ final class HealToolRuntime extends RetouchToolRuntime {
       } else {
         u.vec4('uSrcLimit', lim.left, lim.top, lim.right, lim.bottom);
       }
-      u.vec2('uInSize', ctx.input.width.toDouble(), ctx.input.height.toDouble());
       u.vec2('uAux', auxX, auxY);
-      u.sampler('uInput', ctx.input, filterQuality: ui.FilterQuality.low);
+      // 段输入在小数位置：shader 按层的像素下标自己做双线性
+      ctx.bindInput(u);
       u.sampler('uCoverage', covImg);
       u.sampler('uMembrane', membrane, filterQuality: ui.FilterQuality.low);
       u.sampler('uSourceMembrane', sourceMembrane, filterQuality: ui.FilterQuality.low);
