@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import '../../tiles/tile_id.dart';
 import '../intermediate_format.dart';
 import 'named_uniforms.dart';
 
@@ -28,6 +29,19 @@ Future<ui.Image> passToImage(NamedUniforms u, int width, int height) {
   final pic = recorder.endRecording();
   u.dispose();
   return rasterizePass(pic, width, height).whenComplete(pic.dispose);
+}
+
+/// 用 [u] 的 shader 画层里的像素矩形 [rect]：画布平移到 [rect] 的左上角（整数），矩形仍画在层的坐标上，
+/// 所以 shader 里的 `FlutterFragCoord` 是层的像素坐标，与画的是哪一块无关。结果是 [rect] 那么大的图；
+/// 画完释放 shader（同 [passToImage]）
+Future<ui.Image> passToRect(NamedUniforms u, TileRect rect) {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder)
+    ..translate(-rect.left.toDouble(), -rect.top.toDouble())
+    ..drawRect(rect.toRect(), ui.Paint()..shader = u.shader);
+  final pic = recorder.endRecording();
+  u.dispose();
+  return rasterizePass(pic, rect.width, rect.height).whenComplete(pic.dispose);
 }
 
 /// 把 [src] 整张缩放到 [width]×[height]（FilterQuality.low：双线性；缩小一半时正好是 2×2 盒式平均）

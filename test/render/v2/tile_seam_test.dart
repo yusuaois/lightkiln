@@ -3,9 +3,8 @@
 //   flutter run test/render/v2/tile_seam_test.dart -d windows
 //   flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=seam
 //
-// 判据：**逐位相同**。每个 tile 的每个像素等于整层渲染在那里的像素。只有带锐化的文档允许差 1 级：
-// 锐化的 shader 还没有按 tile 改（子步骤 d），它用 sampler 的双线性在小数位置取样，权重与纹理的尺寸
-// 有关。主机上约 0.05% 的像素差 1 级；GPU 的双线性权重只有 8 位，2304FPN6DC 上是 2–4% 的像素差 1 级。
+// 判据：**逐位相同**。每个 tile 的每个像素等于整层渲染在那里的像素（带锐化的也是：子步骤 d 起锐化按
+// 层的像素下标自己做双线性，读「tile ⊕ halo」的输入、只画 tile）。
 //
 // 为什么能逐位相同、这里实际在查什么：
 // - warp：shader 用输出层的像素坐标（与画哪个矩形无关），自己按层的像素下标做双线性插值；输入可以
@@ -18,6 +17,8 @@
 // - 画笔覆盖率：只光栅化这次请求的 tile 合起来用到的那一块（画布平移、点坐标不变）；与它不相交的
 //   笔画不画。
 // - 明亮度范围、局部调整、栅格组件：逐像素读同一个 tile。
+// - 锐化：tile ⊕ halo 上跑完前面的节点，锐化在小数位置取样（自己做双线性，下标和权重只由层的像素坐标
+//   决定），图像边上钳边、tile 边上读 halo。
 //
 // 测试里把 tile 调小（钩子 TileLayer.debugTileEdge），768×512 的图也分成十几个 tile；⑦ 用真实的 512。
 
@@ -179,7 +180,7 @@ void main() {
   }
 
   group('① tile ≡ 整层（逐位）：每份样例文档', () {
-    for (final name in docs.keys.where((n) => n != 'sharpen')) {
+    for (final name in docs.keys) {
       test(name, () async {
         for (final k in [0, 1]) {
           await expectIdentical(name, docs[name]!, k);
@@ -331,20 +332,22 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('⑤ 带锐化：每个 tile 带 halo 渲染，与整层最多差 1 级', () {
+  group('⑤ 带锐化：每个 tile 读带 halo 的输入，逐位相同', () {
+    // 半径 1.2 / 2.6 px（halo 在 LOD 0 上是 3 / 4 px）；LOD 2 上半径小于 1 个像素
     for (final name in ['sharpen', 'everything']) {
-      test(name, () async {
-        final doc = docs[name]!.copyWith(
-          develop: docs[name]!.develop.copyWith(sharpenAmount: 60, sharpenRadius: 1.2),
-        );
-        for (final k in [0, 1]) {
-          final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, k);
-          final d = compare(await whole(doc, k), layer, await tiles(doc, k));
-          // ignore: avoid_print
-          print('⑤ $name LOD $k：$d');
-          expect(d.maxDiff, lessThanOrEqualTo(1), reason: '$name LOD $k：$d');
-        }
-      }, timeout: const Timeout(Duration(minutes: 10)));
+      for (final radius in [1.2, 2.6]) {
+        test('$name，半径 $radius', () async {
+          final doc = docs[name]!.copyWith(
+            develop: docs[name]!.develop.copyWith(sharpenAmount: 60, sharpenRadius: radius, sharpenMasking: 30),
+          );
+          for (final k in [0, 1, 2]) {
+            final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, k);
+            if (layer.isSingle) continue;
+            final d = compare(await whole(doc, k), layer, await tiles(doc, k));
+            expect(d.differing, 0, reason: '$name LOD $k：$d');
+          }
+        }, timeout: const Timeout(Duration(minutes: 10)));
+      }
     }
   });
 

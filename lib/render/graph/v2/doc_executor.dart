@@ -844,14 +844,16 @@ class _Run {
 
   /// 输出层里的一个 tile（[tile]，层的像素矩形；[layer] 是整层的范围）。之前要先 [prepareCanon]。
   ///
-  /// 带锐化时在「tile ⊕ halo」的矩形上执行（裁到层内），最后裁掉 halo：锐化之前的节点都是逐像素的，
-  /// 在这个矩形上画出来就是整层在那里的内容，所以锐化读到的邻域与整层渲染相同（层的边上照样钳边）
+  /// 带锐化时锐化之前的节点在「tile ⊕ halo」的矩形上执行（裁到层内），锐化读这一块、只画 [tile]：
+  /// 锐化之前的节点都是逐像素的，在这个矩形上画出来就是整层在那里的内容，锐化按层的像素下标取样
+  /// （层的边上钳边），所以结果与整层渲染逐位相同
   Future<ui.Image> renderRect(List<DocNode> nodes, DocTap tap, TileRect tile, TileRect layer) async {
     final prefix = _retouchPrefix(nodes);
     final rect = _withHalo(nodes, tile, layer);
     final rr = _RectRun(
       this,
       rect,
+      outRect: tile,
       whole: rect == layer,
       needDeveloped: nodes.any((n) => n is RangeMaskNode),
     );
@@ -861,18 +863,16 @@ class _Run {
         await rr.exec(nodes[i]);
       }
       final out = rr.take(tap);
-      if (rect == tile) return out;
-      try {
-        return await cropRegion(out, rect, tile);
-      } finally {
-        out.dispose();
-      }
+      // 有 halo 就一定有锐化，它是最后一个节点、只画了 tile
+      assert(out.width == tile.width && out.height == tile.height, '$tap 的结果不是 $tile 那么大');
+      return out;
     } finally {
       rr.dispose();
     }
   }
 
-  /// [tile] 外扩锐化的 halo（`ceil(半径 / 2^k) + 1`，没有锐化时为 0），裁到层内
+  /// [tile] 外扩锐化的 halo（`ceil(半径 / 2^k) + 1`：双线性取样多读 1 个纹素；没有锐化时为 0），
+  /// 裁到层内
   TileRect _withHalo(List<DocNode> nodes, TileRect tile, TileRect layer) {
     var halo = 0;
     for (final n in nodes) {
@@ -950,17 +950,27 @@ class _Run {
     return img;
   }
 
-  Future<ui.Image> _denoise(DocDenoiseNode n, ui.Image input) {
+  /// 降噪：[input] 是规范层里 [inRect] 那一块（null = 整层），输出层里 [outRect] 那一块（null = 整层）。
+  /// [inRect] 要包住 [outRect] ⊕ [denoiseHalo]（裁到层内）；邻域取样按层的像素下标、钳到层内，所以结果与
+  /// 整层降噪在那里的像素逐位相同
+  Future<ui.Image> _denoise(DocDenoiseNode n, ui.Image input, {TileRect? inRect, TileRect? outRect}) {
+    final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
+    final inR = inRect ?? layer;
+    assert(input.width == inR.width && input.height == inR.height);
     final u = NamedUniforms.of(shaders, ShaderId.denoise);
-    u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
+    u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
+    u.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
     u.float('uLuma', n.luma);
     u.float('uColor', n.color);
     // 规范层的缩放：1 个规范像素 = 几个 C 的 L0 像素（降噪的值域 σ、颜色半径按它缩小，§3.5.10）
-    u.float('uLodScale', doc.source.width / canonFrame.width);
+    u.float('uLodScale', denoiseLodScale);
     u.sampler('uImage', input);
     u.debugExpectAll(shaderUniformNames[ShaderId.denoise]!);
-    return passToImage(u, input.width, input.height);
+    return passToRect(u, outRect ?? layer);
   }
+
+  /// 降噪的 uLodScale：1 个规范像素 = 几个 C 的 L0 像素
+  double get denoiseLodScale => doc.source.width / canonFrame.width;
 
   /// 源图 [0, W]×[0, H] 在规范画布上的像素范围
   ui.Rect get _sourcePixels => ui.Rect.fromLTRB(
@@ -1421,17 +1431,29 @@ class _Run {
     return passToImage(u, input.width, input.height);
   }
 
-  /// 锐化：半径按 LOD 缩放（半径 / 2^k，§3.5.10）。双线性采样，半径小于 1 个 LOD 像素时
-  /// 3×3 核的细节量自然按半径² 减小（相当于同时减小强度）
-  Future<ui.Image> _sharpen(DocSharpenNode n, ui.Image input) {
+  /// 锐化：半径按 LOD 缩放（半径 / 2^k，§3.5.10）。双线性采样（shader 按层的像素下标自己做），半径
+  /// 小于 1 个 LOD 像素时 3×3 核的细节量自然按半径² 减小（相当于同时减小强度）。
+  ///
+  /// [input] 是输出层里 [inRect] 那一块，结果是 [outRect] 那一块：整图渲染两者都是整层；画 tile 时
+  /// [inRect] = tile ⊕ halo（[_withHalo]），[outRect] = tile，图像边上钳边、tile 边上读 halo 里的邻居
+  Future<ui.Image> _sharpen(DocSharpenNode n, ui.Image input, TileRect inRect, TileRect outRect) {
+    assert(input.width == inRect.width && input.height == inRect.height);
+    final layer = _outputLayer;
     final u = NamedUniforms.of(shaders, ShaderId.sharpen);
-    u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
+    u.vec4(
+      'uInRect',
+      inRect.left.toDouble(),
+      inRect.top.toDouble(),
+      inRect.width.toDouble(),
+      inRect.height.toDouble(),
+    );
+    u.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
     u.float('uAmount', n.amount);
     u.float('uRadius', n.radius / lodScale);
     u.float('uMasking', n.masking);
-    u.sampler('uImage', input, filterQuality: ui.FilterQuality.low);
+    u.sampler('uImage', input);
     u.debugExpectAll(shaderUniformNames[ShaderId.sharpen]!);
-    return passToImage(u, input.width, input.height);
+    return passToRect(u, outRect);
   }
 }
 
@@ -1440,8 +1462,11 @@ class _Run {
 class _RectRun {
   final _Run run;
 
-  /// 输出层（LOD k）里的像素矩形
+  /// 输出层（LOD k）里的像素矩形：锐化之前的节点都画这一块
   final TileRect rect;
+
+  /// 锐化画的矩形（[rect] 去掉 halo 的那一块；没有 halo 时就是 [rect]）
+  final TileRect outRect;
 
   /// [rect] 就是整层
   final bool whole;
@@ -1456,7 +1481,13 @@ class _RectRun {
   /// 已经在输出空间的组件覆盖率（按组件 id），等着组合
   final covO = <String, ui.Image>{};
 
-  _RectRun(this.run, this.rect, {required this.whole, required this.needDeveloped});
+  _RectRun(
+    this.run,
+    this.rect, {
+    TileRect? outRect,
+    required this.whole,
+    required this.needDeveloped,
+  }) : outRect = outRect ?? rect;
 
   void _setImage(ui.Image v) {
     final old = image;
@@ -1498,7 +1529,8 @@ class _RectRun {
         composed?.dispose();
         composed = null;
       case DocSharpenNode():
-        _setImage(await run._sharpen(n, image!));
+        // 读 [rect]（带 halo），只画 [outRect]
+        _setImage(await run._sharpen(n, image!, rect, outRect));
     }
   }
 
@@ -1558,3 +1590,14 @@ RasterFrame coverageFrameOf(TileRect bounds, GeometryChain chain, RasterFrame le
 /// 局部调整画笔组件在规范空间的覆盖率 frame（见 [coverageBoundsFor]）
 RasterFrame coverageFrameFor(GeometryChain chain, RasterFrame level) =>
     coverageFrameOf(coverageBoundsFor(chain, level), chain, level);
+
+/// 降噪读到的邻域半径（规范层的像素）：明度 5×5 是 2，颜色核的半径是 `max((4 + 8·颜色) / 2^k, 1)`
+/// （`denoise.frag`），取最近纹素时再多 1 个。按区域降噪时输入要包住输出 ⊕ 它
+int denoiseHalo(DocDenoiseNode n, double lodScale) {
+  var h = n.luma > 0.001 ? 2 : 0;
+  if (n.color > 0.001) {
+    final radius = math.max((4 + 8 * n.color) / math.max(lodScale, 1), 1.0);
+    h = math.max(h, radius.ceil() + 1);
+  }
+  return h;
+}

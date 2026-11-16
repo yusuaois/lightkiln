@@ -165,8 +165,8 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uGrainOriginX', 'uGrainOriginY', 'uGrainLodScale', 'uGrainRefHeight', //
     'uImage', 'uLut', 'uLutB', 'uCurve',
   ],
-  ShaderId.denoise: const ['uSize', 'uLuma', 'uColor', 'uLodScale', 'uImage'],
-  ShaderId.sharpen: const ['uSize', 'uAmount', 'uRadius', 'uMasking', 'uImage'],
+  ShaderId.denoise: const ['uInRect', 'uValidRect', 'uLuma', 'uColor', 'uLodScale', 'uImage'],
+  ShaderId.sharpen: const ['uInRect', 'uValidRect', 'uAmount', 'uRadius', 'uMasking', 'uImage'],
   ShaderId.geometryWarp: const [
     'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uTexRect', 'uClampRect', //
     'uColor', 'uVig', 'uDebug', 'uSrcTexels', 'uMode', 'uTaps', 'uInput',

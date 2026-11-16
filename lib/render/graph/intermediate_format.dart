@@ -61,6 +61,12 @@ int get debugChainBytes => _chainBytes;
 @visibleForTesting
 int debugDetachCount = 0;
 
+/// [rasterizePass] 栅化过的 pass 数和像素数（测试、探针的计数断言用；只增不减，用差值）
+@visibleForTesting
+int debugPassCount = 0;
+@visibleForTesting
+int debugPassPixels = 0;
+
 /// 把一个 pass 的 [picture] 栅格化成 [width]×[height] 的中间纹理
 ///
 /// 节点分配渲染目标只能走这里，不自己选格式、不自己选 API（[_useSyncRaster]）。
@@ -95,6 +101,8 @@ Future<ui.Image> rasterizePass(
   bool deferred = false,
 }) async {
   await GpuLimits.ensureFits(width, height);
+  debugPassCount++;
+  debugPassPixels += width * height;
   if (deferred) {
     if (_useSyncRaster) _chainBytes += width * height * 4;
     return picture.toImageSync(width, height);
