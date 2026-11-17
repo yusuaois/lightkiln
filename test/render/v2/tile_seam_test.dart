@@ -333,9 +333,9 @@ void main() {
   });
 
   group('⑤ 带锐化：每个 tile 读带 halo 的输入，逐位相同', () {
-    // 半径 1.2 / 2.6 px（halo 在 LOD 0 上是 3 / 4 px）；LOD 2 上半径小于 1 个像素
+    // 半径 1.2 / 2.6 / 3.0 px（子步骤 e 起是离散高斯：halo 在 LOD 0 上是 4 / 8 / 9 px）；LOD 2 上半径小于 1 个像素
     for (final name in ['sharpen', 'everything']) {
-      for (final radius in [1.2, 2.6]) {
+      for (final radius in [1.2, 2.6, 3.0]) {
         test('$name，半径 $radius', () async {
           final doc = docs[name]!.copyWith(
             develop: docs[name]!.develop.copyWith(sharpenAmount: 60, sharpenRadius: radius, sharpenMasking: 30),
@@ -389,5 +389,40 @@ void main() {
       expect(d.pixels, greaterThan(0));
       expect(d.differing, 0, reason: '$d');
     }, timeout: const Timeout(Duration(minutes: 15)));
+  });
+
+  group('⑧ 降噪按区域：边长不整除 4、区域原点为奇数（子步骤 e：颜色在低分辨率上求）', () {
+    // 颜色降噪的低分辨率网格锚在层的原点，区域按 f 向外取整。771×509 的源图：层的边长不是 4 的倍数（最后一块只有
+    // 3 / 1 个有效像素）；拉直让 warp 只读一块输入，降噪按区域画（规范层的区域原点可以是奇数）
+    test('771×509，拉直 1.5°，明度 + 颜色降噪，LOD 0 / 1', () async {
+      const w = 771, h = 509;
+      final img = await photoLikeSource(w, h, seed: 11, sensorNoise: 6);
+      addTearDown(img.dispose);
+      final src = CanonicalSource(img, sourceOf(w, h));
+      final doc = EditDocument(
+        source: sourceOf(w, h),
+        develop: const DevelopParams(denoiseLuma: 50, denoiseColor: 70),
+        geometry: const DocumentGeometry(orient: OrientGeometry(straighten: 1.5)),
+      );
+      for (final k in [0, 1]) {
+        final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, k);
+        expect(layer.isSingle, isFalse);
+        final ex = DocRenderExecutor(shaders);
+        // 每个 tile 单独请求：区域只是这个 tile 的 warp 输入（全部一起请求时合起来是整层）
+        final ref = await whole(doc, k, src: src);
+        final t = <TileId, Uint8List>{};
+        for (final id in layer.tiles) {
+          t.addAll(await tiles(doc, k, src: src, executor: ex, ids: [id]));
+        }
+        final d = compare(ref, layer, t);
+        expect(d.pixels, layer.bounds.area);
+        expect(d.differing, 0, reason: 'LOD $k：$d');
+        // 确实是按区域降噪的，而且区域原点有奇数
+        final rects = ex.debugDenoiseRects;
+        expect(rects, isNotEmpty);
+        expect(rects.any((r) => r.left.isOdd || r.top.isOdd), isTrue, reason: '降噪的区域：$rects');
+        ex.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
   });
 }

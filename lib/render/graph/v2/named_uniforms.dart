@@ -165,8 +165,17 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uGrainOriginX', 'uGrainOriginY', 'uGrainLodScale', 'uGrainRefHeight', //
     'uImage', 'uLut', 'uLutB', 'uCurve',
   ],
-  ShaderId.denoise: const ['uInRect', 'uValidRect', 'uLuma', 'uColor', 'uLodScale', 'uImage'],
-  ShaderId.sharpen: const ['uInRect', 'uValidRect', 'uAmount', 'uRadius', 'uMasking', 'uImage'],
+  ShaderId.denoise: const [
+    'uInRect', 'uValidRect', 'uLumaKernel', 'uLumaTaps', 'uLumaSigma', 'uLuma', 'uChromaRect', 'uLowSize', //
+    'uFactor', 'uGuide', 'uColor', 'uImage', 'uChroma',
+  ],
+  ShaderId.denoiseChromaDown: const ['uInRect', 'uValidRect', 'uFactor', 'uImage'],
+  ShaderId.denoiseChroma: const ['uInRect', 'uValidRect', 'uKernel', 'uTaps', 'uSigma', 'uDirect', 'uImage'],
+  ShaderId.sharpen: const [
+    'uInRect', 'uBlurRect', 'uValidRect', 'uKernel', 'uTaps', 'uAmount', 'uRadius', 'uMasking', 'uHalo', //
+    'uImage', 'uBlur',
+  ],
+  ShaderId.sharpenBlur: const ['uInRect', 'uValidRect', 'uKernel', 'uTaps', 'uImage'],
   ShaderId.geometryWarp: const [
     'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uTexRect', 'uClampRect', //
     'uColor', 'uVig', 'uDebug', 'uSrcTexels', 'uMode', 'uTaps', 'uInput',
@@ -200,8 +209,11 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
 /// （见 [NamedUniforms] 的说明）。`test/architecture_test.dart` 核对它与 .frag 的声明顺序相同
 const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.develop: ['uImage', 'uLut', 'uLutB', 'uCurve'],
-  ShaderId.denoise: ['uImage'],
-  ShaderId.sharpen: ['uImage'],
+  ShaderId.denoise: ['uImage', 'uChroma'],
+  ShaderId.denoiseChromaDown: ['uImage'],
+  ShaderId.denoiseChroma: ['uImage'],
+  ShaderId.sharpen: ['uImage', 'uBlur'],
+  ShaderId.sharpenBlur: ['uImage'],
   ShaderId.geometryWarp: ['uInput'],
   ShaderId.dabCoverage: ['uPrev'],
   ShaderId.maskCompose: ['uPrev', 'uComp'],

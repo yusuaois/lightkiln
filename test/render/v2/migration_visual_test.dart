@@ -48,6 +48,8 @@
 // - E2 / E3 / Q3 / Q4：全局对比度、高光、阴影、白色、黑色合成一条单调影调曲线（黑色同时改为 Lightroom
 //   方向，v1 迁移时取反）。局部调整的影调五项也换成同一条曲线，但只作用在局部调整的覆盖区域里，
 //   那里本来就不比全局色差（编辑区域）。
+// 锐化、降噪的改写（Q7 / Q8，阶段 6 子步骤 e：分离的高斯、只锐化亮度、晕边限制；颜色在低分辨率上求、明度核按 L0）
+// 也改变观感，但只改高频：全局色差照常判（≤ 0.5），报告里注明（_detailChanges）。global_detail 0.083 → 0.268。
 // 镜头暗角（E4：补偿从 sRGB 编码值挪到线性光里）不算「预期变化」：旧的暗角是编码值上的乘法，与
 // 之后编码值上的重采样可以交换，黄金样本乘回暗角多项式就是旧渲染器关掉暗角的结果
 // （removeEncodedVignette）；新管线同样关掉暗角渲染一次，两边照常比全局色差。这样几何类 fixture
@@ -92,6 +94,15 @@ List<String> _auditChanges(EditDocument doc) {
     if (!d.hsl.isNeutral) 'HSL 按饱和度加权（E1）',
     if (d.contrast != 0 || d.highlights != 0 || d.shadows != 0 || d.whites != 0 || d.blacks != 0)
       '影调曲线（E2 / E3 / Q3 / Q4）',
+  ];
+}
+
+/// 锐化 / 降噪的改写（Q7 / Q8）：观感会变但只改高频，全局色差照常判，报告里注明
+List<String> _detailChanges(EditDocument doc) {
+  final d = doc.develop;
+  return [
+    if (d.sharpenAmount > 0) '锐化改写（Q7）',
+    if (d.denoiseLuma > 0 || d.denoiseColor > 0) '降噪改写（Q8）',
   ];
 }
 
@@ -545,7 +556,8 @@ void main() {
         final why = _auditChanges(doc);
         final values = '$vignette编辑区域外 ΔE00 均值 ${de.toStringAsFixed(3)}（全分辨率 ${deFull.toStringAsFixed(3)}）';
         if (why.isEmpty) {
-          report.add('全局 / 几何：$values');
+          final detail = _detailChanges(doc);
+          report.add('全局 / 几何${detail.isEmpty ? '' : '（${detail.join('、')}：只改高频，照常判）'}：$values');
           check(de, lessThanOrEqualTo(0.5), reason: '$name：ΔE00 均值 $de');
         } else {
           report.add('全局（预期变化：${why.join('、')}，只记录）：$values');

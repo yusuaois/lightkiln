@@ -1,0 +1,186 @@
+// 锐化按 shader 审计 Q7 改写之后的绝对语义（阶段 6 子步骤 e）。设备上也跑（设备套件的 develop 组）。
+//
+// ① 彩色边缘：只锐化亮度（rgb += ΔY，= YCbCr 里只改 Y），输出的色度与输入相同，不出彩色晕边。
+//    旧实现三个通道分别锐化，这份源图上（不算通道被钳的像素）色度最多变 29 级，新的是 0。
+// ② 过冲有上界：灰阶台阶上，超出 3×3 邻域亮度范围的部分软压缩到 L = 0.02 + 0.15·(max − min) 以内；离边缘 2 px
+//    以外（邻域里只有一种亮度）的晕边不超过 0.02（5 级）。旧实现在半径 3 时过冲约 0.15、宽 3 px。
+// ③ 频率响应（关掉晕边限制，只量线性的部分）：半径 2–3 px 时竖条纹的增益随频率单调不减，与 Dart 侧的核
+//    （1 + A·(1 − H(ω))）一致——没有旁瓣。旧核是 3×3 按半径拉开，H(ω) = (1 + cos rω) / 2，r = 2.6 时
+//    0.19 周 / 像素处增益最大、0.38 周 / 像素处回到 1。
+
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/detail_kernels.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+
+import '../../helpers/image_metrics.dart';
+import '../../helpers/render_helpers.dart';
+
+Future<ui.Image> _image(int w, int h, List<double> Function(int x, int y) f) {
+  final px = Uint8List(w * h * 4);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final c = f(x, y);
+      final o = (y * w + x) * 4;
+      for (var i = 0; i < 3; i++) {
+        px[o + i] = (c[i] * 255).round().clamp(0, 255);
+      }
+      px[o + 3] = 255;
+    }
+  }
+  final done = Completer<ui.Image>();
+  ui.decodeImageFromPixels(px, w, h, ui.PixelFormat.rgba8888, done.complete);
+  return done.future;
+}
+
+Future<Rgba8> _rgba(ui.Image image) async {
+  final bd = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+  return Rgba8(bd!.buffer.asUint8List(), image.width, image.height);
+}
+
+double _y(Rgba8 a, int x, int y) => 0.2126 * a.at(x, y, 0) + 0.7152 * a.at(x, y, 1) + 0.0722 * a.at(x, y, 2);
+double _cb(Rgba8 a, int x, int y) => (a.at(x, y, 2) - _y(a, x, y)) * 0.5389;
+double _cr(Rgba8 a, int x, int y) => (a.at(x, y, 0) - _y(a, x, y)) * 0.6350;
+
+void main() {
+  late ShaderRegistry shaders;
+  setUpAll(() async => shaders = await loadShaderRegistry());
+  tearDown(() => debugSharpenHaloLimit = null);
+
+  /// 导出（L0）一次，返回结果和源图的像素
+  Future<(Rgba8, Rgba8)> sharpen(ui.Image src, DevelopParams d) async {
+    final info = SourceInfo(src.width, src.height);
+    final r = await DocRenderExecutor(shaders).render(
+      DocRenderRequest(
+        document: EditDocument(source: info, develop: d),
+        purpose: DocPurpose.export,
+        source: CanonicalSource(src, info),
+      ),
+    );
+    try {
+      return (await _rgba(r.image), await _rgba(src));
+    } finally {
+      r.dispose();
+    }
+  }
+
+  test('① 彩色边缘：只锐化亮度，色度不变', () async {
+    const w = 256, h = 64;
+    // 红 | 蓝绿，亮度差 0.09；第二条边是暗红 | 浅黄（亮度差大）
+    final src = await _image(w, h, (x, y) {
+      if (y < 32) return x < 128 ? [0.75, 0.20, 0.15] : [0.15, 0.45, 0.70];
+      return x < 129 ? [0.45, 0.08, 0.10] : [0.95, 0.85, 0.40];
+    });
+    final (out, inp) = await sharpen(src, const DevelopParams(sharpenAmount: 100, sharpenRadius: 2.0));
+    src.dispose();
+    var maxDc = 0.0, maxDy = 0.0, clipped = 0;
+    for (var y = 4; y < h - 4; y++) {
+      for (var x = 4; x < w - 4; x++) {
+        // 通道被钳到 0 / 255 的像素（暗红一侧的 G 只有 20 级，下冲会把它压到 0）色度必然变，不算
+        if ([0, 1, 2].any((c) => out.at(x, y, c) == 0 || out.at(x, y, c) == 255)) {
+          clipped++;
+          continue;
+        }
+        maxDc = math.max(maxDc, (_cb(out, x, y) - _cb(inp, x, y)).abs());
+        maxDc = math.max(maxDc, (_cr(out, x, y) - _cr(inp, x, y)).abs());
+        maxDy = math.max(maxDy, (_y(out, x, y) - _y(inp, x, y)).abs());
+      }
+    }
+    // ignore: avoid_print
+    print('① 色度最大变化 ${maxDc.toStringAsFixed(2)} 级，亮度最大变化 ${maxDy.toStringAsFixed(1)} 级，$clipped 个像素有通道被钳');
+    expect(maxDy, greaterThan(8), reason: '边缘处的亮度应当被锐化');
+    expect(clipped, lessThan(4 * (h - 8)), reason: '被钳的像素只应在第二条边的暗侧几列');
+    // 8 位取整：每个通道 ±0.5 级，色度 ≤ 0.6 级
+    expect(maxDc, lessThanOrEqualTo(1.0), reason: '色度不应改变（只锐化亮度）');
+  });
+
+  test('② 过冲有上界：灰阶台阶 0.2 → 0.8，数量 100、半径 3', () async {
+    const w = 256, h = 32;
+    final src = await _image(w, h, (x, y) => x < 128 ? [0.2, 0.2, 0.2] : [0.8, 0.8, 0.8]);
+    final (out, _) = await sharpen(src, const DevelopParams(sharpenAmount: 100, sharpenRadius: 3.0));
+    src.dispose();
+    final row = [for (var x = 0; x < w; x++) out.at(x, h ~/ 2, 1)];
+    final lim = (kSharpenHaloLimit.base + kSharpenHaloLimit.rel * 0.6) * 255;
+    var far = 0;
+    for (var x = 0; x < w; x++) {
+      final want = x < 128 ? 51 : 204;
+      final d = (row[x] - want).abs();
+      expect(d, lessThanOrEqualTo(lim + 1), reason: 'x = $x：过冲 $d 级超过上限 ${lim.toStringAsFixed(1)}');
+      // 离边缘 2 px 以外：3×3 邻域里只有一种亮度，晕边 ≤ base
+      if (x < 126 || x > 129) far = math.max(far, d);
+    }
+    // ignore: avoid_print
+    print('② 边上的过冲 ${(row[128] - 204).abs()} / ${(row[127] - 51).abs()} 级，离边 2 px 以外最大 $far 级，行 ${row.sublist(120, 137)}');
+    expect(row[128] - 204, greaterThanOrEqualTo(8), reason: '边上应当有过冲（锐化生效）');
+    expect(51 - row[127], greaterThanOrEqualTo(8));
+    expect(far, lessThanOrEqualTo(kSharpenHaloLimit.base * 255 + 1));
+  });
+
+  for (final radius in [2.0, 2.6, 3.0]) {
+    test('③ 频率响应：半径 $radius，竖条纹的增益随频率单调、与核一致（没有旁瓣）', () async {
+      debugSharpenHaloLimit = (base: 100.0, rel: 0.0);
+      const w = 512, band = 32;
+      final freqs = [for (var i = 1; i <= 15; i++) 0.03 * i]; // 0.03 .. 0.45 周 / 像素
+      final h = band * freqs.length;
+      final src = await _image(w, h, (x, y) {
+        final f = freqs[y ~/ band];
+        final v = 0.5 + 0.1 * math.sin(2 * math.pi * f * x + 0.3);
+        return [v, v, v];
+      });
+      const amount = 30.0;
+      final (out, inp) = await sharpen(src, DevelopParams(sharpenAmount: amount, sharpenRadius: radius));
+      src.dispose();
+      final k = sharpenKernel(radius, 1);
+      double amp(Rgba8 a, int y, double f) {
+        // 最小二乘拟合 a·sin + b·cos + c（中间部分，避开左右边）
+        var ss = 0.0, sc = 0.0, cc = 0.0, ys = 0.0, yc = 0.0, s1 = 0.0, c1 = 0.0, y1 = 0.0;
+        var n = 0;
+        for (var x = 40; x < w - 40; x++) {
+          final s = math.sin(2 * math.pi * f * x), c = math.cos(2 * math.pi * f * x);
+          final v = a.at(x, y, 1).toDouble();
+          ss += s * s;
+          sc += s * c;
+          cc += c * c;
+          ys += v * s;
+          yc += v * c;
+          s1 += s;
+          c1 += c;
+          y1 += v;
+          n++;
+        }
+        // 去掉均值后解 2×2
+        final sss = ss - s1 * s1 / n, ssc = sc - s1 * c1 / n, scc = cc - c1 * c1 / n;
+        final sys = ys - y1 * s1 / n, syc = yc - y1 * c1 / n;
+        final det = sss * scc - ssc * ssc;
+        final aa = (sys * scc - syc * ssc) / det, bb = (syc * sss - sys * ssc) / det;
+        return math.sqrt(aa * aa + bb * bb);
+      }
+
+      var prev = 0.0;
+      final got = <String>[];
+      for (var i = 0; i < freqs.length; i++) {
+        final y = i * band + band ~/ 2;
+        final g = amp(out, y, freqs[i]) / amp(inp, y, freqs[i]);
+        var hResp = k.half[0];
+        for (var j = 1; j < k.half.length; j++) {
+          hResp += 2 * k.half[j] * math.cos(2 * math.pi * freqs[i] * j);
+        }
+        final want = 1 + sharpenGain(amount / 100) * (1 - hResp);
+        got.add('${freqs[i].toStringAsFixed(2)}: ${g.toStringAsFixed(3)}/${want.toStringAsFixed(3)}');
+        expect(g, closeTo(want, 0.03), reason: '频率 ${freqs[i]}：增益 $g，核给出 $want');
+        expect(g, greaterThanOrEqualTo(prev - 0.02), reason: '频率 ${freqs[i]}：增益 $g 比低一档的 $prev 小（旁瓣）');
+        prev = g;
+      }
+      // ignore: avoid_print
+      print('③ 半径 $radius（实测 / 核）：${got.join('，')}');
+    });
+  }
+}

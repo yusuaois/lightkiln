@@ -22,7 +22,9 @@
 //   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
 //   cache        跨次缓存（覆盖率接着画 = 从头画、retouched / beforeMask 检查点）与从头渲染逐字节相同
 //   develop      调色的绝对语义：HSL 只作用于有颜色的像素、暗角在线性光里补偿、影调曲线（uniform 数组查表）
-//                与 Dart 的 ToneCurve 逐像素相同
+//                与 Dart 的 ToneCurve 逐像素相同；锐化只改亮度、过冲有上界、频率响应与核一致；颜色降噪没有网格、
+//                彩色边缘不渗、渐变上没有台阶（阶段 6 子步骤 e：新的 pass 把 16 / 12 位拆进 8 位通道，要在 Impeller
+//                上确认写进去、读出来不变）
 //   rasterApi    中间纹理的栅化方式：toImageSync 与 toImage 的结果逐字节相同、渲染后没有残留的 shader、
 //                超过最大纹理边长时失败、最大纹理边长探测（阶段 6 子步骤 a）
 //   seam         tile 接缝（阶段 6 子步骤 c / d）：按 tile 渲染与整层渲染逐位相同（warp 的输入区域、颗粒 /
@@ -36,6 +38,7 @@ import '../render/v2/alignment_matrix_test.dart' as alignment;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
+import '../render/v2/denoise_test.dart' as denoise;
 import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
@@ -48,6 +51,7 @@ import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
 import '../render/v2/retouch_region_test.dart' as retouch_region;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
+import '../render/v2/sharpen_test.dart' as sharpen;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
 import '../render/v2/tile_seam_test.dart' as seam;
 import '../render/v2/tone_render_test.dart' as tone;
@@ -74,6 +78,8 @@ void _develop() {
   group('hsl', hsl.main);
   group('vignette', vignette.main);
   group('tone', tone.main);
+  group('sharpen', sharpen.main);
+  group('denoise', denoise.main);
 }
 
 void _retouch() {

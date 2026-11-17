@@ -24,6 +24,7 @@ import '../../tone_curve.dart';
 import '../shader_registry.dart';
 import '../intermediate_format.dart';
 import 'coverage_cache.dart';
+import 'detail_kernels.dart';
 import 'doc_graph.dart';
 import 'doc_purposes.dart';
 import 'image_lru.dart';
@@ -281,6 +282,10 @@ class DocRenderExecutor {
   int debugMembranesComputed = 0;
   @visibleForTesting
   int debugMembraneHits = 0;
+
+  /// 降噪画过的规范层矩形（按区域降噪时不是整层；测试用，debug 下记最近 64 个）
+  @visibleForTesting
+  final List<TileRect> debugDenoiseRects = [];
 
   /// 上一次 [renderTiles] 的规范层区域（规范层的像素；null = 整层，或者不需要算规范层）（测试用）
   @visibleForTesting
@@ -925,12 +930,12 @@ class _Run {
     }
   }
 
-  /// [tile] 外扩锐化的 halo（`ceil(半径 / 2^k) + 1`：双线性取样多读 1 个纹素；没有锐化时为 0），
+  /// [tile] 外扩锐化的 halo（[sharpenHalo]：模糊核的半宽、蒙版梯度的 ±r 再多 1 个纹素；没有锐化时为 0），
   /// 裁到层内
   TileRect _withHalo(List<DocNode> nodes, TileRect tile, TileRect layer) {
     var halo = 0;
     for (final n in nodes) {
-      if (n is DocSharpenNode) halo = (n.radius / lodScale).ceil() + 1;
+      if (n is DocSharpenNode) halo = sharpenHalo(n, lodScale);
     }
     return tile.inflate(halo).intersect(layer);
   }
@@ -1009,21 +1014,107 @@ class _Run {
 
   /// 降噪：[input] 是规范层里 [inRect] 那一块（null = 整层），输出层里 [outRect] 那一块（null = 整层）。
   /// [inRect] 要包住 [outRect] ⊕ [denoiseHalo]（裁到层内）；邻域取样按层的像素下标、钳到层内，所以结果与
-  /// 整层降噪在那里的像素逐位相同
-  Future<ui.Image> _denoise(DocDenoiseNode n, ui.Image input, {TileRect? inRect, TileRect? outRect}) {
+  /// 整层降噪在那里的像素逐位相同。
+  ///
+  /// 颜色降噪在低分辨率上求（[DenoisePlan]，因子 f）：A `denoise_chroma_down` 把每 f×f 块的色度平均（f = 1 时省掉）→
+  /// B `denoise_chroma` 低分辨率上的双边 → C `denoise` 明度双边 + 色度按亮度引导上采样。低分辨率网格锚在层的原点，
+  /// A、B 只画 [outRect] 用到的那些块（按 f 向外取整、上采样再扩 1 块、A 再扩 B 的核半宽），同样逐位相同
+  Future<ui.Image> _denoise(DocDenoiseNode n, ui.Image input, {TileRect? inRect, TileRect? outRect}) async {
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
     final inR = inRect ?? layer;
+    final out = outRect ?? layer;
     assert(input.width == inR.width && input.height == inR.height);
-    final u = NamedUniforms.of(shaders, ShaderId.denoise);
-    u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
-    u.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
-    u.float('uLuma', n.luma);
-    u.float('uColor', n.color);
-    // 规范层的缩放：1 个规范像素 = 几个 C 的 L0 像素（降噪的值域 σ、颜色半径按它缩小，§3.5.10）
-    u.float('uLodScale', denoiseLodScale);
+    // 规范层的缩放：1 个规范像素 = 几个 C 的 L0 像素（空间核、值域 σ、颜色的低分辨率因子按它定，§3.5.10）
+    final plan = DenoisePlan.of(n, denoiseLodScale);
+    assert(inR.contains(out.inflate(plan.halo).intersect(layer)), '降噪的输入 $inR 没有包住 $out ⊕ ${plan.halo}');
+    assert(() {
+      if (ex.debugDenoiseRects.length >= 64) ex.debugDenoiseRects.removeAt(0);
+      ex.debugDenoiseRects.add(out);
+      return true;
+    }());
+    final f = plan.factor;
+    final low = TileRect(0, 0, (layer.width + f - 1) ~/ f, (layer.height + f - 1) ~/ f);
+    ui.Image? chroma;
+    var chromaRect = const TileRect(0, 0, 1, 1);
+    try {
+      if (plan.hasColor) {
+        // C 读 [out] 的像素在低分辨率上的双线性邻居：按 f 向外取整再扩 1 块
+        chromaRect = TileRect(
+          out.left ~/ f - 1,
+          out.top ~/ f - 1,
+          (out.right + f - 1) ~/ f + 1,
+          (out.bottom + f - 1) ~/ f + 1,
+        ).intersect(low);
+        if (f > 1) {
+          final downRect = chromaRect.inflate(plan.chromaTaps).intersect(low);
+          final a = NamedUniforms.of(shaders, ShaderId.denoiseChromaDown);
+          a.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
+          a.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
+          a.float('uFactor', f.toDouble());
+          a.sampler('uImage', input);
+          a.debugExpectAll(shaderUniformNames[ShaderId.denoiseChromaDown]!);
+          // 两倍宽：低分辨率像素 (I, J) 的色度在纹素 (2I, J)、亮度在 (2I + 1, J)
+          final down = await passToRect(
+            a,
+            TileRect(2 * downRect.left, downRect.top, 2 * downRect.right, downRect.bottom),
+          );
+          try {
+            chroma = await _denoiseChroma(plan, down, downRect, chromaRect, low, direct: false);
+          } finally {
+            down.dispose();
+          }
+        } else {
+          chroma = await _denoiseChroma(plan, input, inR, chromaRect, low, direct: true);
+        }
+      }
+      final u = NamedUniforms.of(shaders, ShaderId.denoise);
+      u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
+      u.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
+      u.vec4Array('uLumaKernel', plan.lumaKernel);
+      u.float('uLumaTaps', plan.lumaTaps.toDouble());
+      u.float('uLumaSigma', plan.lumaSigma);
+      u.float('uLuma', plan.lumaMix);
+      u.vec4(
+        'uChromaRect',
+        chromaRect.left.toDouble(),
+        chromaRect.top.toDouble(),
+        chromaRect.width.toDouble(),
+        chromaRect.height.toDouble(),
+      );
+      u.vec2('uLowSize', low.width.toDouble(), low.height.toDouble());
+      u.float('uFactor', f.toDouble());
+      u.vec2('uGuide', plan.guide.luma, plan.guide.chroma);
+      u.float('uColor', plan.hasColor ? plan.colorMix : 0.0);
+      u.sampler('uImage', input);
+      u.sampler('uChroma', chroma ?? blankSamplerImage());
+      u.debugExpectAll(shaderUniformNames[ShaderId.denoise]!);
+      return await passToRect(u, out);
+    } finally {
+      chroma?.dispose();
+    }
+  }
+
+  /// 降噪的 B：低分辨率层（[low]）上 [rect] 那一块的色度双边（按亮度交叉引导）。[input] 覆盖低分辨率层里 [inRect]
+  /// 那一块：A 的两倍宽的输出（色度 + 亮度，[direct] = false），或 f = 1 时规范层的 RGB（[direct] = true，
+  /// 低分辨率层就是规范层）
+  Future<ui.Image> _denoiseChroma(
+    DenoisePlan plan,
+    ui.Image input,
+    TileRect inRect,
+    TileRect rect,
+    TileRect low, {
+    required bool direct,
+  }) {
+    final u = NamedUniforms.of(shaders, ShaderId.denoiseChroma);
+    u.vec4('uInRect', inRect.left.toDouble(), inRect.top.toDouble(), inRect.width.toDouble(), inRect.height.toDouble());
+    u.vec4('uValidRect', 0, 0, low.width.toDouble(), low.height.toDouble());
+    u.vec4Array('uKernel', plan.chromaKernel);
+    u.float('uTaps', plan.chromaTaps.toDouble());
+    u.vec2('uSigma', plan.chromaSigma.chroma, plan.chromaSigma.luma);
+    u.float('uDirect', direct ? 1.0 : 0.0);
     u.sampler('uImage', input);
-    u.debugExpectAll(shaderUniformNames[ShaderId.denoise]!);
-    return passToRect(u, outRect ?? layer);
+    u.debugExpectAll(shaderUniformNames[ShaderId.denoiseChroma]!);
+    return passToRect(u, rect);
   }
 
   /// 降噪的 uLodScale：1 个规范像素 = 几个 C 的 L0 像素
@@ -1835,29 +1926,63 @@ class _Run {
     return passToImage(u, input.width, input.height);
   }
 
-  /// 锐化：半径按 LOD 缩放（半径 / 2^k，§3.5.10）。双线性采样（shader 按层的像素下标自己做），半径
-  /// 小于 1 个 LOD 像素时 3×3 核的细节量自然按半径² 减小（相当于同时减小强度）。
+  /// 锐化（shader 审计 Q7）：σ = 半径 / 2^k 的离散高斯（§3.5.10 的 LOD 缩放；小 σ 时细节量 ∝ σ²，与旧的 3×3 核
+  /// 相同），可分离成两个 pass：`sharpen_blur` 对亮度做水平模糊（16 位存）、`sharpen` 做竖直模糊并只锐化亮度、
+  /// 按 3×3 邻域的亮度范围软限制过冲（[kSharpenHaloLimit]）。
   ///
   /// [input] 是输出层里 [inRect] 那一块，结果是 [outRect] 那一块：整图渲染两者都是整层；画 tile 时
-  /// [inRect] = tile ⊕ halo（[_withHalo]），[outRect] = tile，图像边上钳边、tile 边上读 halo 里的邻居
-  Future<ui.Image> _sharpen(DocSharpenNode n, ui.Image input, TileRect inRect, TileRect outRect) {
+  /// [inRect] = tile ⊕ halo（[_withHalo]），[outRect] = tile，图像边上钳边、tile 边上读 halo 里的邻居。水平模糊画
+  /// [outRect] 上下各扩核的半宽（裁到层内）
+  Future<ui.Image> _sharpen(DocSharpenNode n, ui.Image input, TileRect inRect, TileRect outRect) async {
     assert(input.width == inRect.width && input.height == inRect.height);
     final layer = _outputLayer;
-    final u = NamedUniforms.of(shaders, ShaderId.sharpen);
-    u.vec4(
-      'uInRect',
-      inRect.left.toDouble(),
-      inRect.top.toDouble(),
-      inRect.width.toDouble(),
-      inRect.height.toDouble(),
-    );
-    u.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
-    u.float('uAmount', n.amount);
-    u.float('uRadius', n.radius / lodScale);
-    u.float('uMasking', n.masking);
-    u.sampler('uImage', input);
-    u.debugExpectAll(shaderUniformNames[ShaderId.sharpen]!);
-    return passToRect(u, outRect);
+    final kernel = sharpenKernel(n.radius, lodScale);
+    assert(inRect.contains(outRect.inflate(sharpenHalo(n, lodScale)).intersect(layer)));
+    final blurRect = TileRect(
+      outRect.left,
+      outRect.top - kernel.taps,
+      outRect.right,
+      outRect.bottom + kernel.taps,
+    ).intersect(layer);
+    void common(NamedUniforms u) {
+      u.vec4(
+        'uInRect',
+        inRect.left.toDouble(),
+        inRect.top.toDouble(),
+        inRect.width.toDouble(),
+        inRect.height.toDouble(),
+      );
+      u.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
+      u.vec4Array('uKernel', kernel.half);
+      u.float('uTaps', kernel.taps.toDouble());
+      u.sampler('uImage', input);
+    }
+
+    final b = NamedUniforms.of(shaders, ShaderId.sharpenBlur);
+    common(b);
+    b.debugExpectAll(shaderUniformNames[ShaderId.sharpenBlur]!);
+    final blur = await passToRect(b, blurRect);
+    try {
+      final u = NamedUniforms.of(shaders, ShaderId.sharpen);
+      common(u);
+      u.vec4(
+        'uBlurRect',
+        blurRect.left.toDouble(),
+        blurRect.top.toDouble(),
+        blurRect.width.toDouble(),
+        blurRect.height.toDouble(),
+      );
+      u.float('uAmount', sharpenGain(n.amount));
+      u.float('uRadius', n.radius / lodScale);
+      u.float('uMasking', n.masking);
+      final halo = debugSharpenHaloLimit ?? kSharpenHaloLimit;
+      u.vec2('uHalo', halo.base, halo.rel);
+      u.sampler('uBlur', blur);
+      u.debugExpectAll(shaderUniformNames[ShaderId.sharpen]!);
+      return await passToRect(u, outRect);
+    } finally {
+      blur.dispose();
+    }
   }
 }
 
@@ -1995,13 +2120,5 @@ RasterFrame coverageFrameOf(TileRect bounds, GeometryChain chain, RasterFrame le
 RasterFrame coverageFrameFor(GeometryChain chain, RasterFrame level) =>
     coverageFrameOf(coverageBoundsFor(chain, level), chain, level);
 
-/// 降噪读到的邻域半径（规范层的像素）：明度 5×5 是 2，颜色核的半径是 `max((4 + 8·颜色) / 2^k, 1)`
-/// （`denoise.frag`），取最近纹素时再多 1 个。按区域降噪时输入要包住输出 ⊕ 它
-int denoiseHalo(DocDenoiseNode n, double lodScale) {
-  var h = n.luma > 0.001 ? 2 : 0;
-  if (n.color > 0.001) {
-    final radius = math.max((4 + 8 * n.color) / math.max(lodScale, 1), 1.0);
-    h = math.max(h, radius.ceil() + 1);
-  }
-  return h;
-}
+/// 降噪读到的邻域半径（规范层的像素，[DenoisePlan.halo]）。按区域降噪、输入不是整层时，输入要包住输出 ⊕ 它
+int denoiseHalo(DocDenoiseNode n, double lodScale) => DenoisePlan.of(n, lodScale).halo;

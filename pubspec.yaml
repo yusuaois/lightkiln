@@ -92,8 +92,11 @@ flutter:
 
   shaders:
     - assets/shaders/denoise.frag
+    - assets/shaders/denoise_chroma_down.frag
+    - assets/shaders/denoise_chroma.frag
     - assets/shaders/develop.frag
     - assets/shaders/sharpen.frag
+    - assets/shaders/sharpen_blur.frag
     - assets/shaders/core/geometry_warp.frag
     - assets/shaders/core/local_apply.frag
     - assets/shaders/raster/dab_coverage.frag

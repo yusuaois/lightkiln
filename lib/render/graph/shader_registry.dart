@@ -6,7 +6,10 @@ import 'package:flutter/foundation.dart';
 extension type const ShaderId(String asset) {
   static const develop = ShaderId('assets/shaders/develop.frag');
   static const sharpen = ShaderId('assets/shaders/sharpen.frag');
+  static const sharpenBlur = ShaderId('assets/shaders/sharpen_blur.frag');
   static const denoise = ShaderId('assets/shaders/denoise.frag');
+  static const denoiseChromaDown = ShaderId('assets/shaders/denoise_chroma_down.frag');
+  static const denoiseChroma = ShaderId('assets/shaders/denoise_chroma.frag');
   static const geometryWarp = ShaderId('assets/shaders/core/geometry_warp.frag');
   static const localApply = ShaderId('assets/shaders/core/local_apply.frag');
   static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
@@ -21,7 +24,10 @@ extension type const ShaderId(String asset) {
   static const v2 = {
     develop,
     sharpen,
+    sharpenBlur,
     denoise,
+    denoiseChromaDown,
+    denoiseChroma,
     geometryWarp,
     localApply,
     dabCoverage,
@@ -44,8 +50,11 @@ extension type const ShaderId(String asset) {
 
 const _floatCounts = <String, int>{
   'assets/shaders/develop.frag': 184,
-  'assets/shaders/sharpen.frag': 11,
-  'assets/shaders/denoise.frag': 11,
+  'assets/shaders/sharpen.frag': 30,
+  'assets/shaders/sharpen_blur.frag': 21,
+  'assets/shaders/denoise.frag': 33,
+  'assets/shaders/denoise_chroma_down.frag': 9,
+  'assets/shaders/denoise_chroma.frag': 28,
   'assets/shaders/core/geometry_warp.frag': 52,
   'assets/shaders/core/local_apply.frag': 137,
   'assets/shaders/raster/dab_coverage.frag': 1360,

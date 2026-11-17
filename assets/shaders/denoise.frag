@@ -1,53 +1,66 @@
-// denoise.frag —— 明度 + 颜色双边降噪（新管线的 DocDenoiseNode：规范空间 C，修饰层之前）
+// denoise.frag —— 明度 + 颜色降噪的最后一步（新管线的 DocDenoiseNode：规范空间 C，修饰层之前）
 //
-// 整层和一块区域画出来的同一个像素逐位相同（阶段 6 子步骤 d）：坐标是**层的像素坐标**（画一块区域时
-// Dart 把画布平移到区域的左上角，FlutterFragCoord 不变），先吸附到像素中心；邻域取样按层的像素下标
-// 显式取最近的纹素（与原来 FilterQuality.none 的 sampler 相同），钳到有效范围，与输入纹理是哪一块无关。
+// 按 shader 审计 Q8 改写（阶段 6 子步骤 e）：
+// - 明度：亮度上的双边滤波，空间核是离散高斯，**按 L0 定**（σ = 1.5 L0 px / 2^k），各 LOD 覆盖同样的 L0 范围；
+// - 颜色：低分辨率上求好的色度（`denoise_chroma_down.frag` → `denoise_chroma.frag`，因子 f）在这里上采样回规范层：
+//   取双线性的 4 个低分辨率邻居，权重 = 双线性权重 × 亮度相似度 × 色度相似度（按亮度 / 强色度边缘引导，彩色边缘
+//   不渗出 f 个像素），归一化；和为 0 时退回双线性。
+// 空间权重由 Dart 算好传入（审计 P4）。
 //
-// 输入
-//   uImage      上一步的图（sRGB 编码，预乘 alpha = 1），是层里 uInRect 那一块。Dart 侧用
-//               FilterQuality.none 绑定
-//   uInRect     uImage 在层里占的像素矩形：x, y = 左上角的下标，z, w = 尺寸（= uImage 的像素尺寸）。
-//               要覆盖输出矩形 ⊕ halo（明度 2 px，颜色 ceil(颜色半径) 个渲染像素），裁到层内
-//   uValidRect  层的有效范围（像素）：left, top, right, bottom。邻域取样钳到它里面——图像边上钳到图像边
-//               （与原来 sampler 的钳边相同），区域边上读 halo 里的邻居
-//   uLuma       明度降噪强度 0..1（5×5 双边，值域 σ 随强度增大）
-//   uColor      颜色降噪强度 0..1（7×7 稀疏双边，半径 4..12 L0 像素）
-//   uLodScale   1 个渲染像素 = 几个 L0 像素（2^k）
+// 整层和一块区域画出来的同一个像素逐位相同（阶段 6 子步骤 d 起）：坐标是**层的像素坐标**（画一块区域时
+// Dart 把画布平移到区域的左上角，FlutterFragCoord 不变），先取 floor 得到下标；取样按层的像素下标取最近的纹素，
+// 钳到有效范围，与输入纹理是哪一块无关。低分辨率网格锚在层的原点（像素 (I, J) ↔ [f·I, f·I + f) × [f·J, f·J + f)）。
+//
+// 输入（按名字绑定）
+//   uImage       上一步的图（sRGB 编码，预乘 alpha = 1），是层里 uInRect 那一块；FilterQuality.none
+//   uInRect      uImage 在层里占的像素矩形：x, y = 左上角的下标，z, w = 尺寸。要包住输出矩形 ⊕ halo
+//                （`denoiseHalo`），裁到层内
+//   uValidRect   层的有效范围（像素）：left, top, right, bottom。邻域取样钳到它里面——图像边上钳到图像边，
+//                区域边上读 halo 里的邻居
+//   uLumaKernel  明度的一维空间权重：uLumaKernel[j / 4][j % 4] = 偏移 j − uLumaTaps 的权重（j = 0..2·uLumaTaps），
+//                二维是乘积
+//   uLumaTaps    明度核的半宽（整数，1..4）
+//   uLumaSigma   明度的值域 σ（亮度，编码值），下限 1e-4
+//   uLuma        明度降噪的混合比例 0..1（0 = 不做）
+//   uChroma      `denoise_chroma.frag` 的结果（12 位的 (Cb, Cr)），是低分辨率层里 uChromaRect 那一块；FilterQuality.none。
+//                uColor = 0 时绑一张占位图、不读
+//   uChromaRect  uChroma 在低分辨率层里占的像素矩形（x, y, 宽, 高）
+//   uLowSize     低分辨率层的尺寸（宽, 高）= ceil(层 / f)
+//   uFactor      f（1、2、4）
+//   uGuide       上采样的引导 σ：x = 亮度差，y = 色度差，下限 1e-4
+//   uColor       颜色降噪的混合比例 0..1（0 = 不做）
 // 输出      (rgb, 1)
 //
-// 坐标约定：像素 (i, j) 覆盖 [i, i+1)，中心 (i+0.5, j+0.5)；位置 p 的最近纹素是 floor(p)。
-// FlutterFragCoord 在 Impeller 上是插值出来的，先吸附到 floor(p) + 0.5（§3.5.22）。
+// 坐标约定：像素 (i, j) 覆盖 [i, i+1)，中心 (i+0.5, j+0.5)；低分辨率像素 I 的中心在规范层的 (I + 0.5)·f。
+// FlutterFragCoord 在 Impeller 上是插值出来的，先取 floor 得到下标（§3.5.22）。
 // 颜色空间：在 **sRGB 编码值**的 YCbCr（BT.709 系数）上做，不先转线性（与改动前相同）。
-// 保护：尺寸下限 1；权重和为 0 时保留中心像素；颜色半径下限 1 个渲染像素；uLodScale 下限 1；
-// 值域 σ 下限 0.004 / 2^k > 0（除数不为 0）；纹素下标钳到有效范围和纹理内；输出钳到 [0, 1]。
+// 保护：尺寸下限 1；值域 / 引导 σ 下限 1e-4；权重和为 0 时保留中心像素（明度）/ 退回双线性（颜色）；
+// 下标钳到有效范围和纹理内；循环上限是常量 9；输出钳到 [0, 1]。
 
 #include <flutter/runtime_effect.glsl>
 precision highp float;
 
 uniform vec4  uInRect;
 uniform vec4  uValidRect;
+uniform vec4  uLumaKernel[3];
+uniform float uLumaTaps;
+uniform float uLumaSigma;
 uniform float uLuma;
+uniform vec4  uChromaRect;
+uniform vec2  uLowSize;
+uniform float uFactor;
+uniform vec2  uGuide;
 uniform float uColor;
-// 新管线（阶段 5b）：1 个渲染像素 = 几个 L0 像素（2^k）。粗 LOD 上的噪声已经被盒式平均降到 1/2^k，
-// 值域 σ 和颜色降噪的半径同样除以 2^k，噪声与 σ 的比例在各 LOD 相同（§3.5.10 的跨 LOD 一致）。
-// 旧管线传 1，与改动前逐位相同
-uniform float uLodScale;
 
 uniform sampler2D uImage;
+uniform sampler2D uChroma;
 
 out vec4 fragColor;
 
-// 层的像素位置 p 处最近的纹素（下标钳到有效范围）
-vec3 fetchNearest(vec2 p) {
-    vec2 idx = clamp(floor(p), uValidRect.xy, max(uValidRect.zw - 1.0, uValidRect.xy));
-    vec2 tsz = max(uInRect.zw, vec2(1.0));
-    vec2 t = clamp(idx - uInRect.xy, vec2(0.0), tsz - vec2(1.0));
-    return texture(uImage, (t + 0.5) / tsz).rgb;
-}
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 vec3 rgb2ycbcr(vec3 c) {
-    float y  = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float y  = luma(c);
     float cb = (c.b - y) * 0.5389 + 0.5;
     float cr = (c.r - y) * 0.6350 + 0.5;
     return vec3(y, cb, cr);
@@ -62,10 +75,40 @@ vec3 ycbcr2rgb(vec3 ycc) {
     return vec3(r, g, b);
 }
 
-void main() {
-    vec2 p = floor(FlutterFragCoord().xy) + 0.5;
+vec2 unpackChroma(vec3 t) {
+    vec3 b = floor(t * 255.0 + 0.5);
+    float loX = floor(b.z / 16.0);
+    float loY = b.z - loX * 16.0;
+    return vec2(b.x * 16.0 + loX, b.y * 16.0 + loY) / 4095.0;
+}
 
-    vec3 centerRgb = fetchNearest(p);
+// 层里下标为 idx 的纹素（下标先钳到有效范围）
+vec3 fetchTexel(vec2 idx) {
+    vec2 i = clamp(idx, uValidRect.xy, max(uValidRect.zw - 1.0, uValidRect.xy));
+    vec2 tsz = max(uInRect.zw, vec2(1.0));
+    vec2 t = clamp(i - uInRect.xy, vec2(0.0), tsz - vec2(1.0));
+    return texture(uImage, (t + 0.5) / tsz).rgb;
+}
+
+// 低分辨率层里下标为 idx 的色度（下标钳到低分辨率层内）
+vec2 fetchLow(vec2 idx) {
+    vec2 i = clamp(idx, vec2(0.0), max(uLowSize - 1.0, vec2(0.0)));
+    vec2 tsz = max(uChromaRect.zw, vec2(1.0));
+    vec2 t = clamp(i - uChromaRect.xy, vec2(0.0), tsz - vec2(1.0));
+    return unpackChroma(texture(uChroma, (t + 0.5) / tsz).rgb);
+}
+
+// 低分辨率像素 cell（已钳到层内）那一块中心 2×2（f = 1 时就是它自己）的平均亮度：上采样的亮度引导
+float guideLuma(vec2 cell, float f) {
+    if (f < 1.5) return luma(fetchTexel(cell));
+    vec2 c = cell * f + (f * 0.5 - 1.0);
+    return 0.25 * (luma(fetchTexel(c)) + luma(fetchTexel(c + vec2(1.0, 0.0))) +
+                   luma(fetchTexel(c + vec2(0.0, 1.0))) + luma(fetchTexel(c + vec2(1.0, 1.0))));
+}
+
+void main() {
+    vec2 idx = floor(FlutterFragCoord().xy);
+    vec3 centerRgb = fetchTexel(idx);
     vec3 centerYcc = rgb2ycbcr(centerRgb);
 
     if (uLuma < 0.001 && uColor < 0.001) {
@@ -73,54 +116,59 @@ void main() {
         return;
     }
 
-    // 明度降噪 5x5
+    // —— 明度：双边，空间核按 L0 定 ——
     float outY = centerYcc.x;
     if (uLuma > 0.001) {
-        float sigmaY = mix(0.004, 0.08, uLuma) / max(uLodScale, 1.0);
-        const float spatialSigma2 = 4.0;
+        float s = max(uLumaSigma, 1e-4);
+        float inv2s2 = 1.0 / (2.0 * s * s);
         float accY = 0.0;
         float sumWY = 0.0;
-        const int R = 2; // 5x5
-        for (int dy = -R; dy <= R; dy++) {
-            for (int dx = -R; dx <= R; dx++) {
-                vec2 off = vec2(float(dx), float(dy));
-                vec3 sYcc = rgb2ycbcr(fetchNearest(p + off));
-                float spatial = exp(-dot(off, off) / (2.0 * spatialSigma2));
-                float dY = sYcc.x - centerYcc.x;
-                float rangeY = exp(-(dY * dY) / (2.0 * sigmaY * sigmaY));
-                float w = spatial * rangeY;
-                accY += sYcc.x * w;
+        // 下标只用循环变量和常量组成（SkSL 的 ES2 规则不允许运行时下标）
+        for (int j = 0; j < 9; j++) {
+            if (float(j) > 2.0 * uLumaTaps) break;
+            float wy = uLumaKernel[j / 4][j - (j / 4) * 4];
+            for (int i = 0; i < 9; i++) {
+                if (float(i) > 2.0 * uLumaTaps) break;
+                float wx = uLumaKernel[i / 4][i - (i / 4) * 4];
+                float y = luma(fetchTexel(idx + vec2(float(i), float(j)) - uLumaTaps));
+                float dY = y - centerYcc.x;
+                float w = wx * wy * exp(-dY * dY * inv2s2);
+                accY += y * w;
                 sumWY += w;
             }
         }
         if (sumWY > 0.0) outY = mix(centerYcc.x, accY / sumWY, uLuma);
     }
 
-    // 颜色降噪
+    // —— 颜色：低分辨率的结果按亮度 / 色度引导上采样 ——
     vec2 outC = centerYcc.yz;
     if (uColor > 0.001) {
-        float sigmaC = mix(0.015, 0.30, uColor) / max(uLodScale, 1.0);
-        // 半径随强度增大 强度满时 ±12 像素（L0）
-        float radius = max(mix(4.0, 12.0, uColor) / max(uLodScale, 1.0), 1.0);
-        float spatialSigma2 = radius * radius * 0.35;
-        vec2 accC = vec2(0.0);
-        float sumWC = 0.0;
-        // 步长随半径增大 7x7 个采样点
-        const int STEPS = 3; // -3..3 = 7 个点每轴
-        float step = radius / float(STEPS);
-        for (int dy = -STEPS; dy <= STEPS; dy++) {
-            for (int dx = -STEPS; dx <= STEPS; dx++) {
-                vec2 off = vec2(float(dx), float(dy)) * step;
-                vec3 sYcc = rgb2ycbcr(fetchNearest(p + off));
-                float spatial = exp(-dot(off, off) / (2.0 * spatialSigma2));
-                vec2 dC = sYcc.yz - centerYcc.yz;
-                float rangeC = exp(-dot(dC, dC) / (2.0 * sigmaC * sigmaC));
-                float w = spatial * rangeC;
-                accC += sYcc.yz * w;
-                sumWC += w;
+        float f = max(uFactor, 1.0);
+        vec2 u = (idx + 0.5) / f - 0.5;
+        vec2 i0 = floor(u);
+        vec2 fr = u - i0;
+        vec2 hiCell = max(uLowSize - 1.0, vec2(0.0));
+        float sy = max(uGuide.x, 1e-4);
+        float sc = max(uGuide.y, 1e-4);
+        vec2 acc = vec2(0.0);
+        float sumW = 0.0;
+        vec2 accB = vec2(0.0);
+        for (int b = 0; b < 2; b++) {
+            for (int a = 0; a < 2; a++) {
+                vec2 o = vec2(float(a), float(b));
+                vec2 cell = clamp(i0 + o, vec2(0.0), hiCell);
+                float bil = (a == 0 ? 1.0 - fr.x : fr.x) * (b == 0 ? 1.0 - fr.y : fr.y);
+                vec2 c = fetchLow(cell);
+                float dY = centerYcc.x - guideLuma(cell, f);
+                vec2 dC = centerYcc.yz - c;
+                float w = bil * exp(-dY * dY / (2.0 * sy * sy)) * exp(-dot(dC, dC) / (2.0 * sc * sc));
+                acc += c * w;
+                sumW += w;
+                accB += c * bil;
             }
         }
-        if (sumWC > 0.0) outC = mix(centerYcc.yz, accC / sumWC, uColor);
+        vec2 filtered = sumW > 1e-6 ? acc / sumW : accB;
+        outC = mix(centerYcc.yz, filtered, uColor);
     }
 
     vec3 outRgb = ycbcr2rgb(vec3(outY, outC));

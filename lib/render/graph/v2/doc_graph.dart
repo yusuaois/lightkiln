@@ -105,7 +105,7 @@ final class DocDenoiseNode extends DocNode {
   @override
   int get fp => Object.hash(luma, color);
   @override
-  Set<ShaderId> get shaders => const {ShaderId.denoise};
+  Set<ShaderId> get shaders => const {ShaderId.denoise, ShaderId.denoiseChromaDown, ShaderId.denoiseChroma};
 }
 
 /// 修饰层的一段（§3.1.8 依赖分段）：段里的笔画都读「段输入」，读取区域与同段更早笔画的目标
@@ -318,7 +318,7 @@ final class DocSharpenNode extends DocNode {
   @override
   int get fp => Object.hash(amount, radius, masking);
   @override
-  Set<ShaderId> get shaders => const {ShaderId.sharpen};
+  Set<ShaderId> get shaders => const {ShaderId.sharpen, ShaderId.sharpenBlur};
 }
 
 /// 只从文档构建的渲染图（按执行顺序的节点列表 + 各截断点的位置）
