@@ -35,6 +35,7 @@ import '../services/lens/lensfun_database.dart';
 import '../services/lens/lensfun_update_service.dart';
 import '../services/app/app_settings.dart';
 import '../services/app/update_service.dart';
+import '../services/app/user_error.dart';
 import '../state/providers.dart';
 import '../widgets/app/app_exit_guard.dart';
 import '../widgets/develop/horizontal_adjustment_panel.dart';
@@ -1071,12 +1072,15 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     List<String> paths,
     void Function(double, String) updateProgress,
   ) async {
+    // 正在解码的那一张：解码失败时提示里要带文件名
+    String? decoding;
     try {
       // 阶段 1：解码图片（0%~kProgressDecodeEnd）
       debugPrint('[HDR] Merging ${paths.length} images');
       final images = <Uint8List>[];
       late int w, h;
       for (int i = 0; i < paths.length; i++) {
+        decoding = paths[i];
         updateProgress(
           kProgressDecodeEnd * i / paths.length,
           tr('hdrMergeDecoding', args: ['${i + 1}', '${paths.length}']),
@@ -1108,6 +1112,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
         images.add(Uint8List.fromList(pixels));
         debugPrint('[HDR] Image ${i + 1} ready, ${pixels.length} bytes');
       }
+      decoding = null;
       updateProgress(kProgressDecodeEnd, tr('hdrMergeFusing'));
 
       // 阶段 2：Isolate 对齐 + 融合（kProgressDecodeEnd~kProgressFusionEnd）
@@ -1228,7 +1233,13 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
       debugPrint('[HDR] Execute failed: $e');
       debugPrint('[HDR] Stack: $st');
       if (mounted) Navigator.of(context).pop();
-      _snack(tr('hdrMergeFailed'));
+      // 某一张用的是不支持的压缩格式：说明是哪一张、什么原因；其余的失败照旧
+      final failed = decoding;
+      _snack(
+        e is RawUnsupportedCompressionException && failed != null
+            ? userErrorText(e, path: failed)
+            : tr('hdrMergeFailed'),
+      );
     }
   }
 

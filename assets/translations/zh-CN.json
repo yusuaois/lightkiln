@@ -4,6 +4,7 @@
   "cubeFailed": "请选择有效的 .cube 格式文件",
   "LUTFailed": "LUT 加载失败",
   "decodeFailed": "解码失败",
+  "rawUnsupportedCompression": "{}：不支持这种压缩格式（{}）",
   "loadFailed": "无法加载{}",
   "unload": "未加载",
   "exportImage": "导出图像",

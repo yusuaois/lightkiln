@@ -228,8 +228,30 @@ class RawDecodeException implements Exception {
   final int code;
   final String message;
   RawDecodeException(this.code, this.message);
+
+  /// 原生侧的错误码和说明 → 异常（[kRawErrUnsupportedCompression] 是 [RawUnsupportedCompressionException]）
+  factory RawDecodeException.of(int code, String message) => code == kRawErrUnsupportedCompression
+      ? RawUnsupportedCompressionException(message)
+      : RawDecodeException(code, message);
+
   @override
   String toString() => 'RawDecodeException($code): $message';
+}
+
+/// `E4PIX_ERR_UNSUPPORTED_COMPRESSION`（native/raw_bridge/include/e4pix_raw.h）
+const int kRawErrUnsupportedCompression = -1003;
+
+/// LibRaw 认得这个文件，但不支持它用的压缩格式（例：Nikon Z 8 / Z 9 / Z f 的高效压缩 HE / HE*）。
+/// 文件本身没有坏：缩略图、元数据都读得出来，只是解不出像素。界面上按「文件名 + 不支持这种压缩格式」提示
+/// （`userErrorMessage`），不是笼统的解码失败
+class RawUnsupportedCompressionException extends RawDecodeException {
+  RawUnsupportedCompressionException(String compression) : super(kRawErrUnsupportedCompression, compression);
+
+  /// 压缩格式的名字（原生侧给的，英文），例如 `Nikon High Efficiency (HE / HE*)`
+  String get compression => message;
+
+  @override
+  String toString() => 'Unsupported RAW compression: $compression';
 }
 
 class RawBridge {
@@ -403,13 +425,17 @@ class RawBridge {
     }
   }
 
+  /// 测试用：原生侧返回的结构 → 解码结果或异常（与各解码入口走的是同一段）
+  @visibleForTesting
+  static RawDecodedImage debugConvertResult(E4pixDecodeResult r) => _convertResult(r, isMetadataOnly: true);
+
   static RawDecodedImage _convertResult(
     E4pixDecodeResult r, {
     bool isThumb = false,
     bool isMetadataOnly = false,
   }) {
     if (r.errorCode != 0) {
-      throw RawDecodeException(
+      throw RawDecodeException.of(
         r.errorCode,
         _readFixedCString(r.errorMessageBytes, 256),
       );

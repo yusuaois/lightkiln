@@ -15,6 +15,7 @@ import '../../core/geometry/view_transform.dart';
 import '../../core/document/document.dart';
 import '../../core/models/geometry_adapter.dart';
 import '../../screens/folder_import_screen.dart';
+import '../../services/app/user_error.dart';
 import '../../state/providers.dart';
 import 'color_picker_overlay.dart';
 import 'crop_overlay.dart';
@@ -50,7 +51,8 @@ class PreviewArea extends ConsumerWidget {
         icon: Icons.warning_amber_rounded,
         color: AppColors.semanticWarning,
         title: tr("decodeFailed"),
-        body: e.toString(),
+        // 认识的错误（不支持的压缩格式）给出「文件名 + 原因」，其余的原样显示
+        body: userErrorText(e, path: ref.watch(activeFilePathProvider)),
       ),
       data: (state) {
         if (state == null) return _buildEmpty(context, ref);

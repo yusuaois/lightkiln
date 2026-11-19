@@ -145,6 +145,45 @@ namespace
         return true;
     }
 
+    // LibRaw 认得这个文件（open 成功，相机在支持列表里），但没有它用的压缩格式的解码器：load_raw 是一个只会抛
+    // LIBRAW_EXCEPTION_UNSUPPORTED_FORMAT 的占位函数，unpack() 因此返回 LIBRAW_FILE_UNSUPPORTED，说明是
+    // 「Unsupported file format or not RAW file」，和「根本不是 RAW」是同一句话。get_decoder_info 在 unpack 之前
+    // 就能看出来（decoder_flags 带 LIBRAW_DECODER_UNSUPPORTED_FORMAT）。LibRaw 0.22 里有三种：
+    //   nikon_he_load_raw             Nikon Z 8 / Z 9 / Z f / Z6III 的高效压缩（HE / HE*：TicoRAW，基于 JPEG XS；
+    //                                 tiff.cpp 按原始数据开头的 ff 10 ff 50 认出来）
+    //   jxl_dng_load_raw_placeholder  JPEG XL 压缩的 DNG（要 Adobe DNG SDK，我们没有编进来）
+    //   vc5_dng_load_raw_placeholder  GoPro 的 VC-5 DNG（要 GPR SDK，同上）
+    // 返回压缩格式的名字（给用户看的，英文）；解码器支持这个文件时返回 nullptr。open_file 之后调用
+    const char *unsupported_compression(LibRaw &raw)
+    {
+        libraw_decoder_info_t info;
+        std::memset(&info, 0, sizeof(info));
+        if (raw.get_decoder_info(&info) != LIBRAW_SUCCESS)
+            return nullptr;
+        if (!(info.decoder_flags & LIBRAW_DECODER_UNSUPPORTED_FORMAT))
+            return nullptr;
+        const char *name = info.decoder_name ? info.decoder_name : "";
+        if (std::strstr(name, "nikon_he"))
+            return "Nikon High Efficiency (HE / HE*)";
+        if (std::strstr(name, "jxl_dng"))
+            return "JPEG XL DNG";
+        if (std::strstr(name, "vc5_dng"))
+            return "GoPro VC-5 DNG";
+        // 以后 LibRaw 新加的占位解码器：报它的名字（静态字符串）
+        return name[0] ? name : "unknown";
+    }
+
+    // 文件用的是不支持的压缩格式时把它写进 [result]（E4PIX_ERR_UNSUPPORTED_COMPRESSION，说明是格式的名字），
+    // 返回 true：调用方不必再 unpack
+    bool reject_unsupported_compression(LibRaw &raw, E4pixDecodeResult *result)
+    {
+        const char *compression = unsupported_compression(raw);
+        if (!compression)
+            return false;
+        set_error(result, E4PIX_ERR_UNSUPPORTED_COMPRESSION, compression);
+        return true;
+    }
+
     void copy_metadata(LibRaw &raw, E4pixDecodeResult *r)
     {
         const auto &d = raw.imgdata;
@@ -251,6 +290,12 @@ namespace
         if (!open_file(raw, path, stream, result))
             return result;
         int err = 0;
+
+        if (reject_unsupported_compression(raw, result))
+        {
+            raw.recycle();
+            return result;
+        }
 
         fill_s0(raw, result);
         configure_for_develop(raw, half_size, output_bps, quality);
@@ -457,6 +502,12 @@ extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
     if (!open_file(raw, path, stream, result))
         return result;
     int err = 0;
+
+    if (reject_unsupported_compression(raw, result))
+    {
+        raw.recycle();
+        return result;
+    }
 
     fill_s0(raw, result);
     // 仅 unpack（不解码），读取元数据后即可获取 lens 信息
