@@ -71,17 +71,13 @@ class WatermarkExporter {
       showExif: exifStr != null,
     );
 
-    // ── 2. 导出缩放因子 ──
+    // ── 2. 导出缩放因子、原图的位置（整像素） ──
     final scale = geometry.exportScale(w);
-    final exportSize = geometry.exportCanvasSize(w);
-    final cw = exportSize.width.ceil();
-    final ch = exportSize.height.ceil();
-    final imageDst = ui.Rect.fromLTWH(
-      geometry.imageRect.left * scale,
-      geometry.imageRect.top * scale,
-      geometry.imageRect.width * scale,
-      geometry.imageRect.height * scale,
-    );
+    final placement = imagePlacement(geometry, w, h);
+    final (cw, ch) = _canvasSize(geometry, w, placement);
+    final imageDst = placement.toRect();
+    // 原图不缩放：逐像素拷贝（最近邻 1:1），不重采样
+    final oneToOne = placement.width == w && placement.height == h;
     dev.log(
       '══╣ WatermarkExport Geometry Dump ╠══\n'
       '  inputImageSize        = $w×$h\n'
@@ -117,6 +113,7 @@ class WatermarkExporter {
         canvasW: cw,
         canvasH: ch,
         imageDst: imageDst,
+        imageOneToOne: oneToOne,
         logo: logoImg,
         exif: exifPara,
         background: bgBlur ?? customBg,
@@ -137,8 +134,8 @@ class WatermarkExporter {
               math.max(256, (kWatermarkTileEdge * shrink).floor()),
             ),
           );
-      // 重采样读到的邻域（原图像素）：三次核 2 个纹素；缩小时带 mipmap 的后端按缩小倍数放大
-      final margin = (2 / shrink).ceil() + 2;
+      // 重采样读到的邻域（原图像素）：三次核 2 个纹素；缩小时带 mipmap 的后端按缩小倍数放大。1:1 拷贝不读邻域
+      final margin = oneToOne ? 0 : (2 / shrink).ceil() + 2;
       // 缩小时把每块用到的原图对齐到 16 的整倍数：各块的 mipmap 落在同一个网格上，相邻两块在接缝两边取到的是
       // 同一组平均值
       final align = shrink < 1 ? 16 : 1;
@@ -221,6 +218,48 @@ class WatermarkExporter {
       customBg?.dispose();
       logoImg?.dispose();
     }
+  }
+
+  /// 原图在导出画布上的位置：**整像素**（左上角、宽高都四舍五入）。
+  ///
+  /// 参考布局换算过来的位置一般是小数（边框宽 × 缩放因子）。画在小数位置上时整幅原图都要重采样（原图缩放
+  /// 1.0 时也是，比不带水印的导出软），四条直边各有一行半透明的像素。对齐之后：缩放 1.0 时宽高就是原图的
+  /// 宽高，[composite] 用最近邻 1:1 画，照片区域与不带水印的导出逐位相同；其他缩放下四条直边落在像素边界上，
+  /// 没有半透明的边。位置最多挪半个像素，宽高各最多差半个像素
+  static TileRect imagePlacement(WatermarkGeometry geometry, int imageWidth, int imageHeight) {
+    final scale = geometry.exportScale(imageWidth);
+    // 参考布局里原图的宽高 × scale 就是原图的宽高 × imageScale；直接用后者，1.0 时没有浮点误差
+    return TileRect.fromLTWH(
+      (geometry.imageRect.left * scale).round(),
+      (geometry.imageRect.top * scale).round(),
+      math.max(1, (imageWidth * geometry.imageScale).round()),
+      math.max(1, (imageHeight * geometry.imageScale).round()),
+    );
+  }
+
+  /// 导出画布的宽高：参考画布 × 缩放因子向上取整，并且装得下取整后的原图
+  static (int, int) _canvasSize(WatermarkGeometry geometry, int imageWidth, TileRect placement) {
+    final size = geometry.exportCanvasSize(imageWidth);
+    return (math.max(size.width.ceil(), placement.right), math.max(size.height.ceil(), placement.bottom));
+  }
+
+  /// [composite] 对一张 [width]×[height] 的图用的布局：画布的宽高、原图在画布上的位置（测试用）
+  @visibleForTesting
+  static ({int canvasWidth, int canvasHeight, TileRect image}) debugLayout({
+    required int width,
+    required int height,
+    required WatermarkConfig config,
+    required RawMetadata? metadata,
+  }) {
+    final geometry = WatermarkGeometry.compute(
+      imageAspectRatio: width / height,
+      config: config,
+      hasLogo: watermarkHasLogo(config),
+      showExif: resolveWatermarkExif(config, metadata) != null,
+    );
+    final placement = imagePlacement(geometry, width, height);
+    final (cw, ch) = _canvasSize(geometry, width, placement);
+    return (canvasWidth: cw, canvasHeight: ch, image: placement);
   }
 
   /// 画布一个方向上（长 [size]）块的边界：0、…、[size]，每块不超过 [edge]，并且**没有边界落在圆角的范围里**
@@ -401,8 +440,11 @@ class _Layers {
   final double scale;
   final int canvasW, canvasH;
 
-  /// 原图在画布上的位置
+  /// 原图在画布上的位置（整像素，[WatermarkExporter.imagePlacement]）
   final ui.Rect imageDst;
+
+  /// 原图不缩放：[imageDst] 的宽高就是原图的宽高，1:1 画、不重采样
+  final bool imageOneToOne;
   final ui.Image? logo;
 
   /// 已经排好版的 EXIF 段落
@@ -418,6 +460,7 @@ class _Layers {
     required this.canvasW,
     required this.canvasH,
     required this.imageDst,
+    required this.imageOneToOne,
     required this.logo,
     required this.exif,
     required this.background,
@@ -475,7 +518,8 @@ class _Layers {
         part,
         ui.Rect.fromLTWH(0, 0, part.width.toDouble(), part.height.toDouble()),
         partDst!,
-        ui.Paint()..filterQuality = ui.FilterQuality.high,
+        // 1:1 时 partDst 与这部分原图一样大、落在整像素上：最近邻就是逐像素拷贝
+        ui.Paint()..filterQuality = imageOneToOne ? ui.FilterQuality.none : ui.FilterQuality.high,
       );
       cvs.restore();
     }
