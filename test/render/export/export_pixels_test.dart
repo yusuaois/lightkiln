@@ -1,0 +1,80 @@
+// 导出的 CPU 缓冲（堆外）：按矩形读写、越界报错、释放、另一个 isolate 按地址读
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/render/export/export_pixels.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+
+void main() {
+  test('writeRect / readRect：写进去的矩形原样读出来，别处不动', () {
+    final px = ExportPixels.allocate(7, 5);
+    addTearDown(px.dispose);
+    px.bytes.fillRange(0, px.lengthInBytes, 9);
+    const rect = TileRect(2, 1, 6, 4);
+    final data = Uint8List.fromList([for (var i = 0; i < rect.area * 4; i++) (i * 7 + 3) & 255]);
+    px.writeRect(rect, data);
+    expect(px.readRect(rect), data);
+    final all = px.bytes;
+    for (var y = 0; y < 5; y++) {
+      for (var x = 0; x < 7; x++) {
+        final inside = x >= 2 && x < 6 && y >= 1 && y < 4;
+        if (!inside) expect(all.sublist((y * 7 + x) * 4, (y * 7 + x) * 4 + 4), [9, 9, 9, 9]);
+      }
+    }
+    expect(px.readRect(const TileRect(0, 0, 7, 5)), all);
+  });
+
+  test('越界、尺寸不符时报错', () {
+    final px = ExportPixels.allocate(4, 4);
+    addTearDown(px.dispose);
+    expect(() => px.writeRect(const TileRect(2, 2, 5, 4), Uint8List(3 * 2 * 4)), throwsArgumentError);
+    expect(() => px.writeRect(const TileRect(-1, 0, 1, 1), Uint8List(2 * 4)), throwsArgumentError);
+    expect(() => px.writeRect(const TileRect(0, 0, 2, 2), Uint8List(15)), throwsArgumentError);
+    expect(() => px.readRect(const TileRect(0, 0, 4, 5)), throwsArgumentError);
+    expect(() => ExportPixels.allocate(0, 3), throwsArgumentError);
+    expect(() => ExportPixels.copyOf(Uint8List(7), 1, 2), throwsArgumentError);
+  });
+
+  test('dispose：可以重复调用，之后不能再取像素；计数回到原值', () {
+    final before = ExportPixels.debugLiveCount;
+    final px = ExportPixels.copyOf(Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]), 2, 1);
+    expect(ExportPixels.debugLiveCount, before + 1);
+    expect(px.bytes, [1, 2, 3, 4, 5, 6, 7, 8]);
+    px.dispose();
+    px.dispose();
+    expect(px.isDisposed, isTrue);
+    expect(ExportPixels.debugLiveCount, before);
+    expect(() => px.bytes, throwsStateError);
+  });
+
+  test('另一个 isolate 按地址直接读写（不拷贝），不负责释放', () async {
+    final before = ExportPixels.debugLiveCount;
+    final px = ExportPixels.allocate(100, 50);
+    addTearDown(px.dispose);
+    final bytes = px.bytes;
+    for (var i = 0; i < bytes.length; i++) {
+      bytes[i] = i & 255;
+    }
+    final address = px.address;
+    final sum = await Isolate.run(() {
+      final view = ExportPixels.view(address, 100, 50);
+      final b = view.bytes;
+      var s = 0;
+      for (final v in b) {
+        s += v;
+      }
+      b[0] = 77;
+      view.dispose(); // view 不释放内存
+      return s;
+    });
+    var expected = 0;
+    for (var i = 0; i < 100 * 50 * 4; i++) {
+      expected += i & 255;
+    }
+    expect(sum, expected);
+    expect(px.bytes[0], 77, reason: 'isolate 里写的是同一块内存');
+    expect(ExportPixels.debugLiveCount, before + 1);
+  });
+}

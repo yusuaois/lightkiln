@@ -1,0 +1,112 @@
+// PNG 编码器（阶段 6 子步骤 f：导出的整幅图在 CPU 缓冲里，自己编码）：
+// - 引擎解码出来的像素与输入相同（不透明的写成 RGB，带透明度的写成 RGBA、按预乘还原）；
+// - 文件结构：签名、IHDR、sRGB、IDAT…、IEND，每块的 CRC 正确（image 包也能解）；
+// - 各种尺寸（1×1、宽度不是 4 的倍数、行数超过一个条带、输出超过一个 IDAT 块）。
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:archive/archive.dart' show getCrc32;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img_pkg;
+
+import 'package:e4pix/render/export/png_encoder.dart';
+
+Uint8List _pixels(int w, int h, {required bool opaque, int seed = 5, bool noise = false}) {
+  final rnd = math.Random(seed);
+  final px = Uint8List(w * h * 4);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final o = (y * w + x) * 4;
+      final a = opaque ? 255 : (x * 255 ~/ math.max(1, w - 1));
+      // 预乘：颜色不超过 alpha
+      for (var c = 0; c < 3; c++) {
+        final v = noise ? rnd.nextInt(256) : (x * (c + 3) + y * (5 - c) + rnd.nextInt(6)) & 255;
+        px[o + c] = v * a ~/ 255;
+      }
+      px[o + 3] = a;
+    }
+  }
+  return px;
+}
+
+/// 解析 PNG 的块：(类型, 数据)；顺便核对每块的 CRC
+List<(String, Uint8List)> _chunks(Uint8List png) {
+  expect(png.sublist(0, 8), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  final bd = ByteData.sublistView(png);
+  final out = <(String, Uint8List)>[];
+  var pos = 8;
+  while (pos < png.length) {
+    final n = bd.getUint32(pos);
+    final type = String.fromCharCodes(png.sublist(pos + 4, pos + 8));
+    final data = png.sublist(pos + 8, pos + 8 + n);
+    expect(bd.getUint32(pos + 8 + n), getCrc32(png.sublist(pos + 4, pos + 8 + n)), reason: '$type 的 CRC');
+    out.add((type, data));
+    pos += 12 + n;
+  }
+  expect(pos, png.length);
+  return out;
+}
+
+Future<Uint8List> _engineDecode(Uint8List png, int w, int h) async {
+  final codec = await ui.instantiateImageCodec(png);
+  final image = (await codec.getNextFrame()).image;
+  try {
+    expect((image.width, image.height), (w, h));
+    return (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+  } finally {
+    image.dispose();
+    codec.dispose();
+  }
+}
+
+void main() {
+  test('不透明：写成 RGB，引擎解码出来逐字节相同', () async {
+    for (final (w, h) in [(1, 1), (3, 2), (17, 5), (250, 70), (64, 129)]) {
+      final px = _pixels(w, h, opaque: true);
+      final png = encodePng(px, w, h);
+      final chunks = _chunks(png);
+      expect(chunks.first.$1, 'IHDR');
+      final ihdr = ByteData.sublistView(chunks.first.$2);
+      expect([ihdr.getUint32(0), ihdr.getUint32(4)], [w, h]);
+      expect(chunks.first.$2.sublist(8), [8, 2, 0, 0, 0], reason: '8 位、RGB、非隔行');
+      expect(chunks[1].$1, 'sRGB');
+      expect(chunks[1].$2, [0]);
+      expect(chunks.last.$1, 'IEND');
+      expect(chunks.skip(2).take(chunks.length - 3).every((c) => c.$1 == 'IDAT'), isTrue);
+      expect(await _engineDecode(png, w, h), px, reason: '$w×$h');
+      final viaPkg = img_pkg.decodePng(png)!;
+      expect((viaPkg.width, viaPkg.height, viaPkg.numChannels), (w, h, 3));
+    }
+  });
+
+  test('带透明度：写成 RGBA（非预乘），解码回预乘后每个通道最多差 1 级', () async {
+    const w = 200, h = 40;
+    final px = _pixels(w, h, opaque: false);
+    final png = encodePng(px, w, h);
+    expect(_chunks(png).first.$2.sublist(8), [8, 6, 0, 0, 0]);
+    final back = await _engineDecode(png, w, h);
+    var maxDiff = 0;
+    for (var i = 0; i < px.length; i++) {
+      maxDiff = math.max(maxDiff, (px[i] - back[i]).abs());
+      if (i % 4 == 3) expect(back[i], px[i], reason: 'alpha 要原样');
+    }
+    expect(maxDiff, lessThanOrEqualTo(1));
+  });
+
+  test('压不动的内容：输出超过一个 IDAT 块、各级别都能解', () async {
+    const w = 700, h = 600;
+    final px = _pixels(w, h, opaque: true, noise: true);
+    for (final level in [1, 4, 9]) {
+      final png = encodePng(px, w, h, level: level);
+      if (level == 4) {
+        expect(_chunks(png).where((c) => c.$1 == 'IDAT').length, greaterThan(1));
+      }
+      expect(await _engineDecode(png, w, h), px, reason: '级别 $level');
+    }
+  });
+
+  test('尺寸与像素数不符时报错', () {
+    expect(() => encodePng(Uint8List(15), 2, 2), throwsArgumentError);
+  });
+}

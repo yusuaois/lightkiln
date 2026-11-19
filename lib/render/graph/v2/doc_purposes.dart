@@ -67,8 +67,8 @@ class DocPurposeSpec {
   /// 渲染之后还有导出阶段（超分 → 水印 → 编码），写进清单
   final bool exportStages;
 
-  /// 区域规则：可以只请求输出层的若干 tile（`DocRenderExecutor.renderTiles`）。其余用途只有整图
-  /// （导出在阶段 6 子步骤 f 改成逐 tile 流式）
+  /// 区域规则：可以只请求输出层的一部分——若干 tile（`DocRenderExecutor.renderTiles`，超清预览）或分批的
+  /// 矩形（`DocRenderExecutor.renderRegions`，导出逐块渲染）。其余用途只有整图
   final bool tiles;
 
   const DocPurposeSpec({
@@ -107,6 +107,7 @@ const Map<DocPurpose, DocPurposeSpec> docPurposeTable = {
     space: GeoSpace.output,
     lod: OutLodFull(),
     exportStages: true,
+    tiles: true,
   ),
   DocPurpose.thumbnail: DocPurposeSpec(
     tap: DocTapKind.full,

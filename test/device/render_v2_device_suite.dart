@@ -32,8 +32,13 @@
 //                FlutterFragCoord 不是精确的像素中心，这一组只有在真机上才查得到
 //   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
 //                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率
+//   export       导出逐块渲染（阶段 6 子步骤 f）：逐块 ≡ 整图、导出 ≡ 预览（同一 LOD）逐位相同；分批不重复计算；
+//                取消 / 失败后缓冲和图都已释放；输出超过最大纹理边长也能导出；水印 / 边框按块合成（块怎么分
+//                结果都一样、画布超过最大纹理边长）
 import 'package:flutter_test/flutter_test.dart';
 
+import '../render/export/export_blocks_test.dart' as export_blocks;
+import '../render/export/watermark_tiles_test.dart' as watermark_tiles;
 import '../render/v2/alignment_matrix_test.dart' as alignment;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
@@ -72,7 +77,13 @@ const _groups = <String, void Function()>{
   'develop': _develop,
   'rasterApi': raster_api.main,
   'seam': _seam,
+  'export': _export,
 };
+
+void _export() {
+  group('blocks', export_blocks.main);
+  group('watermark', watermark_tiles.main);
+}
 
 void _develop() {
   group('hsl', hsl.main);

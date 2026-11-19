@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer' as dev;
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -18,12 +19,16 @@ import '../../core/models/watermark_config.dart';
 import '../../native/raw_bridge.dart';
 import '../../services/image/image_loader.dart';
 import '../../services/image/source_probe.dart';
+import '../gpu_limits.dart';
 import '../graph/shader_registry.dart';
 import '../graph/v2/doc_executor.dart';
 import '../graph/v2/doc_purposes.dart';
 import '../pixel_convert.dart';
+import '../tiles/tile_id.dart';
 import 'exif_writer.dart';
+import 'export_pixels.dart';
 import 'export_template.dart';
+import 'png_encoder.dart';
 import 'watermark_exporter.dart';
 
 enum ExportFormat { png, jpeg }
@@ -37,12 +42,13 @@ extension ExportFormatExt on ExportFormat {
 
 typedef ExportProgress = void Function(double fraction, String stage);
 
-/// 水印边框合成（[WatermarkExporter.composite] 的签名）
+/// 水印边框合成（[WatermarkExporter.composite] 的签名）：[image] 不由它释放，返回新分配的画布
 typedef WatermarkCompositor =
-    Future<ui.Image> Function({
-      required ui.Image fullResImage,
+    Future<ExportPixels> Function({
+      required ExportPixels image,
       required WatermarkConfig config,
       required RawMetadata? metadata,
+      bool Function()? isCancelled,
     });
 
 /// 取消检查回调：返回 true 表示该任务已被取消，应中止
@@ -55,17 +61,37 @@ class ExportCancelledException implements Exception {
   String toString() => 'ExportCancelledException';
 }
 
+/// 导出逐块渲染时一块的边长上限（输出层的像素）。
+///
+/// 手机（2304FPN6DC，Impeller）上量的（`docs/plan/06-stage6-plan.md`「6f 的选型」）：成本由 pass 数和笔画的
+/// draw 数决定，不是像素数。512 的 tile 每块都要把十几个 pass 跑一遍，24MP 带 500 笔的文档 6.9–7.3 s；2048 的
+/// 块 2.9 s，比整图一次渲染（3.1–3.4 s）还快，可用内存只降 0.3–0.5 GB（整图降 1.4–1.6 GB，2000 笔时整图直接
+/// 失败）；4096 的块不更快，内存多用两倍
+const int kExportBlockEdge = 2048;
+
 /// 全分辨率导出
 ///
 /// 解码 → 转 8-bit sRGB → [DocPurpose.export] 渲染（与预览同一张渲染图）→ 超分 → 水印 → 编码 →
 /// 写文件。任何一步失败整个任务失败，不导出缺效果的图
 ///
+/// 渲染逐块进行（阶段 6 子步骤 f）：输出层分成不超过 [kExportBlockEdge] 的块，每块渲染完读回、拷进一块 CPU
+/// 缓冲（[ExportPixels]），显存里除了源图只有一块的中间结果；之后的超分、水印、编码都在这块缓冲上做，不再有
+/// 整幅输出那么大的纹理，所以输出可以超过 GPU 的最大纹理边长。任何一块失败整次导出失败，不会写出拼了一半的图
+///
 /// LUT、曲线：执行器按文档里的 LUT 名和曲线解析
 ///
-/// 中断：[isCancelled] 在各阶段之间检查；命中则抛 [ExportCancelledException]
-/// 中断粒度为阶段间（解码后 / 渲染后 / 编码后），最坏等当前阶段结束
+/// 中断：[isCancelled] 在各阶段之间、渲染的节点之间、水印的块之间检查；命中则抛 [ExportCancelledException]。
+/// 取消、失败时中间结果（源图、块的纹理、CPU 缓冲）都已释放
 class Exporter {
   Exporter._();
+
+  /// 测试用：代替 [kExportBlockEdge]（小图上也能测到多块）。null = 按常量和最大纹理边长
+  @visibleForTesting
+  static int? debugBlockEdge;
+
+  /// 上一次 [renderPixels] 分了几块（测试用）
+  @visibleForTesting
+  static int debugLastBlocks = 0;
 
   static void _checkCancel(CancelCheck? isCancelled) {
     if (isCancelled?.call() ?? false) throw const ExportCancelledException();
@@ -109,10 +135,11 @@ class Exporter {
       grid =
           meta.standardSourceInfo() ?? SourceInfo(image.width, image.height);
     } else {
-      final raw = await RawBridge.decodeFull(inputPath);
+      // 解码和 16 位 → 8 位 sRGB 的转换在同一个后台 isolate 里做：16 位的解码结果（61MP 是 366 MB）不传回来
+      final raw = await PixelConvert.decodeFullRgba8(inputPath);
       metadata = raw.metadata;
       onProgress?.call(0.40, tr('exportTransformingColorSpace'));
-      sourceImage = await PixelConvert.rawToImage(raw);
+      sourceImage = await PixelConvert.imageOf(raw);
       grid =
           metadata.rawSourceInfo(
             librawVersion: SourceProbe.librawVersion(),
@@ -124,16 +151,18 @@ class Exporter {
     var doc = document ?? EditDocument.original(grid);
     if (!doc.source.sameGrid(grid)) doc = doc.retarget(grid);
 
-    final DocRenderResult result;
+    final ({ExportPixels pixels, DocManifest manifest}) result;
     try {
       _checkCancel(isCancelled); // 解码后检查点
-      onProgress?.call(0.80, tr('exportRenderingImage'));
-      result = await DocRenderExecutor(shaders).render(
-        DocRenderRequest(
-          document: doc,
-          purpose: DocPurpose.export,
-          source: CanonicalSource(sourceImage, doc.source),
-        ),
+      final stage = tr('exportRenderingImage');
+      onProgress?.call(_kRenderStart, stage);
+      result = await renderPixels(
+        shaders: shaders,
+        document: doc,
+        source: CanonicalSource(sourceImage, doc.source),
+        isCancelled: isCancelled,
+        onBlock: (done, total) =>
+            onProgress?.call(_kRenderStart + (_kRenderEnd - _kRenderStart) * done / total, stage),
       );
     } finally {
       // 源图渲染后即可释放
@@ -147,7 +176,7 @@ class Exporter {
       '导出清单与预览清单不一致：${result.manifest}',
     );
     return _finish(
-      output: result.image,
+      output: result.pixels,
       srEnabled: doc.output.srEnabled,
       onStages: (stages) {
         final manifest = result.manifest.withOutputStages(stages);
@@ -171,9 +200,76 @@ class Exporter {
     );
   }
 
+  /// 进度条上渲染阶段占的一段
+  static const _kRenderStart = 0.45;
+  static const _kRenderEnd = 0.80;
+
+  /// [document] 的导出渲染（[DocPurpose.export]，全尺寸）：逐块渲染，结果在一块 CPU 缓冲里（调用方释放）。
+  ///
+  /// 输出层均分成不超过 [kExportBlockEdge] 的块（[TileLayer.blocks]），每块一批
+  /// （[DocRenderExecutor.renderRegions]）：规范空间的节点只算这一块要读的区域，画笔覆盖率在这一块的区域上
+  /// 光栅化一次，修饰层的笔画补丁在块与块之间留着（每笔只算一次）。每个像素与整图一次渲染
+  /// （[DocRenderExecutor.render]）逐位相同。
+  ///
+  /// [isCancelled] 命中时抛 [ExportCancelledException]；任何一块失败时异常原样抛出。两种情况下缓冲和显存里的
+  /// 中间结果都已释放。[onBlock]：每渲染完一块调用一次
+  static Future<({ExportPixels pixels, DocManifest manifest})> renderPixels({
+    required ShaderRegistry shaders,
+    required EditDocument document,
+    required CanonicalSource source,
+    CancelCheck? isCancelled,
+    void Function(int done, int total)? onBlock,
+    @visibleForTesting int? debugOutputLod,
+  }) async {
+    final layer = TileLayer.output(document.chain.outputSize, debugOutputLod ?? 0);
+    final blocks = layer.blocks(await _blockEdge());
+    debugLastBlocks = blocks.length;
+    final executor = DocRenderExecutor(shaders);
+    final pixels = ExportPixels.allocate(layer.bounds.width, layer.bounds.height);
+    try {
+      var done = 0;
+      final manifest = await executor.renderRegions(
+        DocRenderRequest(
+          document: document,
+          purpose: DocPurpose.export,
+          source: source,
+          isCancelled: isCancelled,
+          // 测试钩子原样传下去
+          // ignore: invalid_use_of_visible_for_testing_member
+          debugOutputLod: debugOutputLod,
+        ),
+        [for (final b in blocks) [b]],
+        (rect, image) async {
+          final bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+          if (bd == null) throw StateError('导出：读回 $rect 失败');
+          pixels.writeRect(rect, bd.buffer.asUint8List());
+          onBlock?.call(++done, blocks.length);
+        },
+      );
+      return (pixels: pixels, manifest: manifest);
+    } on DocRenderCancelled {
+      pixels.dispose();
+      throw const ExportCancelledException();
+    } catch (_) {
+      pixels.dispose();
+      rethrow;
+    } finally {
+      executor.dispose();
+    }
+  }
+
+  /// 一块的边长：不超过 [kExportBlockEdge]，也不超过最大纹理边长的一半（带锐化时一块要外扩 halo；
+  /// 这一块读的规范层区域在旋转、拉直时比它大）
+  static Future<int> _blockEdge() async {
+    final debug = debugBlockEdge;
+    if (debug != null) return debug;
+    final max = GpuLimits.maxTextureSize ?? await GpuLimits.probe();
+    return math.max(256, math.min(kExportBlockEdge, max ~/ 2));
+  }
+
   /// 渲染之后的导出阶段：超分 → 水印 → 编码 → 写文件。[output] 归这里所有
   static Future<File> _finish({
-    required ui.Image output,
+    required ExportPixels output,
     required bool srEnabled,
     required void Function(List<String> stages) onStages,
     required String inputPath,
@@ -192,23 +288,23 @@ class Exporter {
     required WatermarkCompositor? watermarkCompositor,
   }) async {
     final outputStages = <String>[];
-    var outputHandedOver = false;
-
+    // 当前这一步的结果：换成下一步的结果时释放旧的，最后（成功、失败、取消）释放剩下的那一份
+    var current = output;
     try {
       _checkCancel(isCancelled); // 渲染后检查点
 
       // 超分辨率后处理
-      ui.Image finalOutput = output;
       if (srEnabled) {
-        _checkCancel(isCancelled);
         onProgress?.call(0.83, tr('exportSuperRes'));
 
         // 另一个导出的超分还在跑时排队等待；失败抛 SrFailedException，
         // 让任务失败，不导出没有超分的图
-        final ui.Image upscaled;
+        final SrIsolateResult upscaled;
         try {
           upscaled = await (srService ?? SrService.instance).upscaleFull(
-            source: output,
+            rgba: current.bytes,
+            width: current.width,
+            height: current.height,
             onProgress: (p) {
               onProgress?.call(0.83 + p * 0.07, tr('exportSuperRes'));
             },
@@ -217,77 +313,71 @@ class Exporter {
         } on SrCancelledException {
           throw const ExportCancelledException();
         }
-        output.dispose();
-        outputHandedOver = true;
-        finalOutput = upscaled;
+        final next = ExportPixels.copyOf(upscaled.bytes, upscaled.width, upscaled.height);
+        current.dispose();
+        current = next;
         outputStages.add('superResolution');
       }
 
       // 水印边框合成：失败让任务失败，不导出没有水印的图
       if (watermarkConfig != null && watermarkConfig.enabled) {
         onProgress?.call(0.85, tr("exportWatermarkBorder"));
-        final ui.Image composited;
+        final ExportPixels composited;
         try {
           composited = await (watermarkCompositor ?? WatermarkExporter.composite)(
-            fullResImage: finalOutput,
+            image: current,
             config: watermarkConfig,
             metadata: metadata,
+            isCancelled: isCancelled,
           );
-        } catch (_) {
-          if (outputHandedOver) finalOutput.dispose();
-          rethrow;
+        } on WatermarkCancelled {
+          throw const ExportCancelledException();
         }
-        finalOutput.dispose();
-        outputHandedOver = true;
-        finalOutput = composited;
+        current.dispose();
+        current = composited;
         outputStages.add('watermark');
       }
       outputStages.add('encode:${format.extension}');
       onStages(outputStages);
-      outputHandedOver = true;
 
-      try {
-        // 文件名：模板 + metadata + 去重
-        final base = ExportTemplate.apply(
-          template: filenameTemplate,
-          originalName: ExportTemplate.stripExtension(p.basename(inputPath)),
-          seq: seq,
-          metadata: metadata,
-          outWidth: finalOutput.width,
-          outHeight: finalOutput.height,
-        );
-        final filename = ExportTemplate.ensureUnique(
-          base: base,
-          extension: format.extension,
-          used: usedNames,
-        );
-        final outputPath = p.join(outputDir, filename);
+      // 文件名：模板 + metadata + 去重
+      final base = ExportTemplate.apply(
+        template: filenameTemplate,
+        originalName: ExportTemplate.stripExtension(p.basename(inputPath)),
+        seq: seq,
+        metadata: metadata,
+        outWidth: current.width,
+        outHeight: current.height,
+      );
+      final filename = ExportTemplate.ensureUnique(
+        base: base,
+        extension: format.extension,
+        used: usedNames,
+      );
+      final outputPath = p.join(outputDir, filename);
 
-        final writeMeta =
-            !(watermarkConfig?.enabled ?? false) &&
-            writeExif &&
-            _hasValidMetadata(metadata);
-        final bytes = await _encode(
-          finalOutput,
-          format,
-          jpegQuality,
-          writeMeta ? metadata : null,
-        );
+      final writeMeta =
+          !(watermarkConfig?.enabled ?? false) &&
+          writeExif &&
+          _hasValidMetadata(metadata);
+      final bytes = await _encode(
+        current.address,
+        current.width,
+        current.height,
+        format,
+        jpegQuality,
+        writeMeta ? metadata : null,
+      );
 
-        _checkCancel(isCancelled); // 编码后检查点（写文件前）
+      _checkCancel(isCancelled); // 编码后检查点（写文件前）
 
-        onProgress?.call(0.95, tr('writingFile'));
-        final file = File(outputPath);
-        await file.writeAsBytes(bytes);
-        onProgress?.call(1.0, tr('completed'));
-        return file;
-      } finally {
-        finalOutput.dispose();
-      }
-    } catch (_) {
-      // 超分 / 水印之前失败时，output 还没有交给下一步
-      if (!outputHandedOver) output.dispose();
-      rethrow;
+      onProgress?.call(0.95, tr('writingFile'));
+      final file = File(outputPath);
+      await file.writeAsBytes(bytes);
+      onProgress?.call(1.0, tr('completed'));
+      return file;
+    } finally {
+      current.dispose();
     }
   }
 
@@ -297,27 +387,32 @@ class Exporter {
       m.iso > 0 ||
       m.timestamp != null;
 
+  /// 在后台 isolate 里编码。整幅图在堆外（[ExportPixels]），只把地址传过去：不拷贝。
+  /// 调用方在返回之前不能释放那块缓冲（isolate 跑完才返回）
   static Future<Uint8List> _encode(
-    ui.Image output,
+    int address,
+    int width,
+    int height,
     ExportFormat format,
     int jpegQuality,
     RawMetadata? exifMetadata,
-  ) async {
+  ) {
     switch (format) {
       case ExportFormat.png:
-        final bd = await output.toByteData(format: ui.ImageByteFormat.png);
-        return bd!.buffer.asUint8List();
+        return Isolate.run(
+          () => encodePng(ExportPixels.view(address, width, height).bytes, width, height),
+        );
       case ExportFormat.jpeg:
-        final bd = await output.toByteData(format: ui.ImageByteFormat.rawRgba);
-        final w = output.width, h = output.height;
-        final buffer = bd!.buffer;
         return Isolate.run(() {
-          final image = img_pkg.Image.fromBytes(
-            width: w,
-            height: h,
-            bytes: buffer,
-            order: img_pkg.ChannelOrder.rgba,
-          );
+          final rgba = ExportPixels.view(address, width, height).bytes;
+          // image 包要自己的一份像素：直接建成 RGB（导出的图不透明，JPEG 也没有 alpha），比 RGBA 少四分之一
+          final image = img_pkg.Image(width: width, height: height, numChannels: 3);
+          final rgb = image.data!.toUint8List();
+          for (var s = 0, d = 0; s < rgba.length; s += 4, d += 3) {
+            rgb[d] = rgba[s];
+            rgb[d + 1] = rgba[s + 1];
+            rgb[d + 2] = rgba[s + 2];
+          }
           if (exifMetadata != null) {
             writeExifToImage(image, exifMetadata);
           }

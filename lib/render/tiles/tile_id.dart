@@ -162,6 +162,20 @@ final class TileLayer {
   /// 这一层的全部 tile
   List<TileId> get tiles => tilesCovering(bounds);
 
+  /// 把这一层均分成边长不超过 [maxEdge] 的块（按行、再按列；每个方向上块数最少、各块大小最多差 1 个像素）。
+  /// 导出逐块渲染用：块不进缓存，不需要对齐 tile 网格，均分可以避免最后一列 / 一行只剩一条窄边
+  /// （每一块的 pass 数是固定的）
+  List<TileRect> blocks(int maxEdge) {
+    assert(maxEdge > 0);
+    final nx = (bounds.width + maxEdge - 1) ~/ maxEdge, ny = (bounds.height + maxEdge - 1) ~/ maxEdge;
+    int x(int i) => bounds.left + bounds.width * i ~/ nx;
+    int y(int j) => bounds.top + bounds.height * j ~/ ny;
+    return [
+      for (var j = 0; j < ny; j++)
+        for (var i = 0; i < nx; i++) TileRect(x(i), y(j), x(i + 1), y(j + 1)),
+    ];
+  }
+
   /// 向下取整的除法（坐标可以是负的；Dart 的 % 对正除数总是非负）
   static int _floorDiv(int v) => (v - v % _edge) ~/ _edge;
 

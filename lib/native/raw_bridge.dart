@@ -300,6 +300,21 @@ class RawBridge {
     return Isolate.run(() => _decodeSync(path, _DecodeMode.full, logPath));
   }
 
+  /// 解码全分辨率，并在同一个后台 isolate 里把结果交给 [convert]，只把它的返回值传回来。
+  ///
+  /// 导出用（阶段 6 子步骤 f）：16 位的解码结果（61MP 是 366 MB）不离开解码的 isolate，在那里直接转成要用的
+  /// 格式。分两步的话（先 [decodeFull]，再另开 isolate 转换）这份数据要整份拷给第二个 isolate，转换和上传
+  /// 纹理期间主 isolate 还一直拿着它。[convert] 必须是顶层函数或静态方法（要发给 isolate）
+  static Future<T> decodeFullWith<T>(
+    String path,
+    T Function(RawDecodedImage raw) convert,
+  ) {
+    final logPath = DebugLogService.instance.logFilePath;
+    return Isolate.run(
+      () => convert(_decodeSync(path, _DecodeMode.full, logPath)),
+    );
+  }
+
   /// 仅元数据
   static Future<RawMetadata> readMetadata(String path) async {
     final logPath = DebugLogService.instance.logFilePath;

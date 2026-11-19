@@ -100,8 +100,8 @@ const _developUniformFiles = {
 final _highFilter = RegExp(r'FilterQuality\.(medium|high)\b');
 const _filterScanDirs = ['lib/render/', 'lib/retouch/'];
 const _highFilterAllowed = <String, int>{
-  // 导出阶段的水印 / 边框合成：不属于渲染图，在 SR 之后对最终图做缩放
-  'lib/render/export/watermark_exporter.dart': 2,
+  // 导出阶段的水印 / 边框合成：不属于渲染图，在 SR 之后把最终图缩放进边框
+  'lib/render/export/watermark_exporter.dart': 1,
 };
 
 /// 高级混合和 saveLayer（阶段 6 子步骤 b，S10）。扫描 lib/render/ 和 lib/retouch/。

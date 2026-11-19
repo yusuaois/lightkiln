@@ -76,8 +76,13 @@ void main() {
 
   setUp(() => sr = SrService.forTesting(_fakeEntry));
 
-  Future<ui.Image> run(int behavior, {bool Function()? isCancelled}) async =>
-      sr.upscaleFull(source: await _image(behavior), isCancelled: isCancelled);
+  /// 超分一张宽 [behavior]、高 2 的图（CPU 上的 RGBA，与导出给它的一样）
+  Future<SrIsolateResult> run(int behavior, {bool Function()? isCancelled}) => sr.upscaleFull(
+    rgba: Uint8List(behavior * 2 * 4)..fillRange(0, behavior * 2 * 4, 128),
+    width: behavior,
+    height: 2,
+    isCancelled: isCancelled,
+  );
 
   test('运行中取消：kill isolate，之后再超分会真的执行', () async {
     var cancel = false;

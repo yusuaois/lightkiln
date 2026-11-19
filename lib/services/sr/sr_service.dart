@@ -129,14 +129,18 @@ class SrService {
     }
   }
 
-  /// 全图超分，在单独的 isolate 里跑。
+  /// 全图超分，在单独的 isolate 里跑。输入、输出都是 CPU 上的 8 位 RGBA（行优先）：导出的整幅图不是纹理
+  /// （阶段 6 子步骤 f），2 倍之后的尺寸也可以超过 GPU 的最大纹理边长。[rgba] 在发给 isolate 时拷贝一份，
+  /// 返回之后调用方就可以释放自己的那份。
   ///
   /// 同一时间只跑一个：前面还有请求时排队等它结束，不会跳过。
   /// [isCancelled] 返回 true 时（排队中或运行中）结束本次请求、kill 它自己的
   /// isolate，抛 [SrCancelledException]；没能完成时抛 [SrFailedException]。
   /// 无论哪种结局，下一个请求都能正常执行
-  Future<ui.Image> upscaleFull({
-    required ui.Image source,
+  Future<SrIsolateResult> upscaleFull({
+    required Uint8List rgba,
+    required int width,
+    required int height,
     void Function(double progress)? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -149,7 +153,7 @@ class SrService {
         debugPrint('[SrService] upscaleFull cancelled while queued');
         throw const SrCancelledException();
       }
-      return await _runFull(source, isCancelled);
+      return await _runFull(rgba, width, height, isCancelled);
     } finally {
       done.complete();
     }
@@ -181,8 +185,10 @@ class SrService {
     return value;
   }
 
-  Future<ui.Image> _runFull(
-    ui.Image source,
+  Future<SrIsolateResult> _runFull(
+    Uint8List srcBytes,
+    int srcW,
+    int srcH,
     bool Function()? isCancelled,
   ) async {
     final Uint8List modelBytes;
@@ -194,13 +200,8 @@ class SrService {
       throw const SrFailedException('model not loaded');
     }
 
-    final srcW = source.width;
-    final srcH = source.height;
-    final byteData = await source.toByteData(
-      format: ui.ImageByteFormat.rawRgba,
-    );
-    if (byteData == null) {
-      throw const SrFailedException('could not read the rendered image');
+    if (srcBytes.length != srcW * srcH * 4) {
+      throw const SrFailedException('pixel buffer does not match the image size');
     }
     debugPrint(
       '[SrService] upscaleFull: ${srcW}x$srcH → ${srcW * 2}x${srcH * 2}',
@@ -215,7 +216,7 @@ class SrService {
       SrIsolateParams(
         sendPort: port.sendPort,
         modelBytes: modelBytes,
-        srcBytes: byteData.buffer.asUint8List(),
+        srcBytes: srcBytes,
         srcW: srcW,
         srcH: srcH,
         tileSize: _tileSize,
@@ -242,10 +243,10 @@ class SrService {
       case SrCancelledException():
         debugPrint('[SrService] Killed SR isolate (cancelled)');
         throw message;
-      case SrIsolateResult(:final bytes, :final width, :final height):
+      case SrIsolateResult():
         final secs = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
         debugPrint('[SrService] Done in ${secs}s');
-        return _rgbaToUiImage(bytes, width, height);
+        return message;
       case String():
         // isolate 自己捕获的错误
         debugPrint('[SrService] upscaleFull failed: $message');

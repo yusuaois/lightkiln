@@ -180,6 +180,16 @@ final class StrokeRasterizer {
   @visibleForTesting
   int debugLastDraws = 0;
 
+  /// 进程里所有光栅化器累计：[rasterize] 的次数、往覆盖率画布上画的次数、中间 pass 数（测试、探针的计数
+  /// 断言用；只增不减，用差值）。Impeller 上笔画类节点的成本由它们决定，不是像素数（每次 draw 约 0.5 ms、
+  /// 每个 pass 约 2 ms）
+  @visibleForTesting
+  static int debugTotalRasterizations = 0;
+  @visibleForTesting
+  static int debugTotalDraws = 0;
+  @visibleForTesting
+  static int debugTotalIntermediatePasses = 0;
+
   /// 向外取整到整像素
   static ui.Rect _pixelAligned(ui.Rect r) => ui.Rect.fromLTRB(
     r.left.floorToDouble(),
@@ -219,6 +229,7 @@ final class StrokeRasterizer {
     final blank = blankSamplerImage();
     debugLastIntermediatePasses = 0;
     debugLastDraws = 0;
+    debugTotalRasterizations++;
 
     // 画布平移到 region 的左上角（整数）；之后的 draw 都用 frame 的像素坐标
     ui.Canvas begin(ui.PictureRecorder r, ui.Image? under) {
@@ -274,6 +285,7 @@ final class StrokeRasterizer {
                 }
                 prev = next;
                 debugLastIntermediatePasses++;
+                debugTotalIntermediatePasses++;
                 if (older.isNotEmpty && pendingBytes + olderBytes >= budget) {
                   // 这条链攒得太多：等最新的一张完成（它前面的都已经完成），检查并释放更早的
                   final settled = prev;
@@ -316,6 +328,7 @@ final class StrokeRasterizer {
           // 有 prev 时前面的组在整个区域里都可能有贡献；没有时只需要画这几块的外包
           canvas.drawRect(prev != null ? region.rect : _boundsOf(tail, region.rect), paint..shader = u.shader);
           debugLastDraws++;
+          debugTotalDraws++;
 
           if (pendingBytes >= budget) {
             // 中间图攒得太多：把到目前为止的画布栅格化，释放它们，在结果上接着画。区域互不重叠、

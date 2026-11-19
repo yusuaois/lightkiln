@@ -419,6 +419,69 @@ class DocRenderExecutor {
     }
   }
 
+  /// 画输出层里的若干批矩形（层的像素矩形，不必对齐 tile 网格），每画完一个调用 [onRect] 并等它结束；
+  /// 图在 [onRect] 返回后由这里释放（要留着的话在里面 clone）。只有 [DocPurposeSpec.tiles] 的用途可以。
+  /// 导出逐块渲染用（阶段 6 子步骤 f）：一批一批地请求，任何时候显存里只有一批的中间结果。
+  ///
+  /// 每个矩形与整图渲染在那里的结果逐位相同（与矩形怎么分、怎么分批无关）。每一批：
+  /// - 规范空间的节点只算这一批合起来要读的那一块（[_Run.prepareCanonRegion]，修饰层按笔画补丁）；
+  /// - 画笔组件的覆盖率在这一批合用的区域上光栅化一次、只画与它相交的笔画（[_Run.planCoverage]）；
+  /// - 批与批之间只留修饰层的笔画补丁和修复的膜（按 [RetouchPlan] 的键、受预算约束：每笔只算一次）。
+  ///   不是 [cacheAcrossRenders] 的执行器在这次请求结束时把它们放掉。
+  /// 画笔覆盖率不经过跨次缓存（[CoverageCache]）：每一批的区域只用一次。
+  ///
+  /// [DocRenderRequest.isCancelled] 在节点之间检查。任何一个矩形失败整次请求失败（异常原样抛出），
+  /// 中间结果都已释放
+  Future<DocManifest> renderRegions(
+    DocRenderRequest req,
+    Iterable<List<TileRect>> batches,
+    Future<void> Function(TileRect rect, ui.Image image) onRect,
+  ) async {
+    if (!req.purpose.spec.tiles) {
+      throw ArgumentError('${req.purpose} 不能按区域渲染');
+    }
+    final p = await _prepare(req, cache: false, batched: true);
+    final run = p.run;
+    try {
+      final layer = TileLayer.output(run.chain.outputSize, p.k!).bounds;
+      var count = 0;
+      for (final batch in batches) {
+        run.checkCancelled();
+        assert(batch.every((r) => !r.isEmpty && layer.contains(r)), '$batch 不在输出层 $layer 之内');
+        run.planCoverage(p.nodes, batch, layer);
+        await run.prepareCanonRegion(p.nodes, batch, layer);
+        for (final rect in batch) {
+          run.checkCancelled();
+          // 另存成独立的图：切断这一块的链（Skia 上是一次读回），栅化失败在这里抛出
+          final image = await detachImage(await run.renderRect(p.nodes, p.tap, rect, layer));
+          try {
+            await onRect(rect, image);
+          } finally {
+            image.dispose();
+          }
+          count++;
+        }
+        run.endBatch();
+      }
+      return DocManifest(
+        purpose: req.purpose,
+        graphFp: p.graph.fp,
+        nodes: [for (final n in p.nodes) DocManifestNode(n.id, n.kind, n.fp)],
+        tap: p.tap,
+        outputLod: p.k,
+        canonical: (width: p.canonFrame.width, height: p.canonFrame.height),
+        sourceIdentity: req.source.identity,
+        region: 'rects:$count',
+      );
+    } finally {
+      run.disposeAll();
+      if (!cacheAcrossRenders) {
+        _patches.clear();
+        _membranes.clear();
+      }
+    }
+  }
+
   /// 快照子图、污点修复选源的子渲染不用缓存（它们的规范 frame 和修饰层与主图不同，会把主图的
   /// 检查点挤掉）
   Future<DocRenderResult> _render(DocRenderRequest req, {required bool cache}) async {
@@ -454,8 +517,13 @@ class DocRenderExecutor {
     }
   }
 
-  /// 两个入口共用的准备：选文档、建图、检查 shader、定 LOD 和规范层
-  Future<_Prepared> _prepare(DocRenderRequest req, {required bool cache}) async {
+  /// 各个入口共用的准备：选文档、建图、检查 shader、定 LOD 和规范层。
+  /// [batched]：[renderRegions]（一次请求分几批画）
+  Future<_Prepared> _prepare(
+    DocRenderRequest req, {
+    required bool cache,
+    bool batched = false,
+  }) async {
     final spec = req.purpose.spec;
     assert(
       req.source.info.sameGrid(req.document.source),
@@ -505,6 +573,7 @@ class DocRenderExecutor {
       k ?? 0,
       supersample,
       cache: cache,
+      batched: batched,
       cancelled: req.isCancelled,
     );
     return _Prepared(graph, tap, nodes, k, canonFrame, run);
@@ -690,6 +759,9 @@ class _Run {
 
   /// 用执行器的跨次缓存（[DocRenderExecutor.cacheAcrossRenders]）
   final bool cache;
+
+  /// 一次请求分几批画（[DocRenderExecutor.renderRegions]）：批与批之间留着修饰层的补丁和膜、源图的规范层
+  final bool batched;
   final bool Function()? cancelled;
 
   _Run(
@@ -701,8 +773,12 @@ class _Run {
     this.k,
     this.supersample, {
     this.cache = false,
+    this.batched = false,
     this.cancelled,
   });
+
+  /// 修饰层的补丁、修复的膜经过执行器的缓存（按 [RetouchUnit.key]）：跨次保留，或者只在这次请求的各批之间
+  bool get patchCache => cache || batched;
 
   void checkCancelled() {
     if (cancelled?.call() ?? false) throw const DocRenderCancelled();
@@ -940,7 +1016,22 @@ class _Run {
     return tile.inflate(halo).intersect(layer);
   }
 
+  /// 一批矩形画完（[DocRenderExecutor.renderRegions]）：放掉只属于这一批的中间结果——规范层的那一块、
+  /// 合用的覆盖率、退回整幅的覆盖率、快照的区域。develop 的纹理、栅格组件的资产图、笔画的空间索引留给下一批
+  void endBatch() {
+    _setCanon(null);
+    _canonRect = null;
+    _covGroup = null;
+    for (final img in [..._groupCoverage.values, ..._wholeCoverage.values, ..._regionKeep]) {
+      img.dispose();
+    }
+    _groupCoverage.clear();
+    _wholeCoverage.clear();
+    _regionKeep.clear();
+  }
+
   void disposeAll() {
+    _levelMemo?.dispose();
     for (final img in [_canon, _layerInput]) {
       img?.dispose();
     }
@@ -974,6 +1065,18 @@ class _Run {
   Future<ui.Image> _sourceLevel() async {
     final tw = canonFrame.width, th = canonFrame.height;
     if (source.image.width == tw && source.image.height == th) return source.image.clone();
+    if (batched) {
+      // 分批画：这次请求里只缩小一次（同样不另存，理由同下）
+      return (_levelMemo ??= await _makeSourceLevel()).clone();
+    }
+    return _makeSourceLevel();
+  }
+
+  /// [batched] 时这次请求里记住的源图规范层
+  ui.Image? _levelMemo;
+
+  Future<ui.Image> _makeSourceLevel() async {
+    final tw = canonFrame.width, th = canonFrame.height;
     final key = (source.identity, tw, th);
     if (cache) {
       final hit = ex._levels.remove(key);
@@ -1279,9 +1382,9 @@ class _Run {
     ]);
   }
 
-  /// 修复的膜：按 [key] 查缓存（[cache] 时），缺的时候 [compute]。返回的图归调用方
+  /// 修复的膜：按 [key] 查缓存（[patchCache] 时），缺的时候 [compute]。返回的图归调用方
   Future<List<ui.Image>> _membranesFor(int? key, Future<List<ui.Image>> Function() compute) async {
-    if (!cache || key == null) {
+    if (!patchCache || key == null) {
       ex.debugMembranesComputed++;
       return compute();
     }
@@ -1363,13 +1466,13 @@ class _Run {
     final plan = _planFor(doc, prefix);
     final units = plan.units;
 
-    // 要用的补丁：缓存里有的先取出来（这次渲染里钉住），其余的按下标顺序算
+    // 要用的补丁：缓存里有的先取出来（这一批里钉住），其余的按下标顺序算
     final patches = <int, ui.Image>{};
     try {
       final toCompute = <int>[];
-      final need = plan.needed([r0], have: cache ? (u) => ex._patches.contains(u.key) : null);
+      final need = plan.needed([r0], have: patchCache ? (u) => ex._patches.contains(u.key) : null);
       for (final i in need) {
-        final hit = cache ? ex._patches.get(units[i].key) : null;
+        final hit = patchCache ? ex._patches.get(units[i].key) : null;
         if (hit != null) {
           patches[i] = hit;
           ex.debugPatchHits++;
@@ -1378,24 +1481,37 @@ class _Run {
         }
       }
 
-      // 底图：源图的那一层；有降噪时在这次要拼的所有矩形的外包上降噪一次（输入是整层的源图层级）
+      // 底图：源图的那一层；有降噪时是它降噪之后的一块（输入是整层的源图层级）。
+      // - 平时：在这次要拼的所有矩形（R0、要算的单元的写 / 读矩形）的外包上降噪一次；
+      // - 分批画（导出）：只在 R0 上降噪；写 / 读矩形不在 R0 里的单元各自在它的外包上降噪一小块、用完就放
+      //   （[pieceLevel]）。仿制 / 修复的源可以离目标很远，外包会接近整层：导出每一批都这样的话，降噪的像素数
+      //   是整层的好几倍，显存里还多一张整层那么大的图
       final level = await _sourceLevel();
       final ui.Image base;
       final TileRect baseRect;
+      ui.Image? pieceLevel;
       if (denoise == null) {
         base = level;
         baseRect = layer;
       } else {
         var d = r0;
-        for (final i in toCompute) {
-          final u = units[i];
-          d = d.expandToInclude(u.rect);
-          if (u.read != null) d = d.expandToInclude(u.read!);
+        if (!batched) {
+          for (final i in toCompute) {
+            final u = units[i];
+            d = d.expandToInclude(u.rect);
+            if (u.read != null) d = d.expandToInclude(u.read!);
+          }
         }
         d = d.intersect(layer);
         try {
           base = await _denoise(denoise, level, outRect: d);
-        } finally {
+        } catch (_) {
+          level.dispose();
+          rethrow;
+        }
+        if (batched && toCompute.isNotEmpty) {
+          pieceLevel = level;
+        } else {
           level.dispose();
         }
         baseRect = d;
@@ -1406,11 +1522,26 @@ class _Run {
         for (final i in toCompute) {
           checkCancelled();
           final u = units[i];
-          var img = u.isMix
-              ? await _mixPatch(u, units, patches, base, baseRect)
-              : await _strokePatch(doc, plan, u, patches, base, baseRect);
+          // 这个单元要的底图：写的矩形和读的矩形
+          var b = base, bRect = baseRect;
+          ui.Image? piece;
+          if (pieceLevel != null) {
+            final need = (u.read == null ? u.rect : u.rect.expandToInclude(u.read!)).intersect(layer);
+            if (!baseRect.contains(need)) {
+              b = piece = await _denoise(denoise!, pieceLevel, outRect: need);
+              bRect = need;
+            }
+          }
+          ui.Image img;
+          try {
+            img = u.isMix
+                ? await _mixPatch(u, units, patches, b, bRect)
+                : await _strokePatch(doc, plan, u, patches, b, bRect);
+          } finally {
+            piece?.dispose();
+          }
           ex.debugPatchesComputed++;
-          if (cache) {
+          if (patchCache) {
             // 补丁要留到以后的渲染：另存成独立的图（rasterizePass 第 3 条）
             img = await detachImage(img);
             ex._patches.put(u.key, img.clone());
@@ -1426,6 +1557,7 @@ class _Run {
         return (image: await _composite(r0, over, units, patches, base, baseRect), rect: r0);
       } finally {
         if (baseOwned) base.dispose();
+        pieceLevel?.dispose();
       }
     } finally {
       for (final img in patches.values) {
@@ -1692,6 +1824,7 @@ class _Run {
   /// 合起来的区域超过 [kWarpInputMaxPixels] 时不合并（各个 tile 用各自的区域）；算不出保守区域的
   /// tile 不参加合并（它读整幅）
   void planCoverage(List<DocNode> nodes, Iterable<TileRect> tiles, TileRect layer) {
+    _covGroup = null;
     if (!nodes.any((n) => n is CoverageRasterNode)) return;
     TileRect? union;
     for (final tile in tiles) {
