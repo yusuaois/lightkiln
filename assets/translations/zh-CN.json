@@ -551,6 +551,7 @@
   "hdrAlignConverting": "正在对齐图像...",
   "superResPreview": "预览效果",
   "exportSuperRes": "超分辨率处理中...",
+  "superResNotEnoughMemory": "内存不足，无法进行超分：大约需要 {} GB 可用内存，现在只有 {} GB。可以关掉这张图的超分，或关闭其他应用后重试。",
   "spotRemoveTitle": "图章",
   "spotRemoveAltHint": "点击取样按钮，然后点击画面设置源点",
   "spotRemoveSample": "取样",

@@ -207,7 +207,8 @@ class _JobRow extends StatelessWidget {
           style: AppTypography.labelSmall.copyWith(
             color: AppColors.semanticError,
           ),
-          maxLines: 1,
+          // 说明性的错误（内存不够、不支持的压缩格式）一行放不下
+          maxLines: 4,
           overflow: TextOverflow.ellipsis,
         ),
       ],

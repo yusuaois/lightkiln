@@ -551,6 +551,7 @@
   "hdrAlignConverting": "Aligning images...",
   "superResPreview": "Preview",
   "exportSuperRes": "Super Resolution...",
+  "superResNotEnoughMemory": "Not enough memory for super resolution: it needs about {} GB of free memory, {} GB is available. Turn super resolution off for this photo, or close other apps and try again.",
   "spotRemoveTitle": "Clone Stamp",
   "spotRemoveAltHint": "Tap Sample button, then tap to set source",
   "spotRemoveSample": "Sample",

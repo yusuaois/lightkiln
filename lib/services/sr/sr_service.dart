@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:isolate';
 import 'dart:ui' as ui;
 
@@ -6,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 
+import '../../utils/system_memory.dart';
 import '../debug/debug_log_service.dart';
 
 /// 全图超分被取消（[SrService.upscaleFull] 的 isCancelled 返回 true）
@@ -23,6 +25,29 @@ class SrFailedException implements Exception {
   String toString() => 'Super resolution failed: $reason';
 }
 
+/// 全图超分要的内存超过系统此刻能给的：没有开始（不让系统因为内存不足杀掉进程）
+class SrInsufficientMemoryException extends SrFailedException {
+  /// 估算的需要量（[SrService.estimateFullBytes]）
+  final int requiredBytes;
+
+  /// 系统此刻的可用内存（[SystemMemory.availableBytes]）
+  final int availableBytes;
+
+  /// 要给系统和 app 的其余部分留着的量
+  final int reserveBytes;
+
+  SrInsufficientMemoryException({
+    required this.requiredBytes,
+    required this.availableBytes,
+    required this.reserveBytes,
+  }) : super(
+         'not enough memory (needs about ${_gb(requiredBytes)} GB, '
+         '${_gb(availableBytes)} GB available, ${_gb(reserveBytes)} GB kept in reserve)',
+       );
+
+  static String _gb(int bytes) => (bytes / (1 << 30)).toStringAsFixed(1);
+}
+
 /// 全图超分 isolate 的入口
 typedef SrIsolateEntry = void Function(SrIsolateParams params);
 
@@ -32,19 +57,51 @@ typedef SrIsolateEntry = void Function(SrIsolateParams params);
 /// 通过 onnxruntime_v2 的 appendDefaultProviders() 自动选择最佳硬件
 class SrService {
   static final instance = SrService._(_isolateUpscale);
-  SrService._(this._entry) : _forTesting = false;
+  SrService._(this._entry)
+    : _forTesting = false,
+      _availableMemory = SystemMemory.availableBytes,
+      _memoryReserve = Platform.isAndroid ? kSrMemoryReserveAndroid : kSrMemoryReserveDesktop;
 
-  /// 测试用：全图超分的 isolate 跑 [entry]，不加载 ONNX 模型
+  /// 测试用：全图超分的 isolate 跑 [entry]，不加载 ONNX 模型。[availableMemory] 代替读系统的可用内存
+  /// （不给 = 读不到，不做内存检查），[memoryReserve] 是要留着的量
   @visibleForTesting
-  SrService.forTesting(this._entry) : _forTesting = true;
+  SrService.forTesting(this._entry, {int? Function()? availableMemory, int memoryReserve = 0})
+    : _forTesting = true,
+      _availableMemory = availableMemory ?? _unknownMemory,
+      _memoryReserve = memoryReserve;
+
+  static int? _unknownMemory() => null;
 
   static const _modelAsset = 'assets/models/RealESRGAN_x2.onnx';
   static const int _tileSize = 128;
   static const int _overlap = 8;
   static const _pollInterval = Duration(milliseconds: 200);
 
+  /// 全图超分每个**输入**像素占的内存（字节），都在超分的 isolate 里：
+  /// - 发给 isolate 的那份输入：4；
+  /// - 2 倍宽高的浮点累加缓冲（4 通道 × 4 字节 × 4 个输出像素）：64；
+  /// - 权重图（4 字节 × 4 个输出像素）：16；
+  /// - 归一化后的 8 位输出（4 字节 × 4 个输出像素）：16；
+  /// - 把输出发回主 isolate 时的那份拷贝：16。
+  /// 最后两项与前面的同时存在（归一化、发送时累加缓冲还没有释放）
+  static const int kSrBytesPerInputPixel = 4 + 64 + 16 + 16 + 16;
+
+  /// 与图像尺寸无关的部分：发给 isolate 的模型（约 70 MB）、ONNX 会话解析出的权重、推理一个小块的中间结果
+  static const int kSrFixedBytes = 400 << 20;
+
+  /// 超分期间要给系统和 app 的其余部分留着的可用内存。
+  ///
+  /// Android：2 GB。可用内存被压得很低时系统直接杀进程（2304FPN6DC 上低于约 1 GB 时连 system_server 都会被
+  /// 重启），设备测试里「不被杀」的判据是不低于 1.8 GB（`tool/perf/android_watchdog.ps1`）；这里比它再多留
+  /// 一点，因为估算不含 Dart 堆的碎片和别的 app 在这期间多用的量。
+  /// 桌面：1 GB。超过可用物理内存时不会被杀，但会大量换页，整台机器卡住
+  static const int kSrMemoryReserveAndroid = 2 << 30;
+  static const int kSrMemoryReserveDesktop = 1 << 30;
+
   final SrIsolateEntry _entry;
   final bool _forTesting;
+  final int? Function() _availableMemory;
+  final int _memoryReserve;
   OrtSession? _session;
   String? _inputName;
   bool _initTried = false;
@@ -129,6 +186,31 @@ class SrService {
     }
   }
 
+  /// 全图超分一张 [width]×[height] 的图大约要多少内存（字节）：超分的 isolate 运行期间的峰值，不含调用方
+  /// 手里的那份输入。与像素数成正比（2400 万像素约 3 GB，6100 万像素约 7 GB）：isolate 里是整幅的浮点
+  /// 累加缓冲（[kSrBytesPerInputPixel]），再加与尺寸无关的 [kSrFixedBytes]
+  static int estimateFullBytes(int width, int height) => width * height * kSrBytesPerInputPixel + kSrFixedBytes;
+
+  /// 超分一张 [width]×[height] 的图之前检查内存：估算的需要量（[estimateFullBytes]）加上要留着的量超过系统
+  /// 此刻的可用内存时抛 [SrInsufficientMemoryException]。读不到可用内存的平台不拦。
+  ///
+  /// [upscaleFull] 在启动 isolate 之前自己会调用；导出在解码之前也调一次（`Exporter.exportDocument`），
+  /// 明显不够时不必先花时间解码、渲染
+  void ensureMemoryFor(int width, int height) {
+    final available = _availableMemory();
+    if (available == null) return;
+    final required = estimateFullBytes(width, height);
+    if (required + _memoryReserve > available) {
+      final e = SrInsufficientMemoryException(
+        requiredBytes: required,
+        availableBytes: available,
+        reserveBytes: _memoryReserve,
+      );
+      debugPrint('[SrService] ${width}x$height: $e');
+      throw e;
+    }
+  }
+
   /// 全图超分，在单独的 isolate 里跑。输入、输出都是 CPU 上的 8 位 RGBA（行优先）：导出的整幅图不是纹理
   /// （阶段 6 子步骤 f），2 倍之后的尺寸也可以超过 GPU 的最大纹理边长。[rgba] 在发给 isolate 时拷贝一份，
   /// 返回之后调用方就可以释放自己的那份。
@@ -136,6 +218,8 @@ class SrService {
   /// 同一时间只跑一个：前面还有请求时排队等它结束，不会跳过。
   /// [isCancelled] 返回 true 时（排队中或运行中）结束本次请求、kill 它自己的
   /// isolate，抛 [SrCancelledException]；没能完成时抛 [SrFailedException]。
+  /// 轮到它时先检查内存（[ensureMemoryFor]）：不够就抛 [SrInsufficientMemoryException]（也是
+  /// [SrFailedException]），不启动 isolate。
   /// 无论哪种结局，下一个请求都能正常执行
   Future<SrIsolateResult> upscaleFull({
     required Uint8List rgba,
@@ -203,6 +287,8 @@ class SrService {
     if (srcBytes.length != srcW * srcH * 4) {
       throw const SrFailedException('pixel buffer does not match the image size');
     }
+    // 模型已经加载、前一个请求已经结束：此刻的可用内存就是这次超分能用的
+    ensureMemoryFor(srcW, srcH);
     debugPrint(
       '[SrService] upscaleFull: ${srcW}x$srcH → ${srcW * 2}x${srcH * 2}',
     );

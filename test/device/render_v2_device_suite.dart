@@ -34,7 +34,9 @@
 //                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率
 //   export       导出逐块渲染（阶段 6 子步骤 f）：逐块 ≡ 整图、导出 ≡ 预览（同一 LOD）逐位相同；分批不重复计算；
 //                取消 / 失败后缓冲和图都已释放；输出超过最大纹理边长也能导出；水印 / 边框按块合成（块怎么分
-//                结果都一样、画布超过最大纹理边长）
+//                结果都一样、画布超过最大纹理边长；原图对齐整像素：缩放 1.0 时照片区域与不带水印的导出逐位相同）
+//   sr           全图超分的运行状态（取消、失败、排队：真实的 Isolate.spawn / kill，推理是假的）和内存保护
+//                （估算超过可用内存时不开始、导出失败）；系统的可用内存在这台设备上读得到（Android：/proc/meminfo）
 import 'package:flutter_test/flutter_test.dart';
 
 import '../render/export/export_blocks_test.dart' as export_blocks;
@@ -62,6 +64,8 @@ import '../render/v2/tile_seam_test.dart' as seam;
 import '../render/v2/tone_render_test.dart' as tone;
 import '../render/v2/vignette_linear_test.dart' as vignette;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
+import '../sr_service_test.dart' as sr_service;
+import '../utils/system_memory_test.dart' as system_memory;
 
 const _suite = String.fromEnvironment('SUITE');
 
@@ -78,7 +82,13 @@ const _groups = <String, void Function()>{
   'rasterApi': raster_api.main,
   'seam': _seam,
   'export': _export,
+  'sr': _sr,
 };
+
+void _sr() {
+  group('service', sr_service.main);
+  group('systemMemory', system_memory.main);
+}
 
 void _export() {
   group('blocks', export_blocks.main);

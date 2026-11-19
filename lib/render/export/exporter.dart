@@ -72,7 +72,8 @@ const int kExportBlockEdge = 2048;
 /// 全分辨率导出
 ///
 /// 解码 → 转 8-bit sRGB → [DocPurpose.export] 渲染（与预览同一张渲染图）→ 超分 → 水印 → 编码 →
-/// 写文件。任何一步失败整个任务失败，不导出缺效果的图
+/// 写文件。任何一步失败整个任务失败，不导出缺效果的图。超分要的内存超过系统此刻的可用内存时不开始
+/// （[SrInsufficientMemoryException]），同样是任务失败
 ///
 /// 渲染逐块进行（阶段 6 子步骤 f）：输出层分成不超过 [kExportBlockEdge] 的块，每块渲染完读回、拷进一块 CPU
 /// 缓冲（[ExportPixels]），显存里除了源图只有一块的中间结果；之后的超分、水印、编码都在这块缓冲上做，不再有
@@ -123,6 +124,13 @@ class Exporter {
     @visibleForTesting WatermarkCompositor? watermarkCompositor,
   }) async {
     _checkCancel(isCancelled);
+    // 开了超分：先看内存够不够（SrService.estimateFullBytes，与输出的像素数成正比）。明显不够时不必先花时间
+    // 解码、渲染；真正开始超分之前 SrService 还会再查一次（那时渲染结果已经占着内存）。不够时抛
+    // SrInsufficientMemoryException，任务失败：不导出没有超分的图，也不等系统来杀进程
+    if (document != null && document.output.srEnabled) {
+      final size = document.chain.outputSize;
+      (srService ?? SrService.instance).ensureMemoryFor(size.width, size.height);
+    }
     onProgress?.call(0.05, tr('exportDecodingImage'));
 
     final ui.Image sourceImage;

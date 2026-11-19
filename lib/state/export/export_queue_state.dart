@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/export_job.dart';
 import '../../render/export/exporter.dart';
 import '../../services/app/app_settings.dart';
+import '../../services/app/user_error.dart';
 import '../../services/notifications/export_notification_service.dart';
 import '../providers.dart';
 
@@ -215,11 +216,13 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     } catch (e, st) {
       debugPrint('[ExportQueue] Job failed: ${job.inputPath}: $e');
       debugPrint('[ExportQueue] $st');
-      _patch(job.id, status: ExportJobStatus.failed, error: e.toString());
+      // 认识的错误（超分的内存不够等）给出说明，其余的原样显示
+      final message = userErrorText(e, path: job.inputPath);
+      _patch(job.id, status: ExportJobStatus.failed, error: message);
 
       ExportNotificationService.instance.notifyFailed(
         filename: job.displayName,
-        error: e.toString(),
+        error: message,
         outputDir: job.config.outputDir,
       );
     }
