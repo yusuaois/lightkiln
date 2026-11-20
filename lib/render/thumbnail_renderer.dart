@@ -57,7 +57,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   final _presetDebouncer = Debouncer();
   final _pendingPresets = <String, _PresetRequest>{};
 
-  // 新管线的执行器，随 shader 注册表重建
+  // 新管线的执行器，随 shader 注册表重建。LUT / 预设的色卡各是一份派生文档，只画一次，不进缓存
   DocRenderExecutor? _executor;
 
   DocRenderExecutor _executorFor(ShaderRegistry shaders) {
@@ -65,6 +65,24 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     if (e != null && identical(e.shaders, shaders)) return e;
     return _executor = DocRenderExecutor(shaders);
   }
+
+  // 全管线缩略图（历史记录）用这张图的渲染缓存：与直方图同一层（长边 ≥ 240 / 256 的最粗一层通常是同一个
+  // LOD），当前文档的那一张直接从缓存取，别的历史记录也用得上修饰层、warp、蒙版的检查点
+  DocRenderExecutor? _fullExecutor;
+
+  DocRenderExecutor _fullExecutorFor(ShaderRegistry shaders) {
+    final e = _fullExecutor;
+    if (e != null && identical(e.shaders, shaders)) return e;
+    return _fullExecutor = DocRenderExecutor(shaders, cache: ref.read(renderCacheProvider));
+  }
+
+  // 全管线缩略图排队，一张一张画
+  final _fullQueue = <_FullTask>[];
+  bool _fullRunning = false;
+  DateTime _lastFull = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 提交后一张一张来的全管线缩略图（历史面板开着时每次提交多一条记录）最多多久画一张
+  static const fullThumbInterval = Duration(seconds: 1);
 
   @override
   ThumbnailRenderState build() {
@@ -92,6 +110,8 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         } catch (_) {}
       }
       _executor = null;
+      _fullExecutor = null;
+      _fullQueue.clear();
     });
     return const ThumbnailRenderState();
   }
@@ -155,10 +175,34 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
     final image = ref.read(imageNotifierProvider).value;
     if (image == null) return;
-    final gen = ++_gen;
-    final sourceKey = _sourceKey(image.uiImage);
     state = state.copyWith(rendering: {...state.rendering, key});
-    _renderFull(key, document, image.uiImage, gen, sourceKey);
+    _fullQueue.add(_FullTask(key, document, image.uiImage, _sourceKey(image.uiImage)));
+    _pumpFull();
+  }
+
+  /// 全管线缩略图排队画。一次来一批的（打开历史面板）连着画；之后一张一张来的（面板开着时每次提交一条）
+  /// 节流到 [fullThumbInterval] 一张：缩略图不该和预览、超清抢 GPU
+  Future<void> _pumpFull() async {
+    if (_fullRunning) return;
+    _fullRunning = true;
+    try {
+      var burst = false;
+      while (_fullQueue.isNotEmpty && !_disposed) {
+        if (_fullQueue.length > 1) burst = true;
+        if (!burst) {
+          final wait = fullThumbInterval - DateTime.now().difference(_lastFull);
+          if (wait > Duration.zero) {
+            await Future<void>.delayed(wait);
+            continue; // 等的时候可能又来了几张，或者换了图
+          }
+        }
+        final t = _fullQueue.removeAt(0);
+        await _renderFull(t.key, t.document, t.source, t.sourceKey);
+        _lastFull = DateTime.now();
+      }
+    } finally {
+      _fullRunning = false;
+    }
   }
 
   // LUT 渲染
@@ -275,12 +319,11 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     String key,
     EditDocument document,
     ui.Image source,
-    int gen,
     int sourceKey,
   ) async {
     await Future.delayed(const Duration(milliseconds: 16));
-    if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
-      state = state.copyWith(rendering: {...state.rendering}..remove(key));
+    if (_disposed || sourceKey != _lastSourceKey) {
+      if (!_disposed) state = state.copyWith(rendering: {...state.rendering}..remove(key));
       return;
     }
 
@@ -292,21 +335,24 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
 
     final safe = source.clone();
     try {
-      final result = await _executorFor(shaders).render(
+      final result = await _fullExecutorFor(shaders).render(
         DocRenderRequest(
           document: document,
           purpose: DocPurpose.thumbnail,
-          source: CanonicalSource(safe, document.source),
+          // 这个句柄是预览那张源图的 clone：算同一份源图，缓存才对得上
+          source: CanonicalSource(safe, document.source, identityOf: source),
+          // 历史记录的缩略图：缓存里最先淘汰（当前文档的那一张与直方图是同一个条目，不受影响）
+          transient: true,
         ),
       );
-      if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
+      if (_disposed || sourceKey != _lastSourceKey) {
         result.dispose();
         return;
       }
       _commit(key, result.image);
     } catch (_) {
     } finally {
-      state = state.copyWith(rendering: {...state.rendering}..remove(key));
+      if (!_disposed) state = state.copyWith(rendering: {...state.rendering}..remove(key));
       safe.dispose();
     }
   }
@@ -410,6 +456,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
     _lastSourceKey = key;
     _gen++;
+    _fullQueue.clear();
     _lutQueue.clear();
     _lutRunning = false;
     _pendingLuts.clear();
@@ -435,6 +482,14 @@ final thumbnailRendererProvider =
     NotifierProvider<ThumbnailRenderer, ThumbnailRenderState>(
       ThumbnailRenderer.new,
     );
+
+class _FullTask {
+  final String key;
+  final EditDocument document;
+  final ui.Image source;
+  final int sourceKey;
+  const _FullTask(this.key, this.document, this.source, this.sourceKey);
+}
 
 class _LutTask {
   final String key;

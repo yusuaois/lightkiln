@@ -45,7 +45,8 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   int _rbW = 0, _rbH = 0;
   bool _rendering = false;
   Offset? _cursor; // 当前光标位置
-  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders);
+  /// 用这张图的渲染缓存（与预览共用）
+  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
 
   @override
   void initState() {
@@ -57,7 +58,7 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   void didUpdateWidget(ColorPickerOverlay old) {
     super.didUpdateWidget(old);
     if (old.shaders != widget.shaders) {
-      _executor = DocRenderExecutor(widget.shaders);
+      _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
     }
     if (!identical(old.params, widget.params) ||
         old.sourceImage != widget.sourceImage ||

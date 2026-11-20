@@ -419,6 +419,32 @@ void main() {
     }
   });
 
+  test('渲染缓存的键是 64 位的内容键，不用 Object.hash（阶段 6 子步骤 g）', () {
+    // Dart 的 Object.hash 只有 29 位：缓存里条目多，撞上就是静默显示错的内容。键一律经 contentKey /
+    // retouchKey（FNV-1a 64 位）。这几个文件里的 Object.hash 只能出现在 hashCode 里（Map / Set 用）
+    const files = [
+      'lib/render/tiles/tile_key.dart',
+      'lib/render/tiles/tile_cache.dart',
+      'lib/retouch/retouch_plan.dart',
+      // 执行器放进缓存的键都来自 TileKeyer / RetouchPlan / contentKey，不直接拿节点的 fp（Object.hash）当键
+      'lib/render/graph/v2/doc_executor.dart',
+    ];
+    final bad = <String>[];
+    for (final f in files) {
+      final lines = File(f).readAsLinesSync();
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i].trim();
+        if (!line.contains('Object.hash') || line.startsWith('//')) continue;
+        final context = lines.sublist(i < 2 ? 0 : i - 2, i + 1).join('\n');
+        if (!context.contains('get hashCode')) bad.add('$f:${i + 1}: $line');
+      }
+    }
+    expect(bad, isEmpty, reason: bad.join('\n'));
+    // 字段审计在 test/render/v2/tile_key_test.dart：用的是和上面指纹审计同一套遍历
+    final audit = File('test/render/v2/tile_key_test.dart').readAsStringSync();
+    expect(audit.contains('auditCodecFields('), isTrue);
+  });
+
   test('扫描本身能发现违例（反例）', () {
     expect(_highFilter.hasMatch('..filterQuality = ui.FilterQuality.high'), isTrue);
     expect(_slowCompositing.hasMatch('canvas.saveLayer(rect, paint);'), isTrue);

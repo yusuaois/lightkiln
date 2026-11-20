@@ -7,7 +7,10 @@
 // 1. 某一层级的渲染进行中提交新笔画：渲染结束后，当前层级和之前缓存过的其他层级都显示
 //    新笔画（以前渲染结束时把旧参数的结果存进去，之后因为「该层级已存在」一直复用）；
 // 2. 缩回超清阈值以下时改参数，2 s 内再放大：不复用旧层级（以前这期间不逐出）；
-// 3. 只渲染视口里看得见的 tile，平移后补渲染新露出来的（阶段 6 子步骤 c）。
+// 3. 只渲染视口里看得见的 tile，平移后补渲染新露出来的（阶段 6 子步骤 c）；画面上只留可见的 tile，
+//    平移回去时从渲染缓存里取，不重新渲染（子步骤 g）；
+// 4. 文档变了不逐出（子步骤 g）：旧的 tile 留在画面上，只重画内容变了的 tile，新的一批就绪后一起换；
+//    拖滑块途中也照这样跟着画；输出的几何变了才全部逐出。
 //
 // 状态里是 tile（HiResRenderState.tiles）。1、2 里整张图都在视口里、每层不超过 2048²，所以每层
 // 就是一个 tile (0, 0)；3 用测试钩子把 tile 调小。
@@ -21,6 +24,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/raster_frame.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
@@ -30,6 +34,7 @@ import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/hi_res/hi_res_pyramid.dart';
 import 'package:e4pix/render/hi_res/hi_res_tiles.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
 
@@ -273,7 +278,8 @@ void main() {
     await settled(2);
     zoomTo(1);
     await settled(1);
-    expect(container.read(hiResRenderProvider).levels, containsAll([1, 2]));
+    // 画面上只留当前层级的 tile；层级 2 的在渲染缓存里（内容是 p0）
+    expect(container.read(hiResRenderProvider).levels, {1});
 
     // 层级 1 的渲染要持续一段时间，才能在进行中提交新笔画
     final sw = Stopwatch()..start();
@@ -281,9 +287,9 @@ void main() {
     final renderMs = sw.elapsedMilliseconds;
     expect(renderMs, greaterThan(150), reason: '渲染太快（$renderMs ms），测不到竞态');
 
-    // 画笔画 A：去抖 200 ms 后开始渲染层级 1；渲染进行到三分之一时画笔画 B
+    // 画笔画 A：马上开始渲染层级 1（文档变化不等去抖）；渲染进行到三分之一时画笔画 B
     container.read(_testParams.notifier).set(p1);
-    await Future<void>.delayed(Duration(milliseconds: 200 + renderMs ~/ 3));
+    await Future<void>.delayed(Duration(milliseconds: renderMs ~/ 3));
     container.read(_testParams.notifier).set(p2);
 
     await expectShows(await settled(1), 1, p2, p1, '当前层级 1');
@@ -300,7 +306,10 @@ void main() {
     // 缩回：层级还要保留 2 s 才逐出；这期间画笔画 B，再放大
     active().set(false);
     await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(container.read(hiResRenderProvider).tiles, isNotEmpty, reason: '宽限期里留着');
     container.read(_testParams.notifier).set(p2);
+    // 不在超清状态：没有人会来替换它们，旧内容不能盖在预览上
+    expect(container.read(hiResRenderProvider).tiles, isEmpty);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     active().set(true);
 
@@ -359,15 +368,171 @@ void main() {
     }
     whole.dispose();
 
-    // 平移到右下：新露出来的 tile 补上，原来的还在（同一张图）
-    final pan = Offset(kDisplay.width * 2, kDisplay.height * 2);
+    // 平移到右下：新露出来的 tile 补上；仍然可见的是同一张图；看不见的从画面上拿掉（留在缓存里）
+    final pan = Offset(kDisplay.width * 0.8, kDisplay.height * 0.8);
     final second = visibleAt(pan).toSet();
     expect(second.difference(first), isNotEmpty);
+    expect(second.intersection(first), isNotEmpty);
+    expect(first.difference(second), isNotEmpty);
     container.read(viewportTransformProvider.notifier).set(view(pan));
     final t2 = await settledTiles(level);
-    expect(t2.keys.toSet(), first.union(second));
-    for (final id in first) {
+    expect(t2.keys.toSet(), second);
+    for (final id in first.intersection(second)) {
       expect(identical(t2[id], t1[id]), isTrue, reason: '$id 不应重新渲染');
     }
+
+    // 平移回去：看过的 tile 从缓存里取（不等去抖、不重新渲染），内容相同
+    final cache = container.read(renderCacheProvider);
+    final hits = cache.hitsOf(CacheKind.finalTile), puts = cache.putsOf(CacheKind.finalTile);
+    final back = <TileId, Uint8List>{
+      for (final id in first.difference(second)) id: await _rgba(t1[id]!),
+    };
+    container.read(viewportTransformProvider.notifier).set(view(Offset.zero));
+    final t3 = await settledTiles(level);
+    expect(t3.keys.toSet(), first);
+    expect(cache.hitsOf(CacheKind.finalTile) - hits, first.difference(second).length);
+    expect(cache.putsOf(CacheKind.finalTile), puts, reason: '没有重新渲染任何 tile');
+    for (final e in back.entries) {
+      expect(await _rgba(t3[e.key]!), e.value, reason: '${e.key}');
+    }
   }, timeout: const Timeout(Duration(minutes: 3)));
+
+  group('文档变了不逐出', () {
+    const level = 1;
+    setUp(() {
+      TileLayer.debugTileEdge = 128;
+      TileLayer.debugSingleTileMaxEdge = 256;
+      addTearDown(() {
+        TileLayer.debugTileEdge = null;
+        TileLayer.debugSingleTileMaxEdge = null;
+      });
+    });
+
+    /// 整张图都在视口里（多个 tile）
+    Future<Map<TileId, ui.Image>> showAll(EditDocument p) async {
+      container.read(_testParams.notifier).set(p);
+      container.read(hiResViewportSizeProvider.notifier).set(kDisplay);
+      zoomTo(level);
+      active().set(true);
+      return settledTiles(level);
+    }
+
+    test('画一笔：旧的 tile 留到新的就绪；只有碰到的 tile 换了图', () async {
+      final t1 = await showAll(p1);
+      expect(t1.length, greaterThan(4));
+
+      // 记下之后每一次状态：画面上的 tile 一直是齐的
+      final seen = <HiResRenderState>[];
+      final sub = container.listen(hiResRenderProvider, (_, next) => seen.add(next));
+      addTearDown(sub.close);
+      container.read(_testParams.notifier).set(p2);
+      expect(container.read(hiResRenderProvider).tiles.keys.toSet(), t1.keys.toSet(), reason: '文档变了不逐出');
+      expect(container.read(hiResRenderProvider).complete, isFalse);
+      final t2 = await settledTiles(level);
+      for (final st in seen) {
+        expect(st.tiles.keys.toSet(), t1.keys.toSet(), reason: '中途没有空掉的 tile');
+      }
+      final swapped = {for (final id in t1.keys) if (!identical(t1[id], t2[id])) id};
+      expect(swapped, isNotEmpty);
+      expect(swapped.length, lessThan(t1.length), reason: '新的一笔只碰到一部分 tile：$swapped');
+      // 换的那一批是一起换的：中途的状态里它们要么全是旧图、要么全是新图
+      for (final st in seen) {
+        final news = swapped.where((id) => identical(st.tiles[id], t2[id])).length;
+        expect(news == 0 || news == swapped.length, isTrue, reason: '新旧参差：$news / ${swapped.length}');
+      }
+      // 内容：每个 tile 等于按 p2 直接渲染在那里的内容
+      final layer = DocRenderExecutor.outputLayer(p2, DocPurpose.viewport, level);
+      final whole = await direct(p2, level);
+      final wholeBytes = await _rgba(whole);
+      for (final e in t2.entries) {
+        final r = layer.rectOf(e.key);
+        final tb = await _rgba(e.value);
+        for (var y = 0; y < r.height; y += 9) {
+          for (var x = 0; x < r.width; x += 7) {
+            final a = ((r.top + y) * whole.width + r.left + x) * 4, b = (y * r.width + x) * 4;
+            expect(tb.sublist(b, b + 4), wholeBytes.sublist(a, a + 4), reason: '${e.key} ($x, $y)');
+          }
+        }
+      }
+      whole.dispose();
+
+      // 撤销：回到渲染过的内容，从缓存取
+      final cache = container.read(renderCacheProvider);
+      final puts = cache.putsOf(CacheKind.finalTile);
+      container.read(_testParams.notifier).set(p1);
+      final t3 = await settledTiles(level);
+      expect(cache.putsOf(CacheKind.finalTile), puts, reason: '撤销不重新渲染');
+      for (final id in swapped) {
+        expect(await _rgba(t3[id]!), await _rgba(t1[id]!), reason: '$id');
+      }
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('拖滑块途中：旧的 tile 留着，跟着画；松手后是最后的值', () async {
+      final t1 = await showAll(p1);
+      final seen = <HiResRenderState>[];
+      final sub = container.listen(hiResRenderProvider, (_, next) => seen.add(next));
+      addTearDown(sub.close);
+      EditDocument exposed(double v) => p1.copyWith(develop: p1.develop.copyWith(exposure: v));
+
+      container.read(isUserDraggingSliderProvider.notifier).set(true);
+      for (var i = 1; i <= 6; i++) {
+        container.read(_testParams.notifier).set(exposed(0.1 * i));
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      }
+      container.read(isUserDraggingSliderProvider.notifier).set(false);
+      final last = exposed(0.6);
+      container.read(_testParams.notifier).set(last);
+      final t2 = await settledTiles(level);
+      for (final st in seen) {
+        expect(st.tiles.keys.toSet(), t1.keys.toSet(), reason: '拖动中没有空掉的 tile');
+      }
+      final whole = await direct(last, level);
+      final layer = DocRenderExecutor.outputLayer(last, DocPurpose.viewport, level);
+      final wholeBytes = await _rgba(whole);
+      for (final e in t2.entries) {
+        final r = layer.rectOf(e.key);
+        final tb = await _rgba(e.value);
+        final a = ((r.top + 3) * whole.width + r.left + 3) * 4, b = (3 * r.width + 3) * 4;
+        expect(tb.sublist(b, b + 4), wholeBytes.sublist(a, a + 4), reason: '${e.key}');
+      }
+      whole.dispose();
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('带着过时的 tile 退出超清：马上逐出，不等 2 s 的宽限', () async {
+      await showAll(p1);
+      container.read(_testParams.notifier).set(p2);
+      expect(container.read(hiResRenderProvider).tiles, isNotEmpty, reason: '旧的留着等新的');
+      active().set(false);
+      expect(container.read(hiResRenderProvider).tiles, isEmpty);
+      // 内容是当前的时候退出：留着（宽限）
+      active().set(true);
+      await settledTiles(level);
+      active().set(false);
+      expect(container.read(hiResRenderProvider).tiles, isNotEmpty);
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('可见区域被 tile 盖住、正在画一批时 coveringBatch 给出这一批（整图预览等它）', () async {
+      final n = container.read(hiResRenderProvider.notifier);
+      await showAll(p1);
+      expect(n.coveringBatch, isNull, reason: '没有在画');
+      container.read(_testParams.notifier).set(p2);
+      expect(container.read(hiResRenderProvider).complete, isFalse);
+      final batch = n.coveringBatch;
+      expect(batch, isNotNull, reason: '旧的 tile 盖着，新的一批在画');
+      await batch;
+      await settledTiles(level);
+      expect(n.coveringBatch, isNull);
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('输出的几何变了：tile 的位置对不上，立刻全部逐出', () async {
+      await showAll(p1);
+      final cropped = p1.copyWith(
+        geometry: p1.geometry.copyWith(crop: const CropBox(x: 0.1, y: 0.1, width: 0.7, height: 0.7)),
+      );
+      container.read(_testParams.notifier).set(cropped);
+      expect(container.read(hiResRenderProvider).tiles, isEmpty);
+      final t = await settledTiles(level);
+      expect(t, isNotEmpty);
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  });
 }

@@ -15,6 +15,8 @@
 // （ShotsNotifier.addFiles），然后依次跑：
 //   1 适合窗口静止 3 s；4 适合窗口拖曝光 2 s；5 旋转 90° 再拖拉直；
 //   2 放大到 1:1（变清晰时间）并平移 3 s；3 1:1 下以 120 Hz 合成指针事件画一笔 2 s；
+//   7（阶段 6 子步骤 g）仍在 1:1 下：平移到新区域 / 平移回看过的区域、改一次曝光、撤销 / 重做之后
+//     各自多久重新变清晰；拖曝光 2 s 期间超清跟着更新了几次；这张图的渲染缓存占了多少；
 //   6 撤销、重做各 20 次。
 // 帧时间来自 FrameTiming（addTimingsCallback）；每个场景另记它特有的延迟和 RSS 峰值。
 // 输出：每行 `S8PERF|<json>` 打到控制台，同时追加到 S8_WORK/perf.jsonl。
@@ -43,6 +45,7 @@ import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
 import 'package:e4pix/state/providers.dart';
 
+import 's8_cache_stats.dart';
 import 'synthetic_doc.dart';
 
 const _source = String.fromEnvironment('S8_SOURCE');
@@ -402,10 +405,13 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   await frames(2);
   final committed = strokeCount() == strokesBefore + 1;
   int? sinceUp(int? waited) => waited == null ? null : ((_now() - up) / 1000).round();
-  final commitPreview = committed ? sinceUp(await nextPreview(g0)) : null;
-  final commitSharp = committed
-      ? sinceUp(await waitFor(() => !identical(c.read(hiResRenderProvider), hiBefore) && _hiResReady()))
-      : null;
+  // 两个同时等：放大之后整图预览让超清先画（6g），预览可以比 tile 晚出来
+  final previewWait = committed ? nextPreview(g0).then(sinceUp) : Future<int?>.value();
+  final sharpWait = committed
+      ? waitFor(() => !identical(c.read(hiResRenderProvider), hiBefore) && _hiResReady()).then(sinceUp)
+      : Future<int?>.value();
+  final commitPreview = await previewWait;
+  final commitSharp = await sharpWait;
   await sleep(1200);
   // 每个事件：第一个 vsync 晚于事件时间的帧，其 rasterFinish − 事件时间
   final fs = [..._timings]..sort((a, b) => a.timestampInMicroseconds(ui.FramePhase.vsyncStart)
@@ -428,6 +434,107 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
     'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
     'hiResTilesAtUp': hiBefore.tiles.length, 'hiResChangedDuringStroke': hiChangedDuringStroke,
     'strokeCommitted': strokeCount() == strokesBefore + 1, 'area': '${area.left.round()},${area.top.round()} ${area.width.round()}x${area.height.round()}',
+  };
+});
+
+/// 7：1:1 下「再变清晰」要多久（阶段 6 子步骤 g 的缓存）。只用公开的 provider，同一份脚本可以放进更早的
+/// 代码树里作基线（那里文档一变超清全部逐出、去抖 200 ms 后整批重画）
+Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () async {
+  final (tc, vp) = _viewer()!;
+  final s = _oneToOne();
+  final docs = c.read(documentProvider.notifier);
+  tc.value = _zoomAbout(vp, s);
+  await waitFor(_hiResReady, timeoutMs: 60000);
+  await sleep(500);
+
+  /// 做一件事，量到「可见区域重新清晰」的毫秒数。状态一直没变（要的 tile 本来就在画面上）时记 0
+  Future<int?> sharpAfter(void Function() act) async {
+    final before = c.read(hiResRenderProvider);
+    final sw = Stopwatch()..start();
+    act();
+    var changed = false;
+    final ok = await waitFor(() {
+      if (!identical(c.read(hiResRenderProvider), before)) changed = true;
+      return _hiResReady() && (changed || sw.elapsedMilliseconds > 600);
+    }, timeoutMs: 60000);
+    if (ok == null) return null;
+    await frames(1);
+    return changed ? sw.elapsedMilliseconds : 0;
+  }
+
+  // 平移到没看过的地方（每次更远）、再回到正中（看过）
+  final panNew = <int?>[], panBack = <int?>[];
+  for (var i = 1; i <= 3; i++) {
+    final pan = Offset(-vp.width * 0.9 * i, (i.isEven ? 1 : -1) * vp.height * 0.3);
+    panNew.add(await sharpAfter(() => tc.value = _zoomAbout(vp, s, pan: pan)));
+    await sleep(300);
+    panBack.add(await sharpAfter(() => tc.value = _zoomAbout(vp, s)));
+    await sleep(300);
+  }
+
+  // 改一次曝光（一次提交，不是拖动）：每次一个没用过的值；最后改回第一个值（用过）
+  final base = c.read(documentProvider).doc!.develop;
+  final slider = <int?>[];
+  for (final v in [0.35, 0.5, 0.2]) {
+    slider.add(await sharpAfter(() => docs.apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: base.exposure + v)))));
+    await sleep(300);
+  }
+  final sliderBack = await sharpAfter(() => docs.apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: base.exposure + 0.35))));
+  await sleep(300);
+
+  // 撤销 / 重做（上面四次提交）
+  final undo = <int?>[], redo = <int?>[];
+  for (var i = 0; i < 3; i++) {
+    undo.add(await sharpAfter(docs.undo));
+    await sleep(200);
+  }
+  for (var i = 0; i < 3; i++) {
+    redo.add(await sharpAfter(docs.redo));
+    await sleep(200);
+  }
+
+  // 拖曝光 2 s：超清的画面换了几次（tile 的图换了才算）、整图预览更新了几次
+  final g0 = _gen;
+  var hiUpdates = 0;
+  var lastTiles = c.read(hiResRenderProvider).tiles;
+  final sub = c.listen(hiResRenderProvider, (_, next) {
+    if (next.tiles.isNotEmpty && !identical(next.tiles, lastTiles)) hiUpdates++;
+    lastTiles = next.tiles;
+  });
+  c.read(isUserDraggingSliderProvider.notifier).set(true);
+  final sw = Stopwatch()..start();
+  final dev = c.read(documentProvider).doc!.develop;
+  while (sw.elapsedMilliseconds < 2000) {
+    final t = sw.elapsedMilliseconds / 1000;
+    docs.edit((d) => d.copyWith(develop: dev.copyWith(exposure: 0.6 * math.sin(2 * math.pi * t))));
+    await SchedulerBinding.instance.endOfFrame;
+    SchedulerBinding.instance.scheduleFrame();
+  }
+  final dragMs = sw.elapsedMilliseconds;
+  final previewsDuringDrag = _gen - g0;
+  final hiDuringDrag = hiUpdates;
+  final emptyDuringDrag = c.read(hiResRenderProvider).tiles.isEmpty;
+  final release = await sharpAfter(() {
+    docs.edit((d) => d.copyWith(develop: dev.copyWith(exposure: 0.1)));
+    c.read(isUserDraggingSliderProvider.notifier).set(false);
+  });
+  sub.close();
+
+  int? med(List<int?> v) {
+    final x = [for (final e in v) ?e]..sort();
+    return x.isEmpty ? null : x[x.length ~/ 2];
+  }
+
+  return {
+    'panNewToSharpMs': panNew, 'panNewToSharp_med': med(panNew),
+    'panBackToSharpMs': panBack, 'panBackToSharp_med': med(panBack),
+    'sliderToSharpMs': slider, 'sliderToSharp_med': med(slider), 'sliderBackToSharpMs': sliderBack,
+    'undoToSharpMs': undo, 'undoToSharp_med': med(undo),
+    'redoToSharpMs': redo, 'redoToSharp_med': med(redo),
+    'dragMs': dragMs, 'hiResUpdatesDuringDrag': hiDuringDrag, 'previewRendersDuringDrag': previewsDuringDrag,
+    'hiResEmptyAtDragEnd': emptyDuringDrag, 'releaseToSharpMs': release,
+    'hiResTiles': c.read(hiResRenderProvider).tiles.length,
+    ...?cacheStats(c),
   };
 });
 
@@ -548,7 +655,7 @@ Future<void> runFor(String label) async {
     'img': '${c.read(imageNotifierProvider).value?.width}x${c.read(imageNotifierProvider).value?.height}'});
 
   final skip = _skip.split(',').where((e) => e.isNotEmpty).toSet();
-  for (final (id, s) in [('1', s1Static), ('4', s4Slider), ('5', s5RotateStraighten), ('2', s2ZoomPan), ('3', s3Stroke)]) {
+  for (final (id, s) in [('1', s1Static), ('4', s4Slider), ('5', s5RotateStraighten), ('2', s2ZoomPan), ('3', s3Stroke), ('7', s7Resharpen)]) {
     if (label != 'empty' && skip.contains(id)) {
       out({'n': label, 'scenario': id, 'skipped': true});
       continue;
@@ -559,11 +666,12 @@ Future<void> runFor(String label) async {
   final v = _viewer();
   if (v != null) v.$1.value = Matrix4.identity();
   await sleep(500);
-  out({'n': label, ...await s6UndoRedo()});
+  out({'n': label, ...await s6UndoRedo(), ...?cacheStats(c)});
 }
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  applyPerfSwitches();
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
   await NotificationManager.instance.init();

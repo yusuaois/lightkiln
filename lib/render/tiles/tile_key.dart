@@ -1,0 +1,286 @@
+import '../../core/document/document.dart';
+import '../../core/geometry/geometry_chain.dart';
+import '../../core/geometry/raster_frame.dart';
+import '../../persistence/codec_v2/codec_v2.dart';
+import '../../retouch/retouch_plan.dart';
+import '../graph/v2/detail_kernels.dart';
+import '../graph/v2/doc_graph.dart';
+import '../graph/v2/warp_pass.dart';
+import 'tile_id.dart';
+
+/// 缓存的内容键：64 位 FNV-1a（[TreeHasher]，与文档指纹同一套）。[parts] 只能是基本类型和它们的 List / Map。
+/// 不用 `Object.hash`：它在 Dart 里只有 29 位，缓存里条目多，撞上就是静默显示错的内容
+int contentKey(List<Object?> parts) => (TreeHasher()..add(parts)).value;
+
+/// 一次渲染里各个缓存条目的内容键（§3.1.9「TileKey 的推导」，阶段 6 子步骤 g）。
+///
+/// **不变量：键相同 ⇒ 像素逐位相同。** 每个键 = 这个节点自己的全部参数 + 它读的输入的键（Merkle 式），一直追到
+/// 源图身份；笔画类的输入（修饰层、画笔覆盖率）只算与这个矩形要读的区域相交的那些。所以：
+/// - 改全局调色：`warped`、蒙版的键不变，只有调色之后的变；
+/// - 画 / 擦 / 撤销一笔：只有读到这一笔的矩形（它的 warp 输入区域与这一笔的外包相交）的键变；
+/// - 改几何：规范空间的键（修饰层的补丁、覆盖率）不变，输出空间的全变；
+/// - 换源图（PPG → AHD、代理图 → 全尺寸）：全变。
+///
+/// 参数从哪里来：文档里的参数一律取**编码后的内容**（[DocumentEncoder] 的输出、对象上记忆的 64 位指纹）求哈希，
+/// 不手挑字段，所以编解码器新增一个字段会自动进键（`test/render/v2/tile_key_test.dart` 逐个字段核对：改任何
+/// 一个影响渲染的字段，键必须变）。文档之外的输入单独列出来：源图身份、LOD、矩形、规范层的 frame、
+/// LUT 文件的装载序号、影响像素的调试开关（[salt]）。
+///
+/// 矩形都是输出层（LOD [outputLod]）的像素矩形；带锐化时调用方给的是外扩了 halo 的矩形（锐化之前的节点
+/// 在它上面执行）
+final class TileKeyer {
+  /// 源图身份（`CanonicalSource.identity`）：网格、解码器（含去马赛克质量）、图本身
+  final int sourceKey;
+  final RasterFrame canonFrame;
+  final GeometryChain chain;
+
+  /// 几何的内容键（[geometryKeyOf]）
+  final int geometryKey;
+  final int outputLod;
+  final bool supersample;
+
+  /// 这次渲染执行的节点（截断点之前，含）
+  final List<DocNode> nodes;
+
+  /// 修饰层的计划（没有修饰段时为 null）
+  final RetouchPlan? plan;
+
+  /// 底图的键（[baseKeyOf]：源图身份、规范层的 frame、降噪）
+  final int baseKey;
+
+  /// 输出层的范围
+  final TileRect outputLayer;
+
+  /// 画笔覆盖率的层在规范层像素网格上的范围和它的 frame（`coverageBoundsFor`）
+  final TileRect covBounds;
+  final RasterFrame covFrame;
+
+  /// 与规范层像素网格上的矩形相交的笔画（文档顺序）；null = 这个组件的全部笔画
+  final List<Stroke> Function(BrushComponent c, TileRect? absRegion) strokesIn;
+
+  /// LUT A / B 的装载序号（没有装上时为 0）：同一个名字的 LUT 文件换了内容，重新装载后序号不同
+  final int lutSerialA, lutSerialB;
+
+  /// 影响像素的调试开关
+  final int salt;
+
+  TileKeyer({
+    required this.sourceKey,
+    required this.canonFrame,
+    required this.chain,
+    required this.geometryKey,
+    required this.outputLod,
+    required this.supersample,
+    required this.nodes,
+    required this.plan,
+    required this.baseKey,
+    required this.outputLayer,
+    required this.covBounds,
+    required this.covFrame,
+    required this.strokesIn,
+    this.lutSerialA = 0,
+    this.lutSerialB = 0,
+    this.salt = 0,
+  }) {
+    for (final n in nodes) {
+      switch (n) {
+        case GeometryWarpNode():
+          _warp = n;
+        case DocDevelopNode():
+          _develop = n;
+        case MaskComposeNode():
+          _compose[n.local.id] = n;
+        default:
+          break;
+      }
+    }
+  }
+
+  GeometryWarpNode? _warp;
+  DocDevelopNode? _develop;
+  final _compose = <NodeId, MaskComposeNode>{};
+
+  static final _geometryMemo = Expando<int>('geometryKey');
+
+  /// 几何的内容键：编码后的整段几何（镜头、透视、方向、裁剪，包括没有启用的字段）+ 源图网格的尺寸。
+  /// 镜头的任何一个字段变了都变（§3.1.9：K7、V6）
+  static int geometryKeyOf(EditDocument doc) {
+    final g = doc.geometry;
+    final tree = _geometryMemo[g] ??= contentKey(['geometry', DocumentEncoder.write().geometry(g)]);
+    return contentKey(['chain', doc.source.width, doc.source.height, tree]);
+  }
+
+  static List<Object?> frameKeyOf(RasterFrame f) => [
+    f.width,
+    f.height,
+    f.extent.left,
+    f.extent.top,
+    f.extent.width,
+    f.extent.height,
+  ];
+
+  /// 底图（源图在规范层 [canonFrame] 上的像素，或它降噪之后）的键。[denoiseMode]：降噪的做法（0 = 在这一层上
+  /// 直接降噪；以后「从 L0 的降噪结果缩小」是另一个值——两种做法的像素不同）
+  static int baseKeyOf(int sourceKey, RasterFrame canonFrame, DocDenoiseNode? denoise, {int denoiseMode = 0}) =>
+      contentKey([
+        'base',
+        sourceKey,
+        frameKeyOf(canonFrame),
+        denoise?.luma ?? -1.0,
+        denoise?.color ?? -1.0,
+        denoise == null ? 0 : denoiseMode,
+      ]);
+
+  /// 局部调整的参数效果的键：全部参数（按键名排序）
+  static int applyKeyOf(LocalApplyNode n) {
+    final v = n.effect.params.values;
+    final keys = v.keys.toList()..sort();
+    return contentKey([
+      'applyParams',
+      for (final k in keys) [k, v[k]],
+    ]);
+  }
+
+  // ── 输入区域（与执行器用的是同一份：键按什么区域算，渲染就读什么区域）──
+
+  final _canonInput = <TileRect, TileRect?>{};
+  final _covInput = <TileRect, TileRect?>{};
+
+  /// 画输出矩形 [rect] 时图像的 warp 读规范层的哪一块（层的像素）；null = 整层（矩形就是整层、有像素没有
+  /// 原像、或者区域超过上限）
+  TileRect? canonInput(TileRect rect) {
+    if (rect == outputLayer) return null;
+    final warp = _warp;
+    if (warp == null) return null;
+    if (_canonInput.containsKey(rect)) return _canonInput[rect];
+    return _canonInput[rect] = warpInputRect(
+      chain: chain,
+      outputLod: outputLod,
+      outputRect: rect,
+      inputLayer: canonFrame,
+      lensColor: warp.lens,
+    );
+  }
+
+  /// 画输出矩形 [rect] 时覆盖率的 warp 读覆盖率层（[covFrame] 的像素）的哪一块；null = 整幅
+  TileRect? coverageInput(TileRect rect) {
+    if (rect == outputLayer) return null;
+    if (_covInput.containsKey(rect)) return _covInput[rect];
+    return _covInput[rect] = warpInputRect(
+      chain: chain,
+      outputLod: outputLod,
+      outputRect: rect,
+      inputLayer: covFrame,
+      mode: WarpMode.coverage,
+    );
+  }
+
+  // ── 键 ──
+
+  final _canon = <TileRect?, int>{};
+  final _warped = <TileRect, int>{};
+  final _developed = <TileRect, int>{};
+  final _mask = <(NodeId, TileRect), int>{};
+  final _cov = <(NodeId, TileRect), int>{};
+
+  /// 规范层（源图 → 降噪 → 修饰层）在 [region]（层的像素；null = 整层）上的内容：底图 + 与它相交的修饰单元
+  /// （单元的键已经含它传递依赖的单元）。没有修饰单元碰到的区域就是底图，键与区域无关
+  int canonKey(TileRect? region) => _canon[region] ??= () {
+    final plan = this.plan;
+    // 没有修饰层与「有修饰层、但没有单元碰到这块区域」是同一份内容，键也要相同：
+    // 否则第一次加修饰笔画（或删掉最后一笔）会让每个 tile 都失效
+    if (plan == null) return contentKey(['canon', baseKey, const <int>[]]);
+    final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
+    return contentKey([
+      'canon',
+      baseKey,
+      [for (final i in plan.overlapping(region ?? layer)) plan.units[i].key],
+    ]);
+  }();
+
+  List<int> _rect(TileRect r) => [r.left, r.top, r.right, r.bottom];
+
+  /// `GeometryWarp` 在 [rect] 上的结果
+  int warpedKey(TileRect rect) => _warped[rect] ??= contentKey([
+    'warp',
+    canonKey(canonInput(rect)),
+    geometryKey,
+    outputLod,
+    supersample,
+    _rect(rect),
+    salt,
+  ]);
+
+  /// 全局调色之后（`Develop`）
+  int developedKey(TileRect rect) => _developed[rect] ??= contentKey([
+    'develop',
+    warpedKey(rect),
+    _develop!.fp,
+    lutSerialA,
+    lutSerialB,
+  ]);
+
+  /// 画笔组件 [c] 给输出矩形 [rect] 的覆盖率的内容：与它的输入区域相交的笔画（文档顺序）的指纹。规范层的
+  /// frame 相同、这些笔画相同，那一块覆盖率就相同
+  int coverageKey(BrushComponent c, TileRect rect) => _cov[(c.id, rect)] ??= () {
+    final region = coverageInput(rect);
+    final strokes = strokesIn(c, region?.shift(covBounds.left, covBounds.top));
+    return contentKey([
+      'cov',
+      frameKeyOf(canonFrame),
+      [for (final s in strokes) s.fp],
+    ]);
+  }();
+
+  /// 局部调整 [n] 组合好的蒙版在 [rect] 上的结果（`MaskCompose`）。只依赖它自己的组件、几何、LOD、矩形；
+  /// 有明亮度范围组件时还依赖调色之后的图
+  int maskKey(MaskComposeNode n, TileRect rect) => _mask[(n.local.id, rect)] ??= contentKey([
+    'mask',
+    geometryKey,
+    outputLod,
+    supersample,
+    _rect(rect),
+    salt,
+    n.local.amount,
+    n.local.invert,
+    for (final c in n.components)
+      [
+        c.op.name,
+        c.opacity,
+        ...switch (c) {
+          BrushComponent() => ['brush', coverageKey(c, rect)],
+          RasterComponent() => ['raster', c.fp],
+          LinearGradientComponent() || RadialGradientComponent() => ['analytic', c.fp],
+          LuminanceRangeComponent() => ['range', c.fp, developedKey(rect)],
+          UnknownComponent() => ['unknown', c.fp],
+        },
+      ],
+  ]);
+
+  MaskComposeNode composeOf(NodeId local) =>
+      _compose[local] ?? (throw ArgumentError('图里没有局部调整 ${local.value} 的蒙版'));
+
+  /// 截断点 [tap] 在 [outRect] 上的结果。[rect]：锐化之前的节点执行的矩形（[outRect] 外扩 halo，没有锐化时
+  /// 就是 [outRect]）
+  int finalKey(DocTap tap, TileRect rect, TileRect outRect) {
+    switch (tap.kind) {
+      case DocTapKind.retouched:
+        return canonKey(null);
+      case DocTapKind.developed:
+        return developedKey(rect);
+      case DocTapKind.mask:
+        return maskKey(composeOf(tap.local!), rect);
+      case DocTapKind.full:
+        var s = developedKey(rect);
+        for (final n in nodes) {
+          if (n is LocalApplyNode) {
+            s = contentKey(['apply', s, applyKeyOf(n), maskKey(composeOf(n.local.id), rect)]);
+          } else if (n is DocSharpenNode) {
+            final halo = debugSharpenHaloLimit ?? kSharpenHaloLimit;
+            s = contentKey(['sharpen', s, n.amount, n.radius, n.masking, _rect(outRect), halo.base, halo.rel]);
+          }
+        }
+        return s;
+    }
+  }
+}

@@ -1,0 +1,520 @@
+import 'dart:io' show Platform;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+
+import '../../core/document/stroke.dart';
+import '../../utils/system_memory.dart';
+import 'tile_id.dart';
+
+/// 缓存里的一类东西（阶段 6 子步骤 g）。键是内容键（`tile_key.dart`）：同一类里键相同 ⇒ 像素相同
+enum CacheKind {
+  /// 输出层的一个 tile（或整层）的最终结果：截断点的图
+  finalTile,
+
+  /// `GeometryWarp` 之后：规范层（源图、降噪、修饰层）经几何采样到输出层的一个矩形
+  warped,
+
+  /// 一个局部调整组合好的蒙版（`MaskCompose` 之后），输出层的一个矩形
+  mask,
+
+  /// 规范层整层的修饰结果（整图渲染：源图 → 降噪 → 修饰层）
+  retouched,
+
+  /// 修饰层的笔画补丁（`RetouchUnit.key`）
+  patch,
+
+  /// 修复的膜（`RetouchUnit.membraneKey`，颜色 / 权重各一张）
+  membrane,
+
+  /// 画笔组件在规范层的一块区域上的覆盖率（按区域存，见 [TileCache.findCoverage]）
+  coverage,
+
+  /// 源图的规范层（从给的源图缩小出来的）
+  sourceLevel,
+
+  /// 降噪后的底图在规范层的一块区域（按区域存，见 [TileCache.findRegion]）
+  denoised,
+}
+
+/// 淘汰的先后：数值小的先淘汰
+enum CachePriority {
+  /// 拖滑块途中的结果：下一步就过时，也不是撤销点
+  transient,
+
+  /// 不在画的画笔组件的覆盖率：蒙版算出来之后它只是「以后也许接着画」的底，又占得多（整图预览的一张就是一整层）。
+  /// 正在画的那个组件的在 [pinned]
+  bulk,
+
+  /// 预加载（6h）：还没有人看
+  prefetch,
+
+  normal,
+
+  /// 正在画的那个画笔组件的覆盖率（[TileCache.putCoverage]；有上限 [TileCache.coveragePinShare]）：最后淘汰。
+  /// 它不会被取用到「刚用过」——蒙版一直命中——却是下一笔一定要用的
+  pinned,
+}
+
+/// 可用内存的读法（Android 的硬下限用；测试里换掉）
+typedef AvailableMemory = int? Function();
+
+/// 缓存里的一块画笔覆盖率：规范层的像素矩形 [rect] 上画了 [strokes]（与它相交的笔画，文档顺序）。
+/// [lineage]：它是哪一个画笔组件的（只用来整理：同一个组件的旧版本、被包住的小块；不进内容键）
+final class CoverageRegion {
+  final int key;
+  final int frameKey;
+  final int lineage;
+  final TileRect rect;
+  final List<Stroke> strokes;
+  const CoverageRegion(this.key, this.frameKey, this.lineage, this.rect, this.strokes);
+}
+
+/// 渲染的统一缓存（§3.1.9，阶段 6 子步骤 g）：按字节的预算，一个源图一份，各个用途（预览、超清、直方图、
+/// 蒙版显示、缩略图、取色器）的执行器共用。
+///
+/// **内容寻址**：键由 `TileKeyer` 从文档内容、源图身份、LOD、矩形推出，64 位；键相同的两次渲染结果逐位相同，
+/// 所以撤销 / 重做、改了又改回来、平移回看过的地方都直接命中，不需要任何「失效」的调用——过时的条目只是不再被
+/// 请求，按下面的顺序淘汰。
+///
+/// **所有权**：[put] 的图归缓存；[get] 返回一份 clone（调用方释放）。淘汰只释放缓存自己那一份，所以一次渲染
+/// 开始时把要用的项取出来就等于在这次渲染里钉住了它们。放进来之前调用方要先 `detachImage`（Skia 上
+/// `toImageSync` 的图带着整条链的输入）。
+///
+/// **预算**（§3.5.20 第 4 条）：标称字节（8 位 RGBA）。Windows 768 MB；Android 192 MB（离屏图实际占标称的
+/// 2 倍，S3）。Android 另有硬下限：系统可用内存低于 [stopBelowBytes] 时不再让缓存变大（放新的就要先淘汰同样多），
+/// 低于 [clearBelowBytes] 时清空。
+///
+/// **淘汰顺序**：先按 [CachePriority]；同一级里先淘汰离视口（[setFocus]）最远的 tile，再按最久没用
+/// （同时用过的先淘汰后放进来的）。没有位置的条目（补丁、膜、覆盖率……）按最久没用。
+///
+/// **来源**（[link]）：一个条目命中时，它是从哪些条目算出来的也记为刚用过（递归）：最终结果 ← 同一个矩形的
+/// `warp` 结果和蒙版；`warp` 结果 ← 规范空间里用到的补丁、膜、降噪后的底图、源图的层。不这样的话，最终 tile
+/// 一直命中的时候它背后的东西一次也不会被取用，慢慢排到最久没用的一头被淘汰——而它们是下一次编辑要用的。
+///
+/// **画笔覆盖率另有规矩**（[putCoverage]）：它只在这个组件的笔画变了的时候才用得上（接着画），蒙版命中说明不了
+/// 什么，所以不算蒙版的来源。正在画的那个组件——笔画数刚变过的——的块最后淘汰（[CachePriority.pinned]，
+/// 不超过预算的 1 / [coveragePinShare]），别的组件的最先淘汰（[CachePriority.bulk]）。两头都试过、都量出来
+/// 不对：全部先淘汰，缓存满了以后正在画的组件每一笔都从头重画（2000 笔时松手到预览 0.15 → 0.7 秒）；全部按普通
+/// 条目、蒙版命中还刷新它，手机上 192 MB 的预算里覆盖率占到 136 MB，tile 和蒙版留不住（100 笔时平移回看
+/// 0.4 秒、滑块改回去 0.66 秒，与没有缓存一样）
+final class TileCache {
+  static int get defaultBudgetBytes =>
+      defaultTargetPlatform == TargetPlatform.android ? 192 << 20 : 768 << 20;
+
+  /// Android：可用内存低于它时缓存不再变大 / 清空（§3.5.20）。别的平台不设
+  static const int androidStopBelowBytes = 2000 << 20;
+  static const int androidClearBelowBytes = 1500 << 20;
+
+  final int budgetBytes;
+  final int? stopBelowBytes;
+  final int? clearBelowBytes;
+  final AvailableMemory _available;
+
+  /// 单个条目不超过预算的这个比例（更大的不存：一张就把别的都挤掉）
+  static const double maxEntryFraction = 0.25;
+
+  /// 每多久读一次可用内存（读 /proc/meminfo 约 0.1 ms）
+  static const Duration memoryCheckInterval = Duration(milliseconds: 250);
+
+  TileCache({
+    int? budgetBytes,
+    int? stopBelowBytes,
+    int? clearBelowBytes,
+    AvailableMemory? availableMemory,
+  }) : budgetBytes = budgetBytes ?? defaultBudgetBytes,
+       stopBelowBytes =
+           stopBelowBytes ?? (Platform.isAndroid ? androidStopBelowBytes : null),
+       clearBelowBytes =
+           clearBelowBytes ?? (Platform.isAndroid ? androidClearBelowBytes : null),
+       _available = availableMemory ?? SystemMemory.availableBytes;
+
+  final _map = <(CacheKind, int), _Entry>{};
+  int _bytes = 0;
+  int _clock = 0;
+  ui.Rect? _focus;
+
+  /// 覆盖率 / 区域条目的附加信息（按区域查找用）：键 → 信息
+  final _coverage = <int, CoverageRegion>{};
+  final _regions = <int, _RegionMeta>{};
+
+  int get bytes => _bytes;
+  int get length => _map.length;
+
+  // ── 统计（测试、性能脚本）──
+
+  final hits = <CacheKind, int>{};
+  final misses = <CacheKind, int>{};
+  final puts = <CacheKind, int>{};
+  int evictions = 0;
+
+  /// 因为内存硬下限被拒绝的 [put] 次数、清空的次数
+  int refusedByMemory = 0;
+  int clearedByMemory = 0;
+
+  int hitsOf(CacheKind k) => hits[k] ?? 0;
+  int missesOf(CacheKind k) => misses[k] ?? 0;
+  int putsOf(CacheKind k) => puts[k] ?? 0;
+
+  int bytesOf(CacheKind kind) {
+    var n = 0;
+    for (final e in _map.values) {
+      if (e.kind == kind) n += e.bytes;
+    }
+    return n;
+  }
+
+  int countOf(CacheKind kind) => _map.values.where((e) => e.kind == kind).length;
+
+  /// 视口在输出 L0 像素里的范围：淘汰时先淘汰离它远的 tile。null = 不知道（只按最久没用）
+  void setFocus(ui.Rect? outputL0) => _focus = outputL0;
+
+  bool contains(CacheKind kind, int key) => _map.containsKey((kind, key));
+
+  /// 命中时返回一份 clone（调用方释放），并记为刚用过
+  ui.Image? get(CacheKind kind, int key) {
+    final e = _map[(kind, key)];
+    if (e == null) {
+      misses[kind] = missesOf(kind) + 1;
+      return null;
+    }
+    _touch(e, ++_clock);
+    hits[kind] = hitsOf(kind) + 1;
+    return e.image.clone();
+  }
+
+  /// 记为刚用过（连同它的来源），不取图：调用方手里已经有这份内容了（正显示着的 tile）
+  void touch(CacheKind kind, int key) {
+    final e = _map[(kind, key)];
+    if (e != null) _touch(e, ++_clock);
+  }
+
+  /// 把 [deps] 记成 [entries] 里各个条目的来源（见类的说明）。[deps] 可以包含 [entries] 自己、已经不在缓存里
+  /// 的键；同一次渲染放进来的条目共用一份列表
+  void link(Iterable<(CacheKind, int)> entries, List<(CacheKind, int)> deps) {
+    if (deps.isEmpty) return;
+    for (final k in entries) {
+      _map[k]?.deps = deps;
+    }
+  }
+
+  void _touch(_Entry e, int t) {
+    e.lastUse = t;
+    final deps = e.deps;
+    if (deps == null) return;
+    for (final k in deps) {
+      final d = _map[k];
+      if (d != null && d.lastUse != t) _touch(d, t);
+    }
+  }
+
+  /// 放进 [image]（归缓存所有）。[at]：这个条目在输出 L0 像素里的位置（tile 类的条目给，淘汰时按离视口的
+  /// 远近）。同一个键已经有图时保留原来的（内容相同），[image] 被释放。
+  /// 返回 false = 没有存（太大，或者内存硬下限不让），[image] 已释放
+  bool put(
+    CacheKind kind,
+    int key,
+    ui.Image image, {
+    CachePriority priority = CachePriority.normal,
+    ui.Rect? at,
+  }) {
+    final size = _sizeOf(image);
+    final k = (kind, key);
+    final old = _map[k];
+    if (old != null) {
+      image.dispose();
+      _touch(old, ++_clock);
+      // 更高的优先级留下（拖动中算过、松手后又要的那一个不该再当成临时的）
+      if (priority.index > old.priority.index) old.priority = priority;
+      return true;
+    }
+    if (size > budgetBytes * maxEntryFraction) {
+      image.dispose();
+      return false;
+    }
+    var limit = budgetBytes;
+    final avail = _availableNow();
+    if (avail != null) {
+      final clearBelow = clearBelowBytes, stopBelow = stopBelowBytes;
+      if (clearBelow != null && avail < clearBelow) {
+        clear();
+        clearedByMemory++;
+        refusedByMemory++;
+        image.dispose();
+        return false;
+      }
+      // 不再变大：放这一张之前要先腾出同样多
+      if (stopBelow != null && avail < stopBelow) limit = limit < _bytes ? limit : _bytes;
+    }
+    if (!_makeRoom(size, limit, priority)) {
+      refusedByMemory++;
+      image.dispose();
+      return false;
+    }
+    _map[k] = _Entry(kind, key, image, size, priority, at, ++_clock);
+    _bytes += size;
+    puts[kind] = putsOf(kind) + 1;
+    return true;
+  }
+
+  /// 腾出地方让总量加上 [size] 不超过 [limit]。腾不出来（剩下的都比 [priority] 优先、而且是内存硬下限在限制）
+  /// 时返回 false；平时的预算下总能腾出来
+  bool _makeRoom(int size, int limit, CachePriority priority) {
+    if (_bytes + size <= limit) return true;
+    final order = _map.values.toList()..sort(_evictFirst);
+    final hard = limit < budgetBytes;
+    for (final e in order) {
+      if (_bytes + size <= limit) break;
+      // 内存硬下限下不为了低优先级的新条目淘汰高优先级的旧条目
+      if (hard && e.priority.index > priority.index) continue;
+      _remove(e);
+      evictions++;
+    }
+    return _bytes + size <= limit || !hard;
+  }
+
+  /// 先淘汰的排前面：优先级低的；离视口远的；最久没用的
+  int _evictFirst(_Entry a, _Entry b) {
+    final p = a.priority.index.compareTo(b.priority.index);
+    if (p != 0) return p;
+    final d = _farness(b).compareTo(_farness(a));
+    if (d != 0) return d;
+    final u = a.lastUse.compareTo(b.lastUse);
+    if (u != 0) return u;
+    // 同时用过的（一个条目和它的来源）：后放进来的是结果，先淘汰它——有来源在，重算它最便宜
+    return b.seq.compareTo(a.seq);
+  }
+
+  /// 离视口多远：0 = 与视口相交（或者没有位置、不知道视口），否则是距离除以视口的长边，取到 1 / 4
+  int _farness(_Entry e) {
+    final f = _focus, at = e.at;
+    if (f == null || at == null) return 0;
+    final dx = at.left > f.right ? at.left - f.right : (f.left > at.right ? f.left - at.right : 0.0);
+    final dy = at.top > f.bottom ? at.top - f.bottom : (f.top > at.bottom ? f.top - at.bottom : 0.0);
+    final d = dx > dy ? dx : dy;
+    if (d <= 0) return 0;
+    final unit = (f.width > f.height ? f.width : f.height) / 4;
+    return unit <= 0 ? 1 : 1 + (d / unit).floor();
+  }
+
+  void _remove(_Entry e) {
+    _map.remove((e.kind, e.key));
+    _bytes -= e.bytes;
+    e.image.dispose();
+    if (e.kind == CacheKind.coverage) _coverage.remove(e.key);
+    if (e.kind == CacheKind.denoised) _regions.remove(e.key);
+  }
+
+  /// 把总量降到 [bytes] 以下（内存紧张时由持有者调用）
+  void trimTo(int bytes) => _makeRoom(0, bytes, CachePriority.normal);
+
+  void clear() {
+    for (final e in _map.values) {
+      e.image.dispose();
+    }
+    _map.clear();
+    _coverage.clear();
+    _regions.clear();
+    _lineageTotals.clear();
+    _activeLineage = null;
+    _bytes = 0;
+  }
+
+  /// 只清一类
+  void clearKind(CacheKind kind) {
+    for (final e in _map.values.where((e) => e.kind == kind).toList()) {
+      _remove(e);
+    }
+  }
+
+  // ── 画笔覆盖率：按区域存，按内容查 ──
+
+  /// 规范层 [frameKey]（层的身份：尺寸和范围）上缓存着的、组件 [lineage] 的覆盖率区域。哪些能用、怎么拼由
+  /// 执行器决定（`_Run._coverageFromCache`）；图用 [get]（[CacheKind.coverage]，[CoverageRegion.key]）取
+  List<CoverageRegion> coverageRegions(int frameKey, int lineage) => [
+    for (final m in _coverage.values)
+      if (m.frameKey == frameKey && m.lineage == lineage) m,
+  ];
+
+  /// 同一个矩形的覆盖率留几个版本：最近的 [coverageRecent] 个，加 [coverageAnchors] 个锚点（笔画数是
+  /// [coverageAnchorStep] 的倍数的那些）。撤销通常靠蒙版和最终 tile 的条目直接命中；撤销到一个没有渲染过的
+  /// 状态时（连着画了几笔、中间的状态没来得及渲染）从这些版本里最长的那个前缀接着画，最多补画
+  /// `coverageAnchorStep − 1` 笔
+  static const int coverageRecent = 2;
+  static const int coverageAnchors = 2;
+  static const int coverageAnchorStep = 16;
+
+  /// 存一块覆盖率（[image] 归缓存）：[rect] 上画了 [strokes]（与它相交的笔画，文档顺序）。[key] 是它的内容键。
+  /// **同一个组件**（[lineage]）在同一层上被它包住的更小的块随之去掉（以后的查找都会先用这一块）；同一个矩形的
+  /// 旧版本只留几个（[coverageRecent]、[coverageAnchors]，加起来不超过预算的 1 / [coverageVersionShare]：
+  /// 手机上整图预览的一张就有 24 MB，只留最新的一个）。别的组件的块不动：几个局部调整各有画笔时，它们的
+  /// 覆盖率是同一层上同样的矩形（整图预览都是整幅），按矩形整理的话只留得下两个组件的（第一版是这样，
+  /// 给第一个局部调整画一笔要把它的笔画全部重画）。
+  ///
+  /// [total]：这个组件现在一共有多少笔。与上一次见到的不同 ⇒ 用户在画（或撤销）这个组件，它成为「正在画的
+  /// 组件」：它的块最后淘汰（[CachePriority.pinned]，下一笔从它接着画），别的组件的块降到 [CachePriority.bulk]
+  bool putCoverage(
+    int key,
+    int frameKey,
+    int lineage,
+    TileRect rect,
+    List<Stroke> strokes,
+    ui.Image image, {
+    required int total,
+  }) {
+    final known = _lineageTotals.remove(lineage);
+    _lineageTotals[lineage] = total; // 重新放到末尾：最近见过的在后
+    if (_lineageTotals.length > 256) _lineageTotals.remove(_lineageTotals.keys.first);
+    if (known != null && known != total && lineage != _activeLineage) _setActiveLineage(lineage);
+    final active = lineage == _activeLineage;
+    final ok = put(CacheKind.coverage, key, image, priority: active ? CachePriority.pinned : CachePriority.bulk);
+    if (!ok) return false;
+    _coverage[key] = CoverageRegion(key, frameKey, lineage, rect, List.unmodifiable(strokes));
+    final versions = <_Entry>[];
+    for (final m in _coverage.values.toList()) {
+      if (m.frameKey != frameKey || m.lineage != lineage) continue;
+      final e = _map[(CacheKind.coverage, m.key)]!;
+      if (m.rect == rect) {
+        versions.add(e);
+      } else if (rect.contains(m.rect)) {
+        _remove(e);
+      }
+    }
+    // 同一个矩形的版本：最近用过的在前，超出的去掉（刚放进来的这一个排在最前，总是留着）
+    versions.sort((a, b) => b.lastUse.compareTo(a.lastUse));
+    final cap = budgetBytes ~/ coverageVersionShare;
+    var recent = 0, anchors = 0, bytes = 0;
+    for (final e in versions) {
+      final n = _coverage[e.key]!.strokes.length;
+      final isAnchor = n > 0 && n % coverageAnchorStep == 0;
+      var keep = isAnchor ? anchors < coverageAnchors : recent < coverageRecent;
+      if (keep && bytes > 0 && bytes + e.bytes > cap) keep = false;
+      if (!keep) {
+        _remove(e);
+        continue;
+      }
+      bytes += e.bytes;
+      isAnchor ? anchors++ : recent++;
+    }
+    if (active) _capPinned();
+    return true;
+  }
+
+  /// 同一个矩形的各个版本加起来最多占预算的几分之一
+  static const int coverageVersionShare = 8;
+
+  /// 各个画笔组件上一次见到的笔画数（[putCoverage] 的 `total`），和正在画的那个组件
+  final _lineageTotals = <int, int>{};
+  int? _activeLineage;
+
+  /// 正在画的组件的块最多占预算的几分之一按 [CachePriority.pinned] 留着（最近用过的优先；超出的按普通条目）。
+  /// 它在各层、各处都可以有块（整图预览一张、放大后每平移到一处一块），不设上限会把别的都挤掉
+  static const int coveragePinShare = 4;
+
+  void _setActiveLineage(int lineage) {
+    _activeLineage = lineage;
+    for (final m in _coverage.values) {
+      if (m.lineage != lineage) _map[(CacheKind.coverage, m.key)]?.priority = CachePriority.bulk;
+    }
+    _capPinned();
+  }
+
+  void _capPinned() {
+    final mine = [
+      for (final m in _coverage.values)
+        if (m.lineage == _activeLineage) _map[(CacheKind.coverage, m.key)]!,
+    ]..sort((a, b) => b.lastUse.compareTo(a.lastUse));
+    final cap = budgetBytes ~/ coveragePinShare;
+    var bytes = 0;
+    for (final e in mine) {
+      bytes += e.bytes;
+      e.priority = bytes <= cap ? CachePriority.pinned : CachePriority.normal;
+    }
+  }
+
+  // ── 逐像素的层（降噪后的底图）：按区域存，按「包住」查 ──
+
+  /// 内容键为 [layerKey] 的层（整层是一个确定的函数，例如某份源图在某一层上降噪的结果）里包住 [need] 的一块：
+  /// 图（调用方释放）和它在层里的矩形。没有时为 null
+  ({ui.Image image, TileRect rect, int key})? findRegion(CacheKind kind, int layerKey, TileRect need) {
+    assert(kind == CacheKind.denoised);
+    _RegionMeta? best;
+    for (final m in _regions.values) {
+      if (m.layerKey != layerKey || !m.rect.contains(need)) continue;
+      if (best == null || m.rect.area < best.rect.area) best = m;
+    }
+    if (best == null) {
+      misses[kind] = missesOf(kind) + 1;
+      return null;
+    }
+    return (image: get(kind, best.key)!, rect: best.rect, key: best.key);
+  }
+
+  /// 存层 [layerKey] 的一块（[image] 归缓存）。被它包住的旧块随之去掉
+  bool putRegion(
+    CacheKind kind,
+    int key,
+    int layerKey,
+    TileRect rect,
+    ui.Image image, {
+    CachePriority priority = CachePriority.normal,
+  }) {
+    assert(kind == CacheKind.denoised);
+    final ok = put(kind, key, image, priority: priority);
+    if (!ok) return false;
+    for (final m in _regions.values.toList()) {
+      if (m.key != key && m.layerKey == layerKey && rect.contains(m.rect)) {
+        final e = _map[(kind, m.key)];
+        if (e != null) _remove(e);
+      }
+    }
+    _regions[key] = _RegionMeta(key, layerKey, rect);
+    return true;
+  }
+
+  // ── 内存硬下限 ──
+
+  int? _lastAvailable;
+  DateTime _lastCheck = DateTime.fromMillisecondsSinceEpoch(0);
+
+  int? _availableNow() {
+    if (stopBelowBytes == null && clearBelowBytes == null) return null;
+    final now = DateTime.now();
+    if (now.difference(_lastCheck) >= memoryCheckInterval) {
+      _lastCheck = now;
+      _lastAvailable = _available();
+    }
+    return _lastAvailable;
+  }
+
+  /// 测试用：下一次 [put] 重新读可用内存
+  @visibleForTesting
+  void debugForgetMemoryReading() => _lastCheck = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static int _sizeOf(ui.Image img) => img.width * img.height * 4;
+}
+
+final class _Entry {
+  final CacheKind kind;
+  final int key;
+  final ui.Image image;
+  final int bytes;
+  CachePriority priority;
+  final ui.Rect? at;
+  int lastUse;
+
+  /// 放进来的先后（同一次渲染里中间结果先于用它算出来的结果）
+  final int seq;
+
+  /// 它是从哪些条目算出来的（[TileCache.link]）
+  List<(CacheKind, int)>? deps;
+
+  _Entry(this.kind, this.key, this.image, this.bytes, this.priority, this.at, this.lastUse) : seq = lastUse;
+}
+
+final class _RegionMeta {
+  final int key;
+  final int layerKey;
+  final TileRect rect;
+  const _RegionMeta(this.key, this.layerKey, this.rect);
+}

@@ -8,7 +8,14 @@ import '../../services/lut/lut_library.dart';
 class LutTexture {
   final ui.Image texture;
   final int size;
-  const LutTexture(this.texture, this.size);
+
+  /// 装载序号（进程里递增）：渲染缓存的键用它，不用名字——同一个名字的 LUT 文件换了内容，
+  /// 重新装载（[LutTextureCache.invalidate] 之后）得到另一个序号，旧的渲染结果不会再命中
+  final int serial;
+
+  LutTexture(this.texture, this.size) : serial = _nextSerial++;
+
+  static int _nextSerial = 1;
 }
 
 /// 按 LUT 名字缓存已加载的 texture，LRU

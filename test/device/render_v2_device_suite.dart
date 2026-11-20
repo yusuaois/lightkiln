@@ -20,7 +20,10 @@
 //   consistency  §3.1.6 ①②③（结构、同 LOD、跨 LOD）
 //   alignment    对齐矩阵（日常 96 种）
 //   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
-//   cache        跨次缓存（覆盖率接着画 = 从头画、retouched / beforeMask 检查点）与从头渲染逐字节相同
+//   cache        渲染缓存（阶段 6 子步骤 g，TileCache + TileKeyer）：随机编辑序列每一步「带缓存的渲染 ≡ 冷渲染」
+//                逐位相同；失效行为（画一笔、拖滑块、加修饰、改几何、降 LOD、蒙版显示……只重算该重算的，
+//                结果与不带缓存的相同）；覆盖率接着画 = 从头画、从缓存的区域拼；缓存本身的预算和淘汰
+//                （真机上默认开着 Android 的内存下限）
 //   develop      调色的绝对语义：HSL 只作用于有颜色的像素、暗角在线性光里补偿、影调曲线（uniform 数组查表）
 //                与 Dart 的 ToneCurve 逐像素相同；锐化只改亮度、过冲有上界、频率响应与核一致；颜色降噪没有网格、
 //                彩色边缘不渗、渐变上没有台阶（阶段 6 子步骤 e：新的 pass 把 16 / 12 位拆进 8 位通道，要在 Impeller
@@ -41,6 +44,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../render/export/export_blocks_test.dart' as export_blocks;
 import '../render/export/watermark_tiles_test.dart' as watermark_tiles;
+import '../render/tile_cache_test.dart' as tile_cache;
 import '../render/v2/alignment_matrix_test.dart' as alignment;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
@@ -50,16 +54,16 @@ import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
-import '../render/v2/mask_view_checkpoint_test.dart' as mask_checkpoint;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
 import '../render/v2/mask_view_tint_test.dart' as mask_tint;
 import '../render/v2/raster_api_equivalence_test.dart' as raster_api;
-import '../render/v2/retouch_checkpoint_test.dart' as retouch_checkpoint;
+import '../render/v2/render_cache_random_test.dart' as cache_random;
 import '../render/v2/retouch_region_test.dart' as retouch_region;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
 import '../render/v2/sharpen_test.dart' as sharpen;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
+import '../render/v2/tile_invalidation_test.dart' as tile_invalidation;
 import '../render/v2/tile_seam_test.dart' as seam;
 import '../render/v2/tone_render_test.dart' as tone;
 import '../render/v2/vignette_linear_test.dart' as vignette;
@@ -116,9 +120,10 @@ void _raster() {
 }
 
 void _cache() {
+  group('random', cache_random.main);
+  group('invalidation', tile_invalidation.main);
   group('coverage', coverage_cache.main);
-  group('retouched', retouch_checkpoint.main);
-  group('beforeMask', mask_checkpoint.main);
+  group('tileCache', tile_cache.main);
 }
 
 void _seam() {

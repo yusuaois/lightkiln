@@ -31,6 +31,7 @@ import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/services/image/image_loader.dart';
 
@@ -215,7 +216,7 @@ void main() {
         final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
         final tiles = <TileId, ui.Image>{};
         try {
-          await DocRenderExecutor(shaders, cacheAcrossRenders: true).renderTiles(
+          await DocRenderExecutor(shaders, cache: TileCache()).renderTiles(
             DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: source, outputLod: 0),
             layer.tiles,
             (id, img) => tiles[id] = img,
@@ -274,7 +275,7 @@ void main() {
       final perBlockDraws = StrokeRasterizer.debugTotalDraws - d0;
       expect(perBlock, inInclusiveRange(1, n));
       expect(perBlockDraws, lessThanOrEqualTo(3 * n));
-      expect(ex.debugCoverageCache.length, 0);
+      expect(ex.cache, isNull, reason: '导出的执行器没有跨次缓存：覆盖率不留');
 
       // 一行的块放在一批里：这一行合用一块覆盖率
       final rows = <int, List<TileRect>>{};

@@ -8,6 +8,7 @@ import '../../core/document/document.dart';
 import '../../render/cache/lut_texture_cache.dart';
 import '../../render/gpu_warmup.dart';
 import '../../render/graph/shader_registry.dart';
+import '../../render/tiles/tile_cache.dart';
 import '../providers.dart';
 import 'texture_notifier.dart';
 
@@ -17,6 +18,19 @@ final shaderRegistryProvider = FutureProvider<ShaderRegistry>((ref) {
   // 渲染都从这里拿 shader：在第一次渲染之前装好「请求出一帧」的钩子（已释放的纹理到下一帧才回收）
   installGpuFrameHook();
   return ShaderRegistry.load(ShaderId.all);
+});
+
+/// 当前这张图的渲染缓存（阶段 6 子步骤 g）：预览、超清、直方图、蒙版显示、取色器、历史缩略图的执行器共用
+/// 一份，按内容键存取（同一份文档在同一 LOD 下的结果，谁先算出来别人都能用）。
+///
+/// 换源图时清空。键里有源图身份，旧图的条目本来就不会再命中，清空只是把内存马上还回去
+final renderCacheProvider = Provider<TileCache>((ref) {
+  final cache = TileCache();
+  ref.listen(imageNotifierProvider.select((s) => s.value?.uiImage), (prev, next) {
+    if (!identical(prev, next)) cache.clear();
+  });
+  ref.onDispose(cache.clear);
+  return cache;
 });
 
 /// 启动时预加载所有 shader 文件到内存（CPU 侧），不执行 GPU PSO 创建

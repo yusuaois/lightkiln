@@ -28,6 +28,7 @@ import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/graph/v2/named_uniforms.dart';
 import 'package:e4pix/render/graph/v2/passes.dart';
 
@@ -219,8 +220,8 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('缓存的覆盖率、检查点是独立的图：连续画 40 笔，每次渲染另存的次数不随笔数增长', () async {
-      final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true);
-      addTearDown(ex.dispose);
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      addTearDown(ex.cache!.clear);
       var doc = docs['locals']!;
       final brushLocal = doc.locals.firstWhere((l) => l.components.any((c) => c is BrushComponent));
       final brush = brushLocal.components.whereType<BrushComponent>().first;
@@ -245,9 +246,11 @@ void main() {
         r.dispose();
         counts.add(debugDetachCount - n);
       }
-      // 每次：最终结果 1 次 + 这个组件的覆盖率 1–2 次（经过锚点时多存一份）
-      expect(counts.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(4), reason: '$counts');
-      expect(counts.last, lessThanOrEqualTo(counts.first + 1), reason: '$counts');
+      // 第一次把 warp 之后的图、各个局部调整的蒙版都存一遍；之后每次：最终结果 1 次 + 这个组件的覆盖率 1 次
+      // （拼的时候再多 1 次）+ 这个局部调整的蒙版 1 次
+      final later = counts.skip(1);
+      expect(later.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(4), reason: '$counts');
+      expect(counts.last, lessThanOrEqualTo(counts[1] + 1), reason: '$counts');
     }, timeout: const Timeout(Duration(minutes: 5)));
   });
 

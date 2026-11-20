@@ -23,6 +23,7 @@ import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/retouch/retouch_plan.dart';
 
@@ -269,8 +270,8 @@ void main() {
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final all = layer.tiles;
       final left = all.where((t) => t.ix <= 1).toList(), right = all.where((t) => t.ix >= 3).toList();
-      final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true);
-      addTearDown(ex.dispose);
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      addTearDown(ex.cache!.clear);
 
       final t1 = await tiles(doc, 0, left, executor: ex);
       final cold = ex.debugPatchesComputed;
@@ -299,8 +300,8 @@ void main() {
       final doc = hardRetouch();
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final all = layer.tiles;
-      final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true);
-      addTearDown(ex.dispose);
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      addTearDown(ex.cache!.clear);
       final before = await tiles(doc, 0, all, executor: ex);
       final total = ex.debugPatchesComputed;
 
@@ -354,8 +355,8 @@ void main() {
           .whereType<RetouchStroke>()
           .where((s) => s.toolId == 'heal' || s.toolId == 'spotHeal')
           .length;
-      final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true);
-      addTearDown(ex.dispose);
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      addTearDown(ex.cache!.clear);
       (await ex.render(req(doc, 1))).dispose();
       expect(ex.debugMembranesComputed, heals);
       final l1 = doc.retouch.layers.first;
@@ -425,8 +426,8 @@ void main() {
       tileSize(0);
       final doc = hardRetouch(denoise: 30);
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
-      final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true, patchBudgetBytes: 1, membraneBudgetBytes: 1);
-      addTearDown(ex.dispose);
+      final ex = DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 200 << 10));
+      addTearDown(ex.cache!.clear);
       final t1 = await tiles(doc, 0, layer.tiles, executor: ex);
       await expectSame('预算 1 字节', doc, 0, t1);
       final t2 = await tiles(doc, 0, layer.tiles.reversed.toList(), executor: ex, oneByOne: true);
@@ -446,8 +447,8 @@ void main() {
       final doc = hardRetouch();
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final all = layer.tiles;
-      final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true);
-      addTearDown(ex.dispose);
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      addTearDown(ex.cache!.clear);
       final base = await tiles(doc, 0, all, executor: ex);
 
       bool changed(Map<TileId, Uint8List> t) => all.any((id) => !listEquals(base[id], t[id]));

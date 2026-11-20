@@ -1,8 +1,14 @@
-// 画笔覆盖率的跨次缓存（CoverageCache，5c 的过渡措施）：
+// 画笔覆盖率在渲染缓存里的存取（阶段 6 子步骤 g：按区域存、按内容查；取代 5c 的 CoverageCache）：
 // ① 光栅化器从前 k 笔的结果接着画（base），与从头画逐字节相同；
-// ② 缓存只补画需要的笔画：没变 0 笔，末尾加一笔 1 笔，撤销从锚点补画（< 16 笔），中间改了一笔 /
-//    换了 frame 从头画；每一步的结果都与从头画逐字节相同；
-// ③ 执行器（cacheAcrossRenders）里画一笔只补画这一笔，结果与不带缓存的执行器相同。
+// ② 整图渲染（预览）只补画需要的笔画：没变 0 笔（最终结果直接命中），末尾加一笔 1 笔，撤销到没有渲染过的
+//    状态时从锚点补画（< 16 笔），中间改了一笔从它前面最近的版本接着画、前面改了从头画；
+// ③ 按 tile 渲染：缓存的区域包住要的区域时只补画新的一笔；平移之后跨着新旧两块区域画一笔，只补画
+//    两块之间没有盖住的条带和新的一笔，不把相交的笔画全部重画；
+// ⑤ 缓存转了几轮（改了很多次滑块，每次放进新的最终结果）之后，正在画的那个组件的覆盖率还在，再画一笔仍然
+//    只补画一笔；没有在画的组件的覆盖率先被淘汰（它的蒙版还在，用不上覆盖率）；
+// ⑥ 几个局部调整各有画笔组件：它们在同一层、同一个矩形上的覆盖率互不挤占（版本数的上限、「被包住的小块去掉」
+//    都按组件算），给哪一个画一笔都只补画一笔——整图和按 tile 都是；
+// 每一步的结果都与不带缓存的执行器逐字节相同。
 // 设备上（Impeller）同样的判据在 test/device/render_v2_device_suite.dart 的 cache 组
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -11,13 +17,15 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/raster_frame.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
-import 'package:e4pix/render/graph/v2/coverage_cache.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -30,7 +38,7 @@ Future<Uint8List> _pixels(ui.Image image) async {
 }
 
 /// 固定种子的随机笔画：随机游走，软硬、流量、不透明度、擦除都有
-List<Stroke> randomStrokes(int n, {int seed = 7, String prefix = 's'}) {
+List<Stroke> randomStrokes(int n, {int seed = 7, String prefix = 's', double step = 30}) {
   final rnd = math.Random(seed);
   return [
     for (var i = 0; i < n; i++)
@@ -39,8 +47,8 @@ List<Stroke> randomStrokes(int n, {int seed = 7, String prefix = 's'}) {
         final pts = <Vec2>[];
         for (var k = 0, m = 3 + rnd.nextInt(40); k < m; k++) {
           pts.add(Vec2(x, y));
-          x = (x + (rnd.nextDouble() - 0.5) * 30).clamp(0, kW.toDouble());
-          y = (y + (rnd.nextDouble() - 0.5) * 30).clamp(0, kH.toDouble());
+          x = (x + (rnd.nextDouble() - 0.5) * step).clamp(0, kW.toDouble());
+          y = (y + (rnd.nextDouble() - 0.5) * step).clamp(0, kH.toDouble());
         }
         return strokeOf(
           '${prefix}_$i',
@@ -58,25 +66,33 @@ List<Stroke> randomStrokes(int n, {int seed = 7, String prefix = 's'}) {
 void main() {
   late ShaderRegistry shaders;
   late StrokeRasterizer raster;
+  late ui.Image image;
+  late CanonicalSource source;
   const frame = RasterFrame(ui.Rect.fromLTWH(0, 0, kW * 1.0, kH * 1.0), kW, kH);
 
   setUpAll(() async {
     shaders = await loadShaderRegistry();
     raster = StrokeRasterizer(shaders);
+    image = await photoLikeSource(kW, kH);
+    source = CanonicalSource(image, sourceOf(kW, kH));
   });
+  tearDownAll(() => image.dispose());
 
-  Future<Uint8List> fresh(List<Stroke> strokes, [RasterFrame? f]) async {
-    final img = await raster.rasterize(f ?? frame, strokes);
-    try {
-      return await _pixels(img);
-    } finally {
-      img.dispose();
-    }
-  }
+  EditDocument docWith(List<Stroke> s, {DocumentGeometry geometry = DocumentGeometry.identity}) => EditDocument(
+    source: sourceOf(kW, kH),
+    geometry: geometry,
+    locals: [
+      localOf('l_a', [BrushComponent(id: const NodeId('c_a'), strokes: s)], const {'exposure': 1.2}),
+    ],
+  );
+  DocRenderRequest req(EditDocument d, {int lod = 0}) =>
+      DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: source, outputLod: lod);
 
   test('① 从前 k 笔的结果接着画 = 从头画（逐字节）', () async {
     final strokes = randomStrokes(30);
-    final all = await fresh(strokes);
+    final whole = await raster.rasterize(frame, strokes);
+    final all = await _pixels(whole);
+    whole.dispose();
     for (final k in [1, 7, 16, 29]) {
       final head = await raster.rasterize(frame, strokes.sublist(0, k));
       final rest = await raster.rasterize(frame, strokes.sublist(k), base: head);
@@ -86,120 +102,265 @@ void main() {
     }
   });
 
-  test('② 只补画需要的笔画，结果与从头画相同', () async {
-    final cache = CoverageCache();
-    addTearDown(cache.clear);
+  test('② 整图渲染：只补画需要的笔画，结果与不带缓存的执行器相同', () async {
+    final ex = DocRenderExecutor(shaders, cache: TileCache());
+    addTearDown(ex.cache!.clear);
     final all = randomStrokes(45);
 
-    Future<int> step(List<Stroke> strokes, {RasterFrame? f, String key = 'cov:l:c'}) async {
-      final img = await cache.rasterize(
-        key,
-        f ?? frame,
-        strokes,
-        (s, base) => raster.rasterize(f ?? frame, s, base: base),
-      );
-      expect(await _pixels(img), await fresh(strokes, f), reason: '${strokes.length} 笔');
-      img.dispose();
-      return cache.lastDrawn;
+    /// 带缓存渲染一次，与不带缓存的比；返回这一次往覆盖率画布上画了几笔
+    Future<int> step(List<Stroke> strokes, {int lod = 0}) async {
+      final before = ex.debugStrokesDrawn;
+      final a = await ex.render(req(docWith(strokes), lod: lod));
+      final b = await DocRenderExecutor(shaders).render(req(docWith(strokes), lod: lod));
+      try {
+        expect(await _pixels(a.image), await _pixels(b.image), reason: '${strokes.length} 笔');
+      } finally {
+        a.dispose();
+        b.dispose();
+      }
+      return ex.debugStrokesDrawn - before;
     }
 
     expect(await step(all.sublist(0, 40)), 40, reason: '第一次从头画（途中存锚点 32）');
-    expect(await step(all.sublist(0, 40)), 0, reason: '没变');
+    expect(await step(all.sublist(0, 40)), 0, reason: '没变：最终结果直接命中');
     expect(await step(all.sublist(0, 41)), 1, reason: '画一笔');
-    expect(await step(all.sublist(0, 38)), 6, reason: '撤销三步：从锚点 32 补画');
+    expect(await step(all.sublist(0, 40)), 0, reason: '撤销：这个状态渲染过');
+    expect(await step(all.sublist(0, 38)), 6, reason: '撤销到没渲染过的状态：从锚点 32 补画');
     expect(await step(all.sublist(0, 37)), 5);
-    expect(await step(all.sublist(0, 38)), 0, reason: '重做：38 笔的结果还在');
-    expect(await step(all.sublist(0, 39)), 1, reason: '重做');
-    expect(await step(all.sublist(0, 31)), 31, reason: '比锚点还短、最近的项都更长：从头画（途中存锚点 16）');
+    expect(await step(all.sublist(0, 38)), 0, reason: '重做：渲染过');
+    expect(await step(all.sublist(0, 39)), 1, reason: '重做到没渲染过的状态：从 38 笔接着画');
+    expect(await step(all.sublist(0, 31)), 31, reason: '比锚点还短、留着的版本都更长：从头画（途中存锚点 16）');
     expect(await step(all.sublist(0, 30)), 14, reason: '从锚点 16 补画');
 
-    // 中间某一笔换了（对象不同）：锚点 16 之前没变，从 16 补画
+    // 中间某一笔换了：锚点 16 之前没变，从 16 补画
     final edited = [...all.sublist(0, 30)]..[20] = randomStrokes(1, seed: 99, prefix: 'x').single;
     expect(await step(edited), 14);
     // 第 3 笔换了：没有可用的前缀
     final early = [...all.sublist(0, 30)]..[3] = randomStrokes(1, seed: 98, prefix: 'y').single;
     expect(await step(early), 30);
+    // 内容相同、对象不同的笔画（重新读进来的文档）：按指纹认得出来，不用画
+    final reloaded = [for (final s in early) s.copyWith()];
+    expect(identical(reloaded.first, early.first), isFalse);
+    expect(await step(reloaded), 0);
+    // 另一个 LOD（规范层不同）：不用别的层的覆盖率
+    expect(await step(all.sublist(0, 30), lod: 1), 30);
 
-    // 换了 frame（另一个 LOD）：不用别的 frame 的项
-    final half = RasterFrame(frame.extent, kW ~/ 2, kH ~/ 2);
-    expect(await step(all.sublist(0, 30), f: half), 30);
-    // 别的组件
-    expect(await step(all.sublist(0, 30), key: 'cov:l:other'), 30);
+    // 同一个矩形的版本数有上限
+    expect(
+      ex.cache!.countOf(CacheKind.coverage),
+      lessThanOrEqualTo(2 * (TileCache.coverageRecent + TileCache.coverageAnchors)),
+    );
+  }, timeout: const Timeout(Duration(minutes: 10)));
 
-    // 每个组件最多 2 个最近项 + 2 个锚点
-    expect(cache.length, lessThanOrEqualTo(2 * 4));
-    cache.retainOnly({'cov:l:c'});
-    expect(cache.length, lessThanOrEqualTo(4));
-    cache.clear();
-    expect(cache.length, 0);
-  });
+  test('③ 按 tile：包住时只补画一笔；跨着新旧两块区域画一笔只补画条带，不重画相交的笔画', () async {
+    TileLayer.debugTileEdge = 64;
+    TileLayer.debugSingleTileMaxEdge = 64;
+    addTearDown(() {
+      TileLayer.debugTileEdge = null;
+      TileLayer.debugSingleTileMaxEdge = null;
+    });
+    // 拉直：warp 的输入区域不是整齐的格子，相邻 tile 的区域互相重叠、合起来的外包也不规整
+    const geometry = DocumentGeometry(orient: OrientGeometry(straighten: 2));
+    final strokes = randomStrokes(60, seed: 11, step: 18);
+    final doc = docWith(strokes, geometry: geometry);
+    final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+    final ex = DocRenderExecutor(shaders, cache: TileCache());
+    addTearDown(ex.cache!.clear);
 
-  test('预算紧时：同一次渲染里后画的组件不把先画的挤掉；先丢锚点', () async {
-    const entry = kW * kH * 4;
-    // 三个组件的最新项刚好放得下，锚点放不下
-    final cache = CoverageCache(budgetBytes: 3 * entry);
-    addTearDown(cache.clear);
-    final strokes = {for (final k in ['a', 'b', 'c']) k: randomStrokes(20, seed: k.codeUnitAt(0), prefix: k)};
+    Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor e, EditDocument d, List<TileId> ids) async {
+      final out = <TileId, Uint8List>{};
+      final images = <TileId, ui.Image>{};
+      await e.renderTiles(req(d), ids, (id, img) => images[id] = img);
+      for (final en in images.entries) {
+        out[en.key] = await _pixels(en.value);
+        en.value.dispose();
+      }
+      return out;
+    }
 
-    Future<List<int>> render() async {
-      cache.beginRender();
-      final drawn = <int>[];
-      for (final e in strokes.entries) {
-        final img = await cache.rasterize(
-          'cov:${e.key}',
-          frame,
-          e.value,
-          (s, base) => raster.rasterize(frame, s, base: base),
-        );
-        img.dispose();
-        drawn.add(cache.lastDrawn);
+    Future<int> step(String what, EditDocument d, List<TileId> ids) async {
+      final before = ex.debugStrokesDrawn;
+      final a = await tiles(ex, d, ids);
+      final drawn = ex.debugStrokesDrawn - before;
+      final b = await tiles(DocRenderExecutor(shaders), d, ids);
+      for (final id in ids) {
+        expect(a[id], b[id], reason: '$what：$id');
       }
       return drawn;
     }
 
-    expect(await render(), [20, 20, 20]);
-    expect(await render(), [0, 0, 0], reason: '三个组件的结果都还在');
-    expect(cache.length, 3, reason: '锚点（16 笔）被丢掉了');
+    List<TileId> block(int ix0, int iy0) => [
+      for (var iy = iy0; iy < iy0 + 2; iy++)
+        for (var ix = ix0; ix < ix0 + 2; ix++) TileId(TileSpace.output, 0, ix, iy),
+    ];
+    final v0 = block(1, 1), v1 = block(2, 1);
+    final fresh = [for (final t in v1) if (!v0.contains(t)) t];
+    expect(layer.tiles.toSet().containsAll({...v0, ...v1}), isTrue);
 
-    // 超过两倍预算：这次渲染用到的也丢，内存不再涨（退化成从头画）
-    final tight = CoverageCache(budgetBytes: entry ~/ 2);
-    addTearDown(tight.clear);
-    tight.beginRender();
-    for (final e in strokes.entries) {
-      final img = await tight.rasterize('cov:${e.key}', frame, e.value, (s, base) => raster.rasterize(frame, s, base: base));
-      img.dispose();
-      expect(tight.length, 1);
-    }
-  });
+    final cold = await step('冷', doc, v0);
+    expect(cold, greaterThan(5), reason: '可见区域里要有不少笔画，下面的比较才有意义');
+    final pan = await step('平移', doc, fresh);
+    expect(pan, greaterThan(0));
 
-  test('③ 执行器：画一笔只补画这一笔，结果与不带缓存的执行器相同', () async {
-    final image = await photoLikeSource(kW, kH);
-    addTearDown(image.dispose);
-    final source = CanonicalSource(image, sourceOf(kW, kH));
+    // 落在 V0 的一个 tile 正中的短笔画：只有这个 tile 重画；它的区域在第一次那一块里 → 只补画这一笔
+    final r0 = layer.rectOf(v0.first);
+    final c0 = doc.chain.toCanonical(Vec2((r0.left + r0.right) / 2, (r0.top + r0.bottom) / 2))!;
+    final short = strokeOf('short', [c0, Vec2(c0.x + 3, c0.y + 2)], radius: 5);
+    final withShort = docWith([...strokes, short], geometry: geometry);
+    final keysBefore = await ex.tileKeys(req(doc), layer.tiles);
+    final keysAfter = await ex.tileKeys(req(withShort), layer.tiles);
+    final touched = [for (final t in layer.tiles) if (keysBefore[t] != keysAfter[t]) t];
+    expect(touched, isNotEmpty);
+    expect(touched.length, lessThan(layer.tiles.length ~/ 2), reason: '短笔画只让它碰到的 tile 的键变：$touched');
+    expect(touched, contains(v0.first));
+    expect(await step('短笔画', withShort, v0), 1, reason: '缓存的区域包住这个 tile 的区域：只补画新的一笔');
+
+    // 横穿 V1（两个旧 tile + 两个新 tile）的一笔：V1 的区域不在任何一块缓存的区域里，由两块拼起来、
+    // 补画中间没盖住的条带，再画这一笔
+    final r1 = layer.rectOf(v1.first), r2 = layer.rectOf(v1.last);
+    final a = doc.chain.toCanonical(Vec2(r1.left + 10.0, (r1.top + r2.bottom) / 2))!;
+    final b = doc.chain.toCanonical(Vec2(r2.right - 10.0, (r1.top + r2.bottom) / 2))!;
+    final cross = strokeOf('cross', [a, Vec2((a.x + b.x) / 2, (a.y + b.y) / 2 + 4), b], radius: 6);
+    final withCross = docWith([...strokes, cross], geometry: geometry);
+    // 对照：不带缓存时 V1 这一块要画多少笔
+    final plain = DocRenderExecutor(shaders);
+    await tiles(plain, withCross, v1);
+    final scratch = plain.debugStrokesDrawn;
+    final drawn = await step('跨新旧区域的一笔', withCross, v1);
+    expect(drawn, lessThan(scratch), reason: '从缓存的两块拼：只画条带里的笔画和新的一笔（从头画是 $scratch 笔）');
+    expect(drawn, greaterThanOrEqualTo(1));
+    // ignore: avoid_print
+    print('跨新旧区域的一笔：画了 $drawn 笔（从头画 $scratch 笔；冷 $cold，平移 $pan）');
+
+    // 撤销这一笔：tile 都渲染过，直接命中
+    expect(await step('撤销', doc, v1), 0);
+    // 再画同样的一笔：结果还在
+    expect(await step('重做', withCross, v1), 0);
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('④ 执行器：画一笔只补画这一笔，结果与不带缓存的执行器相同', () async {
     final strokes = randomStrokes(20);
-    EditDocument docWith(List<Stroke> s) => EditDocument(
-      source: sourceOf(kW, kH),
-      locals: [
-        localOf('l_a', [BrushComponent(id: const NodeId('c_a'), strokes: s)], const {'exposure': 1.2}),
-      ],
-    );
-    DocRenderRequest req(EditDocument d) =>
-        DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: source, outputLod: 0);
-
-    final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true);
-    addTearDown(ex.dispose);
+    final ex = DocRenderExecutor(shaders, cache: TileCache());
+    addTearDown(ex.cache!.clear);
     for (final (doc, drawn) in [
       (docWith(strokes.sublist(0, 19)), 19),
       (docWith(strokes), 1), // 画一笔
-      (docWith(strokes.sublist(0, 19)), 0), // 撤销：19 笔的结果还在
-      (docWith(strokes.sublist(0, 17)), 1), // 再撤销两步：从锚点 16 补画
+      (docWith(strokes.sublist(0, 19)), 0), // 撤销：这个状态渲染过
+      (docWith(strokes.sublist(0, 17)), 1), // 再撤销两步（没渲染过）：从锚点 16 补画
     ]) {
+      final before = ex.debugStrokesDrawn;
       final a = await ex.render(req(doc));
-      expect(ex.debugCoverageCache.lastDrawn, drawn);
+      expect(ex.debugStrokesDrawn - before, drawn);
       final b = await DocRenderExecutor(shaders).render(req(doc));
       expect(await _pixels(a.image), await _pixels(b.image));
       a.dispose();
       b.dispose();
     }
   });
+
+  test('⑤ 缓存转了几轮之后：正在画的组件的覆盖率还在（再画一笔只补画一笔），没在画的先淘汰', () async {
+    // 整层的一张图 384×256×4 = 0.375 MB；预算放得下 10 张。改一次滑块放进一张新的最终结果，`warp` 的结果和
+    // 蒙版命中、覆盖率不会被取用
+    const one = kW * kH * 4;
+    final sa = randomStrokes(20, seed: 31, prefix: 'a'), sb = randomStrokes(20, seed: 32, prefix: 'b');
+    final cache = TileCache(budgetBytes: 10 * one, availableMemory: () => null);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    addTearDown(cache.clear);
+    EditDocument two(List<Stroke> a, List<Stroke> b, double exposure) => EditDocument(
+      source: sourceOf(kW, kH),
+      develop: DevelopParams(exposure: exposure),
+      locals: [
+        localOf('l_a', [BrushComponent(id: const NodeId('c_a'), strokes: a)], const {'exposure': 1.2}),
+        localOf('l_b', [BrushComponent(id: const NodeId('c_b'), strokes: b)], const {'exposure': -0.8}),
+      ],
+    );
+    Future<int> drawn(EditDocument d) async {
+      final before = ex.debugStrokesDrawn;
+      final r = await ex.render(req(d));
+      final n = ex.debugStrokesDrawn - before;
+      final cold = await DocRenderExecutor(shaders).render(req(d));
+      expect(await _pixels(r.image), await _pixels(cold.image));
+      r.dispose();
+      cold.dispose();
+      return n;
+    }
+
+    // 打开：两个组件各 18 笔；给 a 画一笔（a 成为正在画的组件）
+    expect(await drawn(two(sa.sublist(0, 18), sb.sublist(0, 18), 0)), 36);
+    expect(await drawn(two(sa.sublist(0, 19), sb.sublist(0, 18), 0)), 1);
+    // 改很多次滑块：缓存转了几轮
+    for (var i = 1; i <= 24; i++) {
+      expect(await drawn(two(sa.sublist(0, 19), sb.sublist(0, 18), i * 0.05)), 0, reason: '第 $i 次改滑块：蒙版命中');
+    }
+    expect(cache.evictions, greaterThan(12), reason: '缓存确实转了几轮');
+    // 再给 a 画一笔：只补画这一笔
+    expect(await drawn(two(sa, sb.sublist(0, 18), 1.2)), 1, reason: '正在画的组件的覆盖率还在');
+    // 给 b 画一笔：它的覆盖率早被淘汰了，这一次从头画（19 笔）；之后 b 是正在画的，再画一笔只补一笔
+    expect(await drawn(two(sa, sb.sublist(0, 19), 1.2)), 19, reason: '没在画的组件的覆盖率先淘汰');
+    expect(await drawn(two(sa, sb, 1.2)), 1);
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
+  test('⑥ 几个画笔组件：覆盖率互不挤占，给哪一个画一笔都只补画一笔（整图、按 tile）', () async {
+    TileLayer.debugTileEdge = 64;
+    TileLayer.debugSingleTileMaxEdge = 64;
+    addTearDown(() {
+      TileLayer.debugTileEdge = null;
+      TileLayer.debugSingleTileMaxEdge = null;
+    });
+    const n = 4;
+    final sets = [for (var i = 0; i < n; i++) randomStrokes(20, seed: 20 + i, prefix: 'm$i')];
+    EditDocument doc(List<List<Stroke>> s) => EditDocument(
+      source: sourceOf(kW, kH),
+      locals: [
+        for (var i = 0; i < n; i++)
+          localOf('l_$i', [BrushComponent(id: NodeId('c_$i'), strokes: s[i])], const {'exposure': 0.4}),
+      ],
+    );
+    final base = [for (final s in sets) s.sublist(0, 19)];
+
+    // 整图
+    final ex = DocRenderExecutor(shaders, cache: TileCache());
+    addTearDown(ex.cache!.clear);
+    (await ex.render(req(doc(base)))).dispose();
+    for (var i = 0; i < n; i++) {
+      final next = [...base]..[i] = sets[i];
+      final before = ex.debugStrokesDrawn;
+      final a = await ex.render(req(doc(next)));
+      expect(ex.debugStrokesDrawn - before, 1, reason: '整图：给第 $i 个局部调整画一笔');
+      final b = await DocRenderExecutor(shaders).render(req(doc(next)));
+      expect(await _pixels(a.image), await _pixels(b.image), reason: '整图 $i');
+      a.dispose();
+      b.dispose();
+    }
+
+    // 按 tile：整层的 tile 一起要（各个组件的区域是同一块）
+    final tx = DocRenderExecutor(shaders, cache: TileCache());
+    addTearDown(tx.cache!.clear);
+    final layer = DocRenderExecutor.outputLayer(doc(base), DocPurpose.viewport, 0);
+    final ids = layer.tiles.toList();
+    Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor e, EditDocument d) async {
+      final out = <TileId, Uint8List>{};
+      final images = <TileId, ui.Image>{};
+      await e.renderTiles(req(d), ids, (id, img) => images[id] = img);
+      for (final en in images.entries) {
+        out[en.key] = await _pixels(en.value);
+        en.value.dispose();
+      }
+      return out;
+    }
+
+    await tiles(tx, doc(base));
+    for (var i = 0; i < n; i++) {
+      final next = [...base]..[i] = sets[i];
+      final before = tx.debugStrokesDrawn;
+      final a = await tiles(tx, doc(next));
+      final drawn = tx.debugStrokesDrawn - before;
+      final b = await tiles(DocRenderExecutor(shaders), doc(next));
+      for (final id in ids) {
+        expect(a[id], b[id], reason: '按 tile $i：$id');
+      }
+      // 只有这一笔碰到的 tile 重画；它们合起来的区域不一定在第一次那一块里（那时是整层），所以是 1 笔
+      expect(drawn, 1, reason: '按 tile：给第 $i 个局部调整画一笔');
+    }
+  }, timeout: const Timeout(Duration(minutes: 10)));
 }

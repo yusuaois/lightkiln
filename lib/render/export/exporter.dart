@@ -261,8 +261,6 @@ class Exporter {
     } catch (_) {
       pixels.dispose();
       rethrow;
-    } finally {
-      executor.dispose();
     }
   }
 

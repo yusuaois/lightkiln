@@ -61,7 +61,11 @@ EditDocument auditDocument() {
   });
 }
 
-FieldAuditResult auditCodecFields() {
+/// [onAccepted]：每个被解码器原样接受的改动调用一次——字段的路径、所在对象的种类、键名、改动后的文档
+/// （渲染缓存的键的字段审计用：`test/render/v2/tile_key_test.dart`）
+FieldAuditResult auditCodecFields({
+  void Function(List<Object> path, FpKind kind, String key, EditDocument mutated)? onAccepted,
+}) {
   final doc = auditDocument();
   final file = SidecarV2(document: doc);
   final base = SidecarV2Codec.encodeEmbedded(file, writer: RawJson(const {'app': 'audit'}));
@@ -119,7 +123,7 @@ FieldAuditResult auditCodecFields() {
         final childPath = [...path, k];
         final v = e.value;
         if (k == 'pts') {
-          _check(result, baseJson, childPath, kind, [altPts], accept, baseFp);
+          _check(result, baseJson, childPath, kind, [altPts], accept, baseFp, onAccepted: onAccepted);
           continue;
         }
         if (structuralKeys.contains(k)) {
@@ -132,10 +136,10 @@ FieldAuditResult auditCodecFields() {
           visit(v, childPath, childKind);
         } else if (v is List) {
           for (var i = 0; i < v.length; i++) {
-            _check(result, baseJson, [...childPath, i], kind, _candidates(k, v[i], path, baseJson, altSame, altSize), accept, baseFp, key: k);
+            _check(result, baseJson, [...childPath, i], kind, _candidates(k, v[i], path, baseJson, altSame, altSize), accept, baseFp, key: k, onAccepted: onAccepted);
           }
         } else {
-          _check(result, baseJson, childPath, kind, _candidates(k, v, path, baseJson, altSame, altSize), accept, baseFp);
+          _check(result, baseJson, childPath, kind, _candidates(k, v, path, baseJson, altSame, altSize), accept, baseFp, onAccepted: onAccepted);
         }
       }
     } else if (node is List) {
@@ -146,7 +150,7 @@ FieldAuditResult auditCodecFields() {
           visit(item, [...path, i], itemKind);
         } else {
           final key = _lastKey(path);
-          _check(result, baseJson, [...path, i], kind, _candidates(key, item, path, baseJson, altSame, altSize), accept, baseFp, key: key);
+          _check(result, baseJson, [...path, i], kind, _candidates(key, item, path, baseJson, altSame, altSize), accept, baseFp, key: key, onAccepted: onAccepted);
         }
       }
     }
@@ -262,6 +266,7 @@ void _check(
   EditDocument? Function(Map<String, dynamic>, List<Object>, Object?) accept,
   int baseFp, {
   String? key,
+  void Function(List<Object> path, FpKind kind, String key, EditDocument mutated)? onAccepted,
 }) {
   final k = key ?? path.last as String;
   for (final c in candidates) {
@@ -272,6 +277,7 @@ void _check(
     }
     final doc = accept(mutated, path, value);
     if (doc == null) continue;
+    onAccepted?.call(path, kind, k, doc);
     final changed = doc.fp != baseFp;
     result.changed[(kind, k)] = (result.changed[(kind, k)] ?? false) || changed;
     final irrelevant = renderIrrelevant[kind]?.contains(k) ?? false;

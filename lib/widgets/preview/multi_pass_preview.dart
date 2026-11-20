@@ -52,8 +52,9 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
 
   bool _hasWarmedUp = false;
 
-  /// 跨次缓存修饰层结果和画笔覆盖率：调色、画一笔、撤销时不用从头算（阶段 6 前的过渡）
-  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cacheAcrossRenders: true);
+  /// 用这张图的渲染缓存（[renderCacheProvider]，与超清、直方图、蒙版显示共用）：调色、画一笔、撤销时
+  /// 不用从头算
+  late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
 
   /// 主预览：overlay 从它取输出图（修饰工具的涂抹示意）
   bool get _publishes => widget.purpose == DocPurpose.viewport;
@@ -71,12 +72,10 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
   void didUpdateWidget(MultiPassPreview old) {
     super.didUpdateWidget(old);
     if (old.shaders != widget.shaders) {
-      _executor.dispose();
-      _executor = DocRenderExecutor(widget.shaders, cacheAcrossRenders: true);
+      _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
     }
     if (old.sourceImage != widget.sourceImage) {
-      // 源图身份里有 identityHashCode，换图后不留旧图的检查点
-      _executor.clearCache();
+      // 换图后旧图的缓存由 renderCacheProvider 清掉（键里有源图身份，本来也不会再命中）
       _hasWarmedUp = false;
       if (_publishes) ref.read(developOutputProvider.notifier).update(null);
     }
@@ -93,7 +92,6 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
   @override
   void dispose() {
     _rendered?.dispose();
-    _executor.dispose();
     super.dispose();
   }
 
@@ -106,6 +104,15 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
     _pendingRender = false;
 
     try {
+      // 放大之后整图预览被超清的 tile 挡着：让正在画的那一批先画完，再按那时最新的文档画
+      if (_publishes) {
+        final batch = ref.read(hiResRenderProvider.notifier).coveringBatch;
+        if (batch != null) {
+          await batch;
+          if (!mounted) return;
+          _pendingRender = false;
+        }
+      }
       final gen = ++_generation;
       final src = widget.sourceImage;
       final doc = widget.document;
@@ -119,6 +126,8 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
           purpose: widget.purpose,
           source: CanonicalSource(src, doc.source),
           outputLod: wholeImageLod(doc, widget.purpose, maxEdge),
+          // 拖动途中的结果下一步就过时：在缓存里最先淘汰
+          transient: isDragging,
         ),
       );
 

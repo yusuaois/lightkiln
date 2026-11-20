@@ -98,7 +98,6 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
 
   /// 蒙版显示的执行器：跨次缓存修饰层和画笔覆盖率，画一笔、撤销后只补画变了的笔画
   DocRenderExecutor? _maskExecutor;
-  ui.Image? _maskSource;
 
   /// 涂抹中这一笔的覆盖率（统一光栅化器：与松手后的蒙版同一条笔尖衰减、同样连续）。松手后留到
   /// 包含这一笔的蒙版渲染出来（[_liveUntilRevision]）再清掉，中间不闪
@@ -114,7 +113,6 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   @override
   void dispose() {
     _maskViz?.dispose();
-    _maskExecutor?.dispose();
     _live.dispose();
     super.dispose();
   }
@@ -141,15 +139,12 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     );
   }
 
-  DocRenderExecutor _maskExecutorFor(ShaderRegistry shaders, ui.Image source) {
+  DocRenderExecutor _maskExecutorFor(ShaderRegistry shaders) {
     var e = _maskExecutor;
     if (e == null || !identical(e.shaders, shaders)) {
-      e?.dispose();
-      e = _maskExecutor = DocRenderExecutor(shaders, cacheAcrossRenders: true);
-    } else if (!identical(_maskSource, source)) {
-      e.clearCache();
+      // 用这张图的渲染缓存（与预览共用）：拖渐变手柄、改这一项的组件时只重算它自己的蒙版节点
+      e = _maskExecutor = DocRenderExecutor(shaders, cache: ref.read(renderCacheProvider));
     }
-    _maskSource = source;
     return e;
   }
 
@@ -471,7 +466,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
         }
         return;
       }
-      final r = await _maskExecutorFor(shaders, image.uiImage).render(
+      final r = await _maskExecutorFor(shaders).render(
         DocRenderRequest(
           document: doc,
           purpose: DocPurpose.maskView,

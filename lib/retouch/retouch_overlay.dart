@@ -273,10 +273,14 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     final zoom = ref.watch(zoomScaleProvider);
     final rendered = ref.watch(lastRenderedDocumentProvider);
     final preview = ref.watch(developOutputProvider);
-    // 包含这一笔的那一帧出来了：清掉示意
+    // 包含这一笔的那一帧出来了：清掉示意。放大之后盖在预览上面的超清 tile 还没换成当前内容时留着
+    // （它们留到新的一批就绪才换），不然这一笔会消失一下再出现
+    final hiRes = ref.watch(hiResRenderProvider);
+    final tilesBehind = hiRes.tiles.isNotEmpty && !hiRes.complete;
     final pendingDoc = _pendingDoc;
     if (_pending != null &&
         rendered != null &&
+        !tilesBehind &&
         (pendingDoc == null || rendered.revision >= pendingDoc.revision)) {
       _pending = null;
       _pendingDoc = null;

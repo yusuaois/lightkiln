@@ -35,6 +35,7 @@ import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
@@ -256,8 +257,8 @@ void main() {
     test('各个 tile 合用一块区域；再渲染一次不画；加一笔只补画这一笔；撤销后与原来相同', () async {
       final doc = docs['locals']!;
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
-      final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true);
-      addTearDown(ex.dispose);
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      addTearDown(ex.cache!.clear);
       final brushStrokes = doc.locals
           .expand((l) => l.components)
           .whereType<BrushComponent>()
@@ -265,14 +266,15 @@ void main() {
 
       final first = await tiles(doc, 0, executor: ex);
       expect(ex.debugCoverageRegionsDrawn, 1, reason: '一个画笔组件，全部 tile 合用一块区域，只光栅化一次');
-      expect(ex.debugCoverageCache.lastDrawn, brushStrokes);
+      expect(ex.debugStrokesDrawn, brushStrokes);
       expect(ex.debugCoverageWholeFallbacks, 0);
       expect(compare(await whole(doc, 0), layer, first).differing, 0);
 
-      // 同一份文档再来一次：覆盖率在缓存里
+      // 同一份文档再来一次：tile 都在缓存里，什么都不画
       final again = await tiles(doc, 0, executor: ex);
       expect(ex.debugCoverageRegionsDrawn, 0);
-      expect(ex.debugRetouchedHits, 0, reason: '没有修饰层和降噪：规范层就是源图，不做检查点');
+      expect(ex.debugStrokesDrawn, brushStrokes);
+      expect(ex.cache!.putsOf(CacheKind.retouched), 0, reason: '没有修饰层和降噪：规范层就是源图，不做检查点');
       expect(compare(await whole(doc, 0), layer, again).differing, 0);
 
       // 加一小笔：只补画这一笔
@@ -280,14 +282,15 @@ void main() {
       final doc2 = withStroke(doc, s);
       final t2 = await tiles(doc2, 0, executor: ex);
       expect(ex.debugCoverageRegionsDrawn, 1);
-      expect(ex.debugCoverageCache.lastDrawn, 1, reason: '在上一次的结果上只补画新的一笔');
+      expect(ex.debugStrokesDrawn, brushStrokes + 1, reason: '在上一次的结果上只补画新的一笔');
       final d2 = compare(await whole(doc2, 0), layer, t2);
       expect(d2.differing, 0, reason: '加一笔之后：$d2');
       expect(compare(await whole(doc, 0), layer, t2).differing, greaterThan(0), reason: '新的一笔应当看得出来');
 
-      // 撤销：回到原来的笔画列表（是缓存里的前缀），不用画
+      // 撤销：回到原来的文档，tile 都在缓存里，不用画
       final t3 = await tiles(doc, 0, executor: ex);
       expect(ex.debugCoverageRegionsDrawn, 0);
+      expect(ex.debugStrokesDrawn, brushStrokes + 1);
       expect(compare(await whole(doc, 0), layer, t3).differing, 0, reason: '撤销之后');
     }, timeout: const Timeout(Duration(minutes: 10)));
 
@@ -296,10 +299,10 @@ void main() {
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       // 远离所有笔画的一角（笔画都在画面中间偏左上，右下角那个 tile 用到的区域里没有）
       final corner = layer.tiles.last;
-      final ex = DocRenderExecutor(shaders, cacheAcrossRenders: true);
-      addTearDown(ex.dispose);
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      addTearDown(ex.cache!.clear);
       final t = await tiles(doc, 0, executor: ex, ids: [corner]);
-      expect(ex.debugCoverageCache.lastDrawn, 0, reason: '这个 tile 用到的区域里没有笔画');
+      expect(ex.debugStrokesDrawn, 0, reason: '这个 tile 用到的区域里没有笔画');
       expect(compare(await whole(doc, 0), layer, t).differing, 0);
 
       // 不用跨次缓存的执行器走同一条路径
@@ -421,7 +424,7 @@ void main() {
         final rects = ex.debugDenoiseRects;
         expect(rects, isNotEmpty);
         expect(rects.any((r) => r.left.isOdd || r.top.isOdd), isTrue, reason: '降噪的区域：$rects');
-        ex.dispose();
+        ex.cache?.clear();
       }
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
