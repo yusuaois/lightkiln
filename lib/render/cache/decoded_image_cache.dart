@@ -13,12 +13,16 @@ class CachedDecode {
   final int height;
   final int bitsPerChannel;
 
+  /// RAW：这张缩小图是哪种去马赛克的结果（`Demosaic.ppg` / `Demosaic.ahd`）；标准图为 null
+  final String? demosaic;
+
   const CachedDecode({
     required this.image,
     required this.metadata,
     required this.width,
     required this.height,
     required this.bitsPerChannel,
+    this.demosaic,
   });
 }
 

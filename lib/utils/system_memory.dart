@@ -29,6 +29,26 @@ abstract final class SystemMemory {
     return null;
   }
 
+  /// 设备的物理内存（字节）；读不到时为 null。Android、Linux：`/proc/meminfo` 的 `MemTotal`——内核、固件留了
+  /// 一部分，比标称的少：标称 8 GB 的手机报 7.2–7.7 GB，12 GB 的报 11.0–11.6 GB。其他平台没有实现（用不到）
+  static int? totalBytes() {
+    try {
+      if (Platform.isAndroid || Platform.isLinux) {
+        return parseMemTotal(File('/proc/meminfo').readAsStringSync());
+      }
+    } catch (e) {
+      debugPrint('[SystemMemory] 读不到物理内存：$e');
+    }
+    return null;
+  }
+
+  /// `/proc/meminfo` 的内容 → `MemTotal`（字节）；没有这一行时为 null
+  @visibleForTesting
+  static int? parseMemTotal(String meminfo) {
+    final m = RegExp(r'^MemTotal:\s+(\d+)\s*kB', multiLine: true).firstMatch(meminfo);
+    return m == null ? null : int.parse(m.group(1)!) * 1024;
+  }
+
   /// `/proc/meminfo` 的内容 → `MemAvailable`（字节）；没有这一行时为 null
   @visibleForTesting
   static int? parseMemAvailable(String meminfo) {

@@ -119,6 +119,9 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
 
       final isDragging = ref.read(isUserDraggingSliderProvider);
       final maxEdge = isDragging ? widget.draggingMaxEdge : widget.idleMaxEdge;
+      // 还什么都没有显示（刚打开这张图）：先出一帧「拖动途中」的画面，再换成正式的。带降噪的文档的正式渲染要先在
+      // 全尺寸上降噪（执行器的 denoiseMode），手机上要等一两秒
+      final draft = !isDragging && _rendered == null;
 
       final result = await _executor.render(
         DocRenderRequest(
@@ -127,9 +130,12 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
           source: CanonicalSource(src, doc.source),
           outputLod: wholeImageLod(doc, widget.purpose, maxEdge),
           // 拖动途中的结果下一步就过时：在缓存里最先淘汰
-          transient: isDragging,
+          transient: isDragging || draft,
+          // 正式的渲染可以很久（全尺寸降噪）：有新的修改在等就让位，算好的部分留在缓存里
+          isCancelled: isDragging || draft ? null : () => _pendingRender || !mounted,
         ),
       );
+      if (draft) _pendingRender = true;
 
       if (gen != _generation || !mounted) {
         result.dispose();
@@ -155,6 +161,13 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
         _hasWarmedUp = true;
         _runWarmup(result.image);
       }
+      // 这张图第一帧正式的画面出来了：趁空闲把源图细一层的层级算好
+      if (!draft && !isDragging && !identical(_levelWarmedFor, src)) {
+        _levelWarmedFor = src;
+        unawaited(_prewarmSourceLevel(src, doc));
+      }
+    } on DocRenderCancelled {
+      // 让位给新的修改：下面的 finally 接着画
     } on DisposedImageException {
       // 纹理已 dispose，跳过本帧，等待下次渲染
       debugPrint('[MultiPassPreview] Skipped render: source image disposed');
@@ -168,6 +181,26 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
         _pendingRender = false;
         _runRender();
       }
+    }
+  }
+
+  /// 已经为哪张源图预热过细一层的层级（RAW 后台换成 AHD 时源图换了，再来一次）
+  ui.Image? _levelWarmedFor;
+
+  /// 源图比缩小图细一层的层级预先算好放进渲染缓存（[DocRenderExecutor.prewarmFinerLevel]）：文档第一次要
+  /// 重采样（旋转、拉直……）时的整图预览、放大到 50% 上下的超清都读它，不预热的话那一次要等它从全尺寸的像素
+  /// 缩小出来。换了图、或者这个预览不在了就停
+  Future<void> _prewarmSourceLevel(ui.Image src, EditDocument doc) async {
+    try {
+      await _executor.prewarmFinerLevel(
+        CanonicalSource(src, doc.source),
+        isCancelled: () => !mounted || !identical(widget.sourceImage, src),
+      );
+    } on DocRenderCancelled {
+      // 换图了
+    } catch (e) {
+      // 只是预热：失败了用到时照常现算
+      debugPrint('[MultiPassPreview] source level prewarm failed: $e');
     }
   }
 

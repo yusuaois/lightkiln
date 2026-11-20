@@ -1,0 +1,129 @@
+import 'dart:async';
+import 'dart:ffi';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
+import 'gpu_limits.dart';
+import 'tiles/tile_id.dart';
+
+/// 全尺寸源图的像素：8 位 sRGB 的 RGBA（行优先，alpha 恒为 255），放在 Dart 堆外（阶段 6 子步骤 g「源图分块」）。
+///
+/// 为什么不是一张 `ui.Image`：全尺寸的源图是显存里最大的一块（6100 万像素 244 MB），而且某一边可以超过
+/// GPU 的最大纹理边长。像素留在内存里，渲染要哪一块就把那一块上传成纹理（[upload]），整层的纹理不再存在。
+/// RAW 解码的结果直接是这块内存（原生侧分配，地址传回来，不经过 Dart 堆）；导出、后台再解码一次（PPG → AHD）
+/// 的 isolate 也只传地址。
+///
+/// 所有权：引用计数。创建者持有一份；正在进行的渲染各自 [retain]、结束时 [release]——换源图（PPG → AHD）时
+/// 旧的像素要等用着它的渲染结束才释放。忘了释放时由 finalizer 兜底
+final class SourcePixels implements Finalizable {
+  final int width;
+  final int height;
+  final Pointer<Uint8> _ptr;
+  final Pointer<NativeFinalizerFunction> _free;
+  int _refs = 1;
+  bool _freed = false;
+
+  static final _finalizers = <int, NativeFinalizer>{};
+
+  /// 还没有释放的个数（测试用）
+  @visibleForTesting
+  static int debugLiveCount = 0;
+
+  /// 累计上传成纹理的像素数（测试用：按 tile 渲染不应把整幅传上去）
+  @visibleForTesting
+  static int debugUploadedPixels = 0;
+
+  SourcePixels._(this._ptr, this.width, this.height, this._free) {
+    final f = _finalizers[_free.address] ??= NativeFinalizer(_free);
+    f.attach(this, _ptr.cast(), detach: this, externalSize: lengthInBytes);
+    debugLiveCount++;
+  }
+
+  /// 接管一块已经分配好的内存（[address] 起 `width·height·4` 字节），用 [free] 释放（分配它的那个库的
+  /// 释放函数：原生解码的结果要用原生库自己的 `free`）
+  factory SourcePixels.adopt(
+    int address,
+    int width,
+    int height, {
+    required Pointer<NativeFinalizerFunction> free,
+  }) {
+    if (width <= 0 || height <= 0 || address == 0) throw ArgumentError('无效的源图像素：$width×$height @ $address');
+    return SourcePixels._(Pointer<Uint8>.fromAddress(address), width, height, free);
+  }
+
+  /// 把 [rgba]（[width]×[height]）拷进一块新分配的内存（测试、标准图）
+  factory SourcePixels.copyOf(Uint8List rgba, int width, int height) {
+    if (rgba.length != width * height * 4) {
+      throw ArgumentError('像素数 ${rgba.length} 与 $width×$height 不符');
+    }
+    final ptr = malloc<Uint8>(rgba.length);
+    if (ptr == nullptr) throw const OutOfMemoryError();
+    ptr.asTypedList(rgba.length).setAll(0, rgba);
+    return SourcePixels._(ptr, width, height, malloc.nativeFree);
+  }
+
+  static final _attached = Expando<SourcePixels>('sourcePixels');
+
+  /// 把全尺寸的像素挂在它的一张缩小图 [image]（金字塔的一层）上：拿这张图建 `CanonicalSource` 的地方
+  /// （预览、直方图、蒙版显示、缩略图……）不用改，就能在需要更细的层级时用到全尺寸的像素。
+  /// [pixels] 为 null = 摘掉。挂上不增加引用计数：谁创建谁释放，释放之后 [of] 给 null
+  static void attach(ui.Image image, SourcePixels? pixels) => _attached[image] = pixels;
+
+  /// 挂在 [image] 上、还没有释放的全尺寸像素
+  static SourcePixels? of(ui.Image image) {
+    final p = _attached[image];
+    return p == null || p._freed ? null : p;
+  }
+
+  /// 内存的地址：可以发给另一个 isolate 只读（持有者保证这期间不释放）
+  int get address => _ptr.address;
+
+  int get lengthInBytes => width * height * 4;
+
+  bool get isFreed => _freed;
+
+  /// 像素（直接指向堆外内存，不拷贝）。释放之后不能再用
+  Uint8List get bytes {
+    if (_freed) throw StateError('SourcePixels 已释放');
+    return _ptr.asTypedList(lengthInBytes);
+  }
+
+  /// 多一个使用者（一次渲染）；用完 [release]
+  void retain() {
+    if (_freed) throw StateError('SourcePixels 已释放');
+    _refs++;
+  }
+
+  /// 少一个使用者；最后一个放手时释放内存
+  void release() {
+    if (_freed) return;
+    if (--_refs > 0) return;
+    _freed = true;
+    _finalizers[_free.address]!.detach(this);
+    _free.cast<NativeFunction<Void Function(Pointer<Void>)>>().asFunction<void Function(Pointer<Void>)>()(_ptr.cast());
+    debugLiveCount--;
+  }
+
+  /// 把 [rect]（源图的像素矩形）那一块上传成一张图（调用方释放）。超过最大纹理边长时抛 [TextureTooLarge]
+  Future<ui.Image> upload(TileRect rect) async {
+    if (rect.isEmpty || rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height) {
+      throw ArgumentError('$rect 不在 $width×$height 之内');
+    }
+    await GpuLimits.ensureFits(rect.width, rect.height);
+    debugUploadedPixels += rect.width * rect.height;
+    final src = bytes;
+    final rowBytes = rect.width * 4;
+    // 引擎建图时会把这份像素拷走；整行整行地拷（一块 2048² 是 16 MB）
+    final block = Uint8List(rowBytes * rect.height);
+    for (var y = 0; y < rect.height; y++) {
+      final s = ((rect.top + y) * width + rect.left) * 4;
+      block.setRange(y * rowBytes, (y + 1) * rowBytes, src, s);
+    }
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(block, rect.width, rect.height, ui.PixelFormat.rgba8888, done.complete);
+    return checkDecodedSize(await done.future, rect.width, rect.height);
+  }
+}

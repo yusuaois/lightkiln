@@ -19,6 +19,25 @@ void main() {
     expect(SystemMemory.parseMemAvailable(''), isNull);
   });
 
+  test('parseMemTotal / totalBytes：物理内存（Android 的缓存预算按它分档）', () {
+    const meminfo =
+        'MemTotal:       11554244 kB\n'
+        'MemFree:          233780 kB\n'
+        'MemAvailable:    5173032 kB\n';
+    expect(SystemMemory.parseMemTotal(meminfo), 11554244 * 1024);
+    expect(SystemMemory.parseMemTotal('MemFree: 1 kB\n'), isNull);
+    final total = SystemMemory.totalBytes();
+    if (!(Platform.isAndroid || Platform.isLinux)) {
+      expect(total, isNull, reason: '别的平台没有实现（用不到）');
+      return;
+    }
+    // 1 GB – 1 TB，并且不小于此刻的可用内存
+    expect(total, isNotNull);
+    expect(total!, greaterThan(1 << 30));
+    expect(total, lessThan(1 << 40));
+    expect(total, greaterThanOrEqualTo(SystemMemory.availableBytes()!));
+  });
+
   test('availableBytes：这台设备上读得到，数值合理', () {
     final bytes = SystemMemory.availableBytes();
     if (!(Platform.isAndroid || Platform.isLinux || Platform.isWindows)) {

@@ -60,14 +60,36 @@ void main() {
     expect(RawDecodeException.of(-1003, 'JPEG XL DNG'), isA<RawUnsupportedCompressionException>());
   });
 
+  test('取消：错误码与原生源码相同；8 位的入口在每一步之后查取消，并且把 LibRaw 登记到令牌上', () {
+    final header = File('native/raw_bridge/include/e4pix_raw.h').readAsStringSync();
+    final m = RegExp(r'#define\s+E4PIX_ERR_CANCELLED\s+\((-?\d+)\)').firstMatch(header);
+    expect(m, isNotNull);
+    expect(int.parse(m!.group(1)!), kRawErrCancelled);
+    expect(kRawErrCancelled, isNot(kRawErrUnsupportedCompression));
+    final source = File('native/raw_bridge/src/e4pix_raw.cpp').readAsStringSync();
+    final a = source.indexOf('E4pixDecodeResult *decode_rgba8_internal(');
+    final b = source.indexOf('extern "C"', a);
+    expect(a, greaterThan(0));
+    final body = source.substring(a, b);
+    // 令牌的作用域声明在 LibRaw 之后（先于它析构），进度回调和 setCancelFlag 都由它接上
+    expect(body.indexOf('LibRaw raw;'), lessThan(body.indexOf('CancelScope scope(cancel, raw);')));
+    expect(source, contains('raw.set_progress_handler(cancel_progress_cb, c);'));
+    expect(source, contains('cancel->raw->setCancelFlag();'));
+    // unpack、dcraw_process、copy_mem_image 之后和转 8 位的循环里各查一次
+    expect('scope.requested()'.allMatches(body).length, greaterThanOrEqualTo(4));
+    // 被取消的解码不交出像素：每个取消的出口之前都没有给 result->pixels 赋值
+    expect(body.indexOf('result->pixels = buf'), greaterThan(body.lastIndexOf('scope.requested()')));
+  });
+
   test('原生源码里的错误码与 Dart 的常量相同；解出像素的入口都先查压缩格式', () {
     final header = File('native/raw_bridge/include/e4pix_raw.h').readAsStringSync();
     final m = RegExp(r'#define\s+E4PIX_ERR_UNSUPPORTED_COMPRESSION\s+\((-?\d+)\)').firstMatch(header);
     expect(m, isNotNull);
     expect(int.parse(m!.group(1)!), kRawErrUnsupportedCompression);
     final source = File('native/raw_bridge/src/e4pix_raw.cpp').readAsStringSync();
-    // decode_internal（preview_fast / preview / full 共用）和 read_lens_metadata：各在 unpack 之前查一次
-    expect('if (reject_unsupported_compression(raw, result))'.allMatches(source).length, 2);
-    expect('raw.unpack()'.allMatches(source).length, 2, reason: '多了一个调 unpack 的入口时，它也要先查压缩格式');
+    // decode_internal（preview_fast / preview / full 共用）、decode_rgba8_internal（直接出 8 位）和
+    // read_lens_metadata：各在 unpack 之前查一次
+    expect('if (reject_unsupported_compression(raw, result))'.allMatches(source).length, 3);
+    expect('raw.unpack()'.allMatches(source).length, 3, reason: '多了一个调 unpack 的入口时，它也要先查压缩格式');
   });
 }

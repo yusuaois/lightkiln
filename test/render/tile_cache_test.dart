@@ -122,6 +122,55 @@ void main() {
     expect(d.contains(CacheKind.finalTile, 2), isFalse);
   });
 
+  test('拖动途中 / 草稿存下的条目：正式的渲染取用时连同来源提成普通条目；拖动途中的取用不提', () {
+    final c = cache(budget: 16 * _kb);
+    // 一次草稿渲染存下的：整层的修饰结果 → warp 的结果 → 最终结果，都是 transient
+    c.put(CacheKind.retouched, 1, _tile(), priority: CachePriority.transient);
+    c.put(CacheKind.warped, 2, _tile(), priority: CachePriority.transient);
+    c.put(CacheKind.finalTile, 3, _tile(), priority: CachePriority.transient);
+    c.link([(CacheKind.warped, 2)], [(CacheKind.retouched, 1)]);
+    c.link([(CacheKind.finalTile, 3)], [(CacheKind.warped, 2)]);
+    c.put(CacheKind.finalTile, 4, _tile(), priority: CachePriority.transient); // 拖动中别的一步
+    List<CachePriority> prio() => [
+      ...c.prioritiesOf(CacheKind.retouched),
+      ...c.prioritiesOf(CacheKind.warped),
+      ...c.prioritiesOf(CacheKind.finalTile),
+    ];
+    const t = CachePriority.transient, n = CachePriority.normal;
+    // 拖动途中的渲染取用（keep 是 transient）、不给 keep：都不提
+    c.get(CacheKind.warped, 2, keep: CachePriority.transient)!.dispose();
+    c.get(CacheKind.warped, 2)!.dispose();
+    expect(prio(), [t, t, t, t]);
+    // 正式的渲染命中 warp 的结果：它和它的来源（整层的修饰结果）提成普通条目；没有被用到的不动
+    c.get(CacheKind.warped, 2, keep: CachePriority.normal)!.dispose();
+    expect(prio(), [n, n, t, t]);
+    // touch 也一样（正显示着的 tile）
+    c.touch(CacheKind.finalTile, 3, keep: CachePriority.normal);
+    expect(prio(), [n, n, n, t]);
+    // 不是 transient 的不受影响：不在画的覆盖率还是最先淘汰的那一档
+    c.putCoverage(9, 7, 1, const TileRect(0, 0, 16, 16), [_stroke('a')], _tile(), total: 1);
+    c.get(CacheKind.coverage, 9, keep: CachePriority.normal)!.dispose();
+    expect(c.prioritiesOf(CacheKind.coverage), [CachePriority.bulk]);
+  });
+
+  test('预加载的条目被取用之后按平常的条目淘汰；没人取用的仍然先淘汰', () {
+    final c = cache(budget: 4 * _kb);
+    c.put(CacheKind.sourceLevel, 1, _tile(), priority: CachePriority.prefetch);
+    c.put(CacheKind.sourceLevel, 2, _tile(), priority: CachePriority.prefetch);
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [CachePriority.prefetch, CachePriority.prefetch]);
+    c.get(CacheKind.sourceLevel, 1)!.dispose();
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [CachePriority.normal, CachePriority.prefetch]);
+    // contains / touch 不算取用
+    expect(c.contains(CacheKind.sourceLevel, 2), isTrue);
+    c.touch(CacheKind.sourceLevel, 2);
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [CachePriority.normal, CachePriority.prefetch]);
+    for (var i = 10; i < 13; i++) {
+      c.put(CacheKind.warped, i, _tile());
+    }
+    expect(c.contains(CacheKind.sourceLevel, 2), isFalse, reason: '没人取用的预加载条目先走');
+    expect(c.contains(CacheKind.sourceLevel, 1), isTrue, reason: '取用过的按 normal：比它新的 warp 结果还在时它不先走');
+  });
+
   test('来源：命中一个条目，它是从哪些条目算出来的也算刚用过（递归）', () {
     final c = cache(budget: 6 * _kb);
     c.put(CacheKind.coverage, 1, _tile()); // 蒙版的来源
@@ -167,7 +216,7 @@ void main() {
   });
 
   test('覆盖率：正在画的组件（笔画数刚变过的）的块最后淘汰，别的组件的最先淘汰', () {
-    // 16 KB：同一个矩形的版本留得下两个（1/8），正在画的组件的块可以占到 4 KB（1/4）
+    // 16 KB：同一个矩形的版本、正在画的组件的块都可以占到 4 KB（1/4）
     final c = cache(budget: 16 * _kb);
     const frame = 7, a = 1, b = 2;
     const whole = TileRect(0, 0, 16, 16), part = TileRect(0, 0, 8, 8);
@@ -212,8 +261,9 @@ void main() {
     expect(left, [105, 106, 107, 108], reason: '最近的 4 块（4 KB）留着');
   });
 
-  test('覆盖率：同一个矩形的版本加起来不超过预算的 1/8，最新的一个总是留着', () {
-    // 预算 16 KB：1/8 是 2 KB，1 KB 的块留得下两个版本；4 KB：1/8 不到一块，只留最新的
+  test('覆盖率：同一个矩形的版本加起来不超过预算的 1/4，最新的一个总是留着', () {
+    // 一块 1 KB。预算 16 KB：1/4 是 4 KB，按个数留（最近 2 个 + 2 个锚点）；8 KB：1/4 是 2 KB，只留得下最近两个；
+    // 4 KB：1/4 正好一块，只留最新的
     const frame = 7, a = 1;
     const whole = TileRect(0, 0, 16, 16);
     final s = [for (var i = 0; i < 40; i++) _stroke('s$i')];
@@ -221,7 +271,13 @@ void main() {
     for (final n in [16, 32, 33, 34, 35]) {
       big.putCoverage(n, frame, a, whole, s.sublist(0, n), _tile(), total: n);
     }
-    expect(big.coverageRegions(frame, a).map((e) => e.key).toSet(), {35, 34});
+    expect(big.coverageRegions(frame, a).map((e) => e.key).toSet(), {35, 34, 32, 16});
+    final mid = cache(budget: 8 * _kb);
+    for (final n in [16, 32, 33, 34, 35]) {
+      mid.putCoverage(n, frame, a, whole, s.sublist(0, n), _tile(), total: n);
+    }
+    expect(mid.coverageRegions(frame, a).map((e) => e.key).toSet(), {35, 34});
+    expect(TileCache.coverageVersionShare, 4, reason: '192 MB 的预算下是 48 MB（2026-11-20 的决定）');
     final small = cache(budget: 4 * _kb);
     for (final n in [16, 32, 33, 34, 35]) {
       small.putCoverage(n, frame, a, whole, s.sublist(0, n), _tile(), total: n);
@@ -229,26 +285,73 @@ void main() {
     expect(small.coverageRegions(frame, a).map((e) => e.key), [35]);
   });
 
-  test('同一级里先淘汰离视口最远的 tile；没有位置的条目按最久没用', () {
+  test('同一级里：视口外的中间结果从最远的起先走；最终 tile 和没有位置的条目一起按最久没用', () {
     final c = cache(budget: 4 * _kb);
     c.setFocus(const ui.Rect.fromLTWH(1000, 1000, 1000, 1000));
     ui.Rect at(double x) => ui.Rect.fromLTWH(x, 1000, 512, 512);
-    c.put(CacheKind.finalTile, 1, _tile(), at: at(1200)); // 在视口里
-    c.put(CacheKind.finalTile, 2, _tile(), at: at(6000)); // 最远
-    c.put(CacheKind.finalTile, 3, _tile(), at: at(2600)); // 近
-    c.put(CacheKind.patch, 4, _tile()); // 没有位置
+    c.put(CacheKind.patch, 1, _tile()); // 没有位置，最旧（放大之后没人用的那一类）
+    c.put(CacheKind.finalTile, 2, _tile(), at: at(6000)); // 视口外很远的最终 tile
+    c.put(CacheKind.warped, 3, _tile(), at: at(2600)); // 视口外不远处的中间结果，比上面两个都新
+    c.put(CacheKind.finalTile, 4, _tile(), at: at(1200)); // 在视口里
     c.put(CacheKind.finalTile, 5, _tile(), at: at(1500));
-    expect(c.contains(CacheKind.finalTile, 2), isFalse, reason: '最远的先走，尽管它不是最旧的');
+    expect(c.contains(CacheKind.warped, 3), isFalse, reason: '视口外的中间结果先走，尽管它不是最旧的');
     c.put(CacheKind.finalTile, 6, _tile(), at: at(1600));
-    expect(c.contains(CacheKind.finalTile, 3), isFalse, reason: '然后是视口外较近的');
+    expect(c.contains(CacheKind.patch, 1), isFalse, reason: '然后按最久没用：很久没用的、没有位置的条目排在视口外的最终 tile 前面');
+    expect(c.contains(CacheKind.finalTile, 2), isTrue);
     c.put(CacheKind.finalTile, 7, _tile(), at: at(1700));
-    expect(c.contains(CacheKind.finalTile, 1), isFalse, reason: '都在视口里（或没有位置）时按最久没用');
-    expect(c.contains(CacheKind.patch, 4), isTrue);
-    // 视口移走之后，原来在视口里的变成远的
+    expect(c.contains(CacheKind.finalTile, 2), isFalse, reason: '再是视口外的最终 tile（它比视口里的旧）');
+    // 回去看过的 tile 是刚用过的：不因为离得远就先走
     c.setFocus(const ui.Rect.fromLTWH(9000, 1000, 1000, 1000));
+    c.touch(CacheKind.finalTile, 4);
     c.put(CacheKind.finalTile, 8, _tile(), at: at(9100));
-    expect(c.contains(CacheKind.patch, 4), isTrue);
-    expect(c.length, 4);
+    expect(c.contains(CacheKind.finalTile, 4), isTrue);
+    expect(c.contains(CacheKind.finalTile, 5), isFalse, reason: '最久没用的是 5');
+    // 同样久没用（同一次取用带起来的）：远的先走
+    final d = cache(budget: 4 * _kb);
+    d.setFocus(const ui.Rect.fromLTWH(1000, 1000, 1000, 1000));
+    d.put(CacheKind.finalTile, 1, _tile(), at: at(2600));
+    d.put(CacheKind.finalTile, 2, _tile(), at: at(6000));
+    d.put(CacheKind.finalTile, 3, _tile(), at: at(1200));
+    d.link([(CacheKind.finalTile, 3)], [(CacheKind.finalTile, 1), (CacheKind.finalTile, 2)]);
+    d.touch(CacheKind.finalTile, 3); // 三个的「上次使用」变成同一刻
+    d.put(CacheKind.patch, 4, _tile());
+    d.put(CacheKind.patch, 5, _tile());
+    expect(d.contains(CacheKind.finalTile, 2), isFalse, reason: '同样久：最远的先走');
+    expect(d.contains(CacheKind.finalTile, 1), isTrue);
+    expect(d.contains(CacheKind.finalTile, 3), isTrue);
+  });
+
+  test('视口外：中间结果（warp 的结果、蒙版）先于最终 tile 淘汰，哪怕最终 tile 更远；视口里的不受影响', () {
+    final c = cache(budget: 6 * _kb);
+    c.setFocus(const ui.Rect.fromLTWH(1000, 1000, 1000, 1000));
+    ui.Rect at(double x) => ui.Rect.fromLTWH(x, 1000, 512, 512);
+    c.put(CacheKind.finalTile, 1, _tile(), at: at(9000)); // 最远的最终 tile，也最旧
+    c.put(CacheKind.warped, 2, _tile(), at: at(2600)); // 视口外不远处的中间结果
+    c.put(CacheKind.mask, 3, _tile(), at: at(5000)); // 视口外更远的中间结果
+    c.put(CacheKind.finalTile, 4, _tile(), at: at(2600)); // 视口外不远处的最终 tile
+    c.put(CacheKind.warped, 5, _tile(), at: at(1200)); // 视口里的中间结果
+    c.put(CacheKind.finalTile, 6, _tile(), at: at(1200)); // 视口里的最终 tile
+    final gone = <List<int>>[];
+    for (var i = 10; i < 14; i++) {
+      c.put(CacheKind.patch, i, _tile());
+      gone.add([
+        for (final (kind, key) in const [
+          (CacheKind.mask, 3),
+          (CacheKind.warped, 2),
+          (CacheKind.finalTile, 1),
+          (CacheKind.finalTile, 4),
+        ])
+          if (!c.contains(kind, key)) key,
+      ]);
+    }
+    expect(gone, [
+      [3],
+      [3, 2],
+      [3, 2, 1],
+      [3, 2, 1, 4],
+    ], reason: '视口外的中间结果从远到近，然后才是视口外的最终 tile 从远到近');
+    expect(c.contains(CacheKind.warped, 5), isTrue);
+    expect(c.contains(CacheKind.finalTile, 6), isTrue);
   });
 
   test('太大的条目不存（超过预算的四分之一）', () {
@@ -299,6 +402,17 @@ void main() {
     expect(c.put(CacheKind.finalTile, 14, _tile()), isTrue);
   });
 
+  test('Android 的预算按设备内存分档：标称 8 GB 及以上 384 MB，其余（和读不到时）192 MB', () {
+    const gb = 1 << 30;
+    expect(TileCache.androidBudgetFor(null), 192 << 20);
+    expect(TileCache.androidBudgetFor((5.6 * gb).round()), 192 << 20, reason: '标称 6 GB');
+    expect(TileCache.androidBudgetFor((7.3 * gb).round()), 384 << 20, reason: '标称 8 GB（MemTotal 比标称的少）');
+    expect(TileCache.androidBudgetFor(11554244 * 1024), 384 << 20, reason: '2304FPN6DC：标称 12 GB');
+    // 版本上限、正在画的组件的上限跟着预算走
+    expect((384 << 20) ~/ TileCache.coverageVersionShare, 96 << 20);
+    expect((192 << 20) ~/ TileCache.coverageVersionShare, 48 << 20);
+  });
+
   test('默认的预算和下限：Android 192 MB、别的平台 768 MB；内存下限只在真的 Android 上', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     expect(TileCache.defaultBudgetBytes, 192 << 20);
@@ -342,6 +456,48 @@ void main() {
     c.clearKind(CacheKind.coverage);
     expect(c.coverageRegions(frame, a), isEmpty);
     expect(c.countOf(CacheKind.coverage), 0);
+  });
+
+  test('源图的区域：最近用过的留到预算的 1/8，其余的最先淘汰；最近的一块总是留着；整层的条目、降噪的区域不受影响', () {
+    // 一块 1 KB。预算 16 KB：1/8 是 2 KB
+    final c = cache(budget: 16 * _kb);
+    TileRect at(int i) => TileRect(100 * i, 0, 100 * i + 16, 16);
+    for (var i = 0; i < 4; i++) {
+      c.putRegion(CacheKind.sourceLevel, 100 + i, 7, at(i), _tile());
+    }
+    c.put(CacheKind.sourceLevel, 200, _tile()); // 整层的（预热的、整图预览算的）
+    c.putRegion(CacheKind.denoised, 300, 9, at(0), _tile());
+    // 最近的两块（2 KB）是普通条目，更早的两块降级
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [
+      CachePriority.bulk,
+      CachePriority.bulk,
+      CachePriority.normal,
+      CachePriority.normal,
+      CachePriority.normal, // 整层的
+    ]);
+    expect(c.prioritiesOf(CacheKind.denoised), [CachePriority.normal]);
+    // 回到最早的那一块：它变成最近用的，最久没用的那一块降级
+    c.findRegion(CacheKind.sourceLevel, 7, at(0))!.image.dispose();
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [
+      CachePriority.normal,
+      CachePriority.bulk,
+      CachePriority.bulk,
+      CachePriority.normal,
+      CachePriority.normal,
+    ]);
+    // 缓存满了：降级的先走，哪怕别的条目更旧
+    for (var i = 0; i < 12; i++) {
+      c.put(CacheKind.finalTile, i, _tile());
+    }
+    expect(c.contains(CacheKind.sourceLevel, 101), isFalse);
+    expect(c.contains(CacheKind.sourceLevel, 102), isFalse);
+    expect(c.contains(CacheKind.sourceLevel, 100), isTrue);
+    expect(c.contains(CacheKind.sourceLevel, 103), isTrue);
+    // 一块就超过上限：最近的那一块仍然是普通条目
+    final small = cache(budget: 4 * _kb);
+    small.putRegion(CacheKind.sourceLevel, 1, 7, at(0), _tile());
+    small.putRegion(CacheKind.sourceLevel, 2, 7, at(1), _tile());
+    expect(small.prioritiesOf(CacheKind.sourceLevel), [CachePriority.bulk, CachePriority.normal]);
   });
 
   test('按区域存的层：包住要的区域的那一块；被包住的旧块去掉；别的层不相干', () async {

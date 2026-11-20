@@ -5,10 +5,22 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/color/srgb_lut.dart';
 import '../core/geometry/source_info.dart';
 import '../core/models/watermark_config.dart';
 import '../services/debug/debug_log_service.dart';
 import 'raw_bridge_bindings.dart';
+
+/// 解码成 8 位 sRGB RGBA 的全尺寸结果（[RawBridge.decodeRgba8]）：像素在原生内存里，[address] 起
+/// `width × height × 4` 字节（行优先，alpha = 255）。接收方负责用 [RawBridge.freePixels] 释放
+/// （`SourcePixels.adopt(address, width, height, free: RawBridge.freePixels)`）
+class RawNativeRgba8 {
+  final int address;
+  final int width;
+  final int height;
+  final RawMetadata metadata;
+  const RawNativeRgba8({required this.address, required this.width, required this.height, required this.metadata});
+}
 
 /// 解码后图像
 class RawDecodedImage {
@@ -241,6 +253,44 @@ class RawDecodeException implements Exception {
 /// `E4PIX_ERR_UNSUPPORTED_COMPRESSION`（native/raw_bridge/include/e4pix_raw.h）
 const int kRawErrUnsupportedCompression = -1003;
 
+/// `E4PIX_ERR_CANCELLED`（native/raw_bridge/include/e4pix_raw.h）
+const int kRawErrCancelled = -1005;
+
+/// [RawBridge.decodeRgba8] 被它的 [RawDecodeCancel] 取消了
+class RawDecodeCancelled implements Exception {
+  const RawDecodeCancelled();
+
+  @override
+  String toString() => 'RawDecodeCancelled';
+}
+
+/// 一次全尺寸解码的取消令牌（原生侧的 `E4pixCancel`）。
+///
+/// 解码在后台 isolate 里是一次同步的原生调用，Dart 这边停不了它；[cancel] 让原生侧在下一个检查点（unpack 的
+/// 每一行、去马赛克的各个阶段之间、AHD 的每一条带、转 8 位的每 100 万像素）结束，已经分配的内存都放掉，
+/// [RawBridge.decodeRgba8] 以 [RawDecodeCancelled] 结束。一个令牌只给一次解码用；那次解码的 Future 完成之后
+/// 调 [dispose]（之前调的话原生侧还在用它）
+final class RawDecodeCancel {
+  Pointer<Void> _token = RawBridge._ensureLoaded().cancelNew();
+  bool _requested = false;
+
+  /// 请求取消。可以调多次；[dispose] 之后调没有效果
+  void cancel() {
+    if (_requested || _token == nullptr) return;
+    _requested = true;
+    RawBridge._ensureLoaded().cancelRequest(_token);
+  }
+
+  bool get isCancelled => _requested;
+
+  /// 释放原生侧的令牌。用它的解码已经结束之后才能调
+  void dispose() {
+    if (_token == nullptr) return;
+    RawBridge._ensureLoaded().cancelFree(_token);
+    _token = nullptr;
+  }
+}
+
 /// LibRaw 认得这个文件，但不支持它用的压缩格式（例：Nikon Z 8 / Z 9 / Z f 的高效压缩 HE / HE*）。
 /// 文件本身没有坏：缩略图、元数据都读得出来，只是解不出像素。界面上按「文件名 + 不支持这种压缩格式」提示
 /// （`userErrorMessage`），不是笼统的解码失败
@@ -320,6 +370,60 @@ class RawBridge {
   static Future<RawDecodedImage> decodeFull(String path) {
     final logPath = DebugLogService.instance.logFilePath;
     return Isolate.run(() => _decodeSync(path, _DecodeMode.full, logPath));
+  }
+
+  /// 全尺寸解码成 8 位 sRGB 的 RGBA，像素留在原生内存里，只把地址传回来（阶段 6 子步骤 g）。
+  /// [ahd]：去马赛克用 AHD（否则 PPG）。
+  ///
+  /// 像素与「[decodePreview] / [decodeFull] 的 16 位结果查 [srgbLut16To8]」逐字节相同（原生侧查的是同一张表），
+  /// 但 16 位的那一份不离开原生侧、也不进 Dart 堆：解码阶段的峰值从每像素 22 字节降到 16，之后一直是 4
+  /// （原来 16 位结果 6 字节 + 转换时发给另一个 isolate 的拷贝 6 字节 + 8 位结果 4 字节）
+  ///
+  /// [cancel]：可以中途取消（换图了，结果不会再用）；取消后以 [RawDecodeCancelled] 结束。令牌归调用方：这个
+  /// Future 完成之后由调用方 `dispose`
+  static Future<RawNativeRgba8> decodeRgba8(String path, {required bool ahd, RawDecodeCancel? cancel}) async {
+    final logPath = DebugLogService.instance.logFilePath;
+    final token = cancel?._token.address ?? 0;
+    final r = await Isolate.run(() => _decodeRgba8Sync(path, ahd, logPath, token));
+    if (r == null) throw const RawDecodeCancelled();
+    return r;
+  }
+
+  /// 释放 [RawNativeRgba8.address] 的函数（`e4pix_free_pixels`）
+  static Pointer<NativeFinalizerFunction> get freePixels => _ensureLoaded().freePixels;
+
+  /// null = 被取消了
+  static RawNativeRgba8? _decodeRgba8Sync(String path, bool ahd, String? logFilePath, int cancelToken) {
+    DebugLogService.setupIsolateLogging(logFilePath: logFilePath);
+    final b = _ensureLoaded();
+    final sw = Stopwatch()..start();
+    final pathPtr = path.toNativeUtf8();
+    final lut = malloc<Uint8>(65536);
+    Pointer<E4pixDecodeResult>? resultPtr;
+    try {
+      lut.asTypedList(65536).setAll(0, srgbLut16To8);
+      resultPtr = b.decodeRgba8(pathPtr, ahd ? 1 : 0, lut, Pointer<Void>.fromAddress(cancelToken));
+      sw.stop();
+      final r = resultPtr.ref;
+      debugPrint(
+        '[RawBridge] rgba8 ${ahd ? 'ahd' : 'ppg'}: ${sw.elapsedMilliseconds}ms '
+        '${r.errorCode == kRawErrCancelled ? 'cancelled ' : ''}(${path.split('/').last})',
+      );
+      if (r.errorCode == kRawErrCancelled) return null;
+      // 出错时在这里抛；元数据照常读
+      final meta = _convertResult(r, isMetadataOnly: true).metadata;
+      if (r.channels != 4 || r.bitsPerChannel != 8 || r.pixels == nullptr) {
+        throw StateError('e4pix_decode_rgba8 返回了 ${r.channels} 通道 ${r.bitsPerChannel} 位');
+      }
+      final out = RawNativeRgba8(address: r.pixels.address, width: r.width, height: r.height, metadata: meta);
+      // 像素交出去了：结果结构里置空，freeResult 不再释放它
+      r.pixels = nullptr;
+      return out;
+    } finally {
+      if (resultPtr != null) b.freeResult(resultPtr);
+      malloc.free(lut);
+      malloc.free(pathPtr);
+    }
   }
 
   /// 解码全分辨率，并在同一个后台 isolate 里把结果交给 [convert]，只把它的返回值传回来。

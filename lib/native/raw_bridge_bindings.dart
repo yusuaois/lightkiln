@@ -96,6 +96,14 @@ final class E4pixDecodeResult extends Struct {
 typedef DecodeC = Pointer<E4pixDecodeResult> Function(Pointer<Utf8>);
 typedef DecodeDart = Pointer<E4pixDecodeResult> Function(Pointer<Utf8>);
 
+typedef DecodeRgba8C = Pointer<E4pixDecodeResult> Function(Pointer<Utf8>, Int32, Pointer<Uint8>, Pointer<Void>);
+typedef DecodeRgba8Dart = Pointer<E4pixDecodeResult> Function(Pointer<Utf8>, int, Pointer<Uint8>, Pointer<Void>);
+
+typedef CancelNewC = Pointer<Void> Function();
+typedef CancelNewDart = Pointer<Void> Function();
+typedef CancelOpC = Void Function(Pointer<Void>);
+typedef CancelOpDart = void Function(Pointer<Void>);
+
 typedef FreeC = Void Function(Pointer<E4pixDecodeResult>);
 typedef FreeDart = void Function(Pointer<E4pixDecodeResult>);
 
@@ -120,6 +128,19 @@ class RawBridgeBindings {
   );
   late final DecodeDart readMetadata = _lib.lookupFunction<DecodeC, DecodeDart>(
     'e4pix_read_metadata',
+  );
+  late final DecodeRgba8Dart decodeRgba8 = _lib.lookupFunction<DecodeRgba8C, DecodeRgba8Dart>(
+    'e4pix_decode_rgba8',
+  );
+
+  /// 取消令牌（`E4pixCancel`）：新建、请求取消、释放
+  late final CancelNewDart cancelNew = _lib.lookupFunction<CancelNewC, CancelNewDart>('e4pix_cancel_new');
+  late final CancelOpDart cancelRequest = _lib.lookupFunction<CancelOpC, CancelOpDart>('e4pix_cancel_request');
+  late final CancelOpDart cancelFree = _lib.lookupFunction<CancelOpC, CancelOpDart>('e4pix_cancel_free');
+
+  /// `e4pix_free_pixels` 的地址：从解码结果里交出来的像素缓冲用它释放（可以给 `NativeFinalizer`）
+  late final Pointer<NativeFinalizerFunction> freePixels = _lib.lookup<NativeFinalizerFunction>(
+    'e4pix_free_pixels',
   );
   late final FreeDart freeResult = _lib.lookupFunction<FreeC, FreeDart>(
     'e4pix_free_result',

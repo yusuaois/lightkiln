@@ -562,8 +562,11 @@ void main() {
       cache.debugForgetMemoryReading();
 
       final ids = s.visible();
-      final a = await tiles(ex, ids, transient: s.rnd.nextInt(5) == 0);
-      final b = await tiles(plain, ids);
+      // 拖动途中的渲染（transient）与正式的渲染像素可以不同（带降噪时前者在这一层上直接降噪，后者从全尺寸的
+      // 结果缩小而来）：冷渲染要用同一个请求
+      final dragging = s.rnd.nextInt(5) == 0;
+      final a = await tiles(ex, ids, transient: dragging);
+      final b = await tiles(plain, ids, transient: dragging);
       expect(a.keys.toSet(), ids.toSet(), reason: where(i));
       for (final id in ids) {
         tilesCompared++;

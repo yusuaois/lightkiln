@@ -27,6 +27,15 @@ extern "C"
   // Dart 侧的同名常量在 raw_bridge.dart（kRawErrUnsupportedCompression）
 #define E4PIX_ERR_UNSUPPORTED_COMPRESSION (-1003)
 
+  // 解码被取消（e4pix_cancel_request）。Dart 侧的同名常量在 raw_bridge.dart（kRawErrCancelled）
+#define E4PIX_ERR_CANCELLED (-1005)
+
+  // 取消令牌：交给 e4pix_decode_rgba8 的 cancel。别的线程可以随时 e4pix_cancel_request，解码在下一个检查点
+  // （unpack 的逐行循环、dcraw_process 的各个阶段之间、AHD 的每一条带、最后转 8 位的每一段）以
+  // E4PIX_ERR_CANCELLED 结束，已经分配的内存都放掉。一个令牌只给一次解码用；用它的解码返回之后才能
+  // e4pix_cancel_free
+  typedef struct E4pixCancel E4pixCancel;
+
   // 解码结果结构
   typedef struct E4pixDecodeResult
   {
@@ -100,6 +109,22 @@ extern "C"
 
   // 解码为全分辨率RGB
   E4PIX_API E4pixDecodeResult *e4pix_decode_full(const char *path);
+
+  // 解码为全分辨率的 8 位 sRGB RGBA（width × height × 4 字节，alpha = 255；channels = 4，bits_per_channel = 8）。
+  // quality：0 = PPG，1 = AHD（与 e4pix_decode_preview / e4pix_decode_full 相同）。
+  // lut：65536 字节，16 位线性值 → 8 位 sRGB 编码值（调用方给；与「16 位传回去再查这张表」逐字节相同）。
+  // 结果的像素可以交给调用方长期持有：把 result->pixels 记下、置空，再 e4pix_free_result；像素用
+  // e4pix_free_pixels 释放。没有交出去的像素仍由 e4pix_free_result 释放
+  // cancel：取消令牌（可以是 NULL = 不能取消）
+  E4PIX_API E4pixDecodeResult *e4pix_decode_rgba8(const char *path, int32_t quality, const uint8_t *lut,
+                                                  E4pixCancel *cancel);
+
+  E4PIX_API E4pixCancel *e4pix_cancel_new(void);
+  E4PIX_API void e4pix_cancel_request(E4pixCancel *cancel);
+  E4PIX_API void e4pix_cancel_free(E4pixCancel *cancel);
+
+  // 释放从 E4pixDecodeResult 交出来的像素缓冲（本库分配的内存要用本库的 free）
+  E4PIX_API void e4pix_free_pixels(void *pixels);
 
   // 仅元数据（不 unpack）：EXIF、镜头、LibRaw flip、S0 宽高（s0_width / s0_height）。
   // width / height 是翻转、像素宽高比、Fuji 旋转之前的传感器可见区（LibRaw sizes），不是 S0

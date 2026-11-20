@@ -119,8 +119,8 @@ final class TileKeyer {
     f.extent.height,
   ];
 
-  /// 底图（源图在规范层 [canonFrame] 上的像素，或它降噪之后）的键。[denoiseMode]：降噪的做法（0 = 在这一层上
-  /// 直接降噪；以后「从 L0 的降噪结果缩小」是另一个值——两种做法的像素不同）
+  /// 底图（源图在规范层 [canonFrame] 上的像素，或它降噪之后）的键。[denoiseMode]：降噪的做法——0 = 在这一层上
+  /// 直接降噪；1 = 全尺寸上降噪、再缩小到这一层（`_Run.denoiseMode`）。两种做法的像素不同
   static int baseKeyOf(int sourceKey, RasterFrame canonFrame, DocDenoiseNode? denoise, {int denoiseMode = 0}) =>
       contentKey([
         'base',

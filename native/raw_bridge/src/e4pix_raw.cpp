@@ -14,13 +14,58 @@
 #include <cstring>
 #include <cstdlib>
 #include <algorithm>
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <sys/stat.h>
 #include <sys/types.h>
 
+// 取消令牌（e4pix_raw.h）：requested 由别的线程置位；raw 是正在用这个令牌解码的 LibRaw（mutex 保护）
+struct E4pixCancel
+{
+    std::atomic<int> requested{0};
+    std::mutex mutex;
+    LibRaw *raw = nullptr;
+};
+
 namespace
 {
+    // LibRaw 的进度回调：返回非 0 时 LibRaw 在这个检查点以 LIBRAW_CANCELLED_BY_CALLBACK 结束
+    // （dcraw_process 的各个阶段之间、PPG 的三步之间、AHD 的每一条带）
+    int cancel_progress_cb(void *data, enum LibRaw_progress, int, int)
+    {
+        auto *c = static_cast<E4pixCancel *>(data);
+        return c && c->requested.load(std::memory_order_relaxed) ? 1 : 0;
+    }
+
+    // 解码期间把 LibRaw 登记到令牌上：e4pix_cancel_request 对它 setCancelFlag（unpack 的逐行循环查这个标志，
+    // 进度回调在 unpack 里只在头尾各调一次）。离开作用域时取消登记——要在 LibRaw 析构之前，所以声明在它之后
+    struct CancelScope
+    {
+        E4pixCancel *c;
+        CancelScope(E4pixCancel *cancel, LibRaw &raw) : c(cancel)
+        {
+            if (!c)
+                return;
+            raw.set_progress_handler(cancel_progress_cb, c);
+            std::lock_guard<std::mutex> lock(c->mutex);
+            c->raw = &raw;
+            if (c->requested.load())
+                raw.setCancelFlag();
+        }
+        ~CancelScope()
+        {
+            if (!c)
+                return;
+            std::lock_guard<std::mutex> lock(c->mutex);
+            c->raw = nullptr;
+        }
+        CancelScope(const CancelScope &) = delete;
+        CancelScope &operator=(const CancelScope &) = delete;
+        bool requested() const { return c && c->requested.load(std::memory_order_relaxed); }
+    };
+
     // ---------- 内存与错误工具 ----------
     E4pixDecodeResult *alloc_result()
     {
@@ -366,6 +411,170 @@ namespace
         return result;
     }
 
+    // 解码成 8 位 sRGB 的 RGBA（阶段 6 子步骤 g）。
+    //
+    // 像素与 decode_internal 的 16 位结果经 lut 查表之后逐字节相同：16 位的值由同一个 LibRaw::copy_mem_image
+    // 给出（dcraw_make_mem_image 内部调用的就是它），lut 是调用方的同一张表。
+    //
+    // 峰值内存（每像素字节）：decode_internal 是 LibRaw 的工作缓冲 8 + 原始数据 2 + dcraw_make_mem_image 的 6 +
+    // 再 memcpy 一份的 6 = 22；这里是 8 + 2 + 自己的 6 = 16，LibRaw 释放之后原地转成 4。结果留在这块内存里，
+    // 调用方只拿地址（不再拷进调用方的堆、不再整份发给另一个线程）
+    // 取消：见 e4pix_raw.h 的 E4pixCancel。每一步之前查一次；LibRaw 自己在检查点返回 LIBRAW_CANCELLED_BY_CALLBACK
+    E4pixDecodeResult *decode_rgba8_internal(const char *path, int quality, const uint8_t *lut, E4pixCancel *cancel)
+    {
+        auto *result = alloc_result();
+        if (!result)
+            return nullptr;
+        if (!lut)
+        {
+            set_error(result, -1004, "lut is null");
+            return result;
+        }
+
+        RawStream stream; // 在 raw 之前声明，见 open_file
+        LibRaw raw;
+        CancelScope scope(cancel, raw); // 在 raw 之后声明：先于它析构
+        // 被取消：统一报 E4PIX_ERR_CANCELLED（LibRaw 报的是 LIBRAW_CANCELLED_BY_CALLBACK）
+        auto cancelled = [&](int err) {
+            if (err != LIBRAW_CANCELLED_BY_CALLBACK && !scope.requested())
+                return false;
+            set_error(result, E4PIX_ERR_CANCELLED, "Cancelled");
+            return true;
+        };
+        if (cancelled(LIBRAW_SUCCESS))
+            return result;
+        if (!open_file(raw, path, stream, result))
+        {
+            cancelled(LIBRAW_SUCCESS); // 打开途中被取消的也报 E4PIX_ERR_CANCELLED
+            return result;
+        }
+
+        if (reject_unsupported_compression(raw, result))
+        {
+            raw.recycle();
+            return result;
+        }
+
+        fill_s0(raw, result);
+        configure_for_develop(raw, /*half_size=*/false, /*output_bps=*/16, quality);
+        if (s_ca_enabled)
+        {
+            raw.imgdata.params.aber[0] = s_ca_red;
+            raw.imgdata.params.aber[2] = s_ca_blue;
+        }
+
+        int err = raw.unpack();
+        if (err != LIBRAW_SUCCESS || scope.requested())
+        {
+            if (!cancelled(err))
+                set_error(result, err, libraw_strerror(err));
+            raw.recycle();
+            return result;
+        }
+
+        err = raw.dcraw_process();
+        if (err != LIBRAW_SUCCESS || scope.requested())
+        {
+            if (!cancelled(err))
+                set_error(result, err, libraw_strerror(err));
+            raw.recycle();
+            return result;
+        }
+
+        // 与 dcraw_make_mem_image 相同的格式和步长
+        int w = 0, h = 0, colors = 0, bps = 0;
+        raw.get_mem_image_format(&w, &h, &colors, &bps);
+        if (w <= 0 || h <= 0 || bps != 16 || (colors != 3 && colors != 1))
+        {
+            set_error(result, -1001, "Expected 16-bit RGB or gray output");
+            raw.recycle();
+            return result;
+        }
+        const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+        const size_t in_px = static_cast<size_t>(colors) * 2; // 一个像素的 16 位数据字节数
+        // 灰度（1 个分量，2 字节）转成 RGBA（4 字节）不能原地做：按 4 字节分配，数据放在后半段
+        const size_t alloc = n * (in_px > 4 ? in_px : 4);
+        auto *buf = static_cast<uint8_t *>(std::malloc(alloc));
+        if (!buf)
+        {
+            set_error(result, -1002, "Out of memory copying pixels");
+            raw.recycle();
+            return result;
+        }
+        uint8_t *src = buf + (alloc - n * in_px);
+        err = raw.copy_mem_image(src, static_cast<int>(static_cast<size_t>(w) * in_px), /*bgr=*/0);
+        if (err != LIBRAW_SUCCESS || scope.requested())
+        {
+            std::free(buf);
+            if (!cancelled(err))
+                set_error(result, err, libraw_strerror(err));
+            raw.recycle();
+            return result;
+        }
+
+        copy_metadata(raw, result);
+        // 工作缓冲先放掉，再转换
+        raw.recycle();
+
+        // 原地 16 位 → 8 位 RGBA：第 i 个像素读 src + in_px·i 起的 in_px 字节，写 buf + 4i 起的 4 字节。
+        // RGB（in_px = 6，src = buf）：写的位置 4i + 3 < 6i + 6，不会盖住还没读的像素；
+        // 灰度（in_px = 2，src = buf + 2n）：写的位置 4i + 3 < 2n + 2i + 2 ⇔ i < n − 0.5，同样不会。
+        // 每 100 万像素查一次取消
+        const size_t chunk = static_cast<size_t>(1) << 20;
+        for (size_t begin = 0; begin < n; begin += chunk)
+        {
+            if (scope.requested())
+            {
+                std::free(buf);
+                cancelled(LIBRAW_SUCCESS);
+                return result;
+            }
+            const size_t end = std::min(n, begin + chunk);
+            if (colors == 3)
+            {
+                for (size_t i = begin; i < end; i++)
+                {
+                    uint16_t px[3];
+                    std::memcpy(px, src + 6 * i, 6);
+                    uint8_t *o = buf + 4 * i;
+                    o[0] = lut[px[0]];
+                    o[1] = lut[px[1]];
+                    o[2] = lut[px[2]];
+                    o[3] = 255;
+                }
+            }
+            else
+            {
+                for (size_t i = begin; i < end; i++)
+                {
+                    uint16_t v;
+                    std::memcpy(&v, src + 2 * i, 2);
+                    const uint8_t g = lut[v];
+                    uint8_t *o = buf + 4 * i;
+                    o[0] = g;
+                    o[1] = g;
+                    o[2] = g;
+                    o[3] = 255;
+                }
+            }
+        }
+        // 缩到 4 字节 / 像素（缩小失败时原来的块仍然有效）
+        if (alloc > n * 4)
+        {
+            if (auto *small = static_cast<uint8_t *>(std::realloc(buf, n * 4)))
+                buf = small;
+        }
+
+        result->width = w;
+        result->height = h;
+        result->channels = 4;
+        result->bits_per_channel = 8;
+        result->pixels = buf;
+        result->pixels_size = n * 4;
+        result->error_code = 0;
+        return result;
+    }
+
 } // namespace
 
 extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
@@ -440,6 +649,37 @@ extern "C" E4pixDecodeResult *e4pix_decode_preview(const char *path)
 extern "C" E4pixDecodeResult *e4pix_decode_full(const char *path)
 {
     return decode_internal(path, /*half_size=*/false, /*bps=*/16, /*quality=*/1);
+}
+
+extern "C" E4pixDecodeResult *e4pix_decode_rgba8(const char *path, int32_t quality, const uint8_t *lut,
+                                                 E4pixCancel *cancel)
+{
+    return decode_rgba8_internal(path, quality, lut, cancel);
+}
+
+extern "C" E4pixCancel *e4pix_cancel_new(void)
+{
+    return new (std::nothrow) E4pixCancel();
+}
+
+extern "C" void e4pix_cancel_request(E4pixCancel *cancel)
+{
+    if (!cancel)
+        return;
+    cancel->requested.store(1);
+    std::lock_guard<std::mutex> lock(cancel->mutex);
+    if (cancel->raw)
+        cancel->raw->setCancelFlag();
+}
+
+extern "C" void e4pix_cancel_free(E4pixCancel *cancel)
+{
+    delete cancel;
+}
+
+extern "C" void e4pix_free_pixels(void *pixels)
+{
+    std::free(pixels);
 }
 
 extern "C" E4pixDecodeResult *e4pix_read_metadata(const char *path)

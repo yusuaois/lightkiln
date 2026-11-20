@@ -43,10 +43,12 @@ enum CachePriority {
   transient,
 
   /// 不在画的画笔组件的覆盖率：蒙版算出来之后它只是「以后也许接着画」的底，又占得多（整图预览的一张就是一整层）。
-  /// 正在画的那个组件的在 [pinned]
+  /// 正在画的那个组件的在 [pinned]。源图的区域里不是最近用的那些也在这一级（[TileCache.sourceRegionShare]）：
+  /// 重新上传很便宜
   bulk,
 
-  /// 预加载（6h）：还没有人看
+  /// 预加载（源图细一层的层级 `DocRenderExecutor.prewarmFinerLevel`；6h 的预加载）：还没有人看。
+  /// 被取用（[TileCache.get]）之后变成 [normal]
   prefetch,
 
   normal,
@@ -81,12 +83,15 @@ final class CoverageRegion {
 /// 开始时把要用的项取出来就等于在这次渲染里钉住了它们。放进来之前调用方要先 `detachImage`（Skia 上
 /// `toImageSync` 的图带着整条链的输入）。
 ///
-/// **预算**（§3.5.20 第 4 条）：标称字节（8 位 RGBA）。Windows 768 MB；Android 192 MB（离屏图实际占标称的
-/// 2 倍，S3）。Android 另有硬下限：系统可用内存低于 [stopBelowBytes] 时不再让缓存变大（放新的就要先淘汰同样多），
+/// **预算**（§3.5.20 第 4 条）：标称字节（8 位 RGBA）。Windows 768 MB；Android 按设备内存 384 MB（标称 8 GB
+/// 及以上）或 192 MB（[androidBudgetFor]；离屏图实际占标称的 2 倍，S3）。Android 另有硬下限：系统可用内存低于 [stopBelowBytes] 时不再让缓存变大（放新的就要先淘汰同样多），
 /// 低于 [clearBelowBytes] 时清空。
 ///
-/// **淘汰顺序**：先按 [CachePriority]；同一级里先淘汰离视口（[setFocus]）最远的 tile，再按最久没用
-/// （同时用过的先淘汰后放进来的）。没有位置的条目（补丁、膜、覆盖率……）按最久没用。
+/// **淘汰顺序**：先按 [CachePriority]；同一级里先淘汰视口（[setFocus]）之外的 tile 的中间结果（`warp` 的结果、
+/// 蒙版），从最远的起；其余的——视口外的最终 tile、视口里的条目、没有位置的条目（补丁、膜、整层的修饰结果……）——
+/// 一起按最久没用（同样久时远的先走，同时用过的先淘汰后放进来的）。这是手机上量出来的：192 MB 的预算里，平移到新
+/// 的地方要腾出一个视口的量（最终 tile 4 MB、中间结果 26 MB）。全按「最远的先走」会把刚离开的那个视口的最终 tile
+/// 一起腾掉，平移回去要重画（100 笔时 0.3–0.6 秒）；先让出中间结果、最终 tile 只和别的条目比新旧，回去就是直接命中。
 ///
 /// **来源**（[link]）：一个条目命中时，它是从哪些条目算出来的也记为刚用过（递归）：最终结果 ← 同一个矩形的
 /// `warp` 结果和蒙版；`warp` 结果 ← 规范空间里用到的补丁、膜、降噪后的底图、源图的层。不这样的话，最终 tile
@@ -100,7 +105,28 @@ final class CoverageRegion {
 /// 0.4 秒、滑块改回去 0.66 秒，与没有缓存一样）
 final class TileCache {
   static int get defaultBudgetBytes =>
-      defaultTargetPlatform == TargetPlatform.android ? 192 << 20 : 768 << 20;
+      debugDefaultBudgetBytes ?? (defaultTargetPlatform == TargetPlatform.android ? _androidBudget : 768 << 20);
+
+  /// Android 的预算按设备的物理内存分两档（2026-11-20 的决定，手机上量过）：标称 8 GB 及以上的设备 384 MB，
+  /// 其余 192 MB。离屏图在 Android 上实际占标称的 2 倍，384 MB 约多占 0.4 GB 显存；可用内存的硬下限
+  /// （[androidStopBelowBytes]、[androidClearBelowBytes]）两档都一样，内存紧的时候照样不再变大、清空
+  static const int androidBudgetBytes = 192 << 20;
+  static const int androidLargeBudgetBytes = 384 << 20;
+
+  /// 「标称 8 GB 及以上」的界线：`MemTotal` 比标称的少（8 GB 的报 7.2–7.7 GB，6 GB 的报 5.4–5.7 GB），按 7 GB 分
+  static const int androidLargeMemoryBytes = 7 << 30;
+
+  /// 物理内存为 [totalBytes]（读不到时 null）的 Android 设备的预算
+  static int androidBudgetFor(int? totalBytes) =>
+      totalBytes != null && totalBytes >= androidLargeMemoryBytes ? androidLargeBudgetBytes : androidBudgetBytes;
+
+  /// 只在真的 Android 上读设备内存（flutter_test 里 `defaultTargetPlatform` 也是 android：那里按小的一档）
+  static final int _androidBudget =
+      Platform.isAndroid ? androidBudgetFor(SystemMemory.totalBytes()) : androidBudgetBytes;
+
+  /// 测试、性能脚本用：换掉默认的预算（null = 按平台）。只影响之后新建的缓存
+  @visibleForTesting
+  static int? debugDefaultBudgetBytes;
 
   /// Android：可用内存低于它时缓存不再变大 / 清空（§3.5.20）。别的平台不设
   static const int androidStopBelowBytes = 2000 << 20;
@@ -171,22 +197,41 @@ final class TileCache {
 
   bool contains(CacheKind kind, int key) => _map.containsKey((kind, key));
 
-  /// 命中时返回一份 clone（调用方释放），并记为刚用过
-  ui.Image? get(CacheKind kind, int key) {
+  /// [width]×[height] 的图有没有可能放进来（单个条目不超过预算的 [maxEntryFraction]）。算之前先问一下，
+  /// 免得算出来又被 [put] 退回
+  bool canHold(int width, int height) => width * height * 4 <= budgetBytes * maxEntryFraction;
+
+  /// 命中时返回一份 clone（调用方释放），并记为刚用过。
+  ///
+  /// [keep]：取用它的这次渲染不是拖动途中的（[CachePriority.normal]）时给。命中的条目和它的来源如果是按
+  /// [CachePriority.transient] 存的，提成 [keep]：整图预览的第一帧是草稿、拖滑块时的每一步，都按「下一步就过时」
+  /// 存它们算出来的一切，可是其中不随滑块变的那些（整层的修饰结果、`warp` 的结果、蒙版）正是之后正式的渲染要用的。
+  /// 不提的话它们一直排在最先淘汰的一档（比不在画的覆盖率还靠前），缓存一满就没了：手机上放大后画一笔，
+  /// 整图预览那一遍要把 100 笔修饰重算（松手 → 预览约 1 秒）
+  ui.Image? get(CacheKind kind, int key, {CachePriority? keep}) {
     final e = _map[(kind, key)];
     if (e == null) {
       misses[kind] = missesOf(kind) + 1;
       return null;
     }
-    _touch(e, ++_clock);
+    _touch(e, ++_clock, keep);
+    // 预加载的条目有人取用了：之后按平常的条目淘汰
+    if (e.priority == CachePriority.prefetch) e.priority = CachePriority.normal;
     hits[kind] = hitsOf(kind) + 1;
     return e.image.clone();
   }
 
-  /// 记为刚用过（连同它的来源），不取图：调用方手里已经有这份内容了（正显示着的 tile）
-  void touch(CacheKind kind, int key) {
+  /// [kind] 这一类的条目现在各自的优先级（测试用）
+  @visibleForTesting
+  List<CachePriority> prioritiesOf(CacheKind kind) => [
+    for (final e in _map.values)
+      if (e.kind == kind) e.priority,
+  ];
+
+  /// 记为刚用过（连同它的来源），不取图：调用方手里已经有这份内容了（正显示着的 tile）。[keep] 同 [get]
+  void touch(CacheKind kind, int key, {CachePriority? keep}) {
     final e = _map[(kind, key)];
-    if (e != null) _touch(e, ++_clock);
+    if (e != null) _touch(e, ++_clock, keep);
   }
 
   /// 把 [deps] 记成 [entries] 里各个条目的来源（见类的说明）。[deps] 可以包含 [entries] 自己、已经不在缓存里
@@ -198,13 +243,14 @@ final class TileCache {
     }
   }
 
-  void _touch(_Entry e, int t) {
+  void _touch(_Entry e, int t, [CachePriority? keep]) {
     e.lastUse = t;
+    if (keep != null && e.priority == CachePriority.transient && keep.index > e.priority.index) e.priority = keep;
     final deps = e.deps;
     if (deps == null) return;
     for (final k in deps) {
       final d = _map[k];
-      if (d != null && d.lastUse != t) _touch(d, t);
+      if (d != null && d.lastUse != t) _touch(d, t, keep);
     }
   }
 
@@ -273,17 +319,32 @@ final class TileCache {
     return _bytes + size <= limit || !hard;
   }
 
-  /// 先淘汰的排前面：优先级低的；离视口远的；最久没用的
+  /// 先淘汰的排前面：优先级低的；视口外的中间结果（从最远的起）；其余的按最久没用（同样久时离视口远的先走）
   int _evictFirst(_Entry a, _Entry b) {
     final p = a.priority.index.compareTo(b.priority.index);
     if (p != 0) return p;
-    final d = _farness(b).compareTo(_farness(a));
-    if (d != 0) return d;
+    final fa = _farness(a), fb = _farness(b);
+    final ia = _farIntermediate(a, fa), ib = _farIntermediate(b, fb);
+    if (ia != ib) return ia ? -1 : 1;
+    if (ia) {
+      final d = fb.compareTo(fa);
+      if (d != 0) return d;
+    }
     final u = a.lastUse.compareTo(b.lastUse);
     if (u != 0) return u;
+    final d = fb.compareTo(fa);
+    if (d != 0) return d;
     // 同时用过的（一个条目和它的来源）：后放进来的是结果，先淘汰它——有来源在，重算它最便宜
     return b.seq.compareTo(a.seq);
   }
+
+  /// 视口外的中间结果（`warp` 的结果、蒙版）：平移回去只要最终 tile（一张 1 MB，命中就什么都不用算），它背后的
+  /// 中间结果占的是它的好几倍，要到回去之后再改参数才用得上——最先让出它们。
+  ///
+  /// 视口外的最终 tile 不单列一档，和视口里的、没有位置的条目一起按最久没用：没有位置的条目里有很久不用的
+  /// （放大之后整图预览的那一套：整层的修饰结果、蒙版、每改一次参数一张的整图结果），让它们排在刚离开的视口
+  /// 的最终 tile 后面的话，192 MB 的预算下平移回去的 tile 留不住（手机上量的：100 笔时第二次平移回看 0.6 秒）
+  static bool _farIntermediate(_Entry e, int farness) => farness > 0 && e.kind != CacheKind.finalTile;
 
   /// 离视口多远：0 = 与视口相交（或者没有位置、不知道视口），否则是距离除以视口的长边，取到 1 / 4
   int _farness(_Entry e) {
@@ -302,7 +363,7 @@ final class TileCache {
     _bytes -= e.bytes;
     e.image.dispose();
     if (e.kind == CacheKind.coverage) _coverage.remove(e.key);
-    if (e.kind == CacheKind.denoised) _regions.remove(e.key);
+    if (e.kind == CacheKind.denoised || e.kind == CacheKind.sourceLevel) _regions.remove(e.key);
   }
 
   /// 把总量降到 [bytes] 以下（内存紧张时由持有者调用）
@@ -346,8 +407,8 @@ final class TileCache {
 
   /// 存一块覆盖率（[image] 归缓存）：[rect] 上画了 [strokes]（与它相交的笔画，文档顺序）。[key] 是它的内容键。
   /// **同一个组件**（[lineage]）在同一层上被它包住的更小的块随之去掉（以后的查找都会先用这一块）；同一个矩形的
-  /// 旧版本只留几个（[coverageRecent]、[coverageAnchors]，加起来不超过预算的 1 / [coverageVersionShare]：
-  /// 手机上整图预览的一张就有 24 MB，只留最新的一个）。别的组件的块不动：几个局部调整各有画笔时，它们的
+  /// 旧版本只留几个（[coverageRecent]、[coverageAnchors]，加起来不超过预算的 1 / [coverageVersionShare]）。
+  /// 别的组件的块不动：几个局部调整各有画笔时，它们的
   /// 覆盖率是同一层上同样的矩形（整图预览都是整幅），按矩形整理的话只留得下两个组件的（第一版是这样，
   /// 给第一个局部调整画一笔要把它的笔画全部重画）。
   ///
@@ -400,8 +461,11 @@ final class TileCache {
     return true;
   }
 
-  /// 同一个矩形的各个版本加起来最多占预算的几分之一
-  static const int coverageVersionShare = 8;
+  /// 同一个矩形的各个版本加起来最多占预算的几分之一（192 MB 时 48 MB，384 MB 时 96 MB）。
+  /// 撤销一笔要找到这个组件上一个版本的覆盖率，否则从头重画；2400 万像素、文档带旋转时整图预览的一张是 24.5 MB：
+  /// 384 MB 的预算留得下三个版本，192 MB 只留得下最新的一个（两张 49 MB，比 48 MB 多一点）。原来是 1/8，
+  /// 384 MB 时也只留得下一个
+  static const int coverageVersionShare = 4;
 
   /// 各个画笔组件上一次见到的笔画数（[putCoverage] 的 `total`），和正在画的那个组件
   final _lineageTotals = <int, int>{};
@@ -437,18 +501,24 @@ final class TileCache {
   /// 内容键为 [layerKey] 的层（整层是一个确定的函数，例如某份源图在某一层上降噪的结果）里包住 [need] 的一块：
   /// 图（调用方释放）和它在层里的矩形。没有时为 null
   ({ui.Image image, TileRect rect, int key})? findRegion(CacheKind kind, int layerKey, TileRect need) {
-    assert(kind == CacheKind.denoised);
+    assert(kind == CacheKind.denoised || kind == CacheKind.sourceLevel);
     _RegionMeta? best;
     for (final m in _regions.values) {
-      if (m.layerKey != layerKey || !m.rect.contains(need)) continue;
+      if (m.kind != kind || m.layerKey != layerKey || !m.rect.contains(need)) continue;
       if (best == null || m.rect.area < best.rect.area) best = m;
     }
     if (best == null) {
       misses[kind] = missesOf(kind) + 1;
       return null;
     }
-    return (image: get(kind, best.key)!, rect: best.rect, key: best.key);
+    final image = get(kind, best.key)!;
+    if (kind == CacheKind.sourceLevel) _capSourceRegions();
+    return (image: image, rect: best.rect, key: best.key);
   }
+
+  /// 层 [layerKey] 有没有任何一块在缓存里
+  bool hasRegionOf(CacheKind kind, int layerKey) =>
+      _regions.values.any((m) => m.kind == kind && m.layerKey == layerKey);
 
   /// 存层 [layerKey] 的一块（[image] 归缓存）。被它包住的旧块随之去掉
   bool putRegion(
@@ -459,17 +529,40 @@ final class TileCache {
     ui.Image image, {
     CachePriority priority = CachePriority.normal,
   }) {
-    assert(kind == CacheKind.denoised);
+    assert(kind == CacheKind.denoised || kind == CacheKind.sourceLevel);
     final ok = put(kind, key, image, priority: priority);
     if (!ok) return false;
     for (final m in _regions.values.toList()) {
-      if (m.key != key && m.layerKey == layerKey && rect.contains(m.rect)) {
+      if (m.key != key && m.kind == kind && m.layerKey == layerKey && rect.contains(m.rect)) {
         final e = _map[(kind, m.key)];
         if (e != null) _remove(e);
       }
     }
-    _regions[key] = _RegionMeta(key, layerKey, rect);
+    _regions[key] = _RegionMeta(kind, key, layerKey, rect);
+    if (kind == CacheKind.sourceLevel) _capSourceRegions();
     return true;
+  }
+
+  /// 源图的区域（[CacheKind.sourceLevel] 里按区域存的：从内存里的像素上传的块）最多占预算的几分之一按普通条目
+  /// 留着；最近用过的优先（最近的一块总是留着），其余的降到 [CachePriority.bulk] 最先淘汰。
+  ///
+  /// 重新上传一块很便宜（手机上一个视口的区域几十毫秒），占的地方却大（一个视口 10–20 MB），而且视口移走之后
+  /// 那一块只有回去改修饰、几何时才用得上。不这样的话平移几次它们就占到预算的三分之一到一半（手机 192 MB 时
+  /// 72 MB、384 MB 时 110–180 MB），整图预览用的 `warp` 结果和整层的修饰结果被挤掉——预览被 tile 挡着时
+  /// 没有人取用它们——放大后画一笔，预览那一遍要把 100 笔修饰重算（松手 → 预览 0.25 → 1 秒）
+  static const int sourceRegionShare = 8;
+
+  void _capSourceRegions() {
+    final mine = [
+      for (final m in _regions.values)
+        if (m.kind == CacheKind.sourceLevel) _map[(m.kind, m.key)]!,
+    ]..sort((a, b) => b.lastUse.compareTo(a.lastUse));
+    final cap = budgetBytes ~/ sourceRegionShare;
+    var bytes = 0;
+    for (final e in mine) {
+      bytes += e.bytes;
+      e.priority = bytes <= cap || identical(e, mine.first) ? CachePriority.normal : CachePriority.bulk;
+    }
   }
 
   // ── 内存硬下限 ──
@@ -513,8 +606,9 @@ final class _Entry {
 }
 
 final class _RegionMeta {
+  final CacheKind kind;
   final int key;
   final int layerKey;
   final TileRect rect;
-  const _RegionMeta(this.key, this.layerKey, this.rect);
+  const _RegionMeta(this.kind, this.key, this.layerKey, this.rect);
 }

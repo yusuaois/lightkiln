@@ -88,8 +88,10 @@ final class DocSourceNode extends DocNode {
   DocNodeKind get kind => DocNodeKind.source;
   @override
   int get fp => 0;
+
+  /// 源图的层级逐级 2×2 缩小
   @override
-  Set<ShaderId> get shaders => const {};
+  Set<ShaderId> get shaders => const {ShaderId.pyramidDown};
 }
 
 /// GPU 降噪（在 C 里，修饰层之前）

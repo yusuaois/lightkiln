@@ -1,0 +1,314 @@
+// 源图分块（阶段 6 子步骤 g）：全尺寸的像素在内存里（SourcePixels），执行器要哪一块上传哪一块，整层的全尺寸
+// 纹理不存在。设备上也跑（设备套件的 seam 组）。
+//
+// ① 结果与「整张全尺寸的图当源图」逐位相同：按 tile（L0 / L1 / L2）、整图（各层）、按批（导出的入口），
+//    文档带降噪、修饰层、几何、局部调整；带 / 不带缓存；
+// ② 按 tile 渲染全尺寸时上传的像素数远小于整层（没有把整幅传上去）；
+// ③ 比手里的缩小图细的层级从全尺寸逐块缩小拼成 ≡ 从整张图逐级缩小（块的边长调小，跨很多块）；
+// ④ 渲染进行中释放像素：这次渲染照常完成（引用计数），内存在它结束后才放；之后的源图身份变了。
+// ⑤ 预热「比缩小图细一层」的层级（打开图片后空闲时做）：之后要这一层的渲染不再上传像素，结果与不预热的逐位
+//    相同；条目先按预加载的优先级放，被取用后按平常的算；不用算的情况不算；取消时什么都不留。
+// ⑥ 全尺寸与缩小图之间的层级也只上传用到的那一块（逐位相同）；这一层整层已经在缓存里时用整层。
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pixels.dart';
+import 'package:e4pix/render/source_pyramid.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/render_helpers.dart';
+
+// 奇数边：层级的最后一列 / 行只有一个纹素宽
+const int kW = 777, kH = 515;
+
+Future<Uint8List> _bytes(ui.Image image) async {
+  final bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  return bd!.buffer.asUint8List();
+}
+
+void main() {
+  late ShaderRegistry shaders;
+  late ui.Image full;
+  late ui.Image level2;
+  late SourcePixels pixels;
+  final info = sourceOf(kW, kH);
+
+  setUpAll(() async {
+    shaders = await loadShaderRegistry();
+    full = await photoLikeSource(kW, kH, sensorNoise: 0.02);
+    pixels = SourcePixels.copyOf(await _bytes(full), kW, kH);
+    // 手里的缩小图 = 金字塔的第 2 层（与图像状态里的做法相同）
+    final l1 = await pyramidDown(shaders, full);
+    level2 = await pyramidDown(shaders, l1);
+    l1.dispose();
+  });
+  tearDownAll(() {
+    full.dispose();
+    level2.dispose();
+    pixels.release();
+  });
+  setUp(() {
+    TileLayer.debugTileEdge = 128;
+    TileLayer.debugSingleTileMaxEdge = 128;
+    DocRenderExecutor.debugSourceBlock = 256;
+    addTearDown(() {
+      TileLayer.debugTileEdge = null;
+      TileLayer.debugSingleTileMaxEdge = null;
+      DocRenderExecutor.debugSourceBlock = null;
+    });
+  });
+
+  /// 参照：整张全尺寸的图
+  CanonicalSource whole() => CanonicalSource(full, info);
+
+  /// 分块的两种给法：缩小图 + 像素（界面上的），只有像素（导出）
+  List<(String, CanonicalSource)> tiled() => [
+    ('缩小图 + 像素', CanonicalSource(level2, info, pixels: pixels)),
+    ('只有像素', CanonicalSource.fromPixels(pixels, info)),
+  ];
+
+  DocRenderRequest req(EditDocument d, CanonicalSource s, {int? lod, DocPurpose purpose = DocPurpose.viewport}) =>
+      DocRenderRequest(document: d, purpose: purpose, source: s, outputLod: lod);
+
+  Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor ex, EditDocument d, CanonicalSource s, int lod) async {
+    final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, lod);
+    final out = <TileId, Uint8List>{};
+    final images = <TileId, ui.Image>{};
+    await ex.renderTiles(req(d, s, lod: lod), layer.tiles, (id, img) => images[id] = img);
+    for (final e in images.entries) {
+      out[e.key] = await _bytes(e.value);
+      e.value.dispose();
+    }
+    return out;
+  }
+
+  final docs = sampleDocs(kW, kH);
+  const names = ['neutral', 'develop', 'lens', 'crop', 'locals', 'retouch', 'denoise', 'everything'];
+
+  for (final name in names) {
+    test('① $name：按 tile、整图与整张图当源图逐位相同', () async {
+      final d = docs[name]!;
+      for (final lod in [0, 1, 2]) {
+        final ref = await tiles(DocRenderExecutor(shaders), d, whole(), lod);
+        final refWhole = await DocRenderExecutor(shaders).render(req(d, whole(), lod: lod));
+        final refBytes = await _bytes(refWhole.image);
+        refWhole.dispose();
+        for (final (label, s) in tiled()) {
+          for (final cached in [false, true]) {
+            final cache = cached ? TileCache() : null;
+            final ex = DocRenderExecutor(shaders, cache: cache);
+            // 带缓存时渲染两遍：第二遍从缓存取的也要相同
+            for (var pass = 0; pass < (cached ? 2 : 1); pass++) {
+              final got = await tiles(ex, d, s, lod);
+              expect(got.keys.toSet(), ref.keys.toSet());
+              for (final id in ref.keys) {
+                expect(got[id], ref[id], reason: '$name LOD $lod $label 缓存 $cached 第 $pass 遍：$id');
+              }
+            }
+            final w = await ex.render(req(d, s, lod: lod));
+            expect(await _bytes(w.image), refBytes, reason: '$name LOD $lod $label 缓存 $cached：整图');
+            w.dispose();
+            cache?.clear();
+          }
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  }
+
+  test('① 按批（导出的入口）与整张图当源图逐位相同', () async {
+    for (final name in ['everything', 'retouch', 'denoise']) {
+      final d = docs[name]!;
+      final layer = DocRenderExecutor.outputLayer(d, DocPurpose.export, 0);
+      final rects = [for (final id in layer.tiles) layer.rectOf(id)];
+      Future<List<Uint8List>> run(CanonicalSource s) async {
+        final out = <Uint8List>[];
+        for (var i = 0; i < rects.length; i += 3) {
+          final batch = rects.sublist(i, i + 3 > rects.length ? rects.length : i + 3);
+          // 交过来的图只在回调期间有效
+          await DocRenderExecutor(shaders).renderRegions(
+            req(d, s, purpose: DocPurpose.export),
+            [batch],
+            (rect, img) async => out.add(await _bytes(img)),
+          );
+        }
+        return out;
+      }
+
+      final ref = await run(whole());
+      final got = await run(CanonicalSource.fromPixels(pixels, info));
+      expect(got.length, ref.length);
+      for (var i = 0; i < ref.length; i++) {
+        expect(got[i], ref[i], reason: '$name 第 $i 块');
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('② 按 tile 渲染全尺寸：只上传要的那一块，没有把整幅传上去', () async {
+    final d = docs['develop']!;
+    final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+    // 左上角的 tile：它要的区域向外对齐到 512 之后是 512×512（图只有 777×515，中间的 tile 对齐之后就是整幅宽了）
+    final one = [layer.tiles.first];
+    final ex = DocRenderExecutor(shaders, cache: TileCache());
+    addTearDown(ex.cache!.clear);
+    final before = SourcePixels.debugUploadedPixels;
+    final images = <ui.Image>[];
+    await ex.renderTiles(req(d, CanonicalSource(level2, info, pixels: pixels), lod: 0), one, (_, img) => images.add(img));
+    final uploaded = SourcePixels.debugUploadedPixels - before;
+    expect(uploaded, greaterThan(0));
+    expect(uploaded, lessThanOrEqualTo(512 * 512), reason: '一个 128 的 tile：上传的区域对齐到 512，不是整幅');
+    expect(uploaded, lessThan(kW * kH));
+    // 再画一遍别的参数（同一块区域）：从缓存取，不再上传
+    final graded = d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.3));
+    final again = SourcePixels.debugUploadedPixels;
+    await ex.renderTiles(req(graded, CanonicalSource(level2, info, pixels: pixels), lod: 0), one, (_, img) => images.add(img));
+    expect(SourcePixels.debugUploadedPixels - again, 0);
+    for (final img in images) {
+      img.dispose();
+    }
+  });
+
+  test('③ 比缩小图细的层级：从全尺寸逐块缩小拼成 ≡ 从整张图逐级缩小', () async {
+    final d = docs['neutral']!;
+    for (final block in [64, 256, 2048]) {
+      DocRenderExecutor.debugSourceBlock = block;
+      for (final lod in [1, 2, 3]) {
+        final a = await DocRenderExecutor(shaders).render(req(d, whole(), lod: lod));
+        final b = await DocRenderExecutor(shaders).render(req(d, CanonicalSource.fromPixels(pixels, info), lod: lod));
+        expect(await _bytes(b.image), await _bytes(a.image), reason: '块 $block，LOD $lod');
+        a.dispose();
+        b.dispose();
+      }
+    }
+  });
+
+  test('④ 渲染进行中释放像素：这次渲染照常完成，内存在它结束后才放；之后源图身份变了', () async {
+    final d = docs['develop']!;
+    final own = SourcePixels.copyOf(await _bytes(full), kW, kH);
+    final src = CanonicalSource(level2, info, pixels: own);
+    final idBefore = src.identity;
+    final ref = await tiles(DocRenderExecutor(shaders), d, whole(), 0);
+    final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+    final images = <TileId, ui.Image>{};
+    final live = SourcePixels.debugLiveCount;
+    final rendering = DocRenderExecutor(shaders).renderTiles(req(d, src, lod: 0), layer.tiles, (id, img) => images[id] = img);
+    own.release(); // 持有者放手（换了源图）
+    expect(own.isFreed, isFalse, reason: '进行中的渲染还留着它');
+    await rendering;
+    expect(own.isFreed, isTrue);
+    expect(SourcePixels.debugLiveCount, live - 1);
+    for (final e in images.entries) {
+      expect(await _bytes(e.value), ref[e.key], reason: '${e.key}');
+      e.value.dispose();
+    }
+    expect(src.pixels, isNull);
+    expect(src.identity, isNot(idBefore), reason: '没有全尺寸的像素了：细的层级只能从缩小图放大，是另一份内容');
+  });
+
+  test('⑤ 预热细一层的层级：之后的渲染不再上传像素、结果逐位相同；不用算的时候不算；可以取消', () async {
+    // 要重采样的文档在输出 LOD 2 读规范层的第 1 层（比手里的第 2 层细）
+    final d = docs['lens']!;
+    final source = CanonicalSource(level2, info, pixels: pixels);
+    var before = SourcePixels.debugUploadedPixels;
+    final cold = await DocRenderExecutor(shaders).render(req(d, source, lod: 2));
+    final ref = await _bytes(cold.image);
+    cold.dispose();
+    expect(SourcePixels.debugUploadedPixels, greaterThan(before), reason: '这份文档在 LOD 2 要从全尺寸的像素算第 1 层');
+
+    final cache = TileCache();
+    addTearDown(cache.clear);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    final live = SourcePixels.debugLiveCount;
+    // 取消：什么都不留
+    await expectLater(ex.prewarmFinerLevel(source, isCancelled: () => true), throwsA(isA<DocRenderCancelled>()));
+    expect(cache.countOf(CacheKind.sourceLevel), 0);
+
+    expect(await ex.prewarmFinerLevel(source), isTrue);
+    expect(cache.prioritiesOf(CacheKind.sourceLevel), [CachePriority.prefetch]);
+    expect(await ex.prewarmFinerLevel(source), isFalse, reason: '已经有了');
+    expect(SourcePixels.debugLiveCount, live);
+
+    before = SourcePixels.debugUploadedPixels;
+    final warm = await ex.render(req(d, source, lod: 2));
+    expect(await _bytes(warm.image), ref, reason: '预热过的层级 ≡ 用到时现算的');
+    warm.dispose();
+    expect(SourcePixels.debugUploadedPixels, before, reason: '第 1 层从缓存取，没有再上传像素');
+    expect(cache.prioritiesOf(CacheKind.sourceLevel), [CachePriority.normal], reason: '被取用了');
+
+    // 不用算的情况
+    expect(await DocRenderExecutor(shaders).prewarmFinerLevel(source), isFalse, reason: '没有缓存');
+    final other = TileCache();
+    addTearDown(other.clear);
+    final ex2 = DocRenderExecutor(shaders, cache: other);
+    expect(await ex2.prewarmFinerLevel(CanonicalSource(full, info)), isFalse, reason: '标准图：没有全尺寸的像素');
+    expect(await ex2.prewarmFinerLevel(CanonicalSource.fromPixels(pixels, info)), isFalse, reason: '没有缩小图');
+    final level1 = await pyramidDown(shaders, full);
+    expect(
+      await ex2.prewarmFinerLevel(CanonicalSource(level1, info, pixels: pixels)),
+      isFalse,
+      reason: '缩小图是第 1 层：细一层就是全尺寸，按区域上传，没有整层',
+    );
+    level1.dispose();
+    expect(other.length, 0);
+  });
+
+  test('⑥ 全尺寸与缩小图之间的层级：只上传用到的那一块；整层在缓存里时用整层', () async {
+    const w = 2048, h = 1536;
+    final big = await photoLikeSource(w, h, sensorNoise: 0.02);
+    final px = SourcePixels.copyOf(await _bytes(big), w, h);
+    final l1 = await pyramidDown(shaders, big);
+    final l2 = await pyramidDown(shaders, l1);
+    l1.dispose();
+    addTearDown(() {
+      big.dispose();
+      l2.dispose();
+      px.release();
+    });
+    final bigInfo = sourceOf(w, h);
+    final d = sampleDocs(w, h)['develop']!;
+    final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 1);
+    final first = layer.tiles.first, last = layer.tiles.last;
+
+    Future<Uint8List> tile(DocRenderExecutor ex, EditDocument doc, CanonicalSource s, TileId id) async {
+      late Uint8List out;
+      final images = <ui.Image>[];
+      await ex.renderTiles(req(doc, s, lod: 1), [id], (_, img) => images.add(img));
+      out = await _bytes(images.single);
+      images.single.dispose();
+      return out;
+    }
+
+    // 参照：整张全尺寸的图当源图
+    final whole = CanonicalSource(big, bigInfo);
+    final refFirst = await tile(DocRenderExecutor(shaders), d, whole, first);
+    final refLast = await tile(DocRenderExecutor(shaders), d, whole, last);
+
+    final source = CanonicalSource(l2, bigInfo, pixels: px);
+    final cache = TileCache();
+    addTearDown(cache.clear);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    var before = SourcePixels.debugUploadedPixels;
+    expect(await tile(ex, d, source, first), refFirst);
+    final uploaded = SourcePixels.debugUploadedPixels - before;
+    expect(uploaded, greaterThan(0));
+    expect(uploaded, lessThanOrEqualTo(1024 * 1024), reason: '第 1 层上对齐到 512 的一块 ↔ 全尺寸上 1024 见方，不是整幅');
+    // 同一块、别的参数：从缓存取，不再上传
+    final graded = d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.3));
+    before = SourcePixels.debugUploadedPixels;
+    (await tile(ex, graded, source, first)).length;
+    expect(SourcePixels.debugUploadedPixels - before, 0);
+
+    // 整层预热过：别处的 tile 直接用整层，不再上传
+    expect(await ex.prewarmFinerLevel(source), isTrue);
+    before = SourcePixels.debugUploadedPixels;
+    expect(await tile(ex, d, source, last), refLast);
+    expect(SourcePixels.debugUploadedPixels - before, 0, reason: '整层在缓存里');
+  });
+}

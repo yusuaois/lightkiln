@@ -1,0 +1,157 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'graph/intermediate_format.dart';
+import 'graph/shader_registry.dart';
+import 'graph/v2/named_uniforms.dart';
+import 'graph/v2/passes.dart';
+import 'source_pixels.dart';
+import 'tiles/region_assembler.dart';
+import 'tiles/tile_id.dart';
+
+/// 源图金字塔（阶段 6 子步骤 g）。
+///
+/// 全尺寸（第 0 层）的像素在内存里（[SourcePixels]），不是一整张纹理；第 m 层是 ceil(W / 2^m) × ceil(H / 2^m)，
+/// 由上一层 2×2 平均得到（[pyramidDown]）。同一层不管是整张算还是分块算、从全尺寸算还是从更细的一层接着算，
+/// 像素逐位相同——所以界面上拿着的缩小图可以直接当渲染的源图，需要更细的层时再从全尺寸取。
+
+/// 从全尺寸的像素算更粗的层级时每次上传的块的边长。2 的幂：逐级减半时 2×2 的格子不跨块
+const int kSourceBlock = 2048;
+
+/// 金字塔的层级怎么缩小：false = 直接平均 sRGB 编码值，true = 在线性光里平均（shader 审计 Q11）。
+///
+/// 取 false：界面把画面缩放到屏幕（Flutter 的图像缩放）和多数看图软件都在编码值上做，层级在线性光里缩小的话，
+/// 放大倍率跨过一层时高反差的细节亮度会跳一下（树冠与天空的交界处 4.5–11.6% 的值差 2 级以上），而线性光的
+/// 好处平时基本看不出来。**等显示的缩放也改成线性光时再打开**（03-architecture §3.5.27）。
+const bool kPyramidLinearLight = false;
+
+/// 测试用：覆盖 [kPyramidLinearLight]（null = 不覆盖）。它进渲染缓存的键（`CanonicalSource.identity`）
+bool? debugPyramidLinear;
+
+/// 这一刻层级是不是在线性光里缩小
+bool get pyramidLinearNow => debugPyramidLinear ?? kPyramidLinearLight;
+
+/// 把一层 2×2 缩小成下一层（`core/pyramid_down.frag`）。
+///
+/// [input] 是上一层 [layer]（默认就是 [input] 那么大）里 [inRect] 那一块；画下一层里 [outRect] 那一块（默认整层）。
+/// 下一层是 ceil(W / 2) × ceil(H / 2)，像素 (i, j) ↔ 上一层的 [2i, 2i + 2) × [2j, 2j + 2)（边上只平均层内的纹素）。
+/// [inRect] 要包住 [outRect] 对应的那些纹素。整层画和分块画的同一个像素逐位相同（shader 按层的像素下标取纹素）。
+/// [linear]：在线性光里平均还是直接平均编码值，默认 [pyramidLinearNow]
+Future<ui.Image> pyramidDown(
+  ShaderRegistry shaders,
+  ui.Image input, {
+  TileRect? inRect,
+  TileRect? layer,
+  TileRect? outRect,
+  bool? linear,
+}) {
+  final inR = inRect ?? TileRect(0, 0, input.width, input.height);
+  final prev = layer ?? inR;
+  assert(prev.left == 0 && prev.top == 0, '层的原点是 (0, 0)');
+  assert(input.width == inR.width && input.height == inR.height);
+  final next = TileRect(0, 0, (prev.width + 1) ~/ 2, (prev.height + 1) ~/ 2);
+  final out = outRect ?? next;
+  assert(next.contains(out), '$out 不在下一层 $next 之内');
+  assert(
+    inR.contains(TileRect(out.left * 2, out.top * 2, out.right * 2, out.bottom * 2).intersect(prev)),
+    '输入 $inR 没有包住 $out 要读的纹素',
+  );
+  final u = NamedUniforms.of(shaders, ShaderId.pyramidDown);
+  u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
+  u.vec4('uValidRect', 0, 0, prev.width.toDouble(), prev.height.toDouble());
+  u.float('uLinear', (linear ?? pyramidLinearNow) ? 1.0 : 0.0);
+  u.sampler('uImage', input);
+  u.debugExpectAll(shaderUniformNames[ShaderId.pyramidDown]!);
+  return passToRect(u, out);
+}
+
+/// 第 [m] 层的尺寸
+({int width, int height}) pyramidLevelSize(int width, int height, int m) {
+  var w = width, h = height;
+  for (var i = 0; i < m; i++) {
+    w = (w + 1) ~/ 2;
+    h = (h + 1) ~/ 2;
+  }
+  return (width: math.max(1, w), height: math.max(1, h));
+}
+
+/// 长边不超过 [maxEdge] 的最细一层的层号（[maxEdge] ≤ 0 时为 0）
+int pyramidLevelFor(int width, int height, int maxEdge) {
+  if (maxEdge <= 0) return 0;
+  var m = 0;
+  while (m < 16) {
+    final s = pyramidLevelSize(width, height, m);
+    if (math.max(s.width, s.height) <= maxEdge) break;
+    m++;
+  }
+  return m;
+}
+
+/// 全尺寸的像素 [px] 的第 [m] 层（调用方释放）：逐块（[block]）上传、逐级减半、拼起来。[region]：只要这一层里
+/// 的这一块（层的像素矩形；默认整层）——只上传它对应的那部分像素，结果与整层在那里的像素逐位相同。
+///
+/// 结果另存成独立的图（不带着各块的纹理：否则上传过的全尺寸纹理跟着这张图一直留在显存里）。[m] = 0 时直接上传
+/// （超过最大纹理边长时抛 `TextureTooLarge`）。[checkCancelled] 在块之间调用（抛异常来取消）
+Future<ui.Image> pyramidLevelFromPixels(
+  ShaderRegistry shaders,
+  SourcePixels px,
+  int m, {
+  int block = kSourceBlock,
+  void Function()? checkCancelled,
+  TileRect? region,
+}) async {
+  final size = pyramidLevelSize(px.width, px.height, m);
+  final out = region ?? TileRect(0, 0, size.width, size.height);
+  assert(TileRect(0, 0, size.width, size.height).contains(out), '$out 不在第 $m 层之内');
+  if (m <= 0) return px.upload(out);
+  assert(block % (1 << m) == 0, '块的边长要是 2^$m 的倍数（2×2 的格子不跨块）');
+  // 全尺寸上对应的矩形：边是 2^m 的倍数（或者图的边），每一块逐级减半后正好是 [out] 里的一块整像素矩形
+  final r0 = TileRect(
+    out.left << m,
+    out.top << m,
+    math.min(out.right << m, px.width),
+    math.min(out.bottom << m, px.height),
+  );
+  final parts = <(ui.Image, TileRect)>[];
+  try {
+    for (var by = r0.top - r0.top % block; by < r0.bottom; by += block) {
+      for (var bx = r0.left - r0.left % block; bx < r0.right; bx += block) {
+        checkCancelled?.call();
+        var rect = TileRect(
+          math.max(bx, r0.left),
+          math.max(by, r0.top),
+          math.min(bx + block, r0.right),
+          math.min(by + block, r0.bottom),
+        );
+        var img = await px.upload(rect);
+        var lw = px.width, lh = px.height;
+        try {
+          for (var i = 0; i < m; i++) {
+            final next = TileRect(rect.left ~/ 2, rect.top ~/ 2, (rect.right + 1) ~/ 2, (rect.bottom + 1) ~/ 2);
+            final down = await pyramidDown(
+              shaders,
+              img,
+              inRect: rect,
+              layer: TileRect(0, 0, lw, lh),
+              outRect: next,
+            );
+            img.dispose();
+            img = down;
+            rect = next;
+            lw = (lw + 1) ~/ 2;
+            lh = (lh + 1) ~/ 2;
+          }
+        } catch (_) {
+          img.dispose();
+          rethrow;
+        }
+        parts.add((img, rect));
+      }
+    }
+    return await detachImage(await assembleRegion(out, parts));
+  } finally {
+    for (final p in parts) {
+      p.$1.dispose();
+    }
+  }
+}

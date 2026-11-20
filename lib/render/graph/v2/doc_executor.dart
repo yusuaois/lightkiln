@@ -19,6 +19,8 @@ import '../../develop_uniforms.dart';
 import '../../raster/stroke_rasterizer.dart';
 import '../../tiles/region_assembler.dart';
 import '../../tiles/stroke_index.dart';
+import '../../source_pixels.dart';
+import '../../source_pyramid.dart';
 import '../../tiles/tile_cache.dart';
 import '../../tiles/tile_id.dart';
 import '../../tiles/tile_key.dart';
@@ -35,7 +37,9 @@ import 'warp_pass.dart';
 /// 规范空间 C 的源图：S0（或代理图）。[image] 覆盖 `[0, W]×[0, H]`
 @immutable
 final class CanonicalSource {
-  final ui.Image image;
+  /// 源图的一张图：全尺寸的（标准图），或者金字塔的某一层（RAW：全尺寸的像素在 [pixels] 里）。
+  /// 只有 [pixels] 时为 null（导出）
+  final ui.Image? image;
 
   /// 网格尺寸、方向约定、解码器（含去马赛克质量）
   final SourceInfo info;
@@ -43,25 +47,36 @@ final class CanonicalSource {
   /// 源图身份取自哪张图：[image] 是另一张图的 clone（另一个句柄）、要与它算同一份源图时给原图
   final ui.Image? _identityOf;
 
-  const CanonicalSource(this.image, this.info, {ui.Image? identityOf}) : _identityOf = identityOf;
+  final SourcePixels? _pixels;
+
+  const CanonicalSource(ui.Image this.image, this.info, {ui.Image? identityOf, SourcePixels? pixels})
+    : _identityOf = identityOf,
+      _pixels = pixels;
+
+  /// 只有全尺寸的像素（内存里），没有现成的缩小图：各个层级都从它算
+  const CanonicalSource.fromPixels(SourcePixels pixels, this.info) : image = null, _identityOf = null, _pixels = pixels;
+
+  /// 全尺寸的像素（在内存里，阶段 6 子步骤 g「源图分块」）：显式给的，或者挂在 [image] 上的
+  /// （[SourcePixels.attach]）。有它时规范层比 [image] 细的渲染从它取：全尺寸只上传要的那一块，整层的全尺寸纹理
+  /// 不存在（可以超过最大纹理边长）。已经释放的不算
+  SourcePixels? get pixels {
+    final img = _identityOf ?? image;
+    final p = _pixels ?? (img == null ? null : SourcePixels.of(img));
+    return p == null || p.isFreed ? null : p;
+  }
 
   static final _serials = Expando<int>('sourceSerial');
   static int _nextSerial = 1;
-
-  RasterFrame get frame => RasterFrame.covering(
-    info.width.toDouble(),
-    info.height.toDouble(),
-    image.width,
-    image.height,
-  );
 
   /// 源图身份（§3.5.10、§3.1.9）：网格、解码器、**去马赛克质量**、像素数、图本身。PPG 和 AHD 是两份
   /// 不同的源图；代理图和全尺寸图也不同。所有缓存的键都从它推出（`TileKeyer`）：换了源图，旧的条目不会再命中。
   ///
   /// 64 位。「图本身」是进程里给每个图对象发的序号（`identityHashCode` 不保证不重复）
+  ///
+  /// 带不带全尺寸的像素也在里面：有它时比 [image] 细的层级从全尺寸缩小而来，没有时只能把 [image] 放大
   int get identity {
     final img = _identityOf ?? image;
-    final serial = _serials[img] ??= _nextSerial++;
+    final px = pixels;
     return contentKey([
       'source',
       info.width,
@@ -69,9 +84,12 @@ final class CanonicalSource {
       info.decoder.name,
       info.decoder.version,
       info.decoder.demosaic,
-      image.width,
-      image.height,
-      serial,
+      image?.width ?? 0,
+      image?.height ?? 0,
+      img == null ? 0 : (_serials[img] ??= _nextSerial++),
+      px == null ? 0 : (_serials[px] ??= _nextSerial++),
+      // 层级怎么缩小（编码值 / 线性光，测试用的开关 debugPyramidLinear）：各层的像素随它变
+      pyramidLinearNow,
     ]);
   }
 }
@@ -306,8 +324,71 @@ class DocRenderExecutor {
   /// 降噪后的底图：不超过这么多像素的区域才留在缓存里
   static const int kDenoisedCacheMaxPixels = 8 << 20;
 
+  /// 比全尺寸粗的规范层上，降噪从全尺寸的结果缩小而来（`_Run.denoiseMode`）。测试、对比图可以关掉
+  /// （它决定底图的键，不用另外进键）
+  @visibleForTesting
+  static bool debugDenoiseFromFull = true;
+
+  /// 全尺寸上降噪了多少块（测试用：参数不变时不应重算）
+  int debugFullDenoiseBlocks = 0;
+
+  /// 测试用：从全尺寸的像素算更粗的层级时每次上传的块的边长（默认 [kSourceBlock]；要是 2 的幂）
+  @visibleForTesting
+  static int? debugSourceBlock;
+  static int get sourceBlock => debugSourceBlock ?? kSourceBlock;
+
   /// 影响像素的调试开关（进键，测试里切换它们时不会拿到旧的结果）
   static int get _debugSalt => debugWarpOutOfBounds ? 1 : 0;
+
+  /// 源图 [source] 缩小到 [width]×[height] 的整层在缓存里的键（[CacheKind.sourceLevel]）
+  static int _levelKey(CanonicalSource source, int width, int height) =>
+      contentKey(['level', source.identity, width, height]);
+
+  /// 预先算好 [source] 比它带着的缩小图**细一层**的层级，放进缓存（[CachePriority.prefetch]）。
+  ///
+  /// RAW 的源图是「缩小图（金字塔的第 m 层）+ 全尺寸的像素」。文档要重采样（旋转、拉直、透视、镜头校正）时，
+  /// 整图预览读的规范层比输出细一层，也就是第 m − 1 层：它要从全尺寸的像素逐块上传、缩小出来（2400 万像素在
+  /// Windows 上约 0.2 秒），第一次旋转 / 拉直就慢这么多。打开图片后空闲时调一次，这一步就不在用户等的时候做。
+  /// 放大到 50% 上下的超清 tile 读的也是这一层。
+  ///
+  /// 返回 true = 算了并放进了缓存。false = 不用算或者没有放进去：没有缓存、没有全尺寸的像素（标准图）、
+  /// 缩小图不是金字塔的第 2 层或更粗（细一层就是全尺寸：那是按区域上传的，没有整层）、缓存里已经有、
+  /// 这一层比缓存单个条目的上限大（手机上的大图）、内存不够。
+  /// [isCancelled] 在块之间问；取消时抛 [DocRenderCancelled]
+  Future<bool> prewarmFinerLevel(CanonicalSource source, {bool Function()? isCancelled}) async {
+    final cache = this.cache;
+    final px = source.pixels;
+    final image = source.image;
+    if (cache == null || px == null || image == null) return false;
+    var m = 0;
+    while (m < 16) {
+      final s = pyramidLevelSize(px.width, px.height, m);
+      if (s.width == image.width && s.height == image.height) break;
+      if (s.width <= image.width && s.height <= image.height) return false; // 不是金字塔的某一层
+      m++;
+    }
+    if (m < 2 || m >= 16) return false;
+    final size = pyramidLevelSize(px.width, px.height, m - 1);
+    final key = _levelKey(source, size.width, size.height);
+    if (cache.contains(CacheKind.sourceLevel, key)) return false;
+    // 放不下（手机上的大图：这一层超过单个条目的上限）：不白算，用到时按区域取（_Run._sourceOn）
+    if (!cache.canHold(size.width, size.height)) return false;
+    px.retain();
+    try {
+      final level = await pyramidLevelFromPixels(
+        shaders,
+        px,
+        m - 1,
+        block: sourceBlock,
+        checkCancelled: () {
+          if (isCancelled?.call() ?? false) throw const DocRenderCancelled();
+        },
+      );
+      return cache.put(CacheKind.sourceLevel, key, level, priority: CachePriority.prefetch);
+    } finally {
+      px.release();
+    }
+  }
 
   /// [document] 在 [purpose] 下输出 LOD [outputLod] 的层（[renderTiles] 的 tile 属于它）
   static TileLayer outputLayer(EditDocument document, DocPurpose purpose, int outputLod) =>
@@ -385,14 +466,14 @@ class DocRenderExecutor {
         final key = keyed ? run.keys.finalKey(p.tap, run.withHalo(p.nodes, rect, layer.bounds), rect) : null;
         if (want != null && !want(id, key!)) {
           // 调用方手里有这份内容（正显示着）：它和它的来源仍然是「在用的」
-          if (run.checkpoints) cache!.touch(kind, key);
+          if (run.checkpoints) cache!.touch(kind, key, keep: run.priority);
           continue;
         }
         wanted.add((id, rect, key));
       }
       final todo = <(TileId, TileRect, int?)>[];
       for (final w in wanted) {
-        final hit = run.checkpoints ? cache!.get(kind, w.$3!) : null;
+        final hit = run.checkpoints ? cache!.get(kind, w.$3!, keep: run.priority) : null;
         if (hit != null) {
           count++;
           onTile(w.$1, hit);
@@ -536,7 +617,7 @@ class DocRenderExecutor {
       if (run.checkpoints && !p.tap.canonical) {
         layer = run._outputLayer;
         key = run.keys.finalKey(p.tap, layer, layer);
-        final hit = cache!.get(kind, key);
+        final hit = cache!.get(kind, key, keep: run.priority);
         if (hit != null) return result(hit);
       }
       // 交出去的结果是一张独立的图：不带着整条链的中间纹理（rasterizePass 第 3 条），栅化失败时
@@ -564,8 +645,17 @@ class DocRenderExecutor {
       req.source.info.sameGrid(req.document.source),
       '源图网格 ${req.source.info} 与文档的 ${req.document.source} 不符',
     );
-    final doc = await resolvePendingSpotHeals(spec.document(req.document), req.source);
-    final p = _plan(req, doc, cache: cache, batched: batched);
+    // 全尺寸的像素从这里起就留住：下面有 await，调用方在这期间换了源图也不会抽走内存
+    // （[_Run] 建好之后由它自己留着，到 disposeAll）
+    final early = req.source.pixels?..retain();
+    final EditDocument doc;
+    final _Prepared p;
+    try {
+      doc = await resolvePendingSpotHeals(spec.document(req.document), req.source);
+      p = _plan(req, doc, cache: cache, batched: batched);
+    } finally {
+      early?.release();
+    }
 
     // 开始前检查图里所有节点的 shader：缺一个整次渲染失败，不跳过任何 pass
     final missing = shaders.missing(p.graph.shadersFor(p.tap));
@@ -625,6 +715,7 @@ class DocRenderExecutor {
       cache: cache,
       batched: batched,
       priority: req.transient ? CachePriority.transient : CachePriority.normal,
+      transient: req.transient,
       cancelled: req.isCancelled,
     );
     return _Prepared(graph, tap, nodes, k, canonFrame, run);
@@ -678,15 +769,18 @@ class DocRenderExecutor {
     }
   }
 
-  /// 规范空间 LOD m 的整图 frame：`[0, W]×[0, H]`，`ceil(W / 2^m) × ceil(H / 2^m)` 个像素
+  /// 规范空间 LOD m 的整图 frame（源图金字塔的第 m 层）：`n_w × n_h` 个像素，n = ceil(边长 / 2^m)，
+  /// 范围是 `[0, n_w · 2^m] × [0, n_h · 2^m]`——**一个像素正好是 2^m 个源图像素见方**，第 (i, j) 个像素 ↔ 源图的
+  /// `[i · 2^m, (i + 1) · 2^m)`。边长不是 2^m 的倍数时范围比源图的 `[0, W] × [0, H]` 多出不到一个像素，最后一列 / 行
+  /// 只平均落在源图内的那部分（`pyramid_down.frag`）。
+  ///
+  /// 以前范围取 `[0, W] × [0, H]`（像素略小于 2^m），层级由双线性缩放到这个 frame 得到。现在层级是逐级 2×2 平均
+  /// （整层算和分块算要逐位相同，只能按下标取），像素的位置由此定死；frame 不跟着改的话，奇数边长的图上笔画、
+  /// 蒙版与画面在远端会差到将近一个像素（阶段 6 子步骤 g）
   static RasterFrame levelFrame(SourceInfo src, int m) {
     final s = 1 << m;
-    return RasterFrame.covering(
-      src.width.toDouble(),
-      src.height.toDouble(),
-      math.max(1, (src.width + s - 1) ~/ s),
-      math.max(1, (src.height + s - 1) ~/ s),
-    );
+    final w = math.max(1, (src.width + s - 1) ~/ s), h = math.max(1, (src.height + s - 1) ~/ s);
+    return RasterFrame.covering((w * s).toDouble(), (h * s).toDouble(), w, h);
   }
 
   static RasterFrame _fitFrame(SourceInfo src, int maxEdge) {
@@ -890,8 +984,18 @@ class _Run {
     this.cache,
     this.batched = false,
     this.priority = CachePriority.normal,
+    this.transient = false,
     this.cancelled,
-  });
+  }) : pixels = source.pixels {
+    pixels?.retain();
+  }
+
+  /// 拖滑块途中的渲染（`DocRenderRequest.transient`）
+  final bool transient;
+
+  /// 源图全尺寸的像素（[CanonicalSource.pixels]）：这次渲染期间留着它（换源图时旧的像素等用着它的渲染结束才释放）
+  final SourcePixels? pixels;
+  bool _pixelsReleased = false;
 
   /// 检查点（最终结果、`warp` 之后、蒙版、整层的修饰结果、覆盖率、降噪后的底图、源图的规范层）经过缓存
   bool get checkpoints => cache != null && !batched;
@@ -924,7 +1028,7 @@ class _Run {
 
   /// 从缓存取（命中时返回一份 clone）
   ui.Image? fetch(CacheKind kind, int key) {
-    final hit = cache!.get(kind, key);
+    final hit = cache!.get(kind, key, keep: priority);
     if (hit != null && _canonKinds.contains(kind)) _canonUsed.add((kind, key));
     return hit;
   }
@@ -971,7 +1075,40 @@ class _Run {
   late final DocDenoiseNode? _denoiseNode = _prefixNodes.whereType<DocDenoiseNode>().firstOrNull;
 
   /// 底图（源图在规范层上的像素，或它降噪之后）的键
-  late final int baseKey = TileKeyer.baseKeyOf(source.identity, canonFrame, _denoiseNode);
+  late final int baseKey = TileKeyer.baseKeyOf(source.identity, canonFrame, _denoiseNode, denoiseMode: denoiseMode);
+
+  /// 规范层是源图金字塔的第几层（[canonFrame] 正好是某一层的 frame 时），否则 null
+  late final int? _canonLevel = () {
+    for (var m = 0; m <= 16; m++) {
+      final f = DocRenderExecutor.levelFrame(doc.source, m);
+      if (f.width == canonFrame.width && f.height == canonFrame.height) {
+        return f.extent == canonFrame.extent ? m : null;
+      }
+      if (f.width < canonFrame.width && f.height < canonFrame.height) break;
+    }
+    return null;
+  }();
+
+  /// 源图的全尺寸在手里：内存里的像素，或者 [CanonicalSource.image] 本来就是全尺寸
+  bool get _hasFullSource {
+    if (pixels != null) return true;
+    final img = source.image;
+    return img != null && img.width == doc.source.width && img.height == doc.source.height;
+  }
+
+  /// 降噪的做法（进底图的键，[TileKeyer.baseKeyOf]）：
+  /// - 1：规范层比全尺寸粗时，在**全尺寸**上降噪、再逐级 2×2 缩小到这一层（[_denoisedFromFull]）。预览、
+  ///   缩小的超清与导出看到的是同一次降噪的结果，只差缩小；参数不变时全尺寸降噪对每块区域只算一次，留在缓存里。
+  /// - 0：在这一层上直接降噪（参数按层换算，§3.5.10）。拖滑块途中的渲染用它（快）；规范层就是全尺寸、不是金字塔
+  ///   的某一层（规范空间的截断点）、手里没有全尺寸的源图时也是它。
+  ///
+  /// 为什么要有 1：明度降噪是双边滤波（非线性），低反差的纹理（河面的波纹）在全尺寸和粗的层上是否被抹平，取决于
+  /// 它的反差和那一层噪声的相对大小；盒式缩小把噪声降下来而波纹不变，所以「先降噪再缩小」和「先缩小再降噪」
+  /// 对这类内容不相等，调参数只能在不同内容之间取舍（6e 的结果）。
+  ///
+  /// 只由请求决定（是不是拖动途中、哪一层、有没有全尺寸），不看缓存里有什么：带缓存的渲染与冷渲染逐位相同
+  late final int denoiseMode =
+      DocRenderExecutor.debugDenoiseFromFull && !transient && (_canonLevel ?? 0) >= 1 && _hasFullSource ? 1 : 0;
 
   /// 这份文档的修饰层在规范 frame 上的计划（没有修饰段时为 null）。整层渲染和按区域渲染共用：补丁、膜的键，
   /// 规范层内容的键，层不透明度 < 1 时混合作用的矩形
@@ -1082,9 +1219,15 @@ class _Run {
       ex._ran(nodes[i].kind);
       switch (nodes[i]) {
         case DocSourceNode():
+          // 下一个节点是「从全尺寸降噪再缩小」时不需要这一层的源图
+          if (denoiseMode == 1 && i + 1 < prefix && nodes[i + 1] is DocDenoiseNode) break;
           _setCanon(await _sourceLevel());
         case final DocDenoiseNode n:
-          _setCanon(await _denoise(n, _canon!));
+          _setCanon(
+            denoiseMode == 1
+                ? await _denoisedFromFull(n, TileRect(0, 0, canonFrame.width, canonFrame.height))
+                : await _denoise(n, _canon!),
+          );
         case final RetouchSegmentNode n:
           await _retouch(n);
         default:
@@ -1304,6 +1447,10 @@ class _Run {
 
   void disposeAll() {
     linkStored();
+    if (!_pixelsReleased) {
+      _pixelsReleased = true;
+      pixels?.release();
+    }
     _levelMemo?.dispose();
     for (final img in [_canon, _layerInput]) {
       img?.dispose();
@@ -1337,7 +1484,8 @@ class _Run {
   /// 还贵。换源图时缓存清空，它们随之放掉
   Future<ui.Image> _sourceLevel() async {
     final tw = canonFrame.width, th = canonFrame.height;
-    if (source.image.width == tw && source.image.height == th) return source.image.clone();
+    final whole = source.image;
+    if (whole != null && whole.width == tw && whole.height == th) return whole.clone();
     if (batched) {
       // 分批画：这次请求里只缩小一次（同样不另存，理由同上）
       return (_levelMemo ??= await _makeSourceLevel()).clone();
@@ -1350,16 +1498,26 @@ class _Run {
 
   Future<ui.Image> _makeSourceLevel() async {
     final tw = canonFrame.width, th = canonFrame.height;
-    final key = contentKey(['level', source.identity, tw, th]);
+    final key = DocRenderExecutor._levelKey(source, tw, th);
     if (checkpoints) {
       final hit = fetch(CacheKind.sourceLevel, key);
       if (hit != null) return hit;
     }
-    var img = source.image;
+    final whole = source.image;
+    final px = pixels;
+    if (px != null && (whole == null || whole.width < tw || whole.height < th)) {
+      // 要的层比手里的图细：从全尺寸的像素算
+      final level = await _levelFromPixels(px, tw, th);
+      if (checkpoints) store(CacheKind.sourceLevel, key, level.clone(), priority: CachePriority.normal);
+      return level;
+    }
+    if (whole == null) throw StateError('源图既没有图也没有像素');
+    var img = whole;
     var owned = false;
     while ((img.width + 1) ~/ 2 >= tw && (img.height + 1) ~/ 2 >= th &&
         (img.width > tw || img.height > th)) {
-      final next = await resizeImage(img, (img.width + 1) ~/ 2, (img.height + 1) ~/ 2);
+      // 逐级减半：2×2 平均，按下标取纹素（与从全尺寸的像素分块算出来的同一层逐位相同）
+      final next = await pyramidDown(shaders, img);
       if (owned) img.dispose();
       img = next;
       owned = true;
@@ -1374,6 +1532,222 @@ class _Run {
     return img;
   }
 
+  /// 全尺寸的像素 [px] 缩小到 [tw]×[th] 的整层图（[pyramidLevelFromPixels]：逐块上传、逐级减半、拼起来；
+  /// 整层画和分块画逐位相同）。[tw]×[th] 就是全尺寸时整张上传（超过最大纹理边长时抛 `TextureTooLarge`：整层的
+  /// 全尺寸只有整图渲染要，按 tile / 按批渲染走 [_sourceOn]）。不是金字塔某一层的尺寸时（规范空间的截断点按长边
+  /// 定 frame）最后一步双线性缩放，与从图逐级缩小相同
+  Future<ui.Image> _levelFromPixels(SourcePixels px, int tw, int th) async {
+    var m = 0;
+    var w = px.width, h = px.height;
+    while ((w + 1) ~/ 2 >= tw && (h + 1) ~/ 2 >= th && (w > tw || h > th)) {
+      w = (w + 1) ~/ 2;
+      h = (h + 1) ~/ 2;
+      m++;
+    }
+    var level = await pyramidLevelFromPixels(
+      shaders,
+      px,
+      m,
+      block: DocRenderExecutor.sourceBlock,
+      checkCancelled: checkCancelled,
+    );
+    if (w != tw || h != th) {
+      final next = await resizeImage(level, tw, th);
+      level.dispose();
+      level = next;
+    }
+    return level;
+  }
+
+  /// 源图在规范层里包住 [need] 的一块：图（调用方释放）和它在层里的矩形。
+  ///
+  /// 规范层的整张图本来就有、或者能从手里的图缩小出来（标准图；不比 [CanonicalSource.image] 细的层级）时给整层。
+  /// 规范层比手里的图细（全尺寸，或者全尺寸与缩小图之间的层级）、要从内存里的像素（[CanonicalSource.pixels]）
+  /// 取时，只取要的那一块：向外对齐到 [_kSourceRegionAlign]，上传它对应的那部分像素（中间的层级再逐级减半），
+  /// 按区域留在缓存里（平移一点、接着改几何、在这里加一笔修饰时不用再上传）。这一层整层已经在缓存里时
+  /// （[DocRenderExecutor.prewarmFinerLevel]、整图预览算过）直接用整层
+  Future<({ui.Image image, TileRect rect})> _sourceOn(TileRect need) async {
+    final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
+    final px = pixels;
+    final whole = source.image;
+    final m = _canonLevel;
+    if (px == null ||
+        m == null ||
+        need == layer ||
+        (whole != null && whole.width >= layer.width && whole.height >= layer.height)) {
+      return (image: await _sourceLevel(), rect: layer);
+    }
+    assert(() {
+      final s = pyramidLevelSize(px.width, px.height, m);
+      return s.width == layer.width && s.height == layer.height;
+    }(), '规范层 $layer 不是像素 ${px.width}×${px.height} 的第 $m 层');
+    final levelKey = DocRenderExecutor._levelKey(source, layer.width, layer.height);
+    if (checkpoints) {
+      if (cache!.contains(CacheKind.sourceLevel, levelKey)) return (image: await _sourceLevel(), rect: layer);
+      final found = cache!.findRegion(CacheKind.sourceLevel, levelKey, need);
+      if (found != null) {
+        _canonUsed.add((CacheKind.sourceLevel, found.key));
+        return (image: found.image, rect: found.rect);
+      }
+    }
+    final r = _snapOut(need, _kSourceRegionAlign).intersect(layer);
+    final img = await pyramidLevelFromPixels(
+      shaders,
+      px,
+      m,
+      block: DocRenderExecutor.sourceBlock,
+      checkCancelled: checkCancelled,
+      region: r,
+    );
+    if (checkpoints) {
+      final key = contentKey(['levelRegion', levelKey, r.left, r.top, r.right, r.bottom]);
+      _canonUsed.add((CacheKind.sourceLevel, key));
+      cache!.putRegion(CacheKind.sourceLevel, key, levelKey, r, img.clone());
+    }
+    return (image: img, rect: r);
+  }
+
+  static const int _kSourceRegionAlign = 512;
+
+  /// 规范层（金字塔的第 m ≥ 1 层）里 [out] 那一块的「全尺寸上降噪、再缩小到这一层」（[denoiseMode] = 1）。
+  ///
+  /// [out] 对应全尺寸上的矩形 `out · 2^m`，按 [DocRenderExecutor.sourceBlock] 的网格分块：每块取源图的那一块
+  /// ⊕ 降噪的 halo（像素在内存里时只上传这一块），用 L0 的参数降噪，逐级减半 m 次，拼成 [out]。整层算和分块算
+  /// 逐位相同（降噪、减半都按层的像素下标取样）。
+  ///
+  /// 每一块算完就留在缓存里（`CacheKind.denoised`，按「包住」查）：全尺寸降噪是这里最贵的一步（2400 万像素
+  /// 6 块、6100 万像素 20 块），整图预览算到一半被新的修改打断时，下一次从算好的块接着来；参数不变时之后的
+  /// 渲染（改调色、画笔、平移、同一层的 tile）都从缓存取
+  Future<ui.Image> _denoisedFromFull(DocDenoiseNode n, TileRect out) async {
+    final m = _canonLevel!;
+    assert(m >= 1);
+    final fw = doc.source.width, fh = doc.source.height;
+    final full = TileRect(0, 0, fw, fh);
+    final layerKey = TileKeyer.baseKeyOf(source.identity, canonFrame, n, denoiseMode: 1);
+    if (checkpoints) {
+      final found = cache!.findRegion(CacheKind.denoised, layerKey, out);
+      if (found != null) {
+        _canonUsed.add((CacheKind.denoised, found.key));
+        if (found.rect == out) return found.image;
+        try {
+          return await cropRegion(found.image, found.rect, out);
+        } finally {
+          found.image.dispose();
+        }
+      }
+    }
+    final halo = DenoisePlan.of(n, 1.0).halo;
+    final block = DocRenderExecutor.sourceBlock;
+    assert(block % (1 << m) == 0);
+    final r0 = TileRect(out.left << m, out.top << m, math.min(out.right << m, fw), math.min(out.bottom << m, fh));
+    final parts = <(ui.Image, TileRect)>[];
+    try {
+      for (var by = r0.top - r0.top % block; by < r0.bottom; by += block) {
+        for (var bx = r0.left - r0.left % block; bx < r0.right; bx += block) {
+          checkCancelled();
+          // 这一块里要的部分：边是 2^m 的倍数（或者图的边），缩小之后正好是 [out] 里的一块整像素矩形
+          final b = TileRect(
+            math.max(bx, r0.left),
+            math.max(by, r0.top),
+            math.min(bx + block, r0.right),
+            math.min(by + block, r0.bottom),
+          );
+          final part = TileRect(b.left >> m, b.top >> m, _ceilShift(b.right, m), _ceilShift(b.bottom, m));
+          ui.Image? img;
+          if (checkpoints) {
+            final found = cache!.findRegion(CacheKind.denoised, layerKey, part);
+            if (found != null) {
+              _canonUsed.add((CacheKind.denoised, found.key));
+              parts.add((found.image, found.rect));
+              continue;
+            }
+          }
+          // 全尺寸上这一块降噪：输入是源图在这一块 ⊕ halo 上的像素
+          final inR = b.inflate(halo).intersect(full);
+          final whole = source.image;
+          final px = pixels;
+          final ui.Image src;
+          final TileRect srcRect;
+          if (px != null) {
+            src = await px.upload(inR);
+            srcRect = inR;
+          } else {
+            src = whole!.clone();
+            srcRect = full;
+          }
+          try {
+            ex.debugFullDenoiseBlocks++;
+            img = await _denoise(n, src, inRect: srcRect, outRect: b, fullSize: true);
+          } finally {
+            src.dispose();
+          }
+          var rect = b;
+          var lw = fw, lh = fh;
+          try {
+            for (var i = 0; i < m; i++) {
+              final next = TileRect(rect.left ~/ 2, rect.top ~/ 2, (rect.right + 1) ~/ 2, (rect.bottom + 1) ~/ 2);
+              final down = await pyramidDown(
+                shaders,
+                img!,
+                inRect: rect,
+                layer: TileRect(0, 0, lw, lh),
+                outRect: next,
+              );
+              img.dispose();
+              img = down;
+              rect = next;
+              lw = (lw + 1) ~/ 2;
+              lh = (lh + 1) ~/ 2;
+            }
+          } catch (_) {
+            img?.dispose();
+            rethrow;
+          }
+          assert(rect == part, '$rect ≠ $part');
+          if (checkpoints) {
+            img = await detachImage(img!);
+            final key = contentKey(['denoised', layerKey, part.left, part.top, part.right, part.bottom]);
+            _canonUsed.add((CacheKind.denoised, key));
+            cache!.putRegion(CacheKind.denoised, key, layerKey, part, img.clone());
+          }
+          parts.add((img!, part));
+        }
+      }
+      if (parts.length == 1 && parts.single.$2 == out) {
+        final only = parts.removeLast();
+        return only.$1;
+      }
+      var result = await assembleRegion(out, parts);
+      // 整块也留着（被它包住的小块随之去掉）：之后要这一层的任何一块都直接命中
+      if (checkpoints && out.area <= DocRenderExecutor.kDenoisedCacheMaxPixels) {
+        result = await detachImage(result);
+        final key = contentKey(['denoised', layerKey, out.left, out.top, out.right, out.bottom]);
+        _canonUsed.add((CacheKind.denoised, key));
+        cache!.putRegion(CacheKind.denoised, key, layerKey, out, result.clone());
+      }
+      return result;
+    } finally {
+      for (final p in parts) {
+        p.$1.dispose();
+      }
+    }
+  }
+
+  static int _ceilShift(int v, int m) => (v + (1 << m) - 1) >> m;
+
+  /// 规范层里 [out] 那一块降噪之后的结果：输入是源图在 [out] ⊕ halo 上的一块（[_sourceOn]）
+  Future<ui.Image> _denoiseOn(DocDenoiseNode n, TileRect out) async {
+    if (denoiseMode == 1) return _denoisedFromFull(n, out);
+    final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
+    final halo = DenoisePlan.of(n, denoiseLodScale).halo;
+    final src = await _sourceOn(out.inflate(halo).intersect(layer));
+    try {
+      return await _denoise(n, src.image, inRect: src.rect, outRect: out);
+    } finally {
+      src.image.dispose();
+    }
+  }
+
   /// 降噪：[input] 是规范层里 [inRect] 那一块（null = 整层），输出层里 [outRect] 那一块（null = 整层）。
   /// [inRect] 要包住 [outRect] ⊕ [denoiseHalo]（裁到层内）；邻域取样按层的像素下标、钳到层内，所以结果与
   /// 整层降噪在那里的像素逐位相同。
@@ -1381,13 +1755,23 @@ class _Run {
   /// 颜色降噪在低分辨率上求（[DenoisePlan]，因子 f）：A `denoise_chroma_down` 把每 f×f 块的色度平均（f = 1 时省掉）→
   /// B `denoise_chroma` 低分辨率上的双边 → C `denoise` 明度双边 + 色度按亮度引导上采样。低分辨率网格锚在层的原点，
   /// A、B 只画 [outRect] 用到的那些块（按 f 向外取整、上采样再扩 1 块、A 再扩 B 的核半宽），同样逐位相同
-  Future<ui.Image> _denoise(DocDenoiseNode n, ui.Image input, {TileRect? inRect, TileRect? outRect}) async {
-    final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
+  ///
+  /// [fullSize]：不在规范层上、而是在全尺寸（L0）那一层上降噪（[_denoisedFromFull]）——层是源图的网格，参数按 L0
+  Future<ui.Image> _denoise(
+    DocDenoiseNode n,
+    ui.Image input, {
+    TileRect? inRect,
+    TileRect? outRect,
+    bool fullSize = false,
+  }) async {
+    final layer = fullSize
+        ? TileRect(0, 0, doc.source.width, doc.source.height)
+        : TileRect(0, 0, canonFrame.width, canonFrame.height);
     final inR = inRect ?? layer;
     final out = outRect ?? layer;
     assert(input.width == inR.width && input.height == inR.height);
     // 规范层的缩放：1 个规范像素 = 几个 C 的 L0 像素（空间核、值域 σ、颜色的低分辨率因子按它定，§3.5.10）
-    final plan = DenoisePlan.of(n, denoiseLodScale);
+    final plan = DenoisePlan.of(n, fullSize ? 1.0 : denoiseLodScale);
     assert(inR.contains(out.inflate(plan.halo).intersect(layer)), '降噪的输入 $inR 没有包住 $out ⊕ ${plan.halo}');
     assert(() {
       if (ex.debugDenoiseRects.length >= 64) ex.debugDenoiseRects.removeAt(0);
@@ -1480,7 +1864,7 @@ class _Run {
   }
 
   /// 降噪的 uLodScale：1 个规范像素 = 几个 C 的 L0 像素
-  double get denoiseLodScale => doc.source.width / canonFrame.width;
+  double get denoiseLodScale => canonFrame.extent.width / canonFrame.width;
 
   /// 源图 [0, W]×[0, H] 在规范画布上的像素范围
   ui.Rect get _sourcePixels => ui.Rect.fromLTRB(
@@ -1606,7 +1990,7 @@ class _Run {
     return RetouchPlan.build(
       segments: prefix.whereType<RetouchSegmentNode>().toList(),
       frame: canonFrame,
-      baseKey: TileKeyer.baseKeyOf(source.identity, canonFrame, denoise),
+      baseKey: TileKeyer.baseKeyOf(source.identity, canonFrame, denoise, denoiseMode: denoiseMode),
       snapshotKey: (id) => _snapshotKey(doc, id),
     );
   }
@@ -1667,11 +2051,6 @@ class _Run {
       return;
     }
     ex._ran(DocNodeKind.source);
-    if (prefix <= 1) {
-      _setCanon(await _sourceLevel());
-      _canonRect = null;
-      return;
-    }
     TileRect? r0;
     for (final out in outRects) {
       final r = keys.canonInput(withHalo(nodes, out, outLayer));
@@ -1686,6 +2065,13 @@ class _Run {
         r0.width > kWarpInputMaxEdge ||
         r0.height > kWarpInputMaxEdge) {
       r0 = layer;
+    }
+    if (prefix <= 1) {
+      // 只有源图：整层的图本来就有时直接用它（不另拼）；全尺寸只在内存里时只上传 R0
+      final s = await _sourceOn(r0.intersect(layer));
+      _setCanon(s.image);
+      _canonRect = s.rect == layer ? null : s.rect;
+      return;
     }
     final region = await _canonRegionOf(doc, nodes.take(prefix).toList(), r0.intersect(layer));
     _setCanon(region.image);
@@ -1731,23 +2117,23 @@ class _Run {
       // - 分批画（导出）：只在 R0 上降噪；写 / 读矩形不在 R0 里的单元各自在它的外包上降噪一小块、用完就放
       //   （[pieceLevel]）。仿制 / 修复的源可以离目标很远，外包会接近整层：导出每一批都这样的话，降噪的像素数
       //   是整层的好几倍，显存里还多一张整层那么大的图
-      final level = await _sourceLevel();
+      // 源图也只取要的那一块（[_sourceOn]：整层的图本来就有时给的就是整层）
       final ui.Image base;
       final TileRect baseRect;
-      ui.Image? pieceLevel;
-      if (denoise == null) {
-        base = level;
-        baseRect = layer;
-      } else {
-        var d = r0;
-        if (!batched) {
-          for (final i in toCompute) {
-            final u = units[i];
-            d = d.expandToInclude(u.rect);
-            if (u.read != null) d = d.expandToInclude(u.read!);
-          }
+      var d = r0;
+      if (!batched) {
+        for (final i in toCompute) {
+          final u = units[i];
+          d = d.expandToInclude(u.rect);
+          if (u.read != null) d = d.expandToInclude(u.read!);
         }
-        d = d.intersect(layer);
+      }
+      d = d.intersect(layer);
+      if (denoise == null) {
+        final s = await _sourceOn(d);
+        base = s.image;
+        baseRect = s.rect;
+      } else {
         // 降噪后的底图是整层上逐像素的确定函数：按区域留在缓存里，包住要的区域的一块直接用
         // （加一笔修饰、平移一点时不再重新降噪）
         final cacheable = checkpoints && d.area <= DocRenderExecutor.kDenoisedCacheMaxPixels;
@@ -1756,31 +2142,20 @@ class _Run {
           _canonUsed.add((CacheKind.denoised, found.key));
           base = found.image;
           baseRect = found.rect;
-          level.dispose();
         } else {
           // 向外对齐到 256 的网格：下一次要的区域稍有不同时也能包住
           final dr = cacheable ? _snapOut(d, 256).intersect(layer) : d;
-          ui.Image img;
-          try {
-            ex._ran(DocNodeKind.denoise);
-            img = await _denoise(denoise, level, outRect: dr);
-            if (cacheable) {
-              img = await detachImage(img);
-              final regionKey = contentKey(['denoised', plan.baseKey, dr.left, dr.top, dr.right, dr.bottom]);
-              _canonUsed.add((CacheKind.denoised, regionKey));
-              cache!.putRegion(CacheKind.denoised, regionKey, plan.baseKey, dr, img.clone());
-            }
-          } catch (_) {
-            level.dispose();
-            rethrow;
+          ex._ran(DocNodeKind.denoise);
+          var img = await _denoiseOn(denoise, dr);
+          // 「全尺寸降噪再缩小」的结果在 _denoisedFromFull 里已经留进缓存了
+          if (cacheable && denoiseMode != 1) {
+            img = await detachImage(img);
+            final regionKey = contentKey(['denoised', plan.baseKey, dr.left, dr.top, dr.right, dr.bottom]);
+            _canonUsed.add((CacheKind.denoised, regionKey));
+            cache!.putRegion(CacheKind.denoised, regionKey, plan.baseKey, dr, img.clone());
           }
           base = img;
           baseRect = dr;
-          if (batched && toCompute.isNotEmpty) {
-            pieceLevel = level;
-          } else {
-            level.dispose();
-          }
         }
       }
 
@@ -1792,11 +2167,16 @@ class _Run {
           // 这个单元要的底图：写的矩形和读的矩形
           var b = base, bRect = baseRect;
           ui.Image? piece;
-          if (pieceLevel != null) {
-            final need = (u.read == null ? u.rect : u.rect.expandToInclude(u.read!)).intersect(layer);
-            if (!baseRect.contains(need)) {
-              b = piece = await _denoise(denoise!, pieceLevel, outRect: need);
+          final need = (u.read == null ? u.rect : u.rect.expandToInclude(u.read!)).intersect(layer);
+          if (!baseRect.contains(need)) {
+            // 分批画时底图只盖住 R0：这个单元单独取一小块（降噪过的，或者源图的），用完就放
+            if (denoise != null) {
+              b = piece = await _denoiseOn(denoise, need);
               bRect = need;
+            } else {
+              final s = await _sourceOn(need);
+              b = piece = s.image;
+              bRect = s.rect;
             }
           }
           ui.Image img;
@@ -1824,7 +2204,6 @@ class _Run {
         return (image: await _composite(r0, over, units, patches, base, baseRect), rect: r0);
       } finally {
         if (baseOwned) base.dispose();
-        pieceLevel?.dispose();
       }
     } finally {
       for (final img in patches.values) {

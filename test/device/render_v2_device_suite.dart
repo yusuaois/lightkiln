@@ -49,7 +49,9 @@ import '../render/v2/alignment_matrix_test.dart' as alignment;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
+import '../render/v2/denoise_from_full_test.dart' as denoise_from_full;
 import '../render/v2/denoise_test.dart' as denoise;
+import '../render/v2/pyramid_down_test.dart' as downsample;
 import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
@@ -62,6 +64,7 @@ import '../render/v2/retouch_region_test.dart' as retouch_region;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
 import '../render/v2/sharpen_test.dart' as sharpen;
+import '../render/v2/source_tiling_test.dart' as source_tiling;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
 import '../render/v2/tile_invalidation_test.dart' as tile_invalidation;
 import '../render/v2/tile_seam_test.dart' as seam;
@@ -129,6 +132,10 @@ void _cache() {
 void _seam() {
   group('tiles', seam.main);
   group('retouchRegion', retouch_region.main);
+  // 源图金字塔（阶段 6 子步骤 g）：逐级 2×2 缩小、源图分块、降噪从全尺寸的结果缩小
+  group('downsample', downsample.main);
+  group('sourceTiling', source_tiling.main);
+  group('denoiseFromFull', denoise_from_full.main);
 }
 
 void _mask() {

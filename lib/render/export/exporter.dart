@@ -23,7 +23,7 @@ import '../gpu_limits.dart';
 import '../graph/shader_registry.dart';
 import '../graph/v2/doc_executor.dart';
 import '../graph/v2/doc_purposes.dart';
-import '../pixel_convert.dart';
+import '../source_pixels.dart';
 import '../tiles/tile_id.dart';
 import 'exif_writer.dart';
 import 'export_pixels.dart';
@@ -133,7 +133,9 @@ class Exporter {
     }
     onProgress?.call(0.05, tr('exportDecodingImage'));
 
-    final ui.Image sourceImage;
+    // 源图：标准图是一整张图；RAW 是内存里的全尺寸像素（阶段 6 子步骤 g），渲染每一块时只上传它要读的那一块
+    ui.Image? sourceImage;
+    SourcePixels? sourcePixels;
     final RawMetadata metadata;
     final SourceInfo grid;
     if (RawFormats.isStandard(inputPath)) {
@@ -143,17 +145,18 @@ class Exporter {
       grid =
           meta.standardSourceInfo() ?? SourceInfo(image.width, image.height);
     } else {
-      // 解码和 16 位 → 8 位 sRGB 的转换在同一个后台 isolate 里做：16 位的解码结果（61MP 是 366 MB）不传回来
-      final raw = await PixelConvert.decodeFullRgba8(inputPath);
+      // 原生侧直接出 8 位 sRGB（AHD），像素留在原生内存里：16 位的解码结果（61MP 是 366 MB）不进 Dart 堆，
+      // 也没有整幅的全尺寸纹理（61MP 在 Android 上实际占约 0.5 GB，而且某一边可以超过最大纹理边长）
+      final raw = await RawBridge.decodeRgba8(inputPath, ahd: true);
+      sourcePixels = SourcePixels.adopt(raw.address, raw.width, raw.height, free: RawBridge.freePixels);
       metadata = raw.metadata;
       onProgress?.call(0.40, tr('exportTransformingColorSpace'));
-      sourceImage = await PixelConvert.imageOf(raw);
       grid =
           metadata.rawSourceInfo(
             librawVersion: SourceProbe.librawVersion(),
             demosaic: Demosaic.ahd,
           ) ??
-          SourceInfo(sourceImage.width, sourceImage.height);
+          SourceInfo(raw.width, raw.height);
     }
 
     var doc = document ?? EditDocument.original(grid);
@@ -167,14 +170,17 @@ class Exporter {
       result = await renderPixels(
         shaders: shaders,
         document: doc,
-        source: CanonicalSource(sourceImage, doc.source),
+        source: sourcePixels != null
+            ? CanonicalSource.fromPixels(sourcePixels, doc.source)
+            : CanonicalSource(sourceImage!, doc.source),
         isCancelled: isCancelled,
         onBlock: (done, total) =>
             onProgress?.call(_kRenderStart + (_kRenderEnd - _kRenderStart) * done / total, stage),
       );
     } finally {
       // 源图渲染后即可释放
-      sourceImage.dispose();
+      sourceImage?.dispose();
+      sourcePixels?.release();
     }
     // 导出的渲染图必须与同一份文档在预览里的渲染图一致（只差 LOD）
     assert(
