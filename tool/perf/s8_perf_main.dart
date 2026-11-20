@@ -133,6 +133,17 @@ Map<String, Object?> frameStats(int t0, int t1) {
     'over16_7': fs.isEmpty ? null : _r(over(16.7) / fs.length),
     'overBudget': fs.isEmpty ? null : _r(over(budget) / fs.length),
     'maxFrame': fs.isEmpty ? null : _r([for (var i = 0; i < fs.length; i++) math.max(build[i], raster[i])].reduce(math.max)),
+    // 最长的那几帧各自是界面线程（build）还是栅格线程（raster）慢、发生在这一段开始之后多久（ms）
+    'longFrames': [
+      for (final i in ([for (var i = 0; i < fs.length; i++) i]
+            ..sort((x, y) => math.max(build[y], raster[y]).compareTo(math.max(build[x], raster[x]))))
+          .take(3))
+        {
+          'atMs': ((fs[i].timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset - t0) / 1000).round(),
+          'build': _r(build[i]),
+          'raster': _r(raster[i]),
+        },
+    ],
   };
 }
 
@@ -660,7 +671,8 @@ Future<void> runFor(String label) async {
       out({'n': label, 'scenario': id, 'skipped': true});
       continue;
     }
-    out({'n': label, ...await s()});
+    // 每个场景结束时都带上缓存的统计（命中 / 未命中 / 放入是累计值：相邻两个场景相减就是这个场景里的）
+    out({'n': label, ...await s(), ...?cacheStats(c)});
   }
   // 回到适合窗口，再测撤销重做
   final v = _viewer();
