@@ -38,9 +38,11 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/v1_document_interop.dart';
+import 'package:e4pix/core/registry/retouch_tools.dart';
 import 'package:e4pix/main.dart' show E4pixApp;
 import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
+import 'package:e4pix/render/graph/intermediate_format.dart' show debugPassTrace;
 import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
 import 'package:e4pix/state/providers.dart';
@@ -48,23 +50,306 @@ import 'package:e4pix/state/providers.dart';
 import 's8_cache_stats.dart';
 import 'synthetic_doc.dart';
 
-const _source = String.fromEnvironment('S8_SOURCE');
 const _work = String.fromEnvironment('S8_WORK');
-const _ns = String.fromEnvironment('S8_N', defaultValue: 'empty,0,100,500,1000,2000');
+
+/// 运行时配置：`S8_WORK/config.json`（有的话）里的值盖过编译时的 `--dart-define`。手机上构建一次 APK
+/// （`flutter build apk --profile -t tool/perf/s8_perf_main.dart --dart-define=S8_WORK=…`），之后每一轮只换这个
+/// 文件（`adb push`）再 `am start`：测量期间主机上不用开着 flutter 工具，换 N、换开关也不用重新构建。
+/// 键：`source`、`n`、`skip`、`preStrokeWaitMs`，以及 `s8_cache_stats.dart` 里 `applyPerfSwitches` 认的那些
+final Map<String, Object?> _cfg = () {
+  try {
+    final f = File(p.join(_work, 'config.json'));
+    if (f.existsSync()) return (jsonDecode(f.readAsStringSync()) as Map).cast<String, Object?>();
+  } catch (_) {}
+  return const <String, Object?>{};
+}();
+
+final String _source = (_cfg['source'] as String?) ?? const String.fromEnvironment('S8_SOURCE');
+final String _ns =
+    (_cfg['n'] as String?) ?? const String.fromEnvironment('S8_N', defaultValue: 'empty,0,100,500,1000,2000');
 
 /// 跳过的场景编号（逗号分隔），例如 `2,3`：PLK110 上 N ≥ 100 放大到 1:1 时进程会被系统杀掉
-const _skip = String.fromEnvironment('S8_SKIP');
+final String _skip = (_cfg['skip'] as String?) ?? const String.fromEnvironment('S8_SKIP');
+
+/// `"heal40": true`（阶段 6 子步骤 d 的决定留给 h 的验收）：打开之后把文档换成「40 笔修复 + 旋转 90° + 拉直 0.5°」，
+/// 只跑「平移到新区域」这一个场景（[sPanNew]）
+final bool _heal40 = (_cfg['heal40'] as bool?) ?? const bool.fromEnvironment('S8_HEAL40');
+
+List<RetouchItem> _heal40Strokes(int sw, int sh) {
+  final r = SyntheticRng(77);
+  final out = <RetouchItem>[];
+  for (var i = 0; i < 40; i++) {
+    final radius = r.range(15, 60);
+    var x = r.range(0.08, 0.92) * sw, y = r.range(0.08, 0.92) * sh;
+    var th = r.range(0, 2 * math.pi);
+    final pts = <Vec2>[Vec2(x, y)];
+    for (var k = r.intRange(5, 40); k > 0; k--) {
+      th += r.gauss() * 0.4;
+      x += math.cos(th) * radius * 0.3;
+      y += math.sin(th) * radius * 0.3;
+      pts.add(Vec2(x, y));
+    }
+    final a = r.range(0, 2 * math.pi), d = r.range(100, 400);
+    out.add(RetouchStroke(
+      stroke: Stroke(id: NodeId('h$i'), radius: radius, hardness: 0.6, points: StrokePoints.fromVecs(pts)),
+      toolId: 'heal',
+      toolVersion: 1,
+      data: OffsetToolData(Vec2(math.cos(a) * d, math.sin(a) * d)),
+    ));
+  }
+  return out;
+}
+
+/// 放大到 1:1、等变清晰，然后三次平移到新区域（右 0.6、下 0.7、左 1.2 个视口，各用 250 ms 平移完停下）。等待期间
+/// 每帧都请求下一帧（像用户还在操作），所以渲染如果堵住了帧会表现成长帧。每次记：停下 → 新区域清晰、从开始平移到
+/// 清晰之后 300 ms 的最长帧、停下到清晰之间的最长帧和帧数
+Future<Map<String, Object?>> sPanNew() => scenario('p_pan_new_area_x3', () async {
+  final (tc, vp) = _viewer()!;
+  final s = _oneToOne();
+  tc.value = _zoomAbout(vp, s);
+  await waitFor(_hiResReady);
+  await sleep(1500);
+  final pans = <Map<String, Object?>>[];
+  var at = Offset.zero;
+  for (final step in [Offset(-vp.width * 0.6, 0), Offset(0, -vp.height * 0.7), Offset(vp.width * 1.2, 0)]) {
+    final from = at, to = at + step;
+    final before = tileState(c).tiles.keys.toSet();
+    final tPan = _now();
+    final sw = Stopwatch()..start();
+    while (sw.elapsedMilliseconds < 250) {
+      at = Offset.lerp(from, to, sw.elapsedMilliseconds / 250)!;
+      tc.value = _zoomAbout(vp, s, pan: at);
+      await SchedulerBinding.instance.endOfFrame;
+      SchedulerBinding.instance.scheduleFrame();
+    }
+    at = to;
+    tc.value = _zoomAbout(vp, s, pan: at);
+    final tStop = _now();
+    final swStop = Stopwatch()..start();
+    int? sharpMs;
+    while (swStop.elapsedMilliseconds < 8000) {
+      final st = tileState(c);
+      if (st.complete && st.tiles.keys.toSet().difference(before).isNotEmpty) {
+        sharpMs = swStop.elapsedMilliseconds;
+        break;
+      }
+      SchedulerBinding.instance.scheduleFrame();
+      await SchedulerBinding.instance.endOfFrame;
+    }
+    final tSharp = _now();
+    final sw3 = Stopwatch()..start();
+    while (sw3.elapsedMilliseconds < 300) {
+      SchedulerBinding.instance.scheduleFrame();
+      await SchedulerBinding.instance.endOfFrame;
+    }
+    await sleep(1200); // FrameTiming 批量送达
+    final all = frameStats(tPan, tSharp + 300000);
+    final after = frameStats(tStop, tSharp);
+    pans.add({
+      'stopToSharpMs': sharpMs,
+      'maxFrame': all['maxFrame'],
+      'maxTotal': all['maxTotal'],
+      'maxFrameStopToSharp': after['maxFrame'],
+      'framesStopToSharp': after['frames'],
+      'newTiles': tileState(c).tiles.keys.toSet().difference(before).length,
+    });
+    await sleep(800);
+  }
+  return {'pans': pans};
+});
 
 /// 场景 3（画一笔）开始前多等的毫秒数。用来区分「画笔期间每一帧变慢了」和「前面的场景变快以后，
 /// 画笔撞上了还没做完的后台工作（缩略图等）」：后者多等一会儿就消失
-const _preStrokeWaitMs = int.fromEnvironment('S8_PRE_STROKE_WAIT_MS');
+final int _preStrokeWaitMs =
+    (_cfg['preStrokeWaitMs'] as int?) ?? const int.fromEnvironment('S8_PRE_STROKE_WAIT_MS');
 
 late ProviderContainer c;
 final _timings = <ui.FrameTiming>[];
+
+/// 渲染提交的 pass（`debugPassTrace`）：名字、提交、返回（Timeline 微秒）、宽、高
+final _passes = <(String, int, int, int, int)>[];
+
+/// 一帧之前的 600 ms 里提交了哪些渲染工作、出过哪些帧（时间线）。Impeller 上 pass 返回时命令只是提交了，
+/// GPU 还没有执行，之后的帧要等它们做完：长帧里是什么，看这里。时间相对这一帧开始栅格化（负 = 之前），毫秒。
+/// `F a..b` 别的帧的栅格化；`S 笔画数/draw 数/中间 pass/中途栅格化次数 面积 a..b` 一次笔画光栅化（从开始录制到
+/// `await` 返回）；`P 面积 a..b` 不小于 0.5 MP 的 pass；`U` 上传；`D` 按帧限量的等待。小的 pass 只计数
+Map<String, Object?> _workBefore(ui.FrameTiming f) {
+  int us(ui.FrameTiming t, ui.FramePhase p) => t.timestampInMicroseconds(p) + _clockOffset;
+  final start = us(f, ui.FramePhase.rasterStart), end = us(f, ui.FramePhase.rasterFinish);
+  final from = start - 600000;
+  String at(int a, int b) => '${((a - start) / 1000).round()}..${((b - start) / 1000).round()}';
+  final ev = <(int, String)>[];
+  for (final p in _timings) {
+    final a = us(p, ui.FramePhase.rasterStart), b = us(p, ui.FramePhase.rasterFinish);
+    if (identical(p, f) || b < from || a > end) continue;
+    ev.add((a, 'F ${at(a, b)}'));
+  }
+  var small = 0, smallPx = 0, tiny = 0;
+  for (final e in _passes) {
+    if (e.$3 < from || e.$2 > end) continue;
+    final px = e.$4 * e.$5;
+    final mp = (px / 1e6).toStringAsFixed(1);
+    if (e.$1.startsWith('strokes')) {
+      final n = RegExp(r'\d+').allMatches(e.$1).map((m) => m.group(0)).toList();
+      if (n.isNotEmpty && int.parse(n.first!) <= 2 && px < 1000000) {
+        tiny++;
+      } else {
+        ev.add((e.$2, 'S ${n.join('/')} ${mp}MP ${at(e.$2, e.$3)}'));
+      }
+    } else if (e.$1 == 'upload') {
+      ev.add((e.$2, 'U ${mp}MP ${at(e.$2, e.$3)}'));
+    } else if (e.$1 == 'drain') {
+      ev.add((e.$2, 'D ${at(e.$2, e.$3)}'));
+    } else if (px >= 500000) {
+      ev.add((e.$2, 'P ${mp}MP ${at(e.$2, e.$3)}'));
+    } else {
+      small++;
+      smallPx += px;
+    }
+  }
+  ev.sort((x, y) => x.$1.compareTo(y.$1));
+  return {
+    'smallPasses': small,
+    'smallPassMP': _r(smallPx / 1e6),
+    'tinyStrokeRasters': tiny,
+    'timeline': [for (final e in ev.skip(math.max(0, ev.length - 60))) e.$2],
+  };
+}
+
 final _rss = <(int, int)>[]; // (Timeline 微秒, 字节)
+
+/// 界面线程被占住的时段（Timeline 微秒）：一个 2 ms 的定时器两次回调之间隔了 12 ms 以上。帧的 build / raster
+/// 时间里看不到它（那段时间里一帧也开始不了），但这期间来的输入、要显示的 tile 都得等
+final _uiGaps = <(int, int)>[];
+int _lastTick = 0;
+
+void watchUiThread() {
+  _lastTick = _now();
+  Timer.periodic(const Duration(milliseconds: 2), (_) {
+    final now = _now();
+    if (now - _lastTick > 12000) _uiGaps.add((_lastTick, now));
+    _lastTick = now;
+  });
+}
+
+/// [t0, t1] 里界面线程被占住的时段：最长的一段、合计（毫秒）
+Map<String, Object?> uiGapsBetween(int t0, int t1) {
+  var longest = 0, total = 0;
+  for (final (a, b) in _uiGaps) {
+    if (b < t0 || a > t1) continue;
+    final d = (b < t1 ? b : t1) - (a > t0 ? a : t0);
+    total += d;
+    if (d > longest) longest = d;
+  }
+  return {'uiGapMaxMs': (longest / 1000).round(), 'uiGapSumMs': (total / 1000).round()};
+}
+
+/// [t0, t1] 里的渲染工作，按时间排（毫秒，相对 t0）：`P 面积 a..b` 不小于 0.2 MP 的 pass，`p×n a..b` 连着的小 pass，
+/// `S 笔画/draw/中间/中途/格 面积 a..b` 笔画光栅化，`U 面积 a..b` 上传，`D a..b` 按帧限量的等待，`G a..b` 界面线程
+/// 被占住
+List<String> eventsBetween(int t0, int t1) {
+  String at(int a, int b) => '${((a - t0) / 1000).round()}..${((b - t0) / 1000).round()}';
+  final ev = <(int, int, String)>[];
+  for (final e in _passes) {
+    if (e.$3 < t0 || e.$2 > t1) continue;
+    final px = e.$4 * e.$5;
+    final mp = (px / 1e6).toStringAsFixed(1);
+    if (e.$1.startsWith('strokes')) {
+      final n = RegExp(r'\d+').allMatches(e.$1).map((m) => m.group(0)).toList();
+      if (n.isEmpty || n.first == '0') continue;
+      ev.add((e.$2, e.$3, 'S ${n.join('/')} ${mp}MP'));
+    } else if (e.$1 == 'upload') {
+      ev.add((e.$2, e.$3, 'U ${mp}MP'));
+    } else if (e.$1 == 'wait' || e.$1 == 'drain') {
+      ev.add((e.$2, e.$3, 'D'));
+    } else if (px >= 200000) {
+      ev.add((e.$2, e.$3, 'P ${mp}MP'));
+    } else {
+      ev.add((e.$2, e.$3, 'p'));
+    }
+  }
+  for (final (a, b) in _uiGaps) {
+    if (b < t0 || a > t1) continue;
+    ev.add((a, b, 'G'));
+  }
+  ev.sort((x, y) => x.$1.compareTo(y.$1));
+  final outList = <String>[];
+  var i = 0;
+  while (i < ev.length) {
+    if (ev[i].$3 != 'p') {
+      outList.add('${ev[i].$3} ${at(ev[i].$1, ev[i].$2)}');
+      i++;
+      continue;
+    }
+    var j = i;
+    while (j + 1 < ev.length && ev[j + 1].$3 == 'p') {
+      j++;
+    }
+    outList.add('p×${j - i + 1} ${at(ev[i].$1, ev[j].$2)}');
+    i = j + 1;
+  }
+  return outList.length > 80 ? outList.sublist(0, 80) : outList;
+}
+
+/// [t0, t1]（Timeline 微秒）里提交的渲染工作的小结：pass 数和面积、笔画光栅化（次数、笔画数、draw 数、分的格数、
+/// 中途栅格化的次数）、上传、按帧限量等了多久。回答「这一步重算了什么」
+Map<String, Object?> workBetween(int t0, int t1) {
+  var passes = 0, passPx = 0, rasters = 0, strokes = 0, draws = 0, cells = 0, flushes = 0;
+  var uploads = 0, uploadPx = 0, waits = 0, waitUs = 0, rasterUs = 0;
+  for (final e in _passes) {
+    if (e.$2 < t0 || e.$2 > t1) continue;
+    if (e.$1.startsWith('strokes')) {
+      final n = [for (final m in RegExp(r'\d+').allMatches(e.$1)) int.parse(m.group(0)!)];
+      if (n.isEmpty || n[0] == 0) continue;
+      rasters++;
+      strokes += n[0];
+      if (n.length > 1) draws += n[1];
+      if (n.length > 3) flushes += n[3];
+      if (n.length > 4) cells += n[4];
+      rasterUs += e.$3 - e.$2;
+    } else if (e.$1 == 'upload') {
+      uploads++;
+      uploadPx += e.$4 * e.$5;
+    } else if (e.$1 == 'wait' || e.$1 == 'drain') {
+      waits++;
+      waitUs += e.$3 - e.$2;
+    } else {
+      passes++;
+      passPx += e.$4 * e.$5;
+    }
+  }
+  return {
+    'passes': passes,
+    'passMP': _r(passPx / 1e6),
+    'strokeRasters': rasters,
+    'strokesDrawn': strokes,
+    'strokeDraws': draws,
+    'strokeCells': cells,
+    'strokeFlushes': flushes,
+    'strokeRasterMs': (rasterUs / 1000).round(),
+    'uploads': uploads,
+    'uploadMP': _r(uploadPx / 1e6),
+    'paceWaits': waits,
+    'paceWaitMs': (waitUs / 1000).round(),
+  };
+}
 
 /// 与 FrameTiming 同一个单调时钟（微秒）；calibrateClock 核对过
 int _now() => Timeline.now;
+
+/// [t]（Timeline 微秒）之后开始构建的第一帧栅格化完成的时刻；这一帧还没有报上来时为 null（帧的时间是成批报的，
+/// 要等几百毫秒）。「上屏」的时刻：tile 的状态换了之后，显示它们的那一帧画完。
+/// 为什么不只看状态：tile 一提交给 GPU 就换状态的代码（子步骤 h 之前）里，GPU 还在画这批 tile，显示它们的那一帧
+/// 要替它等（一个长帧）；等 GPU 做完才换状态的代码里这一帧很短。只比状态的话前者白占 GPU 那段时间的便宜
+int? firstFrameDoneAfter(int t) {
+  int? best;
+  for (final f in _timings) {
+    if (f.timestampInMicroseconds(ui.FramePhase.buildStart) + _clockOffset < t) continue;
+    final r = f.timestampInMicroseconds(ui.FramePhase.rasterFinish) + _clockOffset;
+    if (best == null || r < best) best = r;
+  }
+  return best;
+}
 
 /// JSON 不能编码 NaN / Infinity（例如没有帧的场景的分位数）：换成 null
 Object? _clean(Object? v) => switch (v) {
@@ -102,6 +387,31 @@ Future<int?> waitFor(bool Function() check, {int timeoutMs = 120000}) async {
 
 int get _gen => c.read(renderedPreviewGenerationProvider);
 
+/// 整图预览每次更新的时刻（Timeline 微秒）
+final _previewAt = <int>[];
+
+/// 这一个场景里要算「上屏」的预览更新：名字 → (起点, 看到预览更新的时刻)。场景结束、帧的时间报上来之后算
+final _screenMarks = <String, (int, int)>{};
+
+/// 从 [t0] 到「在 [seen] 之前最后一次更新的那份预览上屏」（显示它的那一帧栅格化完成）的毫秒数
+int? previewShownMs(int t0, int seen) {
+  int? at;
+  for (final t in _previewAt) {
+    if (t >= t0 && t <= seen) at = t;
+  }
+  if (at == null) return null;
+  final r = firstFrameDoneAfter(at);
+  return r == null ? null : ((r - t0) / 1000).round();
+}
+
+/// [t0, t1] 里画了不少于 5 笔的笔画光栅化：`笔画/draw/中间/中途/格 面积 a..b`（毫秒，相对 [origin]）
+List<String> strokeRastersBetween(int t0, int t1, int origin) => [
+  for (final e in _passes)
+    if (e.$1.startsWith('strokes') && e.$2 >= t0 && e.$2 <= t1)
+      if (RegExp(r'\d+').allMatches(e.$1).map((m) => int.parse(m.group(0)!)).toList() case final n when n.isNotEmpty && n[0] >= 5)
+        '${n.join('/')} ${(e.$4 * e.$5 / 1e6).toStringAsFixed(1)}MP ${((e.$2 - origin) / 1000).round()}..${((e.$3 - origin) / 1000).round()}',
+];
+
 /// 下一次预览渲染完成（renderedPreviewGeneration 递增）
 Future<int?> nextPreview(int since, {int timeoutMs = 120000}) =>
     waitFor(() => _gen > since, timeoutMs: timeoutMs);
@@ -133,6 +443,8 @@ Map<String, Object?> frameStats(int t0, int t1) {
     'over16_7': fs.isEmpty ? null : _r(over(16.7) / fs.length),
     'overBudget': fs.isEmpty ? null : _r(over(budget) / fs.length),
     'maxFrame': fs.isEmpty ? null : _r([for (var i = 0; i < fs.length; i++) math.max(build[i], raster[i])].reduce(math.max)),
+    // 帧的总跨度（vsync → 栅格化结束）的最大值：界面线程、栅格线程被渲染占住时帧开始得晚，build / raster 里看不出来
+    'maxTotal': fs.isEmpty ? null : _r(total.reduce(math.max)),
     // 最长的那几帧各自是界面线程（build）还是栅格线程（raster）慢、发生在这一段开始之后多久（ms）
     'longFrames': [
       for (final i in ([for (var i = 0; i < fs.length; i++) i]
@@ -142,6 +454,7 @@ Map<String, Object?> frameStats(int t0, int t1) {
           'atMs': ((fs[i].timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset - t0) / 1000).round(),
           'build': _r(build[i]),
           'raster': _r(raster[i]),
+          ..._workBefore(fs[i]),
         },
     ],
   };
@@ -255,7 +568,7 @@ double _oneToOne() {
 }
 
 /// 当前缩放对应的层级下，视口里可见的 tile 都已渲染（阶段 6 子步骤 c 之前：这一层整层渲染完）
-bool _hiResReady() => c.read(hiResRenderProvider).complete;
+bool _hiResReady() => tileState(c).complete;
 
 // ── 场景 ──
 
@@ -267,7 +580,9 @@ Future<Map<String, Object?>> scenario(String name, Future<Map<String, Object?>> 
   final extra = await body();
   final t1 = _now();
   await sleep(1200); // FrameTiming 批量送达
-  return {'scenario': name, 'wallStart': wallStart, 'ms': ((t1 - t0) / 1000).round(), ...frameStats(t0, t1), 'rssPeakMB': peakRss(t0, t1) >> 20, ...extra};
+  final shown = {for (final e in _screenMarks.entries) e.key: previewShownMs(e.value.$1, e.value.$2)};
+  _screenMarks.clear();
+  return {'scenario': name, 'wallStart': wallStart, 'ms': ((t1 - t0) / 1000).round(), ...frameStats(t0, t1), 'rssPeakMB': peakRss(t0, t1) >> 20, 'work': workBetween(t0, t1), if (shown.isNotEmpty) 'previewOnScreen': shown, ...extra};
 }
 
 Future<Map<String, Object?>> s1Static() => scenario('1_fit_static_3s', () async {
@@ -294,9 +609,11 @@ Future<Map<String, Object?>> s4Slider() => scenario('4_fit_exposure_drag_2s', ()
   final rendersDuring = _gen - g0;
   final dragMs = sw.elapsedMilliseconds;
   final gRelease = _gen;
+  final tRelease = _now();
   exposure(0.3);
   c.read(isUserDraggingSliderProvider.notifier).set(false);
   final settle = await nextPreview(gRelease);
+  _screenMarks['release'] = (tRelease, _now());
   // 拖动中预览的更新率（次 / 秒）：只看帧时间会把「预览冻住、UI 流畅」判成通过（S8 建议的指标 1）
   return {
     'updates': updates,
@@ -326,20 +643,29 @@ Future<Map<String, Object?>> s5RotateStraighten() => scenario('5_rotate90_then_s
   }
   final g2 = _gen;
   final draft = c.read(cropDraftProvider);
+  final tCommit = _now();
   c.read(documentProvider.notifier).apply((d) => d.copyWith(geometry: d.geometry.withCropParams(draft)));
   c.read(cropEditModeProvider.notifier).set(false);
   final commit = await nextPreview(g2);
-  return {'enterCropEditMs': enter, 'rotateRerenderMs': rotate, 'commitToPreviewMs': commit};
+  _screenMarks['commit'] = (tCommit, _now());
+  return {'enterCropEditMs': enter, 'rotateRerenderMs': rotate, 'commitToPreviewMs': commit, 'workCommit': workBetween(tCommit, _now())};
 });
 
 Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () async {
   final (tc, vp) = _viewer()!;
   final s = _oneToOne();
   final sw = Stopwatch()..start();
+  var lastTileChange = 0;
+  final stopTileWatch = listenTiles(c, (_) => lastTileChange = _now());
+  final tZoom = _now();
   tc.value = _zoomAbout(vp, s);
   final sharp = await waitFor(_hiResReady);
+  final sharpChange = lastTileChange;
+  stopTileWatch();
   await frames(2);
   final sharpMs = sw.elapsedMilliseconds;
+  await sleep(400);
+  final sharpShown = sharpChange == 0 ? null : firstFrameDoneAfter(sharpChange);
   final sw2 = Stopwatch()..start();
   while (sw2.elapsedMilliseconds < 3000) {
     final t = sw2.elapsedMilliseconds / 1000;
@@ -348,7 +674,8 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
     await SchedulerBinding.instance.endOfFrame;
     SchedulerBinding.instance.scheduleFrame();
   }
-  return {'zoom': _r(s), 'firstZoomIncludesHiResSource': true, 'zoomToHiResLevelMs': sharp, 'zoomToSharpFrameMs': sharpMs, 'hiResLevels': c.read(hiResRenderProvider).levels.toList(), 'hiResTiles': c.read(hiResRenderProvider).tiles.length};
+  return {'zoom': _r(s), 'firstZoomIncludesHiResSource': true, 'zoomToHiResLevelMs': sharp, 'zoomToSharpFrameMs': sharpMs,
+    'zoomToSharpOnScreenMs': sharpShown == null ? null : ((sharpShown - tZoom) / 1000).round(), 'hiResLevels': tileState(c).levels, 'hiResTiles': tileState(c).tiles.length};
 });
 
 /// 120 Hz 合成触摸事件画一笔（压力递增）。返回每个事件的延迟（事件时间 → 包含它的帧上屏）
@@ -359,13 +686,14 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   // 局部调整的 overlay 只在局部调整页上显示（5c 手测 D4）：先切到那一页，结束时切回
   final toolBefore = c.read(developToolProvider);
   c.read(developToolProvider.notifier).set(DevelopTool.local);
+  final tSelect = _now();
   c.read(selectedLocalIdProvider.notifier).set(local);
   await frames(3);
   int strokeCount() => _strokeCount(local);
 
   final strokesBefore = strokeCount();
   // 落笔前超清的状态：画的过程中又渲染了 tile（数量变了、complete 变过）说明有别的东西触发了超清
-  final hiAtDown = c.read(hiResRenderProvider);
+  final hiAtDown = tileState(c);
   final ov = _overlayRect(), vr = _viewerGlobalRect();
   if (ov == null || vr == null) {
     c.read(selectedLocalIdProvider.notifier).set(null);
@@ -408,8 +736,10 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   });
   await done.future;
   final g0 = _gen;
-  final hiBefore = c.read(hiResRenderProvider);
-  final hiChangedDuringStroke = !identical(hiBefore, hiAtDown);
+  var lastTileChange = 0;
+  final stopTileWatch = listenTiles(c, (_) => lastTileChange = _now());
+  final hiBefore = tileState(c);
+  final hiChangedDuringStroke = !identical(hiBefore.tiles, hiAtDown.tiles);
   final up = _now();
   GestureBinding.instance.handlePointerEvent(PointerUpEvent(
       pointer: pointer, position: pos(n - 1), kind: PointerDeviceKind.touch, timeStamp: Duration(microseconds: up)));
@@ -419,11 +749,18 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   // 两个同时等：放大之后整图预览让超清先画（6g），预览可以比 tile 晚出来
   final previewWait = committed ? nextPreview(g0).then(sinceUp) : Future<int?>.value();
   final sharpWait = committed
-      ? waitFor(() => !identical(c.read(hiResRenderProvider), hiBefore) && _hiResReady()).then(sinceUp)
+      ? waitFor(() => !identical(tileState(c).tiles, hiBefore.tiles) && _hiResReady()).then(sinceUp)
       : Future<int?>.value();
-  final commitPreview = await previewWait;
   final commitSharp = await sharpWait;
+  final sharpChange = lastTileChange;
+  stopTileWatch();
+  final workUpToSharp = workBetween(up, _now());
+  final commitPreview = await previewWait;
+  if (commitPreview != null) _screenMarks['strokeUp'] = (up, _now());
   await sleep(1200);
+  final sharpShown = commitSharp == null || sharpChange == 0 ? null : firstFrameDoneAfter(sharpChange);
+  // 从选中到这里，哪些光栅化重画了一个组件的大半笔画（时间相对抬笔）
+  final bigRasters = strokeRastersBetween(tSelect, _now(), up);
   // 每个事件：第一个 vsync 晚于事件时间的帧，其 rasterFinish − 事件时间
   final fs = [..._timings]..sort((a, b) => a.timestampInMicroseconds(ui.FramePhase.vsyncStart)
       .compareTo(b.timestampInMicroseconds(ui.FramePhase.vsyncStart)));
@@ -441,7 +778,9 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   return {
     'events': eventTimes.length, 'dispatchLag_p50': _r(_pct(lagMs, .5)), 'dispatchLag_p90': _r(_pct(lagMs, .9)),
     'latency_p50': _r(_pct(lat, .5)), 'latency_p90': _r(_pct(lat, .9)), 'latency_p99': _r(_pct(lat, .99)),
-    'upToPreviewMs': commitPreview, 'upToHiResMs': commitSharp,
+    'upToPreviewMs': commitPreview, 'upToHiResMs': commitSharp, 'workUpToSharp': workUpToSharp,
+    'upToHiResOnScreenMs': sharpShown == null ? null : ((sharpShown - up) / 1000).round(),
+    'selectToUpMs': ((up - tSelect) / 1000).round(), 'bigStrokeRasters': bigRasters,
     'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
     'hiResTilesAtUp': hiBefore.tiles.length, 'hiResChangedDuringStroke': hiChangedDuringStroke,
     'strokeCommitted': strokeCount() == strokesBefore + 1, 'area': '${area.left.round()},${area.top.round()} ${area.width.round()}x${area.height.round()}',
@@ -458,25 +797,41 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   await waitFor(_hiResReady, timeoutMs: 60000);
   await sleep(500);
 
+  // 每次 sharpAfter：做事的时刻、tile 的表最后一次变的时刻（0 = 没变过 / 超时）。「上屏」的时间最后一起算
+  final shots = <(int, int)>[];
+  // 每次 sharpAfter 的细节：从做事到状态说清晰之间的渲染工作（时间线）、界面线程被占住的时间
+  final shotDetail = <Map<String, Object?>>[];
+
   /// 做一件事，量到「可见区域重新清晰」的毫秒数。状态一直没变（要的 tile 本来就在画面上）时记 0
   Future<int?> sharpAfter(void Function() act) async {
-    final before = c.read(hiResRenderProvider);
+    final before = tileState(c).tiles;
+    var lastChange = 0;
+    final stop = listenTiles(c, (_) => lastChange = _now());
     final sw = Stopwatch()..start();
+    final t0 = _now();
     act();
     var changed = false;
     final ok = await waitFor(() {
-      if (!identical(c.read(hiResRenderProvider), before)) changed = true;
+      if (!identical(tileState(c).tiles, before)) changed = true;
       return _hiResReady() && (changed || sw.elapsedMilliseconds > 600);
     }, timeoutMs: 60000);
+    stop();
+    shots.add((t0, ok == null || !changed ? 0 : lastChange));
+    final t1 = _now();
+    shotDetail.add({'ms': ((t1 - t0) / 1000).round(), ...uiGapsBetween(t0, t1), 'events': eventsBetween(t0, t1)});
     if (ok == null) return null;
     await frames(1);
     return changed ? sw.elapsedMilliseconds : 0;
   }
 
   // 平移到没看过的地方（每次更远）、再回到正中（看过）
+  // 每次平移之后视口仍然整个在图像里（原来第三次平移出了图像，没有可见的 tile，等满 60 秒超时）
+  final box = c.read(hiResDisplaySizeProvider)!;
+  final maxX = math.max(0.0, (box.width * s - vp.width) / 2), maxY = math.max(0.0, (box.height * s - vp.height) / 2);
+  final stepX = math.min(vp.width * 0.9, maxX / 3), stepY = math.min(vp.height * 0.3, maxY);
   final panNew = <int?>[], panBack = <int?>[];
   for (var i = 1; i <= 3; i++) {
-    final pan = Offset(-vp.width * 0.9 * i, (i.isEven ? 1 : -1) * vp.height * 0.3);
+    final pan = Offset(-stepX * i, (i.isEven ? 1 : -1) * stepY);
     panNew.add(await sharpAfter(() => tc.value = _zoomAbout(vp, s, pan: pan)));
     await sleep(300);
     panBack.add(await sharpAfter(() => tc.value = _zoomAbout(vp, s)));
@@ -507,10 +862,10 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   // 拖曝光 2 s：超清的画面换了几次（tile 的图换了才算）、整图预览更新了几次
   final g0 = _gen;
   var hiUpdates = 0;
-  var lastTiles = c.read(hiResRenderProvider).tiles;
-  final sub = c.listen(hiResRenderProvider, (_, next) {
-    if (next.tiles.isNotEmpty && !identical(next.tiles, lastTiles)) hiUpdates++;
-    lastTiles = next.tiles;
+  var lastTiles = tileState(c).tiles;
+  final closeSub = listenTiles(c, (tiles) {
+    if (tiles.isNotEmpty && !identical(tiles, lastTiles)) hiUpdates++;
+    lastTiles = tiles;
   });
   c.read(isUserDraggingSliderProvider.notifier).set(true);
   final sw = Stopwatch()..start();
@@ -524,17 +879,35 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   final dragMs = sw.elapsedMilliseconds;
   final previewsDuringDrag = _gen - g0;
   final hiDuringDrag = hiUpdates;
-  final emptyDuringDrag = c.read(hiResRenderProvider).tiles.isEmpty;
+  final emptyDuringDrag = tileState(c).tiles.isEmpty;
   final release = await sharpAfter(() {
     docs.edit((d) => d.copyWith(develop: dev.copyWith(exposure: 0.1)));
     c.read(isUserDraggingSliderProvider.notifier).set(false);
   });
-  sub.close();
+  closeSub();
+
+  // 预加载：停够久（预加载做完了）再平移不到一个 tile——应当马上清晰；预加载进行中（停 800 ms）平移回去、
+  // 改一次曝光——预加载要让路，多等的就是它的代价
+  await sleep(3000);
+  final near = Offset(-math.min(vp.width * 0.35, maxX), 0);
+  await sharpAfter(() => tc.value = _zoomAbout(vp, s, pan: near));
+  await sleep(800);
+  await sharpAfter(() => tc.value = _zoomAbout(vp, s));
+  await sleep(800);
+  await sharpAfter(() => docs.apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: base.exposure + 0.27))));
 
   int? med(List<int?> v) {
     final x = [for (final e in v) ?e]..sort();
     return x.isEmpty ? null : x[x.length ~/ 2];
   }
+
+  // 「上屏」：帧的时间报上来之后算。顺序与上面的调用相同：平移（新、回）×3、滑块 ×3、滑块改回、撤销 ×3、重做 ×3、松手
+  await sleep(500);
+  final screen = <int?>[
+    for (final (t0, change) in shots)
+      if (change == 0) 0 else switch (firstFrameDoneAfter(change)) { final int r => ((r - t0) / 1000).round(), null => null },
+  ];
+  List<int?> shown(int from, int n, [int step = 1]) => [for (var i = 0; i < n; i++) screen[from + i * step]];
 
   return {
     'panNewToSharpMs': panNew, 'panNewToSharp_med': med(panNew),
@@ -544,7 +917,15 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
     'redoToSharpMs': redo, 'redoToSharp_med': med(redo),
     'dragMs': dragMs, 'hiResUpdatesDuringDrag': hiDuringDrag, 'previewRendersDuringDrag': previewsDuringDrag,
     'hiResEmptyAtDragEnd': emptyDuringDrag, 'releaseToSharpMs': release,
-    'hiResTiles': c.read(hiResRenderProvider).tiles.length,
+    'onScreen': {
+      'panNew': shown(0, 3, 2), 'panBack': shown(1, 3, 2), 'slider': shown(6, 3), 'sliderBack': screen[9],
+      'undo': shown(10, 3), 'redo': shown(13, 3), 'release': screen[16],
+      'panPrefetched': screen[17], 'panBackDuringPrefetch': screen[18], 'sliderDuringPrefetch': screen[19],
+    },
+    // 顺序同上：0–5 平移（新、回交替），6–8 滑块，9 滑块改回，10–12 撤销，13–15 重做，16 松手，
+    // 17 预加载过的地方，18 / 19 预加载进行中平移回去 / 改曝光
+    'shots': shotDetail,
+    'hiResTiles': tileState(c).tiles.length,
     ...?cacheStats(c),
   };
 });
@@ -626,8 +1007,19 @@ Future<void> runFor(String label) async {
   final sw0 = Stopwatch()..start();
   await c.read(shotsNotifierProvider.notifier).addFiles([path]);
   final addFilesMs = sw0.elapsedMilliseconds;
-  final firstPreview = await waitFor(() => _gen > g0 && c.read(imageNotifierProvider).value?.path == path, timeoutMs: 300000);
-  final openMs = sw0.elapsedMilliseconds;
+  // 「打开 → 预览」原来的口径：预览更新过（_gen 变了）而且图已经是新的。_gen 可以在解码完成之前就变（切图时
+  // 旧图的预览再画了一次），那时这个数其实是「解码完成」。另记两个不含糊的：图换成新的那一刻、之后第一次预览更新
+  var tDecoded = 0;
+  int? oldStyleMs;
+  final firstPreview = await waitFor(() {
+    if (c.read(imageNotifierProvider).value?.path != path) return false;
+    if (tDecoded == 0) tDecoded = _now();
+    if (_gen > g0) oldStyleMs ??= sw0.elapsedMilliseconds;
+    return _previewAt.any((t) => t >= tDecoded);
+  }, timeoutMs: 300000);
+  final openMs = oldStyleMs ?? sw0.elapsedMilliseconds;
+  final firstPreviewMs = sw0.elapsedMilliseconds;
+  final tOpened = _now();
   // 核对打开后的文档确实是写进 sidecar 的那份（局部调整数、仿制笔数：v1 同一笔的 marks 共用
   // createdAt，迁移后是一条修饰笔画）
   final loaded = c.read(documentProvider).doc;
@@ -660,11 +1052,27 @@ Future<void> runFor(String label) async {
       ],
     ));
   }
+  if (_heal40) {
+    final g = _gen;
+    final cur = c.read(documentProvider).doc!;
+    c.read(documentProvider.notifier).applyLoaded(cur.copyWith(
+      geometry: const DocumentGeometry(orient: OrientGeometry(quarterTurns: 1, straighten: 0.5)),
+      retouch: RetouchStack(layers: [RetouchLayer(id: const NodeId('r_heal'), strokes: _heal40Strokes(sw, sh))]),
+    ));
+    await nextPreview(g);
+  }
   await sleep(1500);
   out({'n': label, 'event': 'open', 'docLoaded': docLoaded, 'loadedLocals': loaded?.locals.length, 'loadedMarks': gotMarks, 'sidecarMB': _r(sidecarMB), 'addFilesMs': addFilesMs, 'openToPreviewMs': firstPreview == null ? null : openMs,
-    'rssPeakMB': peakRss(t0, _now()) >> 20,
+    'openToDecodedMs': tDecoded == 0 ? null : ((tDecoded - t0) / 1000).round(),
+    'openToFirstPreviewMs': firstPreview == null ? null : firstPreviewMs,
+    'openToPreviewOnScreenMs': firstPreview == null ? null : previewShownMs(t0, tOpened),
+    'rssPeakMB': peakRss(t0, _now()) >> 20, 'work': workBetween(t0, _now()),
     'img': '${c.read(imageNotifierProvider).value?.width}x${c.read(imageNotifierProvider).value?.height}'});
 
+  if (_heal40) {
+    if (label != 'empty') out({'n': label, ...await sPanNew(), ...?cacheStats(c)});
+    return;
+  }
   final skip = _skip.split(',').where((e) => e.isNotEmpty).toSet();
   for (final (id, s) in [('1', s1Static), ('4', s4Slider), ('5', s5RotateStraighten), ('2', s2ZoomPan), ('3', s3Stroke), ('7', s7Resharpen)]) {
     if (label != 'empty' && skip.contains(id)) {
@@ -683,14 +1091,17 @@ Future<void> runFor(String label) async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  applyPerfSwitches();
+  applyPerfSwitches(_cfg);
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
   await NotificationManager.instance.init();
   // sidecar 一律开着（与 app 默认值相同），不读、也不改用户保存的偏好：
   // 两个平台都走同样的读写路径（PLK110 上用户关掉了自动保存）
   c = ProviderContainer(overrides: [sidecarEnabledProvider.overrideWith(_SidecarOn.new)]);
+  c.listen(renderedPreviewGenerationProvider, (_, _) => _previewAt.add(_now()));
   SchedulerBinding.instance.addTimingsCallback(_timings.addAll);
+  watchUiThread();
+  debugPassTrace = (what, t0, t1, w, h) => _passes.add((what, t0, t1, w, h));
   Timer.periodic(const Duration(milliseconds: 100), (_) {
     _rss.add((_now(), ProcessInfo.currentRss));
   });
