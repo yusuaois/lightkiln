@@ -16,6 +16,7 @@ import 'graph/v2/doc_purposes.dart';
 import '../services/lut/lut_library.dart';
 import '../state/document/document_state.dart';
 import '../state/image/image_state.dart';
+import '../state/render/render_scheduler.dart';
 import '../state/render/render_state.dart';
 import '../utils/debouncer.dart';
 
@@ -334,7 +335,11 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     }
 
     final safe = source.clone();
+    // 后台一档：可见的 tile、整图预览在画的时候等它们画完（阶段 6 子步骤 h）
+    final ticket = ref.read(renderSchedulerProvider).begin(RenderLane.background);
     try {
+      await ticket.turn();
+      if (_disposed || sourceKey != _lastSourceKey) return;
       final result = await _fullExecutorFor(shaders).render(
         DocRenderRequest(
           document: document,
@@ -343,6 +348,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
           source: CanonicalSource(safe, document.source, identityOf: source),
           // 历史记录的缩略图：缓存里最先淘汰（当前文档的那一张与直方图是同一个条目，不受影响）
           transient: true,
+          pause: ticket.pause,
         ),
       );
       if (_disposed || sourceKey != _lastSourceKey) {
@@ -352,6 +358,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       _commit(key, result.image);
     } catch (_) {
     } finally {
+      ticket.end();
       if (!_disposed) state = state.copyWith(rendering: {...state.rendering}..remove(key));
       safe.dispose();
     }

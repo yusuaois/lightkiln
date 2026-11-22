@@ -38,6 +38,10 @@
 //   export       导出逐块渲染（阶段 6 子步骤 f）：逐块 ≡ 整图、导出 ≡ 预览（同一 LOD）逐位相同；分批不重复计算；
 //                取消 / 失败后缓冲和图都已释放；输出超过最大纹理边长也能导出；水印 / 边框按块合成（块怎么分
 //                结果都一样、画布超过最大纹理边长；原图对齐整像素：缩放 1.0 时照片区域与不带水印的导出逐位相同）
+//   sched        调度（阶段 6 子步骤 h）：按帧限量（GpuPacer：真机上默认开着；积压上限调得很小时结果仍逐位相同、
+//                记账和等待、没有泄漏）；预览区的调度（ViewportRenderNotifier）——不复用旧参数的结果（阶段 3 的回归
+//                用例）、tile 的显示规则、基层的 LOD 和推迟、预加载、连续修改时按顺序出现；随机的编辑 / 缩放 / 平移
+//                序列中途打断，静止后的画面 ≡ 冷渲染，没有泄漏的图句柄和没结束的任务
 //   sr           全图超分的运行状态（取消、失败、排队：真实的 Isolate.spawn / kill，推理是假的）和内存保护
 //                （估算超过可用内存时不开始、导出失败）；系统的可用内存在这台设备上读得到（Android：/proc/meminfo）
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +55,7 @@ import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
 import '../render/v2/denoise_from_full_test.dart' as denoise_from_full;
 import '../render/v2/denoise_test.dart' as denoise;
+import '../render/v2/gpu_pacer_test.dart' as gpu_pacer;
 import '../render/v2/pyramid_down_test.dart' as downsample;
 import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
@@ -63,6 +68,7 @@ import '../render/v2/render_cache_random_test.dart' as cache_random;
 import '../render/v2/retouch_region_test.dart' as retouch_region;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
+import '../render/v2/schedule_random_test.dart' as schedule_random;
 import '../render/v2/sharpen_test.dart' as sharpen;
 import '../render/v2/source_tiling_test.dart' as source_tiling;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
@@ -73,6 +79,8 @@ import '../render/v2/vignette_linear_test.dart' as vignette;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
 import '../sr_service_test.dart' as sr_service;
 import '../utils/system_memory_test.dart' as system_memory;
+import '../viewport_render_state_test.dart' as viewport_tiles;
+import '../viewport_scheduling_test.dart' as viewport_scheduling;
 
 const _suite = String.fromEnvironment('SUITE');
 
@@ -89,8 +97,16 @@ const _groups = <String, void Function()>{
   'rasterApi': raster_api.main,
   'seam': _seam,
   'export': _export,
+  'sched': _sched,
   'sr': _sr,
 };
+
+void _sched() {
+  group('pacer', gpu_pacer.main);
+  group('tiles', viewport_tiles.main);
+  group('scheduling', viewport_scheduling.main);
+  group('random', schedule_random.main);
+}
 
 void _sr() {
   group('service', sr_service.main);

@@ -110,6 +110,20 @@ const Duration kAhdUpgradeDelay = Duration(milliseconds: 1500);
 /// 从解码缓存取回一张 RAW（只有缩小图）之后隔多久开始后台取回它的全尺寸像素：连着翻图时不为每一张都起一次解码
 const Duration kPixelReloadDelay = Duration(milliseconds: 300);
 
+/// 从解码缓存取回的 RAW 要不要不等用到就在后台把全尺寸的像素解出来（阶段 6 子步骤 h）。
+///
+/// 解码缓存里只有缩小图（全尺寸的像素每张 100–250 MB，不跟着留）。全尺寸的像素只有三种渲染用得上：放大到比缩小图
+/// 细、文档要重采样（旋转、拉直、透视、镜头）、带降噪的正式预览（`DocRenderExecutor.benefitsFromFullSource`）——
+/// 只调色的文档在适应窗口时根本用不到。
+/// - **Android：用到才解**（`ImageNotifier.requestFullSource`）。每切回一张看过的图就解码一次要一个大核跑
+///   5–6 秒（2400 万像素），翻图、只调色时是白费的电；代价是切回一张看过的图之后第一次放大要等这次解码。
+/// - 桌面：照旧提前解（显示出来 [kPixelReloadDelay] 之后；不到 1 秒，不在乎电）：放大时像素已经在了。
+/// 测试可以改
+bool eagerPixelReload = !Platform.isAndroid;
+
+/// 后台解完的 AHD 最多等多久的空闲再换上去（见 `ImageNotifier._swapWhenIdle`）
+const Duration kAhdSwapMaxWait = Duration(seconds: 20);
+
 /// 一次进行中的全尺寸解码：取消令牌，和「原生侧已经返回」（解完或者取消生效，占的内存已经放掉）
 class _Decoding {
   final RawDecodeCancel cancel;
@@ -184,11 +198,36 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
     return pyramidLevelFromPixels(shaders, px, pyramidLevelFor(px.width, px.height, kPreviewMaxEdge));
   }
 
-  /// 解码 [path] 的全尺寸像素（[ahd]：去马赛克质量）和它的缩小图。调用方负责释放 / 交给状态。
-  /// 换图时被取消的以 [RawDecodeCancelled] 结束
-  Future<({SourcePixels pixels, ui.Image image, RawMetadata metadata, Duration decode, Duration convert})> _decodeRaw(
+  /// 这一代（[_generation]）已经为取回全尺寸的像素起过解码了
+  int _pixelsRequestedFor = -1;
+
+  /// 需要全尺寸的像素了（放大到比缩小图细、要重采样或者带降噪的文档出正式的预览）。当前这张图是从解码缓存取回来的
+  /// RAW、还没有像素时，现在开始后台解码（同一张图只起一次）；别的情况什么都不做
+  void requestFullSource() {
+    final st = state.value;
+    if (st == null || st.pixels != null || RawFormats.isStandard(st.path)) return;
+    if (st.path != ref.read(activeFilePathProvider) || _pixelsRequestedFor == _generation) return;
+    _pixelsRequestedFor = _generation;
+    unawaited(_loadInBackground(st.path, _generation, ahd: st.demosaic == Demosaic.ahd, reuse: st.uiImage));
+  }
+
+  /// 等到渲染空闲（没有画笔、拖滑块，没有可见的渲染在进行）再往下走，最多等 [kAhdSwapMaxWait]；换了图就不等了
+  Future<void> _swapWhenIdle(int gen) async {
+    final scheduler = ref.read(renderSchedulerProvider);
+    final sw = Stopwatch()..start();
+    while (gen == _generation &&
+        !scheduler.idleFor(RenderScheduler.kIdleBeforePrefetch) &&
+        sw.elapsed < kAhdSwapMaxWait) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// 解码 [path] 的全尺寸像素（[ahd]：去马赛克质量）和它的缩小图（[withImage] = false 时不算缩小图）。调用方负责
+  /// 释放 / 交给状态。换图时被取消的以 [RawDecodeCancelled] 结束
+  Future<({SourcePixels pixels, ui.Image? image, RawMetadata metadata, Duration decode, Duration convert})> _decodeRaw(
     String path, {
     required bool ahd,
+    bool withImage = true,
   }) async {
     final sw1 = Stopwatch()..start();
     final cancel = RawDecodeCancel();
@@ -213,7 +252,7 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
     }
     final sw2 = Stopwatch()..start();
     try {
-      final image = await _previewLevel(px);
+      final image = withImage ? await _previewLevel(px) : null;
       sw2.stop();
       return (pixels: px, image: image, metadata: raw.metadata, decode: sw1.elapsed, convert: sw2.elapsed);
     } catch (_) {
@@ -223,8 +262,18 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
   }
 
   /// 后台解码 [path] 的全尺寸像素、换上去：从解码缓存取回来的图没有像素（[ahd] = 它原来的质量）；PPG 的图
-  /// 换成 AHD。[gen] 不是当前这一代（换了图）时结果丢掉
-  Future<void> _loadInBackground(String path, int gen, {required bool ahd, Duration delay = Duration.zero}) {
+  /// 换成 AHD。[gen] 不是当前这一代（换了图）时结果丢掉。
+  ///
+  /// [reuse]：只是把像素取回来（同一个文件、同一种去马赛克）——解出来的像素与缩小图 [reuse] 当初的来源完全相同，
+  /// 所以**不换缩小图**，只把像素挂上去：源图身份不变，渲染缓存不清空，已经算好的预览、tile 照常命中
+  /// （阶段 6 子步骤 h；原来换一张新的缩小图，缓存清空、全部重算一遍）
+  Future<void> _loadInBackground(
+    String path,
+    int gen, {
+    required bool ahd,
+    Duration delay = Duration.zero,
+    ui.Image? reuse,
+  }) {
     final done = Completer<void>();
     () async {
       try {
@@ -232,18 +281,28 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
         if (gen != _generation) return;
         await _decodesStopped();
         if (gen != _generation) return;
-        final r = await _decodeRaw(path, ahd: ahd);
+        final r = await _decodeRaw(path, ahd: ahd, withImage: reuse == null);
         if (gen != _generation) {
           r.pixels.release();
-          _scheduleDispose(r.image);
+          if (r.image != null) _scheduleDispose(r.image!);
           return;
         }
-        SourcePixels.attach(r.image, r.pixels);
-        _swapHeld(r.image, r.pixels);
+        // 换一份去马赛克（PPG → AHD）：源图身份变了，画面要全部重画。等到用户停下来再换，不在放大、画笔的途中
+        if (reuse == null) {
+          await _swapWhenIdle(gen);
+          if (gen != _generation) {
+            r.pixels.release();
+            _scheduleDispose(r.image!);
+            return;
+          }
+        }
+        final image = reuse ?? r.image!;
+        SourcePixels.attach(image, r.pixels);
+        _swapHeld(image, r.pixels);
         _cache.put(
           path,
           CachedDecode(
-            image: r.image,
+            image: image,
             metadata: r.metadata,
             width: r.pixels.width,
             height: r.pixels.height,
@@ -254,7 +313,7 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
         state = AsyncData(
           DecodedImageState(
             path: path,
-            uiImage: r.image,
+            uiImage: image,
             width: r.pixels.width,
             height: r.pixels.height,
             bitsPerChannel: 16,
@@ -302,10 +361,14 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
     final hit = _cache.get(path);
     if (hit != null) {
       _swapHeld(hit.image);
-      // RAW：缓存里只有缩小图（全尺寸的像素每张 100–250 MB，不跟着缩小图留在解码缓存里）。后台按它原来的质量
-      // 重新解码出全尺寸的像素（之后照常换 AHD）；稍等一下再开始，连着翻图时不为每一张都起一次解码
-      if (!RawFormats.isStandard(path)) {
-        unawaited(_loadInBackground(path, gen, ahd: hit.demosaic == Demosaic.ahd, delay: kPixelReloadDelay));
+      // RAW：缓存里只有缩小图（全尺寸的像素每张 100–250 MB，不跟着缩小图留在解码缓存里）。桌面上后台按它原来的
+      // 质量把全尺寸的像素解出来（之后照常换 AHD）；稍等一下再开始，连着翻图时不为每一张都起一次解码。
+      // Android 上用到才解（requestFullSource）
+      if (!RawFormats.isStandard(path) && eagerPixelReload) {
+        _pixelsRequestedFor = gen;
+        unawaited(
+          _loadInBackground(path, gen, ahd: hit.demosaic == Demosaic.ahd, delay: kPixelReloadDelay, reuse: hit.image),
+        );
       }
       return DecodedImageState(
         path: path,
@@ -329,24 +392,25 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
     // 金字塔里的一层；放大时渲染从像素取要的那一块，不再有整幅的全尺寸纹理，也不用再解码一次
     await _decodesStopped(); // 手机上不与还没停下来的解码叠在一起（已经取消了，等的是取消生效）
     if (gen != _generation) return null;
-    final ({SourcePixels pixels, ui.Image image, RawMetadata metadata, Duration decode, Duration convert}) r;
+    final ({SourcePixels pixels, ui.Image? image, RawMetadata metadata, Duration decode, Duration convert}) r;
     try {
       r = await _decodeRaw(path, ahd: false);
     } on RawDecodeCancelled {
       return null; // 又换图了
     }
+    final image = r.image!;
     if (gen != _generation) {
       r.pixels.release();
-      _scheduleDispose(r.image);
+      _scheduleDispose(image);
       return null;
     }
 
-    SourcePixels.attach(r.image, r.pixels);
-    _swapHeld(r.image, r.pixels);
+    SourcePixels.attach(image, r.pixels);
+    _swapHeld(image, r.pixels);
     _cache.put(
       path,
       CachedDecode(
-        image: r.image,
+        image: image,
         metadata: r.metadata,
         width: r.pixels.width,
         height: r.pixels.height,
@@ -358,7 +422,7 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
 
     return DecodedImageState(
       path: path,
-      uiImage: r.image,
+      uiImage: image,
       width: r.pixels.width,
       height: r.pixels.height,
       bitsPerChannel: 16,

@@ -5,10 +5,12 @@
 //    文档带降噪、修饰层、几何、局部调整；带 / 不带缓存；
 // ② 按 tile 渲染全尺寸时上传的像素数远小于整层（没有把整幅传上去）；
 // ③ 比手里的缩小图细的层级从全尺寸逐块缩小拼成 ≡ 从整张图逐级缩小（块的边长调小，跨很多块）；
-// ④ 渲染进行中释放像素：这次渲染照常完成（引用计数），内存在它结束后才放；之后的源图身份变了。
+// ④ 渲染进行中释放像素：这次渲染照常完成（引用计数），内存在它结束后才放；之后比缩小图细的层级的键变了。
 // ⑤ 预热「比缩小图细一层」的层级（打开图片后空闲时做）：之后要这一层的渲染不再上传像素，结果与不预热的逐位
 //    相同；条目先按预加载的优先级放，被取用后按平常的算；不用算的情况不算；取消时什么都不留。
 // ⑥ 全尺寸与缩小图之间的层级也只上传用到的那一块（逐位相同）；这一层整层已经在缓存里时用整层。
+// ⑦ 全尺寸的像素后到（阶段 6 子步骤 h：从解码缓存取回的图用到才解码）：源图身份不变，缩小图那一层上已经算好的
+//    照常命中；比缩小图细的层级按有像素的重算，与冷渲染逐位相同、与之前「把缩小图放大」的结果不同。
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -28,6 +30,14 @@ import '../../helpers/render_helpers.dart';
 
 // 奇数边：层级的最后一列 / 行只有一个纹素宽
 const int kW = 777, kH = 515;
+
+bool _equal(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
 
 Future<Uint8List> _bytes(ui.Image image) async {
   final bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
@@ -189,11 +199,12 @@ void main() {
     }
   });
 
-  test('④ 渲染进行中释放像素：这次渲染照常完成，内存在它结束后才放；之后源图身份变了', () async {
+  test('④ 渲染进行中释放像素：这次渲染照常完成，内存在它结束后才放；之后细的层级的键变了', () async {
     final d = docs['develop']!;
     final own = SourcePixels.copyOf(await _bytes(full), kW, kH);
     final src = CanonicalSource(level2, info, pixels: own);
     final idBefore = src.identity;
+    final fineBefore = DocRenderExecutor.sourceKeyFor(src, kW, kH);
     final ref = await tiles(DocRenderExecutor(shaders), d, whole(), 0);
     final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
     final images = <TileId, ui.Image>{};
@@ -209,7 +220,68 @@ void main() {
       e.value.dispose();
     }
     expect(src.pixels, isNull);
-    expect(src.identity, isNot(idBefore), reason: '没有全尺寸的像素了：细的层级只能从缩小图放大，是另一份内容');
+    // 源图身份不随有没有像素变（阶段 6 子步骤 h）；比缩小图细的层级才是另一份内容
+    expect(src.identity, idBefore);
+    expect(
+      DocRenderExecutor.sourceKeyFor(src, kW, kH),
+      isNot(fineBefore),
+      reason: '没有全尺寸的像素了：细的层级只能从缩小图放大，是另一份内容',
+    );
+    expect(DocRenderExecutor.sourceKeyFor(src, level2.width, level2.height), src.identity, reason: '缩小图那一层不受影响');
+  });
+
+  test('⑦ 全尺寸的像素后到：身份不变，缩小图那一层上算好的照常命中；细的层级按有像素的重算', () async {
+    // 一张单独的缩小图句柄：像素是后来才挂上去的（图像状态里从解码缓存取回的 RAW 就是这样）
+    final shown = level2.clone();
+    final late = SourcePixels.copyOf(await _bytes(full), kW, kH);
+    addTearDown(() {
+      SourcePixels.attach(shown, null);
+      shown.dispose();
+      late.release();
+    });
+    final cache = TileCache(availableMemory: () => null);
+    addTearDown(cache.clear);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    for (final name in ['develop', 'denoise', 'retouch']) {
+      final d = docs[name]!;
+      SourcePixels.attach(shown, null);
+      final before = CanonicalSource(shown, info);
+      expect(before.pixels, isNull);
+      final idBefore = before.identity;
+      // 没有像素时：缩小图那一层（LOD 2）的整图，和把缩小图放大出来的 LOD 0 的 tile
+      final a = await ex.render(req(d, before, lod: 2));
+      final aBytes = await _bytes(a.image);
+      a.dispose();
+      final upsampled = await tiles(ex, d, before, 0);
+
+      SourcePixels.attach(shown, late);
+      final after = CanonicalSource(shown, info);
+      expect(after.pixels, isNotNull);
+      expect(after.identity, idBefore, reason: '$name：像素到了，身份不变');
+      // 缩小图那一层：不带降噪的文档直接命中（什么都不重算）；带降噪的换成「全尺寸降噪再缩小」，与冷渲染相同
+      final puts = cache.putsOf(CacheKind.finalTile);
+      final b = await ex.render(req(d, after, lod: 2));
+      final bBytes = await _bytes(b.image);
+      b.dispose();
+      final cold = await DocRenderExecutor(shaders).render(req(d, CanonicalSource(shown, info), lod: 2));
+      expect(bBytes, await _bytes(cold.image), reason: '$name：LOD 2 与冷渲染相同');
+      cold.dispose();
+      if (name == 'denoise') {
+        expect(cache.putsOf(CacheKind.finalTile), greaterThan(puts), reason: '带降噪：正式的预览要按全尺寸降噪重算');
+      } else {
+        expect(cache.putsOf(CacheKind.finalTile), puts, reason: '$name：缩小图那一层上算好的照常命中');
+        expect(bBytes, aBytes);
+      }
+      // 细的层级：按有像素的重算，等于冷渲染，不等于之前放大出来的
+      final fine = await tiles(ex, d, after, 0);
+      final fineCold = await tiles(DocRenderExecutor(shaders), d, CanonicalSource(shown, info), 0);
+      var differs = false;
+      for (final id in fine.keys) {
+        expect(fine[id], fineCold[id], reason: '$name：tile $id 与冷渲染相同');
+        if (!_equal(fine[id]!, upsampled[id]!)) differs = true;
+      }
+      expect(differs, isTrue, reason: '$name：LOD 0 不应当还是把缩小图放大的那一份');
+    }
   });
 
   test('⑤ 预热细一层的层级：之后的渲染不再上传像素、结果逐位相同；不用算的时候不算；可以取消', () async {

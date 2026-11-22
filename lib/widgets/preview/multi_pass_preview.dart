@@ -13,7 +13,8 @@ import '../../render/graph/v2/doc_purposes.dart';
 import '../../state/providers.dart';
 import '../../utils/shader_pass_util.dart';
 
-/// 离屏整图预览：按 [purpose] 经新管线的执行器（[DocRenderExecutor]）渲染整图
+/// 离屏整图预览：按 [purpose] 经新管线的执行器（[DocRenderExecutor]）渲染整图。裁剪编辑、左右对比、水印预览用；
+/// 主预览不在这里（`ViewportRenderNotifier` + `ViewportBaseLayer`，阶段 6 子步骤 h）。
 ///
 /// 输出 LOD 让长边不超过预览质量档位的边长（拖动中用更小的边长，[wholeImageLod]）。
 /// 渲染失败（缺 shader、某个节点出错）时继续显示上一帧，不显示缺 pass 的结果
@@ -103,16 +104,9 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
     _isRendering = true;
     _pendingRender = false;
 
+    // 与别的渲染的先后由调度器定（整图预览这一档：让可见的 tile 先画）
+    final ticket = ref.read(renderSchedulerProvider).begin(RenderLane.preview);
     try {
-      // 放大之后整图预览被超清的 tile 挡着：让正在画的那一批先画完，再按那时最新的文档画
-      if (_publishes) {
-        final batch = ref.read(hiResRenderProvider.notifier).coveringBatch;
-        if (batch != null) {
-          await batch;
-          if (!mounted) return;
-          _pendingRender = false;
-        }
-      }
       final gen = ++_generation;
       final src = widget.sourceImage;
       final doc = widget.document;
@@ -133,6 +127,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
           transient: isDragging || draft,
           // 正式的渲染可以很久（全尺寸降噪）：有新的修改在等就让位，算好的部分留在缓存里
           isCancelled: isDragging || draft ? null : () => _pendingRender || !mounted,
+          pause: ticket.pause,
         ),
       );
       if (draft) _pendingRender = true;
@@ -176,6 +171,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       debugPrint('[MultiPassPreview] Render failed, keeping last frame: $e');
       debugPrint('$st');
     } finally {
+      ticket.end();
       _isRendering = false;
       if (_pendingRender && mounted) {
         _pendingRender = false;

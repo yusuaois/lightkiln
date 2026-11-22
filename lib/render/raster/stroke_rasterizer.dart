@@ -1,3 +1,4 @@
+import 'dart:developer' show Timeline;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -5,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/document/stroke.dart';
 import '../../core/geometry/raster_frame.dart';
+import '../graph/gpu_pacer.dart';
 import '../graph/intermediate_format.dart';
 import '../graph/shader_registry.dart';
 import '../graph/v2/named_uniforms.dart';
@@ -160,6 +162,14 @@ final class StrokePolyline {
 ///
 /// 所有 draw 的矩形都在整像素上（[_pixelAligned]）。矩形只是带余量的外包，向外取整不改变结果
 /// （多出的像素覆盖率为 0）
+///
+/// **按帧限量**（阶段 6 子步骤 h，[GpuPacer]）：原来几百笔的覆盖率是一次提交的，GPU 要做 100–300 ms，这期间出的
+/// 帧都得等它。现在一次提交的 draw 不超过一段：
+/// - 大画布（[kStrokeSplitMinPixels] 以上）、笔画多：按格子分开画，每一格只带碰到它的笔画，最后拼成一张
+///   （[_cellsFor]）；
+/// - 一张画布（或者一格）上的 draw 还是攒够了一段（[GpuPacer.pieceFull]）：先把它栅格化、在结果上接着画，
+///   与中间图攒得太多时的做法相同。
+/// 段与段、格与格之间可以等 GPU、可以出帧、可以取消；结果逐位不变
 final class StrokeRasterizer {
   final ShaderRegistry shaders;
 
@@ -179,6 +189,19 @@ final class StrokeRasterizer {
   int debugLastIntermediatePasses = 0;
   @visibleForTesting
   int debugLastDraws = 0;
+
+  /// 上一次 [rasterize] 中途把画布栅格化了几次（中间图攒得太多，或者按帧限量攒够了一段）
+  @visibleForTesting
+  int debugLastFlushes = 0;
+
+  /// 上一次 [rasterize] 按格子分开画了几格（0 = 没有分，整张画布一次画）
+  @visibleForTesting
+  int debugLastCells = 0;
+
+  /// 上一次 [rasterize]：各次 draw（含中间 pass）估的成本之和（[GpuPacer.strokeDrawCost]）、画的面积之和（像素）。
+  /// 标定成本模型用（探针不入库：`docs/plan/spikes/probes/6h/`）
+  double debugLastCost = 0;
+  double debugLastDrawArea = 0;
 
   /// 进程里所有光栅化器累计：[rasterize] 的次数、往覆盖率画布上画的次数、中间 pass 数（测试、探针的计数
   /// 断言用；只增不减，用差值）。Impeller 上笔画类节点的成本由它们决定，不是像素数（每次 draw 约 0.5 ms、
@@ -209,11 +232,15 @@ final class StrokeRasterizer {
   /// [base]：同一个 [frame]、同一个 [region] 上前面那些笔画的覆盖率图，接着往上画。笔画按顺序合成进
   /// 画布，画布与中间图都是 8 位，所以结果与把前面的笔画和 [strokes] 一起从头画相同（跨次渲染的
   /// 覆盖率缓存靠这一点）
+  ///
+  /// [checkpoint]：每次中途把画布栅格化之后调用并等它（按帧限量把一张画布切成了几段时，段与段之间）。调用方在
+  /// 这里让路、取消（抛异常：中间结果都已释放）
   Future<ui.Image> rasterize(
     RasterFrame frame,
     Iterable<Stroke> strokes, {
     ui.Image? base,
     ui.Rect? region,
+    Future<void> Function()? checkpoint,
   }) async {
     final canvasRect =
         region ?? ui.Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble());
@@ -222,27 +249,154 @@ final class StrokeRasterizer {
       'region 要在整像素上：$canvasRect',
     );
     final width = canvasRect.width.toInt(), height = canvasRect.height.toInt();
+    assert(base == null || (base.width == width && base.height == height));
+    debugLastIntermediatePasses = 0;
+    debugLastDraws = 0;
+    debugLastFlushes = 0;
+    debugLastCells = 0;
+    debugLastCost = 0;
+    debugLastDrawArea = 0;
+    debugTotalRasterizations++;
+    final trace = debugPassTrace;
+    final traceStart = trace == null ? 0 : Timeline.now;
+
+    // 每一笔在这个 frame 上的折线和外包（整像素）；碰不到画布的不要
+    final prepared = <_PreparedStroke>[];
+    for (final s in strokes) {
+      if (s.points.isEmpty || s.opacity <= 0 || s.flow <= 0) continue;
+      final line = StrokePolyline.of(s, frame);
+      final bounds = _pixelAligned(line.boundsOf(0, line.length, kStrokeAaPx));
+      final rect = bounds.intersect(canvasRect);
+      if (rect.isEmpty || rect.width <= 0 || rect.height <= 0) continue;
+      prepared.add((stroke: s, line: line, bounds: bounds));
+    }
+    final cells = _cellsFor(prepared, canvasRect);
+    final result = cells == null
+        ? await _rasterizeCanvas(prepared, canvasRect, base: base, baseOrigin: canvasRect.topLeft, checkpoint: checkpoint)
+        : await _rasterizeCells(prepared, canvasRect, cells, base: base, checkpoint: checkpoint);
+    trace?.call(
+      'strokes=${prepared.length} draws=$debugLastDraws mid=$debugLastIntermediatePasses '
+      'flush=$debugLastFlushes cells=$debugLastCells',
+      traceStart,
+      Timeline.now,
+      width,
+      height,
+    );
+    return result;
+  }
+
+  /// 大画布上笔画多的时候按格子分开画的门槛：画布不小于这么多像素（更小的画布中途停一次只多拷一小张图，不用分）
+  static const int kStrokeSplitMinPixels = 1500000;
+
+  /// 测试用：代替 [kStrokeSplitMinPixels]
+  @visibleForTesting
+  static int? debugSplitMinPixels;
+
+  /// 分格时格子的边长范围（画布像素）
+  static const double kStrokeCellMinEdge = 256, kStrokeCellMaxEdge = 1024;
+
+  /// 按帧限量开着、画布大、笔画的成本超过两段时：把画布 [canvasRect] 均分成几格，每一格大约一段的工作。
+  /// 不用分时为 null。
+  ///
+  /// 为什么大画布不「画一段、栅格化、在结果上接着画」：每停一次要多一个画满整张画布的 pass（拷底图、MSAA 的
+  /// resolve、栅格线程分配渲染目标），2304FPN6DC 上 7 MP 的画布一个这样的 pass 要 35–60 ms——三个组件的整幅
+  /// 覆盖率切成 57 段，提交裁剪 → 预览从 1.6 s 变成 3.3 s。按格子分开画，每一格只画自己那么大的 pass（加起来还是
+  /// 一张画布的面积），最后拼一次：多出来的只有拼的那一个 pass，与分成几段无关。没有笔画的格子不画
+  List<ui.Rect>? _cellsFor(List<_PreparedStroke> strokes, ui.Rect canvasRect) {
+    if (!GpuPacer.enabled) return null;
+    final area = canvasRect.width * canvasRect.height;
+    if (area < (debugSplitMinPixels ?? kStrokeSplitMinPixels)) return null;
+    var est = 0.0;
+    for (final p in strokes) {
+      final r = p.bounds.intersect(canvasRect);
+      est += GpuPacer.strokeDrawCost(r.width * r.height, accum: p.line.needsAccum);
+    }
+    final piece = GpuPacer.pieceMs;
+    if (est < 2 * piece) return null;
+    final want = (est / piece).ceil();
+    final edge = math.sqrt(area / want).clamp(kStrokeCellMinEdge, kStrokeCellMaxEdge);
+    final nx = (canvasRect.width / edge).ceil(), ny = (canvasRect.height / edge).ceil();
+    if (nx * ny < 2) return null;
+    final w = canvasRect.width.toInt(), h = canvasRect.height.toInt();
+    double x(int i) => canvasRect.left + (w * i ~/ nx);
+    double y(int j) => canvasRect.top + (h * j ~/ ny);
+    return [
+      for (var j = 0; j < ny; j++)
+        for (var i = 0; i < nx; i++) ui.Rect.fromLTRB(x(i), y(j), x(i + 1), y(j + 1)),
+    ];
+  }
+
+  /// 按格子（[cells]，互不重叠、盖满 [canvasRect]）分开画，再拼成一张。每一格是 frame 的像素网格上的一个矩形，
+  /// 画法与单独以它为 `region` 时相同（画布平移、点坐标不变、只带碰到它的笔画），所以拼起来与整张一次画逐位相同
+  Future<ui.Image> _rasterizeCells(
+    List<_PreparedStroke> strokes,
+    ui.Rect canvasRect,
+    List<ui.Rect> cells, {
+    ui.Image? base,
+    Future<void> Function()? checkpoint,
+  }) async {
+    final parts = <(ui.Image, ui.Rect)>[];
+    try {
+      for (final cell in cells) {
+        final mine = [for (final p in strokes) if (p.bounds.overlaps(cell)) p];
+        // 没有笔画碰到这一格：拼的时候就是底图的这一块（没有底图时是空的）
+        if (mine.isEmpty) continue;
+        final img = await _rasterizeCanvas(mine, cell, base: base, baseOrigin: canvasRect.topLeft, checkpoint: checkpoint);
+        parts.add((img, cell));
+        debugLastCells++;
+        // 格与格之间：调用方可以在这里让路、取消
+        if (checkpoint != null) await checkpoint();
+      }
+      final recorder = ui.PictureRecorder();
+      final c = ui.Canvas(recorder)..translate(-canvasRect.left, -canvasRect.top);
+      final copy = ui.Paint()..blendMode = ui.BlendMode.src;
+      if (base != null) c.drawImage(base, canvasRect.topLeft, copy);
+      for (final (img, cell) in parts) {
+        c.drawImage(img, cell.topLeft, copy);
+      }
+      final pic = recorder.endRecording();
+      try {
+        return await rasterizePass(pic, canvasRect.width.toInt(), canvasRect.height.toInt(), heavy: true);
+      } finally {
+        pic.dispose();
+      }
+    } finally {
+      for (final (img, _) in parts) {
+        img.dispose();
+      }
+    }
+  }
+
+  /// 把 [strokes]（按顺序）画进 frame 的像素网格上的矩形 [canvasRect]，结果是它那么大的图。[base]：前面那些笔画的
+  /// 结果，它的左上角在 [baseOrigin]（可以比 [canvasRect] 大：只用到落在里面的那一块）
+  Future<ui.Image> _rasterizeCanvas(
+    List<_PreparedStroke> strokes,
+    ui.Rect canvasRect, {
+    ui.Image? base,
+    required ui.Offset baseOrigin,
+    Future<void> Function()? checkpoint,
+  }) async {
+    final width = canvasRect.width.toInt(), height = canvasRect.height.toInt();
     final origin = canvasRect.topLeft;
     final perDraw = (debugChunksPerDraw ?? kStrokeChunksPerDraw).clamp(1, kStrokeChunksPerDraw);
     final budget = debugTempBudgetBytes ?? kStrokeTempBudgetBytes;
     // 没有 uPrev 的 draw 也要绑一张图
     final blank = blankSamplerImage();
-    debugLastIntermediatePasses = 0;
-    debugLastDraws = 0;
-    debugTotalRasterizations++;
 
-    // 画布平移到 region 的左上角（整数）；之后的 draw 都用 frame 的像素坐标
-    ui.Canvas begin(ui.PictureRecorder r, ui.Image? under) {
+    // 画布平移到 canvasRect 的左上角（整数）；之后的 draw 都用 frame 的像素坐标
+    ui.Canvas begin(ui.PictureRecorder r, ui.Image? under, ui.Offset at) {
       final c = ui.Canvas(r)..translate(-origin.dx, -origin.dy);
       if (under != null) {
-        c.drawImage(under, origin, ui.Paint()..blendMode = ui.BlendMode.src);
+        c.drawImage(under, at, ui.Paint()..blendMode = ui.BlendMode.src);
       }
       return c;
     }
 
     ui.PictureRecorder? recorder = ui.PictureRecorder();
-    assert(base == null || (base.width == width && base.height == height));
-    var canvas = begin(recorder, base);
+    var canvas = begin(recorder, base, baseOrigin);
+    // 这张画布上已经录了多少笔画 draw 的成本（[GpuPacer]）；画布这个 pass 本身（接着画时拷一遍底图）是 [canvasCost]
+    final canvasCost = GpuPacer.passCost(width, height);
+    var drawn = 0.0;
     // 覆盖率画布这个 pass 的 shader（一个 pass 一个，录制完释放）
     NamedUniforms? u;
     // 还没检查、没释放的图：中间图（deferred，画布这个 pass 等完之后检查）、上一次中途栅格化的
@@ -250,11 +404,9 @@ final class StrokeRasterizer {
     final pending = <ui.Image>[];
     var pendingBytes = 0;
     try {
-      for (final s in strokes) {
-        if (s.points.isEmpty || s.opacity <= 0 || s.flow <= 0) continue;
-        final line = StrokePolyline.of(s, frame);
-        final rect = _pixelAligned(line.boundsOf(0, line.length, kStrokeAaPx))
-            .intersect(canvasRect);
+      for (final p in strokes) {
+        final s = p.stroke, line = p.line;
+        final rect = p.bounds.intersect(canvasRect);
         if (rect.isEmpty || rect.width <= 0 || rect.height <= 0) continue;
         final chunks = _StrokeChunk.of(line, rect);
         if (chunks.isEmpty) continue;
@@ -279,6 +431,7 @@ final class StrokeRasterizer {
                 final next = await _intermediatePass(
                   s, line, region.chunks.sublist(c0, c0 + perDraw), region.rect, accum, prev, blank, //
                 );
+                drawn += _account(region.rect.width * region.rect.height, accum);
                 if (prev != null) {
                   older.add(prev);
                   olderBytes += prev.width * prev.height * 4;
@@ -326,24 +479,29 @@ final class StrokeRasterizer {
             accum: accum, output: true, prev: prev, prevRect: region.rect, blank: blank,
           );
           // 有 prev 时前面的组在整个区域里都可能有贡献；没有时只需要画这几块的外包
-          canvas.drawRect(prev != null ? region.rect : _boundsOf(tail, region.rect), paint..shader = u.shader);
+          final drawRect = prev != null ? region.rect : _boundsOf(tail, region.rect);
+          canvas.drawRect(drawRect, paint..shader = u.shader);
           debugLastDraws++;
           debugTotalDraws++;
+          drawn += _account(drawRect.width * drawRect.height, accum);
 
-          if (pendingBytes >= budget) {
-            // 中间图攒得太多：把到目前为止的画布栅格化，释放它们，在结果上接着画。区域互不重叠、
-            // 每个区域的 draw 已经是这一笔在那里的完整结果，所以可以在一笔中间停下（与 base 同理，
-            // 结果不变）
+          // 按帧限量：这张画布上的 draw 攒够一段就停（大画布上每停一次要拷一整张底图：一段至少是它的几倍）
+          if (pendingBytes >= budget || GpuPacer.pieceFull(drawn, canvasCost: canvasCost)) {
+            // 中间图攒得太多，或者这张画布上的 draw 攒够了一段（按帧限量）：把到目前为止的画布栅格化，
+            // 释放中间图，在结果上接着画。区域互不重叠、每个区域的 draw 已经是这一笔在那里的完整结果，
+            // 所以可以在一笔中间停下（与 base 同理，结果不变）
             final pic = recorder!.endRecording();
             recorder = null;
             u.dispose();
             u = null;
             final ui.Image soFar;
             try {
-              soFar = await rasterizePass(pic, width, height, heavy: true);
+              soFar = await rasterizePass(pic, width, height, heavy: true, cost: canvasCost + drawn);
+              debugLastFlushes++;
             } finally {
               pic.dispose();
             }
+            drawn = 0;
             try {
               _checkPending(pending);
             } catch (_) {
@@ -357,8 +515,10 @@ final class StrokeRasterizer {
               ..clear()
               ..add(soFar);
             pendingBytes = 0;
+            // 段与段之间：调用方可以在这里让路、取消
+            if (checkpoint != null) await checkpoint();
             recorder = ui.PictureRecorder();
-            canvas = begin(recorder, soFar);
+            canvas = begin(recorder, soFar, origin);
           }
         }
       }
@@ -368,7 +528,7 @@ final class StrokeRasterizer {
       u = null;
       final ui.Image result;
       try {
-        result = await rasterizePass(pic, width, height, heavy: true);
+        result = await rasterizePass(pic, width, height, heavy: true, cost: canvasCost + drawn);
       } finally {
         pic.dispose();
       }
@@ -386,6 +546,14 @@ final class StrokeRasterizer {
         img.dispose();
       }
     }
+  }
+
+  /// 一次 draw（或者一个中间 pass）的成本：画 [area] 个像素；[accum] = 这一笔要算 flow 的累积
+  double _account(double area, bool accum) {
+    final cost = GpuPacer.strokeDrawCost(area, accum: accum);
+    debugLastCost += cost;
+    debugLastDrawArea += area;
+    return cost;
   }
 
   /// 不单独等的中间 pass（`rasterizePass` 的 `deferred`）栅化失败时不会自己报出来：画布这个 pass
@@ -484,12 +652,14 @@ final class StrokeRasterizer {
       u.dispose();
     }
     try {
+      // 成本由调用方记在画布这个 pass 上（它是 deferred，自己不等）
       return await rasterizePass(
         pic,
         rect.width.toInt(),
         rect.height.toInt(),
         heavy: true,
         deferred: true,
+        cost: 0,
       );
     } finally {
       pic.dispose();
@@ -538,6 +708,9 @@ final class StrokeRasterizer {
     u.debugExpectAll(shaderUniformNames[ShaderId.dabCoverage]!);
   }
 }
+
+/// 一笔在某个 frame 上准备好的东西：折线、外包（含半径和抗锯齿边，向外取整到整像素，没有裁到画布）
+typedef _PreparedStroke = ({Stroke stroke, StrokePolyline line, ui.Rect bounds});
 
 /// 一笔的一块（最多 [kStrokeChunkPoints] 个点），按 `dab_coverage.frag` 的 uniform 布局准备好的数据
 final class _StrokeChunk {

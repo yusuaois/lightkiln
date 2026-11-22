@@ -28,6 +28,7 @@ import '../../retouch/retouch_overlay.dart';
 import '../../retouch/retouch_tool_state.dart';
 import 'multi_pass_preview.dart';
 import 'hi_res_tile_grid_layer.dart';
+import 'viewport_base_layer.dart';
 import 'split_compare_view.dart';
 import 'sr_preview_overlay.dart';
 import 'watermark_preview.dart';
@@ -293,23 +294,19 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           params.chain.sizeOf(GeoSpace.output),
           constraints.biggest,
         ).destination;
-        // hi-res 按需渲染需要 displaySize 选层级（build 期间改 provider 会重入，故 microtask 延迟）
+        // 主预览由 ViewportRenderNotifier 渲染：它按 displaySize 选层级、按视口选 tile（build 期间改 provider 会
+        // 重入，故 microtask 延迟）
         final viewport = constraints.biggest;
+        final edges = (idle: idle, dragging: dragging, matchScreen: previewQ != PreviewQuality.low);
         Future.microtask(() {
+          ref.read(previewEdgesProvider.notifier).set(edges);
           ref.read(hiResDisplaySizeProvider.notifier).set(box);
-          // 超清只渲染视口里看得见的 tile
+          // 只渲染视口里看得见的 tile
           ref.read(hiResViewportSizeProvider.notifier).set(viewport);
         });
-        final preview = MultiPassPreview(
-          shaders: shaders,
-          sourceImage: state.uiImage,
-          document: params,
-          idleMaxEdge: idle,
-          draggingMaxEdge: dragging,
-        );
         return _wrapPreviewContent(
           ref,
-          SizedBox.fromSize(size: box, child: preview),
+          SizedBox.fromSize(size: box, child: const ViewportBaseLayer()),
           box,
           state,
           params,

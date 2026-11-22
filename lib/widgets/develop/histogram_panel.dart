@@ -144,10 +144,13 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
 
   Future<void> _recompute() async {
     final doc = widget.params;
-    if (_computing || widget.sourceImage == null || doc == null) return;
+    if (!mounted || _computing || widget.sourceImage == null || doc == null) return;
     _computing = true;
     final captured = widget.sourceImage!;
+    // 后台一档：可见的 tile、整图预览在画的时候等它们画完（阶段 6 子步骤 h）
+    final ticket = ref.read(renderSchedulerProvider).begin(RenderLane.background);
     try {
+      await ticket.turn();
       final src = captured;
       if (!mounted || widget.sourceImage != captured) return;
 
@@ -157,6 +160,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
           document: doc,
           purpose: DocPurpose.histogram,
           source: CanonicalSource(src, doc.source),
+          pause: ticket.pause,
         ),
       );
       final rendered = result.image;
@@ -178,6 +182,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
       // 缺 shader 或某个 pass 失败：保留上一次的直方图
       debugPrint('[Histogram] Render failed: $e');
     } finally {
+      ticket.end();
       _computing = false;
     }
   }

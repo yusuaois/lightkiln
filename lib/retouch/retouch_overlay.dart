@@ -24,7 +24,9 @@ import 'retouch_tool_state.dart';
 /// 取样，取样点跟着光标走；重新取样（Alt + 点击 / 「取样」按钮）后重新定偏移。
 ///
 /// 涂抹中的示意：笔迹范围；仿制 / 修复另外从当前显示的输出图按偏移取内容（硬边近似，几何是相似变换
-/// 时位置准确）。松手后等包含这一笔的那一帧出来再清掉。阶段 7 换成实时光栅化（「实时 = 最终」）
+/// 时位置准确）。松手后等包含这一笔的画面出来再清掉——**每一笔各等各的**（[_waiting]）：快速连画几笔时，
+/// 前面几笔的示意一直留到渲染结果把它们换掉，笔画按画的顺序出现（原来只留最后一笔的示意，前面的要等全部
+/// 渲染完才再出现）。阶段 7 换成实时光栅化（「实时 = 最终」）
 class RetouchOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
   final RetouchToolKind tool;
@@ -50,20 +52,47 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   /// 涂抹开始时源点相对落点的偏移（显示坐标，示意用）
   Offset? _previewOffset;
 
-  /// 已提交、还在等管线出图的笔画示意
-  List<Offset>? _pending;
-  EditDocument? _pendingDoc;
+  /// 已提交、还在等管线出图的笔画示意（按画的顺序）
+  final _waiting = <_WaitingStroke>[];
 
-  /// 涂抹中这一笔的覆盖率（统一光栅化器，连续折线、与最终相同的笔尖衰减）
-  late final LiveStrokeRaster _live = LiveStrokeRaster(
+  /// 涂抹中这一笔的覆盖率（统一光栅化器，连续折线、与最终相同的笔尖衰减）。一笔提交之后它跟着那一笔的示意
+  /// 留在 [_waiting] 里（最后几个点的光栅化可能还没回来），下一笔用新的
+  late LiveStrokeRaster _live = _newLive();
+
+  LiveStrokeRaster _newLive() => LiveStrokeRaster(
     onChanged: () {
       if (mounted) setState(() {});
     },
   );
 
+  /// 正在画一笔（告诉调度器：预加载让路、重的渲染积在 GPU 上的工作更少）
+  bool _stroking = false;
+  late final RenderScheduler _scheduler = ref.read(renderSchedulerProvider);
+
+  void _setStroking(bool v) {
+    if (_stroking == v) return;
+    _stroking = v;
+    v ? _scheduler.interactionBegan() : _scheduler.interactionEnded();
+  }
+
+  void _clearWaiting() {
+    for (final w in _waiting) {
+      w.live.dispose();
+    }
+    _waiting.clear();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduler; // dispose 里不能再 ref.read：先取好
+  }
+
   @override
   void dispose() {
+    _setStroking(false);
     _live.dispose();
+    _clearWaiting();
     super.dispose();
   }
 
@@ -74,11 +103,11 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     if (old.tool != widget.tool) {
       _screen = null;
       _canon = null;
-      _pending = null;
-      _pendingDoc = null;
+      _clearWaiting();
       _previewOffset = null;
       _sampleThis = false;
       _live.clear();
+      _setStroking(false);
     }
   }
 
@@ -143,8 +172,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       _previewOffset = null;
     }
     _live.clear();
-    _pending = null;
-    _pendingDoc = null;
+    _setStroking(true);
     _updateLive();
     setState(() {});
   }
@@ -176,15 +204,33 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     final screen = _screen;
     _canon = null;
     _screen = null;
-    if (pts == null || pts.isEmpty) {
+    _setStroking(false);
+    if (pts == null || pts.isEmpty || screen == null) {
       _live.clear();
       setState(() {});
       return;
     }
+    final before = ref.read(documentProvider).doc;
     _commit(chain, pts);
+    final after = ref.read(documentProvider).doc;
+    if (after == null || identical(after, before)) {
+      // 没有提交成（没有源、没有历史快照）：没有要等的画面
+      _live.clear();
+      setState(() {});
+      return;
+    }
     setState(() {
-      _pending = screen;
-      _pendingDoc = ref.read(documentProvider).doc;
+      // 这一笔的示意连同它的覆盖率留着，等包含它的画面出来；下一笔用新的光栅化器
+      _waiting.add(
+        _WaitingStroke(
+          points: screen,
+          live: _live,
+          radius: _radiusScreen(),
+          contentOffset: _previewOffset,
+          doc: after,
+        ),
+      );
+      _live = _newLive();
     });
   }
 
@@ -271,20 +317,16 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     final chain = doc.chain;
     final st = ref.watch(retouchToolProvider);
     final zoom = ref.watch(zoomScaleProvider);
-    final rendered = ref.watch(lastRenderedDocumentProvider);
     final preview = ref.watch(developOutputProvider);
-    // 包含这一笔的那一帧出来了：清掉示意。放大之后盖在预览上面的超清 tile 还没换成当前内容时留着
-    // （它们留到新的一批就绪才换），不然这一笔会消失一下再出现
-    final hiRes = ref.watch(hiResRenderProvider);
-    final tilesBehind = hiRes.tiles.isNotEmpty && !hiRes.complete;
-    final pendingDoc = _pendingDoc;
-    if (_pending != null &&
-        rendered != null &&
-        !tilesBehind &&
-        (pendingDoc == null || rendered.revision >= pendingDoc.revision)) {
-      _pending = null;
-      _pendingDoc = null;
-      _live.clear();
+    // 包含某一笔的画面出来了：清掉它的示意。「画面」是真正看得见的那一层（`ViewportRenderState.shownDoc`）：
+    // 放大之后是盖在上面的 tile（旧的留到新的一批就绪才换，这期间示意留着，不然这一笔会消失一下再出现）
+    final shown = ref.watch(viewportRenderProvider.select((s) => s.shownDoc));
+    if (shown != null && _waiting.isNotEmpty) {
+      _waiting.removeWhere((w) {
+        if (shown.revision < w.doc.revision) return false;
+        w.live.dispose();
+        return true;
+      });
     }
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     final src = st.source;
@@ -299,7 +341,17 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     final painter = CustomPaint(
       size: widget.imageDisplaySize,
       painter: RetouchOverlayPainter(
-        stroke: _screen ?? _pending,
+        waiting: [
+          for (final w in _waiting)
+            RetouchStrokeHint(
+              points: w.points,
+              coverage: w.live.image,
+              coverageRect: w.live.rect,
+              radius: w.radius,
+              contentOffset: w.contentOffset,
+            ),
+        ],
+        stroke: _screen,
         coverage: _live.image,
         coverageRect: _live.rect,
         radius: radiusScreen,
@@ -341,8 +393,48 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   }
 }
 
+/// 已经提交、还在等画面的一笔（`_RetouchOverlayState._waiting`）
+class _WaitingStroke {
+  final List<Offset> points;
+  final LiveStrokeRaster live;
+  final double radius;
+  final Offset? contentOffset;
+
+  /// 提交这一笔之后的文档：画面显示的文档不比它旧时，这一笔已经在画面里了
+  final EditDocument doc;
+
+  _WaitingStroke({
+    required this.points,
+    required this.live,
+    required this.radius,
+    required this.contentOffset,
+    required this.doc,
+  });
+}
+
+/// 一笔的示意（显示坐标）
+class RetouchStrokeHint {
+  final List<Offset> points;
+  final ui.Image? coverage;
+  final Rect? coverageRect;
+  final double radius;
+  final Offset? contentOffset;
+
+  const RetouchStrokeHint({
+    required this.points,
+    this.coverage,
+    this.coverageRect,
+    required this.radius,
+    this.contentOffset,
+  });
+}
+
 /// 修饰工具 overlay 的画面：笔迹示意、光标、取样点（字段公开给测试看）
 class RetouchOverlayPainter extends CustomPainter {
+  /// 已经提交、还在等画面的笔画（按画的顺序）
+  final List<RetouchStrokeHint> waiting;
+
+  /// 正在画的这一笔
   final List<Offset>? stroke;
 
   /// 这一笔的覆盖率（[LiveStrokeRaster]），覆盖 [coverageRect]；还没画好时用硬边折线代替
@@ -357,6 +449,7 @@ class RetouchOverlayPainter extends CustomPainter {
   final Color primary;
 
   RetouchOverlayPainter({
+    this.waiting = const [],
     required this.stroke,
     this.coverage,
     this.coverageRect,
@@ -371,12 +464,35 @@ class RetouchOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    for (final w in waiting) {
+      _paintStroke(canvas, size, w);
+    }
     final pts = stroke;
     if (pts != null && pts.isNotEmpty) {
+      _paintStroke(
+        canvas,
+        size,
+        RetouchStrokeHint(
+          points: pts,
+          coverage: coverage,
+          coverageRect: coverageRect,
+          radius: radius,
+          contentOffset: contentOffset,
+        ),
+      );
+    }
+    _paintCursor(canvas);
+  }
+
+  /// 一笔的示意：它的覆盖率里填上内容（仿制 / 修复：显示中的输出图按偏移取）或者主题色
+  void _paintStroke(Canvas canvas, Size size, RetouchStrokeHint h) {
+    final pts = h.points;
+    if (pts.isEmpty) return;
+    {
       final bounds = Offset.zero & size;
       canvas.saveLayer(bounds, Paint());
       // 先画这一笔的覆盖率（与最终相同的连续折线和笔尖衰减），再用 srcIn 把内容画进去
-      final cov = coverage, covRect = coverageRect;
+      final cov = h.coverage, covRect = h.coverageRect;
       if (cov != null && covRect != null) {
         canvas.drawImageRect(
           cov,
@@ -385,9 +501,9 @@ class RetouchOverlayPainter extends CustomPainter {
           Paint()..filterQuality = FilterQuality.low,
         );
       } else {
-        canvas.drawPath(LiveStrokeRaster.fallbackPath(pts), LiveStrokeRaster.fallbackPaint(radius));
+        canvas.drawPath(LiveStrokeRaster.fallbackPath(pts), LiveStrokeRaster.fallbackPaint(h.radius));
       }
-      final img = content, off = contentOffset;
+      final img = content, off = h.contentOffset;
       if (img != null && off != null) {
         // 仿制 / 修复的内容示意：显示中的输出图按偏移取（输出图覆盖整个显示框）
         canvas.drawImageRect(
@@ -408,6 +524,9 @@ class RetouchOverlayPainter extends CustomPainter {
       }
       canvas.restore();
     }
+  }
+
+  void _paintCursor(Canvas canvas) {
     final ring = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2

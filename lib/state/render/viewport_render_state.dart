@@ -1,0 +1,1176 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/document/document.dart';
+import '../../core/geometry/view_transform.dart';
+import '../../render/gpu_warmup.dart';
+import '../../render/graph/shader_registry.dart';
+import '../../render/graph/v2/doc_executor.dart';
+import '../../render/graph/v2/doc_lod.dart';
+import '../../render/graph/v2/doc_purposes.dart';
+import '../../render/hi_res/hi_res_tiles.dart';
+import '../../render/tiles/tile_id.dart';
+import '../../utils/debouncer.dart';
+import '../../utils/shader_pass_util.dart';
+import '../providers.dart';
+
+@immutable
+class ViewportRenderState {
+  /// 基层：整图预览（输出空间，[ViewportRenderNotifier] 的基层 LOD）。还没有画出第一帧时为 null
+  final ui.Image? base;
+
+  /// [base] 是按哪份文档渲染的
+  final EditDocument? baseDoc;
+
+  /// 盖在基层上面的 tile（输出空间；`TileId.lod` = 输出 LOD，比基层细）。可以有还没换成当前文档内容的
+  /// （旧的留到新的就绪再换）
+  final Map<TileId, ui.Image> tiles;
+
+  /// 当前缩放要用比基层细的层，而且视口里可见的 tile 都已经是当前文档、当前源图的内容
+  /// （性能脚本的「可见区域已经清晰」）。基层够用时（适应窗口）为 false
+  final bool complete;
+
+  /// 画面上完整显示着的那份文档：视口被 tile 盖住时是 tile 到齐时的那一份，否则是基层的那一份（两者都看得见时
+  /// 取旧的）。修饰工具的示意、性能脚本用它判断「包含这次提交的画面出来了没有」
+  final EditDocument? shownDoc;
+
+  const ViewportRenderState({
+    this.base,
+    this.baseDoc,
+    this.tiles = const {},
+    this.complete = false,
+    this.shownDoc,
+  });
+
+  /// 有 tile 的层级
+  Set<int> get levels => {for (final t in tiles.keys) t.lod};
+}
+
+/// 这一刻视口要显示什么
+typedef _Target = ({
+  EditDocument doc,
+  ui.Image src,
+  int lod,
+  TileLayer layer,
+  List<TileId> visible,
+  ui.Rect? focus,
+});
+
+/// 预览区的渲染调度（阶段 6 子步骤 h「统一视口」）：一个地方决定预览区里画什么、先画什么。
+///
+/// **两层**。基层是整图（[ViewportRenderState.base]），LOD 取「预览质量的设置」和「画面在屏幕上占的物理像素」里
+/// 更细的那一个（[baseLodFor]），一直垫在下面；当前缩放需要更细的层时（[ViewTransform.displayLod] 比基层细），
+/// 上面盖这一层里**视口看得见的 tile**（[ViewportRenderState.tiles]）。没有固定的「超清阈值」：需要的像素比基层多
+/// 就是需要 tile，Android 和别的平台一样可以到 L0（原来 Android 最细只到 L1 的临时措施已经删掉）。
+///
+/// **tile 的身份是内容键**（`TileKeyer`：键相同 ⇒ 像素相同），渲染结果在这张图的渲染缓存里
+/// （[renderCacheProvider]）。所以：
+/// - 文档变了不逐出：只重画键变了的 tile（画一笔只有它碰到的），旧的留在画面上，新的一批全部就绪后一起换；
+///   拖滑块途中也跟着画（一批画完再取最新的文档）；
+/// - 平移回看过的地方、撤销 / 重做、改了又改回来：直接从缓存取；平移时先补缓存里有的，停下 [kViewSettle] 后画没有的；
+/// - 这里只留正在显示的 tile，别的都在缓存里。
+/// 输出的几何变了、换了一张图、按住 / 松开对比原图时全部逐出；画面上有内容过时的 tile 又没有人会来替换时也马上逐出。
+///
+/// **先后**（[RenderScheduler]）：可见的 tile > 基层 > 预加载。
+/// - 基层在检查点让 tile 先画；视口被 tile 完全盖住时基层看不见，推迟到 [kHiddenBaseDelay] 里没有新的修改再画
+///   （放大之后每画一笔都把看不见的整图重画一遍，是白占 GPU；缩小回去之前它已经趁空闲画好了）；
+/// - **预加载**（[_prefetch]）：可见的都清晰、空闲了 `RenderScheduler.kIdleBeforePrefetch` 之后，按最低的优先级把
+///   视口周围的源图区域上传好、把视口外一圈 tile（平移的前进方向多一排）画进缓存（`CachePriority.prefetch`：没显示过
+///   的先于看过的淘汰；只留最终的 tile）。画笔、拖滑块期间不做、正在做的取消；视口、文档一变就作废重来。
+/// - **选中的局部调整的画笔覆盖率**（[_armSelectedCoverage]）：一选中就在可见区域上备好，不等空闲、也不因为开始画
+///   而取消——马上要画的那一笔提交时就要在它上面接着画（缓存紧的时候不在画的组件的覆盖率最先淘汰，不备的话
+///   第一笔要把这个组件已有的笔画全部重画一遍）。
+///
+/// **取消**：过时的一批（视口移走了、文档又变了）在检查点结束，手里的中间结果都释放；它已经算完的东西按内容键留在
+/// 缓存里（键对就是对的），没算完的不会进缓存；过时的 tile 不会换到画面上。连续的修改不会让画面一直换不上去：
+/// 被文档变化打断过一批之后，下一批一定画完（[_protectNext]）——快速连画几笔时，笔画按画的顺序一批一批出现。
+///
+/// 基层同时供 overlay 用：`developOutputProvider`、`lastRenderedDocumentProvider`、
+/// `renderedPreviewGenerationProvider` 照旧在每次基层出来时更新
+class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
+  /// 视口变了之后隔多久开始画新露出来的 tile（期间只补缓存里有的）：平移 / 缩放的手势还在动的时候不画
+  static const Duration kViewSettle = Duration(milliseconds: 100);
+
+  /// 基层被 tile 完全盖住时，隔多久没有新的修改才画它
+  static const Duration kHiddenBaseDelay = Duration(milliseconds: 500);
+
+  /// 性能脚本用来关掉「基层让 tile 先画 / 被盖住时推迟」作对照
+  @visibleForTesting
+  static bool debugPreviewYields = true;
+
+  /// 测试用：关掉预加载（只看可见的 tile 的行为）
+  @visibleForTesting
+  static bool debugPrefetch = true;
+
+  /// 性能对照用：tile 最细只到这一层（null = 不限）。阶段 6 子步骤 h 之前 Android 最细只到 L1（S8 B6 的临时措施）：
+  /// 与那时的数字比的时候，把这里设成 1 才是同样多的像素
+  @visibleForTesting
+  static int? debugFinestLod;
+
+  /// 测试用：第一帧之后不做着色器预热（它靠真的帧一步一步走，没有帧的测试里走不完）
+  @visibleForTesting
+  static bool debugWarmup = true;
+
+  /// 视口或源图变了就加一：进行中的一批在交出一个 tile 之后让位
+  int _viewGen = 0;
+
+  /// 文档变了就加一
+  int _docGen = 0;
+  bool _disposed = false;
+  final _settle = Debouncer();
+
+  DocRenderExecutor? _executor;
+  ShaderRegistry? _executorShaders;
+
+  RenderScheduler get _scheduler => ref.read(renderSchedulerProvider);
+
+  // ── tile ──
+
+  bool _rendering = false;
+  bool _pending = false;
+  bool _filling = false;
+  bool _fillAgain = false;
+
+  /// [state] 里每个 tile 的内容键
+  final _keys = <TileId, int>{};
+
+  /// [state] 里的 tile 是按这份文档的输出几何摆的
+  EditDocument? _placedDoc;
+
+  /// 画面上的 tile 完整反映的那份文档（上一次可见的都到齐时的）
+  EditDocument? _tilesDoc;
+
+  /// [state] 里可能有内容不是当前文档 / 源图的 tile（等着被替换）
+  bool _contentStale = false;
+
+  /// 正在画的一批：结束时完成
+  Completer<void>? _batch;
+
+  /// 上一批是被文档的变化打断的：这一批不再让位给文档的变化（否则连续的修改让画面一直换不上去）
+  bool _protectNext = false;
+
+  /// 上一次是不是需要 tile（当前缩放比基层细）
+  bool _wasFine = false;
+
+  /// 上一次文档变化时是不是在看原图（按住对比）
+  bool _wasComparing = false;
+
+  // ── 基层 ──
+
+  /// 有几个显示基层的 widget 挂着（主预览在画面上）：没有时不画基层
+  int _baseUsers = 0;
+  bool _baseRendering = false;
+  bool _basePending = false;
+
+  /// 源图换了就加一：之前开始的基层渲染的结果丢掉
+  int _baseGen = 0;
+  bool _warmedUp = false;
+
+  /// 已经为哪张源图预热过细一层的层级
+  ui.Image? _levelWarmedFor;
+
+  /// 基层被盖住、等空闲的时候：有新情况（文档变了、不再被盖住）时叫醒它
+  Completer<void>? _baseWake;
+
+  // ── 预加载 ──
+
+  int _prefetchGen = 0;
+
+  /// 视口中心（输出 L0 像素）和最近一次平移的方向
+  ui.Offset? _lastCenter;
+  ui.Offset _panDir = ui.Offset.zero;
+
+  /// 测试：上一次预加载画了几个 tile
+  @visibleForTesting
+  int debugPrefetched = 0;
+
+  /// 测试：没有在画、没有在等的工作（全部静止；安排了还没做完的预加载也算工作）
+  @visibleForTesting
+  bool get debugIdle =>
+      !_rendering &&
+      !_pending &&
+      !_settlePending &&
+      !_filling &&
+      !_baseRendering &&
+      !_basePending &&
+      _prefetchBusy == 0 &&
+      _selBusy == 0;
+
+  /// 测试：[debugIdle] 为假时是哪几样还没完（静止不下来时打出来看）
+  @visibleForTesting
+  String get debugBusy => [
+    if (_rendering) 'tile 批',
+    if (_pending) 'tile 批待排',
+    if (_settlePending) '等视口停稳',
+    if (_filling) '从缓存补',
+    if (_baseRendering) '基层',
+    if (_basePending) '基层待排',
+    if (_prefetchBusy != 0) '预加载 ×$_prefetchBusy',
+    if (_selBusy != 0) '选中的覆盖率 ×$_selBusy',
+  ].join('、');
+
+  /// 安排了、还没有结束的预加载
+  int _prefetchBusy = 0;
+
+  /// 选中的局部调整的覆盖率：视口、文档、选中的项变了就加一（进行中的作废）；还没有结束的个数
+  int _selGen = 0;
+  int _selBusy = 0;
+
+  /// 进行中的那一次是给什么备的（文档、局部调整、层、tile）和它的代数：同样的请求不重来
+  ({EditDocument doc, NodeId local, int lod, List<TileId> tiles, int gen})? _selJob;
+
+  bool _comparing() =>
+      ref.read(compareBypassProvider) || ref.read(compareViewModeProvider) == CompareViewMode.hold;
+
+  @override
+  ViewportRenderState build() {
+    // 换了一张图：画面上的东西是上一张图的，不能留
+    ref.listen(activeFilePathProvider, (prev, next) {
+      if (prev == next) return;
+      _evictNow();
+      _clearBase();
+    });
+    ref.listen(previewSourceProvider, (prev, next) {
+      if (identical(prev, next)) return;
+      _baseGen++;
+      _prefetchGen++;
+      _warmedUp = false;
+      ref.read(developOutputProvider.notifier).update(null);
+      if (next == null) {
+        _clearBase();
+        return;
+      }
+      // 同一张图换了源图（PPG → AHD）：旧的基层留到新的画出来（不闪一下）
+      _runBase();
+    });
+    ref.listen(hiResSourceProvider, (prev, next) {
+      if (identical(prev, next)) return;
+      _viewGen++;
+      _prefetchGen++;
+      if (next == null) {
+        _evictNow();
+        return;
+      }
+      // 同一张图换了源图：源图身份在键里，旧的 tile 的键都对不上了，照「文档变了」处理（留着，新的就绪再换）
+      if (_fineNow()) {
+        _markContentStale();
+        _triggerRender();
+      } else {
+        _evictNow();
+      }
+      // 全尺寸的像素到了：基层按有像素的做法再核对一遍（键没变的直接命中）
+      _runBase();
+    });
+    ref.listen(zoomScaleProvider, (prev, next) {
+      if (prev != next) _onViewChanged();
+    });
+    // 平移：补渲染新露出来的 tile
+    ref.listen(viewportTransformProvider, (_, _) => _onViewChanged());
+    ref.listen(hiResViewportSizeProvider, (prev, next) {
+      if (prev != next) _onViewChanged();
+    });
+    ref.listen(hiResDisplaySizeProvider, (prev, next) {
+      if (prev == next) return;
+      _onViewChanged();
+      // 画面在屏幕上占的像素变了：基层的 LOD 可能要变
+      _runBase();
+    });
+    ref.listen(previewEdgesProvider, (prev, next) {
+      if (prev != next) _runBase();
+    });
+    ref.listen(debouncedDocumentProvider, (prev, next) {
+      if (identical(next, prev)) return;
+      _docGen++;
+      _prefetchGen++;
+      _selGen++;
+      // 输出的几何变了：tile 的位置对不上新的画面，不能留着。按住对比原图 / 松开：要马上看到另一份
+      // 文档，不能让这一份的 tile 盖在上面等新的画出来
+      final placed = _placedDoc;
+      final comparing = _comparing();
+      final fine = _fineNow();
+      // 不需要 tile 了（缩回去之后的宽限期里）：没有人会来替换这些 tile
+      if (next == null || (placed != null && next.chain != placed.chain) || comparing != _wasComparing || !fine) {
+        _evictNow();
+      } else {
+        _markContentStale();
+      }
+      _wasComparing = comparing;
+      // 不等去抖：旧的 tile 还在画面上，尽快换成新的（拖滑块途中也画）
+      if (fine) _schedule();
+      _wasFine = fine;
+      _dropBaseIfMisplaced(next);
+      _wantFullSource();
+      _runBase();
+    });
+    ref.listen(isUserDraggingSliderProvider, (prev, next) {
+      // 拖动结束：基层按静止时的 LOD 重算；tile 按正式的请求核对一遍（带降噪时拖动途中的像素不同）
+      if (prev == true && next == false) {
+        _runBase();
+        if (_fineNow()) _schedule();
+      }
+    });
+    ref.listen(shaderRegistryProvider, (_, next) {
+      if (next.value == null) return;
+      _runBase();
+      if (_fineNow()) _triggerRender();
+    });
+    // 选中了另一个局部调整：它的画笔覆盖率现在就备好
+    ref.listen(selectedLocalIdProvider, (prev, next) {
+      if (prev != next) _armSelectedCoverage();
+    });
+    ref.onDispose(() {
+      _disposed = true;
+      _settle.dispose();
+      final wake = _baseWake;
+      if (wake != null && !wake.isCompleted) wake.complete();
+      // 这里不能读 state（Riverpod 不让在 onDispose 里用 ref）：用自己记的那一份
+      _disposeTiles(_current.tiles.values);
+      final base = _current.base;
+      if (base != null) _disposeLater(base);
+    });
+    return _current = const ViewportRenderState();
+  }
+
+  // ── LOD ──
+
+  double get _dpr => ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+
+  /// 基层的输出 LOD：预览质量的边长（[previewEdgesProvider]）定的那一层，和「不低于画面在屏幕上占的物理像素」的
+  /// 最粗一层里**更细**的那个。[dragging]：拖滑块途中按设置里拖动的边长（可以临时粗几层，松手补齐）。
+  /// 预览质量设成「低」是用户明确要的省电档，不按屏幕补
+  @visibleForTesting
+  int baseLodFor(EditDocument doc, {required bool dragging}) {
+    final edges = ref.read(previewEdgesProvider);
+    final quality = wholeImageLod(doc, DocPurpose.viewport, dragging ? edges.dragging : edges.idle);
+    final display = ref.read(hiResDisplaySizeProvider);
+    if (dragging || display == null || !edges.matchScreen) return quality;
+    final out = doc.chain.outputSize;
+    final screen = ViewTransform(
+      outputSize: ui.Size(out.width.toDouble(), out.height.toDouble()),
+      displaySize: display,
+    ).displayLod(zoom: 1, dpr: _dpr);
+    return math.min(quality, screen);
+  }
+
+  /// 当前缩放要用的输出 LOD（不比基层粗）和基层的 LOD
+  ({int lod, int base})? _lods(EditDocument doc) {
+    final display = ref.read(hiResDisplaySizeProvider);
+    if (display == null) return null;
+    final out = doc.chain.outputSize;
+    final base = baseLodFor(doc, dragging: false);
+    final lod = ViewTransform(
+      outputSize: ui.Size(out.width.toDouble(), out.height.toDouble()),
+      displaySize: display,
+    ).displayLod(zoom: ref.read(zoomScaleProvider), dpr: _dpr, maxLod: base);
+    final finest = debugFinestLod;
+    return (lod: finest == null ? lod : math.min(base, math.max(lod, finest)), base: base);
+  }
+
+  /// 当前缩放需要比基层细的层，而且源图能渲染全尺寸
+  bool _fineNow() {
+    final doc = ref.read(debouncedDocumentProvider);
+    if (doc == null || ref.read(hiResSourceProvider) == null) return false;
+    final l = _lods(doc);
+    return l != null && l.lod < l.base;
+  }
+
+  /// 这一刻要显示哪些 tile：文档、源图、层、可见的 tile。不需要 tile 时为 null
+  _Target? _target() {
+    final src = ref.read(hiResSourceProvider);
+    final displaySize = ref.read(hiResDisplaySizeProvider);
+    final doc = ref.read(debouncedDocumentProvider);
+    if (src == null || displaySize == null || doc == null) return null;
+    final l = _lods(doc);
+    if (l == null || l.lod >= l.base) return null;
+    final out = doc.chain.outputSize;
+    final fullOutSize = ui.Size(out.width.toDouble(), out.height.toDouble());
+    final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, l.lod);
+    final viewportSize = ref.read(hiResViewportSizeProvider);
+    final viewerMatrix = ref.read(viewportTransformProvider);
+    final visible = visibleTiles(
+      layer: layer,
+      fullOutSize: fullOutSize,
+      displaySize: displaySize,
+      viewportSize: viewportSize,
+      viewerMatrix: viewerMatrix,
+    );
+    final focus = ViewTransform(
+      outputSize: fullOutSize,
+      displaySize: displaySize,
+      viewerMatrix: viewerMatrix,
+      viewportSize: viewportSize,
+    ).visibleOutputRect();
+    return (doc: doc, src: src, lod: l.lod, layer: layer, visible: visible, focus: focus);
+  }
+
+  DocRenderExecutor _executorFor(ShaderRegistry shaders) {
+    if (!identical(shaders, _executorShaders)) {
+      _executor = DocRenderExecutor(shaders, cache: ref.read(renderCacheProvider));
+      _executorShaders = shaders;
+    }
+    return _executor!;
+  }
+
+  // ── 状态 ──
+
+  void _set({ui.Image? base, EditDocument? baseDoc, Map<TileId, ui.Image>? tiles, bool? complete, bool dropBase = false}) {
+    final b = dropBase ? null : (base ?? state.base);
+    final bd = dropBase ? null : (baseDoc ?? state.baseDoc);
+    final t = tiles ?? state.tiles;
+    final c = complete ?? state.complete;
+    state = _current = ViewportRenderState(base: b, baseDoc: bd, tiles: t, complete: c, shownDoc: _shown(bd, t));
+  }
+
+  /// 最近一次给出的状态（onDispose 里用：那时不能读 state）
+  ViewportRenderState _current = const ViewportRenderState();
+
+  /// 画面上完整显示着的那份文档（见 [ViewportRenderState.shownDoc]）
+  EditDocument? _shown(EditDocument? baseDoc, Map<TileId, ui.Image> tiles) {
+    if (tiles.isEmpty) return baseDoc;
+    final td = _tilesDoc;
+    final t = _target();
+    final covered = t != null && t.visible.isNotEmpty && t.visible.every(tiles.containsKey);
+    if (covered) return td;
+    if (td == null || baseDoc == null) return null;
+    return td.revision <= baseDoc.revision ? td : baseDoc;
+  }
+
+  /// 可见区域此刻全被 tile 盖住（当前内容的，或者等着被替换的旧 tile），而且正在画一批：这一批结束时完成；
+  /// 否则为 null。基层这时被 tile 挡着看不见，等这一批画完再画——两边同时画是在抢同一个 GPU，
+  /// 看得见的那一个反而晚出来
+  Future<void>? get coveringBatch {
+    final batch = _batch;
+    if (batch == null || !debugPreviewYields) return null;
+    return _hiddenBehindTiles() ? batch.future : null;
+  }
+
+  /// 基层此刻完全被 tile 盖住
+  bool _hiddenBehindTiles() {
+    final t = _target();
+    return t != null && t.visible.isNotEmpty && t.visible.every(state.tiles.containsKey);
+  }
+
+  void _markStale() {
+    if (state.complete) _set(complete: false);
+  }
+
+  /// 文档 / 源图变了：画面上的 tile 可能不是当前内容了（留着，新的一批就绪再换）
+  void _markContentStale() {
+    if (state.tiles.isNotEmpty) _contentStale = true;
+    _markStale();
+  }
+
+  // ── 视口 ──
+
+  /// 视口变了：先把缓存里有的补上（不动 GPU），停下 [kViewSettle] 后再画没有的——画新 tile 的 pass 会和
+  /// 平移 / 缩放的帧抢 GPU
+  void _onViewChanged() {
+    _viewGen++;
+    _prefetchGen++;
+    _selGen++;
+    _trackPan();
+    _wantFullSource();
+    final fine = _fineNow();
+    if (!fine) {
+      if (_wasFine) {
+        _wasFine = false;
+        // 不再需要 tile：留 2 s 再放（来回缩放时不闪）。有内容过时的 tile 时不留——不会再有人替换它们
+        _contentStale ? _evictNow() : _evictLater();
+      }
+      // 基层重新看得见了：不用再等空闲
+      _wakeBase();
+      return;
+    }
+    _wasFine = true;
+    // 新露出来的 tile 还没有：可见区域不再是「都清晰」
+    final t = _target();
+    final covered = t != null && t.visible.every(state.tiles.containsKey);
+    if (state.complete && !covered) _markStale();
+    if (!covered) _wakeBase();
+    _fillFromCache();
+    _triggerRender();
+  }
+
+  void _trackPan() {
+    final display = ref.read(hiResDisplaySizeProvider);
+    final doc = ref.read(debouncedDocumentProvider);
+    if (display == null || doc == null) return;
+    final out = doc.chain.outputSize;
+    final r = ViewTransform(
+      outputSize: ui.Size(out.width.toDouble(), out.height.toDouble()),
+      displaySize: display,
+      viewerMatrix: ref.read(viewportTransformProvider),
+      viewportSize: ref.read(hiResViewportSizeProvider),
+    ).visibleOutputRect();
+    if (r == null) return;
+    final last = _lastCenter;
+    _lastCenter = r.center;
+    if (last == null) return;
+    final d = r.center - last;
+    // 小于视口的 2%：算没动（缩放时中心的抖动）
+    if (d.distance > 0.02 * math.max(r.width, r.height)) _panDir = d;
+  }
+
+  void _triggerRender() {
+    _settlePending = true;
+    _settle.run(kViewSettle, () {
+      _settlePending = false;
+      _schedule();
+    });
+  }
+
+  /// 视口变了、还在等它停稳（[kViewSettle]）
+  bool _settlePending = false;
+
+  /// 把可见的、缓存里已经有的 tile 立刻补上（平移回看过的地方、预加载过的地方）。不画新的
+  Future<void> _fillFromCache() async {
+    if (_filling) {
+      _fillAgain = true;
+      return;
+    }
+    final t = _target();
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (t == null || shaders == null) return;
+    // 都已经在画面上、而且没有等着被替换的：没有可补的
+    if (state.complete && t.visible.every(state.tiles.containsKey)) return;
+    _filling = true;
+    _fillAgain = false;
+    final viewGen = _viewGen, docGen = _docGen;
+    final fresh = <TileId, ui.Image>{};
+    final keys = <TileId, int>{};
+    try {
+      await _executorFor(shaders).renderTiles(
+        DocRenderRequest(
+          document: t.doc,
+          purpose: DocPurpose.viewport,
+          source: CanonicalSource(t.src, t.doc.source),
+          outputLod: t.lod,
+        ),
+        t.visible,
+        (id, image) => fresh[id] = image,
+        want: (id, key) {
+          keys[id] = key;
+          return _keys[id] != key || !state.tiles.containsKey(id);
+        },
+        cacheOnly: true,
+      );
+      if (_disposed || viewGen != _viewGen || docGen != _docGen) {
+        _disposeTiles(fresh.values);
+        return;
+      }
+      // 只填空位：等着被替换的旧 tile 由渲染的那一批一起换（不然同一屏里新旧参差）
+      final add = <TileId, ui.Image>{};
+      for (final e in fresh.entries) {
+        if (state.tiles.containsKey(e.key)) {
+          _disposeLater(e.value);
+        } else {
+          add[e.key] = e.value;
+        }
+      }
+      if (add.isNotEmpty) _show(t.doc, add, keys);
+      // 可见的都补齐了（平移回看过的地方）：已经清晰，不用等去抖之后的那一批来确认
+      _settleOn(t.doc, t.visible, keys);
+    } on DocRenderCancelled {
+      _disposeTiles(fresh.values);
+    } catch (e) {
+      _disposeTiles(fresh.values);
+      debugPrint('[ViewportRender] cache fill failed: $e');
+    } finally {
+      _filling = false;
+      if (_fillAgain && !_disposed) _fillFromCache();
+    }
+  }
+
+  Future<void> _schedule() async {
+    if (_rendering) {
+      // 进行中的一批按它自己的规则结束（isCancelled），然后按最新的状态重排
+      _pending = true;
+      return;
+    }
+    final t = _target();
+    if (t == null) return;
+    ref.read(renderCacheProvider).setFocus(t.focus);
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (shaders == null) return; // shader 未就绪，下次触发再试
+
+    _rendering = true;
+    _pending = false;
+    _prefetchGen++;
+    final batch = _batch = Completer<void>();
+    final ticket = _scheduler.begin(RenderLane.visible);
+    final viewGen = _viewGen, docGen = _docGen;
+    final dragging = ref.read(isUserDraggingSliderProvider);
+    // 上一批被文档的变化打断了：这一批画完（像拖滑块途中那样），画面才换得上去
+    final protected = _protectNext;
+    final visible = t.visible;
+    final keys = <TileId, int>{};
+    final fresh = <TileId, ui.Image>{};
+
+    // 这一批里有没有「要替换掉画面上旧 tile」的：有就整批就绪后一起换；只是填空位时来一个显示一个
+    bool? atomic;
+    var rendered = 0;
+    var cancelledByDoc = false;
+    try {
+      // 与基层同一张渲染图，输出 LOD = 显示的层；只画看得见、内容不是当前文档的 tile
+      await _executorFor(shaders).renderTiles(
+        DocRenderRequest(
+          document: t.doc,
+          purpose: DocPurpose.viewport,
+          source: CanonicalSource(t.src, t.doc.source),
+          outputLod: t.lod,
+          transient: dragging,
+          isCancelled: () {
+            if (_disposed) return true;
+            // 视口、源图变了：画过至少一个 tile 之后让位（画好的已经在缓存里，重排后直接取）
+            if (viewGen != _viewGen) return rendered > 0;
+            // 文档变了：拖滑块途中的一批、上一批刚被打断过的这一批画完（否则每一步都被下一步打断，永远换不
+            // 上去）；别的修改（画了一笔、撤销……）马上让位，没受影响的 tile 重排后从缓存取
+            if (docGen != _docGen && !dragging && !protected) {
+              cancelledByDoc = true;
+              return true;
+            }
+            return false;
+          },
+        ),
+        visible,
+        (id, image) {
+          rendered++;
+          atomic ??= visible.any((v) => state.tiles.containsKey(v) && _keys[v] != keys[v]);
+          if (atomic!) {
+            fresh[id] = image;
+          } else if (_disposed || viewGen != _viewGen || docGen != _docGen) {
+            image.dispose();
+          } else {
+            _show(t.doc, {id: image}, keys);
+          }
+        },
+        want: (id, key) {
+          keys[id] = key;
+          return _keys[id] != key || !state.tiles.containsKey(id);
+        },
+        // 要替换画面上过时的 tile：反正等整批到齐才换，不用逐个等 GPU
+        together: () => atomic ??= visible.any((v) => state.tiles.containsKey(v) && _keys[v] != keys[v]),
+      );
+      _protectNext = false;
+      if (_disposed) {
+        _disposeTiles(fresh.values);
+        return;
+      }
+      if (viewGen != _viewGen) {
+        // 画完才发现视口变了：都在缓存里，下一批会取到
+        _disposeTiles(fresh.values);
+        return;
+      }
+      // 文档又变了：拖滑块途中、或者这一批受保护时，仍然把它换上去（比画面上的新），下一批接着画最新的
+      if (docGen != _docGen && !dragging && !protected) {
+        _disposeTiles(fresh.values);
+        return;
+      }
+      if (fresh.isNotEmpty) _show(t.doc, fresh, keys);
+      if (docGen == _docGen) {
+        _settleOn(t.doc, visible, keys);
+      } else {
+        _noteShown(t.doc, visible, keys);
+      }
+    } on DocRenderCancelled {
+      _disposeTiles(fresh.values);
+      _protectNext = cancelledByDoc;
+    } catch (e) {
+      _disposeTiles(fresh.values);
+      debugPrint('[ViewportRender] tiles failed: $e');
+      // 画不出来：过时的 tile 不能一直盖在基层上
+      if (!_disposed && _contentStale) _evictNow();
+    } finally {
+      ticket.end();
+      _rendering = false;
+      if (identical(_batch, batch)) _batch = null;
+      batch.complete();
+      if (!_disposed && (_pending || viewGen != _viewGen || docGen != _docGen)) {
+        _pending = false;
+        _schedule();
+      }
+    }
+  }
+
+  /// 把 [images] 换到画面上（替换同一个 tile 的旧图）
+  void _show(EditDocument doc, Map<TileId, ui.Image> images, Map<TileId, int> keys) {
+    final tiles = Map<TileId, ui.Image>.from(state.tiles);
+    for (final e in images.entries) {
+      final old = tiles[e.key];
+      tiles[e.key] = e.value;
+      _keys[e.key] = keys[e.key]!;
+      if (old != null) _disposeLater(old);
+    }
+    _placedDoc = doc;
+    _set(tiles: tiles, complete: false);
+  }
+
+  /// 一批画完、但是文档已经又变了（拖滑块途中、受保护的一批）：可见的 tile 都是 [doc] 的内容，记下来
+  /// （[ViewportRenderState.shownDoc]）；它们相对最新的文档仍然是过时的
+  void _noteShown(EditDocument doc, List<TileId> visible, Map<TileId, int> keys) {
+    final all = visible.every((v) => state.tiles.containsKey(v) && _keys[v] == keys[v]);
+    if (!all) return;
+    _tilesDoc = doc;
+    _set();
+  }
+
+  /// 一批画完、状态是最新的：可见的 tile 都是当前内容。这时把不再需要的放掉（别的层级的、视口外的——
+  /// 它们在缓存里，回来时直接取），并安排预加载
+  void _settleOn(EditDocument doc, List<TileId> visible, Map<TileId, int> keys) {
+    final keep = visible.toSet();
+    final allCurrent = visible.every((v) => state.tiles.containsKey(v) && _keys[v] == keys[v]);
+    if (!allCurrent) return;
+    final tiles = <TileId, ui.Image>{};
+    for (final e in state.tiles.entries) {
+      if (keep.contains(e.key)) {
+        tiles[e.key] = e.value;
+      } else {
+        _keys.remove(e.key);
+        _disposeLater(e.value);
+      }
+    }
+    _placedDoc = doc;
+    _tilesDoc = doc;
+    _contentStale = false;
+    _set(tiles: tiles, complete: visible.isNotEmpty);
+    _armSelectedCoverage();
+    _armPrefetch();
+  }
+
+  void _evictNow() {
+    _disposeTiles(state.tiles.values);
+    _keys.clear();
+    _placedDoc = null;
+    _tilesDoc = null;
+    _contentStale = false;
+    if (state.tiles.isNotEmpty || state.complete) _set(tiles: const {}, complete: false);
+    // 基层重新看得见了
+    _wakeBase();
+  }
+
+  /// 不再需要 tile 之后延迟放掉画面上的（2 s 宽限，避免来回缩放时闪）。缓存不动：它有自己的预算
+  void _evictLater() {
+    final tiles = state.tiles;
+    Future.delayed(const Duration(seconds: 2), () {
+      if (_disposed) return;
+      if (!_fineNow() && identical(state.tiles, tiles)) _evictNow();
+    });
+  }
+
+  void _disposeTiles(Iterable<ui.Image> tiles) {
+    for (final img in tiles.toList()) {
+      _disposeLater(img);
+    }
+  }
+
+  void _disposeLater(ui.Image img) {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      try {
+        img.dispose();
+      } catch (_) {}
+    });
+  }
+
+  // ── 基层（整图预览）──
+
+  /// 显示基层的 widget 挂上来了（主预览在画面上）。与 [detachBase] 成对
+  void attachBase() {
+    _dropBaseIfMisplaced(ref.read(debouncedDocumentProvider));
+    _baseUsers++;
+    _wantFullSource();
+    _runBase();
+  }
+
+  /// 这一刻要显示的画面用得上全尺寸的像素、而手里还没有（从解码缓存取回来的 RAW）：让它开始解码
+  /// （`ImageNotifier.requestFullSource`：Android 上用到才解）。用得上 = 当前缩放要比基层细的层，或者基层本身
+  /// 会因此不同（`DocRenderExecutor.benefitsFromFullSource`）
+  void _wantFullSource() {
+    if (ref.read(hiResSourceProvider) != null) return;
+    final doc = ref.read(debouncedDocumentProvider);
+    final src = ref.read(previewSourceProvider);
+    if (doc == null || src == null) return;
+    final l = _lods(doc);
+    if (l == null) return;
+    final need =
+        l.lod < l.base ||
+        (_baseUsers > 0 &&
+            DocRenderExecutor.benefitsFromFullSource(
+              DocRenderRequest(
+                document: doc,
+                purpose: DocPurpose.viewport,
+                source: CanonicalSource(src, doc.source),
+                outputLod: l.base,
+              ),
+            ));
+    if (need) ref.read(imageNotifierProvider.notifier).requestFullSource();
+  }
+
+  /// 主预览不在画面上的时候（裁剪编辑、左右对比……）输出的几何变了：留着的基层是按旧的几何画的，回来时不能把它
+  /// 拉伸到新的画幅里顶着——放掉，回来先出一帧草稿。主预览在画面上时不放（撤销一次裁剪：旧的顶一下，新的马上到）
+  void _dropBaseIfMisplaced(EditDocument? doc) {
+    final shown = state.baseDoc;
+    if (state.base == null || shown == null) return;
+    if (_baseUsers > 0 && doc != null) return;
+    if (doc == null || doc.chain != shown.chain) _clearBase();
+  }
+
+  void detachBase() {
+    if (_baseUsers > 0) _baseUsers--;
+  }
+
+  void _clearBase() {
+    final old = state.base;
+    if (old == null) return;
+    _disposeLater(old);
+    _set(dropBase: true);
+  }
+
+  Future<void> _runBase() async {
+    if (_disposed || _baseUsers == 0) return;
+    if (_baseRendering) {
+      _basePending = true;
+      // 正在等空闲（被 tile 盖住）：让它重新计时
+      _wakeBase();
+      return;
+    }
+    if (ref.read(shaderRegistryProvider).value == null ||
+        ref.read(previewSourceProvider) == null ||
+        ref.read(debouncedDocumentProvider) == null) {
+      return;
+    }
+    _baseRendering = true;
+    _basePending = false;
+    _prefetchGen++;
+    RenderTicket? ticket;
+    try {
+      // 被 tile 挡着：让正在画的那一批先画完；完全被盖住时等到空闲。之后按那时最新的文档画
+      await _baseTurn();
+      if (_disposed || _baseUsers == 0) return;
+      _basePending = false;
+      final shaders = ref.read(shaderRegistryProvider).value;
+      final src = ref.read(previewSourceProvider);
+      final doc = ref.read(debouncedDocumentProvider);
+      if (shaders == null || src == null || doc == null) return;
+      final gen = _baseGen;
+      final isDragging = ref.read(isUserDraggingSliderProvider);
+      // 还什么都没有显示（刚打开这张图）：先出一帧「拖动途中」的画面，再换成正式的。带降噪的文档的正式渲染要先在
+      // 全尺寸上降噪（执行器的 denoiseMode），手机上要等一两秒
+      final draft = !isDragging && state.base == null;
+      // 被 tile 完全盖住的基层没有人看：排在直方图、缩略图后面（它们等的是「比自己优先的都结束」）
+      final hidden = state.base != null && _hiddenBehindTiles();
+      ticket = _scheduler.begin(hidden ? RenderLane.prefetch : RenderLane.preview);
+      final t = ticket;
+      // 可见的一批刚结束：等显示它的那一帧走了再开始
+      await t.turn();
+      if (_disposed || _baseUsers == 0) return;
+      final result = await _executorFor(shaders).render(
+        DocRenderRequest(
+          document: doc,
+          purpose: DocPurpose.viewport,
+          source: CanonicalSource(src, doc.source),
+          outputLod: baseLodFor(doc, dragging: isDragging),
+          // 拖动途中的结果下一步就过时：在缓存里最先淘汰
+          transient: isDragging || draft,
+          // 正式的渲染可以很久（全尺寸降噪）：有新的修改在等就让位，算好的部分留在缓存里
+          isCancelled: isDragging || draft ? null : () => _basePending || _disposed || _baseUsers == 0,
+          pause: t.pause,
+        ),
+      );
+      ticket.end();
+      ticket = null;
+      if (draft) _basePending = true;
+      if (gen != _baseGen || _disposed) {
+        result.dispose();
+        return;
+      }
+      final old = state.base;
+      _set(base: result.image, baseDoc: doc);
+      if (old != null) _disposeLater(old);
+
+      // overlay（修饰工具的涂抹预览）从显示中的输出图取内容
+      ref.read(developOutputProvider.notifier).update(result.image.clone());
+      ref.read(lastRenderedDocumentProvider.notifier).set(doc);
+      // 递增渲染代数，通知 overlay / 性能脚本「这一帧已经出来了」
+      ref.read(renderedPreviewGenerationProvider.notifier).increment();
+
+      // 首次渲染后按节点类型后台预热（内容不重要，只需一张纹理作 sampler）
+      if (!_warmedUp && debugWarmup) {
+        _warmedUp = true;
+        _runWarmup(shaders, result.image);
+      }
+      // 这张图第一帧正式的画面出来了：趁空闲把源图细一层的层级算好
+      if (!draft && !isDragging && !identical(_levelWarmedFor, src)) {
+        _levelWarmedFor = src;
+        unawaited(_prewarmSourceLevel(shaders, src, doc));
+      }
+      if (!draft && !isDragging) {
+        _armSelectedCoverage();
+        _armPrefetch();
+      }
+    } on DocRenderCancelled {
+      // 让位给新的修改：下面的 finally 接着画
+    } on DisposedImageException {
+      // 纹理已 dispose，跳过本帧，等待下次渲染
+      debugPrint('[ViewportRender] base skipped: source image disposed');
+    } catch (e, st) {
+      // 缺 shader 或某个节点失败：保留上一帧，不显示缺 pass 的结果
+      debugPrint('[ViewportRender] base failed, keeping last frame: $e');
+      debugPrint('$st');
+    } finally {
+      ticket?.end();
+      _baseRendering = false;
+      if (_basePending && !_disposed && _baseUsers > 0) {
+        _basePending = false;
+        _runBase();
+      }
+    }
+  }
+
+  void _wakeBase() {
+    final wake = _baseWake;
+    if (wake != null && !wake.isCompleted) wake.complete();
+  }
+
+  /// 基层开始画之前：视口被 tile 盖住、正在画一批时等这一批（[coveringBatch]）；完全被盖住（看不见）时等到
+  /// [kHiddenBaseDelay] 里没有新的修改。重新看得见（缩小、tile 被逐出）时马上返回。还没有第一帧时不等
+  Future<void> _baseTurn() async {
+    if (!debugPreviewYields) return;
+    while (!_disposed) {
+      final batch = coveringBatch;
+      if (batch != null) {
+        await batch;
+        continue;
+      }
+      if (state.base == null || !_hiddenBehindTiles()) return;
+      final docGen = _docGen;
+      final wake = _baseWake = Completer<void>();
+      final timer = Timer(kHiddenBaseDelay, () {
+        if (!wake.isCompleted) wake.complete();
+      });
+      await wake.future;
+      timer.cancel();
+      if (identical(_baseWake, wake)) _baseWake = null;
+      // 等的时候没有新的修改：空闲够久了（或者被叫醒是因为重新看得见了：下一轮循环会返回）
+      if (docGen == _docGen && _hiddenBehindTiles()) return;
+    }
+  }
+
+  /// 源图比缩小图细一层的层级预先算好放进渲染缓存（[DocRenderExecutor.prewarmFinerLevel]）：文档第一次要
+  /// 重采样（旋转、拉直……）时的整图预览、放大到 50% 上下的 tile 都读它，不预热的话那一次要等它从全尺寸的像素
+  /// 缩小出来。换了图就停；有可见的渲染、交互时让路
+  Future<void> _prewarmSourceLevel(ShaderRegistry shaders, ui.Image src, EditDocument doc) async {
+    final ticket = _scheduler.begin(RenderLane.prefetch);
+    try {
+      await _executorFor(shaders).prewarmFinerLevel(
+        CanonicalSource(src, doc.source),
+        isCancelled: () => _disposed || !identical(ref.read(previewSourceProvider), src),
+      );
+    } on DocRenderCancelled {
+      // 换图了
+    } catch (e) {
+      // 只是预热：失败了用到时照常现算
+      debugPrint('[ViewportRender] source level prewarm failed: $e');
+    } finally {
+      ticket.end();
+    }
+  }
+
+  void _runWarmup(ShaderRegistry shaders, ui.Image sample) {
+    if (_disposed) return;
+    ui.Image clone;
+    try {
+      clone = sample.clone();
+    } catch (_) {
+      return;
+    }
+    final tasks = buildWarmupTasks(shaders: shaders, sample: clone);
+    if (tasks.isEmpty) {
+      clone.dispose();
+      return;
+    }
+    runWarmupChain(tasks, clone, isMounted: () => !_disposed);
+  }
+
+  // ── 预加载 ──
+
+  /// 安排一次预加载：等空闲（没有交互、没有可见的渲染）之后做。期间视口、文档、源图变了就作废
+  void _armPrefetch() {
+    if (!debugPrefetch || _disposed) return;
+    final gen = ++_prefetchGen;
+    _prefetchBusy++;
+    () async {
+      try {
+        // 从这一刻起（可见的刚到齐）至少等这么久：调度器的「空闲」只看交互和渲染任务，平移回看过的地方（全部从
+        // 缓存补上，没有渲染任务）之后它一直是空闲的，不等的话预加载在显示那些 tile 的那一帧之前就开始了
+        await Future<void>.delayed(RenderScheduler.kIdleBeforePrefetch);
+        // 等空闲的时候已经作废了就不再等
+        while (!_disposed && gen == _prefetchGen && !_scheduler.idleFor(RenderScheduler.kIdleBeforePrefetch)) {
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        }
+        if (_disposed || gen != _prefetchGen) return;
+        await _prefetch(gen);
+      } finally {
+        _prefetchBusy--;
+      }
+    }();
+  }
+
+  /// 选中的局部调整的画笔覆盖率在这一刻要显示的区域上备好（见类的说明）：放大时是可见的 tile 合起来读的那一块，
+  /// 适应窗口时是基层那一层的整幅。按整图预览那一档的优先级（让可见的 tile 先画），画笔交互不取消它；视口、文档、
+  /// 选中的项变了就作废。已经在缓存里时只是查一下
+  void _armSelectedCoverage() {
+    if (_disposed) return;
+    final selected = ref.read(selectedLocalIdProvider);
+    final shaders = ref.read(shaderRegistryProvider).value;
+    final doc = ref.read(debouncedDocumentProvider);
+    final src = ref.read(previewSourceProvider);
+    if (selected == null || shaders == null || doc == null || src == null) {
+      _selGen++;
+      return;
+    }
+    final local = doc.locals.where((l) => l.id == selected).firstOrNull;
+    if (local == null || !local.components.any((c) => c is BrushComponent)) {
+      _selGen++;
+      return;
+    }
+    final t = _target();
+    final lod = t?.lod ?? baseLodFor(doc, dragging: false);
+    final tiles = (t?.visible ?? DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, lod).tiles).toList();
+    // 同样的一次还在进行（一批 tile 画完、基层出了一帧都会来叫一次）：不重来
+    final job = _selJob;
+    if (job != null &&
+        job.gen == _selGen &&
+        identical(job.doc, doc) &&
+        job.local == selected &&
+        job.lod == lod &&
+        listEquals(job.tiles, tiles)) {
+      return;
+    }
+    final gen = ++_selGen;
+    _selJob = (doc: doc, local: selected, lod: lod, tiles: tiles, gen: gen);
+    _selBusy++;
+    final ticket = _scheduler.begin(RenderLane.preview);
+    () async {
+      try {
+        // 先排队：可见的一批刚到齐时由它叫起来的，等显示那一批的帧走了再开始
+        await ticket.turn();
+        if (_disposed || gen != _selGen) return;
+        await _executorFor(shaders).prewarmCoverage(
+          DocRenderRequest(
+            document: doc,
+            purpose: DocPurpose.viewport,
+            source: CanonicalSource(t?.src ?? src, doc.source),
+            outputLod: lod,
+            isCancelled: () => _disposed || gen != _selGen,
+            pause: ticket.pause,
+          ),
+          tiles,
+          selected,
+        );
+      } on DocRenderCancelled {
+        // 作废了
+      } catch (e) {
+        debugPrint('[ViewportRender] coverage prewarm failed: $e');
+      } finally {
+        ticket.end();
+        _selBusy--;
+        if (_selJob?.gen == gen) _selJob = null;
+      }
+    }();
+  }
+
+  /// 预加载（最低的优先级，见类的说明）。[gen] 不是当前的一代、开始交互、有可见的渲染要做时在检查点结束
+  Future<void> _prefetch(int gen) async {
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (shaders == null || _rendering || _baseRendering) return;
+    final ticket = _scheduler.begin(RenderLane.prefetch);
+    bool stop() => _disposed || gen != _prefetchGen || ticket.cancelled || _rendering || _pending;
+    var stored = 0;
+    try {
+      final ex = _executorFor(shaders);
+      final t = _target();
+      // 适应窗口：没有视口外的东西可以预加载
+      if (t == null) return;
+      final req = DocRenderRequest(
+        document: t.doc,
+        purpose: DocPurpose.viewport,
+        source: CanonicalSource(t.src, t.doc.source),
+        outputLod: t.lod,
+        prefetch: true,
+        isCancelled: stop,
+        pause: ticket.pause,
+      );
+      // ① 视口周围一个视口那么宽的源图区域：平移到新区域时不用现上传
+      final focus = t.focus;
+      if (focus != null) {
+        final s = (1 << t.lod).toDouble();
+        await ex.prewarmSource(
+          req,
+          TileRect.enclosing(
+            ui.Rect.fromLTRB(
+              (focus.left - focus.width) / s,
+              (focus.top - focus.height) / s,
+              (focus.right + focus.width) / s,
+              (focus.bottom + focus.height) / s,
+            ),
+          ),
+        );
+        if (stop()) return;
+      }
+      // ② 视口外一圈 tile，平移的前进方向那一侧先、多一排。一侧一批：每一批合用一块规范层区域和覆盖率
+      for (final strip in prefetchStrips(t.layer, t.visible, _panDir)) {
+        if (stop()) return;
+        stored += await ex.prefetchTiles(req, strip);
+      }
+    } on DocRenderCancelled {
+      // 让路：算完的留在缓存里
+    } catch (e) {
+      debugPrint('[ViewportRender] prefetch failed: $e');
+    } finally {
+      ticket.end();
+      debugPrefetched = stored;
+    }
+  }
+}
+
+/// 预加载的 tile：[visible]（层 [layer] 里视口看得见的 tile）外面一圈，按侧分成几批（上、下、左、右；角上的 tile 归
+/// 上下两排），平移方向 [panDir]（输出空间，零向量 = 没有在平移）指着的那一侧排在最前、并且再往外多一排。
+/// 单 tile 的层、没有可见的 tile 时为空
+List<List<TileId>> prefetchStrips(TileLayer layer, List<TileId> visible, ui.Offset panDir) {
+  if (layer.isSingle || visible.isEmpty) return const [];
+  var x0 = visible.first.ix, x1 = x0, y0 = visible.first.iy, y1 = y0;
+  for (final t in visible) {
+    x0 = math.min(x0, t.ix);
+    x1 = math.max(x1, t.ix);
+    y0 = math.min(y0, t.iy);
+    y1 = math.max(y1, t.iy);
+  }
+  final all = {for (final t in layer.tiles) (t.ix, t.iy)};
+  List<TileId> strip(Iterable<(int, int)> cells) => [
+    for (final c in cells)
+      if (all.contains(c)) TileId(layer.space, layer.lod, c.$1, c.$2),
+  ];
+  // 前进方向：分量明显的那一侧多一排
+  final ahead = panDir.distance == 0 ? ui.Offset.zero : panDir / panDir.distance;
+  final sides = <({double along, List<TileId> tiles})>[];
+  void side(double along, List<TileId> Function(int depth) at) {
+    final tiles = [...at(1), if (along > 0.5) ...at(2)];
+    if (tiles.isNotEmpty) sides.add((along: along, tiles: tiles));
+  }
+
+  side(-ahead.dy, (d) => strip([for (var x = x0 - 1; x <= x1 + 1; x++) (x, y0 - d)]));
+  side(ahead.dy, (d) => strip([for (var x = x0 - 1; x <= x1 + 1; x++) (x, y1 + d)]));
+  side(-ahead.dx, (d) => strip([for (var y = y0; y <= y1; y++) (x0 - d, y)]));
+  side(ahead.dx, (d) => strip([for (var y = y0; y <= y1; y++) (x1 + d, y)]));
+  sides.sort((a, b) => b.along.compareTo(a.along));
+  return [for (final s in sides) s.tiles];
+}
+
+final viewportRenderProvider = NotifierProvider<ViewportRenderNotifier, ViewportRenderState>(
+  ViewportRenderNotifier.new,
+);

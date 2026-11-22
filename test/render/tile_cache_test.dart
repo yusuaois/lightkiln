@@ -153,6 +153,93 @@ void main() {
     expect(c.prioritiesOf(CacheKind.coverage), [CachePriority.bulk]);
   });
 
+  test('预加载的 tile（阶段 6 子步骤 h）：没显示过的先于看过的淘汰；显示（get / touch 带 keep）之后连同来源变成普通条目', () {
+    final c = cache(budget: 8 * _kb);
+    // 用户看过的 tile：更旧，但是 normal
+    c.put(CacheKind.finalTile, 1, _tile());
+    c.put(CacheKind.finalTile, 2, _tile());
+    // 预加载的三个 tile 和各自的 warp 结果（来源）
+    for (final k in [10, 11, 12]) {
+      c.put(CacheKind.warped, k, _tile(), priority: CachePriority.prefetch);
+      c.put(CacheKind.finalTile, k, _tile(), priority: CachePriority.prefetch);
+      c.link([(CacheKind.finalTile, k)], [(CacheKind.warped, k)]);
+    }
+    expect(c.bytes, 8 * _kb);
+    // 另一次预加载取用它们（keep = prefetch）：还是没有人看过
+    c.get(CacheKind.finalTile, 10, keep: CachePriority.prefetch)!.dispose();
+    c.touch(CacheKind.finalTile, 11, keep: CachePriority.prefetch);
+    expect(c.prioritiesOf(CacheKind.finalTile).where((p) => p == CachePriority.prefetch).length, 3);
+    // 平移过去，10 显示出来了（缓存里有：get）；11 本来就在画面上的那种情况（touch）
+    c.get(CacheKind.finalTile, 10, keep: CachePriority.normal)!.dispose();
+    c.touch(CacheKind.finalTile, 11, keep: CachePriority.normal);
+    expect(c.prioritiesOf(CacheKind.finalTile).where((p) => p == CachePriority.prefetch).length, 1, reason: '只剩 12 没显示过');
+    expect(c.prioritiesOf(CacheKind.warped).where((p) => p == CachePriority.prefetch).length, 1, reason: '来源跟着提级');
+    // 再放新的进来：先走的是没显示过的 12（和它的来源），看过的 1、2 和显示过的 10、11 都留着
+    c.put(CacheKind.mask, 20, _tile());
+    c.put(CacheKind.mask, 21, _tile());
+    expect(c.contains(CacheKind.finalTile, 12), isFalse);
+    expect(c.contains(CacheKind.warped, 12), isFalse);
+    for (final k in [1, 2, 10, 11]) {
+      expect(c.contains(CacheKind.finalTile, k), isTrue, reason: 'tile $k');
+    }
+    expect(c.contains(CacheKind.warped, 10), isTrue);
+    expect(c.contains(CacheKind.warped, 11), isTrue);
+  });
+
+  test('预加载只占自己那一份（阶段 6 子步骤 h）：超过之后不为它淘汰看过的内容，只用空地方或者换掉别的预加载条目', () {
+    final c = cache(budget: 16 * _kb);
+    // 份额 = 预算的 1/8 = 2 个 tile。缓存里先放满看过的
+    for (var k = 0; k < 16; k++) {
+      c.put(CacheKind.finalTile, k, _tile());
+    }
+    expect(c.bytes, 16 * _kb);
+    // 份额之内：照常淘汰最久没用的普通条目
+    expect(c.put(CacheKind.finalTile, 100, _tile(), priority: CachePriority.prefetch), isTrue);
+    expect(c.put(CacheKind.finalTile, 101, _tile(), priority: CachePriority.prefetch), isTrue);
+    expect(c.contains(CacheKind.finalTile, 0), isFalse);
+    expect(c.contains(CacheKind.finalTile, 1), isFalse);
+    // 份额满了：再放只能换掉别的预加载条目，看过的不动
+    expect(c.put(CacheKind.finalTile, 102, _tile(), priority: CachePriority.prefetch), isTrue);
+    expect(c.contains(CacheKind.finalTile, 100), isFalse, reason: '换掉了最早的预加载条目');
+    for (var k = 2; k < 16; k++) {
+      expect(c.contains(CacheKind.finalTile, k), isTrue, reason: '看过的 tile $k 不该被预加载挤走');
+    }
+    // 预加载的条目都显示过了（变成普通条目），份额空出来
+    c.get(CacheKind.finalTile, 101, keep: CachePriority.normal)!.dispose();
+    c.get(CacheKind.finalTile, 102, keep: CachePriority.normal)!.dispose();
+    expect(c.put(CacheKind.finalTile, 103, _tile(), priority: CachePriority.prefetch), isTrue);
+    c.get(CacheKind.finalTile, 103, keep: CachePriority.normal)!.dispose();
+    // 比份额大的预加载条目、又没有空地方：不收（不算内存下限的拒绝）
+    final refused = c.refusedByMemory;
+    expect(c.put(CacheKind.sourceLevel, 200, _image(32, 16), priority: CachePriority.prefetch), isTrue, reason: '正好是份额');
+    expect(c.put(CacheKind.sourceLevel, 201, _image(32, 32), priority: CachePriority.prefetch), isFalse);
+    expect(c.refusedPrefetch, 1);
+    expect(c.refusedByMemory, refused);
+    // 预加载从不淘汰画笔覆盖率（它排在最先淘汰的一档，可重画一次很贵）
+    final cov = cache(budget: 8 * _kb);
+    for (var k = 0; k < 6; k++) {
+      cov.putCoverage(300 + k, 1, 7, TileRect(k * 20, 0, k * 20 + 16, 16), const [], _tile(), total: 0);
+    }
+    cov.put(CacheKind.finalTile, 400, _tile());
+    cov.put(CacheKind.finalTile, 401, _tile());
+    expect(cov.put(CacheKind.finalTile, 500, _tile(), priority: CachePriority.prefetch), isTrue);
+    expect(cov.countOf(CacheKind.coverage), 6, reason: '让出地方的是看过的 tile，不是覆盖率');
+    expect(cov.contains(CacheKind.finalTile, 400), isFalse);
+    // 只剩覆盖率和别的预加载条目可以让：份额（1 个 tile）满了，换掉那个预加载条目
+    expect(cov.put(CacheKind.finalTile, 501, _tile(), priority: CachePriority.prefetch), isTrue);
+    expect(cov.countOf(CacheKind.coverage), 6);
+    // 普通的条目照常先淘汰覆盖率（bulk）
+    expect(cov.put(CacheKind.finalTile, 402, _tile()), isTrue);
+    expect(cov.countOf(CacheKind.coverage), lessThan(6));
+
+    // 有空地方的时候不受份额限制
+    final roomy = cache(budget: 64 * _kb);
+    for (var k = 0; k < 20; k++) {
+      expect(roomy.put(CacheKind.finalTile, k, _tile(), priority: CachePriority.prefetch), isTrue);
+    }
+    expect(roomy.length, 20);
+  });
+
   test('预加载的条目被取用之后按平常的条目淘汰；没人取用的仍然先淘汰', () {
     final c = cache(budget: 4 * _kb);
     c.put(CacheKind.sourceLevel, 1, _tile(), priority: CachePriority.prefetch);

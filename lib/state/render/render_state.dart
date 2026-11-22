@@ -73,10 +73,24 @@ final lastRenderedDocumentProvider =
 /// [update] 自动延迟一帧释放旧图，避免 GPU 并发冲突
 /// 调用方无需手动管理生命周期
 class DevelopOutputNotifier extends Notifier<ui.Image?> with TextureNotifier {
-  @override
-  ui.Image? build() => null;
+  ui.Image? _held;
 
-  void update(ui.Image? newImage) => updateTexture(newImage);
+  @override
+  ui.Image? build() {
+    // 最后那一张也要放掉
+    ref.onDispose(() {
+      try {
+        _held?.dispose();
+      } catch (_) {}
+      _held = null;
+    });
+    return null;
+  }
+
+  void update(ui.Image? newImage) {
+    _held = newImage;
+    updateTexture(newImage);
+  }
 }
 
 final developOutputProvider =

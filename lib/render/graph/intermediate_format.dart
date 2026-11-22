@@ -1,8 +1,10 @@
+import 'dart:developer' show Timeline;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
 import '../gpu_limits.dart';
+import 'gpu_pacer.dart';
 
 /// 渲染图中间纹理的格式（D9）：只在这里切换
 ///
@@ -67,6 +69,12 @@ int debugPassCount = 0;
 @visibleForTesting
 int debugPassPixels = 0;
 
+/// 性能脚本用的跟踪钩子（平时为 null）：每个 pass 从提交到 `await` 返回各报一次，光栅化器每次 [what] 以
+/// `strokes` 开头另报一次（笔画数、draw 数、中间 pass 数）。时间是 `Timeline.now`（微秒，与 `FrameTiming` 同一个钟）。
+/// 用来回答「某一帧之前提交了哪些工作」：Impeller 上 pass 返回时命令只是提交了，GPU 还没有执行，
+/// 一口气提交的工作会堆在下一帧前面
+void Function(String what, int startUs, int endUs, int width, int height)? debugPassTrace;
+
 /// 把一个 pass 的 [picture] 栅格化成 [width]×[height] 的中间纹理
 ///
 /// 节点分配渲染目标只能走这里，不自己选格式、不自己选 API（[_useSyncRaster]）。
@@ -93,16 +101,45 @@ int debugPassPixels = 0;
 /// 0.56 s，S10）。调用方的责任：
 /// - 它栅化失败不会在这里报出来：后面那个 pass 等完之后用 [throwIfRasterizationFailed] 检查；
 /// - 这里不切断链、不限制累计的字节数：攒多了用 [settleDeferredPass]
+///
+/// **按帧限量**（[GpuPacer]，只在 Impeller 上）：提交之前，积在 GPU 队列里的工作超过上限时先等它降下来；提交之后
+/// 按 [cost]（不给时按面积估，[GpuPacer.passCost]）记账。`deferred` 的 pass 只记账、不等
 Future<ui.Image> rasterizePass(
   ui.Picture picture,
   int width,
   int height, {
   bool heavy = false,
   bool deferred = false,
+  double? cost,
 }) async {
   await GpuLimits.ensureFits(width, height);
   debugPassCount++;
   debugPassPixels += width * height;
+  final trace = debugPassTrace;
+  if (!deferred && GpuPacer.gate != null) {
+    final tw = trace == null ? 0 : Timeline.now;
+    await GpuPacer.throttle();
+    trace?.call('wait', tw, Timeline.now, 0, 0);
+  }
+  final t0 = trace == null ? 0 : Timeline.now;
+  final image = await _rasterizePass(picture, width, height, heavy: heavy, deferred: deferred);
+  trace?.call(deferred ? 'deferred' : (heavy ? 'heavy' : 'pass'), t0, Timeline.now, width, height);
+  final c = cost ?? GpuPacer.passCost(width, height);
+  if (deferred) {
+    GpuPacer.deferred(c);
+  } else {
+    GpuPacer.submitted(image, c);
+  }
+  return image;
+}
+
+Future<ui.Image> _rasterizePass(
+  ui.Picture picture,
+  int width,
+  int height, {
+  required bool heavy,
+  required bool deferred,
+}) async {
   if (deferred) {
     if (_useSyncRaster) _chainBytes += width * height * 4;
     return picture.toImageSync(width, height);

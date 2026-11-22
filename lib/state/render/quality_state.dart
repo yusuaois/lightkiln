@@ -45,6 +45,21 @@ final previewQualityProvider =
       PreviewQualityNotifier.new,
     );
 
+/// 主预览（基层）渲染用的边长：静止时、拖滑块途中的长边上限（[PreviewQualitySpec.edges]，随横竖屏不同），以及
+/// 要不要按屏幕补（[matchScreen]：基层不低于画面在屏幕上占的物理像素；预览质量设成「低」时不补——那是用户
+/// 明确要的省电档）。由 `preview_area` 在布局时写入，`ViewportRenderNotifier` 读
+typedef PreviewEdges = ({int idle, int dragging, bool matchScreen});
+
+class PreviewEdgesNotifier extends Notifier<PreviewEdges> {
+  @override
+  PreviewEdges build() => (idle: 2400, dragging: 800, matchScreen: true);
+  void set(PreviewEdges v) {
+    if (v != state) state = v;
+  }
+}
+
+final previewEdgesProvider = NotifierProvider<PreviewEdgesNotifier, PreviewEdges>(PreviewEdgesNotifier.new);
+
 /// 默认导出 JPEG 质量
 class ExportQualityNotifier extends Notifier<int> {
   static const _key = 'export_jpeg_quality';

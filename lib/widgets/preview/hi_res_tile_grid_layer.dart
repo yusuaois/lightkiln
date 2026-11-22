@@ -8,24 +8,20 @@ import '../../render/hi_res/hi_res_tiles.dart';
 import '../../render/tiles/tile_id.dart';
 import '../../state/providers.dart';
 
-/// 超清 tile 覆盖层：把 [hiResRenderProvider] 里已渲染的 tile 画在整图预览之上。
+/// tile 覆盖层：把 [viewportRenderProvider] 里已渲染的 tile（比基层细的层）画在基层之上。
 ///
-/// tile 由 `HiResRenderNotifier` 按视口渲染（阶段 6 子步骤 c；之前这里从整层的图里切瓦片）。
-/// 这里不持有图：只画状态里现有的 tile，状态换了就重画。逐出的 tile 先从状态里拿掉、帧之后才释放
-/// （`HiResRenderNotifier` 的约定），所以画的总是没释放的图
+/// tile 由 `ViewportRenderNotifier` 按视口渲染。这里不持有图：只画状态里现有的 tile，状态换了就重画。
+/// 逐出的 tile 先从状态里拿掉、帧之后才释放（`ViewportRenderNotifier` 的约定），所以画的总是没释放的图
 class HiResTileGridLayer extends ConsumerWidget {
   final Size displaySize;
   const HiResTileGridLayer({super.key, required this.displaySize});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tiles = ref.watch(hiResRenderProvider).tiles;
+    final tiles = ref.watch(viewportRenderProvider.select((s) => s.tiles));
     final src = ref.watch(hiResSourceProvider);
-    final zoom = ref.watch(zoomScaleProvider);
-    if (src == null || tiles.isEmpty || zoom < kHiResZoomThreshold) {
-      return const SizedBox.shrink();
-    }
-    // tile 是按这份文档渲染的（文档一变 tile 就全部逐出，这里跟着重建）
+    if (src == null || tiles.isEmpty) return const SizedBox.shrink();
+    // tile 是按这份文档的输出几何摆的（几何一变 tile 就全部逐出，这里跟着重建）
     final doc = ref.read(debouncedDocumentProvider);
     if (doc == null) return const SizedBox.shrink();
 

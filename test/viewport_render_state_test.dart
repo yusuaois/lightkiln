@@ -1,19 +1,20 @@
-// 高清按需渲染（HiResRenderNotifier）不能把旧参数的结果当成当前结果复用
+// 预览区的 tile（ViewportRenderNotifier）：不能把旧参数的结果当成当前结果复用（阶段 3 修过的问题的回归用例），
+// 以及 tile 的显示规则。基层、预加载、调度的用例在 viewport_scheduling_test.dart。
 //
-// 真实调用路径：ProviderContainer 里的 HiResRenderNotifier，文档走真实的
+// 真实调用路径：ProviderContainer 里的 ViewportRenderNotifier，文档走真实的
 // renderDocument → debouncedDocument 链，渲染走新管线的 DocRenderExecutor（DocPurpose.viewport，
-// 真实 shader、真实修饰工具）。只替换源图、「是否处于超清」和文档本身三个 provider。
+// 真实 shader、真实修饰工具）。只替换源图和文档本身；要不要 tile 由缩放决定（比基层细的层才画 tile）。
 //
 // 1. 某一层级的渲染进行中提交新笔画：渲染结束后，当前层级和之前缓存过的其他层级都显示
-//    新笔画（以前渲染结束时把旧参数的结果存进去，之后因为「该层级已存在」一直复用）；
-// 2. 缩回超清阈值以下时改参数，2 s 内再放大：不复用旧层级（以前这期间不逐出）；
+//    新笔画（阶段 3 之前渲染结束时把旧参数的结果存进去，之后因为「该层级已存在」一直复用）；
+// 2. 缩回基层够用的倍数时改参数，2 s 内再放大：不复用旧层级（阶段 3 之前这期间不逐出）；
 // 3. 只渲染视口里看得见的 tile，平移后补渲染新露出来的（阶段 6 子步骤 c）；画面上只留可见的 tile，
 //    平移回去时从渲染缓存里取，不重新渲染（子步骤 g）；
 // 4. 文档变了不逐出（子步骤 g）：旧的 tile 留在画面上，只重画内容变了的 tile，新的一批就绪后一起换；
 //    拖滑块途中也照这样跟着画；输出的几何变了才全部逐出。
 //
-// 状态里是 tile（HiResRenderState.tiles）。1、2 里整张图都在视口里、每层不超过 2048²，所以每层
-// 就是一个 tile (0, 0)；3 用测试钩子把 tile 调小。
+// 基层固定在 LOD 2（预览边长 400，不按屏幕补），tile 的层是 1 和 0。1、2 里整张图都在视口里、每层不超过
+// 2048²，所以每层就是一个 tile (0, 0)；3、4 用测试钩子把 tile 调小。预加载关着（只看可见的 tile 的行为）。
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -26,17 +27,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/raster_frame.dart';
+import 'package:e4pix/core/geometry/view_transform.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/persistence/asset_store.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/hi_res/hi_res_pyramid.dart';
 import 'package:e4pix/render/hi_res/hi_res_tiles.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
+import 'helpers/viewport_harness.dart' show slowRendersTo;
 
 const int kW = 1600, kH = 1200;
 const kDisplay = Size(100, 75);
@@ -45,12 +47,6 @@ class _Source extends HiResSourceNotifier {
   static ui.Image? image;
   @override
   ui.Image? build() => image;
-}
-
-class _Active extends HiResActiveNotifier {
-  @override
-  bool build() => false;
-  void set(bool v) => state = v;
 }
 
 class _Params extends Notifier<EditDocument?> {
@@ -172,21 +168,18 @@ void main() {
     // 按测试环境的 DPR 找出选中每个层级的缩放
     final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
     final out = p0.chain.outputSize;
-    final full = Size(out.width.toDouble(), out.height.toDouble());
+    final view = ViewTransform(
+      outputSize: Size(out.width.toDouble(), out.height.toDouble()),
+      displaySize: kDisplay,
+    );
     zoomFor = {};
     for (var z = 0.25; z <= 64; z *= 1.25) {
-      zoomFor.putIfAbsent(
-        selectPyramidLevel(
-          zoom: z,
-          devicePixelRatio: dpr,
-          displaySize: kDisplay,
-          fullOutSize: full,
-        ),
-        () => z,
-      );
+      zoomFor.putIfAbsent(view.displayLod(zoom: z, dpr: dpr), () => z);
     }
-    expect(zoomFor.keys, containsAll([1, 2]));
+    expect(zoomFor.keys, containsAll([0, 1, 2]));
+    ViewportRenderNotifier.debugPrefetch = false;
   });
+  tearDownAll(() => ViewportRenderNotifier.debugPrefetch = true);
 
   // 每个用例一个新的 container（新的 HiResRenderNotifier）。不 dispose 旧的：
   // 层级图靠帧回调延迟释放，测试里没有帧
@@ -194,12 +187,14 @@ void main() {
     container = ProviderContainer(
       overrides: [
         hiResSourceProvider.overrideWith(_Source.new),
-        hiResActiveProvider.overrideWith(_Active.new),
+        previewSourceProvider.overrideWith((ref) => _Source.image),
         renderDocumentProvider.overrideWith((ref) => ref.watch(_testParams)),
       ],
     );
     await container.read(shaderRegistryProvider.future);
-    container.listen(hiResRenderProvider, (_, _) {});
+    container.listen(viewportRenderProvider, (_, _) {});
+    // 基层固定在 LOD 2（1600 / 4 = 400）
+    container.read(previewEdgesProvider.notifier).set((idle: 400, dragging: 200, matchScreen: false));
     container.read(hiResDisplaySizeProvider.notifier).set(kDisplay);
   });
 
@@ -223,7 +218,7 @@ void main() {
     var stable = 0;
     for (var i = 0; i < 600; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      final st = container.read(hiResRenderProvider);
+      final st = container.read(viewportRenderProvider);
       final now = st.tiles.entries
           .map((e) => '${e.key}:${identityHashCode(e.value)}')
           .join(',');
@@ -249,7 +244,8 @@ void main() {
   void zoomTo(int level) =>
       container.read(zoomScaleProvider.notifier).set(zoomFor[level]!);
 
-  _Active active() => container.read(hiResActiveProvider.notifier) as _Active;
+  /// 缩回基层够用的倍数（不再需要 tile）
+  void zoomOut() => zoomTo(2);
 
   /// 层级图应当等于按 [want] 直接渲染的结果，并且看得出与 [notWant] 不同（新笔画在）
   Future<void> expectShows(
@@ -271,47 +267,44 @@ void main() {
   }
 
   test('渲染进行中提交新笔画：当前层级和其他已缓存层级都显示新笔画', () async {
-    // 层级 2、1 按 p0 渲染并缓存
+    // 层级 1、0 按 p0 渲染并缓存
     container.read(_testParams.notifier).set(p0);
-    zoomTo(2);
-    active().set(true);
-    await settled(2);
     zoomTo(1);
     await settled(1);
-    // 画面上只留当前层级的 tile；层级 2 的在渲染缓存里（内容是 p0）
-    expect(container.read(hiResRenderProvider).levels, {1});
+    zoomTo(0);
+    await settled(0);
+    // 画面上只留当前层级的 tile；层级 1 的在渲染缓存里（内容是 p0）
+    expect(container.read(viewportRenderProvider).levels, {0});
 
-    // 层级 1 的渲染要持续一段时间，才能在进行中提交新笔画
-    final sw = Stopwatch()..start();
-    (await direct(p1, 1)).dispose();
-    final renderMs = sw.elapsedMilliseconds;
-    expect(renderMs, greaterThan(150), reason: '渲染太快（$renderMs ms），测不到竞态');
+    // 层级 0 的渲染要持续一段时间，才能在进行中提交新笔画（GPU 后端上画得快：拖长）
+    addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+    final renderMs = await slowRendersTo(150, () async => (await direct(p1, 0)).dispose());
+    expect(renderMs, greaterThanOrEqualTo(150), reason: '渲染太快（$renderMs ms），测不到竞态');
 
-    // 画笔画 A：马上开始渲染层级 1（文档变化不等去抖）；渲染进行到三分之一时画笔画 B
+    // 画笔画 A：马上开始渲染层级 0（文档变化不等去抖）；渲染进行到三分之一时画笔画 B
     container.read(_testParams.notifier).set(p1);
     await Future<void>.delayed(Duration(milliseconds: renderMs ~/ 3));
     container.read(_testParams.notifier).set(p2);
 
-    await expectShows(await settled(1), 1, p2, p1, '当前层级 1');
-    zoomTo(2);
-    await expectShows(await settled(2), 2, p2, p0, '之前缓存过的层级 2');
+    await expectShows(await settled(0), 0, p2, p1, '当前层级 0');
+    zoomTo(1);
+    await expectShows(await settled(1), 1, p2, p0, '之前缓存过的层级 1');
   }, timeout: const Timeout(Duration(minutes: 3)));
 
-  test('缩回超清阈值以下时改参数，再放大：不复用旧层级', () async {
+  test('缩回基层够用的倍数时改参数，再放大：不复用旧层级', () async {
     container.read(_testParams.notifier).set(p1);
     zoomTo(1);
-    active().set(true);
     await settled(1);
 
-    // 缩回：层级还要保留 2 s 才逐出；这期间画笔画 B，再放大
-    active().set(false);
+    // 缩回：tile 还要保留 2 s 才逐出；这期间画笔画 B，再放大
+    zoomOut();
     await Future<void>.delayed(const Duration(milliseconds: 100));
-    expect(container.read(hiResRenderProvider).tiles, isNotEmpty, reason: '宽限期里留着');
+    expect(container.read(viewportRenderProvider).tiles, isNotEmpty, reason: '宽限期里留着');
     container.read(_testParams.notifier).set(p2);
-    // 不在超清状态：没有人会来替换它们，旧内容不能盖在预览上
-    expect(container.read(hiResRenderProvider).tiles, isEmpty);
+    // 不需要 tile 的状态：没有人会来替换它们，旧内容不能盖在基层上
+    expect(container.read(viewportRenderProvider).tiles, isEmpty);
     await Future<void>.delayed(const Duration(milliseconds: 300));
-    active().set(true);
+    zoomTo(1);
 
     await expectShows(await settled(1), 1, p2, p1, '层级 1');
   }, timeout: const Timeout(Duration(minutes: 3)));
@@ -348,7 +341,6 @@ void main() {
     container.read(hiResViewportSizeProvider.notifier).set(kDisplay);
     container.read(viewportTransformProvider.notifier).set(view(Offset.zero));
     zoomTo(level);
-    active().set(true);
     final t1 = await settledTiles(level);
     expect(t1.keys.toSet(), first, reason: '只渲染看得见的 tile');
 
@@ -413,7 +405,6 @@ void main() {
       container.read(_testParams.notifier).set(p);
       container.read(hiResViewportSizeProvider.notifier).set(kDisplay);
       zoomTo(level);
-      active().set(true);
       return settledTiles(level);
     }
 
@@ -422,12 +413,12 @@ void main() {
       expect(t1.length, greaterThan(4));
 
       // 记下之后每一次状态：画面上的 tile 一直是齐的
-      final seen = <HiResRenderState>[];
-      final sub = container.listen(hiResRenderProvider, (_, next) => seen.add(next));
+      final seen = <ViewportRenderState>[];
+      final sub = container.listen(viewportRenderProvider, (_, next) => seen.add(next));
       addTearDown(sub.close);
       container.read(_testParams.notifier).set(p2);
-      expect(container.read(hiResRenderProvider).tiles.keys.toSet(), t1.keys.toSet(), reason: '文档变了不逐出');
-      expect(container.read(hiResRenderProvider).complete, isFalse);
+      expect(container.read(viewportRenderProvider).tiles.keys.toSet(), t1.keys.toSet(), reason: '文档变了不逐出');
+      expect(container.read(viewportRenderProvider).complete, isFalse);
       final t2 = await settledTiles(level);
       for (final st in seen) {
         expect(st.tiles.keys.toSet(), t1.keys.toSet(), reason: '中途没有空掉的 tile');
@@ -469,8 +460,8 @@ void main() {
 
     test('拖滑块途中：旧的 tile 留着，跟着画；松手后是最后的值', () async {
       final t1 = await showAll(p1);
-      final seen = <HiResRenderState>[];
-      final sub = container.listen(hiResRenderProvider, (_, next) => seen.add(next));
+      final seen = <ViewportRenderState>[];
+      final sub = container.listen(viewportRenderProvider, (_, next) => seen.add(next));
       addTearDown(sub.close);
       EditDocument exposed(double v) => p1.copyWith(develop: p1.develop.copyWith(exposure: v));
 
@@ -498,25 +489,25 @@ void main() {
       whole.dispose();
     }, timeout: const Timeout(Duration(minutes: 3)));
 
-    test('带着过时的 tile 退出超清：马上逐出，不等 2 s 的宽限', () async {
+    test('带着过时的 tile 缩回去：马上逐出，不等 2 s 的宽限', () async {
       await showAll(p1);
       container.read(_testParams.notifier).set(p2);
-      expect(container.read(hiResRenderProvider).tiles, isNotEmpty, reason: '旧的留着等新的');
-      active().set(false);
-      expect(container.read(hiResRenderProvider).tiles, isEmpty);
-      // 内容是当前的时候退出：留着（宽限）
-      active().set(true);
+      expect(container.read(viewportRenderProvider).tiles, isNotEmpty, reason: '旧的留着等新的');
+      zoomOut();
+      expect(container.read(viewportRenderProvider).tiles, isEmpty);
+      // 内容是当前的时候缩回去：留着（宽限）
+      zoomTo(level);
       await settledTiles(level);
-      active().set(false);
-      expect(container.read(hiResRenderProvider).tiles, isNotEmpty);
+      zoomOut();
+      expect(container.read(viewportRenderProvider).tiles, isNotEmpty);
     }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('可见区域被 tile 盖住、正在画一批时 coveringBatch 给出这一批（整图预览等它）', () async {
-      final n = container.read(hiResRenderProvider.notifier);
+      final n = container.read(viewportRenderProvider.notifier);
       await showAll(p1);
       expect(n.coveringBatch, isNull, reason: '没有在画');
       container.read(_testParams.notifier).set(p2);
-      expect(container.read(hiResRenderProvider).complete, isFalse);
+      expect(container.read(viewportRenderProvider).complete, isFalse);
       final batch = n.coveringBatch;
       expect(batch, isNotNull, reason: '旧的 tile 盖着，新的一批在画');
       await batch;
@@ -530,7 +521,7 @@ void main() {
         geometry: p1.geometry.copyWith(crop: const CropBox(x: 0.1, y: 0.1, width: 0.7, height: 0.7)),
       );
       container.read(_testParams.notifier).set(cropped);
-      expect(container.read(hiResRenderProvider).tiles, isEmpty);
+      expect(container.read(viewportRenderProvider).tiles, isEmpty);
       final t = await settledTiles(level);
       expect(t, isNotEmpty);
     }, timeout: const Timeout(Duration(minutes: 3)));

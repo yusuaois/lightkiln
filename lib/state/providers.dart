@@ -19,7 +19,8 @@ export 'params/sidecar_writer.dart';
 // 渲染
 export 'render/render_state.dart';
 export 'render/quality_state.dart';
-export 'render/hi_res_render_state.dart';
+export 'render/render_scheduler.dart';
+export 'render/viewport_render_state.dart';
 export 'render/hi_res_display_size_state.dart';
 
 // 联机

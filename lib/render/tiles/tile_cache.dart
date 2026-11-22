@@ -47,8 +47,9 @@ enum CachePriority {
   /// 重新上传很便宜
   bulk,
 
-  /// 预加载（源图细一层的层级 `DocRenderExecutor.prewarmFinerLevel`；6h 的预加载）：还没有人看。
-  /// 被取用（[TileCache.get]）之后变成 [normal]
+  /// 预加载（源图细一层的层级 `DocRenderExecutor.prewarmFinerLevel`；视口外一圈的 tile，
+  /// `DocRenderRequest.prefetch`）：还没有人看过，先于看过的条目淘汰。被正式的渲染取用（[TileCache.get]）、
+  /// 或者显示出来（[TileCache.touch] 带 `keep`）之后，它和它的来源变成 [normal]
   prefetch,
 
   normal,
@@ -215,8 +216,8 @@ final class TileCache {
       return null;
     }
     _touch(e, ++_clock, keep);
-    // 预加载的条目有人取用了：之后按平常的条目淘汰
-    if (e.priority == CachePriority.prefetch) e.priority = CachePriority.normal;
+    // 预加载的条目有人取用了：之后按平常的条目淘汰。取用它的是另一次预加载时不算（还是没有人看过）
+    if (e.priority == CachePriority.prefetch && keep != CachePriority.prefetch) e.priority = CachePriority.normal;
     hits[kind] = hitsOf(kind) + 1;
     return e.image.clone();
   }
@@ -245,7 +246,12 @@ final class TileCache {
 
   void _touch(_Entry e, int t, [CachePriority? keep]) {
     e.lastUse = t;
-    if (keep != null && e.priority == CachePriority.transient && keep.index > e.priority.index) e.priority = keep;
+    // 拖动途中算的（transient）、预加载的（prefetch）被更正式的渲染取用：它和它的来源提到那一级
+    if (keep != null &&
+        keep.index > e.priority.index &&
+        (e.priority == CachePriority.transient || e.priority == CachePriority.prefetch)) {
+      e.priority = keep;
+    }
     final deps = e.deps;
     if (deps == null) return;
     for (final k in deps) {
@@ -292,8 +298,23 @@ final class TileCache {
       // 不再变大：放这一张之前要先腾出同样多
       if (stopBelow != null && avail < stopBelow) limit = limit < _bytes ? limit : _bytes;
     }
-    if (!_makeRoom(size, limit, priority)) {
-      refusedByMemory++;
+    // 预加载的条目只用空着的地方和预加载自己那一份（[prefetchShare]）：超过之后不再为它淘汰看过的内容
+    final guest =
+        priority == CachePriority.prefetch && _bytesAt(CachePriority.prefetch) + size > budgetBytes ~/ prefetchShare;
+    final isPrefetch = priority == CachePriority.prefetch;
+    if (!_makeRoom(
+      size,
+      limit,
+      priority,
+      keepHigher: guest,
+      spare: isPrefetch && !guest ? CachePriority.prefetch : null,
+      keepCoverage: isPrefetch,
+    )) {
+      if (isPrefetch && limit >= budgetBytes) {
+        refusedPrefetch++;
+      } else {
+        refusedByMemory++;
+      }
       image.dispose();
       return false;
     }
@@ -303,20 +324,56 @@ final class TileCache {
     return true;
   }
 
-  /// 腾出地方让总量加上 [size] 不超过 [limit]。腾不出来（剩下的都比 [priority] 优先、而且是内存硬下限在限制）
-  /// 时返回 false；平时的预算下总能腾出来
-  bool _makeRoom(int size, int limit, CachePriority priority) {
+  /// 腾出地方让总量加上 [size] 不超过 [limit]。腾不出来（剩下的都比 [priority] 优先，而且是内存硬下限在限制、
+  /// 或者 [keepHigher]）时返回 false；平时的预算下总能腾出来。
+  /// [keepHigher]：不为这个新条目淘汰比它优先的旧条目（超出份额的预加载）。
+  /// [spare]：先不动这一级的条目，别的腾不出来才动（份额之内的预加载：让出地方的是最久没用的普通条目，
+  /// 不是别的预加载条目——否则缓存满了以后预加载的 tile 只能一个换一个，永远只留得下一个）。
+  /// [keepCoverage]：不淘汰画笔覆盖率（预加载的条目：覆盖率按 `bulk` 排在最先淘汰的一档，可它是下一笔、下一次
+  /// 改蒙版要接着画的底，重画一次几百笔；为了「可能会看」的东西把它挤掉不值——手机 N = 500 放大后预加载一圈，
+  /// 覆盖率从 92 MB 掉到 27–54 MB，之后画的第一笔在直方图、蒙版显示、整图预览各自的层上都从头重画）。
+  /// 这时可能腾不出来（返回 false）
+  bool _makeRoom(
+    int size,
+    int limit,
+    CachePriority priority, {
+    bool keepHigher = false,
+    CachePriority? spare,
+    bool keepCoverage = false,
+  }) {
     if (_bytes + size <= limit) return true;
     final order = _map.values.toList()..sort(_evictFirst);
-    final hard = limit < budgetBytes;
-    for (final e in order) {
-      if (_bytes + size <= limit) break;
-      // 内存硬下限下不为了低优先级的新条目淘汰高优先级的旧条目
-      if (hard && e.priority.index > priority.index) continue;
-      _remove(e);
-      evictions++;
+    final hard = limit < budgetBytes || keepHigher;
+    for (final pass in spare == null ? const [0] : const [0, 1]) {
+      for (final e in order) {
+        if (_bytes + size <= limit) break;
+        if (!_map.containsKey((e.kind, e.key))) continue; // 上一遍已经淘汰了
+        // 内存硬下限下不为了低优先级的新条目淘汰高优先级的旧条目
+        if (hard && e.priority.index > priority.index) continue;
+        if (pass == 0 && e.priority == spare) continue;
+        if (keepCoverage && e.kind == CacheKind.coverage) continue;
+        _remove(e);
+        evictions++;
+      }
     }
-    return _bytes + size <= limit || !hard;
+    return _bytes + size <= limit || (!hard && !keepCoverage);
+  }
+
+  /// 预加载的条目（[CachePriority.prefetch]）加起来不超过预算的几分之一时，放新的可以照常淘汰最久没用的普通条目；
+  /// 超过之后只能用空着的地方、或者换掉别的预加载条目（和更低的）。384 MB 时是 48 MB：视口外一圈、前进方向两排的
+  /// 最终 tile（每个 1 MB）放得下，源图细一层的层级（2400 万像素 24.5 MB）也放得下。
+  /// 不设的话，停在一个地方时预加载每换一处视口就放一圈，慢慢把看过的 tile 都挤走（手机 N = 500：平移回看 38 → 190 ms）
+  static const int prefetchShare = 8;
+
+  /// 因为超出预加载的份额、又没有空地方而没有存的次数
+  int refusedPrefetch = 0;
+
+  int _bytesAt(CachePriority p) {
+    var n = 0;
+    for (final e in _map.values) {
+      if (e.priority == p) n += e.bytes;
+    }
+    return n;
   }
 
   /// 先淘汰的排前面：优先级低的；视口外的中间结果（从最远的起）；其余的按最久没用（同样久时离视口远的先走）
@@ -474,6 +531,12 @@ final class TileCache {
   /// 正在画的组件的块最多占预算的几分之一按 [CachePriority.pinned] 留着（最近用过的优先；超出的按普通条目）。
   /// 它在各层、各处都可以有块（整图预览一张、放大后每平移到一处一块），不设上限会把别的都挤掉
   static const int coveragePinShare = 4;
+
+  /// 把组件 [lineage] 记成「正在画的」：用户选中了它所在的局部调整，接下来的笔画多半落在它上面。它的块最后淘汰，
+  /// 别的组件的降到 [CachePriority.bulk]。之后真的在另一个组件上画时，[putCoverage] 照常按笔画数的变化改过去
+  void markPainting(int lineage) {
+    if (lineage != _activeLineage) _setActiveLineage(lineage);
+  }
 
   void _setActiveLineage(int lineage) {
     _activeLineage = lineage;

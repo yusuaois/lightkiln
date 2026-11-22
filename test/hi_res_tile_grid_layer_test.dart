@@ -2,9 +2,10 @@
 //
 // 以前 tile 层自己从整层的图里切瓦片，防抖回调里用到了已经释放的层级图（PLK110 上：
 // `Canvas.drawImageRect called with non-genuine Image`）。阶段 6 子步骤 c 起 tile 由
-// HiResRenderNotifier 渲染，tile 层只画 [HiResRenderState.tiles]；逐出时先从状态里拿掉、帧之后才释放。
+// 预览区的调度（阶段 6 子步骤 h 起是 ViewportRenderNotifier）渲染，tile 层只画 [ViewportRenderState.tiles]；逐出时
+// 先从状态里拿掉、帧之后才释放。
 //
-// 真实的 HiResTileGridLayer；tile 表用一个按 HiResRenderNotifier 的约定逐出 / 释放的替身（不跑渲染）。
+// 真实的 HiResTileGridLayer；tile 表用一个按 ViewportRenderNotifier 的约定逐出 / 释放的替身（不跑渲染）。
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -29,15 +30,15 @@ class _Source extends HiResSourceNotifier {
   ui.Image? build() => image;
 }
 
-/// tile 表的替身：逐出、替换都与 HiResRenderNotifier 一样「先拿掉，帧之后释放」
-class _Tiles extends HiResRenderNotifier {
+/// tile 表的替身：逐出、替换都与 ViewportRenderNotifier 一样「先拿掉，帧之后释放」
+class _Tiles extends ViewportRenderNotifier {
   static Map<TileId, ui.Image> initial = const {};
   @override
-  HiResRenderState build() => HiResRenderState(tiles: initial, complete: true);
+  ViewportRenderState build() => ViewportRenderState(tiles: initial, complete: true);
 
   void replace(Map<TileId, ui.Image> tiles) {
     final old = state.tiles.values.toList();
-    state = HiResRenderState(tiles: tiles, complete: true);
+    state = ViewportRenderState(tiles: tiles, complete: true);
     SchedulerBinding.instance.addPostFrameCallback((_) {
       for (final img in old) {
         img.dispose();
@@ -82,7 +83,7 @@ void main() {
     c = ProviderContainer(
       overrides: [
         hiResSourceProvider.overrideWith(_Source.new),
-        hiResRenderProvider.overrideWith(_Tiles.new),
+        viewportRenderProvider.overrideWith(_Tiles.new),
         // tile 层按文档的输出尺寸摆放 tile（没有文档时不画）
         renderDocumentProvider.overrideWith(
           (ref) => const EditDocument(source: SourceInfo(1600, 1200)),
@@ -124,7 +125,7 @@ void main() {
 
   int alphaAt(Uint8List px, int x, int y) => px[(y * 400 + x) * 4 + 3];
 
-  _Tiles tiles() => c.read(hiResRenderProvider.notifier) as _Tiles;
+  _Tiles tiles() => c.read(viewportRenderProvider.notifier) as _Tiles;
 
   final painted = find.descendant(
     of: find.byType(HiResTileGridLayer),

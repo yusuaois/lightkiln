@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:developer' show Timeline;
 import 'dart:ffi';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -7,6 +9,8 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'gpu_limits.dart';
+import 'graph/gpu_pacer.dart';
+import 'graph/intermediate_format.dart' show debugPassTrace;
 import 'tiles/tile_id.dart';
 
 /// 全尺寸源图的像素：8 位 sRGB 的 RGBA（行优先，alpha 恒为 255），放在 Dart 堆外（阶段 6 子步骤 g「源图分块」）。
@@ -107,6 +111,9 @@ final class SourcePixels implements Finalizable {
     debugLiveCount--;
   }
 
+  /// [upload] 一次拷这么多字节就让出一次界面线程
+  static const int kUploadSliceBytes = 8 << 20;
+
   /// 把 [rect]（源图的像素矩形）那一块上传成一张图（调用方释放）。超过最大纹理边长时抛 [TextureTooLarge]
   Future<ui.Image> upload(TileRect rect) async {
     if (rect.isEmpty || rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height) {
@@ -114,16 +121,32 @@ final class SourcePixels implements Finalizable {
     }
     await GpuLimits.ensureFits(rect.width, rect.height);
     debugUploadedPixels += rect.width * rect.height;
-    final src = bytes;
+    final trace = debugPassTrace;
+    final t0 = trace == null ? 0 : Timeline.now;
     final rowBytes = rect.width * 4;
-    // 引擎建图时会把这份像素拷走；整行整行地拷（一块 2048² 是 16 MB）
+    // 引擎建图时会把这份像素拷走；整行整行地拷（一块 2048² 是 16 MB）。大块分几次拷，中间让出界面线程：
+    // 修饰笔画多的文档一次要上传 1500–2000 万像素（60–80 MB），一口气拷完界面线程要卡 100–200 ms
+    // （帧的 build / raster 时间里看不出来，但这期间一帧也开始不了）
     final block = Uint8List(rowBytes * rect.height);
-    for (var y = 0; y < rect.height; y++) {
-      final s = ((rect.top + y) * width + rect.left) * 4;
-      block.setRange(y * rowBytes, (y + 1) * rowBytes, src, s);
+    final rowsPerSlice = math.max(1, kUploadSliceBytes ~/ rowBytes);
+    for (var y0 = 0; y0 < rect.height; y0 += rowsPerSlice) {
+      if (y0 > 0) {
+        await Future<void>.delayed(Duration.zero);
+        if (_freed) throw StateError('SourcePixels 在上传途中被释放了');
+      }
+      final src = bytes;
+      final y1 = math.min(rect.height, y0 + rowsPerSlice);
+      for (var y = y0; y < y1; y++) {
+        final s = ((rect.top + y) * width + rect.left) * 4;
+        block.setRange(y * rowBytes, (y + 1) * rowBytes, src, s);
+      }
     }
     final done = Completer<ui.Image>();
     ui.decodeImageFromPixels(block, rect.width, rect.height, ui.PixelFormat.rgba8888, done.complete);
-    return checkDecodedSize(await done.future, rect.width, rect.height);
+    final image = checkDecodedSize(await done.future, rect.width, rect.height);
+    trace?.call('upload', t0, Timeline.now, rect.width, rect.height);
+    // 按帧限量：上传也占一点 GPU 的队列
+    GpuPacer.submitted(image, GpuPacer.uploadCost(rect.width, rect.height));
+    return image;
   }
 }

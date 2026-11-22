@@ -1,0 +1,191 @@
+// 调度的随机测试（阶段 6 子步骤 h）：渲染缓存的随机测试（render_cache_random_test.dart）扩展到调度。
+//
+// 在 ProviderContainer 里驱动真的预览区调度（ViewportRenderNotifier：基层、可见的 tile、预加载、让路、取消）、
+// 真的执行器和渲染缓存。对一份文档做随机的序列，每一步随机做一件事：
+//   编辑（调色、降噪 / 锐化、画笔、局部调整、修饰、几何、撤销 / 重做——与缓存的随机测试同一套）；
+//   缩放（换显示的层）、平移（换可见的 tile）；
+//   拖滑块（拖动途中连着改几次，松手）；画笔交互（落下 … 抬起，期间预加载让路）。
+// 每一步之后随机地：不等（上一步还没渲染完就做下一步）、等一小会儿（渲染到一半）、或者等到全部静止。
+// 断言：
+//   ① 静止之后的画面（基层 + 视口里的 tile）与不带缓存的冷渲染**逐位相同**——被打断、过时的结果没有上屏，
+//      留在缓存里的中间结果没有被错用；
+//   ② 任何时刻，画面报告「到齐了」时它显示的一定是当前的文档；
+//   ③ 收场之后没有泄漏的图句柄、没有没结束的渲染、调度器里没有任务、节流器没有悬着的标记。
+// 种子固定（失败时报种子、第几步、做了什么，能原样重放）。步数：SCHEDULE_STEPS（默认 45）× 3 个种子；
+// 主机、Windows GPU、手机（设备套件的 sched 组）都跑。真机上按帧限量默认开着，这里也就连它一起测了。
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/retouch_tools.dart';
+import 'package:e4pix/render/graph/gpu_pacer.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:e4pix/state/providers.dart';
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/random_session.dart';
+import '../../helpers/viewport_harness.dart';
+
+const int _w = 480, _h = 320;
+const int _steps = int.fromEnvironment('SCHEDULE_STEPS', defaultValue: 45);
+
+/// 显示尺寸：缩放 1 时画面占 120×80 个物理像素上下（基层 LOD 2 正好够），放大 2 倍要 LOD 1，4 倍要 LOD 0
+const _display = Size(40, 80 / 3);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late ui.Image image;
+
+  setUpAll(() async {
+    image = await photoLikeSource(_w, _h, sensorNoise: 3);
+    TileLayer.debugTileEdge = 64;
+    TileLayer.debugSingleTileMaxEdge = 96;
+    // 着色器预热要靠真的帧一步一步走，测试里不走（它建的图会被数成泄漏）
+    ViewportRenderNotifier.debugWarmup = false;
+  });
+  tearDownAll(() {
+    TileLayer.debugTileEdge = null;
+    TileLayer.debugSingleTileMaxEdge = null;
+    ViewportRenderNotifier.debugWarmup = true;
+    image.dispose();
+  });
+
+  EditDocument start() {
+    final d = sampleDocs(_w, _h)['locals']!;
+    return d.copyWith(
+      retouch: RetouchStack(
+        layers: [
+          RetouchLayer(
+            id: const NodeId('r_main'),
+            strokes: [
+              RetouchStroke(
+                stroke: strokeOf('s_c0', [const Vec2(120, 90), const Vec2(150, 110)], radius: 12),
+                toolId: 'clone',
+                toolVersion: 1,
+                data: const OffsetToolData(Vec2(90, 40)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> session(int seed) async {
+    // 先跑一遍：进程里共用、不释放的东西（占位的 sampler 图……）不算泄漏
+    final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
+    warm.setDoc(start());
+    warm.view(2);
+    await warm.quiet(what: '预热');
+    await warm.dispose();
+
+    final live = LiveImages(traces: const bool.fromEnvironment('LEAK_TRACES'));
+    addTearDown(live.stop);
+    final runs0 = DocRenderExecutor.debugLiveRuns;
+    final h = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
+    final s = RandomEditSession(seed, start(), w: _w, h: _h);
+    final rnd = math.Random(seed * 7919 + 1);
+    var zoom = 1.0;
+    var center = const Offset(0.5, 0.5);
+    var interrupted = 0, checked = 0, maxTiles = 0;
+
+    String where(int i) =>
+        '种子 $seed，第 $i 步（${s.log.isEmpty ? '开始' : s.log.last}）\n'
+        '最近的操作：${s.log.skip(math.max(0, s.log.length - 14)).join(' → ')}';
+
+    // ② 画面报告「到齐了」时显示的一定是当前的文档
+    String? violation;
+    final sub = h.container.listen(viewportRenderProvider, (_, st) {
+      if (st.complete && !identical(st.shownDoc, h.doc)) violation ??= '画面报告到齐，但显示的不是当前文档（${s.log.length} 个操作之后）';
+    });
+
+    h.setDoc(s.doc);
+    h.view(zoom, center);
+
+    Future<void> check(int i) async {
+      await h.quiet(what: where(i));
+      expect(violation, isNull, reason: where(i));
+      await h.expectShowsCurrent(where(i));
+      maxTiles = math.max(maxTiles, h.state.tiles.length);
+      checked++;
+    }
+
+    for (var i = 1; i <= _steps; i++) {
+      final n = rnd.nextInt(100);
+      if (n < 52) {
+        final before = s.doc;
+        s.step();
+        if (!identical(s.doc, before)) h.setDoc(s.doc);
+      } else if (n < 67) {
+        zoom = const [1.0, 1.4, 2.0, 2.6, 4.0, 5.0][rnd.nextInt(6)];
+        center = Offset(0.2 + 0.6 * rnd.nextDouble(), 0.2 + 0.6 * rnd.nextDouble());
+        s.log.add('缩放 ×$zoom');
+        h.view(zoom, center);
+      } else if (n < 82) {
+        center = Offset(0.15 + 0.7 * rnd.nextDouble(), 0.15 + 0.7 * rnd.nextDouble());
+        s.log.add('平移');
+        h.view(zoom, center);
+      } else if (n < 92) {
+        // 拖滑块：拖动途中连着改几次（预览 / tile 跟着画），松手时是最后的值
+        s.log.add('拖滑块');
+        h.setDragging(true);
+        final base = s.doc;
+        var d = base;
+        for (var k = 0, m = 3 + rnd.nextInt(4); k < m; k++) {
+          d = base.copyWith(develop: base.develop.copyWith(exposure: base.develop.exposure + 0.1 * (k + 1)));
+          h.setDoc(d);
+          await Future<void>.delayed(Duration(milliseconds: rnd.nextInt(45)));
+        }
+        s.commit('拖滑块松手', d);
+        h.setDoc(s.doc);
+        h.setDragging(false);
+      } else {
+        // 画笔交互：落下 … 抬起时提交一笔
+        s.log.add('画笔交互');
+        h.scheduler.interactionBegan();
+        await Future<void>.delayed(Duration(milliseconds: 10 + rnd.nextInt(90)));
+        final before = s.doc;
+        s.brush();
+        if (!identical(s.doc, before)) h.setDoc(s.doc);
+        h.scheduler.interactionEnded();
+      }
+      // 之后：不等 / 等一小会儿（渲染到一半）/ 等到静止再核对
+      final w = rnd.nextInt(100);
+      if (w < 42) {
+        interrupted++;
+      } else if (w < 86) {
+        interrupted++;
+        await Future<void>.delayed(Duration(milliseconds: 1 + rnd.nextInt(80)));
+      } else {
+        await check(i);
+      }
+    }
+    await check(_steps);
+
+    // ③ 收场：没有泄漏
+    sub.close();
+    final scheduler = h.scheduler;
+    await h.dispose();
+    expect(scheduler.debugActiveTasks, 0, reason: '调度器里还有任务');
+    expect(scheduler.debugWaiting, 0, reason: '还有等在检查点上的任务');
+    expect(DocRenderExecutor.debugLiveRuns, runs0, reason: '还有没结束的渲染');
+    expect(GpuPacer.debugOutstanding, 0, reason: '节流器还有悬着的标记');
+    await live.settle();
+    expect(live.created, greaterThan(100));
+    expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放（一共建过 ${live.created} 个）\n${live.describe()}');
+    // ignore: avoid_print
+    print('种子 $seed：$_steps 步，其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，画面上最多 $maxTiles 个 tile；'
+        '建过 ${live.created} 个图句柄');
+  }
+
+  for (final seed in [1, 2, 3]) {
+    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed）：静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+      await session(seed);
+    }, timeout: const Timeout(Duration(minutes: 30)));
+  }
+}

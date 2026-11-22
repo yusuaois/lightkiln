@@ -110,8 +110,25 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
 
   static const double _hitRadius = 14;
 
+  /// 正在画一笔（告诉调度器：预加载让路、重的渲染积在 GPU 上的工作更少）
+  bool _stroking = false;
+  late final RenderScheduler _scheduler = ref.read(renderSchedulerProvider);
+
+  void _setStroking(bool v) {
+    if (_stroking == v) return;
+    _stroking = v;
+    v ? _scheduler.interactionBegan() : _scheduler.interactionEnded();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduler; // dispose 里不能再 ref.read：先取好
+  }
+
   @override
   void dispose() {
+    _setStroking(false);
     _maskViz?.dispose();
     _live.dispose();
     super.dispose();
@@ -257,6 +274,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       return;
     }
     if (_interactionWasBrush) {
+      _setStroking(true);
       _cursorScreen = pos;
       _paintingScreen = [pos];
       final c = _toC(chain, pos);
@@ -350,6 +368,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   }
 
   void _commitBrushStroke(GeometryChain chain) {
+    _setStroking(false);
     final pts = _paintingC;
     _paintingC = null;
     _paintingScreen = null;
@@ -452,7 +471,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   }
 
   Future<void> _renderMask(EditDocument doc, NodeId localId) async {
+    // 整图预览那一档：可见的 tile 在画的时候等它们画完（阶段 6 子步骤 h）
+    final ticket = _scheduler.begin(RenderLane.preview);
     try {
+      await ticket.turn();
+      if (!mounted) return;
       final shaders = ref.read(shaderRegistryProvider).value;
       if (shaders == null) return;
       final image = ref.read(imageNotifierProvider).value;
@@ -473,6 +496,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
           maskLocal: localId,
           source: CanonicalSource(image.uiImage, doc.source),
           outputLod: wholeImageLod(doc, DocPurpose.maskView, 1024),
+          pause: ticket.pause,
         ),
       );
       if (!mounted) {
@@ -490,6 +514,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     } catch (e) {
       debugPrint('[LocalMaskOverlay] mask view failed: $e');
     } finally {
+      ticket.end();
       _maskRendering = false;
       // 渲染期间文档又变了：用最新的再来一次（只在与这次请求不同时）
       if (mounted) {
