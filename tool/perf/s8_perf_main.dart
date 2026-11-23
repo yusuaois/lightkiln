@@ -23,6 +23,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' show Timeline;
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -70,6 +71,80 @@ final String _ns =
 
 /// 跳过的场景编号（逗号分隔），例如 `2,3`：PLK110 上 N ≥ 100 放大到 1:1 时进程会被系统杀掉
 final String _skip = (_cfg['skip'] as String?) ?? const String.fromEnvironment('S8_SKIP');
+
+/// `"undoGapMs": 33`：场景 6 里两次撤销 / 重做之间等多久（默认 0：上一次的预览一出来就做下一次；按住快捷键时
+/// 键盘的重复大约是每 33 ms 一次）
+final int _undoGapMs = (_cfg['undoGapMs'] as int?) ?? const int.fromEnvironment('S8_UNDO_GAP_MS');
+
+/// 直方图每次算完的时刻和它用的文档
+final _histAt = <(int, Object)>[];
+
+/// `"uiProbe": true`（调查用，只在场景 6 里开）：用一串零延时的定时器量界面线程每一次被占住多久。
+/// [watchUiThread] 的 2 ms 定时器在 Windows 上受系统定时器精度影响（精度是 15.6 ms 时每一格都「超过 12 ms」），
+/// 分不清界面线程是真的在忙还是定时器来得晚；零延时的定时器不经过系统定时器。代价是界面线程一直在转，
+/// 所以平时不开
+final bool _uiProbe = (_cfg['uiProbe'] as bool?) ?? const bool.fromEnvironment('S8_UI_PROBE');
+
+/// 界面线程被一个任务连续占住的时段（Timeline 微秒，超过 2 ms 的）
+final _uiBusy = <(int, int)>[];
+bool _uiProbing = false;
+
+void startUiProbe() {
+  if (_uiProbing) return;
+  _uiProbing = true;
+  var last = _now();
+  void tick() {
+    final now = _now();
+    if (now - last > 2000) _uiBusy.add((last, now));
+    last = now;
+    if (_uiProbing) Timer.run(tick);
+  }
+
+  Timer.run(tick);
+}
+
+void stopUiProbe() => _uiProbing = false;
+
+/// [t0, t1] 里的帧「开始得晚」（vsync → 开始 build 超过 4 ms）各是什么原因：`busy` = 这段时间里界面线程被别的
+/// 任务占着（[_uiBusy] 与它重叠 2 ms 以上）；`idle` = 界面线程是空的——这一帧是在两个 vsync 之间才被请求的，
+/// 引擎把它记在上一个 vsync 的时刻上，vsync → 栅格化完成的跨度里含着请求之前的那一段
+Map<String, Object?> lagCauses(int t0, int t1) {
+  var late = 0, busy = 0, idle = 0;
+  final busyMs = <double>[], idleMs = <double>[];
+  for (final f in _timings) {
+    final v = f.timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset;
+    if (v < t0 || v > t1) continue;
+    final b = f.timestampInMicroseconds(ui.FramePhase.buildStart) + _clockOffset;
+    if (b - v <= 4000) continue;
+    late++;
+    var overlap = 0;
+    for (final (x, y) in _uiBusy) {
+      final lo = x > v ? x : v, hi = y < b ? y : b;
+      if (hi > lo) overlap += hi - lo;
+    }
+    if (overlap >= 2000) {
+      busy++;
+      busyMs.add((b - v) / 1000);
+    } else {
+      idle++;
+      idleMs.add((b - v) / 1000);
+    }
+  }
+  final spans = [for (final (x, y) in _uiBusy) if (y >= t0 && x <= t1) (y - x) / 1000.0];
+  return {
+    'lateFrames': late,
+    'lateBecauseUiBusy': busy,
+    'lateWhileUiIdle': idle,
+    'lateBusyLag_p50': _r(_pct(busyMs, .5)),
+    'lateIdleLag_p50': _r(_pct(idleMs, .5)),
+    'lateIdleLag_p90': _r(_pct(idleMs, .9)),
+    'uiTasksOver2ms': spans.length,
+    'uiTask_p50': _r(_pct(spans, .5)),
+    'uiTask_p90': _r(_pct(spans, .9)),
+    'uiTask_max': spans.isEmpty ? null : _r(spans.reduce(math.max)),
+    'uiTaskSumMs': _r(spans.fold(0.0, (a, b) => a + b)),
+  };
+}
 
 /// `"heal40": true`（阶段 6 子步骤 d 的决定留给 h 的验收）：打开之后把文档换成「40 笔修复 + 旋转 90° + 拉直 0.5°」，
 /// 只跑「平移到新区域」这一个场景（[sPanNew]）
@@ -433,6 +508,12 @@ Map<String, Object?> frameStats(int t0, int t1) {
   final build = [for (final f in fs) f.buildDuration.inMicroseconds / 1000.0];
   final raster = [for (final f in fs) f.rasterDuration.inMicroseconds / 1000.0];
   final total = [for (final f in fs) f.totalSpan.inMicroseconds / 1000.0];
+  // vsync → 开始 build（界面线程在忙别的）、build 结束 → 开始栅格化（栅格线程在忙别的）
+  final lag = [for (final f in fs) f.vsyncOverhead.inMicroseconds / 1000.0];
+  final rasterWait = [
+    for (final f in fs)
+      (f.timestampInMicroseconds(ui.FramePhase.rasterStart) - f.timestampInMicroseconds(ui.FramePhase.buildFinish)) / 1000.0,
+  ];
   final budget = 1000 / _refreshRate;
   int over(double ms) => [for (var i = 0; i < fs.length; i++) if (math.max(build[i], raster[i]) > ms) 1].length;
   return {
@@ -440,6 +521,8 @@ Map<String, Object?> frameStats(int t0, int t1) {
     'build_p50': _r(_pct(build, .5)), 'build_p90': _r(_pct(build, .9)), 'build_p99': _r(_pct(build, .99)),
     'raster_p50': _r(_pct(raster, .5)), 'raster_p90': _r(_pct(raster, .9)), 'raster_p99': _r(_pct(raster, .99)),
     'total_p50': _r(_pct(total, .5)), 'total_p90': _r(_pct(total, .9)), 'total_p99': _r(_pct(total, .99)),
+    'vsyncLag_p50': _r(_pct(lag, .5)), 'vsyncLag_p90': _r(_pct(lag, .9)), 'vsyncLag_max': fs.isEmpty ? null : _r(lag.reduce(math.max)),
+    'rasterWait_p50': _r(_pct(rasterWait, .5)), 'rasterWait_p90': _r(_pct(rasterWait, .9)),
     'over16_7': fs.isEmpty ? null : _r(over(16.7) / fs.length),
     'overBudget': fs.isEmpty ? null : _r(over(budget) / fs.length),
     'maxFrame': fs.isEmpty ? null : _r([for (var i = 0; i < fs.length; i++) math.max(build[i], raster[i])].reduce(math.max)),
@@ -675,6 +758,7 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
     SchedulerBinding.instance.scheduleFrame();
   }
   return {'zoom': _r(s), 'firstZoomIncludesHiResSource': true, 'zoomToHiResLevelMs': sharp, 'zoomToSharpFrameMs': sharpMs,
+    'viewport': viewportPerf(c),
     'zoomToSharpOnScreenMs': sharpShown == null ? null : ((sharpShown - tZoom) / 1000).round(), 'hiResLevels': tileState(c).levels, 'hiResTiles': tileState(c).tiles.length};
 });
 
@@ -758,6 +842,17 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
   final commitPreview = await previewWait;
   if (commitPreview != null) _screenMarks['strokeUp'] = (up, _now());
   await sleep(1200);
+  // 抬笔 → 直方图按包含这一笔的文档算完（直方图不在画面上时没有这个数）
+  int? upToHistogram;
+  for (final (t, doc) in _histAt) {
+    if (t < up || doc is! EditDocument) continue;
+    final l = doc.localById(local);
+    final n = l == null ? -1 : l.components.whereType<BrushComponent>().fold(0, (n, b) => n + b.strokes.length);
+    if (n == strokesBefore + 1) {
+      upToHistogram = ((t - up) / 1000).round();
+      break;
+    }
+  }
   final sharpShown = commitSharp == null || sharpChange == 0 ? null : firstFrameDoneAfter(sharpChange);
   // 从选中到这里，哪些光栅化重画了一个组件的大半笔画（时间相对抬笔）
   final bigRasters = strokeRastersBetween(tSelect, _now(), up);
@@ -779,6 +874,7 @@ Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz
     'events': eventTimes.length, 'dispatchLag_p50': _r(_pct(lagMs, .5)), 'dispatchLag_p90': _r(_pct(lagMs, .9)),
     'latency_p50': _r(_pct(lat, .5)), 'latency_p90': _r(_pct(lat, .9)), 'latency_p99': _r(_pct(lat, .99)),
     'upToPreviewMs': commitPreview, 'upToHiResMs': commitSharp, 'workUpToSharp': workUpToSharp,
+    'upToHistogramMs': upToHistogram, 'histogramsAfterUp': _histAt.where((e) => e.$1 >= up).length,
     'upToHiResOnScreenMs': sharpShown == null ? null : ((sharpShown - up) / 1000).round(),
     'selectToUpMs': ((up - tSelect) / 1000).round(), 'bigStrokeRasters': bigRasters,
     'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
@@ -859,12 +955,25 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
     await sleep(200);
   }
 
-  // 拖曝光 2 s：超清的画面换了几次（tile 的图换了才算）、整图预览更新了几次
+  // 拖曝光 2 s：超清的画面换了几次（tile 的图换了才算）、整图预览更新了几次。
+  // 先停 2.5 s：空闲时把粗一层的中间结果备好（之前紧跟在撤销 / 重做后面开始拖，备不上——用户也总要先找到滑块）
+  await sleep(2500);
+  final viewportBeforeDrag = viewportPerf(c);
   final g0 = _gen;
   var hiUpdates = 0;
   var lastTiles = tileState(c).tiles;
+  // 拖动开始 → tile 第一次换（拖滑块时粗一层的话，第一批要把粗一层的中间结果现算出来）；各次更新之间的间隔
+  int? firstUpdateMs;
+  final updateAt = <int>[];
+  final dragLevels = <int>{};
+  final tDrag = _now();
   final closeSub = listenTiles(c, (tiles) {
-    if (tiles.isNotEmpty && !identical(tiles, lastTiles)) hiUpdates++;
+    if (tiles.isNotEmpty && !identical(tiles, lastTiles)) {
+      hiUpdates++;
+      firstUpdateMs ??= ((_now() - tDrag) / 1000).round();
+      updateAt.add(_now());
+      dragLevels.addAll(tileState(c).levels);
+    }
     lastTiles = tiles;
   });
   c.read(isUserDraggingSliderProvider.notifier).set(true);
@@ -880,6 +989,13 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
   final previewsDuringDrag = _gen - g0;
   final hiDuringDrag = hiUpdates;
   final emptyDuringDrag = tileState(c).tiles.isEmpty;
+  final firstDragUpdateMs = firstUpdateMs;
+  final levelsDuringDrag = dragLevels.toList()..sort();
+  final dragGaps = [for (var i = 1; i < updateAt.length; i++) (updateAt[i] - updateAt[i - 1]) / 1000.0];
+  final dragFrames = frameStats(tDrag, _now());
+  // 拖动开始前这一刻视口的状态（粗一层备好了没有）、拖动途中的渲染工作（时间线只留开头的一段）
+  final dragWork = workBetween(tDrag, _now());
+  final dragEvents = eventsBetween(tDrag, tDrag + 1500000);
   final release = await sharpAfter(() {
     docs.edit((d) => d.copyWith(develop: dev.copyWith(exposure: 0.1)));
     c.read(isUserDraggingSliderProvider.notifier).set(false);
@@ -917,6 +1033,10 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
     'redoToSharpMs': redo, 'redoToSharp_med': med(redo),
     'dragMs': dragMs, 'hiResUpdatesDuringDrag': hiDuringDrag, 'previewRendersDuringDrag': previewsDuringDrag,
     'hiResEmptyAtDragEnd': emptyDuringDrag, 'releaseToSharpMs': release,
+    'dragFirstUpdateMs': firstDragUpdateMs, 'dragLevels': levelsDuringDrag,
+    'dragUpdateGap_p50': _r(_pct(dragGaps, .5)), 'dragUpdateGap_p90': _r(_pct(dragGaps, .9)),
+    'dragMaxFrame': dragFrames['maxFrame'], 'dragMaxTotal': dragFrames['maxTotal'], 'dragTotal_p90': dragFrames['total_p90'],
+    'dragWork': dragWork, 'dragEvents': dragEvents, 'viewportBeforeDrag': viewportBeforeDrag,
     'onScreen': {
       'panNew': shown(0, 3, 2), 'panBack': shown(1, 3, 2), 'slider': shown(6, 3), 'sliderBack': screen[9],
       'undo': shown(10, 3), 'redo': shown(13, 3), 'release': screen[16],
@@ -926,6 +1046,7 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
     // 17 预加载过的地方，18 / 19 预加载进行中平移回去 / 改曝光
     'shots': shotDetail,
     'hiResTiles': tileState(c).tiles.length,
+    'viewport': viewportPerf(c),
     ...?cacheStats(c),
   };
 });
@@ -966,18 +1087,39 @@ Future<Map<String, Object?>> s6UndoRedo() async {
   }
   return scenario('6_undo_redo_20x', () async {
     final undo = <int?>[], redo = <int?>[];
+    if (_uiProbe) startUiProbe();
+    await sleep(50);
+    final t0 = _now();
+    // 撤销 / 重做这一下同步占了界面线程多久（文档换了、各处的监听跑完）
+    final syncMs = <double>[];
     for (var i = 0; i < 20; i++) {
       final g0 = _gen;
+      final a = _now();
       c.read(documentProvider.notifier).undo();
+      syncMs.add((_now() - a) / 1000);
       undo.add(await nextPreview(g0));
+      if (_undoGapMs > 0) await sleep(_undoGapMs);
     }
     for (var i = 0; i < 20; i++) {
       final g0 = _gen;
+      final a = _now();
       c.read(documentProvider.notifier).redo();
+      syncMs.add((_now() - a) / 1000);
       redo.add(await nextPreview(g0));
+      if (_undoGapMs > 0) await sleep(_undoGapMs);
     }
     List<double> ms(List<int?> v) => [for (final x in v) if (x != null) x.toDouble()];
+    final tEnd = _now();
+    Map<String, Object?> causes = const {};
+    if (_uiProbe) {
+      // 帧的时间是成批报的：等它们到了再归因，然后停掉探针
+      await sleep(1500);
+      causes = lagCauses(t0, tEnd);
+      stopUiProbe();
+    }
     return {
+      'undoSync_p50': _r(_pct(syncMs, .5)), 'undoSync_p90': _r(_pct(syncMs, .9)), 'undoGapMs': _undoGapMs,
+      ...uiGapsBetween(t0, tEnd), ...causes,
       'undo_p50': _r(_pct(ms(undo), .5)), 'undo_p90': _r(_pct(ms(undo), .9)), 'undo_max': _r(ms(undo).fold(0.0, math.max)),
       'redo_p50': _r(_pct(ms(redo), .5)), 'redo_p90': _r(_pct(ms(redo), .9)), 'redo_max': _r(ms(redo).fold(0.0, math.max)),
       'timeouts': undo.where((x) => x == null).length + redo.where((x) => x == null).length,
@@ -1089,8 +1231,21 @@ Future<void> runFor(String label) async {
   out({'n': label, ...await s6UndoRedo(), ...?cacheStats(c)});
 }
 
+/// Windows 的定时器默认 15.6 ms 一格（别的程序把系统的定时器精度调高时才是 1 ms）：脚本里「等到……」是每 5 ms
+/// 看一次，一格 15.6 ms 的时候所有短于它的时间都量成 15–16 ms（2026-11-23：同一份代码的「撤销 → 预览」一次量到
+/// 6–7 ms、一次 15 ms，只因为后台开没开着调高精度的程序）。这里把精度固定调到 1 ms
+void raiseTimerResolution() {
+  if (!Platform.isWindows) return;
+  try {
+    ffi.DynamicLibrary.open('winmm.dll').lookupFunction<ffi.Uint32 Function(ffi.Uint32), int Function(int)>(
+      'timeBeginPeriod',
+    )(1);
+  } catch (_) {}
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  raiseTimerResolution();
   applyPerfSwitches(_cfg);
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
@@ -1102,6 +1257,7 @@ Future<void> main() async {
   SchedulerBinding.instance.addTimingsCallback(_timings.addAll);
   watchUiThread();
   debugPassTrace = (what, t0, t1, w, h) => _passes.add((what, t0, t1, w, h));
+  hookHistogram((doc) => _histAt.add((_now(), doc)));
   Timer.periodic(const Duration(milliseconds: 100), (_) {
     _rss.add((_now(), ProcessInfo.currentRss));
   });

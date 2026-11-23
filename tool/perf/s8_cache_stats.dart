@@ -2,12 +2,15 @@
 //
 // 在更早的代码树里跑同一份 s8_perf_main.dart 作基线时，把这个文件换成那棵树的写法：
 // - 阶段 6 子步骤 g 之前没有渲染缓存：`cacheStats` 返回 null、`applyPerfSwitches` 是空函数；
-// - 子步骤 h 之前 tile 的状态在 `hiResRenderProvider`（`tileState` / `listenTiles` 照下面的样子读它）。
+// - 子步骤 h 之前 tile 的状态在 `hiResRenderProvider`（`tileState` / `listenTiles` 照下面的样子读它）；
+// - 子步骤 h 的收尾之前没有「拖滑块时粗一层」「预加载按 tile 耗时自动关」：`viewportPerf` 返回空表，
+//   `hookHistogram` 要在那棵树的 histogram_panel.dart 里补同名的钩子（或者留成空函数：那一列就是空的）。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/histogram_panel.dart';
 
 /// 对照用的开关。基线的替身里是空函数。[cfg] 是运行时配置（`S8_WORK/config.json`），里面的值盖过编译时的
 /// - `--dart-define=S8_NO_YIELD=true` / `"noYield": true`：整图预览不让超清先画
@@ -23,6 +26,13 @@ void applyPerfSwitches([Map<String, Object?> cfg = const {}]) {
   // `"prefetch": false`：关掉预加载（对照）
   // ignore: invalid_use_of_visible_for_testing_member
   if (cfg['prefetch'] is bool) ViewportRenderNotifier.debugPrefetch = cfg['prefetch'] as bool;
+  // `"dragCoarse": true / false`：拖滑块途中 tile 粗一层（默认按平台：Android 开）
+  if (cfg['dragCoarse'] is bool) ViewportRenderNotifier.dragCoarserTiles = cfg['dragCoarse'] as bool;
+  // `"ringMaxTileMs": 40`：新画一个 tile 超过这么久就不预加载视口外那一圈（-1 = 不设上限）
+  if (cfg['ringMaxTileMs'] is num) {
+    final v = (cfg['ringMaxTileMs'] as num).toDouble();
+    ViewportRenderNotifier.prefetchMaxTileMs = v < 0 ? double.infinity : v;
+  }
   final mb = (cfg['cacheMB'] as int?) ?? const int.fromEnvironment('S8_CACHE_MB');
   // ignore: invalid_use_of_visible_for_testing_member
   if (mb > 0) TileCache.debugDefaultBudgetBytes = mb << 20;
@@ -44,6 +54,33 @@ void applyPerfSwitches([Map<String, Object?> cfg = const {}]) {
 void Function() listenTiles(ProviderContainer c, void Function(Map<Object, Object> tiles) onTiles) {
   final sub = c.listen(viewportRenderProvider.select((s) => s.tiles), (_, next) => onTiles(next));
   return sub.close;
+}
+
+/// 视口的调度量到的东西：新画一个 tile 的耗时（预加载自动关的依据）、最近一次预加载是不是跳过了那一圈、
+/// 画了几个；每次量到的值（来源 fill = 补画新露出来的 tile，ring = 预加载的一侧）
+Map<String, Object?> viewportPerf(ProviderContainer c) {
+  final n = c.read(viewportRenderProvider.notifier);
+  double? r(double? v) => v == null ? null : double.parse(v.toStringAsFixed(1));
+  return {
+    'tileMs': r(n.prefetchTileMs),
+    'ringMaxTileMs': ViewportRenderNotifier.prefetchMaxTileMs.isFinite ? ViewportRenderNotifier.prefetchMaxTileMs : null,
+    // ignore: invalid_use_of_visible_for_testing_member
+    'ringSkipped': n.debugRingSkipped,
+    // ignore: invalid_use_of_visible_for_testing_member
+    'prefetched': n.debugPrefetched,
+    // ignore: invalid_use_of_visible_for_testing_member
+    'tileCosts': [for (final t in n.debugTileCosts) '${t.from} ${t.tiles}×${r(t.ms)}'],
+    // 最近一次空闲时为「拖滑块时粗一层」备了几个 tile 的中间结果、用了多久
+    // ignore: invalid_use_of_visible_for_testing_member
+    'coarsePrewarm': '${n.debugCoarsePrewarm.tiles} 个 / ${n.debugCoarsePrewarm.ms} ms',
+    'dragCoarse': ViewportRenderNotifier.dragCoarserTiles,
+  };
+}
+
+/// 直方图每按一份文档算完、换上去时调用 [onComputed]
+void hookHistogram(void Function(Object doc) onComputed) {
+  // ignore: invalid_use_of_visible_for_testing_member
+  LiveHistogramPanel.debugOnComputed = onComputed;
 }
 
 Map<String, Object?>? cacheStats(ProviderContainer c) {
