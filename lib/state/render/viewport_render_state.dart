@@ -1337,14 +1337,18 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           stored += await ex.prefetchTiles(req, strip, stats: stats);
           finished = true;
         } finally {
-          // 被打断的一侧：已经超过上限的才算数（很贵的文档里每一侧都画不完就被下一个操作打断，不记的话永远量不到、
-          // 每次空闲都白画一段）；没超过的不算（刚开始就被打断，量到的不是一个 tile 的耗时）
-          final ms = stats.renderTime.inMicroseconds / 1000 / math.max(1, stats.rendered);
+          // 被打断的一侧：估出来「画完的话平均每个 tile 要多久」已经超过上限的才算数（很贵的文档里每一侧都画不完
+          // 就被下一个操作打断，不记的话永远量不到、每次空闲都白画一段）。估法见 `TileBatchStats.estimatedMsPerTile`：
+          // 一侧的准备（合用的覆盖率，N = 500 时两三百毫秒）都在第一个 tile 之前，按「用掉的时间 ÷ 画完的个数」算的话，
+          // 刚开始就被打断的一侧会被当成太贵，把那一圈关掉 20 s（6i 在手机上量到的：四轮里四轮如此）
           if (finished) {
             _noteTileCost(stats, ring: true);
-          } else if (ms > prefetchMaxTileMs) {
-            prefetchTileMs = math.max(prefetchTileMs ?? 0, ms);
-            _ringMeasuredAt = DateTime.now();
+          } else {
+            final ms = stats.estimatedMsPerTile(strip.length);
+            if (ms > prefetchMaxTileMs) {
+              prefetchTileMs = math.max(prefetchTileMs ?? 0, ms);
+              _ringMeasuredAt = DateTime.now();
+            }
           }
         }
         keepShown();

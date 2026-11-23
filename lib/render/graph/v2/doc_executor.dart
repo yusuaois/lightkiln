@@ -166,8 +166,25 @@ class TileBatchStats {
   /// （按帧限量开着时含等 GPU 做完；不含在检查点上给更高优先级让路的等待）
   Duration renderTime = Duration.zero;
 
+  /// 第一个 tile 画完时用掉的时间（同样的口径）；一个都没画完时为 null。一批的准备（规范层的区域、整批合用的
+  /// 画笔覆盖率）都算在第一个 tile 之前，所以它通常比后面每个 tile 的耗时大得多
+  Duration? firstTileTime;
+
   /// 平均每个 tile 的毫秒数；一个都没画时为 null
   double? get msPerTile => rendered == 0 ? null : renderTime.inMicroseconds / 1000 / rendered;
+
+  /// 这一批如果没有被打断、把 [total] 个 tile 都画完，平均每个 tile 大约多少毫秒——给中途被打断的批用。
+  /// 画完两个以上时：后面每个 tile 的耗时 + 摊到 [total] 个 tile 上的准备时间；不到两个时分不出准备和单个 tile，
+  /// 按下界算（已经用掉的时间摊到 [total] 个上）。不能用「已经用掉的时间 ÷ 画完的个数」：准备的时间全压在
+  /// 头一个 tile 上，刚画完一个就被打断的批会被估成实际的好几倍
+  double estimatedMsPerTile(int total) {
+    final t = renderTime.inMicroseconds / 1000, n = math.max(1, total);
+    final first = firstTileTime;
+    if (rendered < 2 || first == null) return t / n;
+    final f = first.inMicroseconds / 1000;
+    final steady = (t - f) / (rendered - 1);
+    return steady + math.max(0.0, f - steady) / n;
+  }
 }
 
 /// 渲染被 [DocRenderRequest.isCancelled] 取消
@@ -726,7 +743,12 @@ class DocRenderExecutor {
               run.linkOutput(kind, key, p.nodes, rect, layer.bounds);
             }
             count++;
-            stats?.rendered++;
+            if (stats != null) {
+              stats.rendered++;
+              stats.firstTileTime ??= Duration(
+                microseconds: math.max(0, clock.elapsedMicroseconds - (run.pausedUs - pausedBefore)),
+              );
+            }
             if (prefetchOnly) {
               // 预加载：图已经归缓存了，只报一声。缓存没有收（预加载的份额满了、又没有空地方）：后面的也不用画了
               if (!cache!.contains(kind, key!)) break;

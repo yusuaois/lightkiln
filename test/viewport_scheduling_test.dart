@@ -699,6 +699,24 @@ void main() {
     final probeDefault = ViewportRenderNotifier.ringProbeInterval;
     tearDown(() => ViewportRenderNotifier.ringProbeInterval = probeDefault);
 
+    test('被打断的一侧怎么估：准备的时间摊到整侧上，不压在头一个 tile 上', () {
+      TileBatchStats stats({required int rendered, required int ms, int? firstMs}) => TileBatchStats()
+        ..rendered = rendered
+        ..renderTime = Duration(milliseconds: ms)
+        ..firstTileTime = firstMs == null ? null : Duration(milliseconds: firstMs);
+      // 还在准备（覆盖率）就被打断：用掉的时间摊到整侧
+      expect(stats(rendered: 0, ms: 300).estimatedMsPerTile(6), closeTo(50, 0.01));
+      // 刚画完头一个（准备 270 + 一个 tile 60）：分不出准备和单个 tile，仍按下界
+      expect(stats(rendered: 1, ms: 330, firstMs: 330).estimatedMsPerTile(6), closeTo(55, 0.01));
+      // 画完三个：后面每个 60，准备 240 摊到 6 个上 → 100（按「用掉的 ÷ 画完的」是 140，超过 120 的上限）
+      expect(stats(rendered: 3, ms: 420, firstMs: 300).estimatedMsPerTile(6), closeTo(100, 0.01));
+      // 真的贵的文档（准备 700，每个 70）：画完两个时就估得出超过上限
+      expect(stats(rendered: 2, ms: 840, firstMs: 770).estimatedMsPerTile(6), greaterThan(120));
+      // 画完了的一侧：两种算法相同
+      final done = stats(rendered: 6, ms: 600, firstMs: 300);
+      expect(done.estimatedMsPerTile(6), closeTo(done.msPerTile!, 0.01));
+    });
+
     test('预加载每画完一侧量一次每个 tile 的耗时；补画的批只记下来备查；替换、拖动途中的批不记', () async {
       final h = await harness();
       h.setDoc(doc);
