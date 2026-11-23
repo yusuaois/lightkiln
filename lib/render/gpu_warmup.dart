@@ -136,6 +136,23 @@ List<(String, Future<void> Function())> buildWarmupTasks({
           r.dispose();
         },
       ),
+    // 蒙版显示：`mask_compose.frag` 只在把蒙版画成图时用（6i 起出效果时蒙版在 local_apply 里折叠）
+    (
+      'maskView',
+      () async {
+        final doc = _warmupDocs.firstWhere((d) => d.$1 == 'locals').$2;
+        final r = await executor.render(
+          DocRenderRequest(
+            document: doc,
+            purpose: DocPurpose.maskView,
+            maskLocal: doc.locals.first.id,
+            source: CanonicalSource(sample, doc.source),
+            outputLod: 0,
+          ),
+        );
+        r.dispose();
+      },
+    ),
   ];
 }
 

@@ -15,7 +15,6 @@ extension type const ShaderId(String asset) {
   static const localApply = ShaderId('assets/shaders/core/local_apply.frag');
   static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
   static const maskCompose = ShaderId('assets/shaders/mask/mask_compose.frag');
-  static const rangeMask = ShaderId('assets/shaders/mask/range_mask.frag');
   static const retouchClone = ShaderId('assets/shaders/retouch/clone.frag');
   static const retouchHeal = ShaderId('assets/shaders/retouch/heal.frag');
   static const retouchHistory = ShaderId('assets/shaders/retouch/history.frag');
@@ -34,7 +33,6 @@ extension type const ShaderId(String asset) {
     localApply,
     dabCoverage,
     maskCompose,
-    rangeMask,
     retouchClone,
     retouchHeal,
     retouchHistory,
@@ -59,10 +57,9 @@ const _floatCounts = <String, int>{
   'assets/shaders/denoise_chroma.frag': 28,
   'assets/shaders/core/geometry_warp.frag': 52,
   'assets/shaders/core/pyramid_down.frag': 9,
-  'assets/shaders/core/local_apply.frag': 137,
+  'assets/shaders/core/local_apply.frag': 241,
   'assets/shaders/raster/dab_coverage.frag': 1360,
-  'assets/shaders/mask/mask_compose.frag': 22,
-  'assets/shaders/mask/range_mask.frag': 6,
+  'assets/shaders/mask/mask_compose.frag': 106,
   'assets/shaders/retouch/clone.frag': 20,
   'assets/shaders/retouch/heal.frag': 22,
   'assets/shaders/retouch/history.frag': 9,

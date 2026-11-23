@@ -182,6 +182,8 @@ final class TileKeyer {
   final _developed = <TileRect, int>{};
   final _mask = <(NodeId, TileRect), int>{};
   final _cov = <(NodeId, TileRect), int>{};
+  final _covO = <(NodeId, TileRect), int>{};
+  final _covStrokes = <(NodeId, TileRect), List<Stroke>>{};
 
   /// 规范层（源图 → 降噪 → 修饰层）在 [region]（层的像素；null = 整层）上的内容：底图 + 与它相交的修饰单元
   /// （单元的键已经含它传递依赖的单元）。没有修饰单元碰到的区域就是底图，键与区域无关
@@ -222,18 +224,42 @@ final class TileKeyer {
 
   /// 画笔组件 [c] 给输出矩形 [rect] 的覆盖率的内容：与它的输入区域相交的笔画（文档顺序）的指纹。规范层的
   /// frame 相同、这些笔画相同，那一块覆盖率就相同
-  int coverageKey(BrushComponent c, TileRect rect) => _cov[(c.id, rect)] ??= () {
-    final region = coverageInput(rect);
-    final strokes = strokesIn(c, region?.shift(covBounds.left, covBounds.top));
-    return contentKey([
-      'cov',
-      frameKeyOf(canonFrame),
-      [for (final s in strokes) s.fp],
-    ]);
-  }();
+  int coverageKey(BrushComponent c, TileRect rect) => _cov[(c.id, rect)] ??= contentKey([
+    'cov',
+    frameKeyOf(canonFrame),
+    [for (final s in _strokesFor(c, rect)) s.fp],
+  ]);
 
-  /// 局部调整 [n] 组合好的蒙版在 [rect] 上的结果（`MaskCompose`）。只依赖它自己的组件、几何、LOD、矩形；
-  /// 有明亮度范围组件时还依赖调色之后的图
+  /// 画笔组件 [c] 里与输出矩形 [rect] 的覆盖率输入区域相交的笔画（文档顺序）
+  List<Stroke> _strokesFor(BrushComponent c, TileRect rect) => _covStrokes[(c.id, rect)] ??= strokesIn(
+    c,
+    coverageInput(rect)?.shift(covBounds.left, covBounds.top),
+  );
+
+  /// 画笔组件 [c] 有没有笔画碰到输出矩形 [rect] 读的覆盖率区域。没有的话那一块覆盖率恰好处处为 0
+  /// （外包不与一块区域相交的笔画在那里的贡献恰好是 0），warp 之后也是 0
+  bool brushTouches(BrushComponent c, TileRect rect) => _strokesFor(c, rect).isNotEmpty;
+
+  /// 带纹理的组件 [c]（画笔、栅格）warp 到输出空间、在 [rect] 上的覆盖率（`CoverageWarp` 的结果）。只依赖它自己
+  /// 的内容（画笔：与这个矩形的输入区域相交的笔画）、几何、LOD、矩形——与它的运算方式、不透明度、所在的局部调整
+  /// 的数量 / 反相、别的组件都无关，所以改这些都不让它失效
+  int covOKey(MaskComponent c, TileRect rect) => _covO[(c.id, rect)] ??= contentKey([
+    'covO',
+    geometryKey,
+    outputLod,
+    supersample,
+    _rect(rect),
+    salt,
+    ...switch (c) {
+      BrushComponent() => ['brush', coverageKey(c, rect)],
+      RasterComponent() => ['raster', c.fp],
+      _ => throw ArgumentError('${c.runtimeType} 没有输出空间的覆盖率'),
+    },
+  ]);
+
+  /// 局部调整 [n] 的蒙版在 [rect] 上的内容（`MaskCompose`）。只依赖它自己的组件、几何、LOD、矩形；
+  /// 有明亮度范围组件时还依赖调色之后的图。蒙版显示的结果按它存；出效果时蒙版不是一张图（组件在 `local_apply`
+  /// 里当场折叠），它只是最终结果的键的一部分
   int maskKey(MaskComposeNode n, TileRect rect) => _mask[(n.local.id, rect)] ??= contentKey([
     'mask',
     geometryKey,

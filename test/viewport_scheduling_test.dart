@@ -635,7 +635,8 @@ void main() {
       await h.quiet(what: '放大，空闲');
       final coarse = h.visible(plain, 1);
       expect(h.notifier.debugCoarsePrewarm.tiles, coarse.length, reason: '粗一层可见的 tile 都备了');
-      // 粗一层的 warp 结果、蒙版都在缓存里了（按拖动途中的请求的键）
+      // 粗一层的 warp 结果、组件在输出空间的覆盖率都在缓存里了（按拖动途中的请求的键）。6i 起缓存里放的是
+      // 每个带纹理的组件的覆盖率（`covO:`），蒙版本身不再是一张图
       final keys = DocRenderExecutor(h.shaders).debugKeys(
         DocRenderRequest(
           document: plain,
@@ -646,11 +647,11 @@ void main() {
         ),
         tiles: coarse,
       );
-      final masks = keys.keys.where((k) => k.startsWith('mask:')).toList();
-      expect(masks, isNotEmpty, reason: '样例文档有局部调整');
+      final masks = keys.keys.where((k) => k.startsWith('covO:')).toList();
+      expect(masks, isNotEmpty, reason: '样例文档有带画笔的局部调整');
       for (final e in keys.entries) {
         if (e.key.startsWith('warped:')) expect(cache.contains(CacheKind.warped, e.value), isTrue, reason: e.key);
-        if (e.key.startsWith('mask:')) expect(cache.contains(CacheKind.mask, e.value), isTrue, reason: e.key);
+        if (e.key.startsWith('covO:')) expect(cache.contains(CacheKind.mask, e.value), isTrue, reason: e.key);
       }
 
       // 拖动：每一步只有调色之后的 pass，warp 的结果和蒙版一个都不用再放

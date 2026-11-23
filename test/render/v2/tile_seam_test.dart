@@ -303,12 +303,19 @@ void main() {
       addTearDown(ex.cache!.clear);
       final t = await tiles(doc, 0, executor: ex, ids: [corner]);
       expect(ex.debugStrokesDrawn, 0, reason: '这个 tile 用到的区域里没有笔画');
+      // 6i：没有笔画碰到的 tile 上这个局部调整处处为 0，整个不执行——连空白的覆盖率也不画
+      expect(ex.debugCoverageRegionsDrawn, 0);
       expect(compare(await whole(doc, 0), layer, t).differing, 0);
 
-      // 不用跨次缓存的执行器走同一条路径
+      // 不用跨次缓存的执行器走同一条路径：两个有笔画的 tile（s_b1 的两头）合用一块区域，角上那个不参加
       final plain = DocRenderExecutor(shaders);
-      final center = layer.tiles[layer.tiles.length ~/ 2];
-      final t2 = await tiles(doc, 0, executor: plain, ids: [corner, center]);
+      TileId at(double x, double y) => layer.tiles.firstWhere((id) {
+        final r = layer.rectOf(id);
+        return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+      });
+      final a = at(_w / 2 - 200, _h / 2 - 60), b = at(_w / 2 + 120, _h / 2 - 40);
+      expect(a, isNot(b));
+      final t2 = await tiles(doc, 0, executor: plain, ids: [corner, a, b]);
       expect(plain.debugCoverageRegionsDrawn, 1, reason: '两个 tile 合用一块区域');
       expect(compare(await whole(doc, 0), layer, t2).differing, 0);
     }, timeout: const Timeout(Duration(minutes: 10)));

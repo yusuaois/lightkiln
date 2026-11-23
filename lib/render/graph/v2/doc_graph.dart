@@ -249,7 +249,7 @@ final class AnalyticMaskNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.maskCompose};
 }
 
-/// 明亮度范围：读 Tap.developed
+/// 明亮度范围：读 Tap.developed（折叠时直接读调色之后的图，没有自己的 pass）
 final class RangeMaskNode extends DocNode {
   final NodeId local;
   final LuminanceRangeComponent component;
@@ -260,11 +260,14 @@ final class RangeMaskNode extends DocNode {
   DocNodeKind get kind => DocNodeKind.rangeMask;
   @override
   int get fp => component.fp;
+
+  /// 没有自己的 pass：在蒙版的折叠里求值（`mask_fold.dart`，6i）
   @override
-  Set<ShaderId> get shaders => const {ShaderId.rangeMask};
+  Set<ShaderId> get shaders => const {ShaderId.maskCompose};
 }
 
-/// 按顺序组合一个局部调整的组件（加 / 减 / 交、opacity），再做反相和数量 ══ Tap.mask(id)
+/// 按顺序组合一个局部调整的组件（加 / 减 / 交、opacity），再做反相和数量 ══ Tap.mask(id)。
+/// 蒙版显示时它把蒙版画成一张图；出效果时不单独跑 pass，组件留到 `LocalApply` 里折叠（6i）
 final class MaskComposeNode extends DocNode {
   final LocalAdjustment local;
 
@@ -285,7 +288,8 @@ final class MaskComposeNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.maskCompose};
 }
 
-/// 局部调整的参数效果（`local_apply.frag`）
+/// 局部调整的参数效果（`local_apply.frag`）。蒙版的组件在这个 pass 里当场折叠（`mask_fold.dart`，6i）；
+/// 组件多到一个 pass 放不下时前面几组先用 `mask_compose.frag` 折叠成中间结果
 final class LocalApplyNode extends DocNode {
   final LocalAdjustment local;
   final ParamsEffect effect;
@@ -299,7 +303,7 @@ final class LocalApplyNode extends DocNode {
     for (final e in effect.params.values.entries) Object.hash(e.key, e.value),
   ]);
   @override
-  Set<ShaderId> get shaders => const {ShaderId.localApply};
+  Set<ShaderId> get shaders => const {ShaderId.localApply, ShaderId.maskCompose};
 }
 
 /// 锐化（在 O 里，最后）。半径按 LOD 缩放（§3.5.10）

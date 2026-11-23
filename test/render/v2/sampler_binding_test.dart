@@ -12,10 +12,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/registry/local_params.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/develop_uniforms.dart';
+import 'package:e4pix/render/graph/v2/mask_fold.dart';
 import 'package:e4pix/render/graph/v2/named_uniforms.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/render/tone_curve.dart';
 import 'package:e4pix/render/graph/v2/passes.dart';
 
@@ -117,41 +120,120 @@ void main() {
     }
   });
 
-  test('mask_compose.frag：uPrev、uComp 不对调（subtract：c = prev·(1 − x)）', () async {
-    final prev = await _solidCoverage(0.25);
-    final comp = await _solidCoverage(0.75);
+  // 蒙版的折叠（6i）：三张覆盖率纹理按运算各不相同，任何两张对调结果都不同
+  //   c = 0 → 加 0.25 → 0.25 → 减 0.5 → 0.125 → 交 0.75 → 0.09375
+  //   （0 ↔ 1 对调：0.28；1 ↔ 2 对调：0.031；0 ↔ 2 对调：0.094·… = 0.375·0.25 = 0.094 → 用第四项区分：见下）
+  List<MaskFoldItem> threeTextures(ui.Image a, ui.Image b, ui.Image c) => [
+    MaskFoldItem.texture(a),
+    MaskFoldItem.texture(b, op: MaskOp.subtract),
+    MaskFoldItem.texture(c, op: MaskOp.intersect, opacity: 0.5),
+  ];
+  // 0.25 → 0.25·(1 − 0.5) = 0.125 → 0.125·(1 − 0.5 + 0.5·0.75) = 0.109375
+  const folded = 0.109375;
+
+  test('mask_compose.frag：uCov0 / uCov1 / uCov2 不对调，uDeveloped 读调色之后的图', () async {
+    final a = await _solidCoverage(0.25), b = await _solidCoverage(0.5), c = await _solidCoverage(0.75);
+    const all = ui.Rect.fromLTWH(0, 0, _w * 1.0, _h * 1.0);
     final u = NamedUniforms.of(shaders, ShaderId.maskCompose);
-    u.vec4('uAnalyticA', 0, 0, 0, 0);
-    u.vec4('uAnalyticB', 0, 0, 0, 0);
-    u.vec4('uOutput', 0, 0, 1, 0);
-    u.vec4('uOp', 1, 1, 1, 0);
-    u.vec4('uFinal', 0, 1, 0, 0);
+    bindMaskFold(
+      u,
+      items: threeTextures(a, b, c),
+      rect: const TileRect(0, 0, _w, _h),
+      lodScale: 1,
+      amount: 1,
+      invert: false,
+      placeholder: zero,
+    );
     u.vec2('uSize', _w * 1.0, _h * 1.0);
-    u.sampler('uPrev', prev);
-    u.sampler('uComp', comp);
-    final px = await _draw(const ui.Rect.fromLTWH(0, 0, _w * 1.0, _h * 1.0), u);
-    prev.dispose();
-    comp.dispose();
-    // 0.25·(1 − 0.75) = 0.0625（对调时是 0.75·(1 − 0.25) = 0.5625）
+    u.debugExpectAll(shaderUniformNames[ShaderId.maskCompose]!);
+    final px = await _draw(all, u);
     for (final (x, y) in probes) {
-      expect(_px(px, x, y)[3], closeTo(0.0625 * 255, 2), reason: '($x, $y)');
+      expect(_px(px, x, y)[3], closeTo(folded * 255, 1.5), reason: '($x, $y)');
+    }
+
+    // 明亮度范围（高光：smoothstep(0.25, 1, lum)）读 uDeveloped：白色 → 1；读成别的图（透明 / 0.25 的灰）→ 0
+    final u2 = NamedUniforms.of(shaders, ShaderId.maskCompose);
+    bindMaskFold(
+      u2,
+      items: [
+        MaskFoldItem.range(const LuminanceRangeComponent(id: NodeId('c'), op: MaskOp.add, curve: LumPresetCurve(LumPreset.highlights))),
+      ],
+      rect: const TileRect(0, 0, _w, _h),
+      lodScale: 1,
+      amount: 1,
+      invert: false,
+      placeholder: a,
+      developed: full,
+    );
+    u2.vec2('uSize', _w * 1.0, _h * 1.0);
+    final px2 = await _draw(all, u2);
+    for (final (x, y) in probes) {
+      expect(_px(px2, x, y)[3], 255, reason: '($x, $y)');
+    }
+    for (final i in [a, b, c]) {
+      i.dispose();
     }
   });
 
-  test('local_apply.frag：uInput 读输入、uCoverage 读覆盖率', () async {
-    final u = NamedUniforms.of(shaders, ShaderId.localApply);
-    u.vec2('uSize', _w * 1.0, _h * 1.0);
-    for (final d in localParamDefs) {
-      if (d.uniformName case final n?) u.float(n, n == 'uExposure' ? 1.0 : d.neutral);
+  test('local_apply.frag：uInput 读输入，覆盖率的三张纹理和 uDeveloped 不对调', () async {
+    NamedUniforms bind({required List<MaskFoldItem> items, required ui.Image placeholder, ui.Image? developed}) {
+      final u = NamedUniforms.of(shaders, ShaderId.localApply);
+      u.vec2('uSize', _w * 1.0, _h * 1.0);
+      for (final d in localParamDefs) {
+        if (d.uniformName case final n?) u.float(n, n == 'uExposure' ? 1.0 : d.neutral);
+      }
+      bindToneCurve(u, ToneCurve.identity);
+      bindMaskFold(
+        u,
+        items: items,
+        rect: const TileRect(0, 0, _w, _h),
+        lodScale: 1,
+        amount: 1,
+        invert: false,
+        placeholder: placeholder,
+        developed: developed,
+      );
+      u.sampler('uInput', coord);
+      u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);
+      return u;
     }
-    bindToneCurve(u, ToneCurve.identity);
-    u.sampler('uInput', coord);
-    u.sampler('uCoverage', zero);
-    // 覆盖率为 0：输出 = 输入（对调时读到透明的覆盖率图当输入）
-    final px = await _draw(const ui.Rect.fromLTWH(0, 0, _w * 1.0, _h * 1.0), u);
+
+    const all = ui.Rect.fromLTWH(0, 0, _w * 1.0, _h * 1.0);
+    // 覆盖率为 0：输出 = 输入（uInput 与覆盖率对调时读到透明的图当输入；别的 sampler 绑满的覆盖率，读错了就不是 0）
+    final px = await _draw(all, bind(items: [MaskFoldItem.texture(zero)], placeholder: full, developed: full));
     for (final (x, y) in probes) {
       final p = _px(px, x, y);
       expect([p[0], p[1], p[2]], [x, y, 0x40], reason: '($x, $y)');
+    }
+
+    // 三张覆盖率：效果的强度 = 折叠的结果。从「满覆盖率的输出」反推：out = in + (full − in)·c
+    final a = await _solidCoverage(0.25), b = await _solidCoverage(0.5), c = await _solidCoverage(0.75);
+    final part = await _draw(all, bind(items: threeTextures(a, b, c), placeholder: zero));
+    final whole = await _draw(all, bind(items: [MaskFoldItem.texture(full)], placeholder: zero));
+    for (final (x, y) in probes) {
+      final i = _px(px, x, y), p = _px(part, x, y), w = _px(whole, x, y);
+      for (var ch = 0; ch < 2; ch++) {
+        if ((w[ch] - i[ch]).abs() < 24) continue;
+        expect((p[ch] - i[ch]) / (w[ch] - i[ch]), closeTo(folded, 0.05), reason: '($x, $y) 通道 $ch');
+      }
+    }
+
+    // 明亮度范围读 uDeveloped（白色 → 高光曲线 = 1 → 与满覆盖率相同），不是 uInput
+    final ranged = await _draw(
+      all,
+      bind(
+        items: [
+          MaskFoldItem.range(const LuminanceRangeComponent(id: NodeId('c'), op: MaskOp.add, curve: LumPresetCurve(LumPreset.highlights))),
+        ],
+        placeholder: zero,
+        developed: full,
+      ),
+    );
+    for (final (x, y) in probes) {
+      expect(_px(ranged, x, y), _px(whole, x, y), reason: '($x, $y)');
+    }
+    for (final i in [a, b, c]) {
+      i.dispose();
     }
   });
 

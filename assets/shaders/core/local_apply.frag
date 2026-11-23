@@ -1,11 +1,17 @@
 // local_apply.frag —— 一个局部调整的参数效果（§3.1.6 LocalApply，由 develop_mask.frag 改写）
 //
-// out = mix(in, adjust(in), c)。蒙版已经由 mask_compose.frag 组合好（含 amount、invert），
-// 这里不再有 uMaskType 分支和 1×1 占位纹理。
+// out = mix(in, adjust(in), c)，c = 这个局部调整的蒙版：它的组件在这里**当场折叠**（foldMask，与 mask_compose.frag
+// 逐字相同的一段，architecture test 核对；折叠的定义、uMask / uCompOp / uCompA / uCompB / uOutput 的格式见那个文件），
+// 含 amount、invert。没有「组合好的蒙版」这张中间图：线性 / 径向渐变按位置求值，明亮度范围读调色之后的图，
+// 画笔 / 栅格组件读各自 warp 到输出空间的覆盖率（阶段 6 子步骤 i，shader 审计 P2）。一个局部调整因此是一个 pass；
+// 组件超过一个 pass 的容量（8 个、其中 3 个带纹理）时，前面几组先由 mask_compose.frag 折叠成一张中间结果，
+// 当作第一个带纹理的组件进来。
 //
 // 输入
 //   uInput     上一个节点的图（sRGB 编码，预乘 alpha = 1）
-//   uCoverage  这个局部调整的覆盖率（预乘白色，读 .a），与 uInput 同尺寸
+//   uCov0..2   带纹理的组件的覆盖率（预乘白色，读 .a），与 uInput 同尺寸；FilterQuality.none。不用的绑任意图
+//   uDeveloped 调色之后的图（Tap.developed），与 uInput 同尺寸；明亮度范围组件读它。没有这种组件时绑任意图
+//   uMask、uCompOp[8]、uCompA[8]、uCompB[8]、uOutput  蒙版的折叠（见 mask_compose.frag）
 //   uSize      画布尺寸
 //   uExposure、uTemperatureShift、uTint、uSaturation、uVibrance  局部参数（按名字绑定，名字来自
 //              lib/core/registry/local_params.dart 的 LocalParamDef.uniformName；新增参数 = 在那里加一项 +
@@ -17,8 +23,11 @@
 // 颜色空间：调整在**线性**光里做（sRGB → 线性 → 调整 → 钳到 [0, 1] → sRGB），影调曲线在感知亮度上查表、
 // 按比例作用于线性 RGB；最后在 **sRGB 编码值**上按覆盖率混合。曝光、白平衡、饱和度、自然饱和度与 v1 的
 // develop_mask.frag 相同；影调五项从 shader 审计 E2 / E3 起改用与全局相同的单调曲线。
-// 坐标约定：画布像素中心 = FlutterFragCoord（S1），与两个输入的纹素一一对应。
-// 保护：pow 的底数先钳到 ≥ 0；影调曲线的 Y 下限 1e-6；饱和度的分母 + 1e-4；覆盖率钳到 [0, 1]；输出钳到 [0, 1]。
+// 坐标约定：画布像素中心 = FlutterFragCoord（S1），与各个输入的纹素一一对应（都按最近邻读）。画布是输出层的整层
+// 或其中一个矩形（tile），不缩放；解析蒙版用的 L0 位置 p = 像素中心·2^k + 原点，像素中心先吸附到 floor(p) + 0.5
+// （Impeller 上 FlutterFragCoord 差几个浮点末位，§3.5.22），同一个像素在整层和在 tile 里得到同一个 p。
+// 保护：pow 的底数先钳到 ≥ 0；影调曲线的 Y 下限 1e-6；饱和度的分母 + 1e-4；覆盖率钳到 [0, 1]；输出钳到 [0, 1]；
+// 蒙版折叠的保护见 mask_compose.frag。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -32,11 +41,94 @@ uniform float uSaturation;
 uniform float uVibrance;
 uniform vec4 uTone[32];
 uniform vec2 uToneInfo;
+uniform vec4 uOutput;
+uniform vec4 uMask;
+uniform vec4 uCompOp[8];
+uniform vec4 uCompA[8];
+uniform vec4 uCompB[8];
 
 uniform sampler2D uInput;
-uniform sampler2D uCoverage;
+uniform sampler2D uCov0;
+uniform sampler2D uCov1;
+uniform sampler2D uCov2;
+uniform sampler2D uDeveloped;
 
 out vec4 fragColor;
+
+// ---- 蒙版折叠：mask_compose.frag 与 local_apply.frag 逐字相同（architecture test 核对），
+// Dart 侧是 lib/render/graph/v2/mask_fold.dart ----
+const int MASK_COMPONENTS = 8;
+
+float linearMask(vec2 p, vec4 a) {
+    vec2 s = a.xy;
+    vec2 dir = a.zw - s;
+    float lenSq = dot(dir, dir);
+    if (lenSq < 1e-12) return 0.0;
+    return smoothstep(0.0, 1.0, dot(p - s, dir) / lenSq);
+}
+
+float radialMask(vec2 p, vec4 a, vec4 b) {
+    vec2 local = p - a.xy;
+    local = vec2(b.x * local.x - b.y * local.y, b.y * local.x + b.x * local.y);
+    float rx = max(a.z, 1e-3);
+    float ry = max(a.w, 1e-3);
+    float d = (local.x * local.x) / (rx * rx) + (local.y * local.y) / (ry * ry);
+    float feather = clamp(b.z, 0.0, 1.0);
+    float inside = feather < 1e-6 ? step(d, 1.0) : 1.0 - smoothstep(1.0 - feather, 1.0, d);
+    return b.w > 0.5 ? 1.0 - inside : inside;
+}
+
+float rangeEdgeUp(float lo, float hi, float x) {
+    return hi - lo < 1e-6 ? step(hi, x) : smoothstep(lo, hi, x);
+}
+
+float rangeMask(vec3 developed, vec4 r) {
+    float lum = dot(clamp(developed, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
+    if (r.x < 0.5) return 1.0 - smoothstep(0.0, 0.75, lum);
+    if (r.x < 1.5) return smoothstep(0.0, 0.5, lum) * (1.0 - smoothstep(0.5, 1.0, lum));
+    if (r.x < 2.5) return smoothstep(0.25, 1.0, lum);
+    float f = max(r.w, 0.0);
+    return rangeEdgeUp(r.y - f, r.y, lum) * (1.0 - rangeEdgeUp(r.z, r.z + f, lum));
+}
+
+// p：这个像素的 L0 输出位置；uv：这个像素在各张输入纹理里的坐标（都与画布同尺寸）。
+// 纹理只在用到的那一项里读：一个画笔组件的局部调整每个像素只读一张覆盖率（它的大部分像素覆盖率是 0，
+// local_apply 在那里提前返回——三张覆盖率和调色之后的图都先读出来的话，这条最常走的路要多读三四次纹理，
+// 手机上 1:1 改一次曝光 115 → 160 ms）。都按最近邻读、只有一级 mip，在分支里读没有导数的问题
+float foldMask(vec2 p, vec2 uv) {
+    float c = 0.0;
+    for (int i = 0; i < MASK_COMPONENTS; i++) {
+        if (float(i) >= uMask.x) break;
+        vec4 op = uCompOp[i];
+        float x;
+        if (op.z < 0.5) {
+            x = texture(uCov0, uv).a;
+        } else if (op.z < 1.5) {
+            x = texture(uCov1, uv).a;
+        } else if (op.z < 2.5) {
+            x = texture(uCov2, uv).a;
+        } else if (op.z < 3.5) {
+            x = linearMask(p, uCompA[i]);
+        } else if (op.z < 4.5) {
+            x = radialMask(p, uCompA[i], uCompB[i]);
+        } else {
+            x = rangeMask(texture(uDeveloped, uv).rgb, uCompA[i]);
+        }
+        float o = clamp(op.y, 0.0, 1.0);
+        x = clamp(x, 0.0, 1.0) * o;
+        if (op.x < 0.5) {
+            c = c + (1.0 - c) * x;
+        } else if (op.x < 1.5) {
+            c = c * (1.0 - x);
+        } else {
+            c = c * (1.0 - o + x);
+        }
+        c = clamp(c, 0.0, 1.0);
+    }
+    if (uMask.z > 0.5) c = 1.0 - c;
+    return clamp(c * clamp(uMask.y, 0.0, 1.0), 0.0, 1.0);
+}
+// ---- 蒙版折叠（结束） ----
 
 vec3 srgbToLinear(vec3 c) {
     return mix(c / 12.92,
@@ -116,9 +208,11 @@ vec3 applyLocalParams(vec3 lin) {
 }
 
 void main() {
-    vec2 uv = FlutterFragCoord().xy / max(uSize, vec2(1.0));
+    vec2 fc = floor(FlutterFragCoord().xy) + 0.5;
+    vec2 uv = fc / max(uSize, vec2(1.0));
     vec3 src = texture(uInput, uv).rgb;
-    float c = clamp(texture(uCoverage, uv).a, 0.0, 1.0);
+    vec2 p = fc * uOutput.z + uOutput.xy;
+    float c = foldMask(p, uv);
     if (c <= 0.0) {
         fragColor = vec4(src, 1.0);
         return;

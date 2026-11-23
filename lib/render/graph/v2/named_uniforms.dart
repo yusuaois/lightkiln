@@ -7,7 +7,7 @@ import '../shader_registry.dart';
 ///
 /// sampler 不能用 dart:ui 的 `getImageSampler(name)`：它按运行时 shader 包的反射列表数下标，
 /// Impeller（Vulkan）上这个列表里 sampler 的顺序不是声明顺序，而引擎绑定纹理用的是声明顺序。
-/// 2304FPN6DC 上实测：clone.frag 的 uInput、history.frag 的 uSnapshot、mask_compose.frag 的 uPrev
+/// 2304FPN6DC 上实测：clone.frag 的 uInput、history.frag 的 uSnapshot、mask_compose.frag 的 uPrev（6i 之前的写法）
 /// 按名字查到的下标都是 1（声明在第 0 个），结果是仿制 / 历史画笔读到覆盖率图、蒙版组合的两张图对调；
 /// 按声明顺序的下标绑定则读到正确的图（`test/render/v2/sampler_binding_test.dart`）。flutter_tester /
 /// Skia 上两者相同，S1 ⑤ 只用了单个 sampler 的 shader，所以没有发现。float uniform 在 Vulkan 上
@@ -185,16 +185,23 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uPts', 'uGroups', 'uChunkBox', 'uChunk', 'uLast', 'uTip', 'uOut', 'uPrevRect', 'uPrev',
   ],
   ShaderId.maskCompose: const [
-    'uAnalyticA', 'uAnalyticB', 'uOutput', 'uOp', 'uFinal', 'uSize', 'uPrev', 'uComp',
+    'uOutput', 'uMask', 'uCompOp', 'uCompA', 'uCompB', 'uSize', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped',
   ],
-  ShaderId.rangeMask: const ['uRange', 'uSize', 'uImage'],
   ShaderId.localApply: [
     'uSize',
     for (final d in localParamDefs) ?d.uniformName,
     'uTone',
     'uToneInfo',
+    'uOutput',
+    'uMask',
+    'uCompOp',
+    'uCompA',
+    'uCompB',
     'uInput',
-    'uCoverage',
+    'uCov0',
+    'uCov1',
+    'uCov2',
+    'uDeveloped',
   ],
   ShaderId.retouchClone: const [
     'uOffset', 'uCovFrame', 'uSrcLimit', 'uInRect', 'uValidRect', 'uInput', 'uCoverage',
@@ -218,9 +225,8 @@ const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.sharpenBlur: ['uImage'],
   ShaderId.geometryWarp: ['uInput'],
   ShaderId.dabCoverage: ['uPrev'],
-  ShaderId.maskCompose: ['uPrev', 'uComp'],
-  ShaderId.rangeMask: ['uImage'],
-  ShaderId.localApply: ['uInput', 'uCoverage'],
+  ShaderId.maskCompose: ['uCov0', 'uCov1', 'uCov2', 'uDeveloped'],
+  ShaderId.localApply: ['uInput', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped'],
   ShaderId.retouchClone: ['uInput', 'uCoverage'],
   ShaderId.retouchHeal: ['uInput', 'uCoverage', 'uMembrane', 'uSourceMembrane'],
   ShaderId.retouchHistory: ['uSnapshot', 'uCoverage'],

@@ -31,6 +31,7 @@ import '../intermediate_format.dart';
 import 'detail_kernels.dart';
 import 'doc_graph.dart';
 import 'doc_purposes.dart';
+import 'mask_fold.dart';
 import 'named_uniforms.dart';
 import 'passes.dart';
 import 'warp_pass.dart';
@@ -305,8 +306,10 @@ class DocRenderResult {
 /// **缓存**（[cache]，阶段 6 子步骤 g）：给了 [TileCache] 时，中间结果和最终结果按内容键（[TileKeyer]）存取——
 /// - 最终的 tile / 整层（[CacheKind.finalTile]）：平移回看过的区域、撤销 / 重做、改了又改回来直接命中；
 /// - `warp` 之后（[CacheKind.warped]）：改调色、改局部调整时规范层和几何都不用重算；
-/// - 每个局部调整组合好的蒙版（[CacheKind.mask]）：改调色、改别的局部调整时覆盖率不用重画；键只含与这个
-///   矩形的输入区域相交的笔画，画一笔只让它碰到的 tile 失效；
+/// - 局部调整里每个带纹理的组件（画笔、栅格）warp 到输出空间的覆盖率（[CacheKind.mask]，按输出矩形）：改调色、
+///   改别的局部调整、改这个局部调整的数量 / 反相 / 渐变 / 明亮度范围时覆盖率不用重画、不用重新 warp；键只含与这个
+///   矩形的输入区域相交的笔画，画一笔只让它碰到的 tile 失效。局部调整的蒙版本身不是一张图（6i：它的组件在
+///   `local_apply` 里当场折叠，`mask_fold.dart`），只有蒙版显示（`Tap.mask`）的结果按蒙版的键存；
 /// - 整层的修饰结果（[CacheKind.retouched]，[render]）、修饰层的笔画补丁和修复的膜（按 [RetouchPlan] 的键）、
 ///   降噪后的底图的区域、源图的规范层；
 /// - 画笔覆盖率在规范层的区域（[CacheKind.coverage]）：只当「接着画」的底，画一笔只补画那一笔。
@@ -600,7 +603,6 @@ class DocRenderExecutor {
     try {
       final layer = TileLayer.output(run.chain.outputSize, p.k!);
       final hasWarp = p.nodes.any((n) => n is GeometryWarpNode);
-      final composes = p.nodes.whereType<MaskComposeNode>().toList();
       final todo = <TileRect>[];
       final keys = <(CacheKind, int)>[];
       for (final id in tiles) {
@@ -608,7 +610,7 @@ class DocRenderExecutor {
         final rect = run.withHalo(p.nodes, tile, layer.bounds);
         final mine = [
           if (hasWarp) (CacheKind.warped, run.keys.warpedKey(rect)),
-          for (final n in composes) (CacheKind.mask, run.keys.maskKey(n, rect)),
+          ...run.coverageKeysOn(p.nodes, p.tap, rect),
         ];
         keys.addAll(mine);
         if (!mine.every((k) => cache!.contains(k.$1, k.$2))) todo.add(tile);
@@ -740,7 +742,7 @@ class DocRenderExecutor {
             final image = await detachImage(await run.renderRect(p.nodes, p.tap, rect, layer.bounds));
             if (run.checkpoints) {
               run.store(kind, key!, prefetchOnly ? image : image.clone(), at: rect);
-              run.linkOutput(kind, key, p.nodes, rect, layer.bounds);
+              run.linkOutput(kind, key, p.nodes, p.tap, rect, layer.bounds);
             }
             count++;
             if (stats != null) {
@@ -901,7 +903,7 @@ class DocRenderExecutor {
       final image = await GpuPacer.settled(await detachImage(await run.execute(p.nodes, p.tap)));
       if (key != null) {
         run.store(kind, key, image.clone(), at: layer);
-        run.linkOutput(kind, key, p.nodes, layer!, layer);
+        run.linkOutput(kind, key, p.nodes, p.tap, layer!, layer);
       }
       return result(image);
     } finally {
@@ -1003,8 +1005,10 @@ class DocRenderExecutor {
   }
 
   /// 测试、字段审计用：不渲染、不碰 GPU，给出 [req] 下各个缓存条目的内容键——
-  /// 每个 tile 的最终结果（`final:<tile>`）、`warp` 之后的图（`warped:<tile>`）、各个局部调整的蒙版
-  /// （`mask:<局部调整>:<tile>`）；规范空间的截断点只有 `final`。[tiles] 不给时是这一层的全部 tile。
+  /// 每个 tile 的最终结果（`final:<tile>`）、`warp` 之后的图（`warped:<tile>`）、各个局部调整的蒙版的内容
+  /// （`mask:<局部调整>:<tile>`：蒙版显示的结果按它存，出效果时它只是最终结果的键的一部分）、带纹理的组件在输出
+  /// 空间的覆盖率（`covO:<局部调整>:<组件>:<tile>`，只列这个 tile 上要用的：蒙版在这里处处为 0 的局部调整不执行）；
+  /// 规范空间的截断点只有 `final`。[tiles] 不给时是这一层的全部 tile。
   /// 还没有源点的污点修复不解析（它不进渲染图），LUT 的装载序号按 0 算
   @visibleForTesting
   Map<String, int> debugKeys(DocRenderRequest req, {Iterable<TileId>? tiles}) {
@@ -1021,6 +1025,9 @@ class DocRenderExecutor {
         if (p.nodes.any((n) => n is GeometryWarpNode)) out['warped:$id'] = run.keys.warpedKey(rect);
         for (final n in p.nodes) {
           if (n is MaskComposeNode) out['mask:${n.local.id.value}:$id'] = run.keys.maskKey(n, rect);
+          if (n is CoverageWarpNode && (p.tap.kind == DocTapKind.mask || !run.maskIsZeroOn(n.local, rect))) {
+            out['covO:${n.local.value}:${n.component.id.value}:$id'] = run.keys.covOKey(n.component, rect);
+          }
         }
       }
       return out;
@@ -1212,16 +1219,16 @@ class _RectCheckpoints {
   /// `warp` 之后的图（没有命中时为 null）
   ui.Image? warped;
 
-  /// 命中的蒙版（按局部调整）
-  final masks = <NodeId, ui.Image>{};
+  /// 命中的组件覆盖率（输出空间，按 `CoverageWarp` 节点）
+  final covO = <CoverageWarpNode, ui.Image>{};
 
   void dispose() {
     warped?.dispose();
     warped = null;
-    for (final img in masks.values) {
+    for (final img in covO.values) {
       img.dispose();
     }
-    masks.clear();
+    covO.clear();
   }
 }
 
@@ -1363,19 +1370,62 @@ class _Run {
     _canonDerived.clear();
   }
 
-  /// 最终结果 [key] 的来源：同一个矩形的 `warp` 结果和各个局部调整的蒙版
-  void linkOutput(CacheKind kind, int key, List<DocNode> nodes, TileRect tile, TileRect layer) {
-    // 蒙版显示的结果就是蒙版条目：它的来源在算蒙版时记过了
-    if (kind != CacheKind.finalTile) return;
+  /// 最终结果 [key] 的来源：同一个矩形的 `warp` 结果和各个带纹理的组件在输出空间的覆盖率
+  void linkOutput(CacheKind kind, int key, List<DocNode> nodes, DocTap tap, TileRect tile, TileRect layer) {
     final rect = withHalo(nodes, tile, layer);
     cache!.link(
       [(kind, key)],
       [
-        if (nodes.any((n) => n is GeometryWarpNode)) (CacheKind.warped, keys.warpedKey(rect)),
-        for (final n in nodes)
-          if (n is MaskComposeNode) (CacheKind.mask, keys.maskKey(n, rect)),
+        // 蒙版显示不读图像的 warp 结果（除非有明亮度范围；那时它也不是这个条目的直接来源）
+        if (kind == CacheKind.finalTile && nodes.any((n) => n is GeometryWarpNode))
+          (CacheKind.warped, keys.warpedKey(rect)),
+        ...coverageKeysOn(nodes, tap, rect),
       ],
     );
+  }
+
+  // ── 局部调整在一个矩形上要不要算（6i：覆盖率处处为 0 的不算）──
+
+  final _zeroMemo = <(NodeId, TileRect), bool>{};
+
+  /// 局部调整 [local] 的蒙版在输出矩形 [rect] 上是不是处处为 0：是的话这个矩形上它的节点全部不执行（组件的
+  /// 覆盖率不光栅化、不 warp，`local_apply` 不跑）。
+  ///
+  /// **只许保守**：答 true 时 shader 在这个矩形的每个像素上折叠出来的必须恰好是 0——`local_apply` 对覆盖率为 0 的
+  /// 像素原样输出输入，所以跳过这个 pass 与跑它逐位相同，按 tile 渲染（跳过）与整层渲染（那里通常跳不过）也就相同。
+  /// 判断：折叠从 0 开始，相减、相交不会把 0 变成非 0，所以只要每个「相加」的组件在这里处处为 0，且不反相——
+  /// - 画笔：没有笔画的外包碰到这个矩形读的覆盖率区域（那里的覆盖率恰好是 0，6g；warp 只读那一块）；
+  /// - 线性 / 径向渐变：[MaskFoldItem.isZeroOn]（留了余量）；
+  /// - 栅格、明亮度范围：不判断（算作不为 0）
+  bool maskIsZeroOn(NodeId local, TileRect rect) => _zeroMemo[(local, rect)] ??= () {
+    final n = keys.composeOf(local);
+    if (n.local.invert) return false;
+    final s = lodScale;
+    final l0 = ui.Rect.fromLTRB(rect.left * s, rect.top * s, rect.right * s, rect.bottom * s);
+    for (final c in n.components) {
+      if (c.op != MaskOp.add || c.opacity <= 0) continue;
+      switch (c) {
+        case BrushComponent():
+          if (keys.brushTouches(c, rect)) return false;
+        case LinearGradientComponent() || RadialGradientComponent():
+          if (!MaskFoldItem.gradient(c, chain).isZeroOn(l0)) return false;
+        default:
+          return false;
+      }
+    }
+    return true;
+  }();
+
+  /// 这次渲染在 [rect] 上要用的组件覆盖率（输出空间）的键：蒙版显示时只有那一个局部调整的，出效果时去掉处处为 0
+  /// 的局部调整的
+  List<(CacheKind, int)> coverageKeysOn(List<DocNode> nodes, DocTap tap, TileRect rect) {
+    final maskTap = tap.kind == DocTapKind.mask ? tap.local : null;
+    return [
+      for (final n in nodes)
+        if (n is CoverageWarpNode &&
+            (maskTap == null ? !maskIsZeroOn(n.local, rect) : n.local == maskTap))
+          (CacheKind.mask, keys.covOKey(n.component, rect)),
+    ];
   }
 
   /// 放进缓存（[image] 归缓存）。[at]：输出层（LOD [k]）里的矩形，tile 类的条目给（淘汰时按离视口的远近）
@@ -1516,6 +1566,9 @@ class _Run {
     _ => null,
   };
 
+  /// [n] 属于哪个局部调整（蒙版的节点和它的 `LocalApply`）；别的节点为 null
+  static NodeId? _localOf(DocNode n) => n is LocalApplyNode ? n.local.id : _maskLocalOf(n);
+
   /// 修饰层及之前的节点（源图、降噪、修饰段）的个数
   static int _retouchPrefix(List<DocNode> nodes) {
     var i = 0;
@@ -1600,7 +1653,8 @@ class _Run {
   };
 
   /// 在输出层的矩形 [tile] 上执行输出空间的节点。用上取出来的检查点（[_ck]）：`warp` 之后的图命中时不需要
-  /// 规范层；一个局部调整的蒙版命中时跳过它的组件节点和组合。算出来的 `warp` 结果和蒙版放进缓存
+  /// 规范层；一个组件在输出空间的覆盖率命中时不光栅化、不 warp。算出来的 `warp` 结果和组件覆盖率放进缓存。
+  /// 蒙版在这个矩形上处处为 0 的局部调整整个不执行（[maskIsZeroOn]；蒙版显示除外）
   ///
   /// [wholeRender]：整图渲染（[execute]）——规范层到这里才算（`warp` 之后的图命中时不用算），warp 之后就放掉
   Future<ui.Image> _runRect(
@@ -1622,6 +1676,7 @@ class _Run {
       outRect: tile,
       whole: whole,
       needDeveloped: nodes.any((n) => n is RangeMaskNode),
+      maskTap: maskTap,
     );
     try {
       var start = prefix;
@@ -1638,16 +1693,16 @@ class _Run {
         final n = nodes[i];
         await step();
         if (maskTap != null && !_neededForMask(n, maskTap, maskHasRange)) continue;
-        final local = _maskLocalOf(n);
-        final hit = local == null ? null : ck?.masks[local];
-        if (hit != null) {
-          // 这个局部调整的蒙版已经有了：它的组件节点不用算，到组合节点时直接用
-          if (n is MaskComposeNode) {
-            ck!.masks.remove(local);
-            rr.composed?.dispose();
-            rr.composed = hit;
+        final local = _localOf(n);
+        // 这个局部调整在这个矩形上处处为 0：它的节点都不用执行
+        if (local != null && maskTap == null && maskIsZeroOn(local, rect)) continue;
+        if (n is CoverageWarpNode) {
+          final hit = ck?.covO.remove(n);
+          if (hit != null) {
+            // 这个组件在输出空间的覆盖率已经有了：不光栅化、不 warp
+            rr.putCoverage(n, hit);
+            continue;
           }
-          continue;
         }
         await rr.exec(n);
         if (checkpoints && storeIntermediates) {
@@ -1655,9 +1710,10 @@ class _Run {
           if (n is GeometryWarpNode) {
             rr.image = await detachImage(rr.image!);
             store(CacheKind.warped, keys.warpedKey(rect), rr.image!.clone(), at: rect);
-          } else if (n is MaskComposeNode) {
-            rr.composed = await detachImage(rr.composed!);
-            store(CacheKind.mask, keys.maskKey(n, rect), rr.composed!.clone(), at: rect);
+          } else if (n is CoverageWarpNode) {
+            final img = await detachImage(rr.takeCoverage(n)!);
+            rr.putCoverage(n, img);
+            store(CacheKind.mask, keys.covOKey(n.component, rect), img.clone(), at: rect);
           }
         }
         // 整图：几何之后不再需要规范空间的图
@@ -1690,10 +1746,10 @@ class _Run {
     final c = _ck[rect] = _RectCheckpoints();
     final maskTap = tap.kind == DocTapKind.mask ? tap.local : null;
     for (final n in nodes) {
-      if (n is! MaskComposeNode) continue;
-      if (maskTap != null && n.local.id != maskTap) continue;
-      final hit = fetch(CacheKind.mask, keys.maskKey(n, rect));
-      if (hit != null) c.masks[n.local.id] = hit;
+      if (n is! CoverageWarpNode) continue;
+      if (maskTap == null ? maskIsZeroOn(n.local, rect) : n.local != maskTap) continue;
+      final hit = fetch(CacheKind.mask, keys.covOKey(n.component, rect));
+      if (hit != null) c.covO[n] = hit;
     }
     if (nodes.any((n) => n is GeometryWarpNode)) {
       c.warped = fetch(CacheKind.warped, keys.warpedKey(rect));
@@ -1703,8 +1759,9 @@ class _Run {
 
   /// 按 tile / 按批渲染之前调用：对这次要画的矩形（[tiles]，输出层的像素矩形）
   /// - 有缓存时取出各自用得上的检查点；
-  /// - 把还要算蒙版的矩形需要的覆盖率区域按局部调整合成一块（[_covGroup]），这个局部调整的每个画笔组件在这
-  ///   一块上只光栅化一次，各个矩形的 warp 都读它。
+  /// - 把还要算画笔覆盖率的矩形（这个局部调整在那里不是处处为 0、它的画笔组件在输出空间的覆盖率又没有命中）
+  ///   需要的覆盖率区域按局部调整合成一块（[_covGroup]），这个局部调整的每个画笔组件在这一块上只光栅化一次，
+  ///   各个矩形的 warp 都读它。
   ///
   /// 为什么不按规范空间的 512 网格光栅化再拼（6c 的第一版是这样）：几何需要插值的文档读细一层的规范图，
   /// 一个输出 tile 的原像跨 12–16 个规范 tile；每一笔在它碰到的每个规范 tile 里各画一次。
@@ -1725,10 +1782,16 @@ class _Run {
         if (n is CoverageRasterNode && (maskTap == null || n.local == maskTap)) n.local,
     };
     for (final local in locals) {
+      final brushes = [
+        for (final n in nodes)
+          if (n is CoverageWarpNode && n.local == local && n.component is BrushComponent) n,
+      ];
       TileRect? union;
       var whole = false;
       for (final rect in rects) {
-        if (_ck[rect]?.masks.containsKey(local) ?? false) continue; // 蒙版已经有了，不需要覆盖率
+        if (maskTap == null && maskIsZeroOn(local, rect)) continue; // 这个矩形上处处为 0：不算
+        final hits = _ck[rect]?.covO;
+        if (hits != null && brushes.every(hits.containsKey)) continue; // 输出空间的覆盖率都有了，不需要规范空间的
         if (rect == layer) {
           whole = true; // 整层：读整幅
           break;
@@ -3062,117 +3125,156 @@ class _Run {
     ];
   }
 
-  Future<ui.Image> _range(RangeMaskNode n, ui.Image developed) {
-    final u = NamedUniforms.of(shaders, ShaderId.rangeMask);
-    final (mode, lo, hi, feather) = switch (n.component.curve) {
-      LumPresetCurve(preset: LumPreset.shadows) => (0.0, 0.0, 0.0, 0.0),
-      LumPresetCurve(preset: LumPreset.midtones) => (1.0, 0.0, 0.0, 0.0),
-      LumPresetCurve(preset: LumPreset.highlights) => (2.0, 0.0, 0.0, 0.0),
-      final LumCustomCurve c => (3.0, c.lo, c.hi, c.feather),
-    };
-    u.vec4('uRange', mode, lo, hi, feather);
-    u.vec2('uSize', developed.width.toDouble(), developed.height.toDouble());
-    u.sampler('uImage', developed);
-    u.debugExpectAll(shaderUniformNames[ShaderId.rangeMask]!);
-    return passToImage(u, developed.width, developed.height);
-  }
-
-  /// 按顺序组合一个局部调整的组件。[image] 只用它的尺寸（也当不用的 sampler 的占位）；
-  /// [covO]：已经在输出空间的组件覆盖率（按组件 id），用掉的从里面拿走并释放
-  Future<ui.Image> _compose(
+  /// 局部调整 [n] 的组件折叠成的各项（`mask_fold.dart`）。带纹理的组件从 [covO] 里取（取走，归返回的
+  /// `owned`）。组件超过一个 pass 的容量时，前面几组先各用一个 `mask_compose` 的 pass 折叠成中间结果（8 位），
+  /// 作为下一组的第一项。返回最后一组的项——由调用方的 pass 折叠，连同反相和数量——和这个 pass 画完之后要
+  /// 释放的图。[size] 只用它的尺寸（也当不用的 sampler 的占位）
+  Future<({List<MaskFoldItem> items, List<ui.Image> owned})> _foldItems(
     MaskComposeNode n,
     TileRect rect,
-    ui.Image image,
-    Map<String, ui.Image> covO,
+    ui.Image size,
+    ui.Image? developed,
+    Map<CoverageWarpNode, ui.Image> covO,
   ) async {
-    final w = image.width, h = image.height;
-    ui.Image? prev;
+    final groups = maskFoldGroups(n.components);
+    var owned = <ui.Image>[];
+    ui.Image? partial;
     try {
-      for (var i = 0; i < n.components.length; i++) {
-        final c = n.components[i];
+      for (var g = 0; g < groups.length; g++) {
+        final items = <MaskFoldItem>[if (partial != null) MaskFoldItem.texture(partial)];
+        for (final c in groups[g]) {
+          switch (c) {
+            case BrushComponent() || RasterComponent():
+              final node = covO.keys.firstWhere((k) => k.local == n.local.id && identical(k.component, c));
+              final img = covO.remove(node)!;
+              owned.add(img);
+              items.add(MaskFoldItem.texture(img, op: c.op, opacity: c.opacity));
+            case LinearGradientComponent() || RadialGradientComponent():
+              items.add(MaskFoldItem.gradient(c, chain));
+            case LuminanceRangeComponent():
+              items.add(MaskFoldItem.range(c));
+            case UnknownComponent():
+              break; // 不进图
+          }
+        }
+        if (g == groups.length - 1) {
+          final out = (items: items, owned: owned);
+          owned = const [];
+          partial = null;
+          return out;
+        }
+        // 中间结果：这一组折叠成一张图，不反相、不乘数量
+        ex._ran(DocNodeKind.maskCompose);
         final u = NamedUniforms.of(shaders, ShaderId.maskCompose);
-        final comp = covO.remove(c.id.value);
-        var source = 0.0;
-        var a = (0.0, 0.0, 0.0, 0.0), b = (0.0, 0.0, 0.0, 0.0);
-        switch (c) {
-          case LinearGradientComponent():
-            source = 1;
-            final s = chain.toOutput(c.start), e = chain.toOutput(c.end);
-            if (s != null && e != null) a = (s.x, s.y, e.x, e.y);
-          case RadialGradientComponent():
-            source = 2;
-            final ctr = chain.toOutput(c.center);
-            final sim = chain.similarityAt(c.center);
-            if (ctr != null && sim != null) {
-              a = (ctr.x, ctr.y, sim.scale * c.rx, sim.scale * c.ry);
-              b = (sim.mapAngle(c.rotation), c.feather, c.inverted ? 1 : 0, 0);
-            } else {
-              // 中心映射不到输出（地平线以外）：整幅都在椭圆外
-              a = (-1e9, -1e9, 1, 1);
-              b = (0, c.feather, c.inverted ? 1 : 0, 0);
-            }
-          default:
-            source = 0;
-        }
-        final op = switch (c.op) {
-          MaskOp.add => 0.0,
-          MaskOp.subtract => 1.0,
-          MaskOp.intersect => 2.0,
-        };
-        final last = i == n.components.length - 1;
-        u.vec4('uAnalyticA', a.$1, a.$2, a.$3, a.$4);
-        u.vec4('uAnalyticB', b.$1, b.$2, b.$3, b.$4);
-        // 这个矩形左上角的 L0 位置
-        u.vec4('uOutput', rect.left * lodScale, rect.top * lodScale, lodScale, 0);
-        u.vec4('uOp', op, c.opacity.clamp(0.0, 1.0), prev == null ? 0 : 1, source);
-        u.vec4('uFinal', last ? 1 : 0, n.local.amount.clamp(0.0, 1.0), n.local.invert ? 1 : 0, 0);
-        u.vec2('uSize', w.toDouble(), h.toDouble());
-        u.sampler('uPrev', prev ?? image);
-        u.sampler('uComp', comp ?? image);
+        bindMaskFold(
+          u,
+          items: items,
+          rect: rect,
+          lodScale: lodScale,
+          amount: 1,
+          invert: false,
+          placeholder: size,
+          developed: developed,
+        );
+        u.vec2('uSize', size.width.toDouble(), size.height.toDouble());
         u.debugExpectAll(shaderUniformNames[ShaderId.maskCompose]!);
-        final ui.Image next;
-        try {
-          next = await passToImage(u, w, h);
-        } finally {
-          comp?.dispose();
+        final next = await passToImage(u, size.width, size.height);
+        for (final img in owned) {
+          img.dispose();
         }
-        prev?.dispose();
-        prev = next;
+        owned = [next];
+        partial = next;
       }
-      final out = prev!;
-      prev = null;
-      return out;
+      throw StateError('没有组件的局部调整不进渲染图');
     } finally {
-      prev?.dispose();
+      for (final img in owned) {
+        img.dispose();
+      }
     }
   }
 
-  Future<ui.Image> _apply(LocalApplyNode n, ui.Image input, ui.Image coverage) {
-    final u = NamedUniforms.of(shaders, ShaderId.localApply);
-    u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
-    double param(String key) {
-      final d = localParamDefByKey[key]!;
-      return d.clamp(n.effect.params.valueOf(d.key, neutral: d.neutral));
+  /// 蒙版显示（`Tap.mask`）：局部调整 [n] 的蒙版画成一张图（`mask_compose.frag`，与出效果时同一段折叠）
+  Future<ui.Image> _composeMask(
+    MaskComposeNode n,
+    TileRect rect,
+    ui.Image size,
+    ui.Image? developed,
+    Map<CoverageWarpNode, ui.Image> covO,
+  ) async {
+    final fold = await _foldItems(n, rect, size, developed, covO);
+    try {
+      final u = NamedUniforms.of(shaders, ShaderId.maskCompose);
+      bindMaskFold(
+        u,
+        items: fold.items,
+        rect: rect,
+        lodScale: lodScale,
+        amount: n.local.amount,
+        invert: n.local.invert,
+        placeholder: size,
+        developed: developed,
+      );
+      u.vec2('uSize', size.width.toDouble(), size.height.toDouble());
+      u.debugExpectAll(shaderUniformNames[ShaderId.maskCompose]!);
+      return await passToImage(u, size.width, size.height);
+    } finally {
+      for (final img in fold.owned) {
+        img.dispose();
+      }
     }
+  }
 
-    for (final d in localParamDefs) {
-      if (d.uniformName case final name?) u.float(name, param(d.key));
+  /// 一个局部调整的效果：蒙版 [mask] 的组件在 `local_apply` 里当场折叠（一个 pass；组件多到一个 pass 放不下时
+  /// 前面几组先折叠成中间结果，[_foldItems]）。[rect]：画的矩形（输出层的像素）
+  Future<ui.Image> _apply(
+    LocalApplyNode n,
+    MaskComposeNode mask,
+    TileRect rect,
+    ui.Image input,
+    ui.Image? developed,
+    Map<CoverageWarpNode, ui.Image> covO,
+  ) async {
+    final fold = await _foldItems(mask, rect, input, developed, covO);
+    try {
+      final u = NamedUniforms.of(shaders, ShaderId.localApply);
+      u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
+      double param(String key) {
+        final d = localParamDefByKey[key]!;
+        return d.clamp(n.effect.params.valueOf(d.key, neutral: d.neutral));
+      }
+
+      for (final d in localParamDefs) {
+        if (d.uniformName case final name?) u.float(name, param(d.key));
+      }
+      // 影调五项：与全局同一个函数（ToneCurve）
+      bindToneCurve(
+        u,
+        ToneCurve.of(
+          contrast: param('contrast'),
+          highlights: param('highlights'),
+          shadows: param('shadows'),
+          whites: param('whites'),
+          blacks: param('blacks'),
+        ),
+      );
+      bindMaskFold(
+        u,
+        items: fold.items,
+        rect: rect,
+        lodScale: lodScale,
+        amount: mask.local.amount,
+        invert: mask.local.invert,
+        placeholder: input,
+        developed: developed,
+      );
+      u.sampler('uInput', input);
+      u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);
+      return await passToImage(u, input.width, input.height);
+    } finally {
+      for (final img in fold.owned) {
+        img.dispose();
+      }
     }
-    // 影调五项：与全局同一个函数（ToneCurve）
-    bindToneCurve(
-      u,
-      ToneCurve.of(
-        contrast: param('contrast'),
-        highlights: param('highlights'),
-        shadows: param('shadows'),
-        whites: param('whites'),
-        blacks: param('blacks'),
-      ),
-    );
-    u.sampler('uInput', input);
-    u.sampler('uCoverage', coverage);
-    u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);
-    return passToImage(u, input.width, input.height);
   }
 
   /// 锐化（shader 审计 Q7）：σ = 半径 / 2^k 的离散高斯（§3.5.10 的 LOD 缩放；小 σ 时细节量 ∝ σ²，与旧的 3×3 核
@@ -3252,12 +3354,19 @@ class _RectRun {
   /// 图里有明亮度范围组件：调色之后的图要留一份
   final bool needDeveloped;
 
+  /// 蒙版显示（`Tap.mask`）看的局部调整：它的 `MaskCompose` 把蒙版画成一张图。出效果时为 null——蒙版不单独画，
+  /// 到 `LocalApply` 时当场折叠
+  final NodeId? maskTap;
+
   ui.Image? image;
   ui.Image? developed;
   ui.Image? composed;
 
-  /// 已经在输出空间的组件覆盖率（按组件 id），等着组合
-  final covO = <String, ui.Image>{};
+  /// 已经在输出空间的组件覆盖率（按 `CoverageWarp` 节点），等着折叠
+  final covO = <CoverageWarpNode, ui.Image>{};
+
+  /// 各个局部调整的 `MaskCompose` 节点（它的组件列表）：走到 `LocalApply` 时折叠要用
+  final _compose = <NodeId, MaskComposeNode>{};
 
   _RectRun(
     this.run,
@@ -3265,7 +3374,15 @@ class _RectRun {
     TileRect? outRect,
     required this.whole,
     required this.needDeveloped,
+    this.maskTap,
   }) : outRect = outRect ?? rect;
+
+  void putCoverage(CoverageWarpNode n, ui.Image image) {
+    covO.remove(n)?.dispose();
+    covO[n] = image;
+  }
+
+  ui.Image? takeCoverage(CoverageWarpNode n) => covO.remove(n);
 
   void _setImage(ui.Image v) {
     final old = image;
@@ -3273,15 +3390,18 @@ class _RectRun {
     image = v;
   }
 
-  /// 执行输出空间的一个节点（穷尽的 switch：新增节点种类不处理就编译不过）
+  /// 执行输出空间的一个节点（穷尽的 switch：新增节点种类不处理就编译不过）。
+  /// `debugNodeRuns` 只数真正跑了 pass 的节点：解析蒙版、明亮度范围、覆盖率光栅化没有自己的 pass（在折叠里、在
+  /// `CoverageWarp` 里做），`MaskCompose` 只在把蒙版画成图时算（蒙版显示；组件多到要先折叠中间结果）
   Future<void> exec(DocNode n) async {
-    run.ex._ran(n.kind);
     switch (n) {
       case DocSourceNode() || DocDenoiseNode() || RetouchSegmentNode():
         throw StateError('规范空间的节点由 _Run.prepareCanon 执行：$n');
       case GeometryWarpNode():
+        run.ex._ran(n.kind);
         _setImage(await run._warpImage(n, rect, whole: whole));
       case DocDevelopNode():
+        run.ex._ran(n.kind);
         _setImage(await run._develop(n, image!, rect));
         if (needDeveloped) {
           developed?.dispose();
@@ -3290,25 +3410,26 @@ class _RectRun {
       case CoverageRasterNode():
         break; // 在它的 CoverageWarp 里按这个矩形需要的区域光栅化（_Run._brushCoverage）
       case CoverageWarpNode():
-        final id = n.component.id.value;
-        covO.remove(id)?.dispose();
-        covO[id] = await run._coverageWarp(n, rect, whole: whole);
-      case AnalyticMaskNode():
-        break; // 在 MaskCompose 的 pass 里求值（mask_compose.frag）
-      case RangeMaskNode():
-        final id = n.component.id.value;
-        covO.remove(id)?.dispose();
-        covO[id] = await run._range(n, developed!);
+        run.ex._ran(n.kind);
+        putCoverage(n, await run._coverageWarp(n, rect, whole: whole));
+      case AnalyticMaskNode() || RangeMaskNode():
+        break; // 在折叠里求值（mask_fold.dart：渐变按位置，明亮度范围读调色之后的图）
       case MaskComposeNode():
-        final out = await run._compose(n, rect, image!, covO);
-        composed?.dispose();
-        composed = out;
+        _compose[n.local.id] = n;
+        if (n.local.id == maskTap) {
+          // 蒙版显示：把蒙版画成一张图
+          run.ex._ran(n.kind);
+          final out = await run._composeMask(n, rect, image!, developed, covO);
+          composed?.dispose();
+          composed = out;
+        }
       case LocalApplyNode():
-        _setImage(await run._apply(n, image!, composed!));
-        composed?.dispose();
-        composed = null;
+        // 蒙版的组件在这个 pass 里当场折叠
+        run.ex._ran(n.kind);
+        _setImage(await run._apply(n, _compose[n.local.id]!, rect, image!, developed, covO));
       case DocSharpenNode():
         // 读 [rect]（带 halo），只画 [outRect]
+        run.ex._ran(n.kind);
         _setImage(await run._sharpen(n, image!, rect, outRect));
     }
   }

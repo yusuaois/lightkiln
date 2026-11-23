@@ -2,7 +2,10 @@
 //
 // 判据：
 // - 计数：按「执行了哪些节点 / 画了几个 tile / 算了几块补丁 / 往覆盖率上画了几笔」数（DocRenderExecutor 的
-//   debugNodeRuns 等），不靠计时；
+//   debugNodeRuns 等），不靠计时。阶段 6 子步骤 i 起只数真正跑了 pass 的节点：局部调整的蒙版不单独画
+//   （组件在 local_apply 里当场折叠），所以「蒙版重算了没有」看的是带纹理的组件有没有重新 warp（coverageWarp）；
+//   maskCompose 只在蒙版显示时有；蒙版在一个 tile 上处处为 0 的局部调整在那里不执行，localApply 的次数因此
+//   是一个范围；
 // - 逐位：每一步带缓存的结果都与不带缓存的执行器相同；改了之后受影响的地方 ≠ 改之前，没受影响的地方 = 改之前。
 //
 // 场景：
@@ -140,7 +143,11 @@ void main() {
     final cold = await step(ex, '冷', base);
     expect(cold.runs[DocNodeKind.geometryWarp], n);
     expect(cold.runs[DocNodeKind.develop], n);
-    expect(cold.runs[DocNodeKind.maskCompose], 3 * n);
+    expect(cold.runs[DocNodeKind.maskCompose], 0, reason: '出效果时蒙版不单独画');
+    // 栅格组件每个 tile warp 一次；画笔组件只在有笔画碰到的 tile 上
+    expect(cold.runs[DocNodeKind.coverageWarp], inInclusiveRange(n + 1, 2 * n - 1));
+    // 带栅格 + 明亮度范围的那个每个 tile 都跑；画笔、渐变的两个在处处为 0 的 tile 上不跑
+    expect(cold.runs[DocNodeKind.localApply], inInclusiveRange(n + 2, 3 * n - 1));
 
     final again = await step(ex, '再来一次', base);
     expect(again.runs.values.every((v) => v == 0), isTrue, reason: '同一份文档：tile 都在缓存里，${again.runs}');
@@ -160,8 +167,9 @@ void main() {
     expect(p.runs[DocNodeKind.develop], touched.length, reason: '只有碰到的 tile 重画');
     expect(p.runs[DocNodeKind.geometryWarp], 0, reason: 'warp 之后的图在缓存里');
     expect(p.runs[DocNodeKind.source], 0, reason: '规范层不用算');
-    expect(p.runs[DocNodeKind.maskCompose], touched.length, reason: '只有这个局部调整的蒙版重算');
-    expect(p.runs[DocNodeKind.localApply], 3 * touched.length);
+    expect(p.runs[DocNodeKind.coverageWarp], touched.length, reason: '只有这个画笔组件的覆盖率重新 warp');
+    expect(p.runs[DocNodeKind.maskCompose], 0);
+    expect(p.runs[DocNodeKind.localApply], inInclusiveRange(2 * touched.length, 3 * touched.length));
     expect(p.strokes, 1, reason: '覆盖率只补画这一笔');
     expect(p.patches, 0);
     final diff = changed(cold.tiles, p.tiles);
@@ -197,16 +205,16 @@ void main() {
     final graded = base.copyWith(develop: base.develop.copyWith(exposure: base.develop.exposure + 0.6));
     final g = await step(ex, '改曝光', graded);
     expect(g.runs[DocNodeKind.develop], n);
-    expect(g.runs[DocNodeKind.localApply], 3 * n);
+    expect(g.runs[DocNodeKind.localApply], cold.runs[DocNodeKind.localApply]);
     expect(g.runs[DocNodeKind.geometryWarp], 0);
     expect(g.runs[DocNodeKind.source], 0);
     expect(g.runs[DocNodeKind.retouchSegment], 0);
     expect(g.patches, 0);
     expect(g.strokes, 0, reason: '画笔覆盖率不重画');
-    // 三个局部调整里只有带明亮度范围的那个要重算蒙版（它读调色之后的图）
-    expect(g.runs[DocNodeKind.maskCompose], n);
-    expect(g.runs[DocNodeKind.rangeMask], n);
-    expect(g.runs[DocNodeKind.analyticMask], 0);
+    // 覆盖率都不重新 warp：带明亮度范围的那个也一样（6i 起它在 local_apply 里直接读调色之后的图，
+    // 以前它的蒙版每拖一步要重新组合）
+    expect(g.runs[DocNodeKind.coverageWarp], 0);
+    expect(g.runs[DocNodeKind.maskCompose], 0);
     expect(changed(cold.tiles, g.tiles).length, n, reason: '每个 tile 都变了');
 
     // 改回来：全部命中
@@ -221,7 +229,7 @@ void main() {
     final s2 = await step(ex, '改锐化数量', sharp.copyWith(develop: sharp.develop.copyWith(sharpenAmount: 70)));
     expect(s2.runs[DocNodeKind.sharpen], n);
     expect(s2.runs[DocNodeKind.geometryWarp], 0, reason: 'halo 不变：warp 之后的图照用');
-    expect(s2.runs[DocNodeKind.maskCompose], 0, reason: '调色没变：带明亮度范围的蒙版也照用');
+    expect(s2.runs[DocNodeKind.coverageWarp], 0, reason: '组件的覆盖率照用');
     expect(s2.runs[DocNodeKind.develop], n, reason: '调色之后的图不是检查点，从 warp 之后的图重跑');
   }, timeout: const Timeout(Duration(minutes: 10)));
 
@@ -252,10 +260,9 @@ void main() {
     expect(a.patches, inInclusiveRange(1, 2), reason: '只算新的一笔（和它的混合补丁）');
     expect(a.runs[DocNodeKind.geometryWarp], touched.length);
     expect(a.runs[DocNodeKind.develop], touched.length);
-    expect(a.runs[DocNodeKind.analyticMask], 0, reason: '渐变蒙版不依赖规范层');
     expect(a.strokes, 0, reason: '画笔覆盖率不重画');
-    // 带明亮度范围的局部调整读调色之后的图：碰到的 tile 里要重算
-    expect(a.runs[DocNodeKind.maskCompose], touched.length);
+    expect(a.runs[DocNodeKind.coverageWarp], 0, reason: '组件的覆盖率不依赖规范层的图像');
+    expect(a.runs[DocNodeKind.maskCompose], 0);
     final diff = changed(cold.tiles, a.tiles);
     expect(diff, isNotEmpty);
     expect(touched.containsAll(diff), isTrue);
@@ -320,10 +327,11 @@ void main() {
     await step(ex, '冷', base);
     final removed = base.removeLocal(base.locals.first.id);
     final r = await step(ex, '删掉第一个局部调整', removed);
+    expect(r.runs[DocNodeKind.coverageWarp], 0, reason: '别的局部调整的组件覆盖率照用');
     expect(r.runs[DocNodeKind.maskCompose], 0);
     expect(r.runs[DocNodeKind.geometryWarp], 0);
     expect(r.runs[DocNodeKind.develop], n);
-    expect(r.runs[DocNodeKind.localApply], 2 * n);
+    expect(r.runs[DocNodeKind.localApply], inInclusiveRange(n + 1, 2 * n));
     expect(r.strokes, 0);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
@@ -388,8 +396,7 @@ void main() {
         expect(runs[DocNodeKind.geometryWarp], 0, reason: 'warp 之后的图在缓存里');
         expect(runs[DocNodeKind.source], 0);
         expect(runs[DocNodeKind.retouchSegment], 0);
-        expect(runs[DocNodeKind.maskCompose], 1, reason: '只有这一项自己的蒙版');
-        expect(runs[DocNodeKind.rangeMask], 1);
+        expect(runs[DocNodeKind.maskCompose], 1, reason: '只有这一项自己的蒙版（一个 pass：渐变和明亮度范围一起折叠）');
         expect(runs[DocNodeKind.develop], 1, reason: '它的明亮度范围组件要调色之后的图');
         expect(runs[DocNodeKind.localApply], 0);
         expect(runs[DocNodeKind.coverageWarp], 0);

@@ -34,7 +34,9 @@
 //                解析蒙版的坐标、覆盖率、锐化的 halo；修饰层按区域的笔画补丁、补丁 / 膜的缓存）。Impeller 上
 //                FlutterFragCoord 不是精确的像素中心，这一组只有在真机上才查得到
 //   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
-//                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率
+//                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率；局部调整的蒙版在 local_apply
+//                里当场折叠（阶段 6 子步骤 i：折叠 ≡ 逐个组件的定义、组件多时分组、处处为 0 的 tile 不执行并与
+//                整层渲染逐位相同、改蒙版参数不重新 warp）
 //   export       导出逐块渲染（阶段 6 子步骤 f）：逐块 ≡ 整图、导出 ≡ 预览（同一 LOD）逐位相同；分批不重复计算；
 //                取消 / 失败后缓冲和图都已释放；输出超过最大纹理边长也能导出；水印 / 边框按块合成（块怎么分
 //                结果都一样、画布超过最大纹理边长；原图对齐整像素：缩放 1.0 时照片区域与不带水印的导出逐位相同）
@@ -61,6 +63,7 @@ import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
+import '../render/v2/mask_fold_test.dart' as mask_fold;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
 import '../render/v2/mask_view_tint_test.dart' as mask_tint;
 import '../render/v2/raster_api_equivalence_test.dart' as raster_api;
@@ -157,6 +160,8 @@ void _seam() {
 void _mask() {
   group('tint', mask_tint.main);
   group('effect', mask_effect.main);
+  // 局部调整的 pass 合并（阶段 6 子步骤 i）：折叠 ≡ 定义、分组、处处为 0 的 tile 不执行
+  group('fold', mask_fold.main);
 }
 
 void main() {

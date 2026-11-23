@@ -32,6 +32,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart' show kWarpNewtonIterations;
 import 'package:e4pix/persistence/codec_v2/fingerprint.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/mask_fold.dart';
 import 'package:e4pix/render/graph/v2/named_uniforms.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 import 'package:e4pix/render/tone_curve.dart';
@@ -417,6 +418,35 @@ void main() {
         reason: asset,
       );
     }
+  });
+
+  test('蒙版折叠：mask_compose.frag 与 local_apply.frag 的实现逐字相同，容量与 Dart 的常量一致（阶段 6 子步骤 i）', () {
+    const assets = ['assets/shaders/mask/mask_compose.frag', 'assets/shaders/core/local_apply.frag'];
+    String block(String asset) {
+      final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
+      final a = src.indexOf('// ---- 蒙版折叠：');
+      final b = src.indexOf('// ---- 蒙版折叠（结束） ----');
+      expect(a, greaterThanOrEqualTo(0), reason: asset);
+      expect(b, greaterThan(a), reason: asset);
+      return src.substring(a, b);
+    }
+
+    final ref = block(assets.first);
+    expect(block(assets.last), ref);
+    expect(ref, contains('const int MASK_COMPONENTS = $kMaskFoldComponents;'));
+    for (final asset in assets) {
+      final src = File(asset).readAsStringSync();
+      for (final name in ['uCompOp', 'uCompA', 'uCompB']) {
+        expect(src, contains('uniform vec4 $name[$kMaskFoldComponents];'), reason: asset);
+      }
+      final cov = [
+        for (final n in shaderSamplerNames[ShaderId(asset)]!)
+          if (n.startsWith('uCov')) n,
+      ];
+      expect(cov, [for (var i = 0; i < kMaskFoldTextures; i++) 'uCov$i'], reason: asset);
+    }
+    // 明亮度范围在折叠里求值：没有单独的 shader 了
+    expect(File('assets/shaders/mask/range_mask.frag').existsSync(), isFalse);
   });
 
   test('渲染缓存的键是 64 位的内容键，不用 Object.hash（阶段 6 子步骤 g）', () {
