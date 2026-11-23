@@ -252,6 +252,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                   displaySize,
                   state,
                   params,
+                  // 裁剪编辑显示的是另一幅画面（没有裁剪的整幅）：缩放和平移不与主预览共用
+                  viewKey: ('crop', state.path),
                 );
                 return Stack(
                   alignment: Alignment.center,
@@ -304,12 +306,15 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           // 只渲染视口里看得见的 tile
           ref.read(hiResViewportSizeProvider.notifier).set(viewport);
         });
+        final out = params.chain.sizeOf(GeoSpace.output);
         return _wrapPreviewContent(
           ref,
           SizedBox.fromSize(size: box, child: const ViewportBaseLayer()),
           box,
           state,
           params,
+          // 同一张照片、同样的输出尺寸：同一个画面（缩放和平移跟着它，见 PreviewZoomView）
+          viewKey: ('view', state.path, out.width, out.height),
           enableHiResTiles: true,
           viewportSize: constraints.biggest,
         );
@@ -434,6 +439,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     Size displaySize,
     DecodedImageState state,
     EditDocument params, {
+    required Object viewKey,
     bool enableHiResTiles = false,
     Size? viewportSize,
   }) {
@@ -508,9 +514,10 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     );
     // 渲染范围延伸至黑底
     final contentChild = picker ?? result;
-    final zoomableView = _ZoomableView(
+    final zoomableView = PreviewZoomView(
       onTapNoZoom: () => ref.read(fullscreenPreviewProvider.notifier).set(true),
-      ref: ref,
+      viewKey: viewKey,
+      displaySize: displaySize,
       child: Center(
         child: SizedBox.fromSize(size: displaySize, child: contentChild),
       ),
@@ -747,32 +754,91 @@ class _CenterMessage extends ConsumerWidget {
   }
 }
 
-class _ZoomableView extends StatefulWidget {
+/// 预览区的缩放和平移（InteractiveViewer）。
+///
+/// 缩放和平移在这个控件的控制器里，`zoomScaleProvider` / `viewportTransformProvider` 是它发布出去的值：
+/// tile 按它们选层、选可见的 tile，画笔的光标和提交的半径除以它们，所以**屏幕上的变换和 provider 里的必须是
+/// 同一个**。这个控件会被重建（外面以 `ObjectKey(uiImage)` 为键；开取色器、进全屏时换到树上的另一个位置），
+/// 新的控制器不能自顾自从适应窗口开始而把上一个控件发布的值留在 provider 里（阶段 6 审查的收尾，第 2 项：
+/// 放大后换图，屏幕是适应窗口、provider 还是 3×）。规则：
+/// - **同一个画面**（[viewKey]：同一张照片、同样的输出尺寸）之内的重建——PPG → AHD 换图、开关取色器 / 全屏、
+///   进出对比 / 水印预览——保留缩放和平移：从 provider 里接着用（视口大小变了时换算，[refit]）；
+/// - **换了画面**（换照片、提交裁剪之后输出尺寸变了、进出裁剪编辑）：复位成适应窗口，并把新值发布出去。
+class PreviewZoomView extends ConsumerStatefulWidget {
   final Widget child;
   final VoidCallback onTapNoZoom; // 未缩放时单击 → 全屏
-  final WidgetRef ref;
-  const _ZoomableView({
+
+  /// 显示的是哪一个画面（照片 + 输出尺寸）：按 `==` 比较
+  final Object viewKey;
+
+  /// 画面按 BoxFit.contain 摆在视口里的显示尺寸（[child] 把它居中）
+  final Size displaySize;
+
+  const PreviewZoomView({
+    super.key,
     required this.child,
     required this.onTapNoZoom,
-    required this.ref,
+    required this.viewKey,
+    required this.displaySize,
   });
 
+  /// 把在另一个视口里定的变换 [m] 换到这个视口：倍率不变，视口正中仍是画面上的同一点，然后把平移收进
+  /// 边界（放大后的内容要盖住视口：InteractiveViewer 的 child 与视口一样大，平移在 [−(s − 1)·视口, 0] 里）。
+  /// 没有放大时就是适应窗口
+  @visibleForTesting
+  static Matrix4 refit(
+    Matrix4 m, {
+    required Size fromViewport,
+    required Size fromDisplay,
+    required Size viewport,
+    required Size display,
+  }) {
+    final s = m.getMaxScaleOnAxis();
+    if (s <= 1 + 1e-6) return Matrix4.identity();
+    if (fromViewport == viewport && fromDisplay == display) return m.clone();
+    final t = m.getTranslation();
+    double axis(double t0, double v0, double d0, double v1, double d1) {
+      // 视口正中看到的是画面上的哪一点（0..1，相对显示的画面；画面在 child 里居中）
+      final n = d0 <= 0 ? 0.5 : ((v0 / 2 - t0) / s - (v0 - d0) / 2) / d0;
+      final t1 = v1 / 2 - s * ((v1 - d1) / 2 + n * d1);
+      return t1.clamp(-(s - 1) * v1, 0.0);
+    }
+
+    return Matrix4.identity()
+      ..translateByDouble(
+        axis(t.x, fromViewport.width, fromDisplay.width, viewport.width, display.width),
+        axis(t.y, fromViewport.height, fromDisplay.height, viewport.height, display.height),
+        0,
+        1,
+      )
+      ..scaleByDouble(s, s, 1, 1);
+  }
+
   @override
-  State<_ZoomableView> createState() => _ZoomableViewState();
+  ConsumerState<PreviewZoomView> createState() => _PreviewZoomViewState();
 }
 
-class _ZoomableViewState extends State<_ZoomableView> {
+class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
   final _tc = TransformationController();
   static const _min = 1.0;
   static const _max = 8.0;
+
+  /// 上一次布局时视口的大小
+  Size? _viewport;
+
+  /// 控制器已经按 [PreviewZoomView.viewKey] 定过初值（接着用，或者复位）。[viewKey] 变了就重新定
+  bool _adopted = false;
+
+  /// 正在 build 里改控制器：不同步发布（build 期间不能改 provider），由 [_adopt] 延后一拍发布
+  bool _quiet = false;
 
   double get _scale => _tc.value.getMaxScaleOnAxis();
 
   /// 单指在画面上画东西的工具（局部调整、修饰工具）激活时，单指不平移（双指缩放照常）
   bool get _panEnabled =>
-      widget.ref.read(selectedLocalIdProvider) == null &&
-      widget.ref.read(activeRetouchToolProvider) == null &&
-      widget.ref.read(activePresetBrushProvider) == null;
+      ref.read(selectedLocalIdProvider) == null &&
+      ref.read(activeRetouchToolProvider) == null &&
+      ref.read(activePresetBrushProvider) == null;
 
   @override
   void initState() {
@@ -780,9 +846,52 @@ class _ZoomableViewState extends State<_ZoomableView> {
     _tc.addListener(_onZoomChanged);
   }
 
+  @override
+  void didUpdateWidget(PreviewZoomView old) {
+    super.didUpdateWidget(old);
+    if (old.viewKey != widget.viewKey) _adopted = false;
+  }
+
+  /// 布局时（知道了视口的大小）给控制器定初值：provider 里的变换是这个画面的就接着用，不是就复位
+  void _adopt(Size viewport) {
+    _viewport = viewport;
+    if (_adopted) return;
+    _adopted = true;
+    final anchor = ref.read(viewportTransformProvider.notifier).anchor;
+    final m = anchor != null && anchor.owner == widget.viewKey
+        ? PreviewZoomView.refit(
+            ref.read(viewportTransformProvider),
+            fromViewport: anchor.viewport,
+            fromDisplay: anchor.display,
+            viewport: viewport,
+            display: widget.displaySize,
+          )
+        : Matrix4.identity();
+    if (_tc.value != m) {
+      _quiet = true;
+      _tc.value = m;
+      _quiet = false;
+    }
+    Future.microtask(() {
+      if (mounted) _publish();
+    });
+  }
+
   void _onZoomChanged() {
-    widget.ref.read(zoomScaleProvider.notifier).set(_scale);
-    widget.ref.read(viewportTransformProvider.notifier).set(_tc.value.clone());
+    if (!_quiet) _publish();
+  }
+
+  /// 把控制器现在的值发布出去，并记下它是哪一个画面的。值没变时不动 provider（重建之后接着用同一个
+  /// 变换时，不让监听的人以为视口变了）
+  void _publish() {
+    final notifier = ref.read(viewportTransformProvider.notifier);
+    final viewport = _viewport;
+    if (viewport != null) {
+      notifier.anchor = PreviewViewAnchor(widget.viewKey, viewport, widget.displaySize);
+    }
+    final scale = _scale;
+    if (ref.read(zoomScaleProvider) != scale) ref.read(zoomScaleProvider.notifier).set(scale);
+    if (ref.read(viewportTransformProvider) != _tc.value) notifier.set(_tc.value.clone());
   }
 
   void _reset() {
@@ -800,21 +909,26 @@ class _ZoomableViewState extends State<_ZoomableView> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onDoubleTap: _scale > 1.01 ? _reset : null, // 放大状态双击复位
-      onTap: _scale <= 1.01 ? widget.onTapNoZoom : null, // 未放大进全屏
-      child: InteractiveViewer(
-        transformationController: _tc,
-        minScale: _min,
-        maxScale: _max,
-        panEnabled: _panEnabled,
-        scaleEnabled: true,
-        clipBehavior: Clip.hardEdge,
-        onInteractionEnd: (_) => setState(() {
-          /* rebuild */
-        }),
-        child: widget.child,
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _adopt(constraints.biggest);
+        return GestureDetector(
+          onDoubleTap: _scale > 1.01 ? _reset : null, // 放大状态双击复位
+          onTap: _scale <= 1.01 ? widget.onTapNoZoom : null, // 未放大进全屏
+          child: InteractiveViewer(
+            transformationController: _tc,
+            minScale: _min,
+            maxScale: _max,
+            panEnabled: _panEnabled,
+            scaleEnabled: true,
+            clipBehavior: Clip.hardEdge,
+            onInteractionEnd: (_) => setState(() {
+              /* rebuild */
+            }),
+            child: widget.child,
+          ),
+        );
+      },
     );
   }
 }

@@ -56,6 +56,19 @@ class ViewportTransformNotifier extends Notifier<Matrix4> {
   @override
   Matrix4 build() => Matrix4.identity();
   void set(Matrix4 v) => state = v;
+
+  /// 现在的变换是哪一个画面的、在多大的视口里定的（`PreviewZoomView` 记下、重建时来问）。
+  /// 不是状态的一部分：它变了没有人需要重建
+  PreviewViewAnchor? anchor;
+}
+
+/// 预览区的缩放 / 平移属于哪一个画面（[owner]：照片 + 输出尺寸），是在多大的视口、多大的显示尺寸下定的
+@immutable
+class PreviewViewAnchor {
+  final Object owner;
+  final Size viewport;
+  final Size display;
+  const PreviewViewAnchor(this.owner, this.viewport, this.display);
 }
 
 final viewportTransformProvider =
