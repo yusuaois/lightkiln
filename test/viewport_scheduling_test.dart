@@ -724,6 +724,69 @@ void main() {
       await h.expectShowsCurrent('松手之后');
     });
 
+    test('备粗一层是客人（第 10 项 a）：缓存满的时候不挤掉不在画的组件的覆盖率，不提升预加载的条目', () async {
+      // 执行器层面：一份带两个画笔局部调整的文档，先正式画一遍 LOD 0（缓存里有两个组件的覆盖率），把预算收到
+      // 刚好放满，再按拖动途中的请求备 LOD 1 的中间结果
+      final h = await harness();
+      final base = sampleDocs(_w, _h)['locals']!;
+      final brushes = [for (final l in base.locals) if (l.components.any((c) => c is BrushComponent)) l];
+      expect(brushes, isNotEmpty);
+      final d = base.copyWith(
+        locals: [
+          ...base.locals,
+          localOf('l_second', [
+            BrushComponent(
+              id: const NodeId('c_second'),
+              strokes: [strokeOf('s_second', const [Vec2(60, 200), Vec2(260, 240)], radius: 30)],
+            ),
+          ], {'exposure': -0.4}),
+        ],
+      );
+      DocRenderRequest req(int lod, {bool transient = false}) => DocRenderRequest(
+        document: d,
+        purpose: DocPurpose.viewport,
+        source: CanonicalSource(h.image, d.source),
+        outputLod: lod,
+        transient: transient,
+      );
+      final layer0 = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+      final layer1 = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 1);
+      Future<TileCache> filled(int? budget) async {
+        final cache = budget == null
+            ? TileCache(availableMemory: () => null)
+            : TileCache(budgetBytes: budget, availableMemory: () => null);
+        addTearDown(cache.clear);
+        // 一个预加载档的条目（空闲时预热的细一层源图就是这一档）
+        final rec = ui.PictureRecorder();
+        ui.Canvas(rec).drawPaint(ui.Paint()..color = const ui.Color(0xFF336699));
+        final pic = rec.endRecording();
+        final small = pic.toImageSync(64, 64);
+        pic.dispose();
+        cache.put(CacheKind.sourceLevel, 424242, small, priority: CachePriority.prefetch);
+        final images = <ui.Image>[];
+        await DocRenderExecutor(h.shaders, cache: cache).renderTiles(req(0), layer0.tiles, (_, img) => images.add(img));
+        for (final img in images) {
+          img.dispose();
+        }
+        return cache;
+      }
+
+      // 量出放满是多少，再用这么大的预算重来一遍：缓存是满的
+      final probe = await filled(null);
+      final cache = await filled(probe.bytes + 1024);
+      final coverage = cache.countOf(CacheKind.coverage);
+      expect(coverage, greaterThanOrEqualTo(2), reason: '两个画笔组件各有覆盖率');
+      expect(cache.priorityOf(CacheKind.sourceLevel, 424242), CachePriority.prefetch);
+      final evictedBefore = cache.evictions;
+
+      final warm = await DocRenderExecutor(h.shaders, cache: cache).prewarmIntermediates(req(1, transient: true), layer1.tiles);
+      expect(warm.rendered, greaterThan(0));
+      expect(cache.evictions, greaterThan(evictedBefore), reason: '缓存是满的：备料要让别的条目让出地方');
+      expect(cache.countOf(CacheKind.coverage), coverage, reason: '备料不能把画笔覆盖率挤掉');
+      final p = cache.priorityOf(CacheKind.sourceLevel, 424242);
+      expect(p == null || p == CachePriority.prefetch, isTrue, reason: '预加载的条目没有被提成普通的（$p）');
+    });
+
     test('松手时粗一层的那一批还在画：不等它，直接按原来的层画；过时的不上屏', () async {
       final h = await harness();
       h.setDoc(doc);

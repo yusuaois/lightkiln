@@ -210,15 +210,20 @@ final class TileCache {
   /// 存它们算出来的一切，可是其中不随滑块变的那些（整层的修饰结果、`warp` 的结果、蒙版）正是之后正式的渲染要用的。
   /// 不提的话它们一直排在最先淘汰的一档（比不在画的覆盖率还靠前），缓存一满就没了：手机上放大后画一笔，
   /// 整图预览那一遍要把 100 笔修饰重算（松手 → 预览约 1 秒）
-  ui.Image? get(CacheKind kind, int key, {CachePriority? keep}) {
+  ///
+  /// [guest]：取用它的是预先备料的工作（`DocRenderExecutor.prewarmIntermediates`），不是谁在看：记为刚用过，
+  /// 但不改任何条目的优先级——预加载的条目还是「没有人看过」，拖动途中的还是拖动途中的
+  ui.Image? get(CacheKind kind, int key, {CachePriority? keep, bool guest = false}) {
     final e = _map[(kind, key)];
     if (e == null) {
       misses[kind] = missesOf(kind) + 1;
       return null;
     }
-    _touch(e, ++_clock, keep);
-    // 预加载的条目有人取用了：之后按平常的条目淘汰。取用它的是另一次预加载时不算（还是没有人看过）
-    if (e.priority == CachePriority.prefetch && keep != CachePriority.prefetch) e.priority = CachePriority.normal;
+    _touch(e, ++_clock, guest ? null : keep);
+    // 预加载的条目有人取用了：之后按平常的条目淘汰。取用它的是另一次预加载、备料时不算（还是没有人看过）
+    if (!guest && e.priority == CachePriority.prefetch && keep != CachePriority.prefetch) {
+      e.priority = CachePriority.normal;
+    }
     hits[kind] = hitsOf(kind) + 1;
     return e.image.clone();
   }
@@ -267,13 +272,18 @@ final class TileCache {
 
   /// 放进 [image]（归缓存所有）。[at]：这个条目在输出 L0 像素里的位置（tile 类的条目给，淘汰时按离视口的
   /// 远近）。同一个键已经有图时保留原来的（内容相同），[image] 被释放。
-  /// 返回 false = 没有存（太大，或者内存硬下限不让），[image] 已释放
+  /// 返回 false = 没有存（太大，或者内存硬下限不让），[image] 已释放。
+  ///
+  /// [guest]：预先备料的工作放进来的（`DocRenderExecutor.prewarmIntermediates`：按 [priority] 存，通常是普通
+  /// 条目）。和预加载一样是客人（§3.5.28 第 7 条）：**不为它淘汰画笔覆盖率**（不在画的组件的覆盖率排在最先淘汰
+  /// 的一档，可重画一次是几百笔），腾不出地方就不存；也不把已有的预加载条目提上来
   bool put(
     CacheKind kind,
     int key,
     ui.Image image, {
     CachePriority priority = CachePriority.normal,
     ui.Rect? at,
+    bool guest = false,
   }) {
     final size = _sizeOf(image);
     final k = (kind, key);
@@ -282,7 +292,9 @@ final class TileCache {
       image.dispose();
       _touch(old, ++_clock);
       // 更高的优先级留下（拖动中算过、松手后又要的那一个不该再当成临时的）
-      if (priority.index > old.priority.index) old.priority = priority;
+      if (priority.index > old.priority.index && !(guest && old.priority == CachePriority.prefetch)) {
+        old.priority = priority;
+      }
       return true;
     }
     if (size > budgetBytes * maxEntryFraction) {
@@ -304,7 +316,7 @@ final class TileCache {
       if (stopBelow != null && avail < stopBelow) limit = limit < _bytes ? limit : _bytes;
     }
     // 预加载的条目只用空着的地方和预加载自己那一份（[prefetchShare]）：超过之后不再为它淘汰看过的内容
-    final guest =
+    final overShare =
         priority == CachePriority.prefetch && _bytesAt(CachePriority.prefetch) + size > budgetBytes ~/ prefetchShare;
     final isPrefetch = priority == CachePriority.prefetch;
     // 拖动途中的条目在自己那一份（[transientShare]）之内时，让出地方的是别的条目（不动画笔覆盖率）；腾不出来、
@@ -318,11 +330,11 @@ final class TileCache {
           size,
           limit,
           priority,
-          keepHigher: guest,
-          spare: isPrefetch && !guest ? CachePriority.prefetch : null,
-          keepCoverage: isPrefetch,
+          keepHigher: overShare,
+          spare: isPrefetch && !overShare ? CachePriority.prefetch : null,
+          keepCoverage: isPrefetch || guest,
         )) {
-      if (isPrefetch && limit >= budgetBytes) {
+      if ((isPrefetch || guest) && limit >= budgetBytes) {
         refusedPrefetch++;
       } else {
         refusedByMemory++;
@@ -388,7 +400,7 @@ final class TileCache {
   /// 不设的话，停在一个地方时预加载每换一处视口就放一圈，慢慢把看过的 tile 都挤走（手机 N = 500：平移回看 38 → 190 ms）
   static const int prefetchShare = 8;
 
-  /// 因为超出预加载的份额、又没有空地方而没有存的次数
+  /// 客人（预加载、备料）因为超出预加载的份额、或者只剩画笔覆盖率可以淘汰，又没有空地方而没有存的次数
   int refusedPrefetch = 0;
 
   int _bytesAt(CachePriority p) {
@@ -590,7 +602,12 @@ final class TileCache {
 
   /// 内容键为 [layerKey] 的层（整层是一个确定的函数，例如某份源图在某一层上降噪的结果）里包住 [need] 的一块：
   /// 图（调用方释放）和它在层里的矩形。没有时为 null
-  ({ui.Image image, TileRect rect, int key})? findRegion(CacheKind kind, int layerKey, TileRect need) {
+  ({ui.Image image, TileRect rect, int key})? findRegion(
+    CacheKind kind,
+    int layerKey,
+    TileRect need, {
+    bool guest = false,
+  }) {
     assert(kind == CacheKind.denoised || kind == CacheKind.sourceLevel);
     _RegionMeta? best;
     for (final m in _regions.values) {
@@ -601,7 +618,7 @@ final class TileCache {
       misses[kind] = missesOf(kind) + 1;
       return null;
     }
-    final image = get(kind, best.key)!;
+    final image = get(kind, best.key, guest: guest)!;
     if (kind == CacheKind.sourceLevel) _capSourceRegions();
     return (image: image, rect: best.rect, key: best.key);
   }
@@ -618,9 +635,10 @@ final class TileCache {
     TileRect rect,
     ui.Image image, {
     CachePriority priority = CachePriority.normal,
+    bool guest = false,
   }) {
     assert(kind == CacheKind.denoised || kind == CacheKind.sourceLevel);
-    final ok = put(kind, key, image, priority: priority);
+    final ok = put(kind, key, image, priority: priority, guest: guest);
     if (!ok) return false;
     for (final m in _regions.values.toList()) {
       if (m.key != key && m.kind == kind && m.layerKey == layerKey && rect.contains(m.rect)) {

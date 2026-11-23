@@ -624,6 +624,10 @@ class DocRenderExecutor {
   /// 特意备着的，不是「下一步就过时」的东西：按拖动途中的一档存的话，之后任何一次正式的渲染、预加载的一圈 tile
   /// 放进缓存时都先淘汰它们（手机上量的：备好之后预加载再画一圈，拖动的第一步又要等 1 s）。
   ///
+  /// 但它和预加载一样是**客人**（`_Run.guest`，§3.5.28 第 7 条）：放东西时不淘汰画笔覆盖率（腾不出地方就不存），
+  /// 取用缓存里的东西时不改它们的优先级（预加载的细一层源图还是「没有人看过」）。原来按普通的渲染对待：缓存满的
+  /// 时候它存的十几二十 MB 先挤掉的是不在画的组件的覆盖率，之后在那个组件上画的第一笔要把它的笔画全部重画
+  ///
   /// 算蒙版要用的**画笔覆盖率不另存**（`_Run.storeCoverage`）：这些 tile 合起来读的区域比视口大（粗一层的 tile
   /// 是四倍的面积），每个画笔组件一块就是十几 MB，蒙版存下之后它只在这个组件的笔画变了的时候才用得上。缓存满的
   /// 时候（手机 N = 500 一直是满的）存它等于把屏幕上那几个 tile 的条目挤出去：平移一下再回来 50 → 260–470 ms
@@ -633,7 +637,9 @@ class DocRenderExecutor {
   ) async {
     if (cache == null || !req.purpose.spec.tiles) return (rendered: 0, keys: const <(CacheKind, int)>[]);
     final p = await _prepare(req, cache: cache, priority: CachePriority.normal);
-    final run = p.run..storeCoverage = false;
+    final run = p.run
+      ..storeCoverage = false
+      ..guest = true;
     try {
       final layer = TileLayer.output(run.chain.outputSize, p.k!);
       final hasWarp = p.nodes.any((n) => n is GeometryWarpNode);
@@ -1334,6 +1340,10 @@ class _Run {
   /// `DocRenderExecutor.prewarmIntermediates` 关掉它
   bool storeCoverage = true;
 
+  /// 这次渲染是预先备料（`DocRenderExecutor.prewarmIntermediates`）：往缓存里放、从缓存里取都按客人的规矩
+  /// （`TileCache.put` / `get` 的 `guest`）
+  bool guest = false;
+
   /// 整张渲染图里的 `LocalApply` 节点，按顺序。一个节点的下标是它量化时抖动的盐；调色和它们这一串里最后一个
   /// pass 不抖动（`dither.dart`）
   final List<LocalApplyNode> applyNodes;
@@ -1428,7 +1438,7 @@ class _Run {
 
   /// 从缓存取（命中时返回一份 clone）
   ui.Image? fetch(CacheKind kind, int key) {
-    final hit = cache!.get(kind, key, keep: priority);
+    final hit = cache!.get(kind, key, keep: priority, guest: guest);
     if (hit != null && _canonKinds.contains(kind)) _canonUsed.add((kind, key));
     return hit;
   }
@@ -1509,6 +1519,7 @@ class _Run {
       image,
       priority: priority ?? this.priority,
       at: at == null ? null : ui.Rect.fromLTRB(at.left * s, at.top * s, at.right * s, at.bottom * s),
+      guest: guest,
     );
   }
 
@@ -2048,7 +2059,7 @@ class _Run {
     final levelKey = DocRenderExecutor._levelKey(source, layer.width, layer.height);
     if (checkpoints) {
       if (cache!.contains(CacheKind.sourceLevel, levelKey)) return (image: await _sourceLevel(), rect: layer);
-      final found = cache!.findRegion(CacheKind.sourceLevel, levelKey, need);
+      final found = cache!.findRegion(CacheKind.sourceLevel, levelKey, need, guest: guest);
       if (found != null) {
         _canonUsed.add((CacheKind.sourceLevel, found.key));
         return (image: found.image, rect: found.rect);
@@ -2066,7 +2077,7 @@ class _Run {
     if (checkpoints) {
       final key = contentKey(['levelRegion', levelKey, r.left, r.top, r.right, r.bottom]);
       _canonUsed.add((CacheKind.sourceLevel, key));
-      cache!.putRegion(CacheKind.sourceLevel, key, levelKey, r, img.clone());
+      cache!.putRegion(CacheKind.sourceLevel, key, levelKey, r, img.clone(), guest: guest);
     }
     return (image: img, rect: r);
   }
@@ -2089,7 +2100,7 @@ class _Run {
     final full = TileRect(0, 0, fw, fh);
     final layerKey = TileKeyer.baseKeyOf(sourceKey, canonFrame, n, denoiseMode: 1);
     if (checkpoints) {
-      final found = cache!.findRegion(CacheKind.denoised, layerKey, out);
+      final found = cache!.findRegion(CacheKind.denoised, layerKey, out, guest: guest);
       if (found != null) {
         _canonUsed.add((CacheKind.denoised, found.key));
         if (found.rect == out) return found.image;
@@ -2119,7 +2130,7 @@ class _Run {
           final part = TileRect(b.left >> m, b.top >> m, _ceilShift(b.right, m), _ceilShift(b.bottom, m));
           ui.Image? img;
           if (checkpoints) {
-            final found = cache!.findRegion(CacheKind.denoised, layerKey, part);
+            final found = cache!.findRegion(CacheKind.denoised, layerKey, part, guest: guest);
             if (found != null) {
               _canonUsed.add((CacheKind.denoised, found.key));
               parts.add((found.image, found.rect));
@@ -2172,7 +2183,7 @@ class _Run {
             img = await detachImage(img!);
             final key = contentKey(['denoised', layerKey, part.left, part.top, part.right, part.bottom]);
             _canonUsed.add((CacheKind.denoised, key));
-            cache!.putRegion(CacheKind.denoised, key, layerKey, part, img.clone());
+            cache!.putRegion(CacheKind.denoised, key, layerKey, part, img.clone(), guest: guest);
           }
           parts.add((img!, part));
         }
@@ -2187,7 +2198,7 @@ class _Run {
         result = await detachImage(result);
         final key = contentKey(['denoised', layerKey, out.left, out.top, out.right, out.bottom]);
         _canonUsed.add((CacheKind.denoised, key));
-        cache!.putRegion(CacheKind.denoised, key, layerKey, out, result.clone());
+        cache!.putRegion(CacheKind.denoised, key, layerKey, out, result.clone(), guest: guest);
       }
       return result;
     } finally {
@@ -2621,7 +2632,7 @@ class _Run {
         // 降噪后的底图是整层上逐像素的确定函数：按区域留在缓存里，包住要的区域的一块直接用
         // （加一笔修饰、平移一点时不再重新降噪）
         final cacheable = checkpoints && d.area <= DocRenderExecutor.kDenoisedCacheMaxPixels;
-        final found = cacheable ? cache!.findRegion(CacheKind.denoised, plan.baseKey, d) : null;
+        final found = cacheable ? cache!.findRegion(CacheKind.denoised, plan.baseKey, d, guest: guest) : null;
         if (found != null) {
           _canonUsed.add((CacheKind.denoised, found.key));
           base = found.image;
@@ -2636,7 +2647,7 @@ class _Run {
             img = await detachImage(img);
             final regionKey = contentKey(['denoised', plan.baseKey, dr.left, dr.top, dr.right, dr.bottom]);
             _canonUsed.add((CacheKind.denoised, regionKey));
-            cache!.putRegion(CacheKind.denoised, regionKey, plan.baseKey, dr, img.clone());
+            cache!.putRegion(CacheKind.denoised, regionKey, plan.baseKey, dr, img.clone(), guest: guest);
           }
           base = img;
           baseRect = dr;

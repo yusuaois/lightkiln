@@ -1319,6 +1319,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
 
     try {
+      // 先排队（与别的渲染循环一样）：可见的一批、整图预览刚结束时，等显示它们的那一帧走了再开始——
+      // 备料开头的准备（建图、规划、算键）不落在那一帧前面
+      await ticket.turn();
+      if (stop()) return;
       final ex = _executorFor(shaders);
       final t = _target();
       // 适应窗口：没有视口外的东西可以预加载

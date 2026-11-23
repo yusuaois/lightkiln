@@ -382,6 +382,63 @@ void main() {
     expect(left, [105, 106, 107, 108], reason: '最近的 4 块（4 KB）留着');
   });
 
+  test('备料是客人（第 10 项 a）：按普通条目存，但不为它淘汰画笔覆盖率；取用时不改别的条目的优先级', () {
+    final c = cache(budget: 16 * _kb);
+    const frame = 7, a = 1, b = 2;
+    const whole = TileRect(0, 0, 16, 16);
+    final sa = [for (var i = 0; i < 3; i++) _stroke('a$i')];
+    final sb = [for (var i = 0; i < 3; i++) _stroke('b$i')];
+    // 两个组件的覆盖率（都不是正在画的：最先淘汰的一档）、一个预加载的条目（细一层的源图）、一个拖动途中的
+    c.putCoverage(1, frame, a, whole, sa, _tile(), total: 3);
+    c.putCoverage(2, frame, b, whole, sb, _tile(), total: 3);
+    c.put(CacheKind.sourceLevel, 50, _tile(), priority: CachePriority.prefetch);
+    c.put(CacheKind.warped, 60, _tile(), priority: CachePriority.transient);
+    expect(c.priorityOf(CacheKind.coverage, 1), CachePriority.bulk);
+
+    // 客人取用：都记成刚用过，优先级不变
+    c.get(CacheKind.sourceLevel, 50, guest: true)!.dispose();
+    c.get(CacheKind.warped, 60, keep: CachePriority.normal, guest: true)!.dispose();
+    expect(c.priorityOf(CacheKind.sourceLevel, 50), CachePriority.prefetch, reason: '还是「没有人看过」');
+    expect(c.priorityOf(CacheKind.warped, 60), CachePriority.transient);
+    // 客人再放同一个键：预加载的条目不因此提成普通的
+    c.put(CacheKind.sourceLevel, 50, _tile(), guest: true);
+    expect(c.priorityOf(CacheKind.sourceLevel, 50), CachePriority.prefetch);
+
+    // 填满
+    for (var i = 10; i < 22; i++) {
+      c.put(CacheKind.finalTile, i, _tile());
+    }
+    expect(c.bytes, 16 * _kb);
+    // 客人放东西：按普通条目存；让出地方的不是覆盖率（虽然它排在最先淘汰的一档）
+    for (var i = 100; i < 106; i++) {
+      expect(c.put(CacheKind.warped, i, _tile(), guest: true), isTrue);
+      expect(c.priorityOf(CacheKind.warped, i), CachePriority.normal);
+    }
+    expect(c.contains(CacheKind.coverage, 1), isTrue);
+    expect(c.contains(CacheKind.coverage, 2), isTrue);
+    expect(c.contains(CacheKind.warped, 60), isFalse, reason: '拖动途中的条目先走');
+    expect(c.contains(CacheKind.sourceLevel, 50), isFalse, reason: '然后是预加载的');
+    expect(c.contains(CacheKind.finalTile, 10), isFalse, reason: '再是最久没用的普通条目');
+    // 对照：平常的渲染放东西，先走的是不在画的组件的覆盖率
+    expect(c.put(CacheKind.warped, 200, _tile()), isTrue);
+    expect(c.contains(CacheKind.coverage, 1), isFalse);
+
+    // 只剩覆盖率可以淘汰时，客人的条目不存
+    final d = cache(budget: 4 * _kb);
+    for (var i = 0; i < 4; i++) {
+      d.putCoverage(i, frame, i, whole, sa, _tile(), total: 3);
+    }
+    expect(d.put(CacheKind.warped, 1, _tile(), guest: true), isFalse);
+    expect(d.refusedPrefetch, 1);
+    expect(d.countOf(CacheKind.coverage), 4);
+
+    // 正式的渲染取用预加载的条目：照常提成普通的
+    final f = cache();
+    f.put(CacheKind.sourceLevel, 1, _tile(), priority: CachePriority.prefetch);
+    f.get(CacheKind.sourceLevel, 1, keep: CachePriority.normal)!.dispose();
+    expect(f.priorityOf(CacheKind.sourceLevel, 1), CachePriority.normal);
+  });
+
   test('选中的局部调整有几个画笔组件（第 10 项 c）：一起记成正在画的，都钉住', () {
     final c = cache(budget: 16 * _kb);
     const frame = 7, a = 1, b = 2, x = 3;
