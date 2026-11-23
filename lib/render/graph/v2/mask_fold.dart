@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../../../core/document/document.dart';
@@ -45,6 +46,13 @@ final class MaskFoldItem {
 
   static const double kLinear = 3, kRadial = 4, kRange = 5;
   static const _zero = (0.0, 0.0, 0.0, 0.0);
+
+  /// 舍入到 float32：uniform 交给 shader 时就是这样舍入的
+  static final _f32Buf = Float32List(1);
+  static double _f32(double x) {
+    _f32Buf[0] = x;
+    return _f32Buf[0];
+  }
 
   /// 线性 / 径向渐变：锚点由 [chain] 前向映射到 L0 输出像素（D2）。锚点映射不到输出（地平线以外）时：
   /// 线性渐变 x = 0（shader 里 ‖e − s‖² → 0），径向渐变整幅都在椭圆外
@@ -97,22 +105,41 @@ final class MaskFoldItem {
   bool isZeroOn(ui.Rect l0) {
     if (texture != null) return false;
     if (source == kLinear) {
-      // x = smoothstep(0, 1, t)，t = dot(p − s, dir) / ‖dir‖² 对 p 是仿射的：四个角上的最大值 ≤ 0 时处处为 0。
-      // shader 用 float32 算，留千分之一的余量
-      final dx = a.$3 - a.$1, dy = a.$4 - a.$2;
+      // shader（linearMask）里 s、e 是 float32 的 uniform，dir = e − s、‖dir‖²、t = dot(p − s, dir) / ‖dir‖² 都用
+      // float32 算，x = smoothstep(0, 1, t)。x 恰好为 0 ⇔ 算出来的 t ≤ 0 ⇔ 算出来的 dot ≤ 0（‖dir‖² > 0，
+      // 除法不改变符号）。
+      //
+      // **必须用 shader 的 float32 锚点和方向来判断**，不能用双精度的：坐标 4096–8192 的 float32 间隔是 2⁻¹¹ px，
+      // dir 的每个分量因此差到半个间隔，方向差 2⁻¹² / ‖dir‖ 弧度，t = 0 那条线在离起点 D 像素处偏
+      // D·2⁻¹² / ‖dir‖ 像素——2 px 长的渐变、离起点 4000 px：半个像素以上（9504 px 宽的图上间隔再大一倍）。
+      // 原来按双精度的锚点、留 t 上千分之一的余量（2 px 长的渐变上是 0.002 px），很短的渐变在离起点几千像素的
+      // tile 上被判成处处为 0，而 shader 在那里不是 0（阶段 6 审查的收尾，第 3 项）。
+      final sx = _f32(a.$1), sy = _f32(a.$2);
+      final dx = _f32(_f32(a.$3) - sx), dy = _f32(_f32(a.$4) - sy);
       final lenSq = dx * dx + dy * dy;
-      if (lenSq < 1e-12) return true;
-      var tMax = double.negativeInfinity;
+      // 两个手柄重合：shader 里 ‖dir‖² < 1e-12 时 x = 0。那边的 ‖dir‖² 是 float32 算的，与这里的差不到
+      // 百万分之一；离阈值一倍以内的不判断
+      if (lenSq < 0.5e-12) return true;
+      if (lenSq < 2e-12) return false;
+      // N(p) = (p − s)·dir 对 p 是仿射的：矩形（像素中心都在里面）上的最大值在四个角上。
+      // shader 算出来的 dot 与 N 的差不超过 E = 2⁻¹⁹ · Σᵢ |dirᵢ|·(|pᵢ| + |sᵢ|)：一次减法、两次乘法、一次加法
+      // 各差不到 1 ulp（2⁻²³ 的相对误差；不假定舍入方式，也不假定乘加有没有合成 fma），合起来不到 2⁻²¹，再留四倍；
+      // 用 |p| + |s| 而不是 |p − s|，编译器把它改写成 p·dir − s·dir 时也在内。E 同样在角上取最大。
+      // 只在 max N ≤ −E 时答「处处为 0」。E 换成像素是 2⁻¹⁹·(|p| + |s|) 上下：9504 px 宽的图上不到 0.04 px
+      var nMax = double.negativeInfinity, eMax = 0.0;
       for (final (x, y) in [(l0.left, l0.top), (l0.right, l0.top), (l0.left, l0.bottom), (l0.right, l0.bottom)]) {
-        tMax = math.max(tMax, ((x - a.$1) * dx + (y - a.$2) * dy) / lenSq);
+        nMax = math.max(nMax, (x - sx) * dx + (y - sy) * dy);
+        eMax = math.max(eMax, dx.abs() * (x.abs() + sx.abs()) + dy.abs() * (y.abs() + sy.abs()));
       }
-      return tMax <= -1e-3;
+      return nMax <= -eMax / (1 << 19);
     }
     if (source == kRadial) {
       // 反相的径向渐变在椭圆外是 1
       if (b.$4 > 0.5) return false;
       // 椭圆（旋转 θ）的轴对齐外包，再让开 1 个 L0 像素 + 千分之一的半径：矩形与它不相交时 d > 1，x = 0
-      // （b 里是 cos(−θ)、sin(−θ)；下面只用它们的平方）
+      // （b 里是 cos(−θ)、sin(−θ)；下面只用它们的平方）。shader 的 float32 在这里差的是：中心、cos / sin 的
+      // 舍入（位置上不到 0.01 px）和 d 的相对误差（百万分之一上下），都远小于让开的 1 px + 千分之一
+      // （矩形在外包之外 m 像素时 d ≥ (1 + m / 半轴)² ≥ 1.002）；`mask_fold_test ⑥` 用 float32 的模拟核对
       final rx = math.max(a.$3, 1e-3), ry = math.max(a.$4, 1e-3);
       final cs = b.$1, sn = b.$2;
       final margin = 1 + 1e-3 * math.max(rx, ry);

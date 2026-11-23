@@ -13,6 +13,8 @@
 //    这些 tile 与整层渲染（那里跳不过）逐位相同；
 // ⑤ 缓存：改数量 / 反相 / 组件的运算和不透明度 / 渐变的手柄 / 明亮度范围，带纹理的组件不重新 warp；结果 ≡ 冷渲染；
 // ⑥ maskFoldGroups 的分组规则；MaskFoldItem.isZeroOn 是保守的（答「处处为 0」的矩形里渲染出来的蒙版确实全是 0）。
+import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -54,6 +56,76 @@ double _fold(List<(MaskOp, double, double)> items, double amount, bool invert) {
   }
   if (invert) c = 1 - c;
   return (c * amount).clamp(0.0, 1.0);
+}
+
+// ── shader 的 float32 模拟（mask_compose.frag / local_apply.frag 的 linearMask、radialMask）──
+// shader 里 highp float 是 32 位；这里每一步运算之后都舍入到 float32（Dart 的 double 算 24 位 × 24 位的乘积是精确的）。
+
+final _f32Buf = Float32List(1);
+double _f32(double x) {
+  _f32Buf[0] = x;
+  return _f32Buf[0];
+}
+
+/// linearMask 算出来的 t（smoothstep 之前；x = 0 ⇔ t ≤ 0）。[mode]：0 = 逐项乘、再加；1 = 乘加合成一个 fma；
+/// 2 = 编译器把 dot(p − s, dir) 改写成 dot(p, dir) − dot(s, dir)
+double _linearT(MaskFoldItem it, double px, double py, int mode) {
+  final s0 = _f32(it.a.$1), s1 = _f32(it.a.$2), e0 = _f32(it.a.$3), e1 = _f32(it.a.$4);
+  final d0 = _f32(e0 - s0), d1 = _f32(e1 - s1);
+  final lenSq = mode == 1 ? _f32(d0 * d0 + _f32(d1 * d1)) : _f32(_f32(d0 * d0) + _f32(d1 * d1));
+  if (lenSq < 1e-12) return 0;
+  final double num;
+  if (mode == 2) {
+    num = _f32(_f32(_f32(px * d0) + _f32(py * d1)) - _f32(_f32(s0 * d0) + _f32(s1 * d1)));
+  } else {
+    final q0 = _f32(px - s0), q1 = _f32(py - s1);
+    num = mode == 1 ? _f32(q0 * d0 + _f32(q1 * d1)) : _f32(_f32(q0 * d0) + _f32(q1 * d1));
+  }
+  return _f32(num / lenSq);
+}
+
+/// [rect] 离线性渐变 t = 0 那条线多远（像素；负 = 整个矩形在 t < 0 的一侧）。用 shader 的 float32 锚点和方向，
+/// 算术是精确的（双精度）
+double _linearMarginPx(MaskFoldItem it, ui.Rect rect) {
+  final s0 = _f32(it.a.$1), s1 = _f32(it.a.$2);
+  final d0 = _f32(_f32(it.a.$3) - s0), d1 = _f32(_f32(it.a.$4) - s1);
+  final len = math.sqrt(d0 * d0 + d1 * d1);
+  var worst = double.negativeInfinity;
+  for (final (x, y) in [(rect.left, rect.top), (rect.right, rect.top), (rect.left, rect.bottom), (rect.right, rect.bottom)]) {
+    worst = math.max(worst, ((x - s0) * d0 + (y - s1) * d1) / len);
+  }
+  return worst;
+}
+
+/// radialMask 的输出
+double _radialX(MaskFoldItem it, double px, double py) {
+  final lx0 = _f32(px - _f32(it.a.$1)), ly0 = _f32(py - _f32(it.a.$2));
+  final bx = _f32(it.b.$1), by = _f32(it.b.$2);
+  final lx = _f32(_f32(bx * lx0) - _f32(by * ly0)), ly = _f32(_f32(by * lx0) + _f32(bx * ly0));
+  final rx = math.max(_f32(it.a.$3), _f32(1e-3)), ry = math.max(_f32(it.a.$4), _f32(1e-3));
+  final d = _f32(_f32(_f32(lx * lx) / _f32(rx * rx)) + _f32(_f32(ly * ly) / _f32(ry * ry)));
+  final feather = _f32(it.b.$3).clamp(0.0, 1.0);
+  final double inside;
+  if (feather < 1e-6) {
+    inside = 1.0 < d ? 0 : 1; // step(d, 1.0)
+  } else {
+    final e0 = _f32(1 - feather);
+    final t = _f32(_f32(d - e0) / _f32(1 - e0)).clamp(0.0, 1.0);
+    inside = _f32(1 - _f32(_f32(t * t) * _f32(3 - _f32(2 * t))));
+  }
+  return it.b.$4 > 0.5 ? 1 - inside : inside;
+}
+
+/// 一张平的灰图
+Future<ui.Image> _flatGray(int w, int h, int level) {
+  final px = Uint8List(w * h * 4);
+  for (var i = 0; i < px.length; i += 4) {
+    px[i] = px[i + 1] = px[i + 2] = level;
+    px[i + 3] = 255;
+  }
+  final c = Completer<ui.Image>();
+  ui.decodeImageFromPixels(px, w, h, ui.PixelFormat.rgba8888, c.complete);
+  return c.future;
 }
 
 void main() {
@@ -509,6 +581,270 @@ void main() {
         }
       }
       expect(zeroRects, greaterThan(checked ~/ 10), reason: '判成 0 的矩形太少，量不到东西（$zeroRects / $checked）');
+    });
+
+    // ── 大图上很短的渐变（阶段 6 审查的收尾，第 3 项）──
+    //
+    // shader 里的 highp float 是 32 位：线性渐变的锚点和方向 dir = e − s 都是 float32。6000 px 宽的图上坐标的
+    // 一个 ulp 是 0.0005 px，2 px 长的渐变方向因此差万分之二点五弧度，t = 0 那条线在离起点 4000 px 处偏 1 px。
+    // 按双精度的锚点判断「处处为 0」（原来的余量是 t 上的 1e-3，2 px 长的渐变上只有 0.002 px）在那里会判错：
+    // 这个 tile 被跳过，整层渲染、导出的块在同一批像素上却有效果（渐变的硬边在 tile 的边界上断开）。
+
+    test('线性渐变：对 float32 的 shader 也保守（6000×4000、9504×6336，长 0.5–14 px，离起点上千像素的 tile）', () {
+      final rnd = math.Random(11);
+      var zero = 0, clear = 0;
+      for (final (w, h) in const [(6000, 4000), (9504, 6336)]) {
+        for (final len in const [0.5, 1.0, 2.04, 6.0, 14.0]) {
+          for (var trial = 0; trial < 300; trial++) {
+            // 起点随机；找一个离它 1000 px 以上的 512 网格的角，让 t = 0 那条线从角外 delta 像素处经过
+            final sx = rnd.nextDouble() * w, sy = rnd.nextDouble() * h;
+            final cx = (rnd.nextInt(w ~/ 512) + 1) * 512.0, cy = (rnd.nextInt(h ~/ 512) + 1) * 512.0;
+            final dist = math.sqrt((cx - sx) * (cx - sx) + (cy - sy) * (cy - sy));
+            if (dist < 1000) continue;
+            final ux = (cx - sx) / dist, uy = (cy - sy) / dist;
+            final delta = rnd.nextDouble() * 1.5;
+            final phi = (rnd.nextBool() ? 1 : -1) * (math.pi / 2 + math.asin(delta / dist));
+            final nx = ux * math.cos(phi) - uy * math.sin(phi), ny = ux * math.sin(phi) + uy * math.cos(phi);
+            final it = MaskFoldItem.analytic(
+              MaskOp.add,
+              1,
+              MaskFoldItem.kLinear,
+              (sx, sy, sx + len * nx, sy + len * ny),
+            );
+            for (final (l, t) in [(cx - 512, cy - 512), (cx, cy - 512), (cx - 512, cy), (cx, cy)]) {
+              if (l < 0 || t < 0 || l >= w || t >= h) continue;
+              final r = math.min(w.toDouble(), l + 512), b = math.min(h.toDouble(), t + 512);
+              final rect = ui.Rect.fromLTRB(l, t, r, b);
+              final isZero = it.isZeroOn(rect);
+              // 不该过度保守：离 t = 0 那条线（shader 的 float32 锚点定的那一条）半个像素以上的矩形仍然判成 0
+              if (_linearMarginPx(it, rect) <= -0.5) {
+                clear++;
+                expect(isZero, isTrue, reason: '$w×$h 长 $len：$rect 离渐变的起始线半个像素以上，应当判成处处为 0');
+              }
+              if (!isZero) continue;
+              zero++;
+              // t 对位置是仿射的：最大值在矩形的边上。沿边扫一圈像素，三种求 dot 的方式都要 ≤ 0
+              void check(int x, int y) {
+                for (var mode = 0; mode < 3; mode++) {
+                  final tt = _linearT(it, x + 0.5, y + 0.5, mode);
+                  if (tt > 0) {
+                    fail(
+                      '$w×$h，起点 ($sx, $sy)，长 $len：$rect 判成处处为 0，float32 的 shader（求 dot 的方式 $mode）'
+                      '在像素 ($x, $y) 上 t = $tt',
+                    );
+                  }
+                }
+              }
+
+              for (var x = l.toInt(); x < r.toInt(); x++) {
+                check(x, t.toInt());
+                check(x, b.toInt() - 1);
+              }
+              for (var y = t.toInt(); y < b.toInt(); y++) {
+                check(l.toInt(), y);
+                check(r.toInt() - 1, y);
+              }
+            }
+          }
+        }
+      }
+      expect(zero, greaterThan(1500), reason: '判成 0 的矩形太少，量不到东西');
+      expect(clear, greaterThan(1000));
+    });
+
+    test('线性渐变：两个手柄几乎重合（双精度下相距不到 1e-6，float32 下却隔着一个 ulp）', () {
+      // 4735.25 可以用 float32 精确表示，下一个 float32 是它 + 2⁻¹¹。起点在两者的中点下面一点、终点在上面一点：
+      // 双精度下 ‖e − s‖ = 2e-7（原来按它判成「重合，处处为 0」），shader 里 s、e 却是相邻的两个 float32，
+      // dir = (2⁻¹¹, 0)，‖dir‖² = 2.4e-7 ≥ 1e-12：是一条硬边，起点右边处处为 1
+      const lo = 4735.25, ulp = 1 / 2048;
+      const it = MaskFoldItem.analytic(
+        MaskOp.add,
+        1,
+        MaskFoldItem.kLinear,
+        (lo + ulp / 2 - 1e-7, 1670.5, lo + ulp / 2 + 1e-7, 1670.5),
+      );
+      expect(_f32(it.a.$1), lo);
+      expect(_f32(it.a.$3), lo + ulp);
+      expect(_linearT(it, 5000.5, 100.5, 0), greaterThan(1), reason: 'shader 在起点右边是 1');
+      expect(it.isZeroOn(const ui.Rect.fromLTRB(4864, 0, 5376, 512)), isFalse);
+      expect(it.isZeroOn(const ui.Rect.fromLTRB(4608, 1536, 5120, 2048)), isFalse, reason: '硬边穿过这个矩形');
+      expect(it.isZeroOn(const ui.Rect.fromLTRB(1024, 0, 1536, 512)), isTrue, reason: '起点左边是 0');
+
+      // 真的重合、或者 float32 下是同一个数：shader 里 ‖dir‖² = 0 → 0，处处为 0
+      for (final a in [(lo, 1670.5, lo, 1670.5), (lo + 1e-5, 1670.5, lo + 2e-5, 1670.5)]) {
+        final same = MaskFoldItem.analytic(MaskOp.add, 1, MaskFoldItem.kLinear, a);
+        for (final rect in const [ui.Rect.fromLTRB(4608, 1536, 5120, 2048), ui.Rect.fromLTRB(0, 0, 6000, 4000)]) {
+          expect(same.isZeroOn(rect), isTrue);
+        }
+        expect(_linearT(same, 5000.5, 100.5, 0), 0);
+        expect(_linearT(same, 100.5, 3000.5, 0), 0);
+      }
+    });
+
+    test('径向渐变：对 float32 的 shader 也保守（大图，半径 0.5–5000 px，各种角度和羽化）', () {
+      final rnd = math.Random(12);
+      var zero = 0;
+      for (final (w, h) in const [(6000, 4000), (9504, 6336)]) {
+        for (var trial = 0; trial < 400; trial++) {
+          final rx = 0.5 * math.pow(10000, rnd.nextDouble()), ry = 0.5 * math.pow(10000, rnd.nextDouble());
+          final cx = rnd.nextDouble() * w, cy = rnd.nextDouble() * h;
+          final theta = rnd.nextDouble() * math.pi;
+          final feather = trial % 5 == 0 ? 0.0 : rnd.nextDouble();
+          final it = MaskFoldItem.analytic(
+            MaskOp.add,
+            1,
+            MaskFoldItem.kRadial,
+            (cx, cy, rx.toDouble(), ry.toDouble()),
+            (math.cos(-theta), math.sin(-theta), feather, 0),
+          );
+          // 椭圆的四侧各找「刚好判成处处为 0」的那个 512 的矩形（一个像素一个像素往外挪），看它朝着椭圆的那条边
+          for (final (dx, dy) in const [(1, 0), (-1, 0), (0, 1), (0, -1)]) {
+            for (var step = 0; step < 12000; step++) {
+              final ox = cx.floor() + dx * step - (dx < 0 ? 512 : 0) - (dx == 0 ? 256 : 0);
+              final oy = cy.floor() + dy * step - (dy < 0 ? 512 : 0) - (dy == 0 ? 256 : 0);
+              final rect = ui.Rect.fromLTWH(ox.toDouble(), oy.toDouble(), 512, 512);
+              if (!it.isZeroOn(rect)) continue;
+              zero++;
+              for (var k = 0; k < 512; k++) {
+                // 朝着椭圆的那条边上的像素
+                final x = dx == 0 ? ox + k : (dx > 0 ? ox : ox + 511);
+                final y = dy == 0 ? oy + k : (dy > 0 ? oy : oy + 511);
+                final v = _radialX(it, x + 0.5, y + 0.5);
+                if (v != 0) {
+                  fail(
+                    '$w×$h，中心 ($cx, $cy)，半径 $rx × $ry，角度 $theta，羽化 $feather：$rect 判成处处为 0，'
+                    'float32 的 shader 在像素 ($x, $y) 上是 $v',
+                  );
+                }
+              }
+              break;
+            }
+          }
+        }
+      }
+      expect(zero, greaterThan(2000), reason: '判成 0 的矩形太少，量不到东西');
+    });
+
+    group('渲染出来的结果：判成 0 而跳过的 tile ≡ 不跳过的渲染 ≡ 导出的块', () {
+      // (层宽, 层高, 起点, 终点, tile 的左上角)。原来的判断（双精度的锚点）说这个 tile 处处为 0，float32 的 shader
+      // 在里面却不是 0。第一条是审查给的例子，其余的是按同样的办法搜出来的（长 0.5 / 1 / 2.04 / 6 px）；
+      // 14 px 长的渐变上判错的像素蒙版值不到 0.003，改不动 8 位的输出，只在上面的 float32 模拟里查
+      const cases = <(int, int, Vec2, Vec2, int, int)>[
+        (6000, 4000, Vec2(4735.461680738423, 1670.903221350032), Vec2(4735.396701115979, 1672.937882573971), 512, 1024),
+        (6000, 4000, Vec2(5059.9675566766155, 930.5684454937016), Vec2(5060.026583309281, 930.0719418616542), 1024, 512),
+        (6000, 4000, Vec2(5131.89579337069, 1145.2306267845959), Vec2(5131.510902147639, 1144.307664842575), 512, 3072),
+        (6000, 4000, Vec2(5610.386993165366, 3184.5567808746255), Vec2(5610.342011834731, 3186.5962849025436), 512, 2560),
+        (9504, 6336, Vec2(6546.372416712641, 1075.6936122016473), Vec2(6546.253014021367, 1075.208078477467), 512, 2560),
+        (9504, 6336, Vec2(8437.46644098671, 3046.656023968327), Vec2(8437.70142351819, 3047.6280235618965), 3584, 3584),
+        (9504, 6336, Vec2(8765.494088448877, 4186.593898019158), Vec2(8765.375412335781, 4184.557352910357), 1536, 4608),
+        (9504, 6336, Vec2(8622.004451758497, 1688.5516855099063), Vec2(8621.670375309124, 1690.5641449320995), 1536, 0),
+        (9504, 6336, Vec2(8567.730002025246, 2766.9174516807866), Vec2(8567.037511408862, 2760.9575475921106), 1536, 3584),
+        (9504, 6336, Vec2(8691.083605220765, 2676.737241955849), Vec2(8690.985803295536, 2682.7364448015132), 1536, 2048),
+      ];
+
+      /// 一个矩形的渲染结果里裁出 [inner]
+      Uint8List crop(Uint8List bytes, TileRect outer, TileRect inner) {
+        final out = Uint8List(inner.width * inner.height * 4);
+        for (var y = 0; y < inner.height; y++) {
+          final from = ((inner.top - outer.top + y) * outer.width + inner.left - outer.left) * 4;
+          out.setRange(y * inner.width * 4, (y + 1) * inner.width * 4, bytes, from);
+        }
+        return out;
+      }
+
+      Future<Uint8List> region(DocRenderExecutor ex, DocRenderRequest req, TileRect rect) async {
+        late Uint8List bytes;
+        await ex.renderRegions(req, [
+          [rect],
+        ], (_, image) async => bytes = await _bytes(image));
+        return bytes;
+      }
+
+      int differ(Uint8List a, Uint8List b) {
+        expect(a.length, b.length);
+        var n = 0;
+        for (var i = 0; i < a.length; i += 4) {
+          if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] || a[i + 3] != b[i + 3]) n++;
+        }
+        return n;
+      }
+
+      for (final (i, (w, h, s, e, left, top)) in cases.indexed) {
+        final len = math.sqrt((e.x - s.x) * (e.x - s.x) + (e.y - s.y) * (e.y - s.y));
+        test('$w×$h，长 ${len.toStringAsFixed(2)} px，tile ($left, $top)', () async {
+          // 平的灰（128）：没有效果的像素就是 128。源图给金字塔的第 3 层（没有全尺寸的像素时放大它，仍然是平的）
+          final big = sourceOf(w, h);
+          final flat = await _flatGray((w + 7) ~/ 8, (h + 7) ~/ 8, 128);
+          addTearDown(flat.dispose);
+          final comp = linear('c', s, e);
+          final doc = EditDocument(source: big, locals: [localOf('l', [comp], {'exposure': 2})]);
+          DocRenderRequest req(DocPurpose purpose, {NodeId? mask}) => DocRenderRequest(
+            document: doc,
+            purpose: purpose,
+            maskLocal: mask,
+            source: CanonicalSource(flat, big),
+            // 导出的 LOD 由用途定（全尺寸）
+            outputLod: purpose == DocPurpose.export ? null : 0,
+          );
+          final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+          final id = layer.tiles.firstWhere((t) => layer.rectOf(t).left == left && layer.rectOf(t).top == top);
+          final rect = layer.rectOf(id);
+
+          // 参照：tile 外扩 64 px 的矩形。t = 0 那条线就在 tile 的角外不到 1 px，这个矩形一定跨过它，local_apply 会跑
+          final wide = rect.inflate(64).intersect(layer.bounds);
+          expect(MaskFoldItem.gradient(comp, doc.chain).isZeroOn(wide.toRect()), isFalse);
+          final refEx = DocRenderExecutor(shaders);
+          final ref = crop(await region(refEx, req(DocPurpose.viewport), wide), wide, rect);
+          expect(refEx.debugRunsOf(DocNodeKind.localApply), 1);
+          var changed = 0;
+          for (var p = 0; p < ref.length; p += 4) {
+            if (ref[p] != 128) changed++;
+          }
+          // 6 px 长的那两条里判错的像素蒙版值只有 0.012（+2 EV 下 1.5 级），在别的后端上可能正好不到一级：不强求
+          if (len < 2.5) {
+            expect(changed, greaterThan(0), reason: '这个 tile 里应当有被渐变改动的像素（不然这个用例量不到东西）');
+          }
+
+          // 按 tile 渲染（会跳过判成处处为 0 的局部调整）
+          final tileEx = DocRenderExecutor(shaders);
+          ui.Image? tileImage;
+          await tileEx.renderTiles(req(DocPurpose.viewport), [id], (_, image) => tileImage = image);
+          final tile = await _bytes(tileImage!);
+          tileImage!.dispose();
+          expect(differ(tile, ref), 0, reason: 'tile ≡ 不跳过的渲染（$changed 个像素有效果）');
+
+          // 导出的块（2048 一块均分）
+          final block = layer.blocks(2048).firstWhere((b) => b.contains(rect) || b.overlaps(rect));
+          final part = block.intersect(rect);
+          final exported = crop(await region(DocRenderExecutor(shaders), req(DocPurpose.export), block), block, part);
+          expect(differ(exported, crop(ref, rect, part)), 0, reason: '导出的块 ≡ 不跳过的渲染');
+
+          // 蒙版：判成处处为 0 的矩形里渲染出来的蒙版确实全是 0
+          for (final r in [rect, block, wide]) {
+            if (!MaskFoldItem.gradient(comp, doc.chain).isZeroOn(r.toRect())) continue;
+            final mask = await region(DocRenderExecutor(shaders), req(DocPurpose.maskView, mask: const NodeId('l')), r);
+            for (var p = 3; p < mask.length; p += 4) {
+              if (mask[p] != 0) fail('$r 判成处处为 0，蒙版却有非 0 的像素');
+            }
+          }
+
+          // 审查给的例子：像素 (512, 1535) 是被改动的；整层渲染（2400 万像素）也一样。手机上不做整层的那一次：
+          // 全尺寸的整层渲染要几百 MB 的显存，视口从来不这样用
+          if (i == 0) {
+            final at = ((1535 - rect.top) * rect.width + 512 - rect.left) * 4;
+            expect(ref[at], isNot(128), reason: '像素 (512, 1535) 在渐变里');
+          }
+          if (i == 0 && !Platform.isAndroid) {
+            final whole = await DocRenderExecutor(shaders).render(req(DocPurpose.viewport));
+            try {
+              final all = await _bytes(whole.image);
+              expect(differ(crop(all, layer.bounds, rect), ref), 0, reason: '整层 ≡ 不跳过的渲染');
+            } finally {
+              whole.dispose();
+            }
+          }
+        });
+      }
     });
   });
 
