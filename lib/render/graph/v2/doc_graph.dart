@@ -188,15 +188,28 @@ final class DocDevelopNode extends DocNode {
 
   /// develop pass 用到的字段：编码后去掉降噪、锐化（它们各有节点）求哈希，不手挑字段
   @override
-  int get fp {
-    final tree = DocumentEncoder.write().develop(params)
+  int get fp => (TreeHasher()
+        ..add('develop')
+        ..add(_passFp(params))
+        ..add(grainRefHeight))
+      .value;
+
+  static final _passFpMemo = Expando<int>('developPassFp');
+
+  /// [p] 里 develop pass 用到的字段（编码后去掉降噪、锐化）的指纹
+  static int _passFp(DevelopParams p) => _passFpMemo[p] ??= () {
+    final tree = DocumentEncoder.write().develop(p)
       ..removeWhere((k, _) => k.startsWith('denoise') || k.startsWith('sharpen'));
-    return (TreeHasher()
-          ..add('develop')
-          ..add(tree)
-          ..add(grainRefHeight))
-        .value;
-  }
+    return (TreeHasher()..add(tree)).value;
+  }();
+
+  /// develop pass 用到的字段全部是中性的：shader 算出来的就是输入本身（只差浮点误差），执行器不跑这个 pass，
+  /// 输入原样往下走。
+  ///
+  /// 不跳过的话输入要经过 sRGB → 线性 → sRGB 再量化一次：往返的误差平时远小于半级，四舍五入之后看不出来；
+  /// 量化带抖动（6i）之后，误差超过抖动留的余量（1/64 级）的像素有机会被推到相邻的一级——flutter_tester 的软件
+  /// 光栅化器上 `pow` 是近似的，中性文档里有 0.2% 的值因此差 1 级。没有编辑过的图必须一个像素都不变
+  bool get isNeutral => _passFp(params) == _passFp(DevelopParams.neutral);
 
   @override
   Set<ShaderId> get shaders => const {ShaderId.develop};

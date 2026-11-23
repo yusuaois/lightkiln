@@ -41,9 +41,12 @@
 //   uTaps         每轴的采样数（1 或 2）。执行器读比 canonicalLodFor 细一层的规范图时（几何需要插值的
 //                 文档，GeometryChain.warpSourceLodFor）用 2：在输出像素的足迹里取 2×2 个点平均，
 //                 相当于先在细一层上做盒式预滤波，避免细一层直接点采样带来的混叠。调试模式总是 1。
+//   uDither       图像模式的量化抖动：x, y = 0（画布已经平移，FlutterFragCoord 就是层的像素坐标）；z = 开关；
+//                 w = 盐（见 quantize8）。覆盖率和调试模式不用
 //
 // 输出（预乘 alpha）
-//   图像：(rgb, 1)。没有原像的像素（透视 w ≤ 0、镜头折叠区之外）也输出不透明：
+//   图像：(rgb, 1)，量化到 8 位（带抖动，见 quantize8；取样点正好落在纹素中心时结果就是那个纹素，不变）。
+//         没有原像的像素（透视 w ≤ 0、镜头折叠区之外）也输出不透明：
 //         镜头折叠区径向钳到 rMono（把「钳边」推广到径向，2026-11-02 的决定），透视 w ≤ 0 按
 //         w = 1e-6 求值后钳边。
 //   覆盖率：(c, c, c, c)；没有原像的像素 c = 0（落笔点在那里也被丢弃，与 toCanonical == null 一致），
@@ -80,6 +83,7 @@ uniform vec4 uClampRect;
 uniform vec4 uColor;
 uniform vec4 uVig;
 uniform vec4 uDebug;
+uniform vec4 uDither;
 uniform vec2 uSrcTexels;
 uniform float uMode;
 uniform float uTaps;
@@ -87,6 +91,36 @@ uniform float uTaps;
 uniform sampler2D uInput;
 
 out vec4 fragColor;
+
+// ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply 逐字相同（architecture test 核对），
+// Dart 侧是 lib/render/dither.dart ----
+// 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
+// （随机取整）：v 落在两级之间时取上面一级的概率 ≈ 它离下面一级的距离，所以一片像素的均值不随量化变（降噪之后的平滑
+// 渐变被后面的曝光放大时不出台阶），每个像素与四舍五入最多差 1 级；正好在某一级上的值（±1/64 级之内）不动。
+// 三个通道用同一个 d：灰的像素量化之后仍然是灰的（黑白照片的 R = G = B 不被破坏，色度上不多出噪声）。
+// d 只由「层里的像素下标 + 这个 pass 的盐」决定：uDither = (这次绘制的画布原点在层里的像素下标 x, y；开关；盐)，
+// pixel 是画布里的像素下标（floor(FlutterFragCoord)，整数）。下标 + 原点是整数，float32 里精确：同一个像素画整层
+// 还是画一块得到同一个 d。哈希是 Hoskins 的 hash13（只有乘、加、fract，不用 sin）。uDither.z < 0.5 时 d = 0。
+// quantize8Near：这个像素有同一位置的 8 位输入 ref（调色、局部调整、降噪）时用它——变化不到 1/8 级的通道原样输出
+// ref。「这个 pass 没有改动的像素一位都不变」因此不依赖浮点的精度（sRGB → 线性 → sRGB 往返的误差在软件光栅化器上
+// 有 0.03 级，超过抖动留的 1/64 级）。
+// 保护：v 先钳到 [0, 1]；|d| < 0.5，结果在 [0, 255] 级之内。
+float ditherNoise(vec2 pixel) {
+    vec3 p = fract(vec3(pixel + uDither.xy, uDither.w) * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+
+vec3 quantize8(vec3 v, vec2 pixel) {
+    float d = uDither.z > 0.5 ? (ditherNoise(pixel) - 0.5) * (1.0 - 1.0 / 32.0) : 0.0;
+    return floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5 + d) / 255.0;
+}
+
+vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
+    vec3 keep = step(abs(clamp(v, 0.0, 1.0) - ref) * 255.0, vec3(0.125));
+    return mix(quantize8(v, pixel), ref, keep);
+}
+// ---- 8 位量化的抖动（结束） ----
 
 // 牛顿迭代次数：必须与 Dart 的 kWarpNewtonIterations 相同（architecture test 核对）
 const int NEWTON_ITERATIONS = 8;
@@ -250,6 +284,7 @@ void main() {
     if (uMode > 0.5) {
         fragColor = vec4(clamp(cov * inv, 0.0, 1.0));
     } else {
-        fragColor = vec4(clamp(color * inv, 0.0, 1.0), 1.0);
+        // 图像：量化到 8 位（带抖动）。覆盖率不抖动（后面没有放大它的运算）
+        fragColor = vec4(quantize8(color * inv, fc - 0.5), 1.0);
     }
 }

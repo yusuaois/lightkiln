@@ -64,6 +64,9 @@ final class TileKeyer {
   /// 影响像素的调试开关
   final int salt;
 
+  /// 调色的输出量化时带不带抖动（后面有局部调整时带，见 `dither.dart`）：两种的像素不同
+  final bool developDithers;
+
   TileKeyer({
     required this.sourceKey,
     required this.canonFrame,
@@ -81,6 +84,7 @@ final class TileKeyer {
     this.lutSerialA = 0,
     this.lutSerialB = 0,
     this.salt = 0,
+    this.developDithers = false,
   }) {
     for (final n in nodes) {
       switch (n) {
@@ -220,6 +224,7 @@ final class TileKeyer {
     _develop!.fp,
     lutSerialA,
     lutSerialB,
+    developDithers,
   ]);
 
   /// 画笔组件 [c] 给输出矩形 [rect] 的覆盖率的内容：与它的输入区域相交的笔画（文档顺序）的指纹。规范层的

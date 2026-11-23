@@ -22,6 +22,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/geometry_adapter.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
+import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/warp_pass.dart';
 
@@ -262,6 +263,10 @@ void main() {
     test('shader 与 Dart 一致地判为没有原像；图像不透明且径向钳到折叠边；覆盖率为 0', () async {
       final (_, _, bad) = await compare(chain, 0);
       expect(bad, 0);
+      // 下面把位置编码进像素值（1 级 = 1 px）再读回来，查的是取样的位置：图像模式量化时的抖动（阶段 6 子步骤 i，
+      // 随机取整，±1 级）不是要查的东西，关着量
+      debugDisableDither = true;
+      addTearDown(() => debugDisableDither = false);
 
       // 坐标编码源图：R = x，G = y（像素索引），B = 255
       final px = Uint8List(kW * kH * 4);
@@ -326,6 +331,9 @@ void main() {
 
   group('图像模式的采样与钳边', () {
     test('双线性取样的位置与 Dart 一致；源图外钳边', () async {
+      // 位置编码进像素值（1 级 = 1 px）：关着量化的抖动量（见上一组）
+      debugDisableDither = true;
+      addTearDown(() => debugDisableDither = false);
       final px = Uint8List(kW * kH * 4);
       for (var y = 0; y < kH; y++) {
         for (var x = 0; x < kW; x++) {

@@ -193,6 +193,8 @@ void main() {
         placeholder: placeholder,
         developed: developed,
       );
+      // 量化的抖动关着（四舍五入）：这里查的是 sampler 读的是哪张图
+      u.vec4('uDither', 0, 0, 0, 0);
       u.sampler('uInput', coord);
       u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);
       return u;

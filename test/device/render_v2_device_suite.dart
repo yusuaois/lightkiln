@@ -44,6 +44,8 @@
 //                记账和等待、没有泄漏）；预览区的调度（ViewportRenderNotifier）——不复用旧参数的结果（阶段 3 的回归
 //                用例）、tile 的显示规则、基层的 LOD 和推迟、预加载、连续修改时按顺序出现；随机的编辑 / 缩放 / 平移
 //                序列中途打断，静止后的画面 ≡ 冷渲染，没有泄漏的图句柄和没结束的任务
+//   dither       8 位量化的抖动（阶段 6 子步骤 i）：没有改动的像素不变、随机取整的比例和均值、平滑渐变降噪后
+//                提亮不出台阶、tile ≡ 整图 ≡ 导出的块、带缓存 ≡ 冷渲染（哈希在 Impeller 的片元精度下要在真机上确认）
 //   sr           全图超分的运行状态（取消、失败、排队：真实的 Isolate.spawn / kill，推理是假的）和内存保护
 //                （估算超过可用内存时不开始、导出失败）；系统的可用内存在这台设备上读得到（Android：/proc/meminfo）
 import 'package:flutter_test/flutter_test.dart';
@@ -57,6 +59,7 @@ import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
 import '../render/v2/denoise_from_full_test.dart' as denoise_from_full;
 import '../render/v2/denoise_test.dart' as denoise;
+import '../render/v2/dither_test.dart' as dither;
 import '../render/v2/gpu_pacer_test.dart' as gpu_pacer;
 import '../render/v2/pyramid_down_test.dart' as downsample;
 import '../render/v2/heal_color_test.dart' as heal_color;
@@ -101,6 +104,7 @@ const _groups = <String, void Function()>{
   'seam': _seam,
   'export': _export,
   'sched': _sched,
+  'dither': dither.main,
   'sr': _sr,
 };
 

@@ -162,15 +162,15 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uHasLutB', 'uHasCurve', 'uGrainAmount', 'uGrainSize', 'uGrainShadowThr', 'uGrainHighlightThr',
     'uGrainShadowStr', 'uGrainHighlightStr', 'uGrainShadowSize', 'uGrainHighlightSize',
     'uGrainRedRatio', 'uGrainBlueRatio', 'uGrainCorrelation', 'uGrainColorPreserve',
-    'uGrainOriginX', 'uGrainOriginY', 'uGrainLodScale', 'uGrainRefHeight', //
+    'uGrainOriginX', 'uGrainOriginY', 'uGrainLodScale', 'uGrainRefHeight', 'uDither', //
     'uImage', 'uLut', 'uLutB', 'uCurve',
   ],
   ShaderId.denoise: const [
     'uInRect', 'uValidRect', 'uLumaKernel', 'uLumaTaps', 'uLumaSigma', 'uLuma', 'uChromaRect', 'uLowSize', //
-    'uFactor', 'uGuide', 'uColor', 'uImage', 'uChroma',
+    'uFactor', 'uGuide', 'uColor', 'uDither', 'uImage', 'uChroma',
   ],
   ShaderId.denoiseChromaDown: const ['uInRect', 'uValidRect', 'uFactor', 'uImage'],
-  ShaderId.pyramidDown: const ['uInRect', 'uValidRect', 'uLinear', 'uImage'],
+  ShaderId.pyramidDown: const ['uInRect', 'uValidRect', 'uLinear', 'uDither', 'uImage'],
   ShaderId.denoiseChroma: const ['uInRect', 'uValidRect', 'uKernel', 'uTaps', 'uSigma', 'uDirect', 'uImage'],
   ShaderId.sharpen: const [
     'uInRect', 'uBlurRect', 'uValidRect', 'uKernel', 'uTaps', 'uAmount', 'uRadius', 'uMasking', 'uHalo', //
@@ -179,7 +179,7 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.sharpenBlur: const ['uInRect', 'uValidRect', 'uKernel', 'uTaps', 'uImage'],
   ShaderId.geometryWarp: const [
     'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uTexRect', 'uClampRect', //
-    'uColor', 'uVig', 'uDebug', 'uSrcTexels', 'uMode', 'uTaps', 'uInput',
+    'uColor', 'uVig', 'uDebug', 'uDither', 'uSrcTexels', 'uMode', 'uTaps', 'uInput',
   ],
   ShaderId.dabCoverage: const [
     'uPts', 'uGroups', 'uChunkBox', 'uChunk', 'uLast', 'uTip', 'uOut', 'uPrevRect', 'uPrev',
@@ -197,6 +197,7 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uCompOp',
     'uCompA',
     'uCompB',
+    'uDither',
     'uInput',
     'uCov0',
     'uCov1',

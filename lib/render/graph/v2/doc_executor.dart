@@ -16,6 +16,7 @@ import '../../../retouch/spot_heal_search.dart';
 import '../../cache/lut_texture_cache.dart';
 import '../../curve_baker.dart';
 import '../../develop_uniforms.dart';
+import '../../dither.dart';
 import '../../raster/stroke_rasterizer.dart';
 import '../../tiles/region_assembler.dart';
 import '../../tiles/stroke_index.dart';
@@ -96,6 +97,8 @@ final class CanonicalSource {
       px == null ? 0 : (_serials[px] ??= _nextSerial++),
       // 层级怎么缩小（编码值 / 线性光，测试用的开关 debugPyramidLinear）：各层的像素随它变
       pyramidLinearNow,
+      // 量化时加不加抖动（测试用的开关 debugDisableDither）：层级、降噪的结果随它变
+      ditherNow,
     ]);
   }
 }
@@ -405,7 +408,8 @@ class DocRenderExecutor {
   static int get sourceBlock => debugSourceBlock ?? kSourceBlock;
 
   /// 影响像素的调试开关（进键，测试里切换它们时不会拿到旧的结果）
-  static int get _debugSalt => debugWarpOutOfBounds ? 1 : 0;
+  static int get _debugSalt =>
+      (debugWarpOutOfBounds ? 1 : 0) | (ditherNow ? 0 : 2) | (debugDitherLastPass ? 4 : 0);
 
   /// 源图 [source] 缩小到 [width]×[height] 的整层在缓存里的键（[CacheKind.sourceLevel]）
   static int _levelKey(CanonicalSource source, int width, int height) =>
@@ -1000,6 +1004,8 @@ class DocRenderExecutor {
       transient: req.transient,
       cancelled: req.isCancelled,
       pause: req.pause,
+      // 整张图里的（不是截断点之前的）：蒙版显示、developed 截断点的调色要与出效果时逐位相同
+      applyNodes: [for (final n in graph.nodes) if (n is LocalApplyNode) n],
     )..yieldAtSteps = req.prefetch || req.yielding;
     return _Prepared(graph, tap, nodes, k, canonFrame, run);
   }
@@ -1275,6 +1281,16 @@ class _Run {
   /// `DocRenderExecutor.prewarmIntermediates` 关掉它
   bool storeCoverage = true;
 
+  /// 整张渲染图里的 `LocalApply` 节点，按顺序。一个节点的下标是它量化时抖动的盐；调色和它们这一串里最后一个
+  /// pass 不抖动（`dither.dart`）
+  final List<LocalApplyNode> applyNodes;
+
+  /// 调色的输出量化时带不带抖动：后面有局部调整时带
+  bool get developDithers => debugDitherLastPass || applyNodes.isNotEmpty;
+
+  /// 第 [index] 个局部调整的输出量化时带不带抖动：后面还有局部调整时带
+  bool applyDithers(int index) => debugDitherLastPass || index != applyNodes.length - 1;
+
   _Run(
     this.ex,
     this.doc,
@@ -1290,6 +1306,7 @@ class _Run {
     this.transient = false,
     this.cancelled,
     this.pause,
+    this.applyNodes = const [],
   }) : pixels = source.pixels {
     pixels?.retain();
     DocRenderExecutor.debugLiveRuns++;
@@ -1507,6 +1524,7 @@ class _Run {
     lutSerialA: _devAssets?.lutSerialA ?? 0,
     lutSerialB: _devAssets?.lutSerialB ?? 0,
     salt: DocRenderExecutor._debugSalt,
+    developDithers: developDithers,
   );
 
   /// 规范空间的结果：整层（[prepareCanon]），或者层里 [_canonRect] 那一块（[prepareCanonRegion]）
@@ -2224,6 +2242,7 @@ class _Run {
       u.float('uFactor', f.toDouble());
       u.vec2('uGuide', plan.guide.luma, plan.guide.chroma);
       u.float('uColor', plan.hasColor ? plan.colorMix : 0.0);
+      bindDither(u, DitherSalt.denoise);
       u.sampler('uImage', input);
       u.sampler('uChroma', chroma ?? blankSamplerImage());
       u.debugExpectAll(shaderUniformNames[ShaderId.denoise]!);
@@ -2802,7 +2821,7 @@ class _Run {
     );
   }
 
-  Future<ui.Image> _develop(DocDevelopNode n, ui.Image input, TileRect rect) async {
+  Future<ui.Image> _develop(DocDevelopNode n, ui.Image input, TileRect rect, {bool dither = true}) async {
     final assets = await _developAssets(n.params);
     final u = NamedUniforms.of(shaders, ShaderId.develop);
     applyDocDevelopUniforms(
@@ -2816,6 +2835,9 @@ class _Run {
         lodScale: lodScale,
         refHeight: n.grainRefHeight.toDouble(),
       ),
+      layerLeft: rect.left,
+      layerTop: rect.top,
+      dither: dither,
       image: input,
       lutTexture: assets.lutA,
       lutSize: assets.lutSizeA,
@@ -3225,15 +3247,19 @@ class _Run {
   }
 
   /// 一个局部调整的效果：蒙版 [mask] 的组件在 `local_apply` 里当场折叠（一个 pass；组件多到一个 pass 放不下时
-  /// 前面几组先折叠成中间结果，[_foldItems]）。[rect]：画的矩形（输出层的像素）
+  /// 前面几组先折叠成中间结果，[_foldItems]）。[rect]：画的矩形（输出层的像素）。
+  /// [index]：这是渲染图里第几个 `LocalApply`（量化时抖动的盐，每个局部调整不同：同一个像素接连两次量化用同一个
+  /// 抖动值的话均值会偏）；[dither]：这个 pass 的输出量化时带不带抖动（`_Run.applyDithers`）
   Future<ui.Image> _apply(
     LocalApplyNode n,
     MaskComposeNode mask,
     TileRect rect,
     ui.Image input,
     ui.Image? developed,
-    Map<CoverageWarpNode, ui.Image> covO,
-  ) async {
+    Map<CoverageWarpNode, ui.Image> covO, {
+    required int index,
+    bool dither = true,
+  }) async {
     final fold = await _foldItems(mask, rect, input, developed, covO);
     try {
       final u = NamedUniforms.of(shaders, ShaderId.localApply);
@@ -3267,6 +3293,7 @@ class _Run {
         placeholder: input,
         developed: developed,
       );
+      bindDither(u, DitherSalt.local(index), originX: rect.left, originY: rect.top, enabled: dither);
       u.sampler('uInput', input);
       u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);
       return await passToImage(u, input.width, input.height);
@@ -3401,8 +3428,11 @@ class _RectRun {
         run.ex._ran(n.kind);
         _setImage(await run._warpImage(n, rect, whole: whole));
       case DocDevelopNode():
-        run.ex._ran(n.kind);
-        _setImage(await run._develop(n, image!, rect));
+        // 参数全部中性时这个 pass 什么都不做：不跑，输入原样往下走（见 DocDevelopNode.isNeutral）
+        if (!n.isNeutral) {
+          run.ex._ran(n.kind);
+          _setImage(await run._develop(n, image!, rect, dither: run.developDithers));
+        }
         if (needDeveloped) {
           developed?.dispose();
           developed = image!.clone();
@@ -3426,7 +3456,19 @@ class _RectRun {
       case LocalApplyNode():
         // 蒙版的组件在这个 pass 里当场折叠
         run.ex._ran(n.kind);
-        _setImage(await run._apply(n, _compose[n.local.id]!, rect, image!, developed, covO));
+        final index = run.applyNodes.indexOf(n);
+        _setImage(
+          await run._apply(
+            n,
+            _compose[n.local.id]!,
+            rect,
+            image!,
+            developed,
+            covO,
+            index: index,
+            dither: run.applyDithers(index),
+          ),
+        );
       case DocSharpenNode():
         // 读 [rect]（带 halo），只画 [outRect]
         run.ex._ran(n.kind);

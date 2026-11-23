@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import '../core/document/develop_params.dart';
+import 'dither.dart';
 import 'graph/shader_registry.dart';
 import 'graph/v2/named_uniforms.dart';
 import 'tone_curve.dart';
@@ -31,12 +32,16 @@ class GrainPlacement {
 
 /// develop.frag 的 uniform（[DevelopParams]）：按名字绑定（[NamedUniforms]），颗粒按 [placement]
 /// 放在输出 L0 全局坐标上。sampler 按声明顺序（uImage、uLut、uLutB、uCurve）；没有 LUT / 曲线时
-/// 绑 [image] 占位（shader 里由 uHasLut / uHasCurve 跳过，不会读）
+/// 绑 [image] 占位（shader 里由 uHasLut / uHasCurve 跳过，不会读）。
+/// [layerLeft] / [layerTop]：画的这个矩形的左上角在输出层（这一 LOD）里的像素下标（量化的抖动按层的像素下标取）
 void applyDocDevelopUniforms({
   required NamedUniforms u,
   required ui.Size renderSize,
   required DevelopParams params,
   required GrainPlacement placement,
+  required int layerLeft,
+  required int layerTop,
+  bool dither = true,
   required ui.Image image,
   ui.Image? lutTexture,
   int lutSize = 0,
@@ -110,6 +115,8 @@ void applyDocDevelopUniforms({
   u.float('uGrainOriginY', placement.originY);
   u.float('uGrainLodScale', placement.lodScale);
   u.float('uGrainRefHeight', placement.refHeight);
+
+  bindDither(u, DitherSalt.develop, originX: layerLeft, originY: layerTop, enabled: dither);
 
   u.sampler('uImage', image);
   u.sampler('uLut', lutTexture ?? image);

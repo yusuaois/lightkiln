@@ -17,6 +17,7 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
@@ -167,17 +168,25 @@ void main() {
     const w = 512, h = 16;
     // 亮度 0.35 不变，Cb 从 −0.05 到 +0.05、Cr 从 +0.04 到 −0.04
     final src = await _image(w, h, (x, y) => _rgb(0.35, -0.05 + 0.1 * x / w, 0.04 - 0.08 * x / w));
+    // 关着抖动量（四舍五入）：查的是降噪本身不产生台阶。开着抖动（产品的做法）时相邻两个像素各自随机取整，
+    // 差可以再多 1 级——那是噪声，不是台阶（色带的判据在 dither_test ④）
+    debugDisableDither = true;
+    addTearDown(() => debugDisableDither = false);
     final (out, inp) = await denoise(src, const DevelopParams(denoiseColor: 60));
+    debugDisableDither = false;
+    final (dithered, _) = await denoise(src, const DevelopParams(denoiseColor: 60));
     src.dispose();
-    var maxStep = 0, maxStepIn = 0;
+    var maxStep = 0, maxStepIn = 0, maxStepDithered = 0;
     for (var x = 24; x < w - 24; x++) {
       for (var c = 0; c < 3; c++) {
         maxStep = math.max(maxStep, (out.at(x + 1, h ~/ 2, c) - out.at(x, h ~/ 2, c)).abs());
         maxStepIn = math.max(maxStepIn, (inp.at(x + 1, h ~/ 2, c) - inp.at(x, h ~/ 2, c)).abs());
+        maxStepDithered = math.max(maxStepDithered, (dithered.at(x + 1, h ~/ 2, c) - dithered.at(x, h ~/ 2, c)).abs());
       }
     }
     // ignore: avoid_print
-    print('③ 相邻像素的最大差：输入 $maxStepIn 级，输出 $maxStep 级');
+    print('③ 相邻像素的最大差：输入 $maxStepIn 级，输出 $maxStep 级（开着抖动 $maxStepDithered 级）');
     expect(maxStep, lessThanOrEqualTo(math.max(1, maxStepIn)));
+    expect(maxStepDithered, lessThanOrEqualTo(math.max(1, maxStepIn) + 1));
   });
 }

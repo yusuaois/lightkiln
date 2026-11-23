@@ -29,13 +29,15 @@
 //   uFactor      f（1、2、4）
 //   uGuide       上采样的引导 σ：x = 亮度差，y = 色度差，下限 1e-4
 //   uColor       颜色降噪的混合比例 0..1（0 = 不做）
-// 输出      (rgb, 1)
+//   uDither      量化的抖动：x, y = 0（画布已经平移，FlutterFragCoord 就是层的像素坐标）；z = 开关；w = 盐（见 quantize8）
+// 输出      (rgb, 1)，量化到 8 位（带抖动，见 quantize8Near：变化不到 1/8 级的通道原样输出中心像素）；
+//           两项都不做时原样输出中心像素
 //
 // 坐标约定：像素 (i, j) 覆盖 [i, i+1)，中心 (i+0.5, j+0.5)；低分辨率像素 I 的中心在规范层的 (I + 0.5)·f。
 // FlutterFragCoord 在 Impeller 上是插值出来的，先取 floor 得到下标（§3.5.22）。
 // 颜色空间：在 **sRGB 编码值**的 YCbCr（BT.709 系数）上做，不先转线性（与改动前相同）。
 // 保护：尺寸下限 1；值域 / 引导 σ 下限 1e-4；权重和为 0 时保留中心像素（明度）/ 退回双线性（颜色）；
-// 下标钳到有效范围和纹理内；循环上限是常量 9；输出钳到 [0, 1]。
+// 下标钳到有效范围和纹理内；循环上限是常量 9；输出钳到 [0, 1] 再量化。
 
 #include <flutter/runtime_effect.glsl>
 precision highp float;
@@ -51,11 +53,42 @@ uniform vec2  uLowSize;
 uniform float uFactor;
 uniform vec2  uGuide;
 uniform float uColor;
+uniform vec4  uDither;
 
 uniform sampler2D uImage;
 uniform sampler2D uChroma;
 
 out vec4 fragColor;
+
+// ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply 逐字相同（architecture test 核对），
+// Dart 侧是 lib/render/dither.dart ----
+// 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
+// （随机取整）：v 落在两级之间时取上面一级的概率 ≈ 它离下面一级的距离，所以一片像素的均值不随量化变（降噪之后的平滑
+// 渐变被后面的曝光放大时不出台阶），每个像素与四舍五入最多差 1 级；正好在某一级上的值（±1/64 级之内）不动。
+// 三个通道用同一个 d：灰的像素量化之后仍然是灰的（黑白照片的 R = G = B 不被破坏，色度上不多出噪声）。
+// d 只由「层里的像素下标 + 这个 pass 的盐」决定：uDither = (这次绘制的画布原点在层里的像素下标 x, y；开关；盐)，
+// pixel 是画布里的像素下标（floor(FlutterFragCoord)，整数）。下标 + 原点是整数，float32 里精确：同一个像素画整层
+// 还是画一块得到同一个 d。哈希是 Hoskins 的 hash13（只有乘、加、fract，不用 sin）。uDither.z < 0.5 时 d = 0。
+// quantize8Near：这个像素有同一位置的 8 位输入 ref（调色、局部调整、降噪）时用它——变化不到 1/8 级的通道原样输出
+// ref。「这个 pass 没有改动的像素一位都不变」因此不依赖浮点的精度（sRGB → 线性 → sRGB 往返的误差在软件光栅化器上
+// 有 0.03 级，超过抖动留的 1/64 级）。
+// 保护：v 先钳到 [0, 1]；|d| < 0.5，结果在 [0, 255] 级之内。
+float ditherNoise(vec2 pixel) {
+    vec3 p = fract(vec3(pixel + uDither.xy, uDither.w) * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+
+vec3 quantize8(vec3 v, vec2 pixel) {
+    float d = uDither.z > 0.5 ? (ditherNoise(pixel) - 0.5) * (1.0 - 1.0 / 32.0) : 0.0;
+    return floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5 + d) / 255.0;
+}
+
+vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
+    vec3 keep = step(abs(clamp(v, 0.0, 1.0) - ref) * 255.0, vec3(0.125));
+    return mix(quantize8(v, pixel), ref, keep);
+}
+// ---- 8 位量化的抖动（结束） ----
 
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
@@ -172,5 +205,5 @@ void main() {
     }
 
     vec3 outRgb = ycbcr2rgb(vec3(outY, outC));
-    fragColor = vec4(clamp(outRgb, 0.0, 1.0), 1.0);
+    fragColor = vec4(quantize8Near(outRgb, centerRgb, idx), 1.0);
 }

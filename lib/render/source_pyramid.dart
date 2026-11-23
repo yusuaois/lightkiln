@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'dither.dart';
 import 'graph/intermediate_format.dart';
 import 'graph/shader_registry.dart';
 import 'graph/v2/named_uniforms.dart';
@@ -35,7 +36,8 @@ bool get pyramidLinearNow => debugPyramidLinear ?? kPyramidLinearLight;
 ///
 /// [input] 是上一层 [layer]（默认就是 [input] 那么大）里 [inRect] 那一块；画下一层里 [outRect] 那一块（默认整层）。
 /// 下一层是 ceil(W / 2) × ceil(H / 2)，像素 (i, j) ↔ 上一层的 [2i, 2i + 2) × [2j, 2j + 2)（边上只平均层内的纹素）。
-/// [inRect] 要包住 [outRect] 对应的那些纹素。整层画和分块画的同一个像素逐位相同（shader 按层的像素下标取纹素）。
+/// [inRect] 要包住 [outRect] 对应的那些纹素。整层画和分块画的同一个像素逐位相同（shader 按层的像素下标取纹素，
+/// 量化时的抖动也只由层的像素下标决定，见 `dither.dart`）。
 /// [linear]：在线性光里平均还是直接平均编码值，默认 [pyramidLinearNow]
 Future<ui.Image> pyramidDown(
   ShaderRegistry shaders,
@@ -60,6 +62,7 @@ Future<ui.Image> pyramidDown(
   u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
   u.vec4('uValidRect', 0, 0, prev.width.toDouble(), prev.height.toDouble());
   u.float('uLinear', (linear ?? pyramidLinearNow) ? 1.0 : 0.0);
+  bindDither(u, DitherSalt.pyramid);
   u.sampler('uImage', input);
   u.debugExpectAll(shaderUniformNames[ShaderId.pyramidDown]!);
   return passToRect(u, out);

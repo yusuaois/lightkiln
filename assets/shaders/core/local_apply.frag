@@ -12,6 +12,8 @@
 //   uCov0..2   带纹理的组件的覆盖率（预乘白色，读 .a），与 uInput 同尺寸；FilterQuality.none。不用的绑任意图
 //   uDeveloped 调色之后的图（Tap.developed），与 uInput 同尺寸；明亮度范围组件读它。没有这种组件时绑任意图
 //   uMask、uCompOp[8]、uCompA[8]、uCompB[8]、uOutput  蒙版的折叠（见 mask_compose.frag）
+//   uDither    量化的抖动：x, y = 这个矩形左上角在输出层（这一 LOD）里的像素下标；z = 开关；w = 盐（每个局部调整
+//              不同，见 quantize8）
 //   uSize      画布尺寸
 //   uExposure、uTemperatureShift、uTint、uSaturation、uVibrance  局部参数（按名字绑定，名字来自
 //              lib/core/registry/local_params.dart 的 LocalParamDef.uniformName；新增参数 = 在那里加一项 +
@@ -27,7 +29,7 @@
 // 或其中一个矩形（tile），不缩放；解析蒙版用的 L0 位置 p = 像素中心·2^k + 原点，像素中心先吸附到 floor(p) + 0.5
 // （Impeller 上 FlutterFragCoord 差几个浮点末位，§3.5.22），同一个像素在整层和在 tile 里得到同一个 p。
 // 保护：pow 的底数先钳到 ≥ 0；影调曲线的 Y 下限 1e-6；饱和度的分母 + 1e-4；覆盖率钳到 [0, 1]；输出钳到 [0, 1]；
-// 蒙版折叠的保护见 mask_compose.frag。
+// 蒙版折叠的保护见 mask_compose.frag；输出量化到 8 位（带抖动，见 quantize8Near），覆盖率为 0 的像素原样输出输入。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -46,6 +48,7 @@ uniform vec4 uMask;
 uniform vec4 uCompOp[8];
 uniform vec4 uCompA[8];
 uniform vec4 uCompB[8];
+uniform vec4 uDither;
 
 uniform sampler2D uInput;
 uniform sampler2D uCov0;
@@ -54,6 +57,36 @@ uniform sampler2D uCov2;
 uniform sampler2D uDeveloped;
 
 out vec4 fragColor;
+
+// ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply 逐字相同（architecture test 核对），
+// Dart 侧是 lib/render/dither.dart ----
+// 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
+// （随机取整）：v 落在两级之间时取上面一级的概率 ≈ 它离下面一级的距离，所以一片像素的均值不随量化变（降噪之后的平滑
+// 渐变被后面的曝光放大时不出台阶），每个像素与四舍五入最多差 1 级；正好在某一级上的值（±1/64 级之内）不动。
+// 三个通道用同一个 d：灰的像素量化之后仍然是灰的（黑白照片的 R = G = B 不被破坏，色度上不多出噪声）。
+// d 只由「层里的像素下标 + 这个 pass 的盐」决定：uDither = (这次绘制的画布原点在层里的像素下标 x, y；开关；盐)，
+// pixel 是画布里的像素下标（floor(FlutterFragCoord)，整数）。下标 + 原点是整数，float32 里精确：同一个像素画整层
+// 还是画一块得到同一个 d。哈希是 Hoskins 的 hash13（只有乘、加、fract，不用 sin）。uDither.z < 0.5 时 d = 0。
+// quantize8Near：这个像素有同一位置的 8 位输入 ref（调色、局部调整、降噪）时用它——变化不到 1/8 级的通道原样输出
+// ref。「这个 pass 没有改动的像素一位都不变」因此不依赖浮点的精度（sRGB → 线性 → sRGB 往返的误差在软件光栅化器上
+// 有 0.03 级，超过抖动留的 1/64 级）。
+// 保护：v 先钳到 [0, 1]；|d| < 0.5，结果在 [0, 255] 级之内。
+float ditherNoise(vec2 pixel) {
+    vec3 p = fract(vec3(pixel + uDither.xy, uDither.w) * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+
+vec3 quantize8(vec3 v, vec2 pixel) {
+    float d = uDither.z > 0.5 ? (ditherNoise(pixel) - 0.5) * (1.0 - 1.0 / 32.0) : 0.0;
+    return floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5 + d) / 255.0;
+}
+
+vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
+    vec3 keep = step(abs(clamp(v, 0.0, 1.0) - ref) * 255.0, vec3(0.125));
+    return mix(quantize8(v, pixel), ref, keep);
+}
+// ---- 8 位量化的抖动（结束） ----
 
 // ---- 蒙版折叠：mask_compose.frag 与 local_apply.frag 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/graph/v2/mask_fold.dart ----
@@ -218,5 +251,6 @@ void main() {
         return;
     }
     vec3 adjusted = linearToSrgb(clamp(applyLocalParams(srgbToLinear(src)), 0.0, 1.0));
-    fragColor = vec4(clamp(mix(src, adjusted, c), 0.0, 1.0), 1.0);
+    // 量化到 8 位（带抖动；变化不到 1/8 级的通道原样输出输入）。fc − 0.5 = 画布里的像素下标
+    fragColor = vec4(quantize8Near(mix(src, adjusted, c), src, fc - 0.5), 1.0);
 }

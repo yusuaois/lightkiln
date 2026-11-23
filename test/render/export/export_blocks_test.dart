@@ -543,11 +543,12 @@ void main() {
   });
 
   test('渲染之后没有残留的 pass 计数异常：逐块的 pass 数 = 块数 × 每块的 pass 数', () async {
-    // sharpen：每块 warp + develop + 模糊 + 锐化 = 4 个 pass；另存不算 pass
+    // sharpen：每块 warp + 模糊 + 锐化 = 3 个 pass（调色的参数全是中性的，这个 pass 不跑：
+    // DocDevelopNode.isNeutral，阶段 6 子步骤 i）；另存不算 pass
     final doc = docs['sharpen']!;
     Exporter.debugBlockEdge = 200;
     final before = debugPassCount;
     (await Exporter.renderPixels(shaders: shaders, document: doc, source: source)).pixels.dispose();
-    expect(debugPassCount - before, Exporter.debugLastBlocks * 4);
+    expect(debugPassCount - before, Exporter.debugLastBlocks * 3);
   });
 }

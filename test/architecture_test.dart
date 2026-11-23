@@ -449,6 +449,43 @@ void main() {
     expect(File('assets/shaders/mask/range_mask.frag').existsSync(), isFalse);
   });
 
+  test('8 位量化的抖动：五个写图像的 shader 里的实现逐字相同，输出都经过它（阶段 6 子步骤 i）', () {
+    const assets = [
+      'assets/shaders/denoise.frag',
+      'assets/shaders/core/pyramid_down.frag',
+      'assets/shaders/core/geometry_warp.frag',
+      'assets/shaders/develop.frag',
+      'assets/shaders/core/local_apply.frag',
+    ];
+    String block(String src, String asset) {
+      final a = src.indexOf('// ---- 8 位量化的抖动：');
+      final b = src.indexOf('// ---- 8 位量化的抖动（结束） ----');
+      expect(a, greaterThanOrEqualTo(0), reason: asset);
+      expect(b, greaterThan(a), reason: asset);
+      return src.substring(a, b);
+    }
+
+    final first = File(assets.first).readAsStringSync().replaceAll('\r\n', '\n');
+    final ref = block(first, assets.first);
+    // 幅度：±(0.5 − 1/64) 级；三个通道同一个抖动值；哈希不用 sin
+    expect(ref, contains('(1.0 - 1.0 / 32.0)'));
+    expect(ref, contains('float ditherNoise(vec2 pixel)'));
+    expect(ref, isNot(contains('sin(')));
+    for (final asset in assets) {
+      final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
+      expect(block(src, asset), ref, reason: asset);
+      expect(src, contains(RegExp(r'^uniform vec4\s+uDither;', multiLine: true)), reason: asset);
+      // 写图像的那个出口经过 quantize8 / quantize8Near（公共段之外至少用到一次）
+      final outside = src.replaceFirst(ref, '');
+      expect(RegExp(r'quantize8(Near)?\(').allMatches(outside).length, 1, reason: asset);
+    }
+    // 别的 shader 不抖动（覆盖率、蒙版、锐化、修饰工具、16 位拆字节的中间图）
+    for (final id in ShaderId.v2) {
+      if (assets.contains(id.asset)) continue;
+      expect(File(id.asset).readAsStringSync(), isNot(contains('quantize8(')), reason: id.asset);
+    }
+  });
+
   test('渲染缓存的键是 64 位的内容键，不用 Object.hash（阶段 6 子步骤 g）', () {
     // Dart 的 Object.hash 只有 29 位：缓存里条目多，撞上就是静默显示错的内容。键一律经 contentKey /
     // retouchKey（FNV-1a 64 位）。这几个文件里的 Object.hash 只能出现在 hashCode 里（Map / Set 用）

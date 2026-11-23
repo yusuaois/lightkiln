@@ -14,7 +14,8 @@
 //                uHasCurve 开关
 //   uGrain*      颗粒参数（见 applyGrain）；uGrainOriginX / Y、uGrainLodScale、uGrainRefHeight：
 //                颗粒噪声场放在输出 L0 全局坐标上（§3.5.10）
-// 输出          (rgb, 1)，sRGB 编码
+//   uDither      量化的抖动：x, y = 这个矩形左上角在输出层（这一 LOD）里的像素下标；z = 开关；w = 盐（见 quantize8）
+// 输出          (rgb, 1)，sRGB 编码，量化到 8 位（带抖动，见 quantize8Near：变化不到 1/8 级的通道原样输出输入）
 //
 // 坐标约定：像素 (i, j) 覆盖 [i, i+1)；FlutterFragCoord 是画布像素中心（S1），与 uImage 的纹素一一对应
 // （uImage 按最近邻读）。画布是输出层的整层或其中一个矩形（tile），不缩放；颗粒的位置
@@ -29,7 +30,7 @@
 //
 // 保护：pow 的底数钳到 ≥ 0；uSize 下限 1；影调曲线的 Y 下限 1e-6；LUT 的 N 下限 2；HSL 的除法分母有下限；曲线的明度比
 // 在 y ≤ 1e-4 时不做；颗粒的格子尺寸下限 0.5、uGrainLodScale / uGrainRefHeight 下限 1、Box-Muller 的
-// u1 下限 1e-4；输出钳到 [0, 1]。
+// u1 下限 1e-4；输出钳到 [0, 1] 再量化。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -89,12 +90,45 @@ uniform float uGrainOriginY;     // 这次绘制区域左上角的 L0 y
 uniform float uGrainLodScale;    // 1 个渲染像素 = 几个 L0 像素（2^k）
 uniform float uGrainRefHeight;   // 颗粒尺寸的参考高度（L0 像素）
 
+// ---- 量化的抖动（见 quantize8）----
+uniform vec4  uDither;
+
 uniform sampler2D uImage;
 uniform sampler2D uLut;          // LUT A
 uniform sampler2D uLutB;         // LUT B
 uniform sampler2D uCurve;
 
 out vec4 fragColor;
+
+// ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply 逐字相同（architecture test 核对），
+// Dart 侧是 lib/render/dither.dart ----
+// 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
+// （随机取整）：v 落在两级之间时取上面一级的概率 ≈ 它离下面一级的距离，所以一片像素的均值不随量化变（降噪之后的平滑
+// 渐变被后面的曝光放大时不出台阶），每个像素与四舍五入最多差 1 级；正好在某一级上的值（±1/64 级之内）不动。
+// 三个通道用同一个 d：灰的像素量化之后仍然是灰的（黑白照片的 R = G = B 不被破坏，色度上不多出噪声）。
+// d 只由「层里的像素下标 + 这个 pass 的盐」决定：uDither = (这次绘制的画布原点在层里的像素下标 x, y；开关；盐)，
+// pixel 是画布里的像素下标（floor(FlutterFragCoord)，整数）。下标 + 原点是整数，float32 里精确：同一个像素画整层
+// 还是画一块得到同一个 d。哈希是 Hoskins 的 hash13（只有乘、加、fract，不用 sin）。uDither.z < 0.5 时 d = 0。
+// quantize8Near：这个像素有同一位置的 8 位输入 ref（调色、局部调整、降噪）时用它——变化不到 1/8 级的通道原样输出
+// ref。「这个 pass 没有改动的像素一位都不变」因此不依赖浮点的精度（sRGB → 线性 → sRGB 往返的误差在软件光栅化器上
+// 有 0.03 级，超过抖动留的 1/64 级）。
+// 保护：v 先钳到 [0, 1]；|d| < 0.5，结果在 [0, 255] 级之内。
+float ditherNoise(vec2 pixel) {
+    vec3 p = fract(vec3(pixel + uDither.xy, uDither.w) * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+
+vec3 quantize8(vec3 v, vec2 pixel) {
+    float d = uDither.z > 0.5 ? (ditherNoise(pixel) - 0.5) * (1.0 - 1.0 / 32.0) : 0.0;
+    return floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5 + d) / 255.0;
+}
+
+vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
+    vec3 keep = step(abs(clamp(v, 0.0, 1.0) - ref) * 255.0, vec3(0.125));
+    return mix(quantize8(v, pixel), ref, keep);
+}
+// ---- 8 位量化的抖动（结束） ----
 
 // ============================================================================
 // 色彩空间
@@ -484,7 +518,8 @@ void main() {
     }
 
     // 颗粒
-    disp = applyGrain(disp, floor(FlutterFragCoord().xy) + 0.5);
+    vec2 idx = floor(FlutterFragCoord().xy);
+    disp = applyGrain(disp, idx + 0.5);
 
-    fragColor = vec4(clamp(disp, 0.0, 1.0), 1.0);
+    fragColor = vec4(quantize8Near(disp, src, idx), 1.0);
 }

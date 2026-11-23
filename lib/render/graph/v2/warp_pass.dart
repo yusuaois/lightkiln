@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import '../../../core/geometry/geometry_chain.dart';
 import '../../../core/geometry/raster_frame.dart';
 import '../../../core/models/lens_correction_params.dart';
+import '../../dither.dart';
 import '../../tiles/tile_id.dart';
 import '../intermediate_format.dart';
 import '../shader_registry.dart';
@@ -145,6 +146,8 @@ Future<ui.Image> runGeometryWarp({
   u.vec2('uSrcTexels', inputLayer.width.toDouble(), inputLayer.height.toDouble());
   u.vec4('uDebug', kWarpDebugOffset, kWarpDebugScale, debugOutOfBounds ? 1 : 0, 0);
   u.float('uTaps', supersample && (mode == WarpMode.image || mode == WarpMode.coverage) ? 2 : 1);
+  // 图像模式量化时的抖动（画布平移到层坐标：原点 0）
+  bindDither(u, DitherSalt.warp);
   u.float('uMode', switch (mode) {
     WarpMode.image => 0,
     WarpMode.coverage => 1,

@@ -1,0 +1,581 @@
+// 8 位量化的抖动（阶段 6 子步骤 i，`lib/render/dither.dart`、shader 里的 `quantize8`）。设备上也跑（设备套件的
+// dither 组）：
+//   flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=dither
+//
+// ① 没有改动的像素不变：不调色、只裁剪 / 旋转 90° 的文档，开着抖动与关着逐位相同；调色只动一部分像素时
+//    （HSL 只动红色），别的像素一位都不变；
+// ② 层级的 2×2 缩小（真值知道：四个纹素的平均）：正好在某一级上的不变，其余的只取相邻的两级，取上一级的比例
+//    ≈ 小数部分；相邻像素之间抖动不相关；三个通道用同一个抖动值（灰的仍然是灰的）；
+// ③ 调色：平色块 + 曝光。后面有局部调整时调色的输出带抖动：每块只有相邻的两级，均值 ≈ 真值（Dart 里按同一个
+//    公式算），与关着抖动相比每个像素最多差 1 级。后面没有局部调整时它是最后一个 pass，不抖动：与关着逐位相同；
+// ④ 色带（S5 的色带测试改成管线版）：平滑渐变 + 低噪声 → 降噪 → 曝光 +2 EV。关着抖动时 16×16 块的均值是台阶，
+//    开着时贴着平滑的趋势；等值的长条消失；
+// ⑤ 逐位：tile ≡ 整图（两种 tile 尺寸）、同一文档两次渲染相同、带缓存 ≡ 冷渲染、导出的块 ≡ 视口同一层；
+// ⑥ 开关进键：开着和关着的结果不会从同一个缓存里互相拿到。
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/models/hsl_bands.dart';
+import 'package:e4pix/render/dither.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pyramid.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/render_helpers.dart';
+
+Future<Uint8List> _bytes(ui.Image image) async {
+  final bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  return bd!.buffer.asUint8List();
+}
+
+Future<ui.Image> _image(Uint8List rgba, int w, int h) {
+  final done = Completer<ui.Image>();
+  ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, done.complete);
+  return done.future;
+}
+
+double _srgbToLinear(double c) => c <= 0.04045 ? c / 12.92 : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
+double _linearToSrgb(double c) => c <= 0.0031308 ? c * 12.92 : 1.055 * math.pow(c, 1 / 2.4) - 0.055;
+
+/// 相关系数
+double _corr(List<double> a, List<double> b) {
+  final n = a.length;
+  var ma = 0.0, mb = 0.0;
+  for (var i = 0; i < n; i++) {
+    ma += a[i];
+    mb += b[i];
+  }
+  ma /= n;
+  mb /= n;
+  var sab = 0.0, saa = 0.0, sbb = 0.0;
+  for (var i = 0; i < n; i++) {
+    sab += (a[i] - ma) * (b[i] - mb);
+    saa += (a[i] - ma) * (a[i] - ma);
+    sbb += (b[i] - mb) * (b[i] - mb);
+  }
+  return sab / math.sqrt(math.max(saa * sbb, 1e-12));
+}
+
+void main() {
+  late ShaderRegistry shaders;
+
+  setUpAll(() async {
+    shaders = await loadShaderRegistry();
+  });
+  tearDown(() {
+    debugDisableDither = false;
+    TileLayer.debugTileEdge = null;
+    TileLayer.debugSingleTileMaxEdge = null;
+  });
+
+  DocRenderRequest request(EditDocument doc, CanonicalSource source, {int lod = 0, DocPurpose purpose = DocPurpose.viewport}) =>
+      DocRenderRequest(document: doc, purpose: purpose, source: source, outputLod: lod);
+
+  /// 整层渲染一次。[dither] = false：关着抖动
+  Future<(Uint8List, int, int)> whole(
+    EditDocument doc,
+    CanonicalSource source, {
+    int lod = 0,
+    bool dither = true,
+    DocRenderExecutor? executor,
+  }) async {
+    debugDisableDither = !dither;
+    try {
+      final r = await (executor ?? DocRenderExecutor(shaders)).render(request(doc, source, lod: lod));
+      try {
+        return (await _bytes(r.image), r.image.width, r.image.height);
+      } finally {
+        r.dispose();
+      }
+    } finally {
+      debugDisableDither = false;
+    }
+  }
+
+  test('① 没有改动的像素不变：不调色、只裁剪 / 旋转 90° 的文档逐位不变；只动红色的调色不碰灰的像素', () async {
+    const w = 384, h = 256;
+    final image = await photoLikeSource(w, h, sensorNoise: 3);
+    addTearDown(image.dispose);
+    final source = CanonicalSource(image, sourceOf(w, h));
+    final neutral = sampleDocs(w, h)['neutral']!;
+    final docs = {
+      '不调色': neutral,
+      '旋转 90° + 整数裁剪': neutral.copyWith(
+        geometry: const DocumentGeometry(
+          orient: OrientGeometry(quarterTurns: 1),
+          crop: CropBox(x: 0.125, y: 0.25, width: 0.5, height: 0.5),
+        ),
+      ),
+      '翻转': neutral.copyWith(geometry: const DocumentGeometry(orient: OrientGeometry(flipH: true))),
+    };
+    final src = await _bytes(image);
+    for (final e in docs.entries) {
+      final on = await whole(e.value, source);
+      final off = await whole(e.value, source, dither: false);
+      expect(on.$1, off.$1, reason: e.key);
+      if (e.key == '不调色') expect(on.$1, src, reason: '不调色的文档就是源图');
+    }
+
+    // 调色不是中性的（这个 pass 要跑），但它不改动灰的像素：这些像素要原样输出，不能因为 sRGB → 线性 → sRGB
+    // 往返的浮点误差被抖动推到相邻的一级（quantize8Near）
+    const gw = 256, gh = 64;
+    final gray = Uint8List(gw * gh * 4);
+    for (var y = 0; y < gh; y++) {
+      for (var x = 0; x < gw; x++) {
+        final o = (y * gw + x) * 4;
+        // 上半：灰阶 0..255；下半：红色（会被 HSL 改动）
+        if (y < gh ~/ 2) {
+          gray[o] = gray[o + 1] = gray[o + 2] = x;
+        } else {
+          gray[o] = 200;
+          gray[o + 1] = 40 + x ~/ 8;
+          gray[o + 2] = 40;
+        }
+        gray[o + 3] = 255;
+      }
+    }
+    final grayImage = await _image(gray, gw, gh);
+    addTearDown(grayImage.dispose);
+    final hsl = sampleDocs(gw, gh)['neutral']!.copyWith(
+      develop: const DevelopParams(hsl: HslBands(lums: [-60, 0, 0, 0, 0, 0, 0, 0])),
+    );
+    final out = (await whole(hsl, CanonicalSource(grayImage, sourceOf(gw, gh)))).$1;
+    var changedRed = 0;
+    for (var y = 0; y < gh; y++) {
+      for (var x = 0; x < gw; x++) {
+        final o = (y * gw + x) * 4;
+        if (y < gh ~/ 2) {
+          expect(out.sublist(o, o + 4), gray.sublist(o, o + 4), reason: '灰 $x 被改动了');
+        } else if (out[o] != gray[o]) {
+          changedRed++;
+        }
+      }
+    }
+    expect(changedRed, greaterThan(gw * gh ~/ 4), reason: '红色应当被 HSL 改动（否则上面的比较量不到东西）');
+  });
+
+  test('② 层级缩小：整数级不变，其余只取相邻两级、取上一级的比例 ≈ 小数部分；抖动之间不相关', () async {
+    const w = 512, h = 384;
+    final rnd = math.Random(11);
+    final px = Uint8List(w * h * 4);
+    for (var i = 0; i < w * h; i++) {
+      // 窄的取值范围：四个值的平均里各种小数都多
+      for (var c = 0; c < 3; c++) {
+        px[i * 4 + c] = 100 + rnd.nextInt(6);
+      }
+      px[i * 4 + 3] = 255;
+    }
+    final image = await _image(px, w, h);
+    addTearDown(image.dispose);
+    final half = await pyramidDown(shaders, image);
+    addTearDown(half.dispose);
+    final out = await _bytes(half);
+    const hw = w ~/ 2, hh = h ~/ 2;
+    // 按小数部分（0、¼、½、¾）统计
+    final total = List.filled(4, 0), up = List.filled(4, 0);
+    final decisions = [for (var c = 0; c < 3; c++) Float64List(hw * hh)];
+    final isHalf = Uint8List(hw * hh * 3);
+    for (var y = 0; y < hh; y++) {
+      for (var x = 0; x < hw; x++) {
+        for (var c = 0; c < 3; c++) {
+          var sum = 0;
+          for (final (dx, dy) in const [(0, 0), (1, 0), (0, 1), (1, 1)]) {
+            sum += px[((2 * y + dy) * w + 2 * x + dx) * 4 + c];
+          }
+          final lo = sum ~/ 4, frac = sum % 4;
+          final q = out[(y * hw + x) * 4 + c];
+          expect(q == lo || (frac != 0 && q == lo + 1), isTrue, reason: '($x, $y) 通道 $c：平均 ${sum / 4}，得到 $q');
+          total[frac]++;
+          if (q == lo + 1) up[frac]++;
+          decisions[c][y * hw + x] = (q - lo).toDouble();
+          if (frac == 2) isHalf[(y * hw + x) * 3 + c] = 1;
+        }
+      }
+    }
+    expect(up[0], 0, reason: '正好在某一级上的值不动');
+    // ±(0.5 − 1/64) 级的均匀抖动：取上一级的概率 = (f − 1/64) / (1 − 1/32)
+    for (var f = 1; f < 4; f++) {
+      final p = up[f] / total[f], want = (f / 4 - 1 / 64) / (1 - 1 / 32);
+      expect(total[f], greaterThan(20000));
+      expect(p, closeTo(want, 0.012), reason: '小数部分 ${f / 4}：${up[f]} / ${total[f]}');
+    }
+    // 小数部分是 ½ 的像素：取整方向 = 抖动的符号。相邻像素之间、通道之间不相关
+    List<double> pick(int c, int dx, int dy, {required bool shifted, int c2 = -1}) {
+      final outv = <double>[];
+      final cc = c2 < 0 ? c : c2;
+      for (var y = 0; y < hh - dy; y++) {
+        for (var x = 0; x < hw - dx; x++) {
+          final a = y * hw + x, b = (y + dy) * hw + x + dx;
+          if (isHalf[a * 3 + c] == 0 || isHalf[b * 3 + cc] == 0) continue;
+          outv.add(shifted ? decisions[cc][b] : decisions[c][a]);
+        }
+      }
+      return outv;
+    }
+
+    for (final (dx, dy) in const [(1, 0), (0, 1), (1, 1), (2, 0), (0, 2)]) {
+      final r = _corr(pick(0, dx, dy, shifted: false), pick(0, dx, dy, shifted: true));
+      expect(r.abs(), lessThan(0.05), reason: '相邻像素 ($dx, $dy) 的相关系数 $r');
+    }
+    // 三个通道用同一个抖动值：小数部分相同的两个通道取整方向相同
+    final a = pick(0, 0, 0, shifted: false, c2: 1), b = pick(0, 0, 0, shifted: true, c2: 1);
+    expect(a.length, greaterThan(2000));
+    expect(a, b, reason: '同一个像素里小数部分都是 ½ 的 R、G 应当取同一个方向');
+
+    // 关着抖动：四舍五入（½ 向上）
+    debugDisableDither = true;
+    final plain = await pyramidDown(shaders, image);
+    addTearDown(plain.dispose);
+    final pb = await _bytes(plain);
+    var maxDiff = 0;
+    for (var i = 0; i < pb.length; i++) {
+      maxDiff = math.max(maxDiff, (pb[i] - out[i]).abs());
+    }
+    expect(maxDiff, 1, reason: '与四舍五入相比每个像素最多差 1 级');
+  });
+
+  test('③ 调色：平色块 + 曝光，每块只有相邻两级，均值 ≈ 真值，与关着抖动最多差 1 级；最后一个 pass 不抖动', () async {
+    const cell = 64, nx = 6, ny = 4, w = cell * nx, h = cell * ny;
+    final rnd = math.Random(5);
+    final colors = [
+      for (var i = 0; i < nx * ny; i++) [20 + rnd.nextInt(150), 20 + rnd.nextInt(150), 20 + rnd.nextInt(150)],
+    ];
+    final px = Uint8List(w * h * 4);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final col = colors[(y ~/ cell) * nx + x ~/ cell];
+        final o = (y * w + x) * 4;
+        px[o] = col[0];
+        px[o + 1] = col[1];
+        px[o + 2] = col[2];
+        px[o + 3] = 255;
+      }
+    }
+    final image = await _image(px, w, h);
+    addTearDown(image.dispose);
+    final source = CanonicalSource(image, sourceOf(w, h));
+    // 一个生效、但在画面里覆盖率处处为 0 的局部调整（渐变在画面右边 4000 px 之外）：它不改任何像素，
+    // 只让调色不是最后一个 pass
+    final far = localOf('l_far', [
+      const LinearGradientComponent(id: NodeId('c_far'), start: Vec2(w + 4000.0, 0), end: Vec2(w + 5000.0, 0)),
+    ], {'exposure': 0.5});
+    for (final ev in [0.37, -0.8, 1.6]) {
+      final last = sampleDocs(w, h)['neutral']!.copyWith(develop: DevelopParams(exposure: ev));
+      expect((await whole(last, source)).$1, (await whole(last, source, dither: false)).$1,
+          reason: '曝光 $ev：调色是最后一个 pass 时不抖动');
+      final doc = last.copyWith(locals: [far]);
+      final on = (await whole(doc, source)).$1;
+      final off = (await whole(doc, source, dither: false)).$1;
+      expect(off, (await whole(last, source, dither: false)).$1, reason: '那个局部调整不改像素');
+      var maxDiff = 0;
+      for (var i = 0; i < on.length; i++) {
+        maxDiff = math.max(maxDiff, (on[i] - off[i]).abs());
+      }
+      expect(maxDiff, 1, reason: '曝光 $ev：与四舍五入相比每个像素最多差 1 级');
+      var worst = 0.0;
+      for (var b = 0; b < nx * ny; b++) {
+        for (var c = 0; c < 3; c++) {
+          // 真值：sRGB → 线性 → 乘 2^EV → 钳 → 编码（调色里别的步骤都是中性的）
+          final t = 255 * _linearToSrgb((_srgbToLinear(colors[b][c] / 255) * math.pow(2, ev)).clamp(0.0, 1.0));
+          var sum = 0, lo = 255, hi = 0;
+          for (var y = 0; y < cell; y++) {
+            for (var x = 0; x < cell; x++) {
+              final v = on[(((b ~/ nx) * cell + y) * w + (b % nx) * cell + x) * 4 + c];
+              sum += v;
+              lo = math.min(lo, v);
+              hi = math.max(hi, v);
+            }
+          }
+          expect(hi - lo, lessThanOrEqualTo(1), reason: '曝光 $ev 色块 $b 通道 $c：$lo..$hi');
+          expect(lo, greaterThanOrEqualTo((t - 0.02).floor()));
+          expect(hi, lessThanOrEqualTo((t + 0.02).ceil()));
+          final mean = sum / (cell * cell);
+          worst = math.max(worst, (mean - t).abs());
+        }
+      }
+      // 4096 个像素的均值：抽样误差 ≤ 0.008 级，抖动留的余量带来的偏差 ≤ 0.016 级
+      expect(worst, lessThan(0.06), reason: '曝光 $ev：色块均值与真值最大差 $worst 级');
+    }
+  });
+
+  group('④ 色带：平滑渐变 + 低噪声 → 降噪 → 曝光 +2 EV', () {
+    const w = 1024, h = 128;
+
+    /// 天空一样的渐变：1024 px 里变 12 级（约 85 px 一级），每个通道加标准差 0.7 级的独立噪声
+    Future<ui.Image> sky() {
+      final rnd = math.Random(21);
+      double gauss() {
+        var t = 0.0;
+        for (var i = 0; i < 12; i++) {
+          t += rnd.nextDouble();
+        }
+        return t - 6;
+      }
+
+      final px = Uint8List(w * h * 4);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final g = 30 + 12.0 * x / w + 1.5 * y / h;
+          final o = (y * w + x) * 4;
+          px[o] = (g - 8 + 0.7 * gauss()).round().clamp(0, 255);
+          px[o + 1] = (g + 0.7 * gauss()).round().clamp(0, 255);
+          px[o + 2] = (g + 14 + 0.7 * gauss()).round().clamp(0, 255);
+          px[o + 3] = 255;
+        }
+      }
+      return _image(px, w, h);
+    }
+
+    /// 绿色通道：16×16 块的均值对它的二次趋势（每一行块各自拟合）的残差的均方根；相邻两块均值之差的最大值
+    /// （台阶的高度：平滑的渐变上相邻块只差一个斜率）；中间一行里最长的等值段
+    ({double rms, double step, int run}) banding(Uint8List bytes) {
+      const b = 16;
+      final bw = w ~/ b, bh = h ~/ b;
+      var sq = 0.0, n = 0, step = 0.0;
+      for (var by = 0; by < bh; by++) {
+        final m = Float64List(bw);
+        for (var bx = 0; bx < bw; bx++) {
+          var s = 0;
+          for (var y = 0; y < b; y++) {
+            for (var x = 0; x < b; x++) {
+              s += bytes[((by * b + y) * w + bx * b + x) * 4 + 1];
+            }
+          }
+          m[bx] = s / (b * b);
+        }
+        // 二次最小二乘（x 归一化到 [−1, 1]）
+        var s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0, s4 = 0.0, t0 = 0.0, t1 = 0.0, t2 = 0.0;
+        for (var i = 0; i < bw; i++) {
+          final x = 2 * i / (bw - 1) - 1;
+          s0 += 1;
+          s1 += x;
+          s2 += x * x;
+          s3 += x * x * x;
+          s4 += x * x * x * x;
+          t0 += m[i];
+          t1 += m[i] * x;
+          t2 += m[i] * x * x;
+        }
+        // 解 3×3 的正规方程（克莱姆法则）
+        double det(double a, double b, double c, double d, double e, double f, double g, double h, double i) =>
+            a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+        final d0 = det(s0, s1, s2, s1, s2, s3, s2, s3, s4);
+        final c0 = det(t0, s1, s2, t1, s2, s3, t2, s3, s4) / d0;
+        final c1 = det(s0, t0, s2, s1, t1, s3, s2, t2, s4) / d0;
+        final c2 = det(s0, s1, t0, s1, s2, t1, s2, s3, t2) / d0;
+        // 两头各去掉 2 块（降噪在图像边上钳边）
+        for (var i = 2; i < bw - 2; i++) {
+          final x = 2 * i / (bw - 1) - 1;
+          final r = m[i] - (c0 + c1 * x + c2 * x * x);
+          sq += r * r;
+          n++;
+          if (i + 1 < bw - 2) step = math.max(step, (m[i + 1] - m[i]).abs());
+        }
+      }
+      var run = 1, best = 1;
+      const row = h ~/ 2;
+      for (var x = 1; x < w; x++) {
+        final same = bytes[(row * w + x) * 4 + 1] == bytes[(row * w + x - 1) * 4 + 1];
+        run = same ? run + 1 : 1;
+        best = math.max(best, run);
+      }
+      return (rms: math.sqrt(sq / n), step: step, run: best);
+    }
+
+    test('关着抖动是台阶，开着贴着平滑的趋势', () async {
+      final image = await sky();
+      addTearDown(image.dispose);
+      final source = CanonicalSource(image, sourceOf(w, h));
+      final doc = sampleDocs(w, h)['neutral']!.copyWith(
+        develop: const DevelopParams(denoiseLuma: 100, denoiseColor: 100, exposure: 2),
+      );
+      final on = banding((await whole(doc, source)).$1);
+      final off = banding((await whole(doc, source, dither: false)).$1);
+      // 对比：每个 pass 都抖动（调色是最后一个 pass，平时它四舍五入）
+      debugDitherLastPass = true;
+      addTearDown(() => debugDitherLastPass = false);
+      final every = banding((await whole(doc, source)).$1);
+      debugDitherLastPass = false;
+      String f(({double rms, double step, int run}) s) =>
+          '残差 ${s.rms.toStringAsFixed(3)} 级、相邻块最大差 ${s.step.toStringAsFixed(2)} 级、最长等值段 ${s.run} px';
+      // ignore: avoid_print
+      print('色带：关着抖动 ${f(off)}；开着 ${f(on)}；每个 pass 都抖动 ${f(every)}');
+      expect(off.rms, greaterThan(0.3), reason: '关着抖动时应当有台阶（否则这个用例量不到东西）');
+      expect(off.step, greaterThan(1.0));
+      expect(off.run, greaterThan(24));
+      // 台阶没有了：相邻块的均值只差一个斜率（这里 0.33 级 / 块）加一点起伏；等值的长条断开了
+      expect(on.step, lessThan(off.step * 0.6));
+      expect(on.run, lessThan(off.run ~/ 2));
+      // 均值：最后一次量化是四舍五入，留下不到半级的平缓起伏（每个 pass 都抖动时没有）；比台阶小
+      expect(on.rms, lessThan(off.rms * 0.75));
+      expect(every.rms, lessThan(off.rms * 0.5));
+    });
+  });
+
+  group('⑤ 逐位', () {
+    const w = 640, h = 448;
+    late ui.Image image;
+    late CanonicalSource source;
+    late EditDocument doc;
+
+    setUpAll(() async {
+      image = await photoLikeSource(w, h, sensorNoise: 2);
+      source = CanonicalSource(image, sourceOf(w, h));
+      final cx = w / 2, cy = h / 2;
+      // 每个带抖动的 pass 都在：降噪、几何（需要插值）、调色、两个局部调整
+      doc = sampleDocs(w, h)['neutral']!.copyWith(
+        develop: const DevelopParams(denoiseLuma: 70, denoiseColor: 50, exposure: 1.2, contrast: 15),
+        geometry: const DocumentGeometry(
+          orient: OrientGeometry(straighten: 2.5),
+          crop: CropBox(x: 0.05, y: 0.06, width: 0.9, height: 0.88),
+        ),
+        locals: [
+          localOf('l_a', [
+            LinearGradientComponent(id: const NodeId('c_a'), start: Vec2(cx, h * 0.1), end: Vec2(cx + 30, h * 0.7)),
+          ], {'exposure': 0.9}),
+          localOf('l_b', [
+            BrushComponent(
+              id: const NodeId('c_b'),
+              strokes: [
+                strokeOf('s1', [Vec2(cx - 180, cy - 40), Vec2(cx + 150, cy + 60)], radius: 60, hardness: 0.3),
+              ],
+            ),
+          ], {'exposure': -0.7, 'saturation': 30}),
+        ],
+      );
+    });
+    tearDownAll(() => image.dispose());
+
+    Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor ex, EditDocument d, {DocPurpose purpose = DocPurpose.viewport}) async {
+      final layer = DocRenderExecutor.outputLayer(d, purpose, 0);
+      final images = <TileId, ui.Image>{};
+      try {
+        await ex.renderTiles(request(d, source, purpose: purpose), layer.tiles, (id, img) => images[id] = img);
+        return {for (final e in images.entries) e.key: await _bytes(e.value)};
+      } finally {
+        for (final img in images.values) {
+          img.dispose();
+        }
+      }
+    }
+
+    int differing((Uint8List, int, int) whole, TileLayer layer, Map<TileId, Uint8List> t) {
+      final (wb, ww, _) = whole;
+      var n = 0;
+      for (final e in t.entries) {
+        final r = layer.rectOf(e.key);
+        for (var y = 0; y < r.height; y++) {
+          for (var x = 0; x < r.width; x++) {
+            final a = ((r.top + y) * ww + r.left + x) * 4, b = (y * r.width + x) * 4;
+            for (var c = 0; c < 4; c++) {
+              if (wb[a + c] != e.value[b + c]) {
+                n++;
+                break;
+              }
+            }
+          }
+        }
+      }
+      return n;
+    }
+
+    test('tile ≡ 整图（两种 tile 尺寸）；两次渲染相同；抖动确实起了作用', () async {
+      final first = await whole(doc, source);
+      final second = await whole(doc, source);
+      expect(second.$1, first.$1, reason: '同一文档两次渲染');
+      final off = await whole(doc, source, dither: false);
+      var changed = 0;
+      for (var i = 0; i < first.$1.length; i++) {
+        if (first.$1[i] != off.$1[i]) changed++;
+      }
+      expect(changed, greaterThan(first.$1.length ~/ 20), reason: '开着和关着应当不同（否则下面的比较量不到抖动）');
+      for (final edge in [96, 160]) {
+        TileLayer.debugTileEdge = edge;
+        TileLayer.debugSingleTileMaxEdge = edge;
+        final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+        expect(layer.tiles.length, greaterThan(6));
+        final t = await tiles(DocRenderExecutor(shaders), doc);
+        expect(differing(first, layer, t), 0, reason: 'tile 边长 $edge');
+      }
+    });
+
+    test('带缓存 ≡ 冷渲染：改曝光再改回来、从缓存接着画的 tile 与冷的逐位相同', () async {
+      TileLayer.debugTileEdge = 128;
+      TileLayer.debugSingleTileMaxEdge = 128;
+      final cache = TileCache(budgetBytes: 256 << 20);
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+      await tiles(ex, doc);
+      final other = doc.copyWith(develop: doc.develop.copyWith(exposure: 0.3));
+      final warm = await tiles(ex, other); // warp 的结果、蒙版来自缓存
+      final cold = await whole(other, source);
+      expect(differing(cold, layer, warm), 0);
+      final back = await tiles(ex, doc);
+      expect(differing(await whole(doc, source), layer, back), 0);
+    });
+
+    test('导出的块 ≡ 视口同一层的 tile', () async {
+      TileLayer.debugTileEdge = 128;
+      TileLayer.debugSingleTileMaxEdge = 128;
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+      final view = await whole(doc, source);
+      final ex = DocRenderExecutor(shaders);
+      final rects = [
+        const TileRect(0, 0, 200, 150),
+        TileRect(200, 0, layer.bounds.width, 150),
+        TileRect(0, 150, layer.bounds.width, layer.bounds.height),
+      ];
+      final out = <TileRect, Uint8List>{};
+      await ex.renderRegions(
+        DocRenderRequest(document: doc, purpose: DocPurpose.export, source: source),
+        [rects.sublist(0, 2), rects.sublist(2)],
+        (rect, img) async => out[rect] = await _bytes(img),
+      );
+      expect(out.length, rects.length);
+      for (final r in rects) {
+        final block = out[r]!;
+        for (var y = 0; y < r.height; y++) {
+          for (var x = 0; x < r.width; x++) {
+            final a = ((r.top + y) * view.$2 + r.left + x) * 4, b = (y * r.width + x) * 4;
+            for (var c = 0; c < 4; c++) {
+              if (view.$1[a + c] != block[b + c]) {
+                fail('块 $r 的 ($x, $y)：视口 ${view.$1.sublist(a, a + 4)}，导出 ${block.sublist(b, b + 4)}');
+              }
+            }
+          }
+        }
+      }
+    });
+  });
+
+  test('⑥ 开关进键：开着和关着的键不同', () async {
+    const w = 384, h = 256;
+    final image = await photoLikeSource(w, h);
+    addTearDown(image.dispose);
+    final doc = sampleDocs(w, h)['develop']!;
+    final ex = DocRenderExecutor(shaders);
+    Map<String, int> keys(CanonicalSource s) => ex.debugKeys(request(doc, s));
+    final source = CanonicalSource(image, sourceOf(w, h));
+    final on = keys(source);
+    debugDisableDither = true;
+    final off = keys(source);
+    debugDisableDither = false;
+    expect(on.keys, off.keys);
+    for (final k in on.keys) {
+      expect(on[k], isNot(off[k]), reason: k);
+    }
+    expect(keys(source), on);
+  });
+}
