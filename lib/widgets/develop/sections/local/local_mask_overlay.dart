@@ -114,6 +114,13 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   bool _stroking = false;
   late final RenderScheduler _scheduler = ref.read(renderSchedulerProvider);
 
+  /// 「正在拖动」的标志（拖手柄时设）：是不是这个 overlay 设成 true 的。拖动中被卸载时由
+  /// dispose 复位，否则事务一直开着（见 [IsUserDraggingSliderNotifier]）
+  late final IsUserDraggingSliderNotifier _dragFlag = ref.read(
+    isUserDraggingSliderProvider.notifier,
+  );
+  bool _holdingDragFlag = false;
+
   void _setStroking(bool v) {
     if (_stroking == v) return;
     _stroking = v;
@@ -124,11 +131,13 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   void initState() {
     super.initState();
     _scheduler; // dispose 里不能再 ref.read：先取好
+    _dragFlag;
   }
 
   @override
   void dispose() {
     _setStroking(false);
+    if (_holdingDragFlag) _dragFlag.releaseAfterUnmount();
     _maskViz?.dispose();
     _live.dispose();
     super.dispose();
@@ -359,8 +368,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   }
 
   void _endDrag() {
-    if (_drag != _Handle.none) {
-      ref.read(isUserDraggingSliderProvider.notifier).set(false);
+    if (_holdingDragFlag) {
+      _holdingDragFlag = false;
+      _dragFlag.set(false);
     }
     _drag = _Handle.none;
     _dragLocal = null;
@@ -581,7 +591,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       onPanStart: (d) {
         begin(d.localPosition);
         if (_drag != _Handle.none) {
-          ref.read(isUserDraggingSliderProvider.notifier).set(true);
+          _holdingDragFlag = true;
+          _dragFlag.set(true);
         }
       },
       onPanUpdate: (d) {

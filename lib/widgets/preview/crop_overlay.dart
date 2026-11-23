@@ -26,6 +26,31 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
   Offset _dragStart = Offset.zero;
   CropParams _cropAtDragStart = CropParams.identity;
 
+  /// 「正在拖动」的标志：是不是这个 overlay 设成 true 的。拖动中被卸载时（裁剪编辑被别的
+  /// 入口关掉）由 dispose 复位（见 [IsUserDraggingSliderNotifier]）
+  late final IsUserDraggingSliderNotifier _dragFlag = ref.read(
+    isUserDraggingSliderProvider.notifier,
+  );
+  bool _holdingDragFlag = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _dragFlag; // dispose 里不能再 ref.read：先取好
+  }
+
+  @override
+  void dispose() {
+    if (_holdingDragFlag) _dragFlag.releaseAfterUnmount();
+    super.dispose();
+  }
+
+  void _releaseDragFlag() {
+    if (!_holdingDragFlag) return;
+    _holdingDragFlag = false;
+    _dragFlag.set(false);
+  }
+
   static const double _handleSize = 14;
   static const double _minSize = 0.05;
   static const double _knobRadius = 14;
@@ -115,7 +140,8 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
 
   void _handlePanStart(DragStartDetails _) {
     if (_drag != _Handle.none) {
-      ref.read(isUserDraggingSliderProvider.notifier).set(true);
+      _holdingDragFlag = true;
+      _dragFlag.set(true);
     }
   }
 
@@ -198,16 +224,12 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
   }
 
   void _handlePanEnd(DragEndDetails _) {
-    if (_drag != _Handle.none) {
-      ref.read(isUserDraggingSliderProvider.notifier).set(false);
-    }
+    _releaseDragFlag();
     _drag = _Handle.none;
   }
 
   void _handlePanCancel() {
-    if (_drag != _Handle.none) {
-      ref.read(isUserDraggingSliderProvider.notifier).set(false);
-    }
+    _releaseDragFlag();
     _drag = _Handle.none;
   }
 }

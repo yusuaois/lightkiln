@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -225,6 +227,13 @@ class DocumentNotifier extends Notifier<DocumentState> {
     }
     _record(cur, labels ?? describeChange(base, cur), save: true);
   }
+
+  /// 自己 [begin] 了事务的控件在拖动中被卸载时调用（在它的 dispose 里；notifier 要事先取好，
+  /// dispose 里不能 `ref.read`）：没有人会再来 [commit]，事务会一直开着、修改不进历史也不保存。
+  /// dispose 发生在控件树锁着的时候，那时不能改 provider：延后一拍提交
+  void commitAfterUnmount() => scheduleMicrotask(() {
+    if (ref.mounted) commit();
+  });
 
   /// Esc：回到事务开始前
   void cancel() {

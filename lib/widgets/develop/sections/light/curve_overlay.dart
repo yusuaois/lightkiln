@@ -22,6 +22,16 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
   int? _dragIndex;
   late final _throttle = Throttler<ToneCurve>();
 
+  /// 拖动中（自己 begin 的事务还开着）。拖动中被卸载时由 dispose 提交
+  bool _panning = false;
+  late final DocumentNotifier _docs = ref.read(documentProvider.notifier);
+
+  @override
+  void initState() {
+    super.initState();
+    _docs; // dispose 里不能再 ref.read：先取好
+  }
+
   /// 控制点外溢半径
   static const double _pointOverflow = 6.0;
 
@@ -55,6 +65,7 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
   @override
   void dispose() {
     _throttle.cancel();
+    if (_panning) _docs.commitAfterUnmount();
     super.dispose();
   }
 
@@ -127,6 +138,7 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
         if (next != null) commit(next);
       },
       onPanStart: (d) {
+        _panning = true;
         ref.read(documentProvider.notifier).begin(labelKeys: const ['curve']);
         _dragIndex = hitTest(d.localPosition, size, curve);
       },
@@ -136,11 +148,13 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
       },
       onPanEnd: (_) {
         _dragIndex = null;
+        _panning = false;
         _throttle.flush(commit);
         ref.read(documentProvider.notifier).commit();
       },
       onPanCancel: () {
         _dragIndex = null;
+        _panning = false;
         _throttle.flush(commit);
         ref.read(documentProvider.notifier).commit();
       },

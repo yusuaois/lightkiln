@@ -1,11 +1,24 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// 用户是否正在拖滑块
+/// 用户是否正在拖滑块（也用于渐变手柄、裁剪框）。
+///
+/// 这个标志从 true 变 false 就是「松手」：`DocumentNotifier` 在那一刻提交事务，直方图、预加载、
+/// 拖动时粗一层的 tile 都等它。所以**谁设成 true，谁负责复位，包括自己在拖动中被卸载的时候**
+/// （手机上一根手指按着滑块、另一根手指切标签页：控件没了，松手的回调不会再来）。
+/// 控件在 dispose 里用 [releaseAfterUnmount]
 class IsUserDraggingSliderNotifier extends Notifier<bool> {
   @override
   bool build() => false;
   void set(bool v) => state = v;
+
+  /// 拖动中的控件被卸载时调用（在它的 dispose 里；notifier 要事先取好，dispose 里不能
+  /// `ref.read`）。dispose 发生在控件树锁着的时候，那时不能改 provider：延后一拍复位
+  void releaseAfterUnmount() => scheduleMicrotask(() {
+    if (ref.mounted) state = false;
+  });
 }
 
 final isUserDraggingSliderProvider =
