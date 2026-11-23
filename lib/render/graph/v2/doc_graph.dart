@@ -379,10 +379,13 @@ abstract final class DocGraphBuilder {
   /// [maskLocal]：蒙版显示（[DocTapKind.mask]）要看的局部调整。它的蒙版节点总是进图（效果是中性的、
   /// 数量为 0、关着时也一样），否则新建后还没调参数的局部调整画了也看不到红色提示；
   /// 它的 LocalApply 照常只在生效时进图
+  /// 这份调色参数会不会让图里有降噪节点
+  static bool denoises(DevelopParams d) => d.denoiseLuma > kParamEpsilon || d.denoiseColor > kParamEpsilon;
+
   static DocGraph build(EditDocument doc, {NodeId? maskLocal}) {
     final nodes = <DocNode>[const DocSourceNode()];
     final d = doc.develop;
-    if (d.denoiseLuma > kParamEpsilon || d.denoiseColor > kParamEpsilon) {
+    if (denoises(d)) {
       nodes.add(DocDenoiseNode(luma: d.denoiseLuma / 100.0, color: d.denoiseColor / 100.0));
     }
     _placeRetouch(doc, nodes);

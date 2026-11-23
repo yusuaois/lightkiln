@@ -104,6 +104,16 @@ final class CanonicalSource {
 }
 
 @immutable
+///
+/// **影响像素的请求属性，要么进键，要么由父请求传给子请求**（阶段 6 审查的收尾，第 4 项；§3.5.30）。
+/// 影响像素的有三样，别的（[isCancelled]、[pause]、[prefetch]、[yielding]）只影响先后和缓存里的去留：
+/// - [transient]：只通过降噪的做法（`_Run.denoiseMode`）影响像素；
+/// - 源图有没有全尺寸的像素（[CanonicalSource.pixels]）：比 [CanonicalSource.image] 细的规范层从像素取还是把
+///   那张图放大（`DocRenderExecutor.sourceKeyFor`），以及降噪的做法；
+/// - 调试开关（`DocRenderExecutor._debugSalt`、[CanonicalSource.identity]）。
+/// 降噪的做法进底图的键（`TileKeyer.baseKeyOf`，文档带降噪时）和历史快照的键（`_Run._snapshotKey`，快照带降噪
+/// 时）；快照的子渲染继承父请求的 [transient]（整层：`_Run._snapshot`；按区域：同一个 `_Run`）。污点修复选源
+/// 的子渲染不继承（选到的源点不能随用途变），它的备忘按「有没有全尺寸」分开记
 class DocRenderRequest {
   /// 当前文档；用途可能渲染由它派生的另一份文档（[DocPurposeSpec.document]）
   final EditDocument document;
@@ -871,9 +881,14 @@ class DocRenderExecutor {
     }
   }
 
-  /// [cache]：用哪个缓存。快照子图、污点修复选源的子渲染不用（null）：它们的规范 frame 和修饰层与主图不同
-  Future<DocRenderResult> _render(DocRenderRequest req, {required TileCache? cache}) async {
-    final p = await _prepare(req, cache: cache);
+  /// [cache]：用哪个缓存。污点修复选源的子渲染不用（null）：它在自己的 frame 上只画一次。
+  /// [priority]：放进缓存的条目的优先级（默认按 [req]；快照的子渲染用父渲染的）
+  Future<DocRenderResult> _render(
+    DocRenderRequest req, {
+    required TileCache? cache,
+    CachePriority? priority,
+  }) async {
+    final p = await _prepare(req, cache: cache, priority: priority);
     final run = p.run;
     try {
       DocRenderResult result(ui.Image image) => DocRenderResult(
@@ -1090,8 +1105,20 @@ class DocRenderExecutor {
 
   // ── 污点修复的自动选源（resolveOnCommit）──
 
-  /// 已解析的污点修复：按笔画对象 + 源图身份记忆（同一个进程里同一笔只搜索一次）
+  /// 已解析的污点修复：按笔画对象 + 源图身份 + 手里有没有全尺寸记忆（同一个进程里同一笔只搜索一次）。
+  ///
+  /// 「有没有全尺寸」要在里面（阶段 6 审查的收尾，第 4 项）：源图身份不随全尺寸的像素到没到而变
+  /// （[CanonicalSource.identity]），而搜索用的规范层可以比 [CanonicalSource.image] 细（半径 8 px 以内的笔画在
+  /// 全尺寸上搜）——没有像素时只能把那张图放大，带降噪时做法也不同。像素到了之后要按真的像素重新搜，
+  /// 不然这一笔的源点停在「放大的预览」选出来的那个，与一开始就有像素的渲染不同
   static final _resolved = Expando<Map<int, SpotHealData>>('spotHealResolved');
+
+  static int _spotMemoKey(CanonicalSource source) {
+    final img = source.image;
+    final full =
+        source.pixels != null || (img != null && img.width == source.info.width && img.height == source.info.height);
+    return contentKey(['spotHealSource', source.identity, full]);
+  }
 
   /// 还没有源点（pending）的污点修复笔画（v1 迁移来的、刚画的）：在这一笔下面的 retouched 图上
   /// 搜索（§3.1.8 resolveOnCommit）。渲染时调用一次（结果只用于这次渲染）；5c 起修饰工具在提交后
@@ -1108,7 +1135,7 @@ class DocRenderExecutor {
         if (s is! RetouchStroke || s.data is! SpotHealData) continue;
         if (!(s.data as SpotHealData).isPending) continue;
         final memo = _resolved[s] ??= {};
-        final resolved = memo[source.identity] ??= await _searchSpotHeal(out, li, si, s, source);
+        final resolved = memo[_spotMemoKey(source)] ??= await _searchSpotHeal(out, li, si, s, source);
         final cur = out.retouch.layers[li];
         final strokes = [...cur.strokes];
         strokes[si] = RetouchStroke(
@@ -2357,7 +2384,13 @@ class _Run {
   }
 
   /// H1：快照在同一个 frame 上的 retouched 图。快照子图只含降噪和修饰层；快照里的历史画笔只能
-  /// 引用更早的快照（其余视为缺失），所以递归一定终止
+  /// 引用更早的快照（其余视为缺失），所以递归一定终止。
+  ///
+  /// 子渲染**继承这次渲染的请求**（是不是拖动途中、取消、让路、缓存和优先级）：
+  /// - 降噪的做法因此与这次渲染相同（同一个 frame、同一份源图、同一个 [transient]），与按区域渲染时
+  ///   （[_snapshotRegion]，本来就在同一个 `_Run` 里算）一致，也与 [_snapshotKey] 里记的一致。以前这里总是
+  ///   正式的请求：拖动途中的整层渲染里快照仍在全尺寸上降噪，与同一个请求按 tile 画出来的不同；
+  /// - 走缓存：快照的 retouched 层、它在全尺寸上降噪的各块都留着，不再每次整层渲染各算一遍，也能被取消
   Future<ui.Image?> _snapshot(NodeId id) async {
     if (_snapshots.containsKey(id)) return _snapshots[id];
     final snap = doc.snapshots[id];
@@ -2376,12 +2409,18 @@ class _Run {
         snapshots: earlier,
       );
       final r = await ex._render(
-        cache: null,
+        // 分批画（导出）时不会到这里（按区域走 [_snapshotRegion]）；那里的 cache 只放补丁和膜
+        cache: batched ? null : cache,
+        priority: priority,
         DocRenderRequest(
           document: sub,
           purpose: DocPurpose.historySnapshot,
           source: source,
           canonicalFrame: canonFrame,
+          transient: transient,
+          isCancelled: cancelled,
+          pause: pause,
+          yielding: yieldAtSteps,
         ),
       );
       img = r.image;
@@ -2407,17 +2446,24 @@ class _Run {
     );
   }
 
-  /// 历史画笔引用的快照的内容键：快照本身和比它早的快照（快照子文档里的历史画笔只能引用更早的）
-  static int _snapshotKey(EditDocument doc, NodeId id) {
+  /// 历史画笔引用的快照的内容键：快照本身和比它早的快照（快照子文档里的历史画笔只能引用更早的），以及
+  /// **降噪的做法**（[denoiseMode]）——快照（或它能引用的更早的快照）带降噪时，它在这一层上的像素随做法变
+  /// （拖动途中在这一层上直接降噪，正式的渲染从全尺寸缩小；全尺寸的像素没到时也只能在这一层上）。
+  /// 当前文档自己不带降噪时底图的键里没有做法（[TileKeyer.baseKeyOf]），所以要记在这里：不然拖动途中 / 备料
+  /// （`prewarmIntermediates`）/ 像素到来之前算出的历史画笔补丁，会被之后正式的渲染按同一个键取走
+  int _snapshotKey(EditDocument doc, NodeId id) {
     final snap = doc.snapshots[id];
     if (snap is! HistorySnapshot) return 0;
+    final earlier = [
+      for (final e in doc.snapshots.values)
+        if (e is HistorySnapshot && e.at.isBefore(snap.at)) e,
+    ];
+    final denoises = DocGraphBuilder.denoises(snap.develop) || earlier.any((e) => DocGraphBuilder.denoises(e.develop));
     return retouchKey([
       'snapshot',
       snap.fp,
-      [
-        for (final e in doc.snapshots.values)
-          if (e is HistorySnapshot && e.at.isBefore(snap.at)) e.fp,
-      ],
+      [for (final e in earlier) e.fp],
+      if (denoises) denoiseMode,
     ]);
   }
 

@@ -21,12 +21,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/retouch_tools.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pixels.dart';
+import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
@@ -192,4 +195,272 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
+
+  // ── 影响像素、却不在键里的请求属性（阶段 6 审查的收尾，第 4 项）──
+  //
+  // 规则：任何影响像素的请求属性，要么进键，要么由父请求传给子请求。这里是三种把它试出来的序列，
+  // 每一步都与「同样的请求、不带缓存」逐位比较：
+  //   ① 历史画笔引用的快照带降噪、当前文档不带：拖动途中（transient，在这一层上直接降噪）和正式的渲染
+  //      （全尺寸上降噪再缩小）交替，按 tile 和整层都画；同一个请求下 tile ≡ 整层；
+  //   ② 先在没有全尺寸像素时渲染，再把像素挂到同一张图上：与「一开始就有像素」的冷渲染相同；
+  //   ③ 拖动途中的渲染、`prewarmIntermediates`（按拖动途中的请求算、按普通条目存）之后接正式的渲染。
+  group('请求的属性与缓存', () {
+    const lod = 1;
+    final info = sourceOf(_w, _h);
+
+    /// 每次调用都是新的对象（污点修复选源的备忘按笔画对象记：冷渲染要用另一份文档才是真的冷）
+    RetouchStroke clone() => RetouchStroke(
+      stroke: strokeOf('s_c', [const Vec2(120, 90), const Vec2(200, 130)], radius: 30),
+      toolId: 'clone',
+      toolVersion: 1,
+      data: const OffsetToolData(Vec2(90, 40)),
+    );
+
+    /// 历史画笔引用的快照带降噪，当前文档不带
+    EditDocument histDoc() => EditDocument(
+      source: info,
+      develop: const DevelopParams(exposure: 0.3),
+      retouch: RetouchStack(
+        layers: [
+          RetouchLayer(
+            id: const NodeId('r'),
+            strokes: [
+              clone(),
+              RetouchStroke(
+                stroke: strokeOf('s_h', [const Vec2(100, 100), const Vec2(380, 220)], radius: 40),
+                toolId: 'history',
+                toolVersion: 1,
+                data: const HistoryToolData(snapshotId: NodeId('h')),
+              ),
+            ],
+          ),
+        ],
+      ),
+      snapshots: {
+        const NodeId('h'): HistorySnapshot(
+          label: 'h',
+          at: DateTime.utc(2026, 11, 1),
+          fromRevision: 1,
+          develop: const DevelopParams(denoiseLuma: 70, denoiseColor: 50),
+        ),
+      },
+    );
+
+    /// 当前文档带降噪，有修饰和局部调整
+    EditDocument denoiseDoc() => EditDocument(
+      source: info,
+      develop: const DevelopParams(exposure: 0.2, denoiseLuma: 60, denoiseColor: 40),
+      retouch: RetouchStack(
+        layers: [
+          RetouchLayer(id: const NodeId('r'), strokes: [clone()]),
+        ],
+      ),
+      locals: sampleDocs(_w, _h)['locals']!.locals,
+    );
+
+    /// 还没有源点的污点修复（半径小：在全尺寸上搜索），几笔分散在画面上
+    EditDocument spotDoc() => EditDocument(
+      source: info,
+      retouch: RetouchStack(
+        layers: [
+          RetouchLayer(
+            id: const NodeId('r'),
+            strokes: [
+              for (final (i, at) in const [Vec2(101, 77), Vec2(233, 151), Vec2(350, 90), Vec2(160, 250), Vec2(410, 262)].indexed)
+                RetouchStroke(
+                  stroke: strokeOf('s_sp$i', [at], radius: 5 + i * 0.5),
+                  toolId: 'spotHeal',
+                  toolVersion: 1,
+                  data: SpotHealData.pending,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    /// 要重采样的文档（读细一层的规范层）
+    EditDocument straightenDoc() => EditDocument(
+      source: info,
+      develop: const DevelopParams(exposure: 0.2),
+      geometry: const DocumentGeometry(orient: OrientGeometry(straighten: 3)),
+      retouch: RetouchStack(
+        layers: [
+          RetouchLayer(id: const NodeId('r'), strokes: [clone()]),
+        ],
+      ),
+    );
+
+    DocRenderRequest req(EditDocument d, CanonicalSource src, int k, {bool transient = false}) =>
+        DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: src, outputLod: k, transient: transient);
+
+    Future<Map<TileId, Uint8List>> tilesOf(DocRenderExecutor e, DocRenderRequest r) async {
+      final layer = DocRenderExecutor.outputLayer(r.document, DocPurpose.viewport, r.outputLod!);
+      final images = <TileId, ui.Image>{};
+      await e.renderTiles(r, layer.tiles, (id, img) => images[id] = img);
+      final out = <TileId, Uint8List>{};
+      for (final en in images.entries) {
+        out[en.key] = await _pixels(en.value);
+        en.value.dispose();
+      }
+      return out;
+    }
+
+    Future<Uint8List> wholeOf(DocRenderExecutor e, DocRenderRequest r) async {
+      final res = await e.render(r);
+      try {
+        return await _pixels(res.image);
+      } finally {
+        res.dispose();
+      }
+    }
+
+    void sameTiles(Map<TileId, Uint8List> a, Map<TileId, Uint8List> b, String what) {
+      expect(a.keys.toSet(), b.keys.toSet(), reason: what);
+      for (final id in a.keys) {
+        if (!listEquals(a[id], b[id])) fail('$what：tile $id 不同');
+      }
+    }
+
+    /// tile 与整层渲染 [whole] 在各自的位置上逐位相同
+    void tilesMatchWhole(Map<TileId, Uint8List> t, Uint8List whole, DocRenderRequest r, String what) {
+      final layer = DocRenderExecutor.outputLayer(r.document, DocPurpose.viewport, r.outputLod!);
+      final lw = layer.bounds.width;
+      for (final en in t.entries) {
+        final rect = layer.rectOf(en.key);
+        for (var y = 0; y < rect.height; y++) {
+          for (var x = 0; x < rect.width * 4; x++) {
+            if (whole[((rect.top + y) * lw + rect.left) * 4 + x] != en.value[y * rect.width * 4 + x]) {
+              fail('$what：tile ${en.key} 与整层渲染在 (${rect.left + x ~/ 4}, ${rect.top + y}) 不同');
+            }
+          }
+        }
+      }
+    }
+
+    /// 同一个带缓存的执行器 [ex] 上按 [steps] 的顺序渲染（每一步：是不是拖动途中、按 tile 还是整层），
+    /// 每一步与不带缓存的同一个请求比；[cold] 给冷渲染用的文档（默认同一份）
+    Future<void> sequence(
+      String what,
+      DocRenderExecutor ex,
+      EditDocument d,
+      CanonicalSource src,
+      List<(bool transient, bool whole)> steps, {
+      EditDocument Function()? cold,
+      int k = lod,
+    }) async {
+      for (final (i, (transient, whole)) in steps.indexed) {
+        final r = req(d, src, k, transient: transient);
+        final c = req(cold?.call() ?? d, src, k, transient: transient);
+        final label = '$what，第 ${i + 1} 步（${transient ? '拖动途中' : '正式'}，${whole ? '整层' : 'tile'}）';
+        if (whole) {
+          expect(listEquals(await wholeOf(ex, r), await wholeOf(DocRenderExecutor(shaders), c)), isTrue, reason: label);
+        } else {
+          sameTiles(await tilesOf(ex, r), await tilesOf(DocRenderExecutor(shaders), c), label);
+        }
+      }
+    }
+
+    TileCache newCache() {
+      final c = TileCache(availableMemory: () => null);
+      addTearDown(c.clear);
+      return c;
+    }
+
+    test('① 历史画笔引用带降噪的快照、当前文档不带降噪：拖动途中和正式的渲染交替，带缓存 ≡ 冷渲染；tile ≡ 整层', () async {
+      final d = histDoc();
+      // 快照的降噪在这一层上确实有两种做法（不然量不到东西）
+      final a = await wholeOf(DocRenderExecutor(shaders), req(d, source, lod));
+      final b = await wholeOf(DocRenderExecutor(shaders), req(d, source, lod, transient: true));
+      expect(listEquals(a, b), isFalse, reason: '历史画笔恢复的内容：全尺寸上降噪再缩小 ≠ 在这一层上直接降噪');
+      // 同一个请求下，按 tile 画与整层画相同
+      for (final transient in [false, true]) {
+        final r = req(d, source, lod, transient: transient);
+        tilesMatchWhole(
+          await tilesOf(DocRenderExecutor(shaders), r),
+          transient ? b : a,
+          r,
+          transient ? '拖动途中' : '正式',
+        );
+      }
+      const t = true, f = false;
+      for (final (name, steps) in <(String, List<(bool, bool)>)>[
+        ('先拖动、后正式（tile）', [(t, f), (f, f), (t, f)]),
+        ('先正式、后拖动（tile）', [(f, f), (t, f), (f, f)]),
+        ('先拖动、后正式（整层）', [(t, t), (f, t), (t, t)]),
+        ('tile 和整层交替', [(t, f), (f, t), (t, t), (f, f)]),
+        ('整层在前', [(f, t), (t, f), (f, f), (t, t)]),
+      ]) {
+        await sequence(name, DocRenderExecutor(shaders, cache: newCache()), d, source, steps);
+      }
+    });
+
+    test('② 先在没有全尺寸像素时渲染，再把像素挂到同一张图上：≡ 一开始就有像素的冷渲染', () async {
+      // RAW 的样子：界面上拿着的是金字塔的第 1 层，全尺寸的像素在内存里（这里先不挂）
+      final px = SourcePixels.copyOf(await _pixels(image), _w, _h);
+      final level = await pyramidLevelFromPixels(shaders, px, 1);
+      SourcePixels.attach(level, null);
+      addTearDown(() {
+        SourcePixels.attach(level, null);
+        level.dispose();
+        px.release();
+      });
+      final src = CanonicalSource(level, info);
+      const f = false, t = true;
+      final docs = <(String, EditDocument Function())>[
+        ('历史画笔 + 带降噪的快照', histDoc),
+        ('带降噪的文档', denoiseDoc),
+        ('还没有源点的污点修复', spotDoc),
+        ('要重采样的文档', straightenDoc),
+      ];
+      // 每份文档一个缓存、一个执行器，先在没有像素时把各种请求都画一遍
+      final sessions = <(String, EditDocument, EditDocument Function(), DocRenderExecutor)>[];
+      const steps = [(f, f), (f, t), (t, f), (t, t)];
+      for (final (name, make) in docs) {
+        final d = make();
+        final ex = DocRenderExecutor(shaders, cache: newCache());
+        expect(src.pixels, isNull);
+        for (final k in [1, 2]) {
+          await sequence('$name，没有像素，LOD $k', ex, d, src, steps, cold: make, k: k);
+        }
+        sessions.add((name, d, make, ex));
+      }
+      // 像素到了：挂在同一张图上（源图身份不变，缓存不清）
+      SourcePixels.attach(level, px);
+      expect(src.pixels, isNotNull);
+      for (final (name, d, make, ex) in sessions) {
+        for (final k in [1, 2]) {
+          await sequence('$name，像素挂上之后，LOD $k', ex, d, src, steps, cold: make, k: k);
+        }
+      }
+    });
+
+    test('③ 拖动途中的渲染、prewarmIntermediates 之后接正式的渲染：带缓存 ≡ 冷渲染', () async {
+      const f = false, t = true;
+      for (final (name, make) in <(String, EditDocument Function())>[
+        ('历史画笔 + 带降噪的快照', histDoc),
+        ('带降噪的文档', denoiseDoc),
+        ('还没有源点的污点修复', spotDoc),
+        ('要重采样的文档', straightenDoc),
+      ]) {
+        final d = make();
+        // 备料：按拖动途中的请求算，按普通条目存
+        final ex = DocRenderExecutor(shaders, cache: newCache());
+        final r = req(d, source, lod, transient: true);
+        final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, lod);
+        final warmed = await ex.prewarmIntermediates(r, layer.tiles);
+        expect(warmed.rendered, greaterThan(0), reason: name);
+        await sequence('$name，备料之后', ex, d, source, [(f, f), (t, f), (f, t), (t, t)], cold: make);
+        // 拖动途中的整层 / tile 在前
+        await sequence(
+          '$name，拖动在前',
+          DocRenderExecutor(shaders, cache: newCache()),
+          d,
+          source,
+          [(t, t), (t, f), (f, f), (f, t)],
+          cold: make,
+        );
+      }
+    });
+  });
 }
