@@ -397,6 +397,12 @@ class DocRenderExecutor {
   @visibleForTesting
   static Future<void> Function()? debugStepDelay;
 
+  /// 测试钩子：[renderTiles] 的一批画完最后一个 tile 之后、交出 tile 之前调用——这一批已经过了最后一个检查点
+  /// （`isCancelled` 不会再被问到），真机上这里是等 GPU 把它们做完的那一段（`GpuPacer.whenDone`）。
+  /// 「状态在这一刻变了」的用例用它把变化落进去。平时为 null
+  @visibleForTesting
+  static Future<void> Function()? debugAfterLastTile;
+
   /// [renderRegions] 一次请求里留补丁和膜的预算（标称字节；Android 上离屏图实际占 2 倍，给得小）
   static int get batchPatchBudgetBytes =>
       defaultTargetPlatform == TargetPlatform.android ? 80 << 20 : 256 << 20;
@@ -778,6 +784,8 @@ class DocRenderExecutor {
             }
           }
         } finally {
+          final after = debugAfterLastTile;
+          if (after != null) await after();
           // 取消、出错时已经画完的 tile 照常交出去（它们是完整的）
           if (held.isNotEmpty) {
             // 只等最后一个：它做完时排在它前面的都做完了

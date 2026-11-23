@@ -694,6 +694,96 @@ void main() {
       expect(h.state.levels, {0});
       await h.expectShowsCurrent('中途松手');
     });
+
+    // ── 松手落在粗一层那一批的最后一个检查点之后（阶段 6 审查的收尾，第 7 项）──
+    //
+    // 粗一层的一批靠 isCancelled（`coarse && !_coarse`）在松手时结束，但 isCancelled 只在检查点上问。松手落在最后
+    // 一个检查点之后时这一批正常返回：原来照样把粗一层的 tile 换上去（松手之后闪回粗一层）、再报「已清晰」；
+    // 接下来细的一批出错时，这些粗的 tile 就一直留在画面上。两种落法：
+    //   - 整批命中缓存（拖回一个画过的值）：这一批没有任何检查点；
+    //   - 最后一个 tile 画完之后、交出来之前（真机上等 GPU 做完的那一段，`GpuPacer.whenDone`）：用钩子落进去。
+
+    /// 松手之后的状态 [seen]：不能再有新的粗一层（LOD 1）的 tile 上屏（[before]：松手那一刻画面上的图），
+    /// 画面上有粗一层的 tile 时不算清晰
+    void expectNoCoarseAfterRelease(List<ViewportRenderState> seen, Set<ui.Image> before) {
+      for (final st in seen) {
+        for (final e in st.tiles.entries) {
+          if (e.key.lod == 1 && !before.contains(e.value)) {
+            fail('松手之后又有粗一层的 tile 上屏：${e.key}（这一刻画面上的 tile：${st.tiles.keys}）');
+          }
+        }
+        if (st.complete) expect(st.levels, {0}, reason: '画面上有粗一层的 tile 时不算清晰');
+      }
+    }
+
+    test('松手落在整批命中缓存的粗一层那一批上：不闪回粗一层，不报清晰', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      h.view(zoomFor(h, doc, 0));
+      await h.quiet(what: '放大');
+      h.setDragging(true);
+      final d1 = exposed(doc, 0.2), d2 = exposed(doc, 0.4);
+      h.setDoc(d1);
+      expect(await until(() => identical(h.state.shownDoc, d1)), isTrue);
+      expect(h.state.levels, {1});
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      h.setDoc(d2);
+      expect(await until(() => identical(h.state.shownDoc, d2)), isTrue);
+      // 过了拖动途中 33 ms 的节流：下一次修改马上到调度那里
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      final before = Set<ui.Image>.identity()..addAll(h.state.tiles.values);
+      final seen = <ViewportRenderState>[];
+      final sub = h.container.listen(viewportRenderProvider, (_, next) => seen.add(next));
+      addTearDown(sub.close);
+      // 拖回 d1（它粗一层的 tile 都在缓存里：这一批一个检查点都没有），同一刻松手
+      h.setDoc(d1);
+      h.setDragging(false);
+      await h.quiet(what: '松手之后');
+      expectNoCoarseAfterRelease(seen, before);
+      expect(h.state.levels, {0});
+      await h.expectShowsCurrent('松手之后');
+    });
+
+    test('松手落在最后一个检查点之后（tile 画完、还没交出来）：不上屏、不报清晰；细的一批出错时旧的 tile 被逐出', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      h.view(zoomFor(h, doc, 0));
+      await h.quiet(what: '放大');
+      addTearDown(() {
+        DocRenderExecutor.debugAfterLastTile = null;
+        DocRenderExecutor.debugStepDelay = null;
+      });
+
+      final before = Set<ui.Image>.identity()..addAll(h.state.tiles.values);
+      final seen = <ViewportRenderState>[];
+      final sub = h.container.listen(viewportRenderProvider, (_, next) => seen.add(next));
+      addTearDown(sub.close);
+      // 粗一层的那一批画完最后一个 tile、还没交出来时松手；接下来细的一批让它出错
+      var armed = true, released = false;
+      DocRenderExecutor.debugAfterLastTile = () async {
+        if (!armed) return;
+        armed = false;
+        h.setDragging(false);
+        released = true;
+        DocRenderExecutor.debugStepDelay = () => throw StateError('测试注入的失败');
+      };
+      h.setDragging(true);
+      final d1 = exposed(doc, 0.3);
+      h.setDoc(d1);
+      expect(await until(() => released), isTrue, reason: '粗一层的那一批画到了最后');
+      // 细的一批出错：画面上内容过时的 tile 不能留着（原来留下的是刚换上去的粗一层，还报着「已清晰」）
+      expect(await until(() => h.state.tiles.isEmpty), isTrue, reason: '画面上的 tile：${h.state.tiles.keys}，complete = ${h.state.complete}');
+      expect(h.state.complete, isFalse);
+      expectNoCoarseAfterRelease(seen, before);
+
+      // 恢复：下一次修改照常画出来
+      DocRenderExecutor.debugStepDelay = null;
+      h.setDoc(exposed(doc, 0.5));
+      await h.quiet(what: '恢复之后');
+      expect(h.state.levels, {0});
+      await h.expectShowsCurrent('恢复之后');
+    });
   });
 
   group('⑦ 预加载按 tile 耗时自动关', () {

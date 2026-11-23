@@ -541,6 +541,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// [t] 是拖滑块时粗一层的那一层（比静止时要显示的层粗）
   bool _isCoarse(_Target t) => _coarse && t.lod != _lods(t.doc, coarse: false)?.lod;
 
+  /// 一批开始时画的是粗一层（[coarse]），现在已经松手了：它的结果过时了，不能上屏
+  bool _staleCoarse(bool coarse) => coarse && !_coarse;
+
   /// 基层此刻完全被 tile 盖住
   bool _hiddenBehindTiles() => _covered(state.tiles);
 
@@ -641,6 +644,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _filling = true;
     _fillAgain = false;
     final viewGen = _viewGen, docGen = _docGen;
+    // 这一批取的是不是拖滑块时粗一层的那一层：现在就定下来（下面有 await，回来时可能已经松手）
+    final coarse = _isCoarse(t);
     final fresh = <TileId, ui.Image>{};
     final keys = <TileId, int>{};
     try {
@@ -659,7 +664,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         },
         cacheOnly: true,
       );
-      if (_disposed || viewGen != _viewGen || docGen != _docGen) {
+      // 松手了（[_staleCoarse]）：粗一层的这一批不要了，原来那一层由松手时排的那一批画
+      if (_disposed || viewGen != _viewGen || docGen != _docGen || _staleCoarse(coarse)) {
         _disposeTiles(fresh.values);
         return;
       }
@@ -672,7 +678,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           add[e.key] = e.value;
         }
       }
-      if (add.isNotEmpty) _show(t.doc, add, keys, coarse: _isCoarse(t));
+      if (add.isNotEmpty) _show(t.doc, add, keys, coarse: coarse);
       // 可见的都补齐了（平移回看过的地方）：已经清晰，不用等去抖之后的那一批来确认
       _settleOn(t.doc, t.visible, keys);
     } on DocRenderCancelled {
@@ -774,7 +780,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           atomic ??= replaces();
           if (atomic!) {
             fresh[id] = image;
-          } else if (_disposed || viewGen != _viewGen || docGen != _docGen) {
+          } else if (_disposed || viewGen != _viewGen || docGen != _docGen || _staleCoarse(coarse)) {
             image.dispose();
           } else {
             _show(t.doc, {id: image}, keys, coarse: coarse);
@@ -797,6 +803,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
       if (viewGen != _viewGen) {
         // 画完才发现视口变了：都在缓存里，下一批会取到
+        _disposeTiles(fresh.values);
+        return;
+      }
+      // 画完才发现已经松手了：粗一层的这一批不上屏、不算「到齐」。isCancelled 里的同一个条件只在检查点上问，
+      // 松手落在最后一个检查点之后时（整批命中缓存：一个检查点都没有；真机上等 GPU 做完的那一段）这一批是
+      // 正常返回的——原来照样把它换上去，松手之后画面闪回粗一层、还报「已清晰」，接下来原来那一层的一批出错时
+      // 这些粗的 tile 就一直留着。松手时已经排了原来那一层的一批（finally 里接着画）
+      if (_staleCoarse(coarse)) {
         _disposeTiles(fresh.values);
         return;
       }
