@@ -134,6 +134,9 @@ class DocRenderRequest {
   /// 被正式的渲染取用之后变成普通条目）。不影响像素
   final bool prefetch;
 
+  /// 没有人在等的工作：每个检查点让出一次事件循环（[prefetch] 的请求总是这样）。不影响像素
+  final bool yielding;
+
   const DocRenderRequest({
     required this.document,
     required this.purpose,
@@ -146,7 +149,25 @@ class DocRenderRequest {
     this.transient = false,
     this.pause,
     this.prefetch = false,
+    this.yielding = false,
   }) : assert(!(transient && prefetch), '预加载不是拖动途中的渲染');
+}
+
+/// [DocRenderExecutor.renderTiles] / `prefetchTiles` 的一批里实际画了多少、用了多久（调用方给一个空的，执行器填）。
+/// 被取消、出错时也填到那一刻为止
+class TileBatchStats {
+  /// 缓存里有、直接交出去的 tile 数
+  int hits = 0;
+
+  /// 画出来的 tile 数（不含缓存里有的）
+  int rendered = 0;
+
+  /// 画这些 tile 用的时间：从开始准备（规划、规范层的区域、覆盖率）到最后一个画完、交出去
+  /// （按帧限量开着时含等 GPU 做完；不含在检查点上给更高优先级让路的等待）
+  Duration renderTime = Duration.zero;
+
+  /// 平均每个 tile 的毫秒数；一个都没画时为 null
+  double? get msPerTile => rendered == 0 ? null : renderTime.inMicroseconds / 1000 / rendered;
 }
 
 /// 渲染被 [DocRenderRequest.isCancelled] 取消
@@ -381,7 +402,7 @@ class DocRenderExecutor {
 
   /// [req] 的结果会不会因为有没有全尺寸的像素而不同：规范层比源图带的那张图细（要重采样的文档读细一层、屏幕
   /// 要的像素比那张图多），或者带降噪（正式的渲染在全尺寸上降噪再缩小）。从解码缓存取回来的 RAW 没有像素，
-  /// 这样的渲染出现时才值得把它解码出来（`ImageNotifier.requestFullSource`）
+  /// 这样的渲染出现时不等空闲、马上把它解码出来（`ImageNotifier.requestFullSource`）
   static bool benefitsFromFullSource(DocRenderRequest req) {
     final img = req.source.image;
     final k = req.outputLod;
@@ -499,17 +520,18 @@ class DocRenderExecutor {
     bool Function(TileId id, int key)? want,
     bool cacheOnly = false,
     bool Function()? together,
-  }) => _renderTiles(req, tiles, onTile, want: want, cacheOnly: cacheOnly, together: together);
+    TileBatchStats? stats,
+  }) => _renderTiles(req, tiles, onTile, want: want, cacheOnly: cacheOnly, together: together, stats: stats);
 
   /// 预加载（阶段 6 子步骤 h）：把 [tiles] 里缓存中还没有的画出来、放进缓存，不交出来。已经在缓存里的不动
   /// （不取用、不刷新：它们还是「没有人看过」）。[req] 要带 `prefetch: true`（放进去的条目按
   /// [CachePriority.prefetch]，先于看过的淘汰）。返回画了几个；没有缓存时什么都不做。
-  /// 像素与 [renderTiles] 相同：之后显示这些 tile 时直接命中
-  Future<int> prefetchTiles(DocRenderRequest req, Iterable<TileId> tiles) async {
+  /// 像素与 [renderTiles] 相同：之后显示这些 tile 时直接命中。[stats]：画了几个、用了多久
+  Future<int> prefetchTiles(DocRenderRequest req, Iterable<TileId> tiles, {TileBatchStats? stats}) async {
     assert(req.prefetch, '预加载的请求要带 prefetch: true');
     if (cache == null) return 0;
     var n = 0;
-    await _renderTiles(req, tiles, (_, _) => n++, prefetchOnly: true);
+    await _renderTiles(req, tiles, (_, _) => n++, prefetchOnly: true, stats: stats);
     return n;
   }
 
@@ -528,6 +550,60 @@ class DocRenderExecutor {
       final canon = TileRect(0, 0, p.canonFrame.width, p.canonFrame.height);
       final s = await run._sourceOn(need.intersect(canon));
       s.image.dispose();
+    } finally {
+      run.disposeAll();
+    }
+  }
+
+  /// 把 [tiles] 的**不随调色变的中间结果**备进缓存（阶段 6 子步骤 h 的收尾）：`warp` 之后的图、各个局部调整的
+  /// 蒙版，连同算它们要用的覆盖率、修饰层的补丁、源图的区域。这些已经都在缓存里的 tile 不动。返回画了几个，
+  /// 和这些 tile 的中间结果在缓存里的键（调用方在别的渲染进行时用 `TileCache.touch` 把它们记成刚用过：它们要等到
+  /// 拖滑块才被取用，这之前每一次修改都往缓存里放东西，不这样它们会慢慢排到最久没用的一头被淘汰）。
+  /// 没有缓存时什么都不做。
+  ///
+  /// 拖滑块时 tile 改画粗一层（`ViewportRenderNotifier.dragCoarserTiles`）：那一层的这些东西平时没有人算过，
+  /// 第一步拖动要把它们全部现算出来（手机 N = 500：1.2–1.4 s 画面不动）。空闲时用它按拖动途中的请求
+  /// （`transient: true`，键才对得上）备好，拖动的每一步就只剩调色之后的几个 pass。
+  /// 做法是把这些 tile 照常画一遍（中间结果由 [_Run._runRect] 放进缓存），最终的图不要。
+  ///
+  /// 放进去的条目按**普通条目**存（[req] 是 `transient` 的也一样：这里 `transient` 只决定像素怎么算）。它们是
+  /// 特意备着的，不是「下一步就过时」的东西：按拖动途中的一档存的话，之后任何一次正式的渲染、预加载的一圈 tile
+  /// 放进缓存时都先淘汰它们（手机上量的：备好之后预加载再画一圈，拖动的第一步又要等 1 s）。
+  ///
+  /// 算蒙版要用的**画笔覆盖率不另存**（`_Run.storeCoverage`）：这些 tile 合起来读的区域比视口大（粗一层的 tile
+  /// 是四倍的面积），每个画笔组件一块就是十几 MB，蒙版存下之后它只在这个组件的笔画变了的时候才用得上。缓存满的
+  /// 时候（手机 N = 500 一直是满的）存它等于把屏幕上那几个 tile 的条目挤出去：平移一下再回来 50 → 260–470 ms
+  Future<({int rendered, List<(CacheKind, int)> keys})> prewarmIntermediates(
+    DocRenderRequest req,
+    Iterable<TileId> tiles,
+  ) async {
+    if (cache == null || !req.purpose.spec.tiles) return (rendered: 0, keys: const <(CacheKind, int)>[]);
+    final p = await _prepare(req, cache: cache, priority: CachePriority.normal);
+    final run = p.run..storeCoverage = false;
+    try {
+      final layer = TileLayer.output(run.chain.outputSize, p.k!);
+      final hasWarp = p.nodes.any((n) => n is GeometryWarpNode);
+      final composes = p.nodes.whereType<MaskComposeNode>().toList();
+      final todo = <TileRect>[];
+      final keys = <(CacheKind, int)>[];
+      for (final id in tiles) {
+        final tile = layer.rectOf(id);
+        final rect = run.withHalo(p.nodes, tile, layer.bounds);
+        final mine = [
+          if (hasWarp) (CacheKind.warped, run.keys.warpedKey(rect)),
+          for (final n in composes) (CacheKind.mask, run.keys.maskKey(n, rect)),
+        ];
+        keys.addAll(mine);
+        if (!mine.every((k) => cache!.contains(k.$1, k.$2))) todo.add(tile);
+      }
+      if (todo.isEmpty) return (rendered: 0, keys: keys);
+      run.planRects(p.nodes, p.tap, todo, layer.bounds);
+      await run.prepareCanonRegion(p.nodes, run.rectsNeedingCanon(p.nodes, todo, layer.bounds), layer.bounds);
+      for (final tile in todo) {
+        await run.step();
+        (await run.renderRect(p.nodes, p.tap, tile, layer.bounds)).dispose();
+      }
+      return (rendered: todo.length, keys: keys);
     } finally {
       run.disposeAll();
     }
@@ -585,6 +661,7 @@ class DocRenderExecutor {
     bool cacheOnly = false,
     bool prefetchOnly = false,
     bool Function()? together,
+    TileBatchStats? stats,
   }) async {
     if (!req.purpose.spec.tiles) {
       throw ArgumentError('${req.purpose} 不能按 tile 渲染');
@@ -620,12 +697,15 @@ class DocRenderExecutor {
         final hit = run.checkpoints ? cache!.get(kind, w.$3!, keep: run.priority) : null;
         if (hit != null) {
           count++;
+          stats?.hits++;
           onTile(w.$1, hit);
         } else {
           todo.add(w);
         }
       }
       if (todo.isNotEmpty && !cacheOnly) {
+        final clock = Stopwatch()..start();
+        final pausedBefore = run.pausedUs;
         final rects = [for (final t in todo) t.$2];
         run.storeIntermediates = !prefetchOnly;
         run.planRects(p.nodes, p.tap, rects, layer.bounds);
@@ -646,6 +726,7 @@ class DocRenderExecutor {
               run.linkOutput(kind, key, p.nodes, rect, layer.bounds);
             }
             count++;
+            stats?.rendered++;
             if (prefetchOnly) {
               // 预加载：图已经归缓存了，只报一声。缓存没有收（预加载的份额满了、又没有空地方）：后面的也不用画了
               if (!cache!.contains(kind, key!)) break;
@@ -668,6 +749,7 @@ class DocRenderExecutor {
             }
           }
           if (handing.isNotEmpty) await Future.wait(handing);
+          stats?.renderTime = Duration(microseconds: math.max(0, clock.elapsedMicroseconds - (run.pausedUs - pausedBefore)));
         }
       }
       return DocManifest(
@@ -811,6 +893,7 @@ class DocRenderExecutor {
     DocRenderRequest req, {
     required TileCache? cache,
     bool batched = false,
+    CachePriority? priority,
   }) async {
     final spec = req.purpose.spec;
     assert(
@@ -824,7 +907,7 @@ class DocRenderExecutor {
     final _Prepared p;
     try {
       doc = await resolvePendingSpotHeals(spec.document(req.document), req.source);
-      p = _plan(req, doc, cache: cache, batched: batched);
+      p = _plan(req, doc, cache: cache, batched: batched, priority: priority);
     } finally {
       early?.release();
     }
@@ -853,6 +936,7 @@ class DocRenderExecutor {
     EditDocument doc, {
     required TileCache? cache,
     bool batched = false,
+    CachePriority? priority,
   }) {
     final spec = req.purpose.spec;
     final tap = _tapOf(spec, req.maskLocal);
@@ -886,13 +970,13 @@ class DocRenderExecutor {
       nodes,
       cache: cache,
       batched: batched,
-      priority: req.transient
-          ? CachePriority.transient
-          : (req.prefetch ? CachePriority.prefetch : CachePriority.normal),
+      priority:
+          priority ??
+          (req.transient ? CachePriority.transient : (req.prefetch ? CachePriority.prefetch : CachePriority.normal)),
       transient: req.transient,
       cancelled: req.isCancelled,
       pause: req.pause,
-    )..yieldAtSteps = req.prefetch;
+    )..yieldAtSteps = req.prefetch || req.yielding;
     return _Prepared(graph, tap, nodes, k, canonFrame, run);
   }
 
@@ -1158,6 +1242,10 @@ class _Run {
   /// 内容挤出缓存了）。平移过去直接显示；之后在那里改参数时中间结果照常现算
   bool storeIntermediates = true;
 
+  /// 这次渲染光栅化出来的画笔覆盖率区域要不要放进缓存（[storeIntermediates] 关着时本来就不放）。
+  /// `DocRenderExecutor.prewarmIntermediates` 关掉它
+  bool storeCoverage = true;
+
   _Run(
     this.ex,
     this.doc,
@@ -1209,10 +1297,16 @@ class _Run {
     checkCancelled();
     final wait = pause?.call();
     if (wait != null) {
+      final t0 = _pauseClock.elapsedMicroseconds;
       await wait;
+      pausedUs += _pauseClock.elapsedMicroseconds - t0;
       checkCancelled();
     }
   }
+
+  /// 在检查点上给更高优先级的渲染让路一共等了多久（微秒）：量「画一个 tile 要多久」时扣掉
+  int pausedUs = 0;
+  final _pauseClock = Stopwatch()..start();
 
   // ── 缓存条目的来源（[TileCache.link]）──
   //
@@ -2717,7 +2811,7 @@ class _Run {
   /// 与规范层像素网格上的矩形 [abs] 相交的笔画（文档顺序）：外包与它相交，外扩抗锯齿边再加 1 个像素
   /// （只要求保守：多给的笔画在这个矩形里的贡献恰好是 0）
   List<Stroke> _strokesIn(BrushComponent c, TileRect abs) {
-    final index = _strokeIndex[c.id.value] ??= StrokeIndex(c.strokes);
+    final index = _strokeIndex[c.id.value] ??= StrokeIndex.of(c, c.strokes);
     return index.query(_strokeQueryRect(abs));
   }
 
@@ -2753,7 +2847,7 @@ class _Run {
       out = result;
     } else {
       var img = await _drawTail(now, 0, need, who);
-      if (checkpoints && storeIntermediates) img = await _keepCoverage(now, need, img, who);
+      if (checkpoints && storeIntermediates && storeCoverage) img = await _keepCoverage(now, need, img, who);
       out = (image: img, rect: need);
     }
     _covMemo[memoKey] = (image: out.image.clone(), rect: out.rect);
@@ -2776,7 +2870,7 @@ class _Run {
     final anchor = checkpoints && rect == _covBounds ? (n - 1) ~/ step * step : 0;
     if (anchor > from && anchor < n) {
       var mid = await _drawCoverage(now.sublist(from, anchor), rect, base: base);
-      if (storeIntermediates) mid = await _keepCoverage(now.sublist(0, anchor), rect, mid, who);
+      if (storeIntermediates && storeCoverage) mid = await _keepCoverage(now.sublist(0, anchor), rect, mid, who);
       try {
         return await _drawCoverage(now.sublist(anchor), rect, base: mid);
       } finally {
@@ -2923,7 +3017,10 @@ class _Run {
         img.dispose();
         img = next;
       }
-      return (image: storeIntermediates ? await _keepCoverage(now, need, img, who) : img, rect: need);
+      return (
+        image: storeIntermediates && storeCoverage ? await _keepCoverage(now, need, img, who) : img,
+        rect: need,
+      );
     } finally {
       for (final p in parts) {
         p.$1.dispose();

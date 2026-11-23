@@ -122,6 +122,40 @@ void main() {
     expect(d.contains(CacheKind.finalTile, 2), isFalse);
   });
 
+  test('拖动途中的条目有自己的一份（预算的 1/8）：之内不互相淘汰、让出地方的是别的条目（覆盖率除外）；超过后轮换最久没用的', () {
+    // 预算 32 KB：拖动途中的那一份是 4 KB（4 个条目）
+    final c = cache(budget: 32 * _kb);
+    for (var i = 0; i < 28; i++) {
+      c.put(CacheKind.finalTile, 100 + i, _tile()); // 普通条目，100 最旧
+    }
+    c.putCoverage(3, 7, 0, const TileRect(0, 0, 16, 16), [_stroke('a')], _tile(), total: 1);
+    c.putCoverage(4, 7, 1, const TileRect(0, 0, 16, 16), [_stroke('b')], _tile(), total: 1);
+    expect(c.prioritiesOf(CacheKind.coverage), contains(CachePriority.bulk));
+    c.put(CacheKind.sourceLevel, 5, _tile());
+    c.put(CacheKind.sourceLevel, 6, _tile());
+    expect(c.bytes, 32 * _kb, reason: '满了');
+
+    // 一步里放 4 个（warp 的结果、蒙版……）：都留得下，让出地方的是最旧的普通条目，不是覆盖率、也不是它们自己
+    for (var i = 0; i < 4; i++) {
+      c.put(CacheKind.mask, 10 + i, _tile(), priority: CachePriority.transient);
+    }
+    expect([for (var i = 0; i < 4; i++) c.contains(CacheKind.mask, 10 + i)], everyElement(isTrue));
+    expect(c.contains(CacheKind.coverage, 3) && c.contains(CacheKind.coverage, 4), isTrue, reason: '不为它们淘汰覆盖率');
+    expect([for (var i = 0; i < 4; i++) c.contains(CacheKind.finalTile, 100 + i)], everyElement(isFalse));
+    expect(c.contains(CacheKind.finalTile, 104), isTrue);
+
+    // 下一步：中间结果又用了一次（刚用过），放这一步的最终 tile——那一份满了，轮换掉的是最久没用的
+    c.get(CacheKind.mask, 10, keep: CachePriority.transient)!.dispose();
+    c.get(CacheKind.mask, 11, keep: CachePriority.transient)!.dispose();
+    c.put(CacheKind.finalTile, 20, _tile(), priority: CachePriority.transient);
+    c.put(CacheKind.finalTile, 21, _tile(), priority: CachePriority.transient);
+    expect(c.contains(CacheKind.mask, 10) && c.contains(CacheKind.mask, 11), isTrue, reason: '每一步都用的留着');
+    expect(c.contains(CacheKind.mask, 12) || c.contains(CacheKind.mask, 13), isFalse, reason: '没再用的先走');
+    expect(c.contains(CacheKind.finalTile, 104), isTrue, reason: '超过那一份之后不再淘汰别的条目');
+    expect(c.prioritiesOf(CacheKind.mask), everyElement(CachePriority.transient), reason: '拖动途中的取用不提级');
+    expect(c.bytes, 32 * _kb);
+  });
+
   test('拖动途中 / 草稿存下的条目：正式的渲染取用时连同来源提成普通条目；拖动途中的取用不提', () {
     final c = cache(budget: 16 * _kb);
     // 一次草稿渲染存下的：整层的修饰结果 → warp 的结果 → 最终结果，都是 transient

@@ -11,6 +11,8 @@
 //      留在缓存里的中间结果没有被错用；
 //   ② 任何时刻，画面报告「到齐了」时它显示的一定是当前的文档；
 //   ③ 收场之后没有泄漏的图句柄、没有没结束的渲染、调度器里没有任务、节流器没有悬着的标记。
+// 三个种子各用一种配置（阶段 6 子步骤 h 的收尾）：拖滑块途中 tile 粗一层（Android 上默认开）开 / 关，
+// 预加载「tile 太贵就不画视口外那一圈」按默认的上限 / 不设上限。
 // 种子固定（失败时报种子、第几步、做了什么，能原样重放）。步数：SCHEDULE_STEPS（默认 45）× 3 个种子；
 // 主机、Windows GPU、手机（设备套件的 sched 组）都跑。真机上按帧限量默认开着，这里也就连它一起测了。
 import 'dart:math' as math;
@@ -48,10 +50,14 @@ void main() {
     // 着色器预热要靠真的帧一步一步走，测试里不走（它建的图会被数成泄漏）
     ViewportRenderNotifier.debugWarmup = false;
   });
+  final coarseDefault = ViewportRenderNotifier.dragCoarserTiles;
+  final maxTileMsDefault = ViewportRenderNotifier.prefetchMaxTileMs;
   tearDownAll(() {
     TileLayer.debugTileEdge = null;
     TileLayer.debugSingleTileMaxEdge = null;
     ViewportRenderNotifier.debugWarmup = true;
+    ViewportRenderNotifier.dragCoarserTiles = coarseDefault;
+    ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
     image.dispose();
   });
 
@@ -183,8 +189,11 @@ void main() {
         '建过 ${live.created} 个图句柄');
   }
 
-  for (final seed in [1, 2, 3]) {
-    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed）：静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+  for (final (seed, coarse, ringLimit) in [(1, true, false), (2, false, true), (3, true, true)]) {
+    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，拖动降层 ${coarse ? '开' : '关'}，'
+        '预加载的上限 ${ringLimit ? '默认' : '不设'}）：静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+      ViewportRenderNotifier.dragCoarserTiles = coarse;
+      ViewportRenderNotifier.prefetchMaxTileMs = ringLimit ? maxTileMsDefault : double.infinity;
       await session(seed);
     }, timeout: const Timeout(Duration(minutes: 30)));
   }

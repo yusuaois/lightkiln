@@ -108,6 +108,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late ProviderContainer container;
+  late bool coarseDefault;
   late EditDocument p0, p1, p2;
   late Map<int, double> zoomFor; // 层级 → 选中该层级的缩放
 
@@ -178,8 +179,15 @@ void main() {
     }
     expect(zoomFor.keys, containsAll([0, 1, 2]));
     ViewportRenderNotifier.debugPrefetch = false;
+    // 这里的用例看的是「同一层的 tile 留着、跟着画」：拖滑块时粗一层的做法（Android 上默认开）在
+    // viewport_scheduling_test ⑥ 里测
+    coarseDefault = ViewportRenderNotifier.dragCoarserTiles;
+    ViewportRenderNotifier.dragCoarserTiles = false;
   });
-  tearDownAll(() => ViewportRenderNotifier.debugPrefetch = true);
+  tearDownAll(() {
+    ViewportRenderNotifier.debugPrefetch = true;
+    ViewportRenderNotifier.dragCoarserTiles = coarseDefault;
+  });
 
   // 每个用例一个新的 container（新的 HiResRenderNotifier）。不 dispose 旧的：
   // 层级图靠帧回调延迟释放，测试里没有帧

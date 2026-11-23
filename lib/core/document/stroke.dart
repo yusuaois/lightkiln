@@ -114,9 +114,16 @@ final class StrokePoints {
     }
   }
 
-  /// 点的外包（不含半径）；没有点时为 null
+  static final _boundsMemo = Expando<Rect>('strokePointBounds');
+
+  /// 点的外包（不含半径）；没有点时为 null。算一次记在对象上（点列不可变）：每次渲染都要按外包给每个画笔
+  /// 组件建空间索引，2000 笔的文档每次把二三十万个点重新走一遍要好几毫秒的界面线程
   Rect? get pointBounds {
     if (isEmpty) return null;
+    return _boundsMemo[this] ??= _computePointBounds();
+  }
+
+  Rect _computePointBounds() {
     var minX = double.infinity, minY = double.infinity;
     var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
     for (var i = 0; i < length; i++) {

@@ -89,6 +89,10 @@ class LiveHistogramPanel extends ConsumerStatefulWidget {
     this.margin,
   });
 
+  /// 性能脚本 / 测试：每次直方图按一份文档算完、换上去时调用（「抬笔之后多久直方图更新」）
+  @visibleForTesting
+  static void Function(EditDocument doc)? debugOnComputed;
+
   @override
   ConsumerState<LiveHistogramPanel> createState() => _LiveHistogramPanelState();
 }
@@ -98,6 +102,9 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   HistogramMode _mode = HistogramMode.rgb;
   final _debounce = Debouncer();
   bool _computing = false;
+
+  /// 正在算的时候文档又变了：算完（或者让位）之后按最新的再算一次
+  bool _again = false;
   ProviderSubscription<bool>? _dragSub;
   /// 用这张图的渲染缓存（与预览共用）：每次编辑后重算直方图时不用从头画所有笔画
   late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
@@ -144,8 +151,15 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
 
   Future<void> _recompute() async {
     final doc = widget.params;
-    if (!mounted || _computing || widget.sourceImage == null || doc == null) return;
+    if (!mounted || widget.sourceImage == null || doc == null) return;
+    if (_computing) {
+      // 上一次还没算完（它排在可见的 tile、整图预览后面，可以等上几百毫秒）：记下来，不然这一次修改之后的直方图
+      // 要等到下一次修改才更新
+      _again = true;
+      return;
+    }
     _computing = true;
+    _again = false;
     final captured = widget.sourceImage!;
     // 后台一档：可见的 tile、整图预览在画的时候等它们画完（阶段 6 子步骤 h）
     final ticket = ref.read(renderSchedulerProvider).begin(RenderLane.background);
@@ -160,6 +174,8 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
           document: doc,
           purpose: DocPurpose.histogram,
           source: CanonicalSource(src, doc.source),
+          // 文档又变了：这一份不用算完（算好的中间结果留在缓存里），马上按新的算
+          isCancelled: () => !mounted || _again,
           pause: ticket.pause,
         ),
       );
@@ -172,9 +188,12 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
         if (!mounted || widget.sourceImage != captured) return;
         final hist = Histogram.fromRgba(bd.buffer.asUint8List());
         if (mounted) setState(() => _hist = hist);
+        LiveHistogramPanel.debugOnComputed?.call(doc);
       } finally {
         rendered.dispose();
       }
+    } on DocRenderCancelled {
+      // 让位给更新的文档：下面接着算
     } on DisposedImageException {
       // 纹理已 dispose，跳过本帧
       debugPrint('[Histogram] Skipped compute: source image disposed');
@@ -184,6 +203,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
     } finally {
       ticket.end();
       _computing = false;
+      if (_again && mounted) _schedule();
     }
   }
 

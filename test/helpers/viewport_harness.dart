@@ -261,11 +261,22 @@ class ViewportHarness {
     }
   }
 
-  /// 不带缓存的冷渲染：若干 tile
-  Future<Map<TileId, Uint8List>> coldTiles(EditDocument d, int lod, Iterable<TileId> ids) async {
+  /// 不带缓存的冷渲染：若干 tile。[transient]：按拖滑块途中的请求（带降噪时像素不同）
+  Future<Map<TileId, Uint8List>> coldTiles(
+    EditDocument d,
+    int lod,
+    Iterable<TileId> ids, {
+    bool transient = false,
+  }) async {
     final images = <TileId, ui.Image>{};
     await DocRenderExecutor(shaders).renderTiles(
-      DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: CanonicalSource(image, d.source), outputLod: lod),
+      DocRenderRequest(
+        document: d,
+        purpose: DocPurpose.viewport,
+        source: CanonicalSource(image, d.source),
+        outputLod: lod,
+        transient: transient,
+      ),
       ids,
       (id, img) => images[id] = img,
     );
@@ -303,6 +314,9 @@ class ViewportHarness {
       if (!_same(await pixelsOf(st.tiles[id]!), cold[id]!)) fail('$where：tile $id（LOD $lod）与冷渲染不同');
     }
   }
+
+  /// 两份像素逐位相同
+  static bool samePixels(Uint8List a, Uint8List b) => _same(a, b);
 
   static bool _same(Uint8List a, Uint8List b) {
     if (a.length != b.length) return false;

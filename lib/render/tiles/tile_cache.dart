@@ -302,14 +302,21 @@ final class TileCache {
     final guest =
         priority == CachePriority.prefetch && _bytesAt(CachePriority.prefetch) + size > budgetBytes ~/ prefetchShare;
     final isPrefetch = priority == CachePriority.prefetch;
-    if (!_makeRoom(
-      size,
-      limit,
-      priority,
-      keepHigher: guest,
-      spare: isPrefetch && !guest ? CachePriority.prefetch : null,
-      keepCoverage: isPrefetch,
-    )) {
+    // 拖动途中的条目在自己那一份（[transientShare]）之内时，让出地方的是别的条目（不动画笔覆盖率）；腾不出来、
+    // 或者超过那一份之后，才是它们自己里最久没用的
+    final transientRoom =
+        priority == CachePriority.transient &&
+        _bytesAt(CachePriority.transient) + size <= budgetBytes ~/ transientShare &&
+        _makeRoom(size, limit, priority, spare: CachePriority.transient, keepCoverage: true);
+    if (!transientRoom &&
+        !_makeRoom(
+          size,
+          limit,
+          priority,
+          keepHigher: guest,
+          spare: isPrefetch && !guest ? CachePriority.prefetch : null,
+          keepCoverage: isPrefetch,
+        )) {
       if (isPrefetch && limit >= budgetBytes) {
         refusedPrefetch++;
       } else {
@@ -323,6 +330,17 @@ final class TileCache {
     puts[kind] = putsOf(kind) + 1;
     return true;
   }
+
+  /// 拖动途中的条目（[CachePriority.transient]）加起来不超过预算的几分之一时，放新的不淘汰它们自己，而是照常淘汰
+  /// 别的条目里最先该走的（画笔覆盖率除外）；超过之后才轮换它们自己（最久没用的先走）。384 MB 时是 48 MB。
+  ///
+  /// 为什么要留这一份（阶段 6 子步骤 h 的收尾，手机上量的）：拖动途中算出来的东西里，不随滑块变的中间结果
+  /// （`warp` 的结果、蒙版）下一步就要用。它们按「最先淘汰」存，缓存一满，同一批里后放的就把先放的挤掉——留不住
+  /// 任何一个。平时看不出来（这些中间结果早就由正式的渲染按普通条目存好了），拖滑块时 tile 改画粗一层
+  /// （`ViewportRenderNotifier.dragCoarserTiles`）就露出来了：那一层的中间结果只有拖动途中的渲染算过，每一步都
+  /// 从头算（N = 500：一步 0.4–0.7 s，2 s 里只更新 3 次）。留了这一份之后，每一步都用到的中间结果总是「刚用过」，
+  /// 轮换掉的是之前各步的最终 tile
+  static const int transientShare = 8;
 
   /// 腾出地方让总量加上 [size] 不超过 [limit]。腾不出来（剩下的都比 [priority] 优先，而且是内存硬下限在限制、
   /// 或者 [keepHigher]）时返回 false；平时的预算下总能腾出来。

@@ -11,6 +11,10 @@
 //    不重新渲染，显示过的变成普通条目；交互期间不做。前进方向那一侧先、多一排。
 // ⑤ 连续的修改（上一笔还没渲染完就来下一笔）：中间的状态也换得上去，画面显示的文档按提交的顺序前进——不会
 //    等到全部停下才一起出现。
+// ⑥ 拖滑块途中 tile 粗一层（Android 上默认开）：改了参数才降；整批到齐才换层，视口一直被盖着；拖动中的 tile ≡
+//    那一层的冷渲染；松手后回到原来的层、≡ 冷渲染；粗一层就是基层时不降。
+// ⑦ 预加载按实测的 tile 耗时自动关：预加载每画完一侧量一次；超过上限就停、之后不画视口外那一圈，隔一阵再画
+//    一侧重新量；补画新 tile 的批只记下来备查，不进估计。
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -56,6 +60,9 @@ void main() {
   late ui.Image image;
   late EditDocument doc;
 
+  final coarseDefault = ViewportRenderNotifier.dragCoarserTiles;
+  final maxTileMsDefault = ViewportRenderNotifier.prefetchMaxTileMs;
+
   setUpAll(() async {
     image = await photoLikeSource(_w, _h, sensorNoise: 3);
     doc = sampleDocs(_w, _h)['locals']!;
@@ -64,6 +71,16 @@ void main() {
   tearDownAll(() {
     ViewportRenderNotifier.debugWarmup = true;
     image.dispose();
+  });
+  // ①–⑤ 按「不降层、视口外那一圈一直画」跑（主机的软件光栅化画一个 tile 就超过自动关的上限；降层在 Android
+  // 上默认开）；⑥ ⑦ 自己打开
+  setUp(() {
+    ViewportRenderNotifier.dragCoarserTiles = false;
+    ViewportRenderNotifier.prefetchMaxTileMs = double.infinity;
+    addTearDown(() {
+      ViewportRenderNotifier.dragCoarserTiles = coarseDefault;
+      ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
+    });
   });
   setUp(() {
     TileLayer.debugTileEdge = 64;
@@ -88,6 +105,14 @@ void main() {
   }
 
   EditDocument exposed(EditDocument d, double v) => d.copyWith(develop: d.develop.copyWith(exposure: v));
+
+  /// 选中输出 LOD [lod] 的缩放。随测试环境的 DPR 不同（主机 3.0、手机 2.75、Windows 的 GPU 上 1.25），不能写死
+  double zoomFor(ViewportHarness h, EditDocument d, int lod) {
+    for (var z = 1.0; z < 64; z *= 1.19) {
+      if (h.displayLod(d, z) == lod) return z;
+    }
+    fail('找不到选中 LOD $lod 的缩放');
+  }
 
   group('① RenderScheduler', () {
     test('低优先级的任务在检查点等高优先级的结束；同级、更低的不用等', () async {
@@ -488,5 +513,272 @@ void main() {
       expect(shown.first, lessThan(4), reason: '不是等到全部画完才一起出现：$shown');
       await h.expectShowsCurrent('画完');
     }, timeout: const Timeout(Duration(minutes: 10)));
+  });
+
+  group('⑥ 拖滑块途中 tile 粗一层', () {
+    setUp(() => ViewportRenderNotifier.dragCoarserTiles = true);
+
+    /// 视口是不是被 [st] 里某一层的 tile 盖满
+    bool covered(ViewportHarness h, ViewportRenderState st, EditDocument d) =>
+        [0, 1].any((lod) => h.visible(d, lod).every(st.tiles.containsKey));
+
+    test('改了参数才降；整批换层、视口一直盖着；拖动中 ≡ 粗一层的冷渲染；松手后回到原来的层', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final z0 = zoomFor(h, doc, 0);
+      h.view(z0);
+      await h.quiet(what: '放大');
+      expect(h.displayLod(doc, z0), 0);
+      expect(h.notifier.baseLodFor(doc, dragging: false), 2);
+      expect(h.state.complete, isTrue);
+      expect(h.state.levels, {0});
+      final fine = h.visible(doc, 0), coarse = h.visible(doc, 1);
+      // 视口很小的时候（DPR 低的环境）两层可见的 tile 可以一样多
+      expect(coarse.length, lessThanOrEqualTo(fine.length), reason: '粗一层的 tile 不会更多');
+
+      final seen = <ViewportRenderState>[];
+      final sub = h.container.listen(viewportRenderProvider, (_, next) => seen.add(next));
+      addTearDown(sub.close);
+
+      // 按下滑块、还没有改参数：什么都不变
+      h.setDragging(true);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(h.state.levels, {0}, reason: '还没有改参数：不降');
+      expect(h.state.complete, isTrue);
+
+      // 拖动：连着改几次
+      EditDocument? last;
+      for (var i = 1; i <= 5; i++) {
+        last = exposed(doc, 0.1 * i);
+        h.setDoc(last);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+      }
+      expect(await until(() => identical(h.state.shownDoc, last)), isTrue, reason: '拖动中的最后一个值上屏');
+      expect(h.state.levels, {1}, reason: '拖动中画的是粗一层');
+      expect(h.state.tiles.keys.toSet(), coarse.toSet());
+      for (final st in seen) {
+        expect(covered(h, st, doc), isTrue, reason: '换层的途中视口不能露出基层：${st.tiles.keys}');
+        // 两层同时在画面上的时候只能是一瞬间的中间状态；新的一层没有到齐之前不放旧的
+        if (st.levels.length == 1 && st.levels.single == 1) {
+          expect(coarse.every(st.tiles.containsKey), isTrue, reason: '粗一层整批到齐才换');
+        }
+      }
+      // 拖动途中的 tile ≡ 粗一层按拖动途中的请求冷渲染
+      final coldCoarse = await h.coldTiles(last!, 1, coarse, transient: true);
+      for (final id in coarse) {
+        expect(
+          ViewportHarness.samePixels(await pixelsOf(h.state.tiles[id]!), coldCoarse[id]!),
+          isTrue,
+          reason: '拖动中的 tile $id 与冷渲染不同',
+        );
+      }
+
+      // 松手：先不算清晰，原来那一层整批到齐再换回来
+      seen.clear();
+      final released = exposed(doc, 0.55);
+      h.setDoc(released);
+      h.setDragging(false);
+      expect(h.state.complete, isFalse, reason: '画面上还是粗一层的 tile：不算清晰');
+      await h.quiet(what: '松手之后');
+      expect(h.state.levels, {0});
+      expect(h.state.complete, isTrue);
+      for (final st in seen) {
+        expect(covered(h, st, doc), isTrue, reason: '松手换回去的途中视口不能露出基层：${st.tiles.keys}');
+        if (st.complete) expect(st.levels, {0}, reason: '到齐 = 原来那一层');
+      }
+      await h.expectShowsCurrent('松手之后');
+    });
+
+    test('粗一层就是基层时不降；关掉开关时不降', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      // 放大到 LOD 1：再粗一层就是基层（LOD 2）
+      h.view(zoomFor(h, doc, 1));
+      await h.quiet(what: '放大 2 倍');
+      expect(h.state.levels, {1});
+      h.setDragging(true);
+      final d1 = exposed(doc, 0.2);
+      h.setDoc(d1);
+      expect(await until(() => identical(h.state.shownDoc, d1)), isTrue);
+      expect(h.state.levels, {1}, reason: '没有层可降');
+      h.setDragging(false);
+      await h.quiet(what: '松手');
+      await h.expectShowsCurrent('没有层可降');
+
+      ViewportRenderNotifier.dragCoarserTiles = false;
+      h.view(zoomFor(h, doc, 0));
+      await h.quiet(what: '放大到 LOD 0');
+      h.setDragging(true);
+      final d2 = exposed(doc, 0.4);
+      h.setDoc(d2);
+      expect(await until(() => identical(h.state.shownDoc, d2)), isTrue);
+      expect(h.state.levels, {0}, reason: '开关关着：拖动中还是原来的层');
+      h.setDragging(false);
+      await h.quiet(what: '松手');
+      await h.expectShowsCurrent('开关关着');
+    });
+
+    test('空闲时把粗一层的中间结果备好：拖动的每一步都不再算 warp 和蒙版；备好的不重备', () async {
+      final h = await harness();
+      final cache = h.container.read(renderCacheProvider);
+      // 蒙版不随曝光变的文档（带明亮度范围组件的局部调整读调色之后的图，它的蒙版每一步本来就要重算）
+      final doc = sampleDocs(_w, _h)['locals']!;
+      final plain = doc.copyWith(
+        locals: [
+          for (final l in doc.locals)
+            if (!l.components.any((c) => c is LuminanceRangeComponent)) l,
+        ],
+      );
+      expect(plain.locals.length, greaterThanOrEqualTo(2));
+      h.setDoc(plain);
+      h.view(zoomFor(h, plain, 0));
+      await h.quiet(what: '放大，空闲');
+      final coarse = h.visible(plain, 1);
+      expect(h.notifier.debugCoarsePrewarm.tiles, coarse.length, reason: '粗一层可见的 tile 都备了');
+      // 粗一层的 warp 结果、蒙版都在缓存里了（按拖动途中的请求的键）
+      final keys = DocRenderExecutor(h.shaders).debugKeys(
+        DocRenderRequest(
+          document: plain,
+          purpose: DocPurpose.viewport,
+          source: CanonicalSource(h.image, plain.source),
+          outputLod: 1,
+          transient: true,
+        ),
+        tiles: coarse,
+      );
+      final masks = keys.keys.where((k) => k.startsWith('mask:')).toList();
+      expect(masks, isNotEmpty, reason: '样例文档有局部调整');
+      for (final e in keys.entries) {
+        if (e.key.startsWith('warped:')) expect(cache.contains(CacheKind.warped, e.value), isTrue, reason: e.key);
+        if (e.key.startsWith('mask:')) expect(cache.contains(CacheKind.mask, e.value), isTrue, reason: e.key);
+      }
+
+      // 拖动：每一步只有调色之后的 pass，warp 的结果和蒙版一个都不用再放
+      final warped = cache.putsOf(CacheKind.warped), mask = cache.putsOf(CacheKind.mask);
+      h.setDragging(true);
+      EditDocument? last;
+      for (var i = 1; i <= 4; i++) {
+        last = exposed(plain, 0.1 * i);
+        h.setDoc(last);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      }
+      expect(await until(() => identical(h.state.shownDoc, last)), isTrue);
+      expect(h.state.levels, {1});
+      expect(cache.putsOf(CacheKind.warped), warped, reason: '拖动中没有重算 warp');
+      expect(cache.putsOf(CacheKind.mask), mask, reason: '拖动中没有重算蒙版');
+      h.setDoc(plain);
+      h.setDragging(false);
+      await h.quiet(what: '松手，空闲');
+      expect(h.notifier.debugCoarsePrewarm.tiles, 0, reason: '已经备好的不重备');
+      await h.expectShowsCurrent('松手之后');
+    });
+
+    test('松手时粗一层的那一批还在画：不等它，直接按原来的层画；过时的不上屏', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      h.view(zoomFor(h, doc, 0));
+      await h.quiet(what: '放大');
+      addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+      // 把渲染拖长，松手落在粗一层那一批的中途
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 30));
+      h.setDragging(true);
+      final d1 = exposed(doc, 0.3);
+      h.setDoc(d1);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      final released = exposed(doc, 0.35);
+      h.setDoc(released);
+      h.setDragging(false);
+      DocRenderExecutor.debugStepDelay = null;
+      await h.quiet(what: '松手之后');
+      expect(h.state.levels, {0});
+      await h.expectShowsCurrent('中途松手');
+    });
+  });
+
+  group('⑦ 预加载按 tile 耗时自动关', () {
+    final probeDefault = ViewportRenderNotifier.ringProbeInterval;
+    tearDown(() => ViewportRenderNotifier.ringProbeInterval = probeDefault);
+
+    test('预加载每画完一侧量一次每个 tile 的耗时；补画的批只记下来备查；替换、拖动途中的批不记', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final z0 = zoomFor(h, doc, 0);
+      h.view(z0, const Offset(0.4, 0.5));
+      await h.quiet(what: '放大并预加载');
+      final n = h.notifier;
+      expect(n.prefetchTileMs, isNotNull);
+      expect(n.prefetchTileMs, greaterThan(0));
+      expect(n.debugTileCosts.map((c) => c.from).toSet(), {'fill', 'ring'});
+      expect(n.debugRingSkipped, isFalse);
+      expect(n.debugPrefetched, greaterThan(0));
+
+      ViewportRenderNotifier.debugPrefetch = false;
+      addTearDown(() => ViewportRenderNotifier.debugPrefetch = true);
+      // 平移到没有预加载过的地方（补画的批）：记下来，但不进估计
+      final before = n.prefetchTileMs;
+      var count = n.debugTileCosts.length;
+      h.view(z0, const Offset(0.75, 0.75));
+      await h.quiet(what: '平移');
+      expect(n.debugTileCosts.length, greaterThan(count));
+      expect(n.debugTileCosts.last.from, 'fill');
+      expect(n.prefetchTileMs, before, reason: '补画的批不进预加载的估计');
+      // 改一次曝光（替换画面上的 tile）、拖动途中的批：不记
+      count = n.debugTileCosts.length;
+      h.setDoc(exposed(doc, 0.3));
+      await h.quiet(what: '改曝光');
+      h.setDragging(true);
+      h.setDoc(exposed(doc, 0.5));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      h.setDragging(false);
+      await h.quiet(what: '拖动');
+      expect(n.debugTileCosts.length, count, reason: '替换过时 tile 的批、拖动途中的批不是「新画一个 tile」');
+      expect(n.prefetchTileMs, before);
+    });
+
+    test('超过上限：画完一侧就停，之后不画；隔一阵再画一侧重新量；上限放开之后又画一整圈', () async {
+      final h = await harness();
+      final cache = h.container.read(renderCacheProvider);
+      final n = h.notifier;
+      int rings() => n.debugTileCosts.where((c) => c.from == 'ring').length;
+      // 上限设成 0：第一侧量到的耗时就超过它
+      ViewportRenderNotifier.prefetchMaxTileMs = 0;
+      h.setDoc(doc);
+      final z0 = zoomFor(h, doc, 0);
+      h.view(z0, const Offset(0.4, 0.5));
+      await h.quiet(what: '放大');
+      final lod = h.displayLod(doc, z0);
+      expect(lod, 0);
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, lod);
+      final strips = prefetchStrips(layer, h.visible(doc, lod), Offset.zero);
+      expect(strips.length, greaterThan(1));
+      expect(n.prefetchTileMs, greaterThan(0));
+      expect(rings(), 1, reason: '只画了一侧');
+      expect(n.debugPrefetched, strips.first.length);
+      expect(n.debugRingSkipped, isTrue, reason: '太贵：剩下的几侧不画');
+
+      // 平移（之后又空闲）：已经知道太贵，一侧也不画
+      h.view(z0, const Offset(0.6, 0.5));
+      await h.quiet(what: '平移');
+      expect(rings(), 1);
+      expect(n.debugPrefetched, 0);
+      expect(n.debugRingSkipped, isTrue);
+
+      // 到了重新量的时候：再画一侧（仍然太贵，剩下的不画）
+      ViewportRenderNotifier.ringProbeInterval = Duration.zero;
+      h.view(z0, const Offset(0.5, 0.6));
+      await h.quiet(what: '重新量');
+      expect(rings(), 2);
+      expect(n.debugRingSkipped, isTrue);
+      ViewportRenderNotifier.ringProbeInterval = probeDefault;
+
+      // 上限放开，平移：画一整圈
+      ViewportRenderNotifier.prefetchMaxTileMs = double.infinity;
+      h.view(z0, const Offset(0.4, 0.4));
+      await h.quiet(what: '放开上限');
+      expect(n.debugRingSkipped, isFalse);
+      expect(rings(), greaterThan(3), reason: '在两次只画一侧之后，又画了不止一侧');
+      expect(cache.prioritiesOf(CacheKind.finalTile), contains(CachePriority.prefetch));
+      await h.expectShowsCurrent('平移之后');
+    });
   });
 }

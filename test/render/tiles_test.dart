@@ -103,6 +103,21 @@ void main() {
       ]);
       expect(index.queryIndices(const ui.Rect.fromLTWH(0, 0, 100, 100)), [1]);
     });
+
+    test('of：同一个持有者、同一份笔画只建一次；笔画换了就重建', () {
+      final strokes = [_stroke(1, const [Vec2(10, 10), Vec2(300, 40)], 5)];
+      final owner = Object();
+      final a = StrokeIndex.of(owner, strokes);
+      expect(identical(StrokeIndex.of(owner, strokes), a), isTrue);
+      expect(identical(StrokeIndex.of(Object(), strokes), a), isFalse, reason: '按持有者记');
+      final more = [...strokes, _stroke(2, const [Vec2(2000, 2000)], 8)];
+      final b = StrokeIndex.of(owner, more);
+      expect(identical(b, a), isFalse);
+      expect(b.queryIndices(const ui.Rect.fromLTWH(1900, 1900, 200, 200)), [1]);
+      // 外包记在点列上：再问还是同一个值
+      expect(strokes.first.bounds, const ui.Rect.fromLTRB(5, 5, 305, 45));
+      expect(strokes.first.points.pointBounds, strokes.first.points.pointBounds);
+    });
   });
 
   group('超清：视口里可见的 tile', () {

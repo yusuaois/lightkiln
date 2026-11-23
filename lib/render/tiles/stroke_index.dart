@@ -16,6 +16,16 @@ final class StrokeIndex {
   final List<ui.Rect?> _bounds;
   final Map<(int, int), List<int>> _cells = {};
 
+  static final _memo = Expando<StrokeIndex>('strokeIndex');
+
+  /// [owner]（不可变的画笔组件）的笔画 [strokes] 的索引：建一次记在 [owner] 上。每次渲染（预览、直方图、
+  /// 缩略图、每一批 tile……）都要它，而一次编辑只换掉被改的那个组件——别的组件、撤销 / 重做回来的组件直接取用
+  static StrokeIndex of(Object owner, List<Stroke> strokes) {
+    final hit = _memo[owner];
+    if (hit != null && identical(hit.strokes, strokes)) return hit;
+    return _memo[owner] = StrokeIndex(strokes);
+  }
+
   StrokeIndex(this.strokes) : _bounds = [for (final s in strokes) s.bounds] {
     for (var i = 0; i < strokes.length; i++) {
       final b = _bounds[i];

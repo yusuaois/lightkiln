@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -14,6 +15,7 @@ import '../../render/graph/v2/doc_executor.dart';
 import '../../render/graph/v2/doc_lod.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../../render/hi_res/hi_res_tiles.dart';
+import '../../render/tiles/tile_cache.dart';
 import '../../render/tiles/tile_id.dart';
 import '../../utils/debouncer.dart';
 import '../../utils/shader_pass_util.dart';
@@ -76,12 +78,21 @@ typedef _Target = ({
 /// - 这里只留正在显示的 tile，别的都在缓存里。
 /// 输出的几何变了、换了一张图、按住 / 松开对比原图时全部逐出；画面上有内容过时的 tile 又没有人会来替换时也马上逐出。
 ///
+/// **拖滑块途中 tile 粗一层**（[dragCoarserTiles]，Android）：拖动中第一次改了参数起，tile 改画粗一层的那一层
+/// （像素是四分之一，一屏 9 个 tile 变 4 个），整批到齐再把原来那一层换下去；松手后按原来的层重画、整批到齐再换回来。
+/// 中间没有层可降（粗一层就是基层）时不降。粗一层里不随调色变的中间结果（`warp` 的结果、蒙版）平时没有人算过，
+/// 空闲时随预加载备好（`DocRenderExecutor.prewarmIntermediates`）：不备的话第一步拖动要全部现算。
+///
 /// **先后**（[RenderScheduler]）：可见的 tile > 基层 > 预加载。
 /// - 基层在检查点让 tile 先画；视口被 tile 完全盖住时基层看不见，推迟到 [kHiddenBaseDelay] 里没有新的修改再画
 ///   （放大之后每画一笔都把看不见的整图重画一遍，是白占 GPU；缩小回去之前它已经趁空闲画好了）；
 /// - **预加载**（[_prefetch]）：可见的都清晰、空闲了 `RenderScheduler.kIdleBeforePrefetch` 之后，按最低的优先级把
 ///   视口周围的源图区域上传好、把视口外一圈 tile（平移的前进方向多一排）画进缓存（`CachePriority.prefetch`：没显示过
 ///   的先于看过的淘汰；只留最终的 tile）。画笔、拖滑块期间不做、正在做的取消；视口、文档一变就作废重来。
+///   **那一圈 tile 按实测的耗时自动关**（[prefetchTileMs]、[prefetchMaxTileMs]）：预加载每画完一侧量一次平均
+///   每个 tile 用了多久；超过上限就停，之后只上传源图区域、备粗一层，不画那一圈——画它的时间里来的操作要等它
+///   让开，而它只在用户正好往那边平移时才有用。隔 [ringProbeInterval] 再画一侧重新量（文档、缩放变了以后
+///   可能又便宜了）。
 /// - **选中的局部调整的画笔覆盖率**（[_armSelectedCoverage]）：一选中就在可见区域上备好，不等空闲、也不因为开始画
 ///   而取消——马上要画的那一笔提交时就要在它上面接着画（缓存紧的时候不在画的组件的覆盖率最先淘汰，不备的话
 ///   第一笔要把这个组件已有的笔画全部重画一遍）。
@@ -98,6 +109,21 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
 
   /// 基层被 tile 完全盖住时，隔多久没有新的修改才画它
   static const Duration kHiddenBaseDelay = Duration(milliseconds: 500);
+
+  /// 拖滑块途中 tile 临时用粗一层、松手补齐（见类的说明）。只在 Android 上开：手机 1:1 一屏是 9 个全尺寸的 tile，
+  /// 拖曝光时每秒只换得上 4–5 次；桌面上同样的场景每秒 15–50 次，不需要。测试、性能对照可以改
+  static bool dragCoarserTiles = Platform.isAndroid;
+
+  /// 预加载视口外那一圈时平均每个 tile 超过这么久（毫秒，[prefetchTileMs]）就不画那一圈。
+  /// 120 ms：一圈是 20–25 个 tile，超过它一圈就要 3 s 上下——多半画不完就被下一个操作打断，白占 GPU。
+  /// 2304FPN6DC 上量的每个 tile 的耗时：没有笔画的图 10–13 ms，100 笔仿制 15–42 ms，再加 100 笔画笔 24–53 ms，
+  /// 500 笔 28–95 ms，1000 笔 125 ms。头一侧总是最贵的（它要用的源图、覆盖率是冷的）。
+  /// 试过 40 ms（一圈 1 s）：100 笔仿制的图头一侧量到 41 ms 就关了，平移到旁边 54 → 270–560 ms；而 500 笔时
+  /// 开着这一圈，正在画它的时候改一次曝光只慢 0–50 ms，停一会儿再平移却是 55 ms 对 350 ms
+  static double prefetchMaxTileMs = 120;
+
+  /// 那一圈关着的时候，隔多久再画一侧重新量一次（测试可以改）
+  static Duration ringProbeInterval = const Duration(seconds: 20);
 
   /// 性能脚本用来关掉「基层让 tile 先画 / 被盖住时推迟」作对照
   @visibleForTesting
@@ -157,6 +183,22 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 上一次是不是需要 tile（当前缩放比基层细）
   bool _wasFine = false;
 
+  /// 拖滑块途中、已经改过参数：tile 画粗一层的那一层（[dragCoarserTiles]）。松手、逐出时清掉
+  bool _coarse = false;
+
+  /// 画面上有拖滑块时粗一层画的 tile：它们在哪一层（没有时为 null）。松手后的那一批看到它就整批到齐再换
+  int? _coarseLod;
+
+  /// 换到粗一层之前画面上那一层的 tile 的内容键：拖动途中每一批都把它们（连同来源：`warp` 的结果、蒙版）记成
+  /// 刚用过。松手之后那一层要靠这些中间结果马上画回来，而拖动的每一步都往缓存里放东西，它们不被取用就会慢慢
+  /// 排到最久没用的一头
+  List<int> _fineKeys = const [];
+
+  /// 反过来：空闲时为粗一层备好的中间结果（`prewarmIntermediates`）在缓存里的键。平时的每一批（画一笔、撤销、
+  /// 改一次参数……）都把它们记成刚用过，不然到真的拖滑块时它们多半已经被这些修改放进去的东西挤掉了
+  /// （手机 N = 500：十来次修改之后拖动的第一步又要现算一半，0.55–0.63 s）
+  List<(CacheKind, int)> _coarseWarm = const [];
+
   /// 上一次文档变化时是不是在看原图（按住对比）
   bool _wasComparing = false;
 
@@ -188,6 +230,42 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 测试：上一次预加载画了几个 tile
   @visibleForTesting
   int debugPrefetched = 0;
+
+  /// 这张图预加载视口外那一圈时，最近平均每个 tile 用了多久（毫秒）；还没有量到时为 null。预加载每画完一侧
+  /// 量一次，新的测量与旧的各占一半。
+  ///
+  /// 不拿「平移之后补画新露出来的 tile」的那一批来估：那一批要把新区域的源图、覆盖率、蒙版都现算出来并存好，
+  /// 每个 tile 是预加载的两倍上下（手机上 500 笔：补画 70–120 ms，预加载 30–70 ms）。它们只记进
+  /// [debugTileCosts] 备查
+  double? prefetchTileMs;
+
+  /// 上一次量 [prefetchTileMs] 的时刻
+  DateTime _ringMeasuredAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 测试 / 性能脚本：上一次预加载因为 tile 太贵没有画视口外那一圈
+  @visibleForTesting
+  bool debugRingSkipped = false;
+
+  /// 测试 / 性能脚本：上一次预加载为拖滑块时粗一层的 tile 备了几个的中间结果（已经备好的不算）、用了多久
+  @visibleForTesting
+  ({int tiles, int ms}) debugCoarsePrewarm = (tiles: 0, ms: 0);
+
+  /// 性能脚本：每次量到的「新画一个 tile 的耗时」（来源、tile 数、每个的毫秒数），最多留 64 条
+  @visibleForTesting
+  final debugTileCosts = <({String from, int tiles, double ms})>[];
+
+  /// [ring]：预加载的一侧（进 [prefetchTileMs]）；否则是补画新露出来的 tile 的一批（只记下来备查）
+  void _noteTileCost(TileBatchStats stats, {required bool ring}) {
+    final ms = stats.msPerTile;
+    if (ms == null) return;
+    if (ring) {
+      final old = prefetchTileMs;
+      prefetchTileMs = old == null ? ms : (old + ms) / 2;
+      _ringMeasuredAt = DateTime.now();
+    }
+    if (debugTileCosts.length >= 64) debugTileCosts.removeAt(0);
+    debugTileCosts.add((from: ring ? 'ring' : 'fill', tiles: stats.rendered, ms: ms));
+  }
 
   /// 测试：没有在画、没有在等的工作（全部静止；安排了还没做完的预加载也算工作）
   @visibleForTesting
@@ -234,6 +312,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (prev == next) return;
       _evictNow();
       _clearBase();
+      // 另一张图、另一份文档：量到的 tile 耗时不作数了
+      prefetchTileMs = null;
+      _coarseWarm = const [];
     });
     ref.listen(previewSourceProvider, (prev, next) {
       if (identical(prev, next)) return;
@@ -292,6 +373,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       // 文档，不能让这一份的 tile 盖在上面等新的画出来
       final placed = _placedDoc;
       final comparing = _comparing();
+      // 拖滑块途中改了参数：从这一批起 tile 画粗一层（松手时改回来）
+      if (dragCoarserTiles && ref.read(isUserDraggingSliderProvider)) _coarse = true;
       final fine = _fineNow();
       // 不需要 tile 了（缩回去之后的宽限期里）：没有人会来替换这些 tile
       if (next == null || (placed != null && next.chain != placed.chain) || comparing != _wasComparing || !fine) {
@@ -308,8 +391,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _runBase();
     });
     ref.listen(isUserDraggingSliderProvider, (prev, next) {
-      // 拖动结束：基层按静止时的 LOD 重算；tile 按正式的请求核对一遍（带降噪时拖动途中的像素不同）
+      // 拖动结束：基层按静止时的 LOD 重算；tile 按正式的请求核对一遍（带降噪时拖动途中的像素不同），拖动途中
+      // 画的是粗一层时回到原来的层
       if (prev == true && next == false) {
+        _coarse = false;
+        _fineKeys = const [];
+        // 画面上是粗一层的 tile：还不算清晰，等原来那一层整批到齐
+        if (_coarseLod != null) _markStale();
         _runBase();
         if (_fineNow()) _schedule();
       }
@@ -357,18 +445,21 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     return math.min(quality, screen);
   }
 
-  /// 当前缩放要用的输出 LOD（不比基层粗）和基层的 LOD
-  ({int lod, int base})? _lods(EditDocument doc) {
+  /// 当前缩放要用的输出 LOD（不比基层粗）和基层的 LOD。[coarse]：拖滑块途中粗一层的那一层（默认按现在的状态
+  /// [_coarse]）——只在它和基层之间还隔着一层时才降，粗一层就是基层的话 tile 没有意义
+  ({int lod, int base})? _lods(EditDocument doc, {bool? coarse}) {
     final display = ref.read(hiResDisplaySizeProvider);
     if (display == null) return null;
     final out = doc.chain.outputSize;
     final base = baseLodFor(doc, dragging: false);
-    final lod = ViewTransform(
+    var lod = ViewTransform(
       outputSize: ui.Size(out.width.toDouble(), out.height.toDouble()),
       displaySize: display,
     ).displayLod(zoom: ref.read(zoomScaleProvider), dpr: _dpr, maxLod: base);
     final finest = debugFinestLod;
-    return (lod: finest == null ? lod : math.min(base, math.max(lod, finest)), base: base);
+    if (finest != null) lod = math.min(base, math.max(lod, finest));
+    if ((coarse ?? _coarse) && lod + 1 < base) lod++;
+    return (lod: lod, base: base);
   }
 
   /// 当前缩放需要比基层细的层，而且源图能渲染全尺寸
@@ -379,13 +470,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     return l != null && l.lod < l.base;
   }
 
-  /// 这一刻要显示哪些 tile：文档、源图、层、可见的 tile。不需要 tile 时为 null
-  _Target? _target() {
+  /// 这一刻要显示哪些 tile：文档、源图、层、可见的 tile。不需要 tile 时为 null。[coarse] 见 [_lods]
+  _Target? _target({bool? coarse}) {
     final src = ref.read(hiResSourceProvider);
     final displaySize = ref.read(hiResDisplaySizeProvider);
     final doc = ref.read(debouncedDocumentProvider);
     if (src == null || displaySize == null || doc == null) return null;
-    final l = _lods(doc);
+    final l = _lods(doc, coarse: coarse);
     if (l == null || l.lod >= l.base) return null;
     final out = doc.chain.outputSize;
     final fullOutSize = ui.Size(out.width.toDouble(), out.height.toDouble());
@@ -433,9 +524,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   EditDocument? _shown(EditDocument? baseDoc, Map<TileId, ui.Image> tiles) {
     if (tiles.isEmpty) return baseDoc;
     final td = _tilesDoc;
-    final t = _target();
-    final covered = t != null && t.visible.isNotEmpty && t.visible.every(tiles.containsKey);
-    if (covered) return td;
+    if (_covered(tiles)) return td;
     if (td == null || baseDoc == null) return null;
     return td.revision <= baseDoc.revision ? td : baseDoc;
   }
@@ -449,10 +538,19 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     return _hiddenBehindTiles() ? batch.future : null;
   }
 
+  /// [t] 是拖滑块时粗一层的那一层（比静止时要显示的层粗）
+  bool _isCoarse(_Target t) => _coarse && t.lod != _lods(t.doc, coarse: false)?.lod;
+
   /// 基层此刻完全被 tile 盖住
-  bool _hiddenBehindTiles() {
-    final t = _target();
-    return t != null && t.visible.isNotEmpty && t.visible.every(state.tiles.containsKey);
+  bool _hiddenBehindTiles() => _covered(state.tiles);
+
+  /// 视口被 [tiles] 完全盖住：现在要显示的那一层里可见的 tile 都在；拖滑块换层的途中（[dragCoarserTiles]），
+  /// 换之前那一层的可见 tile 都在也算（新的一层整批到齐之前，画面上是它们）
+  bool _covered(Map<TileId, ui.Image> tiles) {
+    if (tiles.isEmpty) return false;
+    bool by(_Target? t) => t != null && t.visible.isNotEmpty && t.visible.every(tiles.containsKey);
+    if (by(_target())) return true;
+    return (_coarse || _coarseLod != null) && by(_target(coarse: !_coarse));
   }
 
   void _markStale() {
@@ -473,6 +571,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _viewGen++;
     _prefetchGen++;
     _selGen++;
+    // 为粗一层备的中间结果是上一个视口的：不再替它们保鲜（缓存紧的时候让它们先于刚离开的那一屏最终 tile 走——
+    // 手机 N = 500：平移一下再回来 50 → 260–440 ms，就是它们占着「刚用过」的位置）；停稳、空闲之后按新的视口再备
+    _coarseWarm = const [];
     _trackPan();
     _wantFullSource();
     final fine = _fineNow();
@@ -488,8 +589,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     _wasFine = true;
     // 新露出来的 tile 还没有：可见区域不再是「都清晰」
-    final t = _target();
-    final covered = t != null && t.visible.every(state.tiles.containsKey);
+    final covered = _covered(state.tiles);
     if (state.complete && !covered) _markStale();
     if (!covered) _wakeBase();
     _fillFromCache();
@@ -572,7 +672,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           add[e.key] = e.value;
         }
       }
-      if (add.isNotEmpty) _show(t.doc, add, keys);
+      if (add.isNotEmpty) _show(t.doc, add, keys, coarse: _isCoarse(t));
       // 可见的都补齐了（平移回看过的地方）：已经清晰，不用等去抖之后的那一批来确认
       _settleOn(t.doc, t.visible, keys);
     } on DocRenderCancelled {
@@ -610,11 +710,40 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final visible = t.visible;
     final keys = <TileId, int>{};
     final fresh = <TileId, ui.Image>{};
+    // 这一批画的是拖滑块时粗一层的那一层
+    final coarse = _isCoarse(t);
+    if (coarse) {
+      // 原来那一层的中间结果松手就要用：记成刚用过
+      if (_fineKeys.isEmpty) {
+        _fineKeys = [
+          for (final e in _keys.entries)
+            if (e.key.lod != t.lod) e.value,
+        ];
+      }
+      final cache = ref.read(renderCacheProvider);
+      for (final k in _fineKeys) {
+        cache.touch(CacheKind.finalTile, k);
+      }
+    } else {
+      _fineKeys = const [];
+      if (_coarseWarm.isNotEmpty) {
+        final cache = ref.read(renderCacheProvider);
+        for (final k in _coarseWarm) {
+          cache.touch(k.$1, k.$2);
+        }
+      }
+    }
+    // 换层（拖滑块：细的 → 粗一层；松手：粗一层 → 细的）：画面上另一层的 tile 盖着视口
+    final swapsLevel =
+        (coarse && state.tiles.keys.any((id) => id.lod != t.lod)) || (_coarseLod != null && _coarseLod != t.lod);
 
-    // 这一批里有没有「要替换掉画面上旧 tile」的：有就整批就绪后一起换；只是填空位时来一个显示一个
+    // 这一批里有没有「要替换掉画面上旧 tile」的：有就整批就绪后一起换；只是填空位时来一个显示一个。
+    // 换层时也整批换：新旧两层内容不同（旧的是拖动之前 / 拖动途中的），不能参差着显示
+    bool replaces() => swapsLevel || visible.any((v) => state.tiles.containsKey(v) && _keys[v] != keys[v]);
     bool? atomic;
     var rendered = 0;
     var cancelledByDoc = false;
+    final stats = TileBatchStats();
     try {
       // 与基层同一张渲染图，输出 LOD = 显示的层；只画看得见、内容不是当前文档的 tile
       await _executorFor(shaders).renderTiles(
@@ -626,6 +755,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           transient: dragging,
           isCancelled: () {
             if (_disposed) return true;
+            // 松手了：粗一层的这一批不用画完，马上按原来的层画
+            if (coarse && !_coarse) return true;
             // 视口、源图变了：画过至少一个 tile 之后让位（画好的已经在缓存里，重排后直接取）
             if (viewGen != _viewGen) return rendered > 0;
             // 文档变了：拖滑块途中的一批、上一批刚被打断过的这一批画完（否则每一步都被下一步打断，永远换不
@@ -640,13 +771,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         visible,
         (id, image) {
           rendered++;
-          atomic ??= visible.any((v) => state.tiles.containsKey(v) && _keys[v] != keys[v]);
+          atomic ??= replaces();
           if (atomic!) {
             fresh[id] = image;
           } else if (_disposed || viewGen != _viewGen || docGen != _docGen) {
             image.dispose();
           } else {
-            _show(t.doc, {id: image}, keys);
+            _show(t.doc, {id: image}, keys, coarse: coarse);
           }
         },
         want: (id, key) {
@@ -654,9 +785,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           return _keys[id] != key || !state.tiles.containsKey(id);
         },
         // 要替换画面上过时的 tile：反正等整批到齐才换，不用逐个等 GPU
-        together: () => atomic ??= visible.any((v) => state.tiles.containsKey(v) && _keys[v] != keys[v]),
+        together: () => atomic ??= replaces(),
+        stats: stats,
       );
       _protectNext = false;
+      // 补画新露出来的 tile 的一批（不是替换、不是拖动途中）：记下每个 tile 的耗时备查
+      if (atomic == false && !dragging && viewGen == _viewGen) _noteTileCost(stats, ring: false);
       if (_disposed) {
         _disposeTiles(fresh.values);
         return;
@@ -671,7 +805,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _disposeTiles(fresh.values);
         return;
       }
-      if (fresh.isNotEmpty) _show(t.doc, fresh, keys);
+      if (fresh.isNotEmpty) _show(t.doc, fresh, keys, coarse: coarse);
       if (docGen == _docGen) {
         _settleOn(t.doc, visible, keys);
       } else {
@@ -697,8 +831,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
   }
 
-  /// 把 [images] 换到画面上（替换同一个 tile 的旧图）
-  void _show(EditDocument doc, Map<TileId, ui.Image> images, Map<TileId, int> keys) {
+  /// 把 [images] 换到画面上（替换同一个 tile 的旧图）。[coarse]：它们是拖滑块时粗一层画的
+  void _show(EditDocument doc, Map<TileId, ui.Image> images, Map<TileId, int> keys, {bool coarse = false}) {
     final tiles = Map<TileId, ui.Image>.from(state.tiles);
     for (final e in images.entries) {
       final old = tiles[e.key];
@@ -707,16 +841,36 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (old != null) _disposeLater(old);
     }
     _placedDoc = doc;
+    if (coarse && images.isNotEmpty) _coarseLod = images.keys.first.lod;
     _set(tiles: tiles, complete: false);
+  }
+
+  /// 画面上已经没有拖滑块时粗一层画的 tile 了
+  void _forgetCoarseIfGone(Map<TileId, ui.Image> tiles) {
+    final lod = _coarseLod;
+    if (lod != null && !tiles.keys.any((id) => id.lod == lod)) _coarseLod = null;
   }
 
   /// 一批画完、但是文档已经又变了（拖滑块途中、受保护的一批）：可见的 tile 都是 [doc] 的内容，记下来
   /// （[ViewportRenderState.shownDoc]）；它们相对最新的文档仍然是过时的
   void _noteShown(EditDocument doc, List<TileId> visible, Map<TileId, int> keys) {
     final all = visible.every((v) => state.tiles.containsKey(v) && _keys[v] == keys[v]);
-    if (!all) return;
+    if (!all || visible.isEmpty) return;
     _tilesDoc = doc;
-    _set();
+    // 别的层的 tile 这时都比这一批旧，而视口已经被这一批盖满：放掉（拖滑块换层时，换之前那一层细的 tile 画在
+    // 上面，不放的话新的一批看不见）
+    final lod = visible.first.lod;
+    final tiles = <TileId, ui.Image>{};
+    for (final e in state.tiles.entries) {
+      if (e.key.lod == lod) {
+        tiles[e.key] = e.value;
+      } else {
+        _keys.remove(e.key);
+        _disposeLater(e.value);
+      }
+    }
+    _forgetCoarseIfGone(tiles);
+    _set(tiles: tiles.length == state.tiles.length ? null : tiles);
   }
 
   /// 一批画完、状态是最新的：可见的 tile 都是当前内容。这时把不再需要的放掉（别的层级的、视口外的——
@@ -737,6 +891,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _placedDoc = doc;
     _tilesDoc = doc;
     _contentStale = false;
+    _forgetCoarseIfGone(tiles);
     _set(tiles: tiles, complete: visible.isNotEmpty);
     _armSelectedCoverage();
     _armPrefetch();
@@ -748,6 +903,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _placedDoc = null;
     _tilesDoc = null;
     _contentStale = false;
+    _coarseLod = null;
     if (state.tiles.isNotEmpty || state.complete) _set(tiles: const {}, complete: false);
     // 基层重新看得见了
     _wakeBase();
@@ -786,9 +942,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _runBase();
   }
 
-  /// 这一刻要显示的画面用得上全尺寸的像素、而手里还没有（从解码缓存取回来的 RAW）：让它开始解码
-  /// （`ImageNotifier.requestFullSource`：Android 上用到才解）。用得上 = 当前缩放要比基层细的层，或者基层本身
-  /// 会因此不同（`DocRenderExecutor.benefitsFromFullSource`）
+  /// 这一刻要显示的画面用得上全尺寸的像素、而手里还没有（从解码缓存取回来的 RAW）：让它现在就开始解码
+  /// （`ImageNotifier.requestFullSource`：Android 上本来要等显示之后空闲 2 秒才解）。用得上 = 当前缩放要比基层细的
+  /// 层，或者基层本身会因此不同（`DocRenderExecutor.benefitsFromFullSource`）
   void _wantFullSource() {
     if (ref.read(hiResSourceProvider) != null) return;
     final doc = ref.read(debouncedDocumentProvider);
@@ -955,6 +1111,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       await wake.future;
       timer.cancel();
       if (identical(_baseWake, wake)) _baseWake = null;
+      // 销毁时也会被叫醒：之后不能再读 state
+      if (_disposed) return;
       // 等的时候没有新的修改：空闲够久了（或者被叫醒是因为重新看得见了：下一轮循环会返回）
       if (docGen == _docGen && _hiddenBehindTiles()) return;
     }
@@ -1091,11 +1249,26 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final ticket = _scheduler.begin(RenderLane.prefetch);
     bool stop() => _disposed || gen != _prefetchGen || ticket.cancelled || _rendering || _pending;
     var stored = 0;
+    debugRingSkipped = false;
+    // 预加载往缓存里放的东西不该把屏幕上正显示的 tile 的条目挤出去（它们只在画下一批时才被记成「刚用过」，
+    // 缓存满的时候排在最久没用的一头的就是它们；被挤掉的话平移走再回来就要重画）：开始前、每做完一步都记一次
+    final cache = ref.read(renderCacheProvider);
+    void keepShown() {
+      for (final k in _keys.values) {
+        cache.touch(CacheKind.finalTile, k);
+      }
+      // 刚为粗一层备好的也算：不然上面这一记之后，它们反倒成了缓存里最久没用的，下一侧的 tile 一放进来先走的就是它们
+      for (final k in _coarseWarm) {
+        cache.touch(k.$1, k.$2);
+      }
+    }
+
     try {
       final ex = _executorFor(shaders);
       final t = _target();
       // 适应窗口：没有视口外的东西可以预加载
       if (t == null) return;
+      keepShown();
       final req = DocRenderRequest(
         document: t.doc,
         purpose: DocPurpose.viewport,
@@ -1122,10 +1295,59 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         );
         if (stop()) return;
       }
-      // ② 视口外一圈 tile，平移的前进方向那一侧先、多一排。一侧一批：每一批合用一块规范层区域和覆盖率
+      // ①′ 拖滑块时要画的粗一层：把可见区域在那一层的中间结果备好（按拖动途中的请求，键才对得上）
+      if (dragCoarserTiles) {
+        final ct = _target(coarse: true);
+        if (ct != null && ct.lod != t.lod) {
+          final sw = Stopwatch()..start();
+          final warm = await ex.prewarmIntermediates(
+            DocRenderRequest(
+              document: ct.doc,
+              purpose: DocPurpose.viewport,
+              source: CanonicalSource(ct.src, ct.doc.source),
+              outputLod: ct.lod,
+              transient: true,
+              yielding: true,
+              isCancelled: stop,
+              pause: ticket.pause,
+            ),
+            ct.visible,
+          );
+          _coarseWarm = warm.keys;
+          debugCoarsePrewarm = (tiles: warm.rendered, ms: sw.elapsedMilliseconds);
+          keepShown();
+          if (stop()) return;
+        }
+      }
+      // ② 视口外一圈 tile，平移的前进方向那一侧先、多一排。一侧一批：每一批合用一块规范层区域和覆盖率。
+      // 每画完一侧量一次每个 tile 的耗时：太贵就停（见类的说明）；已经知道太贵时不画，隔一阵再画一侧重新量
+      var probing = false;
       for (final strip in prefetchStrips(t.layer, t.visible, _panDir)) {
         if (stop()) return;
-        stored += await ex.prefetchTiles(req, strip);
+        if ((prefetchTileMs ?? 0) > prefetchMaxTileMs) {
+          if (probing || DateTime.now().difference(_ringMeasuredAt) < ringProbeInterval) {
+            debugRingSkipped = true;
+            return;
+          }
+          probing = true;
+        }
+        final stats = TileBatchStats();
+        var finished = false;
+        try {
+          stored += await ex.prefetchTiles(req, strip, stats: stats);
+          finished = true;
+        } finally {
+          // 被打断的一侧：已经超过上限的才算数（很贵的文档里每一侧都画不完就被下一个操作打断，不记的话永远量不到、
+          // 每次空闲都白画一段）；没超过的不算（刚开始就被打断，量到的不是一个 tile 的耗时）
+          final ms = stats.renderTime.inMicroseconds / 1000 / math.max(1, stats.rendered);
+          if (finished) {
+            _noteTileCost(stats, ring: true);
+          } else if (ms > prefetchMaxTileMs) {
+            prefetchTileMs = math.max(prefetchTileMs ?? 0, ms);
+            _ringMeasuredAt = DateTime.now();
+          }
+        }
+        keepShown();
       }
     } on DocRenderCancelled {
       // 让路：算完的留在缓存里
