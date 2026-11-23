@@ -468,6 +468,56 @@ void main() {
       ),
     );
 
+    test('整批替换进行中视口变了：画完一个 tile 之后就让位（按帧限量开着、整批一起交的时候也是）', () async {
+      // 替换画面上过时 tile 的一批是整批一起交的；按帧限量开着时（Impeller）执行器把画好的 tile 留到最后才交给
+      // onTile。原来「画过至少一个 tile 之后让位」数的是 onTile 的次数：这样的一批里它一直是 0，视口变了也要把
+      // 旧视口的 tile 全部画完（阶段 6 审查的收尾，第 8 项 a）。主机上把按帧限量强制打开
+      GpuPacer.debugEnabled = true;
+      ViewportRenderNotifier.debugPrefetch = false; // 只看可见的那一批往缓存里放了什么
+      addTearDown(() {
+        GpuPacer.debugEnabled = null;
+        ViewportRenderNotifier.debugPrefetch = true;
+        DocRenderExecutor.debugStepDelay = null;
+      });
+      final h = await harness();
+      final cache = h.container.read(renderCacheProvider);
+      h.setDoc(doc);
+      final z0 = zoomFor(h, doc, 0);
+      h.view(z0, const Offset(0.3, 0.3));
+      await h.quiet(what: '放大');
+      final old = h.visible(doc, 0);
+      if (old.length < 3) {
+        markTestSkipped('这个环境里一屏只有 ${old.length} 个 tile（DPR 低）：量不到「画到一半」');
+        return;
+      }
+      // 把渲染拖长，改一次文档：整批替换
+      final next = exposed(doc, 0.3);
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 10));
+      final before = cache.putsOf(CacheKind.finalTile);
+      h.setDoc(next);
+      expect(await until(() => cache.putsOf(CacheKind.finalTile) > before), isTrue, reason: '这一批画完了第一个 tile');
+      // 平移到另一处：旧视口的 tile 不再需要，这一批应当在下一个检查点结束
+      h.view(z0, const Offset(0.7, 0.7));
+      await h.quiet(what: '平移之后');
+      DocRenderExecutor.debugStepDelay = null;
+      // 旧视口里、新视口看不见的 tile 有几个被画出来放进了缓存
+      final now = h.visible(next, 0).toSet();
+      final keys = DocRenderExecutor(h.shaders).debugKeys(
+        DocRenderRequest(
+          document: next,
+          purpose: DocPurpose.viewport,
+          source: CanonicalSource(h.image, next.source),
+          outputLod: 0,
+        ),
+        tiles: old,
+      );
+      final gone = [for (final id in old) if (!now.contains(id)) id];
+      final rendered = gone.where((id) => cache.contains(CacheKind.finalTile, keys['final:$id']!)).length;
+      expect(gone.length, greaterThanOrEqualTo(3), reason: '平移得够远');
+      expect(rendered, lessThanOrEqualTo(2), reason: '视口变了之后这一批还把旧视口的 tile 画完了（$rendered / ${gone.length}）');
+      await h.expectShowsCurrent('平移之后');
+    });
+
     test('上一笔还没渲染完就来下一笔：中间的状态也换得上去，按提交的顺序', () async {
       TileLayer.debugTileEdge = null;
       TileLayer.debugSingleTileMaxEdge = null;

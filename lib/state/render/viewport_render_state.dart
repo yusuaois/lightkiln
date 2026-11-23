@@ -763,8 +763,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             if (_disposed) return true;
             // 松手了：粗一层的这一批不用画完，马上按原来的层画
             if (coarse && !_coarse) return true;
-            // 视口、源图变了：画过至少一个 tile 之后让位（画好的已经在缓存里，重排后直接取）
-            if (viewGen != _viewGen) return rendered > 0;
+            // 视口、源图变了：画过至少一个 tile 之后让位（画好的已经在缓存里，重排后直接取）。画过几个看执行器
+            // 自己记的（stats.rendered）：整批一起交的一批（要替换过时的 tile、按帧限量开着）里，onTile 要到最后
+            // 才被调用，只数它的话这样的一批永远不让，视口变了也要把旧视口的 tile 全部画完
+            if (viewGen != _viewGen) return rendered > 0 || stats.rendered > 0;
             // 文档变了：拖滑块途中的一批、上一批刚被打断过的这一批画完（否则每一步都被下一步打断，永远换不
             // 上去）；别的修改（画了一笔、撤销……）马上让位，没受影响的 tile 重排后从缓存取
             if (docGen != _docGen && !dragging && !protected) {
