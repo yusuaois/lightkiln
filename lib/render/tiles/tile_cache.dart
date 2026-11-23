@@ -223,6 +223,10 @@ final class TileCache {
     return e.image.clone();
   }
 
+  /// [kind] / [key] 这个条目现在的优先级（测试用）；不在缓存里时为 null
+  @visibleForTesting
+  CachePriority? priorityOf(CacheKind kind, int key) => _map[(kind, key)]?.priority;
+
   /// [kind] 这一类的条目现在各自的优先级（测试用）
   @visibleForTesting
   List<CachePriority> prioritiesOf(CacheKind kind) => [
@@ -453,7 +457,7 @@ final class TileCache {
     _coverage.clear();
     _regions.clear();
     _lineageTotals.clear();
-    _activeLineage = null;
+    _activeLineages = const {};
     _bytes = 0;
   }
 
@@ -502,8 +506,8 @@ final class TileCache {
     final known = _lineageTotals.remove(lineage);
     _lineageTotals[lineage] = total; // 重新放到末尾：最近见过的在后
     if (_lineageTotals.length > 256) _lineageTotals.remove(_lineageTotals.keys.first);
-    if (known != null && known != total && lineage != _activeLineage) _setActiveLineage(lineage);
-    final active = lineage == _activeLineage;
+    if (known != null && known != total && !_activeLineages.contains(lineage)) _setActiveLineages({lineage});
+    final active = _activeLineages.contains(lineage);
     final ok = put(CacheKind.coverage, key, image, priority: active ? CachePriority.pinned : CachePriority.bulk);
     if (!ok) return false;
     _coverage[key] = CoverageRegion(key, frameKey, lineage, rect, List.unmodifiable(strokes));
@@ -543,24 +547,28 @@ final class TileCache {
   /// 384 MB 时也只留得下一个
   static const int coverageVersionShare = 4;
 
-  /// 各个画笔组件上一次见到的笔画数（[putCoverage] 的 `total`），和正在画的那个组件
+  /// 各个画笔组件上一次见到的笔画数（[putCoverage] 的 `total`），和正在画的组件：真的在画的那一个，或者选中的
+  /// 局部调整的全部画笔组件（[markPainting]）
   final _lineageTotals = <int, int>{};
-  int? _activeLineage;
+  Set<int> _activeLineages = const {};
 
   /// 正在画的组件的块最多占预算的几分之一按 [CachePriority.pinned] 留着（最近用过的优先；超出的按普通条目）。
   /// 它在各层、各处都可以有块（整图预览一张、放大后每平移到一处一块），不设上限会把别的都挤掉
   static const int coveragePinShare = 4;
 
-  /// 把组件 [lineage] 记成「正在画的」：用户选中了它所在的局部调整，接下来的笔画多半落在它上面。它的块最后淘汰，
-  /// 别的组件的降到 [CachePriority.bulk]。之后真的在另一个组件上画时，[putCoverage] 照常按笔画数的变化改过去
-  void markPainting(int lineage) {
-    if (lineage != _activeLineage) _setActiveLineage(lineage);
+  /// 把组件 [lineages] 记成「正在画的」：用户选中了它们所在的局部调整，接下来的笔画多半落在它们上面。它们的块
+  /// 最后淘汰，别的组件的降到 [CachePriority.bulk]。之后真的在另一个组件上画时，[putCoverage] 照常按笔画数的
+  /// 变化改过去。**一个局部调整的几个画笔组件要一起给**：原来一次记一个、后记的顶掉先记的，选中的局部调整有
+  /// 几个画笔组件时只钉得住最后一个（阶段 6 审查的收尾，第 10 项 c）
+  void markPainting(Iterable<int> lineages) {
+    final next = lineages.toSet();
+    if (next.length != _activeLineages.length || !next.containsAll(_activeLineages)) _setActiveLineages(next);
   }
 
-  void _setActiveLineage(int lineage) {
-    _activeLineage = lineage;
+  void _setActiveLineages(Set<int> lineages) {
+    _activeLineages = lineages;
     for (final m in _coverage.values) {
-      if (m.lineage != lineage) _map[(CacheKind.coverage, m.key)]?.priority = CachePriority.bulk;
+      if (!lineages.contains(m.lineage)) _map[(CacheKind.coverage, m.key)]?.priority = CachePriority.bulk;
     }
     _capPinned();
   }
@@ -568,7 +576,7 @@ final class TileCache {
   void _capPinned() {
     final mine = [
       for (final m in _coverage.values)
-        if (m.lineage == _activeLineage) _map[(CacheKind.coverage, m.key)]!,
+        if (_activeLineages.contains(m.lineage)) _map[(CacheKind.coverage, m.key)]!,
     ]..sort((a, b) => b.lastUse.compareTo(a.lastUse));
     final cap = budgetBytes ~/ coveragePinShare;
     var bytes = 0;

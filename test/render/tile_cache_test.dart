@@ -382,6 +382,47 @@ void main() {
     expect(left, [105, 106, 107, 108], reason: '最近的 4 块（4 KB）留着');
   });
 
+  test('选中的局部调整有几个画笔组件（第 10 项 c）：一起记成正在画的，都钉住', () {
+    final c = cache(budget: 16 * _kb);
+    const frame = 7, a = 1, b = 2, x = 3;
+    const whole = TileRect(0, 0, 16, 16);
+    final s = [for (var i = 0; i < 5; i++) _stroke('s$i')];
+    c.putCoverage(1, frame, a, whole, s.sublist(0, 3), _tile(), total: 3);
+    c.putCoverage(2, frame, b, whole, s.sublist(0, 3), _tile(), total: 3);
+    c.putCoverage(3, frame, x, whole, s.sublist(0, 3), _tile(), total: 3);
+    // 选中了带 a、b 两个画笔组件的局部调整
+    c.markPainting([a, b]);
+    expect(c.priorityOf(CacheKind.coverage, 1), CachePriority.pinned);
+    expect(c.priorityOf(CacheKind.coverage, 2), CachePriority.pinned, reason: '原来只有最后记的那一个钉得住');
+    expect(c.priorityOf(CacheKind.coverage, 3), CachePriority.bulk);
+    // 缓存满了之后一轮一轮地放别的东西：先走的是 x 的，a、b 的都还在
+    for (var i = 10; i < 60; i++) {
+      c.put(CacheKind.finalTile, i, _tile());
+    }
+    expect(c.contains(CacheKind.coverage, 3), isFalse);
+    expect(c.contains(CacheKind.coverage, 1), isTrue);
+    expect(c.contains(CacheKind.coverage, 2), isTrue);
+    // 在 a 上画了一笔（它在这一组里）：这一组不变
+    c.putCoverage(4, frame, a, whole, s.sublist(0, 4), _tile(), total: 4);
+    expect(c.priorityOf(CacheKind.coverage, 2), CachePriority.pinned);
+    expect(c.priorityOf(CacheKind.coverage, 4), CachePriority.pinned);
+    // 之后真的在 x 上画（笔画数变了）：x 成为正在画的，a、b 的降下去
+    c.putCoverage(5, frame, x, whole, s.sublist(0, 3), _tile(), total: 3);
+    c.putCoverage(6, frame, x, whole, s.sublist(0, 4), _tile(), total: 4);
+    expect(c.priorityOf(CacheKind.coverage, 6), CachePriority.pinned);
+    expect(c.priorityOf(CacheKind.coverage, 2), CachePriority.bulk);
+    expect(c.priorityOf(CacheKind.coverage, 4), CachePriority.bulk);
+    // 同一组再记一次不折腾；这一组加起来仍然不超过预算的 1/4（最近用过的优先）
+    final d = cache(budget: 16 * _kb);
+    for (var i = 0; i < 6; i++) {
+      d.putCoverage(i, frame, i.isEven ? a : b, TileRect(100 * i, 0, 100 * i + 16, 16), s.sublist(0, 2), _tile(), total: 2);
+    }
+    d.markPainting([a, b]);
+    d.markPainting([b, a]);
+    final pinned = [for (var i = 0; i < 6; i++) if (d.priorityOf(CacheKind.coverage, i) == CachePriority.pinned) i];
+    expect(pinned, [2, 3, 4, 5], reason: '最近的 4 块（4 KB = 预算的 1/4）');
+  });
+
   test('覆盖率：同一个矩形的版本加起来不超过预算的 1/4，最新的一个总是留着', () {
     // 一块 1 KB。预算 16 KB：1/4 是 4 KB，按个数留（最近 2 个 + 2 个锚点）；8 KB：1/4 是 2 KB，只留得下最近两个；
     // 4 KB：1/4 正好一块，只留最新的

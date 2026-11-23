@@ -695,9 +695,10 @@ class DocRenderExecutor {
       if (region.area > kWarpInputMaxPixels || region.width > kWarpInputMaxEdge || region.height > kWarpInputMaxEdge) {
         region = whole;
       }
+      // 这个局部调整的画笔组件一起记成「正在画的」（一个一个记的话后记的顶掉先记的）
+      cache!.markPainting([for (final c in brushes) coverageLineage(c)]);
       for (final c in brushes) {
         await run.step();
-        cache!.markPainting(coverageLineage(c));
         final cov = await run._coverageOn(c, region.shift(run._covBounds.left, run._covBounds.top));
         cov.image.dispose();
       }
