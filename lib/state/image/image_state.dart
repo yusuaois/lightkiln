@@ -161,7 +161,8 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
 
   final _cache = DecodedImageCache.instance;
 
-  /// dispose 旧持有图——若已被缓存接管则跳过 ~64ms延迟
+  /// dispose 旧持有图——在缓存里的归缓存（淘汰时由它释放），跳过；不在缓存里的归这里（容量为 0 时缓存不接管；
+  /// 显示期间被缓存淘汰的也交还到这里）。~64ms延迟
   void _scheduleDispose(ui.Image old) {
     if (_cache.ownsImage(old)) return;
     SchedulerBinding.instance.addPostFrameCallback((_) {
@@ -176,6 +177,8 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
   void _swapHeld(ui.Image newImage, [SourcePixels? newPixels]) {
     final old = _held;
     _held = newImage;
+    // 正在显示的这一张缓存不释放（淘汰它只是交还给这里）
+    _cache.setInUse(newImage);
     _dropPixels(keep: newPixels);
     _heldPixels = newPixels;
     if (old != null && !identical(old, newImage)) _scheduleDispose(old);
@@ -367,6 +370,7 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
       _dropPixels();
       final old = _held;
       _held = null;
+      _cache.setInUse(null);
       if (old != null) _scheduleDispose(old);
       return null;
     }
