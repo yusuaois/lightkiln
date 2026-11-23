@@ -177,27 +177,41 @@ class TileBatchStats {
   int rendered = 0;
 
   /// 画这些 tile 用的时间：从开始准备（规划、规范层的区域、覆盖率）到最后一个画完、交出去
-  /// （按帧限量开着时含等 GPU 做完；不含在检查点上给更高优先级让路的等待）
+  /// （按帧限量开着时含等 GPU 做完；不含在检查点上给更高优先级让路的等待）。在准备阶段、或者画到一半被取消的
+  /// 批也填：到被取消时用掉的时间
   Duration renderTime = Duration.zero;
 
   /// 第一个 tile 画完时用掉的时间（同样的口径）；一个都没画完时为 null。一批的准备（规范层的区域、整批合用的
   /// 画笔覆盖率）都算在第一个 tile 之前，所以它通常比后面每个 tile 的耗时大得多
   Duration? firstTileTime;
 
+  /// 最后一个**画完的** tile 画完时用掉的时间（同样的口径）。被打断的批里 [renderTime] 比它多出来的，是被打断时
+  /// 正在画的那个 tile 已经花掉的（它不算在 [rendered] 里）
+  Duration? lastTileTime;
+
   /// 平均每个 tile 的毫秒数；一个都没画时为 null
   double? get msPerTile => rendered == 0 ? null : renderTime.inMicroseconds / 1000 / rendered;
 
-  /// 这一批如果没有被打断、把 [total] 个 tile 都画完，平均每个 tile 大约多少毫秒——给中途被打断的批用。
-  /// 画完两个以上时：后面每个 tile 的耗时 + 摊到 [total] 个 tile 上的准备时间；不到两个时分不出准备和单个 tile，
-  /// 按下界算（已经用掉的时间摊到 [total] 个上）。不能用「已经用掉的时间 ÷ 画完的个数」：准备的时间全压在
-  /// 头一个 tile 上，刚画完一个就被打断的批会被估成实际的好几倍
-  double estimatedMsPerTile(int total) {
+  /// 这一批如果把 [total] 个 tile 都画出来，平均每个 tile 大约多少毫秒（准备的时间摊在 [total] 个上）——给没有
+  /// 把 [total] 个都画出来的批用：中途被打断的（[interrupted]），和只画了一部分就正常结束的（其余的在缓存里、
+  /// 或者缓存不收了）。
+  /// - 画完两个以上：后面每个 tile 的耗时 s 只按**画完的**算（第 2 个到最后一个画完的）。估计 = 已经画完的那一段
+  ///   + 被打断时正在画的那一个（按 max(它已经花掉的, s)）+ 还没画的每个 s，再除以 [total]；
+  /// - 不到两个：分不出准备和单个 tile，按下界（已经用掉的时间摊到 [total] 个上）。
+  /// 两种更省事的算法都偏大，会把视口外那一圈误关掉：「用掉的时间 ÷ 画完的个数」把准备全压在头几个 tile 上；
+  /// 把被打断的那个 tile 已经花掉的时间算进「后面每个的耗时」、个数却不算它（7 个 tile、准备 230 ms、每个 70 ms，
+  /// 画到第 3 个的 65 ms 时被打断：估成 158.6 ms，实际平均 102.9 ms）
+  double estimatedMsPerTile(int total, {bool interrupted = true}) {
     final t = renderTime.inMicroseconds / 1000, n = math.max(1, total);
     final first = firstTileTime;
-    if (rendered < 2 || first == null) return t / n;
+    if (rendered >= n || rendered < 2 || first == null) return t / n;
     final f = first.inMicroseconds / 1000;
-    final steady = (t - f) / (rendered - 1);
-    return steady + math.max(0.0, f - steady) / n;
+    final done = (lastTileTime ?? renderTime).inMicroseconds / 1000;
+    final steady = math.max(0.0, done - f) / (rendered - 1);
+    final left = n - rendered;
+    // 被打断时正在画的那一个至少要它已经花掉的这么久
+    final inFlight = interrupted ? math.max(t - done, steady) : 0.0;
+    return (done + inFlight + (interrupted ? left - 1 : left) * steady) / n;
   }
 }
 
@@ -747,15 +761,17 @@ class DocRenderExecutor {
         final pausedBefore = run.pausedUs;
         final rects = [for (final t in todo) t.$2];
         run.storeIntermediates = !prefetchOnly;
-        run.planRects(p.nodes, p.tap, rects, layer.bounds);
-        await run.prepareCanonRegion(p.nodes, run.rectsNeedingCanon(p.nodes, rects, layer.bounds), layer.bounds);
-        debugLastCanonRegion = run._canonRect;
-        // 交出去之前等 GPU 把这个 tile 做完（Impeller 上 pass 返回时命令只是提交了：不等的话，显示它的那一帧要
-        // 替它等）。但不停下来等：接着画下一个，上一个做完时再交（按画的顺序）。[together]：留到最后一起交
         final handing = <Future<void>>[];
-        final atEnd = !prefetchOnly && GpuPacer.enabled && (together?.call() ?? false);
         final held = <(TileId, ui.Image)>[];
         try {
+          // 准备（规划、规范层的区域、整批合用的覆盖率）也在计时之内：在这一段就被取消的批同样留下用掉的时间
+          // （[TileBatchStats.renderTime]；预加载据此知道「光是准备就这么贵」）
+          run.planRects(p.nodes, p.tap, rects, layer.bounds);
+          await run.prepareCanonRegion(p.nodes, run.rectsNeedingCanon(p.nodes, rects, layer.bounds), layer.bounds);
+          debugLastCanonRegion = run._canonRect;
+          // 交出去之前等 GPU 把这个 tile 做完（Impeller 上 pass 返回时命令只是提交了：不等的话，显示它的那一帧要
+          // 替它等）。但不停下来等：接着画下一个，上一个做完时再交（按画的顺序）。[together]：留到最后一起交
+          final atEnd = !prefetchOnly && GpuPacer.enabled && (together?.call() ?? false);
           for (final (id, rect, key) in todo) {
             await run.step();
             // tile 要留到这次渲染之后：另存成独立的图（不带着规范层等输入纹理）
@@ -767,9 +783,10 @@ class DocRenderExecutor {
             count++;
             if (stats != null) {
               stats.rendered++;
-              stats.firstTileTime ??= Duration(
+              stats.lastTileTime = Duration(
                 microseconds: math.max(0, clock.elapsedMicroseconds - (run.pausedUs - pausedBefore)),
               );
+              stats.firstTileTime ??= stats.lastTileTime;
             }
             if (prefetchOnly) {
               // 预加载：图已经归缓存了，只报一声。缓存没有收（预加载的份额满了、又没有空地方）：后面的也不用画了

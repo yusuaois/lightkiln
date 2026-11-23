@@ -254,17 +254,56 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   @visibleForTesting
   final debugTileCosts = <({String from, int tiles, double ms})>[];
 
-  /// [ring]：预加载的一侧（进 [prefetchTileMs]）；否则是补画新露出来的 tile 的一批（只记下来备查）
-  void _noteTileCost(TileBatchStats stats, {required bool ring}) {
+  /// 补画新露出来的 tile 的一批：只记下来备查（不进 [prefetchTileMs]）
+  void _noteFillCost(TileBatchStats stats) {
     final ms = stats.msPerTile;
     if (ms == null) return;
-    if (ring) {
-      final old = prefetchTileMs;
-      prefetchTileMs = old == null ? ms : (old + ms) / 2;
-      _ringMeasuredAt = DateTime.now();
-    }
+    _logTileCost('fill', stats.rendered, ms);
+  }
+
+  void _logTileCost(String from, int tiles, double ms) {
     if (debugTileCosts.length >= 64) debugTileCosts.removeAt(0);
-    debugTileCosts.add((from: ring ? 'ring' : 'fill', tiles: stats.rendered, ms: ms));
+    debugTileCosts.add((from: from, tiles: tiles, ms: ms));
+  }
+
+  /// 预加载画了一侧（[total] 个 tile；[interrupted]：中途被打断）之后，[old] 这个估计变成多少、这一侧算不算
+  /// 量到了东西。[limit] = [prefetchMaxTileMs]。
+  ///
+  /// 量的是「这一侧全部要画的话平均每个 tile 多久」（`TileBatchStats.estimatedMsPerTile`：准备摊到整侧上）：
+  /// - **量得准的**（没有被打断，而且整侧都画了、或者画完两个以上——分得出准备和单个 tile）：与旧的各占一半；
+  /// - **只有下界或者推算**（被打断的；只画了一个、其余的在缓存里或者缓存不收了；还在准备就被打断的）：超过
+  ///   上限才算数——它说明确实贵（很贵的文档里每一侧都画不完就被下一个操作打断，不记的话永远量不到、每次空闲
+  ///   都白画一段）；不超过的不动估计（下界偏小，拿它去平均会把本来该关着的那一圈重新打开）；
+  /// - 一个都没有画（全在缓存里）：什么都没量到。
+  /// 原来画完的一侧一律按「用掉的时间 ÷ 画出来的个数」记：只剩一两个没缓存的 tile 的一侧，整批的准备全压在
+  /// 这一两个上，量出来是实际的好几倍，那一圈被误关 20 s（阶段 6 审查的收尾，第 9 项）
+  @visibleForTesting
+  static ({double? value, bool counted}) ringEstimateAfter(
+    double? old,
+    TileBatchStats stats,
+    int total, {
+    required bool interrupted,
+    required double limit,
+  }) {
+    if (stats.rendered == 0 && stats.renderTime == Duration.zero) return (value: old, counted: false);
+    final ms = stats.estimatedMsPerTile(total, interrupted: interrupted);
+    final exact = !interrupted && (stats.rendered >= total || stats.rendered >= 2);
+    if (exact) return (value: old == null ? ms : (old + ms) / 2, counted: true);
+    if (ms > limit) return (value: math.max(old ?? 0, ms), counted: true);
+    return (value: old, counted: false);
+  }
+
+  /// 预加载的一侧结束了：并进 [prefetchTileMs]。返回这一侧算不算量到了东西
+  bool _noteRingCost(TileBatchStats stats, int total, {required bool interrupted}) {
+    final r = ringEstimateAfter(prefetchTileMs, stats, total, interrupted: interrupted, limit: prefetchMaxTileMs);
+    // 备查的记录：画了东西的一侧都记（进不进估计是另一回事）
+    if (stats.rendered > 0) {
+      _logTileCost('ring', stats.rendered, stats.estimatedMsPerTile(total, interrupted: interrupted));
+    }
+    if (!r.counted) return false;
+    prefetchTileMs = r.value;
+    _ringMeasuredAt = DateTime.now();
+    return true;
   }
 
   /// 测试：没有在画、没有在等的工作（全部静止；安排了还没做完的预加载也算工作）
@@ -798,7 +837,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       );
       _protectNext = false;
       // 补画新露出来的 tile 的一批（不是替换、不是拖动途中）：记下每个 tile 的耗时备查
-      if (atomic == false && !dragging && viewGen == _viewGen) _noteTileCost(stats, ring: false);
+      if (atomic == false && !dragging && viewGen == _viewGen) _noteFillCost(stats);
       if (_disposed) {
         _disposeTiles(fresh.values);
         return;
@@ -1336,16 +1375,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         }
       }
       // ② 视口外一圈 tile，平移的前进方向那一侧先、多一排。一侧一批：每一批合用一块规范层区域和覆盖率。
-      // 每画完一侧量一次每个 tile 的耗时：太贵就停（见类的说明）；已经知道太贵时不画，隔一阵再画一侧重新量
-      var probing = false;
+      // 每画完一侧量一次每个 tile 的耗时：太贵就停（见类的说明）；已经知道太贵时不画，隔一阵再画一侧重新量。
+      // 重新量的那一侧要真的量到东西才算数：全在缓存里的一侧什么都量不到，接着用下一侧量（原来探测的机会被它
+      // 用掉、「上一次量的时刻」又不刷新，那一圈就一直关着）
+      var probed = false;
       for (final strip in prefetchStrips(t.layer, t.visible, _panDir)) {
         if (stop()) return;
-        if ((prefetchTileMs ?? 0) > prefetchMaxTileMs) {
-          if (probing || DateTime.now().difference(_ringMeasuredAt) < ringProbeInterval) {
-            debugRingSkipped = true;
-            return;
-          }
-          probing = true;
+        final closed = (prefetchTileMs ?? 0) > prefetchMaxTileMs;
+        if (closed && (probed || DateTime.now().difference(_ringMeasuredAt) < ringProbeInterval)) {
+          debugRingSkipped = true;
+          return;
         }
         final stats = TileBatchStats();
         var finished = false;
@@ -1353,19 +1392,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           stored += await ex.prefetchTiles(req, strip, stats: stats);
           finished = true;
         } finally {
-          // 被打断的一侧：估出来「画完的话平均每个 tile 要多久」已经超过上限的才算数（很贵的文档里每一侧都画不完
-          // 就被下一个操作打断，不记的话永远量不到、每次空闲都白画一段）。估法见 `TileBatchStats.estimatedMsPerTile`：
-          // 一侧的准备（合用的覆盖率，N = 500 时两三百毫秒）都在第一个 tile 之前，按「用掉的时间 ÷ 画完的个数」算的话，
-          // 刚开始就被打断的一侧会被当成太贵，把那一圈关掉 20 s（6i 在手机上量到的：四轮里四轮如此）
-          if (finished) {
-            _noteTileCost(stats, ring: true);
-          } else {
-            final ms = stats.estimatedMsPerTile(strip.length);
-            if (ms > prefetchMaxTileMs) {
-              prefetchTileMs = math.max(prefetchTileMs ?? 0, ms);
-              _ringMeasuredAt = DateTime.now();
-            }
-          }
+          // 怎么记见 [ringEstimateAfter]：被打断的、只画了一两个的一侧不会把准备的时间压在这一两个 tile 上
+          if (_noteRingCost(stats, strip.length, interrupted: !finished) && closed) probed = true;
         }
         keepShown();
       }

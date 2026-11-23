@@ -840,11 +840,15 @@ void main() {
     final probeDefault = ViewportRenderNotifier.ringProbeInterval;
     tearDown(() => ViewportRenderNotifier.ringProbeInterval = probeDefault);
 
+    /// 一侧的记账：画出来 [rendered] 个，一共用了 [ms]，第一个画完时 [firstMs]，最后一个画完的画完时 [lastMs]
+    /// （不给 = 结束时：没有画到一半的 tile）
+    TileBatchStats stats({required int rendered, required int ms, int? firstMs, int? lastMs}) => TileBatchStats()
+      ..rendered = rendered
+      ..renderTime = Duration(milliseconds: ms)
+      ..firstTileTime = firstMs == null ? null : Duration(milliseconds: firstMs)
+      ..lastTileTime = firstMs == null ? null : Duration(milliseconds: lastMs ?? ms);
+
     test('被打断的一侧怎么估：准备的时间摊到整侧上，不压在头一个 tile 上', () {
-      TileBatchStats stats({required int rendered, required int ms, int? firstMs}) => TileBatchStats()
-        ..rendered = rendered
-        ..renderTime = Duration(milliseconds: ms)
-        ..firstTileTime = firstMs == null ? null : Duration(milliseconds: firstMs);
       // 还在准备（覆盖率）就被打断：用掉的时间摊到整侧
       expect(stats(rendered: 0, ms: 300).estimatedMsPerTile(6), closeTo(50, 0.01));
       // 刚画完头一个（准备 270 + 一个 tile 60）：分不出准备和单个 tile，仍按下界
@@ -856,6 +860,118 @@ void main() {
       // 画完了的一侧：两种算法相同
       final done = stats(rendered: 6, ms: 600, firstMs: 300);
       expect(done.estimatedMsPerTile(6), closeTo(done.msPerTile!, 0.01));
+
+      // 时间不落在 tile 的边界上（阶段 6 审查的收尾，第 9 项 a）：7 个 tile、准备 230、每个 70，画到第 3 个的
+      // 65 ms 时被打断。正在画的那一个已经花掉的 65 ms 不算进「后面每个的耗时」：实际平均 102.9
+      // （原来估成 158.6，超过 120 的上限，把那一圈关掉）
+      expect(stats(rendered: 2, ms: 435, firstMs: 300, lastMs: 370).estimatedMsPerTile(7), closeTo(720 / 7, 0.01));
+      // 正在画的那一个已经比别的慢得多：按它已经花掉的算
+      expect(
+        stats(rendered: 2, ms: 670, firstMs: 300, lastMs: 370).estimatedMsPerTile(7),
+        closeTo((370 + 300 + 4 * 70) / 7, 0.01),
+      );
+      // 只画了一部分就正常结束的一侧（其余的在缓存里）：没有「正在画的那一个」
+      expect(
+        stats(rendered: 2, ms: 372, firstMs: 300, lastMs: 370).estimatedMsPerTile(7, interrupted: false),
+        closeTo((370 + 5 * 70) / 7, 0.01),
+      );
+    });
+
+    test('一圈的记账：四个情形都不把便宜的一圈关掉，贵的照样关', () {
+      const limit = 120.0;
+      ({double? value, bool counted}) after(double? old, TileBatchStats s, {required bool interrupted, int total = 7}) =>
+          ViewportRenderNotifier.ringEstimateAfter(old, s, total, interrupted: interrupted, limit: limit);
+
+      // 便宜的文档：一侧 7 个 tile，准备 230 ms，每个 70 ms（平均 102.9，低于上限 120）
+      // a. 被打断，时间不在 tile 的边界上：推算不超过上限，不算数
+      final a = after(null, stats(rendered: 2, ms: 435, firstMs: 300, lastMs: 370), interrupted: true);
+      expect(a, (value: null, counted: false));
+      // b. 这一侧只剩一个没缓存的 tile：准备 + 一个 tile = 300 ms 不能全算在这一个头上（原来记成 300）
+      final b1 = stats(rendered: 1, ms: 300, firstMs: 300);
+      expect(after(null, b1, interrupted: false), (value: null, counted: false));
+      expect(after(60, b1, interrupted: false).value, 60, reason: '已有的估计不动');
+      //    剩两个：分得出准备和单个 tile，量到的就是整侧的平均
+      final b2 = after(null, stats(rendered: 2, ms: 372, firstMs: 300, lastMs: 370), interrupted: false);
+      expect(b2.counted, isTrue);
+      expect(b2.value, closeTo(720 / 7, 0.01));
+      //    缓存不收了、画了两个就停：同上
+      expect(after(null, stats(rendered: 2, ms: 372, firstMs: 300, lastMs: 370), interrupted: false).value, lessThan(limit));
+      // c. 还在准备就被打断：便宜的不算数
+      expect(after(null, stats(rendered: 0, ms: 200), interrupted: true), (value: null, counted: false));
+      // d. 全在缓存里的一侧：什么都没量到，估计和「量过没有」都不变
+      expect(after(300, TileBatchStats(), interrupted: false), (value: 300.0, counted: false));
+      expect(after(null, TileBatchStats(), interrupted: false), (value: null, counted: false));
+
+      // 贵的文档（准备 300 ms，每个 tile 125 ms）：画完的、被打断的、光是准备就很久的，都量得出超过上限
+      final full = after(null, stats(rendered: 7, ms: 1175, firstMs: 425), interrupted: false);
+      expect(full.counted, isTrue);
+      expect(full.value, greaterThan(limit));
+      final cut = after(null, stats(rendered: 2, ms: 600, firstMs: 425, lastMs: 550), interrupted: true);
+      expect(cut.counted, isTrue);
+      expect(cut.value, greaterThan(limit));
+      final prep = after(null, stats(rendered: 0, ms: 2000), interrupted: true);
+      expect(prep.counted, isTrue, reason: '准备 2 s 摊到 7 个 tile 上已经超过上限：在准备阶段被打断也要记');
+      expect(prep.value, closeTo(2000 / 7, 0.01));
+      // 被打断的贵的一侧不会被之前便宜的估计冲淡；量得准的便宜的一侧与旧的各占一半
+      expect(after(60, stats(rendered: 2, ms: 600, firstMs: 425, lastMs: 550), interrupted: true).value, greaterThan(limit));
+      expect(
+        after(300, stats(rendered: 7, ms: 720, firstMs: 300), interrupted: false).value,
+        closeTo((300 + 720 / 7) / 2, 0.01),
+      );
+    });
+
+    test('重新量的那一侧全在缓存里：不算量过，接着用下一侧量', () async {
+      final limit = ViewportRenderNotifier.prefetchMaxTileMs;
+      addTearDown(() => ViewportRenderNotifier.prefetchMaxTileMs = limit);
+      final h = await harness();
+      final n = h.notifier;
+      int rings() => n.debugTileCosts.where((c) => c.from == 'ring').length;
+      // 上限设成 0：第一侧量到的耗时就超过它，剩下的几侧不画
+      ViewportRenderNotifier.prefetchMaxTileMs = 0;
+      h.setDoc(doc);
+      final z0 = zoomFor(h, doc, 0);
+      h.view(z0, const Offset(0.4, 0.5));
+      await h.quiet(what: '放大');
+      expect(rings(), 1);
+      expect(n.debugRingSkipped, isTrue);
+      // 到了重新量的时候，视口几乎没动：排在最前的还是刚才画过的那一侧，全在缓存里。原来探测的机会被它用掉
+      // （什么都量不到，「上一次量的时刻」也不刷新）：那一圈一直关着
+      ViewportRenderNotifier.ringProbeInterval = Duration.zero;
+      h.view(z0, const Offset(0.4004, 0.5));
+      await h.quiet(what: '重新量');
+      expect(rings(), 2, reason: '全在缓存里的一侧量不到东西：用下一侧量');
+      expect(n.debugRingSkipped, isTrue, reason: '量到一侧（仍然太贵）之后剩下的不画');
+    });
+
+    test('在准备阶段（规范层的区域）就被取消的一批：用掉的时间照样留下', () async {
+      // 一批的准备（规划、规范层的区域、修饰层的补丁、合用的覆盖率）原来在计时之外：在这一段被取消的批什么都
+      // 不留，很贵的文档里每一侧都在准备阶段被打断时，预加载永远量不到它有多贵（第 9 项 c）
+      final h = await harness();
+      final d = sampleDocs(_w, _h)['retouch']!; // 有几笔修饰：准备里有检查点
+      final cache = TileCache(availableMemory: () => null);
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(h.shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+      var asked = 0;
+      final stats = TileBatchStats();
+      await expectLater(
+        ex.prefetchTiles(
+          DocRenderRequest(
+            document: d,
+            purpose: DocPurpose.viewport,
+            source: CanonicalSource(h.image, d.source),
+            outputLod: 0,
+            prefetch: true,
+            // 第二个检查点上取消：还在准备
+            isCancelled: () => ++asked >= 2,
+          ),
+          layer.tiles,
+          stats: stats,
+        ),
+        throwsA(isA<DocRenderCancelled>()),
+      );
+      expect(stats.rendered, 0, reason: '一个 tile 都还没有画');
+      expect(stats.renderTime, greaterThan(Duration.zero), reason: '准备用掉的时间要留下');
     });
 
     test('预加载每画完一侧量一次每个 tile 的耗时；补画的批只记下来备查；替换、拖动途中的批不记', () async {
