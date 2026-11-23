@@ -121,6 +121,18 @@ class _AppExitGuardState extends ConsumerState<AppExitGuard>
     super.dispose();
   }
 
+  /// 保险（阶段 6 审查的收尾）：应用进后台时，还开着的事务先提交。拖动的控件各自负责在松手 /
+  /// 被卸载时结束事务；这里兜的是没有想到的路径：进了后台的进程随时可能被系统杀掉，
+  /// 事务里的修改不在历史里，也没有安排写 sidecar
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.paused && state != AppLifecycleState.detached) return;
+    // 标志从 true 变 false 就是「松手」（提交由 DocumentNotifier 监听它完成）；不经过标志、
+    // 直接 begin 的事务（曲线）由下一句提交
+    ref.read(isUserDraggingSliderProvider.notifier).set(false);
+    ref.read(documentProvider.notifier).commit();
+  }
+
   @override
   Future<AppExitResponse> didRequestAppExit() async {
     if (!mounted) return AppExitResponse.exit;

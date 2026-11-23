@@ -6,7 +6,7 @@
 //
 // 真实控件、真实手势识别、真实 DocumentNotifier 和 sidecar 写入。判据：控件被移除之后标志回到
 // false、事务结束、这次修改在历史里、写回了这张图并且保存到了磁盘。
-// 另外：事务开着时切图，修改提交到原来那张图上。
+// 另外两道保险：应用进后台时开着的事务先提交；事务开着时切图，修改提交到原来那张图上。
 
 import 'dart:convert';
 import 'dart:io';
@@ -22,6 +22,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/app/app_exit_guard.dart';
 import 'package:e4pix/widgets/develop/sections/light/curve_section.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 import 'package:e4pix/widgets/develop/tracked_slider.dart';
@@ -306,6 +307,42 @@ void main() {
   });
 
   group('保险', () {
+    for (final state in [AppLifecycleState.paused, AppLifecycleState.detached]) {
+      testWidgets('应用进后台（${state.name}）：开着的事务先提交，标志复位', (tester) async {
+        final path = await open(tester, 'a.jpg');
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: c,
+            child: const MaterialApp(home: AppExitGuard(child: SizedBox.shrink())),
+          ),
+        );
+        c.read(isUserDraggingSliderProvider.notifier).set(true);
+        docs().edit(setExposure(0.4));
+        expect(st().inTransaction, isTrue);
+
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pump();
+
+        expect(dragging(), isFalse);
+        expect(st().inTransaction, isFalse);
+        expect(st().history, hasLength(2));
+        expect(st().doc!.develop.exposure, 0.4);
+        final disk = await onDisk(tester, path);
+        expect(((disk!['document'] as Map)['develop'] as Map)['exposure'], 0.4);
+
+        // 不经过标志、直接 begin 的事务（曲线）也一样
+        docs().begin();
+        docs().preview(setExposure(0.9));
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        tester.binding.handleAppLifecycleStateChanged(state);
+        await tester.pump();
+        expect(st().inTransaction, isFalse);
+        expect(st().history, hasLength(3));
+        await tester.runAsync(() => c.read(sidecarSyncProvider.notifier).settle());
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      });
+    }
+
     testWidgets('事务开着时切图：修改提交到原来那张图上并保存，新图不带着事务', (tester) async {
       // 一起导入：导入会选中新导入的第一张（a）
       final a = p.join(dir.path, 'a.jpg'), bPath = p.join(dir.path, 'b.jpg');
