@@ -126,6 +126,10 @@ class _AppExitGuardState extends ConsumerState<AppExitGuard>
   /// 事务里的修改不在历史里，也没有安排写 sidecar
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 前台 / 后台（空闲时的重活只在前台做，见 appForegroundProvider）
+    ref
+        .read(appForegroundProvider.notifier)
+        .set(state == AppLifecycleState.resumed || state == AppLifecycleState.inactive);
     if (state != AppLifecycleState.paused && state != AppLifecycleState.detached) return;
     // 标志从 true 变 false 就是「松手」（提交由 DocumentNotifier 监听它完成）；不经过标志、
     // 直接 begin 的事务（曲线）由下一句提交

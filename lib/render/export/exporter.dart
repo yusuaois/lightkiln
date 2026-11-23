@@ -18,6 +18,7 @@ import '../../core/document/document.dart';
 import '../../core/models/watermark_config.dart';
 import '../../native/raw_bridge.dart';
 import '../../services/image/image_loader.dart';
+import '../../services/image/raw_full_decode.dart';
 import '../../services/image/source_probe.dart';
 import '../gpu_limits.dart';
 import '../graph/shader_registry.dart';
@@ -147,8 +148,10 @@ class Exporter {
     } else {
       // 原生侧直接出 8 位 sRGB（AHD），像素留在原生内存里：16 位的解码结果（61MP 是 366 MB）不进 Dart 堆，
       // 也没有整幅的全尺寸纹理（61MP 在 Android 上实际占约 0.5 GB，而且某一边可以超过最大纹理边长）
-      final raw = await RawBridge.decodeRgba8(inputPath, ahd: true);
-      sourcePixels = SourcePixels.adopt(raw.address, raw.width, raw.height, free: RawBridge.freePixels);
+      // 经过全进程的全尺寸解码名额（Android 上同一时刻只有一次在解，`RawDecodeSlot`）：界面那边正在解的等它
+      // 解完；界面那边空闲时取回像素的那一次让给导出
+      final raw = await RawFullDecoder.decode(inputPath, ahd: true, preemptsIdle: true).result;
+      sourcePixels = raw.pixels;
       metadata = raw.metadata;
       onProgress?.call(0.40, tr('exportTransformingColorSpace'));
       grid =
@@ -156,7 +159,7 @@ class Exporter {
             librawVersion: SourceProbe.librawVersion(),
             demosaic: Demosaic.ahd,
           ) ??
-          SourceInfo(raw.width, raw.height);
+          SourceInfo(raw.pixels.width, raw.pixels.height);
     }
 
     var doc = document ?? EditDocument.original(grid);

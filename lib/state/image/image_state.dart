@@ -15,6 +15,7 @@ import '../../render/raw_to_ui_image.dart' show kPreviewMaxEdge;
 import '../../render/source_pixels.dart';
 import '../../render/source_pyramid.dart';
 import '../../services/image/image_loader.dart';
+import '../../services/image/raw_full_decode.dart';
 import '../providers.dart';
 
 class ActiveFilePathNotifier extends Notifier<String?> {
@@ -124,11 +125,14 @@ Duration? pixelReloadIdle = Platform.isAndroid ? const Duration(seconds: 2) : nu
 /// 后台解完的 AHD 最多等多久的空闲再换上去（见 `ImageNotifier._swapWhenIdle`）
 const Duration kAhdSwapMaxWait = Duration(seconds: 20);
 
-/// 一次进行中的全尺寸解码：取消令牌，和「原生侧已经返回」（解完或者取消生效，占的内存已经放掉）
+/// 一次全尺寸解码（排着队或者进行中）
 class _Decoding {
-  final RawDecodeCancel cancel;
-  final Future<void> stopped;
-  _Decoding(this.cancel, this.stopped);
+  final RawFullDecodeJob job;
+
+  /// 空闲时取回像素的那一次：它是给哪一代（`ImageNotifier._generation`）取的；别的解码为 null。
+  /// 这一代的像素「现在就要用」了（`requestFullSource`）它就不再算空闲的
+  final int? idleGen;
+  _Decoding(this.job, this.idleGen);
 }
 
 class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
@@ -138,24 +142,32 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
   SourcePixels? _heldPixels;
   int _generation = 0;
 
-  /// 进行中的全尺寸解码（打开、后台取回像素、换 AHD）。换图时全部取消：结果不会再用，新图不等它们解完
-  /// （原来手机上要等进行中的后台解码结束才开始解码新图：2400 万像素最坏多等 5.7 秒）
+  /// 这里发起的全尺寸解码（打开、后台取回像素、换 AHD），排着队的和进行中的。换图时全部取消：结果不会再用，
+  /// 新图不等它们解完（原来手机上要等进行中的后台解码结束才开始解码新图：2400 万像素最坏多等 5.7 秒）。
+  ///
+  /// **手机上两次全尺寸解码不同时进行**（每次的峰值是每像素 16 字节，6100 万像素约 1 GB）：解码都经过
+  /// [RawFullDecoder]，Android 上全进程只有一个名额（[RawDecodeSlot]，导出也用它），下一次等上一次在原生侧
+  /// 返回——取消在 LibRaw 的下一个检查点生效（unpack 的每一行、去马赛克的各个阶段之间），不用等解完。电脑上不等
   final _decodes = <_Decoding>{};
 
-  /// 取消所有进行中的全尺寸解码
+  /// 取消所有的全尺寸解码
   void _cancelDecodes() {
     for (final d in _decodes) {
-      d.cancel.cancel();
+      d.job.cancel();
     }
   }
 
-  /// 进行中的解码都停下来了（解完，或者取消在原生侧生效）。**手机上开始一次全尺寸解码之前先等它**：两次全尺寸
-  /// 解码不同时进行（每次的峰值是每像素 16 字节，6100 万像素约 1 GB）。取消在 LibRaw 的下一个检查点生效
-  /// （unpack 的每一行、去马赛克的各个阶段之间），不用等解完。电脑上不等
-  Future<void> _decodesStopped() =>
-      Platform.isAndroid && _decodes.isNotEmpty ? Future.wait([for (final d in _decodes) d.stopped]) : Future.value();
+  /// 应用是不是在前台（[appForegroundProvider]）
+  bool _foreground = true;
 
-  /// 测试用：现在有多少次全尺寸解码在进行
+  /// 应用进了后台：空闲时取回像素、还没有人要用的解码取消（[_loadInBackground] 回到前台之后重新等空闲）
+  void _cancelIdleDecodes() {
+    for (final d in _decodes) {
+      if (d.idleGen != null && _pixelsWantedNow != d.idleGen) d.job.cancel();
+    }
+  }
+
+  /// 测试用：这里发起的全尺寸解码现在有多少（排着队的也算）
   @visibleForTesting
   int get debugDecodesInFlight => _decodes.length;
 
@@ -220,11 +232,21 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
     unawaited(_loadInBackground(st.path, _generation, ahd: st.demosaic == Demosaic.ahd, reuse: st.uiImage));
   }
 
-  /// 等到渲染空闲了 [idle]（见 [pixelReloadIdle]）；这一代的像素现在就要用（[requestFullSource]）、或者换了图时
-  /// 马上返回
+  /// 等到可以开始空闲的解码：应用在前台连续待了 [idle]（进过后台就重新计时）、渲染空闲了 [idle]（见
+  /// [pixelReloadIdle]），而且没有别的全尺寸解码在进行或者在等（导出的那一次、上一张还没停下来的）。
+  /// 这一代的像素现在就要用（[requestFullSource]）、或者换了图时马上返回
   Future<void> _idleOrWanted(int gen, Duration idle) async {
     final scheduler = ref.read(renderSchedulerProvider);
-    while (gen == _generation && _pixelsWantedNow != gen && !scheduler.idleFor(idle)) {
+    final inForeground = Stopwatch();
+    while (gen == _generation && _pixelsWantedNow != gen) {
+      if (!_foreground) {
+        inForeground
+          ..stop()
+          ..reset();
+      } else {
+        inForeground.start();
+        if (inForeground.elapsed >= idle && scheduler.idleFor(idle) && !RawDecodeSlot.instance.busy) return;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
   }
@@ -241,33 +263,30 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
   }
 
   /// 解码 [path] 的全尺寸像素（[ahd]：去马赛克质量）和它的缩小图（[withImage] = false 时不算缩小图）。调用方负责
-  /// 释放 / 交给状态。换图时被取消的以 [RawDecodeCancelled] 结束
+  /// 释放 / 交给状态。被取消的以 [RawDecodeCancelled] 结束：换图了；或者它是空闲时取回像素的那一次
+  /// （[idleGen]：给哪一代取的），被让掉了（导出要用名额、应用进了后台）
   Future<({SourcePixels pixels, ui.Image? image, RawMetadata metadata, Duration decode, Duration convert})> _decodeRaw(
     String path, {
     required bool ahd,
     bool withImage = true,
+    int? idleGen,
   }) async {
     final sw1 = Stopwatch()..start();
-    final cancel = RawDecodeCancel();
-    final stopped = Completer<void>();
-    final entry = _Decoding(cancel, stopped.future);
+    final job = RawFullDecoder.decode(
+      path,
+      ahd: ahd,
+      idle: idleGen == null ? null : () => _pixelsWantedNow != idleGen,
+    );
+    final entry = _Decoding(job, idleGen);
     _decodes.add(entry);
-    final RawNativeRgba8 raw;
+    final RawFullDecoded raw;
     try {
-      raw = await RawBridge.decodeRgba8(path, ahd: ahd, cancel: cancel);
+      raw = await job.result;
     } finally {
-      // 原生侧返回了（解完、出错或者取消生效）：令牌可以放了
       _decodes.remove(entry);
-      cancel.dispose();
-      stopped.complete();
     }
-    final px = SourcePixels.adopt(raw.address, raw.width, raw.height, free: RawBridge.freePixels);
+    final px = raw.pixels;
     sw1.stop();
-    if (cancel.isCancelled) {
-      // 解完了才轮到取消：结果一样不会再用，不为它算缩小图
-      px.release();
-      throw const RawDecodeCancelled();
-    }
     final sw2 = Stopwatch()..start();
     try {
       final image = withImage ? await _previewLevel(px) : null;
@@ -298,11 +317,18 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
     () async {
       try {
         if (delay > Duration.zero) await Future<void>.delayed(delay);
-        if (idle != null) await _idleOrWanted(gen, idle);
-        if (gen != _generation) return;
-        await _decodesStopped();
-        if (gen != _generation) return;
-        final r = await _decodeRaw(path, ahd: ahd, withImage: reuse == null);
+        ({SourcePixels pixels, ui.Image? image, RawMetadata metadata, Duration decode, Duration convert})? decoded;
+        while (decoded == null) {
+          if (idle != null) await _idleOrWanted(gen, idle);
+          if (gen != _generation) return;
+          try {
+            decoded = await _decodeRaw(path, ahd: ahd, withImage: reuse == null, idleGen: idle == null ? null : gen);
+          } on RawDecodeCancelled {
+            // 换图了：到此为止。空闲的这一次被让掉了（导出要用名额、应用进了后台）：回去重新等空闲
+            if (idle == null || gen != _generation) rethrow;
+          }
+        }
+        final r = decoded;
         if (gen != _generation) {
           r.pixels.release();
           if (r.image != null) _scheduleDispose(r.image!);
@@ -363,6 +389,11 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
   @override
   Future<DecodedImageState?> build() async {
     final path = ref.watch(activeFilePathProvider);
+    // 应用进了后台：空闲时取回像素的解码（还没有人要用的）取消，回到前台重新计时
+    ref.listen<bool>(appForegroundProvider, (_, next) {
+      _foreground = next;
+      if (!next) _cancelIdleDecodes();
+    }, fireImmediately: true);
     // 换图了：上一张图还在进行的全尺寸解码（打开到一半、后台取回像素、换 AHD）结果不会再用，取消
     _cancelDecodes();
     if (path == null) {
@@ -418,9 +449,9 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
     }
 
     // RAW：一次全尺寸解码（PPG），直接出 8 位 sRGB，像素留在原生内存里（阶段 6 子步骤 g）。界面上拿着的是它的
-    // 金字塔里的一层；放大时渲染从像素取要的那一块，不再有整幅的全尺寸纹理，也不用再解码一次
-    await _decodesStopped(); // 手机上不与还没停下来的解码叠在一起（已经取消了，等的是取消生效）
-    if (gen != _generation) return null;
+    // 金字塔里的一层；放大时渲染从像素取要的那一块，不再有整幅的全尺寸纹理，也不用再解码一次。
+    // 手机上不与还没停下来的解码叠在一起（上一张的已经取消了，等的是取消生效；导出的那一次等它解完）：
+    // _decodeRaw → RawFullDecoder 里排队
     final ({SourcePixels pixels, ui.Image? image, RawMetadata metadata, Duration decode, Duration convert}) r;
     try {
       r = await _decodeRaw(path, ahd: false);

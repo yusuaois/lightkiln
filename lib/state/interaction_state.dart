@@ -26,6 +26,19 @@ final isUserDraggingSliderProvider =
       IsUserDraggingSliderNotifier.new,
     );
 
+/// 应用是不是在前台（`AppExitGuard` 按 `AppLifecycleState` 更新：resumed / inactive 是前台，hidden / paused /
+/// detached 是后台）。后台时不做「没有人在等」的重活：Android 上空闲时取回 RAW 全尺寸像素的解码不开始、
+/// 正在进行的取消（`ImageNotifier`；阶段 6 审查的收尾，第 6 项）
+class AppForegroundNotifier extends Notifier<bool> {
+  @override
+  bool build() => true;
+  void set(bool v) => state = v;
+}
+
+final appForegroundProvider = NotifierProvider<AppForegroundNotifier, bool>(
+  AppForegroundNotifier.new,
+);
+
 /// 全屏预览模式开关
 class FullscreenPreviewNotifier extends Notifier<bool> {
   @override
