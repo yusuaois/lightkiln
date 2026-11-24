@@ -179,7 +179,7 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.sharpenBlur: const ['uInRect', 'uValidRect', 'uKernel', 'uTaps', 'uImage'],
   ShaderId.geometryWarp: const [
     'uRowX', 'uRowY', 'uRowW', 'uLens', 'uK1234', 'uK5', 'uSrcFrame', 'uTexRect', 'uClampRect', //
-    'uColor', 'uVig', 'uDebug', 'uDither', 'uSrcTexels', 'uMode', 'uTaps', 'uInput',
+    'uColor', 'uVig', 'uDebug', 'uDither', 'uSrcTexels', 'uSrcScale', 'uMode', 'uTaps', 'uInput',
   ],
   ShaderId.dabCoverage: const [
     'uPts', 'uGroups', 'uChunkBox', 'uChunk', 'uLast', 'uTip', 'uOut', 'uPrevRect', 'uPrev',

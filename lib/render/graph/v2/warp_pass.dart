@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import '../../../core/geometry/geometry_chain.dart';
@@ -74,6 +76,33 @@ TileRect? warpInputRect({
   return rect;
 }
 
+/// 输入层的像素数 ÷ 它在 C 里的边长，每轴一个（`geometry_warp.frag` 的 `uSrcScale`）：shader 用它把 C 坐标换成层的
+/// 像素坐标。
+///
+/// **在这里算，不在 shader 里除**：GPU 上的 `a / b` 不一定是精确舍入的除法（手机的 Adreno、开发机的 Windows GPU 上
+/// 都不是，像 a·rcp(b)）。层宽让 b·(1 / b) ≠ 1 时（约 15% 的宽度：6048、4024、7952……）比例差一个 float 的末位
+/// （2^-24），取样位置差 x·2^-24 个像素；x 过了 1000 左右，双线性权重混进邻居的量超过量化抖动留的 1/64 级，高反差处
+/// 的像素被翻 ±1 级——没编辑过的照片不再逐位等于源图（阶段 6 审查的收尾，第 13 项；`dither_test`「① 补」，在
+/// 设备套件里跑）。
+///
+/// 返回的是「两个数先舍入成 float32、再做精确舍入的除法」的结果（float32 的两个数在双精度里相除，再舍入成 float32，
+/// 就是它）：与除法精确的后端（主机测试的软件光栅化）原来在 shader 里算的逐位相同，那里的像素一个都不变。
+/// 层是源图金字塔的第 m 层时它正好是 2^-m
+(double, double) warpSourceScale(RasterFrame layer) {
+  final f = Float32List(5)
+    ..[0] = layer.width.toDouble()
+    ..[1] = layer.height.toDouble()
+    ..[2] = layer.extent.width
+    ..[3] = layer.extent.height
+    ..[4] = 1e-6;
+  // 与 shader 原来的下限相同：尺寸 ≥ 1 个像素，边长 ≥ 1e-6
+  final tw = math.max(f[0], 1.0), th = math.max(f[1], 1.0);
+  final sw = math.max(f[2], f[4]), sh = math.max(f[3], f[4]);
+  f[0] = tw / sw;
+  f[1] = th / sh;
+  return (f[0], f[1]);
+}
+
 /// 一次 geometry_warp（§3.1.3）：把规范空间 C 里的层 [inputLayer] 按 [chain] 采样到输出 LOD
 /// [outputLod] 的像素矩形 [outputRect]（null = 整层）。几何 uniform 全部来自
 /// [GeometryChainWarp.warpGeometry]，这里只做绑定。
@@ -144,6 +173,8 @@ Future<ui.Image> runGeometryWarp({
     0,
   );
   u.vec2('uSrcTexels', inputLayer.width.toDouble(), inputLayer.height.toDouble());
+  final scale = warpSourceScale(inputLayer);
+  u.vec2('uSrcScale', scale.$1, scale.$2);
   u.vec4('uDebug', kWarpDebugOffset, kWarpDebugScale, debugOutOfBounds ? 1 : 0, 0);
   u.float('uTaps', supersample && (mode == WarpMode.image || mode == WarpMode.coverage) ? 2 : 1);
   // 图像模式量化时的抖动（画布平移到层坐标：原点 0）

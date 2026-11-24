@@ -21,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
+import 'package:e4pix/core/geometry/raster_frame.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/hsl_bands.dart';
 import 'package:e4pix/render/dither.dart';
@@ -29,6 +30,7 @@ import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/graph/v2/warp_pass.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
@@ -169,11 +171,34 @@ void main() {
 
   // 阶段 6 审查的收尾，第 13 项。没有编辑过的文档只跑 warp（中性的调色不跑），warp 在图像模式下量化时带抖动：
   // 取样点正好落在纹素中心时结果就是那个纹素，不变。「正好」靠的是 geometry_warp.frag 里
-  // `(c − 原点) * (texels / size)`：没有几何时 texels = size，商是 1。把除法做成 a·rcp(b) 的 GPU 上，对一部分
-  // 尺寸（例如 6048、4024、7952）rcp 再乘回去不是 1（差一个 ulp）：位置在几千像素处偏万分之几个像素，高反差的
-  // 边缘上双线性的结果偏离整数级百分之几级，超过抖动留的 1/64 级，就有像素被翻 ±1 级。主机的软件光栅化器、
-  // 做精确除法的 GPU 上不会出现：这个用例要在真机上看（设备套件的 dither 组）
+  // `(c − 原点) * 比例`，比例 = 层的像素数 ÷ 层在 C 里的边长：没有几何时两个数相等，比例是 1。这个比例原来在
+  // shader 里除（`texels / size`）。把除法做成 a·rcp(b) 的 GPU 上，对一部分尺寸（例如 6048、4024、7952）rcp 再乘
+  // 回去不是 1（差一个 ulp）：位置在几千像素处偏万分之几个像素，高反差的边缘上双线性的结果偏离整数级百分之几级，
+  // 超过抖动留的 1/64 级，就有像素被翻 ±1 级（手机的 Adreno 和开发机的 Windows GPU 上 6 个尺寸全部不同）。
+  // 现在比例由 Dart 算好传进去（`warpSourceScale`，`uSrcScale`）。主机的软件光栅化器做的是精确的除法，渲染的
+  // 用例在主机上修之前也通过：它们要在真机上看（设备套件的 dither 组）；主机上能看的是第一个用例
   group('① 补：没有编辑过的文档在这些层宽上逐位等于源图（1:1 的 tile 和导出）', () {
+    test('比例由 Dart 算：层是源图的第 m 层时正好是 2^-m；a·rcp(b) 在这些宽度上不是', () {
+      double f32(double v) => (Float32List(1)..[0] = v)[0];
+      for (final w in const [6048, 4024, 7952]) {
+        // GPU 上的毛病的 float32 模型：倒数精确舍入、再乘回去
+        expect(f32(w * f32(1 / w)), isNot(1.0), reason: '$w：这个宽度上 w·(1 / w) 不是 1');
+        for (final (sw, sh) in [(w, 520), (520, w), (w + 1, 521), (w - 1, 519)]) {
+          final info = sourceOf(sw, sh);
+          for (var m = 0; m <= 4; m++) {
+            final (sx, sy) = warpSourceScale(DocRenderExecutor.levelFrame(info, m));
+            expect(sx, 1 / (1 << m), reason: '$sw × $sh 的第 $m 层，x');
+            expect(sy, 1 / (1 << m), reason: '$sw × $sh 的第 $m 层，y');
+          }
+        }
+      }
+      // 不是源图层级的层（覆盖率的 frame）：float32 的两个数的精确舍入的商
+      const cov = RasterFrame(ui.Rect.fromLTWH(-37.5, 12.25, 6048.5, 4024.75), 1513, 1007);
+      final (cx, cy) = warpSourceScale(cov);
+      expect(cx, f32(f32(1513) / f32(6048.5)));
+      expect(cy, f32(f32(1007) / f32(4024.75)));
+    });
+
     /// 黑白相间（每个像素与四邻都差 255）的图
     Future<ui.Image> checker(int w, int h) {
       final px = Uint8List(w * h * 4);

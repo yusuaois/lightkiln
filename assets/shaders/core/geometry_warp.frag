@@ -19,6 +19,11 @@
 //   uSrcFrame     输入**层**在 C 里覆盖的矩形（RasterFrame.extent：left, top, width, height，C 的 L0
 //                 像素）；uSrcTexels = 层的像素尺寸。层就是有效范围：取样位置钳到层的纹素中心之间
 //                 （覆盖率 frame 之外按边上的纹素延伸，与整层渲染相同）。
+//   uSrcScale     层的像素尺寸 ÷ 层在 C 里的边长（每轴一个）：C 坐标 → 层的像素坐标的比例。**由 Dart 算好
+//                 （warpSourceScale：float32 的精确舍入的商），不在这里除**：GPU 的 a / b 不一定是精确舍入的
+//                 （手机的 Adreno、开发机的 Windows GPU 上都像 a·rcp(b)），层宽让 b·(1 / b) ≠ 1 时（约 15%
+//                 的宽度，例如 6048、4024、7952）比例差一个末位，取样位置在 x ≈ 1000 之后偏离纹素中心的量
+//                 超过量化抖动留的 1/64 级，没编辑过的照片就不再逐位等于源图（阶段 6 审查的收尾，第 13 项）。
 //   uTexRect      uInput 在层里占的像素矩形：x, y = 左上角的像素下标，z, w = 尺寸（= uInput 的像素
 //                 尺寸）。整层时是 (0, 0, uSrcTexels)。只用来把层的纹素下标换成纹理坐标；需要的纹素
 //                 落在它之外说明 Dart 侧给的区域不够（见 uDebug.z），平时钳到纹理边上。
@@ -85,6 +90,7 @@ uniform vec4 uVig;
 uniform vec4 uDebug;
 uniform vec4 uDither;
 uniform vec2 uSrcTexels;
+uniform vec2 uSrcScale;
 uniform float uMode;
 uniform float uTaps;
 
@@ -149,9 +155,9 @@ vec4 fetchTexel(vec2 idx, inout float oob) {
 // 在 C 坐标 c 处对输入层做双线性插值。下标和权重只由层的像素坐标决定（与 uTexRect 无关）
 vec4 sampleLayer(vec2 c, inout float oob) {
     vec2 texels = max(uSrcTexels, vec2(1.0));
-    vec2 size = max(uSrcFrame.zw, vec2(1e-6));
-    // 层的像素坐标，钳到纹素中心之间（层外按边上的纹素延伸）
-    vec2 px = clamp((c - uSrcFrame.xy) * (texels / size), vec2(0.5), texels - vec2(0.5));
+    // 层的像素坐标，钳到纹素中心之间（层外按边上的纹素延伸）。比例是 Dart 算好的（见文件头的 uSrcScale）：
+    // 层是源图的某一级时它正好是 2^-m，输出像素的中心落在纹素中心上，取到的就是那个纹素
+    vec2 px = clamp((c - uSrcFrame.xy) * uSrcScale, vec2(0.5), texels - vec2(0.5));
     vec2 u = px - 0.5;
     vec2 i0 = floor(u);
     vec2 f = u - i0;
