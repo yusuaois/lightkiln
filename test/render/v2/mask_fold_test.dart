@@ -848,7 +848,8 @@ void main() {
               whole.dispose();
             }
           }
-        });
+          // 第一个用例有一次 2400 万像素的整层渲染（软件光栅化）：机器忙的时候超过默认的 30 秒
+        }, timeout: const Timeout(Duration(minutes: 3)));
       }
     });
   });
