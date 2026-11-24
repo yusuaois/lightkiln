@@ -34,7 +34,7 @@ enum RenderLane {
 ///    - 预加载不开始（[canPrefetch]），正在做的在下一个检查点取消（[RenderTicket.cancelled]）；
 ///    - 画笔期间按帧限量的积压上限调小（[GpuPacer.kInteractiveBacklogMs]）：还在画的重的渲染（上一笔的 tile）
 ///      积在 GPU 上的工作更少，笔迹的示意等得更短。
-///    交互结束、并且之后 [kIdleBeforePrefetch] 里没有新的交互和可见的渲染，才算空闲（[whenIdle]）。
+///    交互结束、并且之后 [kIdleBeforePrefetch] 里没有新的交互和可见的渲染，才算空闲（[idleFor]）。
 ///
 /// 按帧限量本身（每一段提交多少）在 `GpuPacer` 里，对所有渲染都生效，不经过这里
 final class RenderScheduler {
@@ -56,7 +56,6 @@ final class RenderScheduler {
   Timer? _graceTimer;
   int _interactions = 0;
   bool _dragging = false;
-  int _busyStamp = 0;
 
   /// 上一次「忙」的时刻（单调时钟）；还没有忙过时为 null
   Duration? _lastBusy;
@@ -75,10 +74,6 @@ final class RenderScheduler {
   /// 等在检查点上的任务数（测试）
   @visibleForTesting
   int get debugWaiting => _waiters.length;
-
-  /// 每次「忙」的状态变化（交互开始 / 结束、高优先级的任务开始 / 结束）加一：预加载用它判断这段时间里是不是
-  /// 一直空闲
-  int get busyStamp => _busyStamp;
 
   /// 开始一个任务。结束时（无论成功、取消、出错）必须 [RenderTicket.end]
   RenderTicket begin(RenderLane lane) {
@@ -154,10 +149,7 @@ final class RenderScheduler {
     GpuPacer.backlogMs = _interactions > 0 || unseenOnly ? GpuPacer.kInteractiveBacklogMs : GpuPacer.kDefaultBacklogMs;
   }
 
-  void _touchBusy() {
-    _busyStamp++;
-    _lastBusy = monotonicNow();
-  }
+  void _touchBusy() => _lastBusy = monotonicNow();
 
   /// 用户开始画一笔（指针落下）。与 [interactionEnded] 成对
   void interactionBegan() {
@@ -187,14 +179,6 @@ final class RenderScheduler {
   bool idleFor(Duration d) {
     final last = _lastBusy;
     return canPrefetch && (last == null || monotonicNow() - last >= d);
-  }
-
-  /// 等到空闲了 [d]（见 [idleFor]）。期间每次又忙起来就重新计时
-  Future<void> whenIdle([Duration d = kIdleBeforePrefetch]) async {
-    while (!idleFor(d)) {
-      final left = d - (monotonicNow() - (_lastBusy ?? Duration.zero));
-      await Future<void>.delayed(left > const Duration(milliseconds: 20) ? left : const Duration(milliseconds: 20));
-    }
   }
 }
 
