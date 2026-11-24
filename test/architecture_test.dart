@@ -38,6 +38,7 @@ import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 import 'package:e4pix/render/tone_curve.dart';
 
 import 'helpers/codec_field_audit.dart';
+import 'helpers/shader_division_scan.dart';
 
 const _geometryDir = 'lib/core/geometry/';
 
@@ -122,6 +123,31 @@ const _slowCompositingAllowed = <String, int>{
 final _geometryInverseShader = RegExp(r'\b(uK1|uInvHomography|uRowW|NEWTON_ITERATIONS)\b');
 const _geometryInverseShaders = {
   'assets/shaders/core/geometry_warp.frag',
+};
+
+/// shader 里「两个操作数都只来自 uniform」的除法里允许留着的（阶段 6 审查的收尾，第 13 项；扫描见
+/// helpers/shader_division_scan.dart）：键是那一行代码，值是为什么可以留。别的一律在 Dart 里算好
+/// （`lib/render/float32.dart`：两个变量相除用 `f32Div`，除以字面常量用 `f32DivByConst`）当 uniform 传进去——
+/// GPU 上的除法不是精确舍入的，主机的软件光栅化器又把「除以常量」编译成「乘以倒数」：留在 shader 里，各个后端
+/// 算出来的不是同一个数
+const _uniformDivisionAllowed = <String, Map<String, String>>{
+  'assets/shaders/develop.frag': {
+    // 颗粒的格子尺寸随输出高度缩放：参考高度 ÷ 1000（字面常量）。挪到 Dart 的两种算法都量过，各在一台设备上超过
+    // 「像照片的源图上 0.5% 的像素」的界限，所以留在 shader 里，等决定：按精确舍入的商（f32Div），Windows GPU 上
+    // 带颗粒的照片 0.95% 的像素差 1 级（手机 0.12%），主机上也有像素变；按乘以倒数（f32DivByConst，主机上不变），
+    // 手机上 0.52%（Windows 0.05%）。两台 GPU 对「除以常量」的做法不一样，没有一个数能同时对上它们
+    'float cellPx = max(uGrainSize * sizeRatio * CELL * (max(uGrainRefHeight, 1.0) / REF), 0.5);':
+        '挪到 Dart 的两种算法各在一台设备上超过界限（Windows 0.95% / 手机 0.52% 的像素差 1 级），没有改',
+  },
+  'assets/shaders/raster/dab_coverage.frag': {
+    // 线段的方向（归一化）。一次 draw 有 8 块 × 32 个点，每段的方向再占一个 vec2 就是 512 个 float，
+    // 加上现有的 1360 个超过 uniform 块的上限（1552）。差一个末位的后果也不放大：它只乘「像素到线段端点」
+    // 的偏移（至多是一组线段的外包），与 io.x / io.y 比较的两处，被比较的函数在分界上是连续的
+    'vec2 dir = ab / len;': '方向放不进 uniform 块；误差不乘层的坐标',
+    // 读 uPrev 的纹理坐标的钳位范围（半个纹素）。uPrev 按最近邻读、与画布 1:1：坐标落在纹素中心，
+    // 离纹素的边半个纹素；除法差一个末位是 size·2^-24 个纹素（size ≤ 16384：不到千分之一）
+    'vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);': '只做最近邻取样的纹理坐标',
+  },
 };
 
 /// 不参与渲染的能力探针 shader（S1），只给 test/shader_capability_test.dart 用
@@ -510,6 +536,85 @@ void main() {
     // 字段审计在 test/render/v2/tile_key_test.dart：用的是和上面指纹审计同一套遍历
     final audit = File('test/render/v2/tile_key_test.dart').readAsStringSync();
     expect(audit.contains('auditCodecFields('), isTrue);
+  });
+
+  test('shader 里没有只依赖 uniform 的除法：在 Dart 里算好传进去（阶段 6 审查的收尾，第 13 项）', () {
+    // GPU 上的 a / b 不是精确舍入的（手机的 Adreno、开发机的 Windows GPU 上像 a·rcp(b)）；主机的软件光栅化器
+    // 是精确的，所以主机上的渲染测试测不到，只能在这里从源码上拦
+    final bad = <String>[];
+    final used = <String>{};
+    final files = Directory('assets/shaders').listSync(recursive: true).whereType<File>();
+    for (final f in files) {
+      final asset = f.path.replaceAll('\\', '/');
+      if (!asset.endsWith('.frag')) continue;
+      final allowed = _uniformDivisionAllowed[asset] ?? const {};
+      for (final d in scanUniformDivisionsIn(asset)) {
+        if (allowed.containsKey(d.code)) {
+          used.add('$asset: ${d.code}');
+        } else {
+          bad.add('$d');
+        }
+      }
+    }
+    expect(
+      bad,
+      isEmpty,
+      reason: '这些除法的两边都只来自 uniform：商在 Dart 里算（f32Div）当 uniform 传进去\n${bad.join('\n')}',
+    );
+    final stale = [
+      for (final e in _uniformDivisionAllowed.entries)
+        for (final code in e.value.keys)
+          if (!used.contains('${e.key}: $code')) '${e.key}: $code',
+    ];
+    expect(stale, isEmpty, reason: '白名单里这些行已经不存在，删掉：\n${stale.join('\n')}');
+  });
+
+  test('除法的扫描能分清常量、只依赖 uniform、逐像素（反例）', () {
+    const src = '''
+uniform vec2 uSize;
+uniform float uA;
+uniform sampler2D uTex;
+const float K = 4.0;
+out vec4 fragColor;
+
+float perPixel(vec2 q, float s) { return q.x / s; }
+float ratio(float a, float b) { return a / b; }
+float safe(float x) { return max(x, 1.0); }
+
+void main() {
+    vec2 fc = FlutterFragCoord().xy;
+    vec2 scale = uSize / K;
+    float c = 1.0 / K;
+    vec2 uv = fc / uSize;
+    float n = float(int(uA) + 1);
+    for (int i = 0; i < 4; i++) {
+        float t = (float(i) + 0.5) / n;
+        float a = texture(uTex, uv * t).r;
+        c += a / uA;
+    }
+    float a = uA * 2.0;
+    c += K / a;
+    c /= uA;
+    float d = uA;
+    d /= K;
+    float e = fc.x * uA / uSize.x;
+    float g = (uA * 2.0) / safe(uSize.y) * fc.y;
+    fragColor = vec4(perPixel(fc, uA), ratio(uA, uSize.x), c + d + scale.x, e + g);
+}
+''';
+    expect(
+      [for (final d in scanUniformDivisions('x.frag', src)) d.code],
+      [
+        'float ratio(float a, float b) { return a / b; }', // 参数：所有调用处都只传 uniform
+        'vec2 scale = uSize / K;', // uniform ÷ 常量
+        'float t = (float(i) + 0.5) / n;', // 循环下标 ÷ 由 uniform 算出来的量
+        'c += K / a;', // 这个 a 是外面一层的（只依赖 uniform），不是循环里读纹理的那个
+        'd /= K;', // /=
+        'float g = (uA * 2.0) / safe(uSize.y) * fc.y;', // 商只依赖 uniform，之后才乘逐像素的量
+      ],
+      // 不报的：常量 ÷ 常量（1.0 / K）；逐像素 ÷ uniform（fc / uSize、a / uA、c /= uA、fc.x * uA / uSize.x、
+      // perPixel 里的 q.x / s）
+    );
   });
 
   test('扫描本身能发现违例（反例）', () {
