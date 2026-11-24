@@ -588,37 +588,90 @@ void main() {
       clear: TileCache.androidClearBelowBytes,
       avail: () => avail,
     );
-    for (var i = 0; i < 4; i++) {
+    // 放到比底线（预算的 1/4 = 16 KB，见下一个用例）多：20 张
+    for (var i = 0; i < 20; i++) {
       expect(c.put(CacheKind.finalTile, i, _tile()), isTrue);
     }
-    expect(c.bytes, 4 * _kb);
+    expect(c.bytes, 20 * _kb);
 
     // 不再变大：放新的要先腾出同样多（淘汰最久没用的）
     avail = 1900 << 20;
     c.debugForgetMemoryReading();
-    expect(c.put(CacheKind.finalTile, 10, _tile()), isTrue);
-    expect(c.bytes, 4 * _kb, reason: '没有变大');
+    expect(c.put(CacheKind.finalTile, 100, _tile()), isTrue);
+    expect(c.bytes, 20 * _kb, reason: '没有变大');
     expect(c.contains(CacheKind.finalTile, 0), isFalse);
     // 不为低优先级的新条目淘汰高优先级的旧条目
-    expect(c.put(CacheKind.finalTile, 11, _tile(), priority: CachePriority.prefetch), isFalse);
+    expect(c.put(CacheKind.finalTile, 101, _tile(), priority: CachePriority.prefetch), isFalse);
     expect(c.refusedByMemory, 1);
-    expect(c.bytes, 4 * _kb);
+    expect(c.bytes, 20 * _kb);
 
     // 清空
     avail = 1400 << 20;
     c.debugForgetMemoryReading();
-    expect(c.put(CacheKind.finalTile, 12, _tile()), isFalse);
+    expect(c.put(CacheKind.finalTile, 112, _tile()), isFalse);
     expect(c.length, 0);
     expect(c.clearedByMemory, 1);
 
     // 恢复之后照常
     avail = 5000 << 20;
     c.debugForgetMemoryReading();
-    expect(c.put(CacheKind.finalTile, 13, _tile()), isTrue);
+    expect(c.put(CacheKind.finalTile, 113, _tile()), isTrue);
     // 读不到可用内存：不拦
     avail = null;
     c.debugForgetMemoryReading();
-    expect(c.put(CacheKind.finalTile, 14, _tile()), isTrue);
+    expect(c.put(CacheKind.finalTile, 114, _tile()), isTrue);
+  });
+
+  test('可用内存在「不再变大」这一档、缓存是空的（刚切图）：仍然可以长到预算的 1/4（第 12 项）', () {
+    // 原来这一档里的上限是「现在的大小」：缓存每次切图都清空，空的时候上限是 0，之后每一次 put 都被拒，
+    // 直到可用内存回到 2 GB 以上——这张图的渲染缓存等于关着
+    int? avail = 1800 << 20;
+    final c = cache(
+      budget: 64 * _kb,
+      stop: TileCache.androidStopBelowBytes,
+      clear: TileCache.androidClearBelowBytes,
+      avail: () => avail,
+    );
+    expect(c.length, 0);
+    // 底线：预算的 1/4（16 KB = 16 张）
+    for (var i = 0; i < 16; i++) {
+      expect(c.put(CacheKind.finalTile, i, _tile()), isTrue, reason: '第 ${i + 1} 张（底线之内）');
+    }
+    expect(c.bytes, 16 * _kb);
+    expect(c.refusedByMemory, 0);
+    // 到了底线：放一张先腾一张（最久没用的），不再变大
+    expect(c.put(CacheKind.finalTile, 100, _tile()), isTrue);
+    expect(c.bytes, 16 * _kb);
+    expect(c.contains(CacheKind.finalTile, 0), isFalse);
+    // 仍然不为低优先级的新条目淘汰高优先级的旧条目
+    expect(c.put(CacheKind.finalTile, 101, _tile(), priority: CachePriority.prefetch), isFalse);
+    expect(c.bytes, 16 * _kb);
+
+    // 已经比底线大的缓存掉进这一档：照旧不再变大（不缩到底线）
+    avail = 6000 << 20;
+    c.debugForgetMemoryReading();
+    for (var i = 200; i < 216; i++) {
+      c.put(CacheKind.finalTile, i, _tile());
+    }
+    expect(c.bytes, 32 * _kb);
+    avail = 1900 << 20;
+    c.debugForgetMemoryReading();
+    expect(c.put(CacheKind.finalTile, 300, _tile()), isTrue);
+    expect(c.bytes, 32 * _kb);
+
+    // 1.5 GB 的硬下限不变：清空，这一次也不存
+    avail = 1400 << 20;
+    c.debugForgetMemoryReading();
+    expect(c.put(CacheKind.finalTile, 301, _tile()), isFalse);
+    expect(c.length, 0);
+    expect(c.clearedByMemory, 1);
+    // 清空之后可用内存回到 1.5–2 GB 之间：又可以长到底线
+    avail = 1600 << 20;
+    c.debugForgetMemoryReading();
+    for (var i = 400; i < 420; i++) {
+      c.put(CacheKind.finalTile, i, _tile());
+    }
+    expect(c.bytes, 16 * _kb);
   });
 
   test('Android 的预算按设备内存分档：标称 8 GB 及以上 384 MB，其余（和读不到时）192 MB', () {

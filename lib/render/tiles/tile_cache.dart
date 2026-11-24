@@ -139,6 +139,13 @@ final class TileCache {
   final int? clearBelowBytes;
   final AvailableMemory _available;
 
+  /// 可用内存在「不再变大」这一档（[stopBelowBytes] 以下、[clearBelowBytes] 以上）时，缓存至少可以长到预算的
+  /// 几分之一（384 MB 档 96 MB，192 MB 档 48 MB）；到了这个底线才是「放一张先腾一张」。
+  /// 没有底线的话上限就是「现在的大小」，而缓存每次切图都清空：空的时候上限是 0，这张图的每一次 put 都被拒，
+  /// 直到可用内存回到那一档以上——渲染缓存等于关着（阶段 6 审查的收尾，第 12 项；2026-11-23 的决定）。
+  /// [clearBelowBytes] 的清空不变
+  static const int stopFloorShare = 4;
+
   /// 单个条目不超过预算的这个比例（更大的不存：一张就把别的都挤掉）
   static const double maxEntryFraction = 0.25;
 
@@ -312,8 +319,12 @@ final class TileCache {
         image.dispose();
         return false;
       }
-      // 不再变大：放这一张之前要先腾出同样多
-      if (stopBelow != null && avail < stopBelow) limit = limit < _bytes ? limit : _bytes;
+      // 不再变大：放这一张之前要先腾出同样多。但至少可以长到预算的 1 / [stopFloorShare]（见那里）
+      if (stopBelow != null && avail < stopBelow) {
+        final floor = budgetBytes ~/ stopFloorShare;
+        final now = limit < _bytes ? limit : _bytes;
+        limit = now > floor ? now : floor;
+      }
     }
     // 预加载的条目只用空着的地方和预加载自己那一份（[prefetchShare]）：超过之后不再为它淘汰看过的内容
     final overShare =
