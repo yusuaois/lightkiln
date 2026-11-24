@@ -150,6 +150,9 @@ Map<String, Object?> lagCauses(int t0, int t1) {
 /// 只跑「平移到新区域」这一个场景（[sPanNew]）
 final bool _heal40 = (_cfg['heal40'] as bool?) ?? const bool.fromEnvironment('S8_HEAL40');
 
+/// `"panOnly": true`：照常打开 N 笔的文档，只跑「连续平移到新区域」（[sPanNew]）
+final bool _panOnly = (_cfg['panOnly'] as bool?) ?? false;
+
 List<RetouchItem> _heal40Strokes(int sw, int sh) {
   final r = SyntheticRng(77);
   final out = <RetouchItem>[];
@@ -763,9 +766,20 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
 });
 
 /// 120 Hz 合成触摸事件画一笔（压力递增）。返回每个事件的延迟（事件时间 → 包含它的帧上屏）
-Future<Map<String, Object?>> s3Stroke() => scenario('3_1to1_draw_stroke_2s_120hz', () async {
-  if (_preStrokeWaitMs > 0) await sleep(_preStrokeWaitMs);
-  final local = _brushLocal(0);
+Future<Map<String, Object?>> s3Stroke() => _stroke('3_1to1_draw_stroke_2s_120hz', 0, _preStrokeWaitMs);
+
+/// `"strokeOtherAfterIdleMs": 8000`（阶段 6 审查的收尾，第 10 项的真机核对）：场景 3 画完（那个组件成了「正在画的」）
+/// 之后空闲这么久——预加载把源图区域、粗一层的中间结果、视口外那一圈都做完——再在**另一个**局部调整的画笔组件上
+/// 画一笔。它的覆盖率在缓存里是最先淘汰的一档，预加载的东西不该把它挤出去：挤出去的话这一笔要把那个组件从头
+/// 重画（`bigStrokeRasters` 里看得到，抬笔 → 清晰从 0.15 s 变成 0.7 s）
+final int _strokeOtherAfterIdleMs = (_cfg['strokeOtherAfterIdleMs'] as int?) ?? 0;
+
+Future<Map<String, Object?>> s3bStrokeOther() =>
+    _stroke('3b_stroke_other_component_after_idle', 1, _strokeOtherAfterIdleMs);
+
+Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) => scenario(name, () async {
+  if (waitMs > 0) await sleep(waitMs);
+  final local = _brushLocal(localIndex);
   if (local == null) return {'error': 'no brush local'};
   // 局部调整的 overlay 只在局部调整页上显示（5c 手测 D4）：先切到那一页，结束时切回
   final toolBefore = c.read(developToolProvider);
@@ -1211,12 +1225,20 @@ Future<void> runFor(String label) async {
     'rssPeakMB': peakRss(t0, _now()) >> 20, 'work': workBetween(t0, _now()),
     'img': '${c.read(imageNotifierProvider).value?.width}x${c.read(imageNotifierProvider).value?.height}'});
 
-  if (_heal40) {
+  if (_heal40 || _panOnly) {
     if (label != 'empty') out({'n': label, ...await sPanNew(), ...?cacheStats(c)});
     return;
   }
   final skip = _skip.split(',').where((e) => e.isNotEmpty).toSet();
-  for (final (id, s) in [('1', s1Static), ('4', s4Slider), ('5', s5RotateStraighten), ('2', s2ZoomPan), ('3', s3Stroke), ('7', s7Resharpen)]) {
+  for (final (id, s) in [
+    ('1', s1Static),
+    ('4', s4Slider),
+    ('5', s5RotateStraighten),
+    ('2', s2ZoomPan),
+    ('3', s3Stroke),
+    if (_strokeOtherAfterIdleMs > 0) ('3b', s3bStrokeOther),
+    ('7', s7Resharpen),
+  ]) {
     if (label != 'empty' && skip.contains(id)) {
       out({'n': label, 'scenario': id, 'skipped': true});
       continue;
