@@ -493,11 +493,13 @@ void main() {
       double brushOpacity = 1,
       Vec2 end = const Vec2(cx, 260),
       LumPreset preset = LumPreset.midtones,
+      MaskOp rasterOp = MaskOp.add,
+      double rasterOpacity = 0.5,
     }) => localOf(
       'l',
       [
         brush('b', const [Vec2(60, 80), Vec2(300, 160), Vec2(420, 260)], op: brushOp, opacity: brushOpacity, radius: 70),
-        halfRaster('ras', info).copyWith(op: MaskOp.add, opacity: 0.5),
+        halfRaster('ras', info).copyWith(op: rasterOp, opacity: rasterOpacity),
         linear('g', const Vec2(cx, 20), end, op: MaskOp.subtract, opacity: 0.7),
         LuminanceRangeComponent(id: const NodeId('lum'), op: MaskOp.intersect, curve: LumPresetCurve(preset)),
       ],
@@ -521,6 +523,9 @@ void main() {
     expect(await step('数量', make(amount: 0.5)), 0);
     expect(await step('反相', make(invert: true)), 0);
     expect(await step('画笔的运算和不透明度', make(brushOp: MaskOp.intersect, brushOpacity: 0.6)), 0);
+    // 栅格组件（主体 / 智能选区）也一样：它 warp 到输出空间的覆盖率只由资产和 frame 决定（第 14 项 g：
+    // 原来键里是整个组件的指纹，改运算、不透明度让每个 tile 重新 warp 一次）
+    expect(await step('栅格的运算和不透明度', make(rasterOp: MaskOp.subtract, rasterOpacity: 0.8)), 0);
     expect(await step('渐变的手柄', make(end: const Vec2(cx + 80, 200))), 0);
     expect(await step('明亮度范围', make(preset: LumPreset.highlights)), 0);
     expect(await step('改回来', make()), 0);

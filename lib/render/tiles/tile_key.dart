@@ -246,8 +246,8 @@ final class TileKeyer {
   bool brushTouches(BrushComponent c, TileRect rect) => _strokesFor(c, rect).isNotEmpty;
 
   /// 带纹理的组件 [c]（画笔、栅格）warp 到输出空间、在 [rect] 上的覆盖率（`CoverageWarp` 的结果）。只依赖它自己
-  /// 的内容（画笔：与这个矩形的输入区域相交的笔画）、几何、LOD、矩形——与它的运算方式、不透明度、所在的局部调整
-  /// 的数量 / 反相、别的组件都无关，所以改这些都不让它失效
+  /// 的内容（画笔：与这个矩形的输入区域相交的笔画；栅格：[_rasterContent]）、几何、LOD、矩形——与它的运算方式、
+  /// 不透明度、所在的局部调整的数量 / 反相、别的组件都无关，所以改这些都不让它失效
   int covOKey(MaskComponent c, TileRect rect) => _covO[(c.id, rect)] ??= contentKey([
     'covO',
     geometryKey,
@@ -257,10 +257,18 @@ final class TileKeyer {
     salt,
     ...switch (c) {
       BrushComponent() => ['brush', coverageKey(c, rect)],
-      RasterComponent() => ['raster', c.fp],
+      RasterComponent() => ['raster', _rasterContent(c)],
       _ => throw ArgumentError('${c.runtimeType} 没有输出空间的覆盖率'),
     },
   ]);
+
+  final _rasterFp = <NodeId, int>{};
+
+  /// 栅格组件的内容：它的指纹，但运算方式和不透明度换成固定值——这两样在折叠时才用（`foldMask`），不进它 warp
+  /// 出来的覆盖率。仍然取编码后的内容、不挑字段（资产、frame，以及以后给栅格组件加的任何字段都自动在里面）。
+  /// 原来用整个组件的指纹：改栅格组件的运算 / 不透明度让每个 tile 把它重新 warp 一次（阶段 6 审查的收尾，
+  /// 第 14 项 g；`mask_fold_test ⑤` 和渲染缓存的随机测试核对命中的覆盖率与冷渲染逐位相同）
+  int _rasterContent(RasterComponent c) => _rasterFp[c.id] ??= c.copyWith(op: MaskOp.add, opacity: 1.0).fp;
 
   /// 局部调整 [n] 的蒙版在 [rect] 上的内容（`MaskCompose`）。只依赖它自己的组件、几何、LOD、矩形；
   /// 有明亮度范围组件时还依赖调色之后的图。蒙版显示的结果按它存；出效果时蒙版不是一张图（组件在 `local_apply`
