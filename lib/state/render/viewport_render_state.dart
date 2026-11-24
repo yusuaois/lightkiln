@@ -614,7 +614,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   // ── 视口 ──
 
   /// 视口变了：先把缓存里有的补上（不动 GPU），停下 [kViewSettle] 后再画没有的——画新 tile 的 pass 会和
-  /// 平移 / 缩放的帧抢 GPU
+  /// 平移 / 缩放的帧抢 GPU。
+  ///
+  /// 去抖只管「没有在画的时候什么时候开始」。**已经在画的一批被视口的变化打断之后，不等停稳、马上按那一刻的视口
+  /// 再起一批**（[_schedule] 的 finally）：连续平移时一批接一批。量过要不要也等停稳（阶段 6 审查的收尾，第 8 项 b；
+  /// 手机 N = 500，250 ms 的连续平移到新区域 ×3，两种做法各两轮）：停下 → 清晰平均 523 ms 对 536 ms，平移中的
+  /// 最长帧 22–35 ms 对 21–33 ms——没有差别，保留马上再起（在画的那一批说明这一带有没缓存的 tile，接着画的是
+  /// 当下视口要的；按帧限量已经让这些 pass 不挡帧）
   void _onViewChanged() {
     _viewGen++;
     _prefetchGen++;
@@ -885,6 +891,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _rendering = false;
       if (identical(_batch, batch)) _batch = null;
       batch.complete();
+      // 期间又有人排过、或者视口 / 文档变了：马上按最新的状态再起一批。视口还在动（去抖还在等）时也不等它
+      // 停稳——见 [_onViewChanged] 上面量的结果
       if (!_disposed && (_pending || viewGen != _viewGen || docGen != _docGen)) {
         _pending = false;
         _schedule();
