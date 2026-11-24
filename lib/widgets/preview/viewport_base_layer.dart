@@ -17,17 +17,21 @@ class ViewportBaseLayer extends ConsumerStatefulWidget {
 class _ViewportBaseLayerState extends ConsumerState<ViewportBaseLayer> {
   late final ViewportRenderNotifier _notifier = ref.read(viewportRenderProvider.notifier);
 
+  /// 真的挂上了（[ViewportRenderNotifier.attachBase] 调过了）：只有这时 dispose 才卸
+  bool _attached = false;
+
   @override
   void initState() {
     super.initState();
-    // build 期间不能改 provider：挪到这一帧之后
+    final n = _notifier; // 现在取好：微任务和 dispose 里不能再 ref.read
+    // build 期间不能改 provider：挪到这一帧之后。还没轮到就被卸载了（同一帧里建了又拆）就不挂——那时
+    // dispose 也不能卸：卸掉的会是另一个 ViewportBaseLayer 挂的那一次
     Future.microtask(() {
-      if (mounted) _notifier.attachBase();
+      if (!mounted) return;
+      n.attachBase();
+      _attached = true;
     });
-    _attached = true;
   }
-
-  bool _attached = false;
 
   @override
   void dispose() {
