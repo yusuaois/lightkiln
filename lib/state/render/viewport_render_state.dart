@@ -213,7 +213,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   int _baseGen = 0;
   bool _warmedUp = false;
 
-  /// 已经为哪张源图预热过细一层的层级
+  /// 已经为哪张源图预热过细一层的层级（只在它带着全尺寸的像素、真的去预热了的时候才记）
   ui.Image? _levelWarmedFor;
 
   /// 基层被盖住、等空闲的时候：有新情况（文档变了、不再被盖住）时叫醒它
@@ -1118,8 +1118,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _warmedUp = true;
         _runWarmup(shaders, result.image);
       }
-      // 这张图第一帧正式的画面出来了：趁空闲把源图细一层的层级算好
-      if (!draft && !isDragging && !identical(_levelWarmedFor, src)) {
+      // 这张图第一帧正式的画面出来了：趁空闲把源图细一层的层级算好。全尺寸的像素还没有到（从解码缓存取回来的
+      // RAW）时预热什么都做不了，**不记「预热过了」**：像素之后挂到同一张图上（源图身份不变），那时基层再核对
+      // 一遍（hiResSourceProvider 的监听），到这里再来。原来第一帧就记下了，identical 的判断把重试挡住，这样的
+      // 图一直没有细一层的预热（第一次旋转 / 拉直要现从全尺寸缩小）。标准图没有像素，永远不用预热
+      if (!draft &&
+          !isDragging &&
+          !identical(_levelWarmedFor, src) &&
+          CanonicalSource(src, doc.source).pixels != null) {
         _levelWarmedFor = src;
         unawaited(_prewarmSourceLevel(shaders, src, doc));
       }

@@ -33,11 +33,14 @@ import 'package:e4pix/persistence/asset_store.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pixels.dart';
+import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
 
 import 'helpers/doc_v2_samples.dart';
+import 'helpers/render_helpers.dart';
 import 'helpers/viewport_harness.dart';
 
 const int _w = 480, _h = 320;
@@ -290,6 +293,43 @@ void main() {
       expect(identical(h.state.baseDoc, cropped), isTrue);
       await h.expectShowsCurrent('回到主预览');
     });
+  });
+
+  test('② 补：从解码缓存取回的 RAW（像素后到）：细一层的源图在像素到了之后预热', () async {
+    // 阶段 6 审查的收尾，第 11 项。RAW 的源图是「缩小图（金字塔的第 m 层）+ 全尺寸的像素」；第一帧正式的基层出来
+    // 之后空闲时预热细一层（m − 1）。从解码缓存取回来的图开始时没有像素，预热什么都做不了——原来这时就记下
+    // 「这张图预热过了」，像素之后挂到同一张图上，再也不重试
+    const fw = 960, fh = 640;
+    final info = sourceOf(fw, fh);
+    final full = await photoLikeSource(fw, fh);
+    final bytes = (await full.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+    full.dispose();
+    final px = SourcePixels.copyOf(bytes, fw, fh);
+    final shaders = await loadShaderRegistry();
+    // 界面上拿着的是第 2 层（240×160）：细一层是第 1 层
+    final level = await pyramidLevelFromPixels(shaders, px, 2);
+    SourcePixels.attach(level, null);
+    addTearDown(() {
+      SourcePixels.attach(level, null);
+      level.dispose();
+      px.release();
+    });
+    final h = await ViewportHarness.create(image: level, display: const Size(240, 160));
+    addTearDown(h.dispose);
+    final cache = h.container.read(renderCacheProvider);
+    final d = EditDocument(source: info, develop: const DevelopParams(exposure: 0.2));
+    h.setDoc(d);
+    await h.quiet(what: '没有像素时的第一帧');
+    expect(h.state.base, isNotNull);
+
+    // 像素到了：挂在同一张图上（app 里这时 hiResSourceProvider 变了，基层再核对一遍；这里用另一个会让基层
+    // 重来的入口代替）
+    SourcePixels.attach(level, px);
+    h.container.read(previewEdgesProvider.notifier).set((idle: 2400, dragging: 800, matchScreen: true));
+    await h.quiet(what: '像素挂上之后');
+    final again = await DocRenderExecutor(h.shaders, cache: cache).prewarmFinerLevel(CanonicalSource(level, info));
+    expect(again, isFalse, reason: '细一层应当已经在缓存里（视口在像素到了之后预热过）');
+    expect(cache.countOf(CacheKind.sourceLevel), greaterThan(0));
   });
 
   group('③ 被 tile 盖住时的基层', () {
