@@ -432,6 +432,9 @@ class DocRenderExecutor {
   /// 全尺寸上降噪了多少块（测试用：参数不变时不应重算）
   int debugFullDenoiseBlocks = 0;
 
+  /// 有多少块不是从全尺寸算起、而是从缓存里更细一层的同一次降噪减半得到的（测试用）
+  int debugFinerDenoiseBlocks = 0;
+
   /// 测试用：从全尺寸的像素算更粗的层级时每次上传的块的边长（默认 [kSourceBlock]；要是 2 的幂）
   @visibleForTesting
   static int? debugSourceBlock;
@@ -2092,7 +2095,8 @@ class _Run {
   ///
   /// 每一块算完就留在缓存里（`CacheKind.denoised`，按「包住」查）：全尺寸降噪是这里最贵的一步（2400 万像素
   /// 6 块、6100 万像素 20 块），整图预览算到一半被新的修改打断时，下一次从算好的块接着来；参数不变时之后的
-  /// 渲染（改调色、画笔、平移、同一层的 tile）都从缓存取
+  /// 渲染（改调色、画笔、平移、同一层的 tile）都从缓存取。缓存里没有这一层、但有更细一层的同一次降噪时，
+  /// 这一块从它减半（[_denoisedFromFiner]）
   Future<ui.Image> _denoisedFromFull(DocDenoiseNode n, TileRect out) async {
     final m = _canonLevel!;
     assert(m >= 1);
@@ -2134,6 +2138,20 @@ class _Run {
             if (found != null) {
               _canonUsed.add((CacheKind.denoised, found.key));
               parts.add((found.image, found.rect));
+              continue;
+            }
+            var finer = await _denoisedFromFiner(n, part);
+            if (finer != null) {
+              try {
+                finer = await detachImage(finer);
+                final key = contentKey(['denoised', layerKey, part.left, part.top, part.right, part.bottom]);
+                _canonUsed.add((CacheKind.denoised, key));
+                cache!.putRegion(CacheKind.denoised, key, layerKey, part, finer.clone(), guest: guest);
+              } catch (_) {
+                finer?.dispose();
+                rethrow;
+              }
+              parts.add((finer, part));
               continue;
             }
           }
@@ -2206,6 +2224,54 @@ class _Run {
         p.$1.dispose();
       }
     }
+  }
+
+  /// 规范层（第 m 层）里的 [part] 从缓存里**更细一层**的同一次降噪得到（没有时为 null）：第 j 层（1 ≤ j < m）的
+  /// 「全尺寸上降噪、再减半 j 次」再减半 m − j 次，就是这一层的「减半 m 次」——同一条减半链的后一段，减半按层的
+  /// 像素下标取样、抖动也只看下标，所以与从全尺寸算起逐位相同（`denoise_from_full_test` ⑥ ⑦）。
+  ///
+  /// 为的是整图预览之后的直方图、取色：它们的层更粗，键不同，原来各自再做一遍全尺寸降噪（手机上 2400 万像素
+  /// 改一次降噪之后，直方图第一次渲染 0.5–0.8 s，其中全是这一遍；阶段 6 审查的收尾）。第 j 层的键按这次请求
+  /// 自己的属性算（正式的渲染、手里有全尺寸：[denoiseMode] = 1），拖动途中在那一层上直接降噪的结果是另一个键，
+  /// 不会被借用。只是换了一条算出同样像素的路，[denoiseMode] 仍然只由请求决定
+  Future<ui.Image?> _denoisedFromFiner(DocDenoiseNode n, TileRect part) async {
+    final m = _canonLevel!;
+    for (var j = m - 1; j >= 1; j--) {
+      final frame = DocRenderExecutor.levelFrame(doc.source, j);
+      final layerKey = TileKeyer.baseKeyOf(
+        DocRenderExecutor.sourceKeyFor(source, frame.width, frame.height),
+        frame,
+        n,
+        denoiseMode: 1,
+      );
+      if (!cache!.hasRegionOf(CacheKind.denoised, layerKey)) continue;
+      // 第 m − s 层里 [part] 对应的那一块
+      TileRect at(int s, int w, int h) =>
+          TileRect(part.left << s, part.top << s, math.min(part.right << s, w), math.min(part.bottom << s, h));
+      var lw = frame.width, lh = frame.height;
+      final found = cache!.findRegion(CacheKind.denoised, layerKey, at(m - j, lw, lh), guest: guest);
+      if (found == null) continue;
+      var img = found.image;
+      var rect = found.rect;
+      try {
+        for (var s = m - j - 1; s >= 0; s--) {
+          final next = at(s, (lw + 1) ~/ 2, (lh + 1) ~/ 2);
+          final down = await pyramidDown(shaders, img, inRect: rect, layer: TileRect(0, 0, lw, lh), outRect: next);
+          img.dispose();
+          img = down;
+          rect = next;
+          lw = (lw + 1) ~/ 2;
+          lh = (lh + 1) ~/ 2;
+        }
+      } catch (_) {
+        img.dispose();
+        rethrow;
+      }
+      assert(rect == part, '$rect ≠ $part');
+      ex.debugFinerDenoiseBlocks++;
+      return img;
+    }
+    return null;
   }
 
   static int _ceilShift(int v, int m) => (v + (1 << m) - 1) >> m;

@@ -8,6 +8,10 @@
 //    下一次从算好的块接着来；
 // ④ 按 tile ≡ 整图（降噪 + 修饰 + 几何），带 / 不带缓存；
 // ⑤ 跨层更一致：带噪声的图上，LOD 1 / 2 的渲染与「全尺寸渲染再缩小」的差比在这一层上直接降噪小。
+// ⑥ 更粗的层不重做全尺寸降噪：缓存里有更细一层的同一次降噪时从它减半（整图预览之后的直方图 / 取色），
+//    与冷渲染逐位相同；拖动途中的渲染、别的降噪参数不借用；
+// ⑦ 随机序列（层、整图 / tile、两种源图、两组降噪参数、中途取消、拖动途中）：每一步 ≡ 冷渲染（逐位）。
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -256,6 +260,139 @@ void main() {
         }
       }
     }
+  }, timeout: const Timeout(Duration(minutes: 15)));
+
+  test('⑥ 更粗的层从缓存里更细一层的同一次降噪减半：不重做全尺寸降噪，≡ 冷渲染', () async {
+    final d = denoised();
+    final blocks = ((kW + 255) ~/ 256) * ((kH + 255) ~/ 256);
+    for (final (label, s) in [('整张图', whole()), ('像素', tiled())]) {
+      final cache = TileCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      Future<(int, Uint8List)> run(DocRenderRequest req) async {
+        final before = ex.debugFullDenoiseBlocks;
+        final r = await ex.render(req);
+        final bytes = await _bytes(r.image);
+        r.dispose();
+        return (ex.debugFullDenoiseBlocks - before, bytes);
+      }
+
+      Future<Uint8List> cold(DocRenderRequest req) async {
+        final r = await DocRenderExecutor(shaders).render(req);
+        final bytes = await _bytes(r.image);
+        r.dispose();
+        return bytes;
+      }
+
+      // 整图预览那一层（第 1 层）：每块一次全尺寸降噪
+      expect((await run(view(d, s, 1))).$1, blocks, reason: label);
+      // 直方图 / 取色那样更粗的层（第 3 层，隔一层）：从第 1 层的结果减半两次
+      final l3 = await run(view(d, s, 3));
+      expect(l3.$1, 0, reason: '$label：第 3 层不应再做全尺寸降噪');
+      expect(l3.$2, await cold(view(d, s, 3)), reason: '$label：第 3 层 ≡ 冷渲染');
+      // 中间那一层（第 2 层）：最近的更细一层是第 1 层
+      final l2 = await run(view(d, s, 2));
+      expect(l2.$1, 0, reason: '$label：第 2 层');
+      expect(l2.$2, await cold(view(d, s, 2)), reason: '$label：第 2 层 ≡ 冷渲染');
+      // 第 2 层的 tile，换一份调色（最终结果不在缓存里）
+      final graded = d.copyWith(develop: d.develop.copyWith(exposure: 0.3));
+      final layer = DocRenderExecutor.outputLayer(graded, DocPurpose.viewport, 2);
+      final before = ex.debugFullDenoiseBlocks;
+      final got = <TileId, Uint8List>{}, want = <TileId, Uint8List>{};
+      final images = <TileId, ui.Image>{};
+      await ex.renderTiles(view(graded, s, 2), layer.tiles, (id, img) => images[id] = img);
+      for (final t in images.entries) {
+        got[t.key] = await _bytes(t.value);
+        t.value.dispose();
+      }
+      images.clear();
+      await DocRenderExecutor(shaders).renderTiles(view(graded, s, 2), layer.tiles, (id, img) => images[id] = img);
+      for (final t in images.entries) {
+        want[t.key] = await _bytes(t.value);
+        t.value.dispose();
+      }
+      expect(ex.debugFullDenoiseBlocks - before, 0, reason: '$label：第 2 层的 tile');
+      expect(got.keys.toSet(), want.keys.toSet());
+      for (final id in want.keys) {
+        expect(got[id], want[id], reason: '$label：tile $id ≡ 冷渲染');
+      }
+      // 别的降噪参数：不借用（键里有参数）
+      final other = denoised(luma: 35);
+      final o3 = await run(view(other, s, 3));
+      expect(o3.$1, blocks, reason: '$label：降噪参数不同，要重算');
+      expect(o3.$2, await cold(view(other, s, 3)));
+      // 拖动途中的渲染在这一层上直接降噪（另一种做法，像素不同）：不借用，也不留下会被正式渲染借用的东西
+      final t2 = await run(view(other, s, 2, transient: true));
+      expect(t2.$1, 0);
+      expect(t2.$2, await cold(view(other, s, 2, transient: true)), reason: '$label：拖动途中 ≡ 冷渲染');
+      cache.clear();
+    }
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
+  test('⑦ 随机序列：层 / 整图 / tile / 源图 / 降噪参数 / 取消 / 拖动途中，每一步 ≡ 冷渲染', () async {
+    var derived = 0;
+    for (final seed in [11, 12, 13]) {
+      final rnd = math.Random(seed);
+      final cache = TileCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      for (var step = 0; step < 16; step++) {
+        final d = denoised(luma: const [35.0, 60.0][rnd.nextInt(2)]);
+        final doc = d.copyWith(develop: d.develop.copyWith(exposure: rnd.nextInt(3) * 0.2));
+        final s = rnd.nextBool() ? whole() : tiled();
+        final lod = 1 + rnd.nextInt(3);
+        final transient = rnd.nextInt(5) == 0;
+        final req = view(doc, s, lod, transient: transient);
+        final what = '种子 $seed 第 $step 步（LOD $lod，降噪 ${doc.develop.denoiseLuma}，${transient ? '拖动途中' : '正式'}）';
+        switch (rnd.nextInt(3)) {
+          case 0:
+            final a = await ex.render(req);
+            final b = await DocRenderExecutor(shaders).render(req);
+            expect(await _bytes(a.image), await _bytes(b.image), reason: '$what 整图');
+            a.dispose();
+            b.dispose();
+          case 1:
+            final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, lod);
+            final ids = [
+              for (final id in layer.tiles)
+                if (rnd.nextBool()) id,
+            ];
+            if (ids.isEmpty) ids.add(layer.tiles.first);
+            final got = <TileId, ui.Image>{}, want = <TileId, ui.Image>{};
+            await ex.renderTiles(req, ids, (id, img) => got[id] = img);
+            await DocRenderExecutor(shaders).renderTiles(req, ids, (id, img) => want[id] = img);
+            expect(got.keys.toSet(), want.keys.toSet(), reason: what);
+            for (final id in want.keys) {
+              expect(await _bytes(got[id]!), await _bytes(want[id]!), reason: '$what tile $id');
+              got[id]!.dispose();
+              want[id]!.dispose();
+            }
+          default:
+            // 算了几块就取消：留下半层，之后的渲染从它接着来 / 借用
+            final start = ex.debugFullDenoiseBlocks;
+            final stopAt = 1 + rnd.nextInt(4);
+            try {
+              final r = await ex.render(
+                DocRenderRequest(
+                  document: doc,
+                  purpose: DocPurpose.viewport,
+                  source: s,
+                  outputLod: lod,
+                  transient: transient,
+                  isCancelled: () => ex.debugFullDenoiseBlocks - start >= stopAt,
+                ),
+              );
+              final b = await DocRenderExecutor(shaders).render(req);
+              expect(await _bytes(r.image), await _bytes(b.image), reason: '$what 没取消成');
+              r.dispose();
+              b.dispose();
+            } on DocRenderCancelled {
+              // 预期
+            }
+        }
+      }
+      derived += ex.debugFinerDenoiseBlocks;
+      cache.clear();
+    }
+    expect(derived, greaterThan(0), reason: '序列里应当有从更细一层减半的块');
   }, timeout: const Timeout(Duration(minutes: 15)));
 
   test('⑤ 跨层更一致：与「全尺寸渲染再缩小」的差比在这一层上直接降噪小', () async {
