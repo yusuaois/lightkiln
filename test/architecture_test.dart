@@ -150,6 +150,67 @@ const _uniformDivisionAllowed = <String, Map<String, String>>{
   },
 };
 
+/// 读系统时间
+final _wallClock = RegExp(r'\bDateTime\.(now|timestamp)\(\)');
+
+/// lib/ 里读系统时间（`DateTime.now()`）的每一处：只能当**时间戳**用——写进文件、放进 id / 文件名、在界面上显示
+/// 「几点」「多久以前」。量「过了多久」「到没到点」（节流、防抖、宽限期、超时）一律用 `lib/utils/monotonic.dart`
+/// 的 `monotonicNow()`：系统时间会被改（用户调时间、换时区、NTP 往回校），按它记的「上一次是什么时候」在时间
+/// 往回调之后一直成立（阶段 6 审查的收尾：调度器的宽限期、缓存的内存读数、拖动时的节流、缩略图的节流都出过
+/// 这个毛病）。键是那一行里的一段代码，值是它的用途；新加的 `DateTime.now()` 要么换成单调时钟，要么列进来
+const _wallClockAllowed = <String, Map<String, String>>{
+  'lib/core/document/node_id.dart': {
+    '(now ?? DateTime.now()).millisecondsSinceEpoch': '新建对象的 id 里的时间戳',
+  },
+  'lib/persistence/codec_v2/sidecar_v2.dart': {
+    "'at': (at ?? DateTime.now())": '写进 sidecar 的保存时刻（writer.at）',
+  },
+  'lib/persistence/codec_v2/sidecar_v2_io.dart': {
+    'quarantineWithAssets(path, DateTime.now())': '读不懂的 sidecar 改名保留时，文件名里的时间戳',
+  },
+  'lib/services/export/sidecar_service.dart': {
+    '_quarantine(path, DateTime.now())': 'v1：读不懂的 sidecar 改名保留时，文件名里的时间戳',
+    'final now = DateTime.now();': 'v1：写进 sidecar 的 savedAt',
+  },
+  'lib/screens/debug_log_screen.dart': {
+    'final now = DateTime.now();': '显示日志的时间：是今天的只显示时分秒',
+    '_timeFilterCutoff = DateTime.now().subtract(':
+        '「最近 1 / 5 分钟的日志」：与日志条目的时间戳比，两边是同一个钟；只影响调试界面显示哪些条目',
+  },
+  'lib/services/debug/debug_log_service.dart': {
+    'final now = DateTime.now();': '日志行的时间戳（子 isolate 直接写文件）、导出的日志文件名',
+    'LogEntry(DateTime.now(), message': '日志条目的时间戳',
+  },
+  'lib/screens/develop_screen.dart': {
+    'final baseId = DateTime.now().microsecondsSinceEpoch;': '导出任务的 id',
+  },
+  'lib/services/ai/ai_color_service.dart': {
+    'final ts = DateTime.now().millisecondsSinceEpoch;': 'AI 建议生成的局部调整的 id',
+  },
+  'lib/services/ai/ai_input_renderer.dart': {
+    r'e4pix_ai_${DateTime.now().millisecondsSinceEpoch}.jpg': '给 AI 的输入图的临时文件名',
+  },
+  'lib/services/watermark/watermark_asset_manager.dart': {
+    'final stamp = DateTime.now().millisecondsSinceEpoch;': '导入的水印素材的文件名',
+  },
+  'lib/state/document/document_state.dart': {
+    'time: DateTime.now(),': '历史记录条目的时间（历史面板显示「多久以前」）',
+  },
+  'lib/state/params/history_panel_state.dart': {
+    'at: DateTime.now().toUtc(),': '快照的创建时间（写进 sidecar）',
+  },
+  'lib/state/tether/tether_state.dart': {
+    'lastShotAt: DateTime.now()': '联机拍摄：最近一张的时间（界面显示「多久以前」）',
+    'detectedAt: DateTime.now(),': '联机拍摄：发现这张照片的时间（排序、显示）',
+  },
+  'lib/widgets/develop/sections/history_panel_sheet.dart': {
+    'final diff = DateTime.now().difference(dt);': '历史面板显示「多久以前」：只是显示，系统时间变了显示跟着变',
+  },
+  'lib/widgets/tether/tether_widgets.dart': {
+    'final s = DateTime.now().difference(t).inSeconds;': '联机面板显示「多久以前」：只是显示',
+  },
+};
+
 /// 不参与渲染的能力探针 shader（S1），只给 test/shader_capability_test.dart 用
 const _probeShaders = {'assets/shaders/probe/shader_capability_probe.frag'};
 
@@ -220,7 +281,14 @@ List<String> _codeLines(String src) {
   return out;
 }
 
-Map<String, List<String>> _scan(RegExp re, {List<String>? onlyDirs}) {
+/// [withLine]：每一处给出整行代码（去掉首尾空白），不只是匹配到的那一段。[everywhere]：几何模块也扫
+/// （默认跳过：前几条规则管的是「几何模块之外」）
+Map<String, List<String>> _scan(
+  RegExp re, {
+  List<String>? onlyDirs,
+  bool withLine = false,
+  bool everywhere = false,
+}) {
   final hits = <String, List<String>>{};
   final files = Directory('lib')
       .listSync(recursive: true)
@@ -228,12 +296,12 @@ Map<String, List<String>> _scan(RegExp re, {List<String>? onlyDirs}) {
       .where((f) => f.path.endsWith('.dart'));
   for (final f in files) {
     final path = f.path.replaceAll('\\', '/');
-    if (path.startsWith(_geometryDir)) continue;
+    if (!everywhere && path.startsWith(_geometryDir)) continue;
     if (onlyDirs != null && !onlyDirs.any(path.startsWith)) continue;
     final lines = _codeLines(f.readAsStringSync());
     for (var i = 0; i < lines.length; i++) {
       for (final m in re.allMatches(lines[i])) {
-        hits.putIfAbsent(path, () => []).add('$path:${i + 1}: ${m.group(0)}');
+        hits.putIfAbsent(path, () => []).add('$path:${i + 1}: ${withLine ? lines[i].trim() : m.group(0)}');
       }
     }
   }
@@ -617,7 +685,44 @@ void main() {
     );
   });
 
+  test('lib/ 里的 DateTime.now() 只当时间戳用，逐处在白名单里；量间隔用 monotonicNow()', () {
+    final hits = _scan(_wallClock, withLine: true, everywhere: true);
+    final bad = <String>[];
+    final used = <String>{};
+    for (final e in hits.entries) {
+      final allowed = _wallClockAllowed[e.key] ?? const {};
+      for (final hit in e.value) {
+        final key = allowed.keys.where(hit.contains).firstOrNull;
+        if (key == null) {
+          bad.add(hit);
+        } else {
+          used.add('${e.key}: $key');
+        }
+      }
+    }
+    expect(
+      bad,
+      isEmpty,
+      reason:
+          '量「过了多久」「到没到点」用 lib/utils/monotonic.dart 的 monotonicNow()；确实是时间戳的，'
+          '列进 _wallClockAllowed 并写明用途\n${bad.join('\n')}',
+    );
+    final stale = [
+      for (final e in _wallClockAllowed.entries)
+        for (final key in e.value.keys)
+          if (!used.contains('${e.key}: $key')) '${e.key}: $key',
+    ];
+    expect(stale, isEmpty, reason: '白名单里这些已经不存在，删掉：\n${stale.join('\n')}');
+    // 单调时钟自己不读系统时间
+    expect(File('lib/utils/monotonic.dart').readAsStringSync(), contains('Stopwatch()'));
+    expect(hits.keys, isNot(contains('lib/utils/monotonic.dart')));
+  });
+
   test('扫描本身能发现违例（反例）', () {
+    expect(_wallClock.hasMatch('if (DateTime.now().difference(_last) > interval) {'), isTrue);
+    expect(_wallClock.hasMatch('final t = DateTime.timestamp();'), isTrue);
+    expect(_wallClock.hasMatch('final t = monotonicNow();'), isFalse);
+    expect(_wallClock.hasMatch('DateTime.fromMillisecondsSinceEpoch(0)'), isFalse);
     expect(_highFilter.hasMatch('..filterQuality = ui.FilterQuality.high'), isTrue);
     expect(_slowCompositing.hasMatch('canvas.saveLayer(rect, paint);'), isTrue);
     expect(_slowCompositing.hasMatch('..blendMode = ui.BlendMode.lighten'), isTrue);

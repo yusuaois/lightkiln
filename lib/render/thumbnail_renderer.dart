@@ -19,6 +19,7 @@ import '../state/image/image_state.dart';
 import '../state/render/render_scheduler.dart';
 import '../state/render/render_state.dart';
 import '../utils/debouncer.dart';
+import '../utils/monotonic.dart';
 
 /// 缩略图渲染的统一状态
 @immutable
@@ -80,7 +81,10 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   // 全管线缩略图排队，一张一张画
   final _fullQueue = <_FullTask>[];
   bool _fullRunning = false;
-  DateTime _lastFull = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 上一张全管线缩略图画完的时刻（单调时钟，[monotonicNow]；还没有画过时为 null）。不按系统时间记：系统时间
+  /// 往回调之后，一张一张来的缩略图要等「[fullThumbInterval] + 调回去的那么久」才画（阶段 6 审查的收尾）
+  Duration? _lastFull;
 
   /// 提交后一张一张来的全管线缩略图（历史面板开着时每次提交多一条记录）最多多久画一张
   static const fullThumbInterval = Duration(seconds: 1);
@@ -191,7 +195,8 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       while (_fullQueue.isNotEmpty && !_disposed) {
         if (_fullQueue.length > 1) burst = true;
         if (!burst) {
-          final wait = fullThumbInterval - DateTime.now().difference(_lastFull);
+          final last = _lastFull;
+          final wait = last == null ? Duration.zero : fullThumbInterval - (monotonicNow() - last);
           if (wait > Duration.zero) {
             await Future<void>.delayed(wait);
             continue; // 等的时候可能又来了几张，或者换了图
@@ -199,7 +204,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         }
         final t = _fullQueue.removeAt(0);
         await _renderFull(t.key, t.document, t.source, t.sourceKey);
-        _lastFull = DateTime.now();
+        _lastFull = monotonicNow();
       }
     } finally {
       _fullRunning = false;

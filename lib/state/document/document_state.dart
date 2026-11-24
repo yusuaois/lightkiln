@@ -10,6 +10,7 @@ import '../../core/models/v1_document_interop.dart';
 import '../../persistence/migrations/v1_locals.dart';
 import '../../services/image/source_probe.dart';
 import '../../utils/debouncer.dart';
+import '../../utils/monotonic.dart';
 import '../providers.dart';
 
 export 'edit_labels.dart';
@@ -469,7 +470,11 @@ final renderDocumentProvider = Provider<EditDocument?>((ref) {
 /// 松手时立即给出最终值
 class _DebouncedDocumentNotifier extends Notifier<EditDocument?> {
   final _debouncer = Debouncer();
-  DateTime _lastEmit = DateTime(2000);
+
+  /// 拖动中上一次给出文档的时刻（单调时钟，[monotonicNow]）；null = 下一步马上给。不按系统时间记：系统时间
+  /// 往回调之后「离上一次还不到 33 ms」会一直成立，每一步都被推迟到「33 ms + 调回去的那么久」之后——预览在松手
+  /// 之前不再更新（阶段 6 审查的收尾）
+  Duration? _lastEmit;
   bool _isDragging = false;
 
   static const _interval = Duration(milliseconds: 33);
@@ -481,25 +486,26 @@ class _DebouncedDocumentNotifier extends Notifier<EditDocument?> {
       _isDragging = next;
       if (prev == true && !next) {
         _debouncer.cancel();
-        _lastEmit = DateTime(2000);
+        _lastEmit = null;
         state = ref.read(renderDocumentProvider);
       }
     });
     ref.listen<EditDocument?>(renderDocumentProvider, (prev, next) {
       if (identical(prev, next)) return;
       if (!_isDragging) {
-        _lastEmit = DateTime(2000);
+        _lastEmit = null;
         state = next;
         return;
       }
-      final elapsed = DateTime.now().difference(_lastEmit);
+      final last = _lastEmit;
+      final elapsed = last == null ? _interval : monotonicNow() - last;
       if (elapsed >= _interval) {
-        _lastEmit = DateTime.now();
+        _lastEmit = monotonicNow();
         state = next;
         return;
       }
       _debouncer.run(_interval - elapsed, () {
-        _lastEmit = DateTime.now();
+        _lastEmit = monotonicNow();
         state = ref.read(renderDocumentProvider);
       });
     });

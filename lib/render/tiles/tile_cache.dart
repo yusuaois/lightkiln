@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 
 import '../../core/document/stroke.dart';
+import '../../utils/monotonic.dart';
 import '../../utils/system_memory.dart';
 import 'tile_id.dart';
 
@@ -687,12 +688,17 @@ final class TileCache {
   // ── 内存硬下限 ──
 
   int? _lastAvailable;
-  DateTime _lastCheck = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 上一次读可用内存的时刻（单调时钟，[monotonicNow]；还没有读过时为 null）。不按系统时间记：系统时间往回调
+  /// 之后「离上一次读还不到 [memoryCheckInterval]」会一直成立，直到系统时间追上原来的时刻——这段时间里一直用
+  /// 旧的读数，内存掉到下限以下也不收紧、不清空（阶段 6 审查的收尾）
+  Duration? _lastCheck;
 
   int? _availableNow() {
     if (stopBelowBytes == null && clearBelowBytes == null) return null;
-    final now = DateTime.now();
-    if (now.difference(_lastCheck) >= memoryCheckInterval) {
+    final now = monotonicNow();
+    final last = _lastCheck;
+    if (last == null || now - last >= memoryCheckInterval) {
       _lastCheck = now;
       _lastAvailable = _available();
     }
@@ -701,7 +707,7 @@ final class TileCache {
 
   /// 测试用：下一次 [put] 重新读可用内存
   @visibleForTesting
-  void debugForgetMemoryReading() => _lastCheck = DateTime.fromMillisecondsSinceEpoch(0);
+  void debugForgetMemoryReading() => _lastCheck = null;
 
   static int _sizeOf(ui.Image img) => img.width * img.height * 4;
 }
