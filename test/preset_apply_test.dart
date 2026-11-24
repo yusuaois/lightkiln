@@ -158,6 +158,22 @@ EditDocument _docV2([AdjustmentParams? p]) => V1ToV2.toModel(
 /// 文档 v1 视图里的全局字段（局部调整、画笔 marks 另外比较）
 const _localKeys = {'locals', 'brushMarks'};
 
+/// 记下每一次切图。`ActiveFilePathNotifier.set` 是异步的：它先把目标图的 LUT 预加载进缓存再切，`addFiles`
+/// 故意不等它（fire-and-forget）。预加载要列 LUT 库，`LutLibrary` 这时会在「应用支持目录」下建 `luts` 目录——
+/// 测试里那就是临时目录。测试不等它的话，它在用例结束之后才建：正好落在 tearDown 删临时目录的过程中，删除就
+/// 报「目录不是空的」（Windows 上 errno 145，机器忙时更容易撞上）；落在删完之后，就把临时目录又建了回来
+/// （%TEMP% 里留下一个只有 `luts` 的目录）。所以 tearDown 先等这些切图做完再删
+class _TrackedActivePath extends ActiveFilePathNotifier {
+  final pending = <Future<void>>[];
+
+  @override
+  Future<void> set(String? newPath) {
+    final done = super.set(newPath);
+    pending.add(done);
+    return done;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
@@ -165,6 +181,7 @@ void main() {
   // 不 dispose：TetherSessionNotifier 的 onDispose 在 await 之后读 state，
   // 容器销毁时会抛异常（app 里根 ProviderScope 不销毁，所以不会触发）
   late ProviderContainer container;
+  late _TrackedActivePath activePath;
 
   setUp(() async {
     docs = await Directory.systemTemp.createTemp('e4pix_preset_test_');
@@ -185,14 +202,19 @@ void main() {
     ).writeAsString(_fullPresetXmp);
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => _grid;
-    container = _container();
+    activePath = _TrackedActivePath();
+    container = _container(activePath);
   });
 
   tearDown(() async {
+    // 产品里没有人等的切图（连同它的 LUT 预加载）做完之后再删目录，见 _TrackedActivePath。
+    // 不靠重试：删不掉说明还有人在往里写，那是要查的
+    await Future.wait(activePath.pending);
     SourceProbe.debugOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProvider, null);
     await docs.delete(recursive: true);
+    expect(docs.existsSync(), isFalse);
   });
 
   /// 打开一张图（假字节；「解码完成」由覆盖 activeSourceInfoProvider 模拟），载入 [doc]
@@ -360,10 +382,11 @@ void main() {
   });
 }
 
-ProviderContainer _container() => ProviderContainer(
+ProviderContainer _container(_TrackedActivePath activePath) => ProviderContainer(
   overrides: [
     activeSourceInfoProvider.overrideWith(
       (ref) => ref.watch(activeShotPathProvider) == null ? null : _grid,
     ),
+    activeFilePathProvider.overrideWith(() => activePath),
   ],
 );
