@@ -18,6 +18,7 @@ import '../../render/hi_res/hi_res_tiles.dart';
 import '../../render/tiles/tile_cache.dart';
 import '../../render/tiles/tile_id.dart';
 import '../../utils/debouncer.dart';
+import '../../utils/monotonic.dart';
 import '../../utils/shader_pass_util.dart';
 import '../providers.dart';
 
@@ -239,8 +240,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// [debugTileCosts] 备查
   double? prefetchTileMs;
 
-  /// 上一次量 [prefetchTileMs] 的时刻
-  DateTime _ringMeasuredAt = DateTime.fromMillisecondsSinceEpoch(0);
+  /// 上一次量 [prefetchTileMs] 的时刻（单调时钟，[monotonicNow]：系统时间往回调之后按墙上时钟算的「隔了多久」
+  /// 会是负的，那一圈就一直不重新量）；还没有量过时为 null
+  Duration? _ringMeasuredAt;
 
   /// 测试 / 性能脚本：上一次预加载因为 tile 太贵没有画视口外那一圈
   @visibleForTesting
@@ -302,7 +304,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     if (!r.counted) return false;
     prefetchTileMs = r.value;
-    _ringMeasuredAt = DateTime.now();
+    _ringMeasuredAt = monotonicNow();
     return true;
   }
 
@@ -1400,7 +1402,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       for (final strip in prefetchStrips(t.layer, t.visible, _panDir)) {
         if (stop()) return;
         final closed = (prefetchTileMs ?? 0) > prefetchMaxTileMs;
-        if (closed && (probed || DateTime.now().difference(_ringMeasuredAt) < ringProbeInterval)) {
+        final measured = _ringMeasuredAt;
+        if (closed && (probed || (measured != null && monotonicNow() - measured < ringProbeInterval))) {
           debugRingSkipped = true;
           return;
         }

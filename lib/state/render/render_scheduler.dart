@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../render/graph/gpu_pacer.dart';
+import '../../utils/monotonic.dart';
 import '../interaction_state.dart';
 
 /// 渲染任务的优先级，低 → 高（阶段 6 子步骤 h）：可见的 tile > 整图预览 > 直方图、缩略图 > 预加载
@@ -47,13 +48,18 @@ final class RenderScheduler {
 
   final _running = List<int>.filled(RenderLane.values.length, 0);
   final _waiters = <({RenderLane lane, Completer<void> done})>[];
-  DateTime _graceUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 宽限期到什么时候、上一次忙是什么时候：都按单调时钟（[monotonicNow]）记，不按系统时间——系统时间往回调
+  /// 之后，按它记的「到这一刻之前都让着」会一直成立，低优先级的任务被挡住那么久
+  Duration _graceUntil = Duration.zero;
   RenderLane _graceLane = RenderLane.prefetch;
   Timer? _graceTimer;
   int _interactions = 0;
   bool _dragging = false;
   int _busyStamp = 0;
-  DateTime _lastBusy = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 上一次「忙」的时刻（单调时钟）；还没有忙过时为 null
+  Duration? _lastBusy;
 
   /// 用户正在画一笔 / 拖滑块
   bool get interacting => _interactions > 0 || _dragging;
@@ -88,10 +94,10 @@ final class RenderScheduler {
     if (lane.index >= RenderLane.preview.index) _touchBusy();
     if (lane.index > RenderLane.prefetch.index) {
       // 它的结果要上屏：比它低的先等一等（[kPresentGrace]）
-      final now = DateTime.now();
-      if (now.isAfter(_graceUntil) || lane.index >= _graceLane.index) {
+      final now = monotonicNow();
+      if (now > _graceUntil || lane.index >= _graceLane.index) {
         _graceLane = lane;
-        _graceUntil = now.add(kPresentGrace);
+        _graceUntil = now + kPresentGrace;
       }
     }
     _applyBacklog();
@@ -106,7 +112,7 @@ final class RenderScheduler {
   }
 
   /// 比 [lane] 高的一档刚结束（[kPresentGrace] 之内）
-  bool _held(RenderLane lane) => lane.index < _graceLane.index && DateTime.now().isBefore(_graceUntil);
+  bool _held(RenderLane lane) => lane.index < _graceLane.index && monotonicNow() < _graceUntil;
 
   Future<void>? _pauseFor(RenderLane lane) {
     if (!_higherActive(lane) && !_held(lane)) return null;
@@ -129,7 +135,7 @@ final class RenderScheduler {
   /// 还有只因为 [kPresentGrace] 等着的任务：到点叫醒（没有人等就不设定时器）
   void _armGraceTimer() {
     if (_graceTimer != null || _waiters.isEmpty) return;
-    final left = _graceUntil.difference(DateTime.now());
+    final left = _graceUntil - monotonicNow();
     if (left.isNegative) return;
     _graceTimer = Timer(left + const Duration(milliseconds: 1), () {
       _graceTimer = null;
@@ -150,7 +156,7 @@ final class RenderScheduler {
 
   void _touchBusy() {
     _busyStamp++;
-    _lastBusy = DateTime.now();
+    _lastBusy = monotonicNow();
   }
 
   /// 用户开始画一笔（指针落下）。与 [interactionEnded] 成对
@@ -178,12 +184,15 @@ final class RenderScheduler {
   }
 
   /// 从上一次「忙」（交互、可见的 tile、整图预览）到现在是不是已经过了 [d]，而且现在也不忙
-  bool idleFor(Duration d) => canPrefetch && DateTime.now().difference(_lastBusy) >= d;
+  bool idleFor(Duration d) {
+    final last = _lastBusy;
+    return canPrefetch && (last == null || monotonicNow() - last >= d);
+  }
 
   /// 等到空闲了 [d]（见 [idleFor]）。期间每次又忙起来就重新计时
   Future<void> whenIdle([Duration d = kIdleBeforePrefetch]) async {
     while (!idleFor(d)) {
-      final left = d - DateTime.now().difference(_lastBusy);
+      final left = d - (monotonicNow() - (_lastBusy ?? Duration.zero));
       await Future<void>.delayed(left > const Duration(milliseconds: 20) ? left : const Duration(milliseconds: 20));
     }
   }

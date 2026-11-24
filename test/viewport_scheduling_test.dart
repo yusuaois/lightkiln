@@ -38,6 +38,7 @@ import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/utils/monotonic.dart';
 
 import 'helpers/doc_v2_samples.dart';
 import 'helpers/render_helpers.dart';
@@ -192,6 +193,40 @@ void main() {
       final b = s.begin(RenderLane.background);
       expect(s.idleFor(const Duration(milliseconds: 40)), isTrue);
       b.end();
+    });
+
+    test('宽限期、空闲按单调时钟算：与系统时间无关（第 14 项 b）', () async {
+      // 原来这两处用 DateTime.now()：系统时间往回调一小时，「到这一刻之前都让着」就成立一小时，等着的直方图、
+      // 预加载一直不恢复；「上一次忙到现在」是负的，一直不算空闲。这里把单调时钟换成假的，看调度器只认它
+      var now = const Duration(seconds: 100);
+      debugMonotonicNow = () => now;
+      addTearDown(() => debugMonotonicNow = null);
+      final s = RenderScheduler();
+      expect(s.idleFor(RenderScheduler.kIdleBeforePrefetch), isTrue, reason: '还没有忙过');
+
+      final visible = s.begin(RenderLane.visible);
+      final background = s.begin(RenderLane.background);
+      expect(background.pause(), isNotNull, reason: '可见的在画');
+      visible.end();
+      // 刚结束：宽限期里还等着
+      expect(background.pause(), isNotNull, reason: '显示它的那一帧先走');
+      expect(s.idleFor(RenderScheduler.kIdleBeforePrefetch), isFalse);
+      // 过了宽限期（只动单调时钟；系统时间这时怎么变都不相干）
+      now += RenderScheduler.kPresentGrace + const Duration(milliseconds: 1);
+      expect(background.pause(), isNull, reason: '宽限期按单调时钟过去了');
+      background.end();
+      expect(s.idleFor(RenderScheduler.kIdleBeforePrefetch), isFalse, reason: '离上一次忙还不到 500 ms');
+      now += RenderScheduler.kIdleBeforePrefetch;
+      expect(s.idleFor(RenderScheduler.kIdleBeforePrefetch), isTrue);
+      // 时钟不动：一直不算过了宽限期（不看 DateTime）
+      final v2 = s.begin(RenderLane.visible);
+      final b2 = s.begin(RenderLane.background);
+      v2.end();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(b2.pause(), isNotNull, reason: '假的时钟没有走：宽限期没有过（真的时间过了 80 ms 不算）');
+      now += const Duration(milliseconds: 50);
+      expect(b2.pause(), isNull);
+      b2.end();
     });
 
     test('直方图、缩略图（后台一档）：等可见的 tile 和整图预览，不等预加载；交互不取消它；turn() 等到轮到自己', () async {
