@@ -469,12 +469,15 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
         // 点距大于格子时这些点近似独立，平均值的标准差只降到 1/n，而真正的盒式平均降到
         // ≈ 1.346·cell/2^k（光滑插值的值噪声），所以再乘一个修正系数
         int n = int(min(s, 4.0) + 0.5);
+        // 点的间距 1 / n：n 只可能是 2、3、4（s 是 2 的幂时是 2 或 4），直接写出来，不在这里除——
+        // 两个操作数都只来自 uniform 的除法不放在 shader 里（GPU 的除法不是精确舍入的，见 lib/render/float32.dart）
+        float tapStep = n == 2 ? 0.5 : (n == 3 ? 1.0 / 3.0 : 0.25);
         vec3 sum = vec3(0.0);
         for (int a = 0; a < 4; a++) {
             if (a >= n) break;
             for (int b = 0; b < 4; b++) {
                 if (b >= n) break;
-                vec2 off = (vec2(float(a), float(b)) + 0.5) / float(n) - 0.5;
+                vec2 off = (vec2(float(a), float(b)) + 0.5) * tapStep - 0.5;
                 sum += grainAt((center + off * s) / cellPx);
             }
         }
