@@ -166,7 +166,7 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uImage', 'uLut', 'uLutB', 'uCurve',
   ],
   ShaderId.denoise: const [
-    'uInRect', 'uValidRect', 'uLumaKernel', 'uLumaTaps', 'uLumaSigma', 'uLuma', 'uChromaRect', 'uLowSize', //
+    'uInRect', 'uValidRect', 'uLumaKernel', 'uLumaTaps', 'uLumaInv2s2', 'uLuma', 'uChromaRect', 'uLowSize', //
     'uFactor', 'uGuide', 'uColor', 'uDither', 'uImage', 'uChroma',
   ],
   ShaderId.denoiseChromaDown: const ['uInRect', 'uValidRect', 'uFactor', 'uImage'],

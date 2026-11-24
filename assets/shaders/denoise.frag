@@ -20,7 +20,8 @@
 //   uLumaKernel  明度的一维空间权重：uLumaKernel[j / 4][j % 4] = 偏移 j − uLumaTaps 的权重（j = 0..2·uLumaTaps），
 //                二维是乘积
 //   uLumaTaps    明度核的半宽（整数，1..4）
-//   uLumaSigma   明度的值域 σ（亮度，编码值），下限 1e-4
+//   uLumaInv2s2  明度的值域权重 exp(−d²·k) 里的 k = 1 / (2σ²)，σ = 值域 σ（亮度，编码值，下限 1e-4）。由 Dart
+//                算好（f32Inv2Sigma2）：只依赖 uniform 的除法不在这里做——GPU 的除法不是精确舍入的
 //   uLuma        明度降噪的混合比例 0..1（0 = 不做）
 //   uChroma      `denoise_chroma.frag` 的结果（12 位的 (Cb, Cr)），是低分辨率层里 uChromaRect 那一块；FilterQuality.none。
 //                uColor = 0 时绑一张占位图、不读
@@ -36,7 +37,7 @@
 // 坐标约定：像素 (i, j) 覆盖 [i, i+1)，中心 (i+0.5, j+0.5)；低分辨率像素 I 的中心在规范层的 (I + 0.5)·f。
 // FlutterFragCoord 在 Impeller 上是插值出来的，先取 floor 得到下标（§3.5.22）。
 // 颜色空间：在 **sRGB 编码值**的 YCbCr（BT.709 系数）上做，不先转线性（与改动前相同）。
-// 保护：尺寸下限 1；值域 / 引导 σ 下限 1e-4；权重和为 0 时保留中心像素（明度）/ 退回双线性（颜色）；
+// 保护：尺寸下限 1；引导 σ 下限 1e-4（值域 σ 的下限在 Dart 侧）；权重和为 0 时保留中心像素（明度）/ 退回双线性（颜色）；
 // 下标钳到有效范围和纹理内；循环上限是常量 9；输出钳到 [0, 1] 再量化。
 
 #include <flutter/runtime_effect.glsl>
@@ -46,7 +47,7 @@ uniform vec4  uInRect;
 uniform vec4  uValidRect;
 uniform vec4  uLumaKernel[3];
 uniform float uLumaTaps;
-uniform float uLumaSigma;
+uniform float uLumaInv2s2;
 uniform float uLuma;
 uniform vec4  uChromaRect;
 uniform vec2  uLowSize;
@@ -152,8 +153,6 @@ void main() {
     // —— 明度：双边，空间核按 L0 定 ——
     float outY = centerYcc.x;
     if (uLuma > 0.001) {
-        float s = max(uLumaSigma, 1e-4);
-        float inv2s2 = 1.0 / (2.0 * s * s);
         float accY = 0.0;
         float sumWY = 0.0;
         // 下标只用循环变量和常量组成（SkSL 的 ES2 规则不允许运行时下标）
@@ -165,7 +164,7 @@ void main() {
                 float wx = uLumaKernel[i / 4][i - (i / 4) * 4];
                 float y = luma(fetchTexel(idx + vec2(float(i), float(j)) - uLumaTaps));
                 float dY = y - centerYcc.x;
-                float w = wx * wy * exp(-dY * dY * inv2s2);
+                float w = wx * wy * exp(-dY * dY * uLumaInv2s2);
                 accY += y * w;
                 sumWY += w;
             }

@@ -2360,7 +2360,8 @@ class _Run {
       u.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
       u.vec4Array('uLumaKernel', plan.lumaKernel);
       u.float('uLumaTaps', plan.lumaTaps.toDouble());
-      u.float('uLumaSigma', plan.lumaSigma);
+      // 1 / (2σ²) 在这里算：只依赖 uniform 的除法不放在 shader 里（float32.dart）
+      u.float('uLumaInv2s2', f32Inv2Sigma2(plan.lumaSigma));
       u.float('uLuma', plan.lumaMix);
       u.vec4(
         'uChromaRect',
