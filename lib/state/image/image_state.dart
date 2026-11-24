@@ -320,7 +320,16 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
       // 这一次真的把像素换上去了
       var loaded = false;
       try {
-        if (delay > Duration.zero) await Future<void>.delayed(delay);
+        if (delay > Duration.zero && reuse != null) {
+          // 取回像素之前等的这一小会儿，只是为了连着翻图时不为每一张都起一次解码。这一代的像素「现在就要用」了
+          // （[requestFullSource]）就不再等——原来要把它等完，与「用到不等」不符
+          final waited = Stopwatch()..start();
+          while (waited.elapsed < delay && gen == _generation && _pixelsWantedNow != gen) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        } else if (delay > Duration.zero) {
+          await Future<void>.delayed(delay);
+        }
         loaded = false;
         ({SourcePixels pixels, ui.Image? image, RawMetadata metadata, Duration decode, Duration convert})? decoded;
         while (decoded == null) {

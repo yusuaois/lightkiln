@@ -369,6 +369,21 @@ void main() {
     expect(st()!.path, raw('r'), reason: '缩小图照常显示着');
   });
 
+  test('取回像素的解码还在等那 300 ms 时「现在就要用」：不再等（第 14 项 f）', () async {
+    RawDecodeSlot.enabled = false;
+    pixelReloadIdle = null;
+    await cached('r');
+    await select(raw('r'));
+    await until(() => st()?.path == raw('r'), 'r 从解码缓存出图');
+    expect(fake.started, 0);
+    final sw = Stopwatch()..start();
+    notifier().requestFullSource();
+    await until(() => fake.started == 1, '解码开始');
+    expect(sw.elapsedMilliseconds, lessThan(150), reason: '用到不等：不把 kPixelReloadDelay（300 ms）等完');
+    await until(() => st()?.pixels != null, '像素取回来');
+    expect(fake.started, 1, reason: '同一张图只解一次');
+  });
+
   test('Exporter.exportDocument 的解码走同一个名额', () async {
     final shaders = await loadShaderRegistry();
     final dir = await Directory.systemTemp.createTemp('e4pix_slot_export_');
