@@ -1,0 +1,1237 @@
+// 阶段 7（无极画笔交互）的基线：`"s7": true` 时 s8_perf_main.dart 打开合成文档之后跑这里的场景，
+// 不跑原来的 1 / 4 / 7（5、2、6 照旧跑：文档先旋转 90° 并带拉直，与阶段 6 的数字同一个条件）。
+//
+// 只用公开的 provider 和 overlay 的 painter 上公开给测试看的字段，不依赖产品代码里的任何新钩子：
+// 同一份脚本可以放进以后的代码树里对照。量的东西（`docs/plan/07-stage7-plan.md` 第 1 节「基线」）：
+//   1 画一笔的延迟：指针事件 → **包含这个点的示意**上屏（看 painter 手里的覆盖率图盖到哪里，不是「下一帧」）；
+//   2 涂抹期间界面线程 / 栅格线程的帧时间；
+//   3 松手 → 最终画面上屏（局部画笔、仿制、修复、污点修复；污点修复的搜索单列）；
+//   4 松手前最后一帧示意与提交后最终画面的差（`"s7Diff": true`，截屏比较）；
+//   5 拖渐变手柄时蒙版提示落后手柄多少；
+//   6 界面线程上的准备（CPU 采样：连画、按住撤销、连续平移这三段里界面线程的时间花在哪些函数上）；
+//   7 拖滑块时粗一层的第一步：刚平移完 / 刚改完 / 空闲之后；
+//   8 连画 10 笔、按住撤销。
+part of 's8_perf_main.dart';
+
+final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
+
+/// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / prep / pan / fit / diff）
+final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
+bool _s7Has(String k) => _s7Only.isEmpty ? k != 'diff' && k != 'pan' : _s7Only.contains(k);
+
+/// `"s7Geom": "none"`：不先旋转 90° + 拉直（默认与 S8 相同：先跑场景 5）
+final String _s7Geom = (_cfg['s7Geom'] as String?) ?? 's8';
+
+// ── 每帧的钩子：这一帧画完之后看 painter 手里是什么 ──
+
+void Function(int t)? _frameHook;
+bool _frameHookInstalled = false;
+
+void _installFrameHook() {
+  if (_frameHookInstalled) return;
+  _frameHookInstalled = true;
+  // 排在 WidgetsBinding 自己的持久回调（build / layout / paint）之后：这一帧的 painter 已经换好
+  SchedulerBinding.instance.addPersistentFrameCallback((_) => _frameHook?.call(_now()));
+}
+
+/// 帧回调里记的时刻 [t] 所在的那一帧栅格化完成的时刻（帧的时间还没报上来时为 null）
+int? _rasterDoneOfFrameAt(int t) {
+  for (var i = _timings.length - 1; i >= 0; i--) {
+    final f = _timings[i];
+    final b = f.timestampInMicroseconds(ui.FramePhase.buildStart) + _clockOffset;
+    final e = f.timestampInMicroseconds(ui.FramePhase.buildFinish) + _clockOffset;
+    if (t >= b - 300 && t <= e + 300) return f.timestampInMicroseconds(ui.FramePhase.rasterFinish) + _clockOffset;
+  }
+  return null;
+}
+
+// ── overlay ──
+
+/// 局部调整 / 修饰工具 overlay 里那个 CustomPaint 的渲染对象（它的本地坐标就是 overlay 的显示坐标）
+RenderCustomPaint? _overlayPaint({required bool retouch}) {
+  RenderCustomPaint? found;
+  void inner(Element e) {
+    if (found != null) return;
+    final ro = e.renderObject;
+    if (e.widget is CustomPaint && ro is RenderCustomPaint) {
+      final p = ro.painter;
+      if (retouch ? p is RetouchOverlayPainter : p is LocalMaskOverlayPainter) {
+        found = ro;
+        return;
+      }
+    }
+    e.visitChildren(inner);
+  }
+
+  void outer(Element e) {
+    if (found != null) return;
+    final w = e.widget;
+    if (retouch ? w is RetouchOverlay : w is LocalMaskOverlay) {
+      e.visitChildren(inner);
+      return;
+    }
+    e.visitChildren(outer);
+  }
+
+  WidgetsBinding.instance.rootElement?.visitChildren(outer);
+  return found;
+}
+
+Rect _globalRectOf(RenderBox box) => MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+
+/// 全局坐标 → 规范空间 C（与 overlay 自己的 `_toC` 相同的换算）
+Vec2? _globalToCanon(RenderBox paintBox, Offset global) {
+  final chain = c.read(documentProvider).doc!.chain;
+  final view = ViewTransform(outputSize: chain.sizeOf(GeoSpace.output), displaySize: paintBox.size);
+  return chain.toCanonical(view.displayToOutput(paintBox.globalToLocal(global)));
+}
+
+/// 这一帧的示意盖到 overlay 本地坐标的哪个 x（合成的笔画 x 单调增）；没有示意时为 null
+double? _hintMaxX(CustomPainter? painter) {
+  if (painter is LocalMaskOverlayPainter) {
+    final r = painter.liveRect;
+    if (painter.liveCoverage != null && r != null) return r.right - painter.paintRadius - 2;
+    final pts = painter.painting;
+    return pts == null || pts.isEmpty ? null : pts.last.dx;
+  }
+  if (painter is RetouchOverlayPainter) {
+    final r = painter.coverageRect;
+    if (painter.coverage != null && r != null) return r.right - painter.radius - 2;
+    final pts = painter.stroke;
+    return pts == null || pts.isEmpty ? null : pts.last.dx;
+  }
+  return null;
+}
+
+// ── 合成指针事件 ──
+
+typedef _Synth = ({List<int> at, List<double> lagMs, int down, int up});
+
+/// 120 Hz 合成触摸事件画一笔：[n] 个事件，第 i 个在全局坐标 [pos]`(i)`。落下后立即移动。[beforeUp]：最后一个
+/// 事件之后、抬笔之前做的事（手指还按着）
+Future<_Synth> _synthStroke(
+  Offset Function(int i) pos,
+  int n, {
+  int pointer = 7,
+  Future<void> Function()? beforeUp,
+}) async {
+  final at = <int>[], lag = <double>[];
+  final down = _now();
+  GestureBinding.instance.handlePointerEvent(PointerDownEvent(
+      pointer: pointer, position: pos(0), kind: PointerDeviceKind.touch, pressure: 1.0, pressureMax: 1,
+      timeStamp: Duration(microseconds: down)));
+  at.add(down);
+  final start = _now();
+  var sent = 1;
+  final done = Completer<void>();
+  Timer.periodic(const Duration(milliseconds: 2), (timer) {
+    final now = _now();
+    while (sent < n && start + (sent * 1e6 / 120).round() <= now) {
+      final want = start + (sent * 1e6 / 120).round();
+      final prev = pos(sent - 1), cur = pos(sent);
+      GestureBinding.instance.handlePointerEvent(PointerMoveEvent(
+          pointer: pointer, position: cur, delta: cur - prev, kind: PointerDeviceKind.touch,
+          pressure: 1.0, pressureMax: 1, timeStamp: Duration(microseconds: want)));
+      at.add(_now());
+      lag.add((_now() - want) / 1000);
+      sent++;
+    }
+    if (sent >= n) {
+      timer.cancel();
+      done.complete();
+    }
+  });
+  await done.future;
+  if (beforeUp != null) await beforeUp();
+  final up = _now();
+  GestureBinding.instance.handlePointerEvent(PointerUpEvent(
+      pointer: pointer, position: pos(n - 1), kind: PointerDeviceKind.touch, timeStamp: Duration(microseconds: up)));
+  return (at: at, lagMs: lag, down: down, up: up);
+}
+
+/// 每个事件 → 包含它的示意上屏：帧回调记下的 [recs]（时刻、示意盖到的 x）里第一帧「晚于事件、而且盖到了这个点」
+List<double> _hintLatency(List<int> eventAt, List<double> localX, List<(int, double?)> recs) {
+  final out = <double>[];
+  var j = 0;
+  for (var i = 0; i < eventAt.length; i++) {
+    while (j < recs.length) {
+      final (t, x) = recs[j];
+      if (t >= eventAt[i] && x != null && x >= localX[i] - 0.05) break;
+      j++;
+    }
+    if (j >= recs.length) break;
+    final done = _rasterDoneOfFrameAt(recs[j].$1);
+    if (done != null) out.add((done - eventAt[i]) / 1000);
+  }
+  return out;
+}
+
+/// 原来的口径（S8 场景 3）：每个事件之后第一个 vsync 的那一帧栅格化完成（示意里有没有这个点不管）
+List<double> _nextFrameLatency(List<int> eventAt) {
+  final fs = [..._timings]..sort((a, b) => a.timestampInMicroseconds(ui.FramePhase.vsyncStart)
+      .compareTo(b.timestampInMicroseconds(ui.FramePhase.vsyncStart)));
+  final lat = <double>[];
+  var j = 0;
+  for (final te in eventAt) {
+    while (j < fs.length && fs[j].timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset < te) {
+      j++;
+    }
+    if (j >= fs.length) break;
+    lat.add((fs[j].timestampInMicroseconds(ui.FramePhase.rasterFinish) + _clockOffset - te) / 1000);
+  }
+  return lat;
+}
+
+// ── 文档里有没有这一笔 ──
+
+enum S7Tool { local, clone, heal, spotHeal }
+
+RetouchToolKind _kindOf(S7Tool t) => switch (t) {
+  S7Tool.clone => RetouchToolKind.clone,
+  S7Tool.heal => RetouchToolKind.heal,
+  S7Tool.spotHeal => RetouchToolKind.spotHeal,
+  S7Tool.local => throw StateError('local'),
+};
+
+int _retouchCount(EditDocument? d) => d == null ? -1 : d.retouchStrokes.length;
+
+int _localStrokes(EditDocument? d, NodeId id) {
+  final l = d?.localById(id);
+  if (l == null) return -1;
+  return l.components.whereType<BrushComponent>().fold(0, (n, b) => n + b.strokes.length);
+}
+
+/// 最后一条修饰笔画是不是还没选定源点的污点修复
+bool _lastSpotPending(EditDocument? d) {
+  if (d == null) return false;
+  RetouchStroke? last;
+  for (final s in d.retouchStrokes) {
+    last = s;
+  }
+  return last != null && last.data == SpotHealData.pending;
+}
+
+/// 等画面上完整显示的文档（`shownDoc`）满足 [has]；返回状态变成这样的时刻（Timeline 微秒），超时 0
+Future<int> _whenShown(bool Function(EditDocument d) has, {int timeoutMs = 60000}) async {
+  bool ok() {
+    final d = c.read(viewportRenderProvider).shownDoc;
+    return d != null && has(d);
+  }
+
+  if (ok()) return _now();
+  var at = 0;
+  final sub = c.listen(viewportRenderProvider.select((s) => s.shownDoc), (_, d) {
+    if (at == 0 && d != null && has(d)) at = _now();
+  });
+  await waitFor(() => at != 0, timeoutMs: timeoutMs);
+  sub.close();
+  return at;
+}
+
+int? _msFrom(int t0, int? t) => t == null || t == 0 ? null : ((t - t0) / 1000).round();
+
+/// 状态在 [change] 变了之后，显示它的那一帧画完，距 [t0] 多少毫秒
+int? _onScreenMs(int t0, int change) {
+  if (change == 0) return null;
+  final r = firstFrameDoneAfter(change);
+  return r == null ? null : ((r - t0) / 1000).round();
+}
+
+// ── 1 / 2 / 3：画一笔 ──
+
+/// 选好工具、算出可画的区域。局部画笔选第 [localIndex] 个带画笔的局部调整；仿制 / 修复顺便取好样
+Future<({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefore})?> _armTool(
+  S7Tool tool, {
+  int localIndex = 0,
+}) async {
+  final toolBefore = c.read(developToolProvider);
+  NodeId? local;
+  if (tool == S7Tool.local) {
+    local = _brushLocal(localIndex);
+    if (local == null) return null;
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
+    c.read(selectedLocalIdProvider.notifier).set(local);
+  } else {
+    c.read(developToolProvider.notifier).set(_kindOf(tool).tool);
+  }
+  await frames(4);
+  final paint = _overlayPaint(retouch: tool != S7Tool.local);
+  final vr = _viewerGlobalRect();
+  if (paint == null || vr == null) {
+    _disarmTool(toolBefore);
+    return null;
+  }
+  return (paint: paint, area: _globalRectOf(paint).intersect(vr).deflate(40), local: local, toolBefore: toolBefore);
+}
+
+void _disarmTool(DevelopTool before) {
+  c.read(selectedLocalIdProvider.notifier).set(null);
+  c.read(developToolProvider.notifier).set(before);
+}
+
+/// 仿制 / 修复的取样点：落点往图里偏一段（C 像素）
+void _setSourceNear(RenderCustomPaint paint, Offset firstGlobal) {
+  final c0 = _globalToCanon(paint, firstGlobal);
+  final doc = c.read(documentProvider).doc!;
+  if (c0 == null) return;
+  final w = doc.source.width.toDouble(), h = doc.source.height.toDouble();
+  final dx = c0.x < w / 2 ? 0.06 * w : -0.06 * w, dy = c0.y < h / 2 ? 0.05 * h : -0.05 * h;
+  c.read(retouchToolProvider.notifier).setSource(Vec2(c0.x + dx, c0.y + dy));
+}
+
+/// 画一笔（[seconds] 秒、横向占可画区域的 [span]），量延迟、帧时间、松手 → 最终画面
+Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, required double span}) =>
+    scenario('s7_stroke_${tool.name}', () async {
+  final arm = await _armTool(tool);
+  if (arm == null) return {'error': 'overlay not found'};
+  final paint = arm.paint, area = arm.area, local = arm.local;
+  final n = math.max(8, (seconds * 120).round());
+  Offset pos(int i) {
+    final t = i / (n - 1);
+    return Offset(
+      area.left + area.width * (0.15 + span * t),
+      area.center.dy + area.height * 0.3 * (span / 0.7) * math.sin(2 * math.pi * t),
+    );
+  }
+
+  if (tool == S7Tool.clone || tool == S7Tool.heal) {
+    _setSourceNear(paint, pos(0));
+    await frames(2);
+  }
+  final docBefore = c.read(documentProvider).doc;
+  final before = tool == S7Tool.local ? _localStrokes(docBefore, local!) : _retouchCount(docBefore);
+  bool has(EditDocument d) => (tool == S7Tool.local ? _localStrokes(d, local!) : _retouchCount(d)) > before;
+
+  final localX = [for (var i = 0; i < n; i++) paint.globalToLocal(pos(i)).dx];
+  final recs = <(int, double?)>[];
+  _installFrameHook();
+  _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter)));
+  final hiAtDown = tileState(c);
+  final synth = await _synthStroke(pos, n);
+  final up = synth.up;
+  final g0 = _gen;
+  await frames(2);
+  _frameHook = null;
+  final committed = has(c.read(documentProvider).doc!);
+
+  // 松手之后：画面上完整显示的文档里有这一笔（污点修复：先是没选定源点的，再是选定之后的）
+  int? resolvedAt;
+  var shownPending = 0, shownFinal = 0;
+  int? previewMs;
+  if (committed) {
+    final previewWait = nextPreview(g0, timeoutMs: 30000).then((w) => w == null ? null : ((_now() - up) / 1000).round());
+    if (tool == S7Tool.spotHeal) {
+      final pendingWait = _whenShown(has, timeoutMs: 30000);
+      await waitFor(() => !_lastSpotPending(c.read(documentProvider).doc), timeoutMs: 30000);
+      resolvedAt = _lastSpotPending(c.read(documentProvider).doc) ? null : _now();
+      shownFinal = await _whenShown((d) => has(d) && !_lastSpotPending(d), timeoutMs: 30000);
+      shownPending = await pendingWait;
+    } else {
+      shownFinal = await _whenShown(has, timeoutMs: 30000);
+    }
+    previewMs = await previewWait;
+  }
+  final work = workBetween(up, _now());
+  await sleep(1300);
+  final hint = _hintLatency(synth.at, localX, recs);
+  final next = _nextFrameLatency(synth.at);
+  final during = frameStats(synth.down, up);
+  final firstHint = recs.where((r) => r.$2 != null).map((r) => r.$1).firstOrNull;
+  _disarmTool(arm.toolBefore);
+  return {
+    'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed,
+    'areaPx': '${area.width.round()}x${area.height.round()}',
+    'dispatchLag_p50': _r(_pct(synth.lagMs, .5)), 'dispatchLag_p90': _r(_pct(synth.lagMs, .9)),
+    // 包含这个点的示意上屏（新口径）
+    'hintLatency_p50': _r(_pct(hint, .5)), 'hintLatency_p90': _r(_pct(hint, .9)),
+    'hintLatency_max': hint.isEmpty ? null : _r(hint.reduce(math.max)), 'hintLatencyEvents': hint.length,
+    // 事件之后的下一帧（S8 场景 3 的口径，光标圈）
+    'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),
+    // 落笔 → 第一帧示意上屏（拖动阈值、第一次光栅化）
+    'downToFirstHintMs': firstHint == null ? null : _onScreenMs(synth.down, firstHint - 1),
+    'during': {
+      for (final k in ['frames', 'build_p50', 'build_p90', 'raster_p50', 'raster_p90', 'total_p90', 'maxFrame', 'maxTotal', 'overBudget'])
+        k: during[k],
+    },
+    'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
+    'upToFinalStateMs': _msFrom(up, shownFinal), 'upToFinalOnScreenMs': _onScreenMs(up, shownFinal),
+    'upToPreviewMs': previewMs,
+    if (tool == S7Tool.spotHeal) ...{
+      'upToSearchDoneMs': _msFrom(up, resolvedAt),
+      'upToPendingOnScreenMs': _onScreenMs(up, shownPending),
+    },
+    'workUpToFinal': work,
+  };
+});
+
+// ── 8：连画 10 笔、按住撤销 ──
+
+/// 连画 [count] 笔：每笔 0.3 s、间隔 150 ms，落点各不相同。每一笔：松手 → 包含它的画面上屏
+Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10}) => scenario('s7_multi_${tool.name}_x$count${_profiling ? '_prof' : ''}', () async {
+  final arm = await _armTool(tool, localIndex: 1);
+  if (arm == null) return {'error': 'overlay not found'};
+  final paint = arm.paint, area = arm.area, local = arm.local;
+  const n = 36;
+  Offset pos(int k, int i) {
+    final col = k % 5, row = k ~/ 5;
+    final x0 = area.left + area.width * (0.08 + 0.17 * col), y0 = area.top + area.height * (0.25 + 0.3 * row);
+    final t = i / (n - 1);
+    return Offset(x0 + area.width * 0.12 * t, y0 + area.height * 0.10 * t);
+  }
+
+  if (tool == S7Tool.clone || tool == S7Tool.heal) {
+    _setSourceNear(paint, pos(0, 0));
+    await frames(2);
+  }
+  int countOf(EditDocument? d) => tool == S7Tool.local ? _localStrokes(d, local!) : _retouchCount(d);
+  final base = countOf(c.read(documentProvider).doc);
+  // 画面上完整显示的文档每换一次：时刻、里面有几笔
+  final shownLog = <(int, int)>[];
+  final sub = c.listen(viewportRenderProvider.select((s) => s.shownDoc), (_, d) => shownLog.add((_now(), countOf(d))));
+  final recs = <(int, double?)>[];
+  _installFrameHook();
+  _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter)));
+  final ups = <int>[];
+  final hint = <double>[], next = <double>[];
+  final t0 = _now();
+  final allAt = <List<int>>[], allX = <List<double>>[];
+  for (var k = 0; k < count; k++) {
+    final synth = await _synthStroke((i) => pos(k, i), n, pointer: 20 + k);
+    ups.add(synth.up);
+    allAt.add(synth.at);
+    allX.add([for (var i = 0; i < n; i++) paint.globalToLocal(pos(k, i)).dx]);
+    await sleep(150);
+  }
+  final tLastUp = ups.last;
+  await waitFor(() => countOf(c.read(viewportRenderProvider).shownDoc) >= base + count, timeoutMs: 60000);
+  final tAll = _now();
+  await frames(2);
+  _frameHook = null;
+  sub.close();
+  await sleep(1300);
+  for (var k = 0; k < count; k++) {
+    // 每一笔只看它自己那一段时间里的帧（下一笔落下之前）
+    final until = k + 1 < count ? allAt[k + 1].first : tAll;
+    final mine = [for (final r in recs) if (r.$1 >= allAt[k].first && r.$1 <= until) r];
+    hint.addAll(_hintLatency(allAt[k], allX[k], mine));
+    next.addAll(_nextFrameLatency(allAt[k]));
+  }
+  final perStroke = <int?>[];
+  for (var k = 0; k < count; k++) {
+    final change = shownLog.where((e) => e.$1 >= ups[k] - 2000000 && e.$2 >= base + k + 1).map((e) => e.$1).firstOrNull;
+    perStroke.add(change == null ? null : _onScreenMs(ups[k], math.max(change, ups[k])));
+  }
+  final fs = frameStats(t0, tAll);
+  _disarmTool(arm.toolBefore);
+  return {
+    'tool': tool.name, 'strokes': count, 'committed': countOf(c.read(documentProvider).doc) - base,
+    'upToOnScreenMs': perStroke,
+    'upToOnScreen_p50': _r(_pct([for (final v in perStroke) if (v != null) v.toDouble()], .5)),
+    'upToOnScreen_max': perStroke.whereType<int>().fold<int>(0, math.max),
+    'lastUpToAllOnScreenMs': _onScreenMs(tLastUp, shownLog.isEmpty ? 0 : shownLog.lastWhere((e) => e.$2 >= base + count, orElse: () => (0, 0)).$1),
+    'hintLatency_p50': _r(_pct(hint, .5)), 'hintLatency_p90': _r(_pct(hint, .9)),
+    'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),
+    'build_p50': fs['build_p50'], 'build_p90': fs['build_p90'], 'raster_p50': fs['raster_p50'], 'raster_p90': fs['raster_p90'],
+    'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'], 'frames': fs['frames'],
+    ...uiGapsBetween(t0, tAll),
+    if (_profiling) 'cpu': await _cpuProfile(t0, tAll),
+  };
+});
+
+/// 按住撤销：每 33 ms 撤销一次、共 [count] 次（不等画面），再同样重做。每一步：这一步的文档（或更后面的）多久上屏
+Future<Map<String, Object?>> s7HoldUndo({int count = 10}) => scenario('s7_hold_undo_x$count${_profiling ? '_prof' : ''}', () async {
+  final docs = c.read(documentProvider.notifier);
+  Future<Map<String, Object?>> run(void Function() step, String name) async {
+    final shownLog = <(int, EditDocument?)>[];
+    final sub = c.listen(viewportRenderProvider.select((s) => s.shownDoc), (_, d) => shownLog.add((_now(), d)));
+    final at = <int>[];
+    final target = <EditDocument?>[];
+    final syncMs = <double>[];
+    final t0 = _now();
+    for (var i = 0; i < count; i++) {
+      final a = _now();
+      step();
+      syncMs.add((_now() - a) / 1000);
+      at.add(a);
+      target.add(c.read(documentProvider).doc);
+      await sleep(33);
+    }
+    final last = target.last;
+    await waitFor(() => identical(c.read(viewportRenderProvider).shownDoc, last), timeoutMs: 30000);
+    final tEnd = _now();
+    await frames(2);
+    sub.close();
+    await sleep(1300);
+    // 第 i 步：画面换成它的文档、或者更后面某一步的文档的时刻
+    final per = <int?>[];
+    for (var i = 0; i < count; i++) {
+      int? change;
+      for (final (t, d) in shownLog) {
+        if (t < at[i]) continue;
+        if (target.sublist(i).any((x) => identical(x, d))) {
+          change = t;
+          break;
+        }
+      }
+      per.add(change == null ? null : _onScreenMs(at[i], change));
+    }
+    final fs = frameStats(t0, tEnd);
+    return {
+      '${name}ToOnScreenMs': per,
+      '${name}ToOnScreen_p50': _r(_pct([for (final v in per) if (v != null) v.toDouble()], .5)),
+      '${name}ToOnScreen_max': per.whereType<int>().fold<int>(0, math.max),
+      '${name}Sync_p50': _r(_pct(syncMs, .5)), '${name}Sync_max': _r(syncMs.reduce(math.max)),
+      '${name}ScreenUpdates': shownLog.length,
+      '${name}MaxFrame': fs['maxFrame'], '${name}MaxTotal': fs['maxTotal'],
+      '${name}Build_p90': fs['build_p90'], '${name}Raster_p90': fs['raster_p90'],
+      '${name}UiGaps': uiGapsBetween(t0, tEnd),
+      if (_profiling) '${name}Cpu': await _cpuProfile(t0, tEnd),
+    };
+  }
+
+  final canUndo = c.read(documentProvider).index;
+  if (canUndo < count) return {'error': 'history too short: $canUndo'};
+  final u = await run(docs.undo, 'undo');
+  await sleep(500);
+  final r = await run(docs.redo, 'redo');
+  return {...u, ...r, 'hiResComplete': tileState(c).complete, 'hiResTiles': tileState(c).tiles.length};
+});
+
+// ── 6：视口事件（连续平移 2 s）时界面线程在做什么 ──
+
+Future<Map<String, Object?>> s7PanProfile() => scenario('s7_pan_2s_profile', () async {
+  final (tc, vp) = _viewer()!;
+  final s = _oneToOne();
+  final t0 = _now();
+  final sw = Stopwatch()..start();
+  var events = 0;
+  while (sw.elapsedMilliseconds < 2000) {
+    final t = sw.elapsedMilliseconds / 1000;
+    tc.value = _zoomAbout(vp, s, pan: Offset(math.sin(math.pi * t) * vp.width * 0.5, 0));
+    events++;
+    await SchedulerBinding.instance.endOfFrame;
+    SchedulerBinding.instance.scheduleFrame();
+  }
+  final t1 = _now();
+  tc.value = _zoomAbout(vp, s);
+  await waitFor(_hiResReady, timeoutMs: 30000);
+  return {'viewEvents': events, ...uiGapsBetween(t0, t1), 'cpu': await _cpuProfile(t0, t1)};
+});
+
+// ── 6：CPU 采样（VM service；脚本连自己） ──
+
+VmService? _vm;
+String? _vmIsolate;
+String? _vmError;
+
+Future<bool> _profilerReady() async {
+  if (_vm != null) return true;
+  if (_vmError != null) return false;
+  try {
+    var info = await Service.getInfo();
+    if (info.serverWebSocketUri == null) info = await Service.controlWebServer(enable: true);
+    final uri = info.serverWebSocketUri;
+    if (uri == null) {
+      _vmError = 'no VM service';
+      return false;
+    }
+    final vm = await vmServiceConnectUri(uri.toString());
+    final isolates = (await vm.getVM()).isolates ?? const [];
+    if (isolates.isEmpty) {
+      _vmError = 'no isolate';
+      return false;
+    }
+    _vmIsolate = isolates.firstWhere((i) => i.name == 'main', orElse: () => isolates.first).id;
+    _vm = vm;
+    return true;
+  } catch (e) {
+    _vmError = '$e';
+    return false;
+  }
+}
+
+/// 采样只在专门的那几遍里开着（[runS7] 的 `prep`）：开着的时候每毫秒打断一次界面线程，别的场景的数字不带着它
+bool _profiling = false;
+
+Future<void> _setProfiler(bool on) async {
+  if (!await _profilerReady()) return;
+  try {
+    await _vm!.setFlag('profiler', on ? 'true' : 'false');
+    _profiling = on;
+  } catch (e) {
+    _vmError = '$e';
+    _profiling = false;
+  }
+}
+
+/// [t0, t1] 里主 isolate（界面线程）的 CPU 采样：一共忙了多久、e4pix 自己的函数按「含调用的时间」排的前几名、
+/// 所有函数按「自身时间」排的前几名
+Future<Map<String, Object?>> _cpuProfile(int t0, int t1) async {
+  if (!_profiling) return {'off': true, if (_vmError != null) 'error': _vmError};
+  try {
+    final s = await _vm!.getCpuSamples(_vmIsolate!, t0, t1 - t0);
+    final fns = s.functions ?? const <ProfileFunction>[];
+    final incl = List<int>.filled(fns.length, 0), self = List<int>.filled(fns.length, 0);
+    var total = 0;
+    for (final smp in s.samples ?? const <CpuSample>[]) {
+      final st = smp.stack ?? const <int>[];
+      if (st.isEmpty) continue;
+      total++;
+      self[st.first]++;
+      final seen = <int>{};
+      for (final i in st) {
+        if (seen.add(i)) incl[i]++;
+      }
+    }
+    String nameOf(int i) {
+      final f = fns[i].function;
+      if (f is FuncRef) {
+        final o = f.owner;
+        return o is ClassRef ? '${o.name}.${f.name}' : '${f.name}';
+      }
+      if (f is NativeFunction) return '[native] ${f.name}';
+      return '$f';
+    }
+
+    // 函数属于哪个库：沿 owner 往上找（闭包的 owner 是外层函数）。AOT 里 resolvedUrl 是空的
+    String libOf(int i) {
+      Object? o = fns[i].function;
+      for (var d = 0; d < 8 && o is FuncRef; d++) {
+        o = o.owner;
+      }
+      if (o is ClassRef) return o.library?.uri ?? '';
+      if (o is LibraryRef) return o.uri ?? '';
+      return fns[i].resolvedUrl ?? '';
+    }
+
+    final period = s.samplePeriod ?? 1000;
+    double ms(int n) => _r(n * period / 1000);
+    final all = [for (var i = 0; i < fns.length; i++) i];
+    final ours = all.where((i) => incl[i] > 0 && libOf(i).startsWith('package:e4pix/')).toList()
+      ..sort((a, b) => incl[b].compareTo(incl[a]));
+    // 性能脚本自己（定时器、合成事件）占的时间：从「忙」里单列出来
+    var harness = 0;
+    for (var i = 0; i < fns.length; i++) {
+      final n = nameOf(i);
+      if (n.startsWith('_EventHandler.') || n.startsWith('_Timer.') || n == '_getTraceClock') harness += self[i];
+    }
+    final bySelf = all.where((i) => self[i] > 0).toList()..sort((a, b) => self[b].compareTo(self[a]));
+    return {
+      'windowMs': ((t1 - t0) / 1000).round(),
+      'samples': total,
+      'periodUs': period,
+      'busyMs': ms(total),
+      'harnessTimersMs': ms(harness),
+      // 名字 含调用 / 自身（毫秒）
+      'e4pixInclusive': [
+        for (final i in ours.take(45)) '${libOf(i).split('/').last.replaceAll('.dart', '')}:${nameOf(i)} ${ms(incl[i])} / ${ms(self[i])}',
+      ],
+      'topSelf': [for (final i in bySelf.take(18)) '${nameOf(i)} ${ms(self[i])}'],
+    };
+  } catch (e) {
+    return {'error': '$e'};
+  }
+}
+
+// ── 7：拖滑块时粗一层的第一步 ──
+
+/// 在 1:1 下：[prepare] 做完、可见区域一清晰就开始拖曝光 1 s。量第一次画面更新要多久、拖动中更新了几次
+Future<Map<String, Object?>> _dragAfter(String what, Future<void> Function() prepare, {int idleMs = 0}) async {
+  final docs = c.read(documentProvider.notifier);
+  await prepare();
+  await waitFor(_hiResReady, timeoutMs: 30000);
+  if (idleMs > 0) await sleep(idleMs);
+  final before = viewportPerf(c);
+  var updates = 0;
+  int? first;
+  final levels = <int>{};
+  var lastTiles = tileState(c).tiles;
+  final tDrag = _now();
+  final close = listenTiles(c, (tiles) {
+    if (tiles.isNotEmpty && !identical(tiles, lastTiles)) {
+      updates++;
+      first ??= _now();
+      levels.addAll(tileState(c).levels);
+    }
+    lastTiles = tiles;
+  });
+  c.read(isUserDraggingSliderProvider.notifier).set(true);
+  final dev = c.read(documentProvider).doc!.develop;
+  final sw = Stopwatch()..start();
+  while (sw.elapsedMilliseconds < 1000) {
+    final t = sw.elapsedMilliseconds / 1000;
+    docs.edit((d) => d.copyWith(develop: dev.copyWith(exposure: dev.exposure + 0.5 * math.sin(2 * math.pi * t))));
+    await SchedulerBinding.instance.endOfFrame;
+    SchedulerBinding.instance.scheduleFrame();
+  }
+  final tEnd = _now();
+  docs.edit((d) => d.copyWith(develop: dev));
+  c.read(isUserDraggingSliderProvider.notifier).set(false);
+  close();
+  final firstTime = first;
+  await waitFor(_hiResReady, timeoutMs: 30000);
+  await sleep(1300);
+  final fs = frameStats(tDrag, tEnd);
+  return {
+    'case': what,
+    'firstUpdateMs': _msFrom(tDrag, firstTime),
+    'firstUpdateOnScreenMs': firstTime == null ? null : _onScreenMs(tDrag, firstTime),
+    'updatesIn1s': updates,
+    'levels': levels.toList()..sort(),
+    'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'],
+    'coarsePrewarmBefore': before['coarsePrewarm'],
+    'work': workBetween(tDrag, tEnd),
+  };
+}
+
+Future<Map<String, Object?>> s7CoarseFirstStep() => scenario('s7_coarse_first_step', () async {
+  final (tc, vp) = _viewer()!;
+  final s = _oneToOne();
+  final docs = c.read(documentProvider.notifier);
+  final box = c.read(hiResDisplaySizeProvider)!;
+  final maxX = math.max(0.0, (box.width * s - vp.width) / 2);
+  final step = math.min(vp.width * 0.9, maxX / 2);
+  final cases = <Map<String, Object?>>[];
+  // 空闲 3 s 之后（备好了的对照）
+  cases.add(await _dragAfter('idle3s', () async {}, idleMs: 3000));
+  await sleep(300);
+  // 刚平移到新区域、一清晰就拖
+  cases.add(await _dragAfter('afterPanNew', () async {
+    tc.value = _zoomAbout(vp, s, pan: Offset(-step, 0));
+    await sleep(50);
+  }));
+  await sleep(300);
+  // 刚平移回看过的地方就拖
+  cases.add(await _dragAfter('afterPanBack', () async {
+    tc.value = _zoomAbout(vp, s);
+    await sleep(50);
+  }));
+  await sleep(300);
+  // 刚提交一次修改（改一下对比度）、一清晰就拖
+  cases.add(await _dragAfter('afterEdit', () async {
+    docs.apply((d) => d.copyWith(develop: d.develop.copyWith(contrast: d.develop.contrast + 7)));
+    await sleep(50);
+  }));
+  await sleep(300);
+  // 停 500 ms（预加载刚要开始）就拖
+  cases.add(await _dragAfter('idle500ms', () async {}, idleMs: 500));
+  return {'cases': cases, 'dragCoarse': ViewportRenderNotifier.dragCoarserTiles};
+});
+
+// ── 5：拖渐变手柄 ──
+
+/// 加一个横向的线性渐变（曝光 +1），拖着它的中段横向平移 1.5 s。每帧记：手柄画在哪里（painter 手里的文档）、
+/// 蒙版提示的图是哪一张；拖完把每张蒙版图中间那一行读回来，找 50% 的位置。指针匀速，所以位置差 ÷ 速度 = 落后的时间
+Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_drag_$name', () async {
+  final docs = c.read(documentProvider.notifier);
+  final toolBefore = c.read(developToolProvider);
+  final vr = _viewerGlobalRect()!;
+  // 先借一个已有的局部调整把 overlay 显示出来，拿到显示坐标
+  final any = _brushLocal(0);
+  if (any == null) return {'error': 'no local'};
+  c.read(developToolProvider.notifier).set(DevelopTool.local);
+  c.read(selectedLocalIdProvider.notifier).set(any);
+  await frames(4);
+  var paint = _overlayPaint(retouch: false);
+  if (paint == null) {
+    _disarmTool(toolBefore);
+    return {'error': 'overlay not found'};
+  }
+  final area = _globalRectOf(paint).intersect(vr).deflate(40);
+  final y = area.center.dy;
+  // 两个端点离中点要比手柄的命中半径（overlay 本地坐标 14 px，不随缩放变）远，不然按在中点上命中的是端点
+  final zoomNow = _globalRectOf(paint).width / paint.size.width;
+  final half = math.max(area.width * 0.10, 22 * zoomNow);
+  final mid0 = area.left + area.width * 0.36;
+  final g0 = Offset(mid0 - half, y), g1 = Offset(mid0 + half, y);
+  final cs = _globalToCanon(paint, g0), ce = _globalToCanon(paint, g1);
+  if (cs == null || ce == null) {
+    _disarmTool(toolBefore);
+    return {'error': 'no preimage'};
+  }
+  final id = NodeId.generate(NodeId.local), comp = NodeId.generate(NodeId.component);
+  docs.apply((d) => d.addLocal(LocalAdjustment(
+    id: id,
+    components: [LinearGradientComponent(id: comp, start: cs, end: ce)],
+    effect: ParamsEffect(LocalParamValues(const {'exposure': 1.0})),
+  )));
+  c.read(maskOverlayVisibleProvider.notifier).set(true);
+  c.read(selectedLocalIdProvider.notifier).set(id);
+  await frames(4);
+  await waitFor(() => (_overlayPaint(retouch: false)?.painter as LocalMaskOverlayPainter?)?.maskViz != null, timeoutMs: 20000);
+  await _whenShown((d) => d.localById(id) != null, timeoutMs: 30000);
+  await sleep(600);
+  paint = _overlayPaint(retouch: false)!;
+  final box = paint;
+  final w = box.size.width;
+  // 输出归一化的 x：显示坐标 ÷ 显示宽度
+  double uOf(Offset global) => box.globalToLocal(global).dx / w;
+  final rowV = box.globalToLocal(g0).dy / box.size.height;
+
+  const n = 180; // 1.5 s
+  final from = Offset((g0.dx + g1.dx) / 2, y);
+  final travel = area.width * 0.28;
+  Offset pos(int i) => Offset(from.dx + travel * i / (n - 1), y);
+  final u0 = uOf(pos(0)), u1 = uOf(pos(n - 1));
+
+  // 每帧：时刻、手柄中点的 u、蒙版图的序号
+  final frameLog = <(int, double?, int)>[];
+  final strips = <ui.Image>[];
+  ui.Image? lastViz;
+  _installFrameHook();
+  _frameHook = (t) {
+    final p = paint!.painter;
+    if (p is! LocalMaskOverlayPainter) return;
+    double? uHandle;
+    final l = p.locals.where((l) => l.id == id).firstOrNull;
+    final g = l?.components.whereType<LinearGradientComponent>().firstOrNull;
+    if (g != null) {
+      final a = p.chain.toOutput(g.start), b = p.chain.toOutput(g.end);
+      if (a != null && b != null) uHandle = (a.x + b.x) / 2 / p.view.outputSize.width;
+    }
+    final viz = p.maskViz;
+    if (viz != null && !identical(viz, lastViz)) {
+      lastViz = viz;
+      // 中间那一行缩成 512×1 留着，拖完再读回
+      final rec = ui.PictureRecorder();
+      final row = (rowV * viz.height).clamp(0.0, viz.height - 1.0).floorToDouble();
+      Canvas(rec).drawImageRect(
+        viz,
+        Rect.fromLTWH(0, row, viz.width.toDouble(), 1),
+        const Rect.fromLTWH(0, 0, 512, 1),
+        Paint()..filterQuality = FilterQuality.low,
+      );
+      final pic = rec.endRecording();
+      strips.add(pic.toImageSync(512, 1));
+      pic.dispose();
+    }
+    frameLog.add((t, uHandle, strips.length - 1));
+  };
+  var hiUpdates = 0;
+  final closeTiles = listenTiles(c, (_) => hiUpdates++);
+  final gPrev = _gen;
+  final synth = await _synthStroke(pos, n, pointer: 9);
+  final previews = _gen - gPrev;
+  await frames(3);
+  _frameHook = null;
+  closeTiles();
+  await sleep(1300);
+
+  // 每张蒙版图的 50% 位置
+  final uMask = <double?>[];
+  for (final s in strips) {
+    final bd = await s.toByteData(format: ui.ImageByteFormat.rawRgba);
+    s.dispose();
+    if (bd == null) {
+      uMask.add(null);
+      continue;
+    }
+    double a(int i) => bd.getUint8(i * 4 + 3) / 255;
+    double? cross;
+    final rising = a(511) > a(0);
+    for (var i = 1; i < 512; i++) {
+      final lo = a(i - 1), hi = a(i);
+      if ((lo - 0.5) * (hi - 0.5) <= 0 && lo != hi) {
+        cross = (i - 1 + (0.5 - lo) / (hi - lo) + 0.5) / 512;
+        if (rising) break;
+      }
+    }
+    uMask.add(cross);
+  }
+
+  // 指针匀速：位置 u 是在什么时刻经过的
+  final tStart = synth.at[1], tEnd = synth.at.last;
+  double timeAt(double u) => tStart + (u - u0) / (u1 - u0) * (tEnd - tStart);
+  final handleLag = <double>[], maskLag = <double>[], behind = <double>[];
+  for (final (t, uH, strip) in frameLog) {
+    if (t < tStart || t > synth.up) continue;
+    final shown = _rasterDoneOfFrameAt(t);
+    if (shown == null) continue;
+    double? hl, ml;
+    if (uH != null && uH > u0 + 1e-4) hl = (shown - timeAt(uH)) / 1000;
+    final uM = strip >= 0 ? uMask[strip] : null;
+    if (uM != null && uM > u0 + 1e-3) ml = (shown - timeAt(uM)) / 1000;
+    if (hl != null) handleLag.add(hl);
+    if (ml != null) maskLag.add(ml);
+    if (hl != null && ml != null) behind.add(ml - hl);
+  }
+  final fs = frameStats(synth.down, synth.up);
+  // 复原：删掉这个局部调整
+  docs.apply((d) => d.removeLocal(id));
+  _disarmTool(toolBefore);
+  await sleep(300);
+  return {
+    'zoom': name, 'events': n, 'gradientHalfLocalPx': _r(half / zoomNow), 'maskImages': strips.length, 'maskUpdatesPerSec': _r(strips.length / 1.5),
+    'pointerToHandle_p50': _r(_pct(handleLag, .5)), 'pointerToHandle_p90': _r(_pct(handleLag, .9)),
+    'pointerToMask_p50': _r(_pct(maskLag, .5)), 'pointerToMask_p90': _r(_pct(maskLag, .9)),
+    'maskBehindHandle_p50': _r(_pct(behind, .5)), 'maskBehindHandle_p90': _r(_pct(behind, .9)),
+    'maskBehindHandle_max': behind.isEmpty ? null : _r(behind.reduce(math.max)), 'samples': behind.length,
+    'tileUpdates': hiUpdates, 'previewRenders': previews,
+    'build_p90': fs['build_p90'], 'raster_p90': fs['raster_p90'], 'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'],
+    'frames': fs['frames'],
+  };
+});
+
+// ── 4：松手前最后一帧示意 对 提交后的最终画面（截屏比较） ──
+
+/// 预览区的截屏（物理像素，RGBA）
+Future<({Uint8List px, int w, int h})?> _grab(Rect global) async {
+  final view = WidgetsBinding.instance.renderViews.first;
+  final dpr = view.flutterView.devicePixelRatio;
+  // ignore: invalid_use_of_protected_member
+  final layer = view.layer;
+  if (layer is! OffsetLayer) return null;
+  final r = Rect.fromLTRB(
+    (global.left * dpr).floorToDouble(), (global.top * dpr).floorToDouble(),
+    (global.right * dpr).ceilToDouble(), (global.bottom * dpr).ceilToDouble(),
+  );
+  final img = await layer.toImage(r, pixelRatio: 1.0);
+  final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+  final w = img.width, h = img.height;
+  img.dispose();
+  return bd == null ? null : (px: bd.buffer.asUint8List(), w: w, h: h);
+}
+
+/// 两张同样大小的截屏之间变了的像素（任一通道差超过 [thr]），去掉 [skip] 这些圆（光标圈、取样点的标记）
+Uint8List _changed(Uint8List a, Uint8List b, int w, int h, List<(Offset, double)> skip, {int thr = 10}) {
+  final m = Uint8List(w * h);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final i = (y * w + x) * 4;
+      var d = (a[i] - b[i]).abs();
+      d = math.max(d, (a[i + 1] - b[i + 1]).abs());
+      d = math.max(d, (a[i + 2] - b[i + 2]).abs());
+      if (d > thr) m[y * w + x] = 1;
+    }
+  }
+  for (final (c0, r) in skip) {
+    final x0 = math.max(0, (c0.dx - r).floor()), x1 = math.min(w - 1, (c0.dx + r).ceil());
+    final y0 = math.max(0, (c0.dy - r).floor()), y1 = math.min(h - 1, (c0.dy + r).ceil());
+    for (var y = y0; y <= y1; y++) {
+      for (var x = x0; x <= x1; x++) {
+        final dx = x - c0.dx, dy = y - c0.dy;
+        if (dx * dx + dy * dy <= r * r) m[y * w + x] = 0;
+      }
+    }
+  }
+  return m;
+}
+
+/// 到 [m] 里最近的置位像素的距离（两遍 3-4 chamfer，÷ 3 得像素）
+Float32List _distanceTo(Uint8List m, int w, int h) {
+  const inf = 1 << 28;
+  final d = Int32List(w * h);
+  for (var i = 0; i < d.length; i++) {
+    d[i] = m[i] != 0 ? 0 : inf;
+  }
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final i = y * w + x;
+      var v = d[i];
+      if (x > 0) v = math.min(v, d[i - 1] + 3);
+      if (y > 0) {
+        v = math.min(v, d[i - w] + 3);
+        if (x > 0) v = math.min(v, d[i - w - 1] + 4);
+        if (x < w - 1) v = math.min(v, d[i - w + 1] + 4);
+      }
+      d[i] = v;
+    }
+  }
+  for (var y = h - 1; y >= 0; y--) {
+    for (var x = w - 1; x >= 0; x--) {
+      final i = y * w + x;
+      var v = d[i];
+      if (x < w - 1) v = math.min(v, d[i + 1] + 3);
+      if (y < h - 1) {
+        v = math.min(v, d[i + w] + 3);
+        if (x < w - 1) v = math.min(v, d[i + w + 1] + 4);
+        if (x > 0) v = math.min(v, d[i + w - 1] + 4);
+      }
+      d[i] = v;
+    }
+  }
+  final out = Float32List(w * h);
+  for (var i = 0; i < d.length; i++) {
+    out[i] = d[i] >= inf ? 1e6 : d[i] / 3;
+  }
+  return out;
+}
+
+/// 示意的范围 [mh] 与最终的范围 [mf]、两张截屏 [hint] / [fin] 的差
+Map<String, Object?> _compare(Uint8List mh, Uint8List mf, Uint8List hint, Uint8List fin, int w, int h, double dpr) {
+  var ah = 0, af = 0, inter = 0;
+  var sxh = 0.0, syh = 0.0, sxf = 0.0, syf = 0.0;
+  var maxDiff = 0, sumDiff = 0, big = 0;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final i = y * w + x;
+      final a = mh[i] != 0, b = mf[i] != 0;
+      if (a) {
+        ah++;
+        sxh += x;
+        syh += y;
+      }
+      if (b) {
+        af++;
+        sxf += x;
+        syf += y;
+      }
+      if (a || b) {
+        final k = i * 4;
+        var d = (hint[k] - fin[k]).abs();
+        d = math.max(d, (hint[k + 1] - fin[k + 1]).abs());
+        d = math.max(d, (hint[k + 2] - fin[k + 2]).abs());
+        if (a && b) inter++;
+        maxDiff = math.max(maxDiff, d);
+        sumDiff += d;
+        if (d > 16) big++;
+      }
+    }
+  }
+  if (ah == 0 || af == 0) return {'hintPx': ah, 'finalPx': af, 'error': 'empty footprint'};
+  final union = ah + af - inter;
+  // 一边的范围里的像素到另一边的范围有多远（范围内部为 0，所以只有伸出去的部分算数）
+  final dToF = _distanceTo(mf, w, h), dToH = _distanceTo(mh, w, h);
+  final outH = <double>[], outF = <double>[];
+  for (var i = 0; i < w * h; i++) {
+    if (mh[i] != 0 && mf[i] == 0) outH.add(dToF[i]);
+    if (mf[i] != 0 && mh[i] == 0) outF.add(dToH[i]);
+  }
+  double mx(List<double> v) => v.isEmpty ? 0 : v.reduce(math.max);
+  final cx = sxh / ah - sxf / af, cy = syh / ah - syf / af;
+  return {
+    'hintPx': ah, 'finalPx': af, 'iou': _r(inter / union),
+    // 位置：范围的质心差、一边伸出另一边最远多少（物理像素；÷ dpr 是逻辑像素）
+    'centroidShiftPx': _r(math.sqrt(cx * cx + cy * cy)),
+    'hintBeyondFinal_max': _r(mx(outH)), 'hintBeyondFinal_p95': _r(_pct(outH, .95)),
+    'finalBeyondHint_max': _r(mx(outF)), 'finalBeyondHint_p95': _r(_pct(outF, .95)),
+    // 颜色：两个范围的并集里，示意与最终每个像素（三个通道里最大的）差多少级
+    'maxDiff': maxDiff, 'meanDiff': _r(sumDiff / union), 'over16Share': _r(big / union),
+    'dpr': dpr,
+  };
+}
+
+DocumentGeometry _diffGeometry(String g) => switch (g) {
+  'straighten' => const DocumentGeometry(orient: OrientGeometry(straighten: 5)),
+  'perspective' => const DocumentGeometry(
+    perspective: PerspectiveParams(topLeftX: 0.08, topRightX: -0.08, topLeftY: 0.03, topRightY: 0.03),
+  ),
+  'lens' => const DocumentGeometry(
+    lens: LensCorrectionParams(enabled: true, distortionEnabled: true, distortionK1: -0.12, distortionK2: 0.02),
+  ),
+  _ => DocumentGeometry.identity,
+};
+
+/// 一种几何、一支工具、一个缩放：画一笔（按住不放）→ 截示意；松手、等最终画面 → 截最终；与落笔前的截屏比
+Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, EditDocument clean) async {
+  final docs = c.read(documentProvider.notifier);
+  docs.applyLoaded(clean.copyWith(geometry: _diffGeometry(geom)));
+  await sleep(400);
+  final v = _viewer();
+  if (v == null) return {'error': 'no viewer'};
+  final (tc, vp) = v;
+  if (oneToOne) {
+    final s = _oneToOne();
+    final box = c.read(hiResDisplaySizeProvider)!;
+    // 靠近左上角（镜头、透视的局部比例与中心差得最多的地方）
+    final pan = Offset(math.max(0.0, (box.width * s - vp.width) / 2) * 0.8, math.max(0.0, (box.height * s - vp.height) / 2) * 0.8);
+    tc.value = _zoomAbout(vp, s, pan: pan);
+    await waitFor(_hiResReady, timeoutMs: 30000);
+  } else {
+    tc.value = Matrix4.identity();
+  }
+  await sleep(900);
+  c.read(maskOverlayVisibleProvider.notifier).set(true);
+  final arm = await _armTool(tool);
+  if (arm == null) return {'error': 'overlay not found'};
+  final paint = arm.paint, area = arm.area, local = arm.local;
+  const n = 120;
+  Offset pos(int i) {
+    final t = i / (n - 1);
+    return Offset(area.left + area.width * (0.12 + 0.76 * t), area.top + area.height * (0.2 + 0.6 * t * t));
+  }
+
+  Offset? srcStart;
+  if (tool != S7Tool.local) {
+    _setSourceNear(paint, pos(0));
+    await frames(3);
+    final st = c.read(retouchToolProvider).source;
+    final chain = c.read(documentProvider).doc!.chain;
+    final o = st == null ? null : chain.toOutput(st);
+    if (o != null) {
+      final view = ViewTransform(outputSize: chain.sizeOf(GeoSpace.output), displaySize: paint.size);
+      srcStart = paint.localToGlobal(view.outputToDisplay(o));
+    }
+  }
+  await sleep(700);
+  final docBefore = c.read(documentProvider).doc;
+  final before = tool == S7Tool.local ? _localStrokes(docBefore, local!) : _retouchCount(docBefore);
+  bool has(EditDocument d) => (tool == S7Tool.local ? _localStrokes(d, local!) : _retouchCount(d)) > before;
+  final clip = area.inflate(30).intersect(_viewerGlobalRect()!);
+  final s0 = await _grab(clip);
+  ({Uint8List px, int w, int h})? sHint;
+  final radius = switch (paint.painter) {
+    final LocalMaskOverlayPainter p => p.paintRadius,
+    final RetouchOverlayPainter p => p.radius,
+    _ => 20.0,
+  };
+  final synth = await _synthStroke(pos, n, pointer: 11, beforeUp: () async {
+    // 手指按着不动：等示意把最后几个点画进去
+    await sleep(350);
+    await frames(2);
+    sHint = await _grab(clip);
+  });
+  await _whenShown(has, timeoutMs: 30000);
+  // 示意清掉（修饰：等的那一笔换成了结果；局部画笔：包含这一笔的蒙版出来了）
+  await waitFor(() {
+    final p = paint.painter;
+    if (p is RetouchOverlayPainter) return p.waiting.isEmpty && p.stroke == null;
+    if (p is LocalMaskOverlayPainter) return p.liveCoverage == null && p.painting == null;
+    return true;
+  }, timeoutMs: 30000);
+  await sleep(500);
+  await frames(2);
+  final sFin = await _grab(clip);
+  _disarmTool(arm.toolBefore);
+  final h0 = s0, hh = sHint, hf = sFin;
+  if (h0 == null || hh == null || hf == null || hh.w != h0.w || hf.w != h0.w || hh.h != h0.h || hf.h != h0.h) {
+    return {'geom': geom, 'tool': tool.name, 'zoom': oneToOne ? '1:1' : 'fit', 'error': 'grab failed'};
+  }
+  final dpr = WidgetsBinding.instance.renderViews.first.flutterView.devicePixelRatio;
+  // 截屏里的坐标：全局逻辑像素 → 物理像素、减去截屏的左上角
+  Offset inGrab(Offset g) => Offset(g.dx * dpr - (clip.left * dpr).floorToDouble(), g.dy * dpr - (clip.top * dpr).floorToDouble());
+  // 显示坐标里的半径 → 屏幕上的物理像素（overlay 在缩放之下）
+  final scale = _globalRectOf(paint).width / paint.size.width;
+  final rPx = radius * scale * dpr + 6;
+  final end = pos(n - 1);
+  final skip = <(Offset, double)>[
+    (inGrab(end), rPx),
+    if (srcStart != null) ...[
+      (inGrab(srcStart), rPx),
+      (inGrab(srcStart + (end - pos(0))), rPx),
+    ],
+  ];
+  final mh = _changed(hh.px, h0.px, h0.w, h0.h, skip), mf = _changed(hf.px, h0.px, h0.w, h0.h, skip);
+  // 只看这一笔附近（路径外扩 1.5 倍半径 + 14 px）：画面上别处也会变（直方图、别的局部调整的提示），不算在这一笔头上
+  final band = Uint8List(h0.w * h0.h);
+  final rb = radius * scale * dpr * 1.5 + 14;
+  for (var i = 0; i < n; i++) {
+    final c0 = inGrab(pos(i));
+    final x0 = math.max(0, (c0.dx - rb).floor()), x1 = math.min(h0.w - 1, (c0.dx + rb).ceil());
+    final y0 = math.max(0, (c0.dy - rb).floor()), y1 = math.min(h0.h - 1, (c0.dy + rb).ceil());
+    for (var y = y0; y <= y1; y++) {
+      for (var x = x0; x <= x1; x++) {
+        final dx = x - c0.dx, dy = y - c0.dy;
+        if (dx * dx + dy * dy <= rb * rb) band[y * h0.w + x] = 1;
+      }
+    }
+  }
+  for (var i = 0; i < band.length; i++) {
+    if (band[i] == 0) {
+      mh[i] = 0;
+      mf[i] = 0;
+    }
+  }
+  return {
+    'geom': geom, 'tool': tool.name, 'zoom': oneToOne ? '1:1' : 'fit',
+    'grab': '${h0.w}x${h0.h}', 'radiusPx': _r(radius * scale * dpr), 'bandPx': _r(rb), 'strokeMs': ((synth.up - synth.down) / 1000).round(),
+    ..._compare(mh, mf, hh.px, hf.px, h0.w, h0.h, dpr),
+  };
+}
+
+Future<void> s7Diff(String label) async {
+  final clean = c.read(documentProvider).doc!;
+  for (final oneToOne in [false, true]) {
+    for (final geom in ['none', 'straighten', 'perspective', 'lens']) {
+      for (final tool in [S7Tool.local, S7Tool.clone, S7Tool.heal]) {
+        try {
+          out({'n': label, 'scenario': 's7_diff', ...await _diffCase(geom, tool, oneToOne, clean)});
+        } catch (e, st) {
+          out({'n': label, 'scenario': 's7_diff', 'geom': geom, 'tool': tool.name, 'error': '$e', 'stack': '$st'.split('\n').take(4).join(' | ')});
+        }
+      }
+    }
+  }
+  c.read(documentProvider.notifier).applyLoaded(clean);
+  await sleep(500);
+}
+
+// ── 入口 ──
+
+Future<void> runS7(String label) async {
+  if (label == 'empty') return;
+  Future<void> run(Future<Map<String, Object?>> Function() s) async {
+    try {
+      out({'n': label, ...await s(), ...?cacheStats(c)});
+    } catch (e, st) {
+      out({'n': label, 'error': '$e', 'stack': '$st'.split('\n').take(6).join(' | ')});
+    }
+  }
+
+  if (_s7Only.contains('diff')) {
+    await s7Diff(label);
+    return;
+  }
+  if (_s7Geom != 'none') await run(s5RotateStraighten);
+  await run(s2ZoomPan);
+  final (tc, vp) = _viewer()!;
+  final s = _oneToOne();
+  Future<void> recenter() async {
+    tc.value = _zoomAbout(vp, s);
+    await waitFor(_hiResReady, timeoutMs: 60000);
+    await sleep(800);
+  }
+
+  if (_s7Has('pan')) await run(sPanNew);
+  await recenter();
+  if (_s7Has('stroke')) {
+    await run(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7));
+    await sleep(1500);
+    await run(() => s7Stroke(S7Tool.clone, seconds: 2, span: 0.7));
+    await sleep(1500);
+    await run(() => s7Stroke(S7Tool.heal, seconds: 1, span: 0.35));
+    await sleep(1500);
+    await run(() => s7Stroke(S7Tool.spotHeal, seconds: 0.5, span: 0.15));
+    await sleep(1500);
+  }
+  if (_s7Has('gradient')) {
+    await run(() => s7Gradient('1to1'));
+    await sleep(1000);
+  }
+  if (_s7Has('coarse')) {
+    await recenter();
+    await run(s7CoarseFirstStep);
+    await recenter();
+  }
+  if (_s7Has('multi')) {
+    await run(() => s7Multi(S7Tool.local));
+    await sleep(1500);
+    await run(() => s7Multi(S7Tool.clone));
+    await sleep(1500);
+  }
+  if (_s7Has('undo')) {
+    await run(s7HoldUndo);
+    await sleep(1000);
+  }
+  if (_s7Has('prep')) {
+    // 界面线程的时间花在哪里：开着采样把连画、按住撤销、连续平移各再跑一遍（这几遍的延迟数字不作基线）
+    await _setProfiler(true);
+    await run(() => s7Multi(S7Tool.local));
+    await sleep(1500);
+    await run(s7HoldUndo);
+    await sleep(1000);
+    await run(s7PanProfile);
+    await _setProfiler(false);
+    await sleep(800);
+  }
+  // 回到适合窗口：拖渐变、撤销 / 重做（场景 6，与 S8 相同）
+  tc.value = Matrix4.identity();
+  await sleep(1200);
+  if (_s7Has('fit')) {
+    await run(() => s7Gradient('fit'));
+    await sleep(800);
+    await run(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7));
+    await sleep(1200);
+    await run(s6UndoRedo);
+  }
+}

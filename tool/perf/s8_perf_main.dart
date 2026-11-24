@@ -22,34 +22,49 @@
 // 输出：每行 `S8PERF|<json>` 打到控制台，同时追加到 S8_WORK/perf.jsonl。
 import 'dart:async';
 import 'dart:convert';
-import 'dart:developer' show Timeline;
+import 'dart:developer' show Service, Timeline;
 import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:ffi/ffi.dart' as pkg_ffi;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+// ignore: depend_on_referenced_packages
+import 'package:vm_service/vm_service.dart' hide Timeline;
+// ignore: depend_on_referenced_packages
+import 'package:vm_service/vm_service_io.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/geometry/view_transform.dart';
+import 'package:e4pix/core/models/lens_correction_params.dart';
+import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/models/v1_document_interop.dart';
 import 'package:e4pix/core/registry/retouch_tools.dart';
 import 'package:e4pix/main.dart' show E4pixApp;
 import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart' show debugPassTrace;
+import 'package:e4pix/retouch/retouch_overlay.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 
 import 's8_cache_stats.dart';
 import 'synthetic_doc.dart';
+
+part 's7_brush_scenarios.dart';
 
 const _work = String.fromEnvironment('S8_WORK');
 
@@ -661,14 +676,16 @@ bool _hiResReady() => tileState(c).complete;
 Future<Map<String, Object?>> scenario(String name, Future<Map<String, Object?>> Function() body) async {
   await frames(3);
   await sleep(300);
+  final timerBefore = await timerProbe();
   final t0 = _now();
   final wallStart = DateTime.now().millisecondsSinceEpoch;
   final extra = await body();
   final t1 = _now();
+  final timerAfter = await timerProbe();
   await sleep(1200); // FrameTiming 批量送达
   final shown = {for (final e in _screenMarks.entries) e.key: previewShownMs(e.value.$1, e.value.$2)};
   _screenMarks.clear();
-  return {'scenario': name, 'wallStart': wallStart, 'ms': ((t1 - t0) / 1000).round(), ...frameStats(t0, t1), 'rssPeakMB': peakRss(t0, t1) >> 20, 'work': workBetween(t0, t1), if (shown.isNotEmpty) 'previewOnScreen': shown, ...extra};
+  return {'scenario': name, 'wallStart': wallStart, 'ms': ((t1 - t0) / 1000).round(), 'timer1ms': [timerBefore, timerAfter], ...frameStats(t0, t1), 'rssPeakMB': peakRss(t0, t1) >> 20, 'work': workBetween(t0, t1), if (shown.isNotEmpty) 'previewOnScreen': shown, ...extra};
 }
 
 Future<Map<String, Object?>> s1Static() => scenario('1_fit_static_3s', () async {
@@ -1229,6 +1246,11 @@ Future<void> runFor(String label) async {
     if (label != 'empty') out({'n': label, ...await sPanNew(), ...?cacheStats(c)});
     return;
   }
+  // 阶段 7 的基线（s7_brush_scenarios.dart）
+  if (_s7) {
+    await runS7(label);
+    return;
+  }
   final skip = _skip.split(',').where((e) => e.isNotEmpty).toSet();
   for (final (id, s) in [
     ('1', s1Static),
@@ -1263,6 +1285,38 @@ void raiseTimerResolution() {
       'timeBeginPeriod',
     )(1);
   } catch (_) {}
+  // Windows 11：窗口不可见（被别的窗口整个挡住、最小化）时系统不理进程自己的定时器精度请求，后台进程还会被降速
+  // （EcoQoS）。量的时候有人在用这台电脑，窗口随时可能被挡住：请求对这个进程两样都不做
+  // （SetProcessInformation / ProcessPowerThrottling：ControlMask = 执行速度 | 忽略定时器精度，StateMask = 0）
+  try {
+    final k32 = ffi.DynamicLibrary.open('kernel32.dll');
+    final current = k32.lookupFunction<ffi.IntPtr Function(), int Function()>('GetCurrentProcess');
+    final setInfo = k32.lookupFunction<
+      ffi.Int32 Function(ffi.IntPtr, ffi.Int32, ffi.Pointer<ffi.Uint32>, ffi.Uint32),
+      int Function(int, int, ffi.Pointer<ffi.Uint32>, int)
+    >('SetProcessInformation');
+    final state = pkg_ffi.calloc<ffi.Uint32>(3);
+    state[0] = 1; // PROCESS_POWER_THROTTLING_CURRENT_VERSION
+    state[1] = 0x1 | 0x4; // EXECUTION_SPEED | IGNORE_TIMER_RESOLUTION
+    state[2] = 0;
+    _timerThrottlingOff = setInfo(current(), 4 /* ProcessPowerThrottling */, state, 12) != 0;
+    pkg_ffi.calloc.free(state);
+  } catch (_) {}
+}
+
+/// [raiseTimerResolution] 里「不受节流」的请求成功了没有（写进 start 事件）
+bool _timerThrottlingOff = false;
+
+/// 定时器现在有多准：连着等 5 次 1 ms，实际用的毫秒数的中位数（1–2 = 正常；15–16 = 系统定时器是粗的那一档）
+Future<double> timerProbe() async {
+  final v = <double>[];
+  for (var i = 0; i < 5; i++) {
+    final a = _now();
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+    v.add((_now() - a) / 1000);
+  }
+  v.sort();
+  return _r(v[2]);
 }
 
 Future<void> main() async {
@@ -1304,7 +1358,8 @@ Future<void> main() async {
   final view = ui.PlatformDispatcher.instance.views.first;
   out({'event': 'start', 'platform': Platform.operatingSystem, 'impeller': ui.ImageFilter.isShaderFilterSupported,
     'refreshRate': _refreshRate, 'dpr': view.devicePixelRatio, 'window': '${view.physicalSize.width.round()}x${view.physicalSize.height.round()}',
-    'source': p.basename(_source), 'clockOffsetUs': _clockOffset, 'clockMedianUs': _clockMedianUs});
+    'source': p.basename(_source), 'clockOffsetUs': _clockOffset, 'clockMedianUs': _clockMedianUs,
+    'timerThrottlingOff': _timerThrottlingOff, 'timer1ms': await timerProbe()});
 
   // 先打开一次原图（不带 sidecar）拿到解码尺寸，合成文档按它生成
   await runFor('empty');
