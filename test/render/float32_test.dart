@@ -12,6 +12,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/registry/local_params.dart';
+import 'package:e4pix/render/develop_uniforms.dart';
 import 'package:e4pix/render/float32.dart';
 
 /// 参照：用 Float32List 逐步算（每一步都舍入成 float32）
@@ -89,6 +90,26 @@ void main() {
     expect(develop, contains('int n = int(min(s, 4.0) + 0.5);'));
     expect(develop, contains('float tapStep = n == 2 ? 0.5 : (n == 3 ? 1.0 / 3.0 : 0.25);'));
     expect(develop, contains('+ 0.5) * tapStep - 0.5;'));
+  });
+
+  test('颗粒：参考比例 = 参考高度（下限 1）÷ 1000，按「乘以 float32 的 0.001」算', () {
+    GrainPlacement at(double refHeight) =>
+        GrainPlacement(originX: 0, originY: 0, lodScale: 1, refHeight: refHeight);
+    _r[0] = 1.0;
+    _r[1] = 1000.0;
+    _r[2] = _r[0] / _r[1];
+    final thousandth = _r[2];
+    for (final h in const [1000.0, 1040.0, 4024.0, 6048.0, 3712.0, 2667.0]) {
+      _r[0] = h;
+      _r[1] = thousandth;
+      _r[2] = _r[0] * _r[1];
+      expect(at(h).refScale, _r[2], reason: '$h');
+    }
+    expect(at(0).refScale, thousandth, reason: '参考高度的下限 1');
+    expect(kGrainRefHeight, 1000);
+    final frag = File('assets/shaders/develop.frag').readAsStringSync();
+    expect(frag, contains('* CELL * uGrainRefScale, 0.5);'));
+    expect(frag, isNot(contains('uGrainRefHeight')));
   });
 
   test('局部参数：饱和度、自然饱和度写进 uniform 的是滑块 ÷ 100，其余原样', () {

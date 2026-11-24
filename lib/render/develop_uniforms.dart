@@ -1,7 +1,9 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import '../core/document/develop_params.dart';
 import 'dither.dart';
+import 'float32.dart';
 import 'graph/shader_registry.dart';
 import 'graph/v2/named_uniforms.dart';
 import 'tone_curve.dart';
@@ -12,7 +14,10 @@ void bindToneCurve(NamedUniforms u, ToneCurve curve) {
   u.vec2('uToneInfo', curve.isIdentity ? 0 : 1, curve.tailSlope);
 }
 
-/// 颗粒噪声场的位置（develop.frag 的 uGrainOrigin / uGrainLodScale / uGrainRefHeight）
+/// 颗粒尺寸的参考高度：`grain.size` = 1 的格子是输出高度 1000 像素时的 1.6 个像素（develop.frag 的 CELL）
+const double kGrainRefHeight = 1000;
+
+/// 颗粒噪声场的位置（develop.frag 的 uGrainOrigin / uGrainLodScale / uGrainRefScale）
 ///
 /// 新管线（阶段 5b）在输出 L0 全局坐标上生成颗粒：[origin] 是这次绘制区域左上角的 L0 位置，
 /// [lodScale] = 2^k（1 个渲染像素 = 几个 L0 像素），[refHeight] 是颗粒尺寸的参考高度（L0 像素）
@@ -28,6 +33,10 @@ class GrainPlacement {
     required this.lodScale,
     required this.refHeight,
   });
+
+  /// `uGrainRefScale`：参考高度（下限 1）÷ [kGrainRefHeight]。shader 原来自己除（`… / 1000.0`）；只依赖 uniform 的
+  /// 商在这里算（[f32DivByConst]：除数原来是字面常量，按「乘以倒数」算，与主机原来的结果逐位相同）
+  double get refScale => f32DivByConst(math.max(f32(refHeight), 1.0), kGrainRefHeight);
 }
 
 /// develop.frag 的 uniform（[DevelopParams]）：按名字绑定（[NamedUniforms]），颗粒按 [placement]
@@ -114,7 +123,7 @@ void applyDocDevelopUniforms({
   u.float('uGrainOriginX', placement.originX);
   u.float('uGrainOriginY', placement.originY);
   u.float('uGrainLodScale', placement.lodScale);
-  u.float('uGrainRefHeight', placement.refHeight);
+  u.float('uGrainRefScale', placement.refScale);
 
   bindDither(u, DitherSalt.develop, originX: layerLeft, originY: layerTop, enabled: dither);
 

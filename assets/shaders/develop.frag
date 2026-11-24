@@ -12,8 +12,9 @@
 //                uHasLut 开关，uLutIntensity 混合量（B 同理）。不用时绑 uImage 占位，开关为 0 时不读
 //   uCurve       曲线表 256×5（8 位，curve_baker.dart）：第 0 行主曲线、1–3 行 R / G / B、4 行明度；
 //                uHasCurve 开关
-//   uGrain*      颗粒参数（见 applyGrain）；uGrainOriginX / Y、uGrainLodScale、uGrainRefHeight：
-//                颗粒噪声场放在输出 L0 全局坐标上（§3.5.10）
+//   uGrain*      颗粒参数（见 applyGrain）；uGrainOriginX / Y、uGrainLodScale、uGrainRefScale：
+//                颗粒噪声场放在输出 L0 全局坐标上（§3.5.10）。uGrainRefScale = 参考高度（下限 1）÷ 1000，由 Dart
+//                算好（f32DivByConst）：只依赖 uniform 的除法不在这里做，GPU 的除法不是精确舍入的
 //   uDither      量化的抖动：x, y = 这个矩形左上角在输出层（这一 LOD）里的像素下标；z = 开关；w = 盐（见 quantize8）
 // 输出          (rgb, 1)，sRGB 编码，量化到 8 位（带抖动，见 quantize8Near：变化不到 1/8 级的通道原样输出输入）
 //
@@ -29,7 +30,7 @@
 //   亮度）、9 LUT、10 颗粒：sRGB 编码值。
 //
 // 保护：pow 的底数钳到 ≥ 0；uSize 下限 1；影调曲线的 Y 下限 1e-6；LUT 的 N 下限 2；HSL 的除法分母有下限；曲线的明度比
-// 在 y ≤ 1e-4 时不做；颗粒的格子尺寸下限 0.5、uGrainLodScale / uGrainRefHeight 下限 1、Box-Muller 的
+// 在 y ≤ 1e-4 时不做；颗粒的格子尺寸下限 0.5、uGrainLodScale 下限 1（参考高度的下限在 Dart 侧）、Box-Muller 的
 // u1 下限 1e-4；输出钳到 [0, 1] 再量化。
 
 #include <flutter/runtime_effect.glsl>
@@ -88,7 +89,7 @@ uniform float uGrainColorPreserve;// 色彩保护
 uniform float uGrainOriginX;     // 这次绘制区域左上角的 L0 x
 uniform float uGrainOriginY;     // 这次绘制区域左上角的 L0 y
 uniform float uGrainLodScale;    // 1 个渲染像素 = 几个 L0 像素（2^k）
-uniform float uGrainRefHeight;   // 颗粒尺寸的参考高度（L0 像素）
+uniform float uGrainRefScale;    // 颗粒尺寸的参考高度（L0 像素，下限 1）÷ 1000：格子随输出的高度缩放（Dart 算好）
 
 // ---- 量化的抖动（见 quantize8）----
 uniform vec4  uDither;
@@ -441,12 +442,11 @@ vec3 grainAt(vec2 p) {
 }
 
 // fragCoord：渲染像素中心。噪声场定义在 L0 全局坐标上：pos = fragCoord·2^k + 原点
-// 颜色空间：噪声加在 sRGB 编码的显示值上（与改动前相同）；格子尺寸下限 0.5 L0 像素，uGrainLodScale、
-// uGrainRefHeight 下限 1
+// 颜色空间：噪声加在 sRGB 编码的显示值上（与改动前相同）；格子尺寸下限 0.5 L0 像素，uGrainLodScale
+// 下限 1（参考高度的下限在 Dart 侧，见 uGrainRefScale）
 vec3 applyGrain(vec3 c, vec2 fragCoord) {
     if (uGrainAmount < 0.001) return c;
-    const float REF  = 1000.0;  // 参考高度（分辨率无关）
-    const float CELL = 1.6;     // grainSize=1 的格子像素：小=细脆 大=粗
+    const float CELL = 1.6;     // grainSize=1 的格子像素（参考高度 1000 时；kGrainRefHeight）：小=细脆 大=粗
     const float AMP  = 0.15;    // 主幅度：颗粒整体强弱
 
     // Rec.601 亮度
@@ -457,7 +457,7 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
                                      uGrainShadowSize, uGrainHighlightSize);
 
     // 格子大小（L0 像素）随参考高度缩放
-    float cellPx = max(uGrainSize * sizeRatio * CELL * (max(uGrainRefHeight, 1.0) / REF), 0.5);
+    float cellPx = max(uGrainSize * sizeRatio * CELL * uGrainRefScale, 0.5);
     float s = max(uGrainLodScale, 1.0);
     vec2 center = fragCoord * s + vec2(uGrainOriginX, uGrainOriginY);
 
