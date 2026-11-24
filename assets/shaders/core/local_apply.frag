@@ -18,7 +18,9 @@
 //   uSize      画布尺寸
 //   uExposure、uTemperatureShift、uTint、uSaturation、uVibrance  局部参数（按名字绑定，名字来自
 //              lib/core/registry/local_params.dart 的 LocalParamDef.uniformName；新增参数 = 在那里加一项 +
-//              在这里加同名 uniform）
+//              在这里加同名 uniform）。uSaturation、uVibrance 是滑块 ÷ 100（−1..1）：商由 Dart 算好
+//              （LocalParamDef.uniformDivisor，f32DivByConst），只依赖 uniform 的除法不在这里做——GPU 的除法
+//              不是精确舍入的
 //   uTone[32]、uToneInfo  这个局部调整的影调曲线：对比度、高光、阴影、白色、黑色五个局部参数在 Dart 侧
 //              合成（ToneCurve，与全局 develop.frag 同一个函数），格式见 applyTone
 // 输出      (rgb, 1)
@@ -233,12 +235,12 @@ vec3 applyLocalParams(vec3 lin) {
 
     float lum2 = dot(lin, vec3(0.2126, 0.7152, 0.0722));
     vec3 gray = vec3(lum2);
-    lin = mix(gray, lin, 1.0 + uSaturation / 100.0);
+    lin = mix(gray, lin, 1.0 + uSaturation);
 
     float maxC = max(lin.r, max(lin.g, lin.b));
     float minC = min(lin.r, min(lin.g, lin.b));
     float satNow = (maxC - minC) / (maxC + 1e-4);
-    float vibAmt = (1.0 - satNow) * (uVibrance / 100.0);
+    float vibAmt = (1.0 - satNow) * uVibrance;
     lin = mix(gray, lin, 1.0 + vibAmt);
 
     return lin;

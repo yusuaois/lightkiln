@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:e4pix/core/registry/local_params.dart';
 import 'package:e4pix/render/float32.dart';
 
 /// 参照：用 Float32List 逐步算（每一步都舍入成 float32）
@@ -88,5 +89,30 @@ void main() {
     expect(develop, contains('int n = int(min(s, 4.0) + 0.5);'));
     expect(develop, contains('float tapStep = n == 2 ? 0.5 : (n == 3 ? 1.0 / 3.0 : 0.25);'));
     expect(develop, contains('+ 0.5) * tapStep - 0.5;'));
+  });
+
+  test('局部参数：饱和度、自然饱和度写进 uniform 的是滑块 ÷ 100，其余原样', () {
+    final divisors = {
+      for (final d in localParamDefs)
+        if (d.uniformName != null) d.key: d.uniformDivisor,
+    };
+    expect(divisors, {'exposure': 1, 'temperatureShift': 1, 'tint': 1, 'saturation': 100, 'vibrance': 100});
+    // 除数在 shader 里原来是字面常量（`uSaturation / 100.0`）：主机的软件光栅化器把它编译成「乘以 0.01」，
+    // 所以这里也这样算（f32DivByConst）——用精确舍入的商（f32Div）的话，主机上有像素差 1 级
+    _r[0] = 1.0;
+    _r[1] = 100.0;
+    _r[2] = _r[0] / _r[1];
+    final hundredth = _r[2];
+    for (final v in const [-100.0, -20.0, -1.0, 0.0, 7.0, 15.0, 30.0, 100.0]) {
+      _r[0] = v;
+      _r[1] = hundredth;
+      _r[2] = _r[0] * _r[1];
+      expect(f32DivByConst(v, 100), _r[2], reason: '$v');
+    }
+    expect(f32DivByConst(0, 100), 0.0);
+    expect(f32DivByConst(30, 100), isNot(f32Div(30, 100)), reason: '30 ÷ 100：乘以倒数与精确的商差一个末位');
+    // 不除的：原来的值舍入成 float32（写 uniform 时本来就这样）
+    expect(f32DivByConst(0.8, 1), f32(0.8));
+    expect(f32DivByConst(-3, 1), -3.0);
   });
 }

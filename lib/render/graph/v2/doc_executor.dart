@@ -17,6 +17,7 @@ import '../../cache/lut_texture_cache.dart';
 import '../../curve_baker.dart';
 import '../../develop_uniforms.dart';
 import '../../dither.dart';
+import '../../float32.dart';
 import '../../raster/stroke_rasterizer.dart';
 import '../../tiles/region_assembler.dart';
 import '../../tiles/stroke_index.dart';
@@ -3419,7 +3420,9 @@ class _Run {
       }
 
       for (final d in localParamDefs) {
-        if (d.uniformName case final name?) u.float(name, param(d.key));
+        // 要除的（饱和度、自然饱和度是滑块 ÷ 100）在这里除：只依赖 uniform 的商不放在 shader 里（float32.dart）。
+        // 除数在 shader 里原来是字面常量：按「乘以倒数」算（f32DivByConst），与主机原来的结果逐位相同
+        if (d.uniformName case final name?) u.float(name, f32DivByConst(param(d.key), d.uniformDivisor));
       }
       // 影调五项：与全局同一个函数（ToneCurve）
       bindToneCurve(
