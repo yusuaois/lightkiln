@@ -526,10 +526,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
         if (!context.mounted) return;
-        final confirmed = await AppExitGuard.showExitConfirmDialog(
-          context,
-          ref,
-        );
+        // 确认 + 提交 + 把等着的保存写完（AppExitGuard.confirmExit），然后才退出
+        final confirmed = await AppExitGuard.confirmExit(context, ref);
         if (context.mounted && confirmed) SystemNavigator.pop();
       },
       child: Focus(

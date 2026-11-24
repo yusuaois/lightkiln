@@ -180,6 +180,9 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   /// 读到的文件（带着读不懂的顶层键、资产条目和 writer）：写入时以它为底，换上文档、星级、旗标
   final _files = <String, SidecarV2>{};
 
+  /// 到现在为止没写成的次数（写失败、对不上、读不出源图尺寸）：[flushAll] 用它回答「这一次是不是都写成了」
+  int _writeProblems = 0;
+
   @override
   Map<String, SidecarStatus> build() {
     ref.onDispose(_writer.dispose);
@@ -290,6 +293,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     if (doc == null) {
       final source = await SourceProbe.of(path);
       if (source == null) {
+        _writeProblems++;
         SidecarService.reportWrite(
           path,
           const SidecarWriteFailed('读不出源图尺寸，无法写入'),
@@ -309,6 +313,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       writer: sidecarWriter(app: await AppInfo.version()),
     );
     SidecarService.reportWrite(path, result);
+    if (result is SidecarWriteFailed || result is SidecarWriteConflict) _writeProblems++;
     if (!ref.mounted) return;
     switch (result) {
       case SidecarWritten(:final fingerprint):
@@ -482,6 +487,17 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     if (ref.read(activeShotPathProvider) == path) {
       ref.read(documentProvider.notifier).applyLoaded(null);
     }
+  }
+
+  /// 把等着的保存立即写盘（防抖中的立即开始，不等那 500 ms），等全部写完。应用进后台、确认退出时用
+  /// （`AppExitGuard`）：进了后台的进程随时可能被冻结或杀掉，退出之后更不会再写。
+  ///
+  /// 返回这一次里是不是都写成了（没有等着的保存也算）。没写成的照平时的规则已经报过
+  /// （[SidecarService.notices]，界面上是提示条）；本来就不写的图（读取失败、对不上、只读）不算
+  Future<bool> flushAll() async {
+    final before = _writeProblems;
+    await _writer.flushAll();
+    return _writeProblems == before;
   }
 
   /// 等补读和所有写入完成（防抖中的立即开始）

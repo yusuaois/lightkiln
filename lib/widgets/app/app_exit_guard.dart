@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:easy_localization/easy_localization.dart';
@@ -6,11 +7,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 
-/// 全局退出拦截器：拦截窗口关闭请求，若有必要则弹出确认对话框
+/// 全局退出拦截器：拦截窗口关闭请求，若有必要则弹出确认对话框；应用进后台、退出时把还没写盘的编辑写掉
 ///
 /// 通过 [MaterialApp.builder] 放置在 Navigator 上方，确保任何界面下都能
 /// 拦截退出请求 Android 返回键/手势由各页面的 [PopScope] 调用
-/// [showExitConfirmDialog] 复用同一套确认逻辑
+/// [confirmExit] 复用同一套逻辑
+///
+/// **保存**（阶段 6 审查的收尾）：编辑提交之后的保存是防抖的（`SidecarWriter`，500 ms）。
+/// - 生命周期变成 hidden / paused / detached（切到后台、最小化）：提交还开着的事务，把等着的保存立即写盘
+///   （[_commitAndFlush]）。进了后台的进程随时可能被冻结或杀掉：Android 从最近任务里划掉、系统回收内存都
+///   拦不住，靠的就是这一步——只要进后台之后进程还活着那几十毫秒，编辑就在磁盘上；
+/// - 退出只有 [confirmExit] 这一个入口：确认之后提交、写盘、**写完**才答应退出；
+/// - 写不进去的照平时的规则提示（`SidecarService.notices` → 提示条）；退出时提示条来不及看，所以另外问一次
+///   「仍然退出？」。
+/// 拦不住也兜不住的：进程被直接结束（任务管理器、系统关机时不等应用）而且编辑是最后 500 ms 之内做的
 class AppExitGuard extends ConsumerStatefulWidget {
   const AppExitGuard({super.key, required this.child});
   final Widget child;
@@ -18,13 +28,52 @@ class AppExitGuard extends ConsumerStatefulWidget {
   @override
   ConsumerState<AppExitGuard> createState() => _AppExitGuardState();
 
-  /// 通用退出确认弹窗，可从任何 [ConsumerState] 中调用
+  /// 退出的唯一入口（Windows 关窗口的 `didRequestAppExit`、Android 返回键 / 手势的 `PopScope`）：
+  /// 确认 → 提交还开着的事务 → 把等着的保存立即写盘并等它写完。返回 `true` 才可以退出。
+  ///
+  /// 有编辑没写成时再问一次（[SidecarSyncNotifier.flushAll] 返回 false：失败的原因已经按平时的规则发了提示）
+  static Future<bool> confirmExit(BuildContext context, WidgetRef ref) async {
+    // 之后有 await：WidgetRef 在控件卸载后不能再用，先把容器取出来
+    final container = ProviderScope.containerOf(context, listen: false);
+    if (!await _showExitConfirmDialog(context, ref)) return false;
+    if (await _commitAndFlush(container)) return true;
+    if (!context.mounted) return false;
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('exitUnsavedTitle')),
+        content: Text(tr('exitUnsavedBody')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr('cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(tr('exitAnyway')),
+          ),
+        ],
+      ),
+    );
+    return leave ?? false;
+  }
+
+  /// 提交还开着的事务，然后把等着的保存立即写盘（不等防抖）。返回是不是都写成了
+  static Future<bool> _commitAndFlush(ProviderContainer container) {
+    // 标志从 true 变 false 就是「松手」（提交由 DocumentNotifier 监听它完成）；不经过标志、
+    // 直接 begin 的事务（曲线）由下一句提交
+    container.read(isUserDraggingSliderProvider.notifier).set(false);
+    container.read(documentProvider.notifier).commit();
+    return container.read(sidecarSyncProvider.notifier).flushAll();
+  }
+
+  /// 退出确认弹窗
   ///
   /// 返回 `true` 表示用户确认退出，`false` 表示取消
   /// 会自动检查：
   /// - 是否有正在进行的导出任务（如有则显示警告）
   /// - 用户是否勾选了「不再询问」
-  static Future<bool> showExitConfirmDialog(
+  static Future<bool> _showExitConfirmDialog(
     BuildContext context,
     WidgetRef ref,
   ) async {
@@ -121,26 +170,23 @@ class _AppExitGuardState extends ConsumerState<AppExitGuard>
     super.dispose();
   }
 
-  /// 保险（阶段 6 审查的收尾）：应用进后台时，还开着的事务先提交。拖动的控件各自负责在松手 /
-  /// 被卸载时结束事务；这里兜的是没有想到的路径：进了后台的进程随时可能被系统杀掉，
-  /// 事务里的修改不在历史里，也没有安排写 sidecar
+  /// 应用进后台（hidden：最小化、切走；paused；detached）时：还开着的事务先提交，等着的保存立即写盘。
+  /// 拖动的控件各自负责在松手 / 被卸载时结束事务，这里兜的是没有想到的路径；保存不等防抖，是因为进了后台的
+  /// 进程随时可能被冻结或杀掉（见类说明）。写盘是异步的，这里不等它：失败照平时的规则提示
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 前台 / 后台（空闲时的重活只在前台做，见 appForegroundProvider）
     ref
         .read(appForegroundProvider.notifier)
         .set(state == AppLifecycleState.resumed || state == AppLifecycleState.inactive);
-    if (state != AppLifecycleState.paused && state != AppLifecycleState.detached) return;
-    // 标志从 true 变 false 就是「松手」（提交由 DocumentNotifier 监听它完成）；不经过标志、
-    // 直接 begin 的事务（曲线）由下一句提交
-    ref.read(isUserDraggingSliderProvider.notifier).set(false);
-    ref.read(documentProvider.notifier).commit();
+    if (state == AppLifecycleState.resumed || state == AppLifecycleState.inactive) return;
+    unawaited(AppExitGuard._commitAndFlush(ProviderScope.containerOf(context, listen: false)));
   }
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
     if (!mounted) return AppExitResponse.exit;
-    final confirmed = await AppExitGuard.showExitConfirmDialog(context, ref);
+    final confirmed = await AppExitGuard.confirmExit(context, ref);
     return confirmed ? AppExitResponse.exit : AppExitResponse.cancel;
   }
 

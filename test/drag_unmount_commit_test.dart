@@ -76,15 +76,23 @@ void main() {
   EditDocument Function(EditDocument) setExposure(double v) =>
       (d) => d.copyWith(develop: d.develop.copyWith(exposure: v));
 
+  /// 等 sidecar 的写入全部完成。写入可能是在假时钟的区里开始的（应用进后台时 AppExitGuard 立即写盘）：它后面的
+  /// 步骤排在假时钟区的微任务里，要 pump 才走；文件读写是真实的异步，要 runAsync 才走。所以两边轮流推进
+  /// （pump 不带时长：假时钟不动）。只在 runAsync 里等的话，等的是一个永远走不下去的写入
+  Future<void> settled(WidgetTester tester) async {
+    var done = false;
+    c.read(sidecarSyncProvider.notifier).settle().then((_) => done = true);
+    while (!done) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump();
+    }
+  }
+
   /// 等写入完成，读磁盘上的 sidecar
   Future<Map<String, dynamic>?> onDisk(WidgetTester tester, String path) async {
-    Map<String, dynamic>? r;
-    await tester.runAsync(() async {
-      await c.read(sidecarSyncProvider.notifier).settle();
-      final f = File(SidecarService.sidecarPath(path));
-      if (f.existsSync()) r = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
-    });
-    return r;
+    await settled(tester);
+    final f = File(SidecarService.sidecarPath(path));
+    return f.existsSync() ? jsonDecode(f.readAsStringSync()) as Map<String, dynamic> : null;
   }
 
   /// [show] 为 false 时把 [child] 从树上拿掉
@@ -338,7 +346,7 @@ void main() {
         await tester.pump();
         expect(st().inTransaction, isFalse);
         expect(st().history, hasLength(3));
-        await tester.runAsync(() => c.read(sidecarSyncProvider.notifier).settle());
+        await settled(tester);
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       });
     }
