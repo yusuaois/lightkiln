@@ -70,6 +70,7 @@
 //
 // 保护：w ≤ 0、R ≤ 0、f'(ρ) → 0、rOut = 0、暗角多项式 → 0 都有下限；pow 的底数钳到 ≥ 0；取样位置钳到
 // 层的纹素中心之间，纹素下标钳到纹理内；层和纹理的尺寸下限 1。
+// 只依赖 uniform 的商不在这里除（uSrcScale 由 Dart 算好；每轴的点距写成常数）：GPU 的除法不是精确舍入的。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -262,9 +263,11 @@ void main() {
         return;
     }
 
-    // 每轴 1 或 2 个点（循环上限必须是常量）
+    // 每轴 1 或 2 个点（循环上限必须是常量）。点距 1 / n 只有 1、0.5 两个值，直接写出来，不在这里除：
+    // GPU 的除法不一定是精确舍入的（见文件头的 uSrcScale），而 n = 1 时子像素偏移必须正好是 0、
+    // 平均的权重必须正好是 1（取样点落在纹素中心，结果就是那个纹素）
     int taps = uTaps > 1.5 ? 2 : 1;
-    float n = float(taps);
+    float invN = uTaps > 1.5 ? 0.5 : 1.0;
     vec3 color = vec3(0.0);
     float cov = 0.0;
     float oob = 0.0;
@@ -272,7 +275,7 @@ void main() {
         if (a >= taps) break;
         for (int b = 0; b < 2; b++) {
             if (b >= taps) break;
-            vec2 p = fc + (vec2(float(a), float(b)) + 0.5) / n - 0.5;
+            vec2 p = fc + (vec2(float(a), float(b)) + 0.5) * invN - 0.5;
             vec2 c = toCanonical(p, valid, rOut);
             if (uMode > 0.5) {
                 // 覆盖率：C 里的预乘白色，读 alpha；没有原像的点为 0（不取样）
@@ -286,7 +289,7 @@ void main() {
         fragColor = vec4(1.0, 0.0, 1.0, 1.0);
         return;
     }
-    float inv = 1.0 / (n * n);
+    float inv = invN * invN;
     if (uMode > 0.5) {
         fragColor = vec4(clamp(cov * inv, 0.0, 1.0));
     } else {
