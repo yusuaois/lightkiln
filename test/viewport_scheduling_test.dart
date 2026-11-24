@@ -787,6 +787,35 @@ void main() {
       expect(p == null || p == CachePriority.prefetch, isTrue, reason: '预加载的条目没有被提成普通的（$p）');
     });
 
+    test('拖滑块途中不为粗一层备选中的局部调整的覆盖率（第 10 项 b）', () async {
+      final h = await harness();
+      final cache = h.container.read(renderCacheProvider);
+      final d = sampleDocs(_w, _h)['locals']!;
+      final selected = d.locals.firstWhere((l) => l.components.any((c) => c is BrushComponent));
+      h.setDoc(d);
+      h.container.read(selectedLocalIdProvider.notifier).set(selected.id);
+      h.view(zoomFor(h, d, 0));
+      await h.quiet(what: '放大、选中、空闲');
+      expect(cache.countOf(CacheKind.coverage), greaterThan(0));
+      // 拖动：粗一层的中间结果已经备好，这一段里不该再有人光栅化覆盖率
+      final puts = cache.putsOf(CacheKind.coverage);
+      h.setDragging(true);
+      EditDocument? last;
+      for (var i = 1; i <= 4; i++) {
+        last = exposed(d, 0.1 * i);
+        h.setDoc(last);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      }
+      expect(await until(() => identical(h.state.shownDoc, last)), isTrue);
+      expect(h.state.levels, {1});
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(cache.putsOf(CacheKind.coverage), puts, reason: '拖动途中按「正在画的」存了粗一层的覆盖率');
+      h.setDoc(d);
+      h.setDragging(false);
+      await h.quiet(what: '松手');
+      await h.expectShowsCurrent('松手之后');
+    });
+
     test('松手时粗一层的那一批还在画：不等它，直接按原来的层画；过时的不上屏', () async {
       final h = await harness();
       h.setDoc(doc);

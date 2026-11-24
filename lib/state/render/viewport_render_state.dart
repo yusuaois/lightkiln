@@ -418,6 +418,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       // 不需要 tile 了（缩回去之后的宽限期里）：没有人会来替换这些 tile
       if (next == null || (placed != null && next.chain != placed.chain) || comparing != _wasComparing || !fine) {
         _evictNow();
+        // 输出的几何变了：为粗一层备的中间结果一个都对不上了，不再替它们保鲜。别的修改不清——调色不改它们的键，
+        // 画一笔只改碰到的那几个 tile 的，其余的仍然要留到拖滑块的时候（6h 收尾第 3 条）；变了的那几个在下一次
+        // 空闲的备料里换掉
+        if (next == null || (placed != null && next.chain != placed.chain)) _coarseWarm = const [];
       } else {
         _markContentStale();
       }
@@ -1251,7 +1255,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _selGen++;
       return;
     }
-    final t = _target();
+    // 按静止时要显示的那一层备（不跟着拖滑块时粗一层走）：这份覆盖率是给接下来的那一笔用的，那一笔落在原来的
+    // 层上。跟着粗一层走的话，拖动途中每一批都按「正在画的」（钉住）存一块松手之后用不上的覆盖率
+    final t = _target(coarse: false);
     final lod = t?.lod ?? baseLodFor(doc, dragging: false);
     final tiles = (t?.visible ?? DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, lod).tiles).toList();
     // 同样的一次还在进行（一批 tile 画完、基层出了一帧都会来叫一次）：不重来
@@ -1372,7 +1378,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             ),
             ct.visible,
           );
-          _coarseWarm = warm.keys;
+          // 备的时候视口、文档变了（这一次预加载已经作废）：这些键是上一个视口的，不再替它们保鲜
+          // （[_onViewChanged] 刚把 [_coarseWarm] 清掉，不能再写回去）
+          if (gen == _prefetchGen) _coarseWarm = warm.keys;
           debugCoarsePrewarm = (tiles: warm.rendered, ms: sw.elapsedMilliseconds);
           keepShown();
           if (stop()) return;
