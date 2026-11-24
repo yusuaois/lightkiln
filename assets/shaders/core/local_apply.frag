@@ -10,7 +10,8 @@
 // 输入
 //   uInput     上一个节点的图（sRGB 编码，预乘 alpha = 1）
 //   uCov0..2   带纹理的组件的覆盖率（预乘白色，读 .a），与 uInput 同尺寸；FilterQuality.none。不用的绑任意图
-//   uDeveloped 调色之后的图（Tap.developed），与 uInput 同尺寸；明亮度范围组件读它。没有这种组件时绑任意图
+//   uDeveloped 调色之后的图（Tap.developed）：sRGB 编码，预乘 alpha = 1（不透明），与 uInput 同尺寸；
+//              FilterQuality.none。明亮度范围组件读它（见下「颜色空间」）。没有这种组件时绑任意图（不读）
 //   uMask、uCompOp[8]、uCompA[8]、uCompB[8]、uOutput  蒙版的折叠（见 mask_compose.frag）
 //   uDither    量化的抖动：x, y = 这个矩形左上角在输出层（这一 LOD）里的像素下标；z = 开关；w = 盐（每个局部调整
 //              不同，见 quantize8）
@@ -25,6 +26,9 @@
 // 颜色空间：调整在**线性**光里做（sRGB → 线性 → 调整 → 钳到 [0, 1] → sRGB），影调曲线在感知亮度上查表、
 // 按比例作用于线性 RGB；最后在 **sRGB 编码值**上按覆盖率混合。曝光、白平衡、饱和度、自然饱和度与 v1 的
 // develop_mask.frag 相同；影调五项从 shader 审计 E2 / E3 起改用与全局相同的单调曲线。
+// 明亮度范围（rangeMask）的亮度是 uDeveloped 的 **sRGB 编码值**的加权和（Rec. 709 的系数直接乘编码值，
+// 不转线性光）：预设的分界（0.25 / 0.5 / 0.75）、自定义范围的 lo / hi / 羽化都是编码值上的数，与界面上的
+// 明亮度范围滑块同一个刻度。
 // 坐标约定：画布像素中心 = FlutterFragCoord（S1），与各个输入的纹素一一对应（都按最近邻读）。画布是输出层的整层
 // 或其中一个矩形（tile），不缩放；解析蒙版用的 L0 位置 p = 像素中心·2^k + 原点，像素中心先吸附到 floor(p) + 0.5
 // （Impeller 上 FlutterFragCoord 差几个浮点末位，§3.5.22），同一个像素在整层和在 tile 里得到同一个 p。
