@@ -15,13 +15,14 @@
 //   uKernel     一维空间权重（离散高斯，Dart 侧归一化）：uKernel[j / 4][j % 4] = 偏移 j − uTaps 的权重，j = 0..2·uTaps；
 //               二维权重是两个方向的乘积
 //   uTaps       核的半宽 R（整数，1..7）
-//   uSigma      值域 σ：x = 色度差（Cb / Cr 的单位），y = 亮度差（编码值）；下限 1e-4
+//   uInv2s2     值域权重 exp(−d²·k) 里的 k = 1 / (2σ²)：x 对色度差（Cb / Cr 的单位），y 对亮度差（编码值）；σ 的
+//               下限 1e-4。由 Dart 算好（f32Inv2Sigma2）：只依赖 uniform 的除法不在这里做——GPU 的除法不是精确舍入的
 //   uDirect     1 = 输入是 RGB，0 = 输入是缩小过的色度 + 亮度
 // 输出      滤波后的 (Cb, Cr)，12 位（编码见 `denoise_chroma_down.frag` 的偶数列），A = 1
 //
 // 坐标约定：像素 (i, j) 覆盖 [i, i+1)；FlutterFragCoord 在 Impeller 上是插值出来的，先取 floor 得到下标（§3.5.22）。
 // 颜色空间：**sRGB 编码值**的 YCbCr（BT.709 系数），与旧的降噪相同。
-// 保护：尺寸下限 1；值域 σ 下限 1e-4；权重和为 0 时保留中心；下标钳到有效范围和纹理内；循环上限是常量 15；输出钳到 [0, 1]。
+// 保护：尺寸下限 1；值域 σ 的下限在 Dart 侧；权重和为 0 时保留中心；下标钳到有效范围和纹理内；循环上限是常量 15；输出钳到 [0, 1]。
 
 #include <flutter/runtime_effect.glsl>
 precision highp float;
@@ -30,7 +31,7 @@ uniform vec4  uInRect;
 uniform vec4  uValidRect;
 uniform vec4  uKernel[4];
 uniform float uTaps;
-uniform vec2  uSigma;
+uniform vec2  uInv2s2;
 uniform float uDirect;
 
 uniform sampler2D uImage;
@@ -77,8 +78,6 @@ vec3 fetchCell(vec2 idx) {
 void main() {
     vec2 idx = floor(FlutterFragCoord().xy);
     vec3 c0 = fetchCell(idx);
-    vec2 s = max(uSigma, vec2(1e-4));
-    vec2 inv2s2 = 1.0 / (2.0 * s * s);
     vec2 acc = vec2(0.0);
     float sumW = 0.0;
     // 下标只用循环变量和常量组成（SkSL 的 ES2 规则不允许运行时下标）
@@ -91,7 +90,7 @@ void main() {
             vec3 c = fetchCell(idx + vec2(float(i), float(j)) - uTaps);
             vec2 dc = c.yz - c0.yz;
             float dyl = c.x - c0.x;
-            float w = wx * wy * exp(-dot(dc, dc) * inv2s2.x - dyl * dyl * inv2s2.y);
+            float w = wx * wy * exp(-dot(dc, dc) * uInv2s2.x - dyl * dyl * uInv2s2.y);
             acc += c.yz * w;
             sumW += w;
         }

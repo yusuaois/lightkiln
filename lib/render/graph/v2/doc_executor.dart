@@ -2400,7 +2400,7 @@ class _Run {
     u.vec4('uValidRect', 0, 0, low.width.toDouble(), low.height.toDouble());
     u.vec4Array('uKernel', plan.chromaKernel);
     u.float('uTaps', plan.chromaTaps.toDouble());
-    u.vec2('uSigma', plan.chromaSigma.chroma, plan.chromaSigma.luma);
+    u.vec2('uInv2s2', f32Inv2Sigma2(plan.chromaSigma.chroma), f32Inv2Sigma2(plan.chromaSigma.luma));
     u.float('uDirect', direct ? 1.0 : 0.0);
     u.sampler('uImage', input);
     u.debugExpectAll(shaderUniformNames[ShaderId.denoiseChroma]!);
