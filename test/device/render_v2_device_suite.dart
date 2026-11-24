@@ -13,7 +13,8 @@
 //
 // SUITE（逗号分隔，不给时全跑）：
 //   sampler      sampler 绑定（坐标图，看 shader 读的是哪张图、哪个纹素）
-//   raster       统一光栅化器（笔尖横截面、flow < 1 累积与 Dart 参考、笔画合成）；涂抹中的示意
+//   raster       统一光栅化器（笔尖横截面、flow < 1 累积与 Dart 参考、笔画合成）；涂抹中的示意；
+//                涂抹中每帧只重画脏矩形 ≡ 从头画（阶段 7 的能力回归，S11：片元的浮点、8 位的往返要在真机上确认）
 //                （LiveStrokeRaster：连续折线、横截面）
 //   retouch      修饰层语义（仿制链、依赖分段、历史画笔、层不透明度、污点修复选源）；修复的膜插值、
 //                颜色模型（PS 式 + 色度限幅）、污点修复选源（就近、不压在瑕疵上）
@@ -65,6 +66,7 @@ import '../render/v2/pyramid_down_test.dart' as downsample;
 import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
+import '../render/v2/live_accum_capability_test.dart' as live_accum;
 import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
 import '../render/v2/mask_fold_test.dart' as mask_fold;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
@@ -143,6 +145,7 @@ void _retouch() {
 void _raster() {
   group('rasterizer', raster.main);
   group('live', live_stroke.main);
+  group('liveAccum', live_accum.main);
 }
 
 void _cache() {

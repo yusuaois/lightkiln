@@ -1,0 +1,328 @@
+// 能力回归（阶段 7 的准备，spike S11）：涂抹中每一帧只重画「这一笔还没定下来的那几块」的外包（脏矩形），
+// 画布上其余的地方沿用上一帧——松手时的画布与「从头把这一笔画完」逐位相同；途中任何一帧也与「从头画到这里」相同。
+//
+// 依据：`dab_coverage.frag` 一笔的覆盖率是按块（32 个点）依次折叠出来的，每块之后量化到 8 位；外包不含某个像素的块
+// 对它是恒等的。折线的点里，除最后两个之外都不会因为后面又来了点而改变（`StrokePolyline.of` 合并相邻点的规则只动
+// 最后保留的那个点和终点），所以点数够了的块就定下来了（[finalChunks]），之后再画多少都不变；没定下来的只有最后
+// 一两块。每帧的脏矩形 = 「上一帧还没定下来的那些点」在上一帧和这一帧里的外包之并。这一帧在脏矩形里从**已提交的
+// 覆盖率**出发把到目前为止的整笔画一遍（`StrokeRasterizer.rasterize` 的 `base` + `region`，与覆盖率缓存「接着画」
+// 是同一个入口），不在上一帧的结果上叠加（srcOver 叠两次不等于一次）。
+//
+// 这里只用公开的光栅化器接口；阶段 7 的实时累积图照这个做。也在真机上跑：
+//   fvm flutter run test/render/v2/live_accum_capability_test.dart -d <设备>
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/raster_frame.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/render/graph/intermediate_format.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/raster/stroke_rasterizer.dart';
+
+import '../../helpers/render_helpers.dart';
+
+const _w = 400, _h = 300;
+
+Future<Uint8List> _pixels(ui.Image image) async {
+  final bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  return bd!.buffer.asUint8List();
+}
+
+Future<ui.Image> _draw(int w, int h, void Function(ui.Canvas c) paint) async {
+  final rec = ui.PictureRecorder();
+  paint(ui.Canvas(rec));
+  final pic = rec.endRecording();
+  try {
+    return await rasterizePass(pic, w, h);
+  } finally {
+    pic.dispose();
+  }
+}
+
+ui.Rect _aligned(ui.Rect r) =>
+    ui.Rect.fromLTRB(r.left.floorToDouble(), r.top.floorToDouble(), r.right.ceilToDouble(), r.bottom.ceilToDouble());
+
+/// 折线有 [keptPoints] 个点时已经定下来的块数：第 k 块是点 [31k, 31k + 32)，它的点都不在最后两个里才算定下来
+@visibleForTesting
+int finalChunks(int keptPoints) => keptPoints < 34 ? 0 : (keptPoints - 34) ~/ 31 + 1;
+
+/// 涂抹中的覆盖率画布（阶段 7 实时累积图的原型）：[base] 是已提交的笔画的覆盖率，[live] 是加上正在画的这一笔之后的
+class LiveCoverage {
+  LiveCoverage(this.raster, this.frame, this.base) : live = base.clone();
+
+  final StrokeRasterizer raster;
+  final RasterFrame frame;
+  final ui.Image base;
+  ui.Image live;
+
+  StrokePolyline? _prev;
+  int _prevFinal = 0;
+
+  /// 统计：帧数、每帧脏矩形的面积、每帧的 draw 数和中间 pass 数
+  int frames = 0;
+  final areas = <double>[];
+  final draws = <int>[];
+  final midPasses = <int>[];
+
+  ui.Rect get _canvas => ui.Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble());
+
+  /// 这一笔到目前为止是 [partial]：更新 [live]。返回这一帧的脏矩形（没有可画的时为 null）
+  Future<ui.Rect?> update(Stroke partial) async {
+    if (partial.points.isEmpty) return null;
+    final line = StrokePolyline.of(partial, frame);
+    final from = 31 * _prevFinal;
+    var d = line.boundsOf(math.min(from, line.length - 1), line.length, kStrokeAaPx);
+    final p = _prev;
+    if (p != null) d = d.expandToInclude(p.boundsOf(math.min(from, p.length - 1), p.length, kStrokeAaPx));
+    _prev = line;
+    _prevFinal = finalChunks(line.length);
+    d = _aligned(d).intersect(_canvas);
+    if (d.width <= 0 || d.height <= 0) return null;
+    final w = d.width.toInt(), h = d.height.toInt();
+    final copy = ui.Paint()..blendMode = ui.BlendMode.src;
+    final baseCrop = await _draw(w, h, (c) => c.drawImage(base, -d.topLeft, copy));
+    final ui.Image patch;
+    try {
+      patch = await raster.rasterize(frame, [partial], base: baseCrop, region: d);
+    } finally {
+      baseCrop.dispose();
+    }
+    frames++;
+    areas.add(d.width * d.height);
+    draws.add(raster.debugLastDraws);
+    midPasses.add(raster.debugLastIntermediatePasses);
+    final next = await _draw(frame.width, frame.height, (c) {
+      c.drawImage(live, ui.Offset.zero, copy);
+      c.drawImage(patch, d.topLeft, copy);
+    });
+    patch.dispose();
+    live.dispose();
+    live = next;
+    return d;
+  }
+
+  void dispose() => live.dispose();
+}
+
+/// 一笔的前 [n] 个点
+Stroke _prefix(Stroke s, int n) => s.copyWith(
+  points: StrokePoints(
+    xy: Float32List.sublistView(s.points.xy, 0, 2 * n),
+    pressure: Uint8List.sublistView(s.points.pressure, 0, n),
+    dt: Uint16List.sublistView(s.points.dt, 0, n),
+  ),
+);
+
+/// 随机游走的一笔。[step]：相邻点的距离（C 像素，可以小到触发相邻点合并）；[box]：限制在这个范围里来回涂
+Stroke _walk(
+  math.Random r,
+  String id,
+  int points, {
+  required double radius,
+  double hardness = 0.7,
+  double flow = 1,
+  double opacity = 1,
+  StrokeMode mode = StrokeMode.paint,
+  PressureMapping pressure = PressureMapping.none,
+  double step = 5,
+  ui.Rect? box,
+  double scale = 1,
+}) {
+  final b = box ?? ui.Rect.fromLTWH(20, 20, _w * scale - 40, _h * scale - 40);
+  var x = b.left + r.nextDouble() * b.width, y = b.top + r.nextDouble() * b.height;
+  var th = r.nextDouble() * 2 * math.pi;
+  final pts = <Vec2>[], pr = <double>[];
+  var p = 0.2 + 0.6 * r.nextDouble();
+  for (var i = 0; i < points; i++) {
+    pts.add(Vec2(x, y));
+    pr.add(p);
+    th += (r.nextDouble() - 0.5) * 0.9;
+    final s = step * (0.2 + 1.6 * r.nextDouble());
+    x += math.cos(th) * s;
+    y += math.sin(th) * s;
+    if (x < b.left || x > b.right) {
+      th = math.pi - th;
+      x = x.clamp(b.left, b.right);
+    }
+    if (y < b.top || y > b.bottom) {
+      th = -th;
+      y = y.clamp(b.top, b.bottom);
+    }
+    p = (p + (r.nextDouble() - 0.5) * 0.25).clamp(0.02, 1.0);
+  }
+  return Stroke(
+    id: NodeId(id),
+    mode: mode,
+    radius: radius,
+    hardness: hardness,
+    flow: flow,
+    opacity: opacity,
+    pressure: pressure,
+    points: StrokePoints.fromVecs(pts, pressure01: pr),
+  );
+}
+
+List<Stroke> _committed(double scale) {
+  final r = math.Random(5);
+  return [
+    for (var i = 0; i < 12; i++)
+      _walk(
+        r,
+        's_b$i',
+        20 + r.nextInt(60),
+        radius: (6 + r.nextDouble() * 30) * scale,
+        hardness: r.nextDouble(),
+        flow: i.isEven ? 1 : 0.2 + 0.6 * r.nextDouble(),
+        opacity: 0.4 + 0.6 * r.nextDouble(),
+        mode: i % 4 == 3 ? StrokeMode.erase : StrokeMode.paint,
+        step: 6 * scale,
+        scale: scale,
+      ),
+  ];
+}
+
+typedef _Case = ({String name, Stroke Function(math.Random r, double scale) make, double scale});
+
+final _cases = <_Case>[
+  (name: '普通的一笔', scale: 1.0, make: (r, s) => _walk(r, 's_live', 180, radius: 12)),
+  (
+    name: '压力控制大小',
+    scale: 1.0,
+    make: (r, s) => _walk(r, 's_live', 200, radius: 16, pressure: const PressureMapping(size: true, minSize: 0.2)),
+  ),
+  (
+    name: '流量 < 1，压力控制大小和流量',
+    scale: 1.0,
+    make: (r, s) => _walk(
+      r, 's_live', 220, //
+      radius: 18, hardness: 0.4, flow: 0.35, pressure: const PressureMapping(size: true, flow: true, minSize: 0.3),
+    ),
+  ),
+  (
+    name: '擦除、不透明度 0.6、软边',
+    scale: 1.0,
+    make: (r, s) => _walk(r, 's_live', 160, radius: 22, hardness: 0.15, opacity: 0.6, mode: StrokeMode.erase),
+  ),
+  (
+    name: '在一小块地方来回涂 600 个点（很多块叠在一起）',
+    scale: 1.0,
+    make: (r, s) => _walk(
+      r, 's_live', 600, //
+      radius: 20, flow: 0.5, step: 4, box: const ui.Rect.fromLTWH(150, 100, 90, 70),
+      pressure: const PressureMapping(flow: true),
+    ),
+  ),
+  (
+    name: '点很密（相邻点被合并），画布是一半的分辨率',
+    scale: 2.0,
+    make: (r, s) => _walk(r, 's_live', 900, radius: 14, step: 0.35, scale: s, pressure: const PressureMapping(size: true)),
+  ),
+  (
+    name: '笔尖比画布上的区域还大',
+    scale: 1.0,
+    make: (r, s) => _walk(r, 's_live', 150, radius: 90, hardness: 0.3, flow: 0.6, step: 8),
+  ),
+  (
+    name: '画布是两倍的分辨率（点稀）',
+    scale: 0.5,
+    make: (r, s) => _walk(r, 's_live', 120, radius: 9, step: 4, scale: s, pressure: const PressureMapping(size: true, flow: true)),
+  ),
+];
+
+void main() {
+  late ShaderRegistry shaders;
+
+  setUpAll(() async {
+    shaders = await loadShaderRegistry();
+  });
+
+  test('finalChunks：点数与定下来的块数', () {
+    expect(finalChunks(1), 0);
+    expect(finalChunks(33), 0);
+    expect(finalChunks(34), 1); // 第 0 块 [0, 32)：32 ≤ 34 − 2
+    expect(finalChunks(64), 1);
+    expect(finalChunks(65), 2); // 第 1 块 [31, 63)：63 ≤ 65 − 2
+    // 定下来的块在更长的折线里点不变：对随机的一笔逐个前缀核对
+    final r = math.Random(3);
+    final s = _walk(r, 's', 400, radius: 5, step: 0.3);
+    final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
+    final full = StrokePolyline.of(s, frame);
+    for (var n = 1; n <= 400; n += 3) {
+      final line = StrokePolyline.of(_prefix(s, n), frame);
+      final stable = 31 * finalChunks(line.length) + (finalChunks(line.length) > 0 ? 1 : 0);
+      for (var i = 0; i < stable; i++) {
+        expect(line.x[i], full.x[i], reason: '前 $n 个点，折线的第 $i 个点');
+        expect(line.y[i], full.y[i]);
+        expect(line.r[i], full.r[i]);
+        expect(line.logFlow[i], full.logFlow[i]);
+      }
+    }
+  });
+
+  for (final cs in _cases) {
+    test('每帧只重画脏矩形 ≡ 从头画：${cs.name}', () async {
+      final raster = StrokeRasterizer(shaders);
+      final frame = RasterFrame.covering(_w * cs.scale, _h * cs.scale, _w, _h);
+      final committed = _committed(cs.scale);
+      final base = await raster.rasterize(frame, committed);
+      final stats = <String, Object?>{'case': cs.name};
+      try {
+        for (final seed in [1, 2, 3]) {
+          final r = math.Random(100 + seed);
+          final stroke = cs.make(r, cs.scale);
+          final n = stroke.points.length;
+          final live = LiveCoverage(raster, frame, base);
+          try {
+            var have = 0, frameNo = 0;
+            while (have < n) {
+              // 每帧来 1–7 个点（120 Hz 的输入对 60 Hz 的帧是 2 个；卡一下就是好几个）
+              have = math.min(n, have + 1 + r.nextInt(7));
+              await live.update(_prefix(stroke, have));
+              frameNo++;
+              if (frameNo % 9 == 0 || have == n) {
+                // 这一帧的画布 ≡ 从头画到这里（已提交的笔画 + 这一笔的前 have 个点）
+                final scratch = await raster.rasterize(frame, [...committed, _prefix(stroke, have)]);
+                final a = await _pixels(live.live), b = await _pixels(scratch);
+                scratch.dispose();
+                expect(listEquals(a, b), isTrue, reason: '${cs.name}，种子 $seed，第 $frameNo 帧（$have / $n 个点）');
+              }
+            }
+            // 点不再来：再更新一次不改变画布
+            final before = await _pixels(live.live);
+            await live.update(stroke);
+            expect(listEquals(before, await _pixels(live.live)), isTrue, reason: '${cs.name}：重复更新');
+            // 与「在已提交的覆盖率上接着画整笔」也相同（覆盖率缓存的做法）
+            final cont = await raster.rasterize(frame, [stroke], base: base);
+            expect(listEquals(before, await _pixels(cont)), isTrue, reason: '${cs.name}：base 接着画');
+            cont.dispose();
+            if (seed == 1) {
+              final sorted = [...live.areas]..sort();
+              stats.addAll({
+                'points': n,
+                'frames': live.frames,
+                'dirtyPx_p50': sorted[sorted.length ~/ 2].round(),
+                'dirtyPx_max': sorted.last.round(),
+                'draws_max': live.draws.reduce(math.max),
+                'draws_mean': double.parse((live.draws.reduce((a, b) => a + b) / live.draws.length).toStringAsFixed(2)),
+                'midPasses_max': live.midPasses.reduce(math.max),
+                'midPasses_total': live.midPasses.reduce((a, b) => a + b),
+              });
+            }
+          } finally {
+            live.dispose();
+          }
+        }
+      } finally {
+        base.dispose();
+      }
+      // ignore: avoid_print
+      print('S11CAP|${jsonEncode(stats)}');
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  }
+}
