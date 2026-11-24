@@ -188,10 +188,12 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
 
   void _swapHeld(ui.Image newImage, [SourcePixels? newPixels]) {
     final old = _held;
+    // 先放掉旧的像素（[_dropPixels] 把它从 [_held]——这时还是旧图——上摘下来），再换图。原来先换了图：
+    // 摘的时候看的是新图，旧图上一直挂着已经放手的像素
+    _dropPixels(keep: newPixels);
     _held = newImage;
     // 正在显示的这一张缓存不释放（淘汰它只是交还给这里）
     _cache.setInUse(newImage);
-    _dropPixels(keep: newPixels);
     _heldPixels = newPixels;
     if (old != null && !identical(old, newImage)) _scheduleDispose(old);
   }

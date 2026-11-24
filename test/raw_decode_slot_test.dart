@@ -324,6 +324,27 @@ void main() {
     expect(slot.busy, isFalse);
   });
 
+  // ── ImageNotifier 后台解码的几个小问题（阶段 6 审查的收尾，第 14 项 d / e / f；桌面的分支：不限名额）──
+
+  test('PPG → AHD 换图：旧的缩小图上不再挂着已经放手的像素（第 14 项 d）', () async {
+    RawDecodeSlot.enabled = false;
+    upgradeRawToAhd = true;
+    pixelReloadIdle = null;
+    fake.ms = 40;
+    await select(raw('a'));
+    await until(() => st()?.path == raw('a') && st()?.pixels != null, 'a 的 PPG 出图');
+    final ppgImage = st()!.uiImage, ppgPixels = st()!.pixels!;
+    expect(st()!.demosaic, Demosaic.ppg);
+    expect(identical(SourcePixels.of(ppgImage), ppgPixels), isTrue);
+    // 有一次渲染正拿着 PPG 的像素（换图的那一刻它们还没有真的释放）
+    ppgPixels.retain();
+    addTearDown(ppgPixels.release);
+    await until(() => st()?.demosaic == Demosaic.ahd, '换成 AHD', ms: 8000);
+    expect(identical(st()!.uiImage, ppgImage), isFalse);
+    expect(SourcePixels.of(st()!.uiImage), isNotNull);
+    expect(SourcePixels.of(ppgImage), isNull, reason: 'ImageNotifier 已经放手的像素要从旧图上摘下来');
+  });
+
   test('Exporter.exportDocument 的解码走同一个名额', () async {
     final shaders = await loadShaderRegistry();
     final dir = await Directory.systemTemp.createTemp('e4pix_slot_export_');
