@@ -43,6 +43,9 @@ class _FakeDecoder {
   final log = <String>[];
   final ahd = <bool>[];
 
+  /// 这一次解码以出错结束（不是取消）
+  bool Function(String name, bool ahd)? fails;
+
   ({Future<RawFullDecoded> result, void Function() cancel}) call(String path, {required bool ahd}) {
     final name = p.basename(path);
     inFlight++;
@@ -67,6 +70,11 @@ class _FakeDecoder {
         }
       }
       inFlight--;
+      if (fails?.call(name, ahd) ?? false) {
+        log.add('出错 $name');
+        done.completeError(StateError('假的解码错误'));
+        return;
+      }
       finished++;
       log.add('解完 $name');
       done.complete((pixels: SourcePixels.copyOf(_bytes(), _w, _h), metadata: ImageLoader.emptyMetadata));
@@ -343,6 +351,22 @@ void main() {
     expect(identical(st()!.uiImage, ppgImage), isFalse);
     expect(SourcePixels.of(st()!.uiImage), isNotNull);
     expect(SourcePixels.of(ppgImage), isNull, reason: 'ImageNotifier 已经放手的像素要从旧图上摘下来');
+  });
+
+  test('后台取回像素的 PPG 解码出错（不是取消）：不接着安排 AHD（第 14 项 e）', () async {
+    RawDecodeSlot.enabled = false;
+    upgradeRawToAhd = true;
+    pixelReloadIdle = null;
+    fake.ms = 40;
+    fake.fails = (name, ahd) => !ahd;
+    await cached('r');
+    await select(raw('r'));
+    await until(() => fake.log.contains('出错 r.ARW'), 'PPG 解码出错');
+    // AHD 本来在 1.5 s 之后开始
+    await _wait(kAhdUpgradeDelay.inMilliseconds + 500);
+    expect(fake.ahd.where((a) => a), isEmpty, reason: 'PPG 没解出来：不该再解一次 AHD（${fake.log}）');
+    expect(st()!.pixels, isNull);
+    expect(st()!.path, raw('r'), reason: '缩小图照常显示着');
   });
 
   test('Exporter.exportDocument 的解码走同一个名额', () async {

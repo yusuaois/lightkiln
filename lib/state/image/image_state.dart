@@ -317,8 +317,11 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
   }) {
     final done = Completer<void>();
     () async {
+      // 这一次真的把像素换上去了
+      var loaded = false;
       try {
         if (delay > Duration.zero) await Future<void>.delayed(delay);
+        loaded = false;
         ({SourcePixels pixels, ui.Image? image, RawMetadata metadata, Duration decode, Duration convert})? decoded;
         while (decoded == null) {
           if (idle != null) await _idleOrWanted(gen, idle);
@@ -373,6 +376,7 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
             demosaic: ahd ? Demosaic.ahd : Demosaic.ppg,
           ),
         );
+        loaded = true;
       } on RawDecodeCancelled {
         // 换图了
       } catch (e) {
@@ -380,8 +384,9 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
       } finally {
         done.complete();
       }
-      // PPG 的像素到了：接着换 AHD
-      if (!ahd && upgradeRawToAhd && gen == _generation) {
+      // PPG 的像素到了：接着换 AHD。PPG 没解出来（出错：文件读不了、不支持的压缩格式……）就不接——原来照样
+      // 安排，同一个文件再白解一次全尺寸
+      if (loaded && !ahd && upgradeRawToAhd && gen == _generation) {
         unawaited(_loadInBackground(path, gen, ahd: true, delay: kAhdUpgradeDelay));
       }
     }();
