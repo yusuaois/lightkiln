@@ -24,6 +24,8 @@ import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/hsl_bands.dart';
 import 'package:e4pix/render/dither.dart';
+import 'package:e4pix/render/export/exporter.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
@@ -163,6 +165,84 @@ void main() {
       }
     }
     expect(changedRed, greaterThan(gw * gh ~/ 4), reason: '红色应当被 HSL 改动（否则上面的比较量不到东西）');
+  });
+
+  // 阶段 6 审查的收尾，第 13 项。没有编辑过的文档只跑 warp（中性的调色不跑），warp 在图像模式下量化时带抖动：
+  // 取样点正好落在纹素中心时结果就是那个纹素，不变。「正好」靠的是 geometry_warp.frag 里
+  // `(c − 原点) * (texels / size)`：没有几何时 texels = size，商是 1。把除法做成 a·rcp(b) 的 GPU 上，对一部分
+  // 尺寸（例如 6048、4024、7952）rcp 再乘回去不是 1（差一个 ulp）：位置在几千像素处偏万分之几个像素，高反差的
+  // 边缘上双线性的结果偏离整数级百分之几级，超过抖动留的 1/64 级，就有像素被翻 ±1 级。主机的软件光栅化器、
+  // 做精确除法的 GPU 上不会出现：这个用例要在真机上看（设备套件的 dither 组）
+  group('① 补：没有编辑过的文档在这些层宽上逐位等于源图（1:1 的 tile 和导出）', () {
+    /// 黑白相间（每个像素与四邻都差 255）的图
+    Future<ui.Image> checker(int w, int h) {
+      final px = Uint8List(w * h * 4);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final v = ((x ^ y) & 1) == 0 ? 0 : 255;
+          final i = (y * w + x) * 4;
+          px[i] = v;
+          px[i + 1] = v;
+          px[i + 2] = v;
+          px[i + 3] = 255;
+        }
+      }
+      final c = Completer<ui.Image>();
+      ui.decodeImageFromPixels(px, w, h, ui.PixelFormat.rgba8888, c.complete);
+      return c.future;
+    }
+
+    // 审查点名的三个宽度，各作一次层宽、一次层高（另一边 520：够两排 tile，不占多少显存）
+    for (final (w, h) in const [(6048, 520), (4024, 520), (7952, 520), (520, 6048), (520, 4024), (520, 7952)]) {
+      test('$w × $h', () async {
+        final image = await checker(w, h);
+        addTearDown(image.dispose);
+        final src = await _bytes(image);
+        final info = sourceOf(w, h);
+        final source = CanonicalSource(image, info);
+        final doc = EditDocument(source: info);
+        // 没有编辑过的文档跑的就是 warp 这一个 pass
+        final manifest = DocRenderExecutor.plan(doc, DocPurpose.viewport, outputLod: 0);
+        expect(manifest.nodes.map((n) => n.kind), contains(DocNodeKind.geometryWarp));
+
+        // 1:1 的 tile（按 tile 渲染：视口放大到 1:1 时看到的）
+        final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+        final tiles = <TileId, ui.Image>{};
+        final ex = DocRenderExecutor(shaders);
+        await ex.renderTiles(request(doc, source), layer.tiles, (id, img) => tiles[id] = img);
+        expect(ex.debugRunsOf(DocNodeKind.geometryWarp), tiles.length, reason: '每个 tile 跑一次 warp（它没有被当成恒等跳过）');
+        var bad = 0;
+        (int, int, int, int)? first;
+        for (final e in tiles.entries) {
+          final r = layer.rectOf(e.key);
+          final t = await _bytes(e.value);
+          e.value.dispose();
+          for (var y = 0; y < r.height; y++) {
+            for (var x = 0; x < r.width; x++) {
+              final a = ((r.top + y) * w + r.left + x) * 4, b = (y * r.width + x) * 4;
+              if (src[a] != t[b] || src[a + 1] != t[b + 1] || src[a + 2] != t[b + 2]) {
+                bad++;
+                first ??= (r.left + x, r.top + y, src[a], t[b]);
+              }
+            }
+          }
+        }
+        expect(bad, 0, reason: '1:1 的 tile 有 $bad 个像素与源图不同；第一个：$first（x, y, 源图, 渲染）');
+
+        // 导出（逐块）
+        final out = await Exporter.renderPixels(shaders: shaders, document: doc, source: source);
+        try {
+          final px = out.pixels.bytes;
+          var diff = 0;
+          for (var i = 0; i < src.length; i += 4) {
+            if (src[i] != px[i] || src[i + 1] != px[i + 1] || src[i + 2] != px[i + 2]) diff++;
+          }
+          expect(diff, 0, reason: '导出有 $diff 个像素与源图不同');
+        } finally {
+          out.pixels.dispose();
+        }
+      });
+    }
   });
 
   test('② 层级缩小：整数级不变，其余只取相邻两级、取上一级的比例 ≈ 小数部分；抖动之间不相关', () async {
