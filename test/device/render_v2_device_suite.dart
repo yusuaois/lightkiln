@@ -27,7 +27,8 @@
 //                （真机上默认开着 Android 的内存下限）
 //   develop      调色的绝对语义：HSL 只作用于有颜色的像素、暗角在线性光里补偿、影调曲线（uniform 数组查表）
 //                与 Dart 的 ToneCurve 逐像素相同；锐化只改亮度、过冲有上界、频率响应与核一致，两个 pass 逐步对 Dart 的
-//                参照（3×3 晕边限制的循环在 2304FPN6DC 上要对着整数的参照核对，见 sharpen_reference_test）；颜色降噪没有网格、
+//                参照（3×3 晕边限制的循环在 2304FPN6DC 上要对着整数的参照核对，见 sharpen_reference_test）；降噪的三个 pass 同样
+//                逐步对参照（denoise_reference_test）；颜色降噪没有网格、
 //                彩色边缘不渗、渐变上没有台阶（阶段 6 子步骤 e：新的 pass 把 16 / 12 位拆进 8 位通道，要在 Impeller
 //                上确认写进去、读出来不变）
 //   rasterApi    中间纹理的栅化方式：toImageSync 与 toImage 的结果逐字节相同、渲染后没有残留的 shader、
@@ -60,6 +61,7 @@ import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
 import '../render/v2/denoise_from_full_test.dart' as denoise_from_full;
+import '../render/v2/denoise_reference_test.dart' as denoise_reference;
 import '../render/v2/denoise_test.dart' as denoise;
 import '../render/v2/dither_test.dart' as dither;
 import '../render/v2/gpu_pacer_test.dart' as gpu_pacer;
@@ -137,6 +139,8 @@ void _develop() {
   // 两个 pass 逐步对 Dart 的参照、3×3 的循环对整数的最大 / 最小值（阶段 7a 之前的核查：手机的 GPU 编译器）
   group('sharpenReference', sharpen_reference.main);
   group('denoise', denoise.main);
+  // 三个 pass 逐步对 Dart 的参照（f = 4 / 2 / 1；产品里窗口最大的循环，要在 2304FPN6DC 上对着独立的参照核对）
+  group('denoiseReference', denoise_reference.main);
 }
 
 void _retouch() {
