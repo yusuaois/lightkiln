@@ -7,7 +7,9 @@
 //   改数量 / 反相 / 参数 / 开关、改组件的运算 / 不透明度 / 开关、拖渐变的手柄；
 //   修饰：加仿制 / 修复 / 污点修复（含还没有源点的）/ 历史画笔、删一笔、改偏移、层的不透明度和开关、存快照；
 //   几何：裁剪、拉直、旋转 90°、翻转、透视、镜头（畸变 / 色差 / 暗角）；
-//   撤销 / 重做（回到历史里的任何一份文档）；缩放（换 LOD）、平移（换可见的 tile）。
+//   撤销 / 重做（回到历史里的任何一份文档）；缩放（换 LOD）、平移（换可见的 tile）；
+//   实时的一笔（阶段 7b）：在可见的 tile 上开实时会话（目标的图随机地给 / 不给），随机分帧，随机提交 / 放弃——
+//   提交时会话按提交后的文档的键往缓存里放的东西，由下面的比较兜着。
 // 然后用同一个带缓存的执行器（缓存跨步骤留着）渲染当前可见的 tile，隔几步再渲染一次整图预览、一次蒙版显示
 // （它们与 tile 共用同一个缓存），与新的、不带缓存的执行器逐位比较。
 //
@@ -34,6 +36,7 @@ import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/live_strokes.dart';
 import '../../helpers/random_session.dart';
 import '../../helpers/render_helpers.dart';
 
@@ -92,7 +95,7 @@ void main() {
     addTearDown(cache.clear);
     final ex = DocRenderExecutor(shaders, cache: cache);
     final plain = DocRenderExecutor(shaders);
-    var tilesCompared = 0, wholes = 0, masks = 0;
+    var tilesCompared = 0, wholes = 0, masks = 0, lives = 0;
 
     String where(int i) => '种子 $seed，第 $i 步（${s.log.isEmpty ? '开始' : s.log.last}）\n最近的操作：${s.log.skip(math.max(0, s.log.length - 12)).join(' → ')}';
 
@@ -129,8 +132,54 @@ void main() {
       }
     }
 
+    /// 实时的一笔：返回 false = 这份文档没有画笔组件，没有做
+    Future<bool> liveStroke() async {
+      final at = s.brushTarget();
+      if (at == null) return false;
+      final p = placeInto(at.local, at.comp);
+      final ids = s.visible();
+      final layer = DocRenderExecutor.outputLayer(s.doc, DocPurpose.viewport, s.lod);
+      final req = DocRenderRequest(document: s.doc, purpose: DocPurpose.viewport, source: source, outputLod: s.lod);
+      // 目标上现在的图：都给 / 给一半 / 都不给（没有图的目标由会话整块画出来）
+      final images = <TileId, ui.Image>{};
+      final give = s.rnd.nextInt(3);
+      if (give < 2) await ex.renderTiles(req, ids, (id, img) => images[id] = img);
+      final LiveSession session;
+      try {
+        session = await ex.beginLive(
+          req,
+          apply: p.apply,
+          targets: [
+            for (final id in ids) LiveTarget(layer.rectOf(id), image: give == 0 || id.ix.isEven ? images[id] : null),
+          ],
+        );
+      } finally {
+        for (final img in images.values) {
+          img.dispose();
+        }
+      }
+      final points = 3 + s.rnd.nextInt(44);
+      final stroke = s.liveStroke(points);
+      for (var n = 0; n < points;) {
+        n = math.min(points, n + 1 + s.rnd.nextInt(15));
+        (await session.update(strokePrefix(stroke, n)))?.dispose();
+      }
+      if (s.rnd.nextInt(4) == 0) {
+        session.cancel();
+        s.log.add('实时的一笔：放弃');
+        return true;
+      }
+      final fin = strokeCommitted(stroke);
+      final promo = await session.commit(fin);
+      await promo.coverageStored;
+      promo.dispose();
+      lives++;
+      s.commit('实时的一笔（$points 点，晋升 ${promo.finals.length} 个 tile）', p.apply(s.doc, fin));
+      return true;
+    }
+
     for (var i = 0; i <= _steps; i++) {
-      if (i > 0) s.step();
+      if (i > 0 && !(s.rnd.nextInt(6) == 0 && await liveStroke())) s.step();
       // 模拟内存：偶尔掉到「不让变大」「清空」以下，再恢复
       avail = switch (s.rnd.nextInt(12)) {
         0 => 1800 << 20,
@@ -170,7 +219,7 @@ void main() {
     }
     // ignore: avoid_print
     print(
-      '种子 $seed：$_steps 步，比了 $tilesCompared 个 tile、$wholes 次整图、$masks 次蒙版显示；'
+      '种子 $seed：$_steps 步（其中实时的一笔提交了 $lives 次），比了 $tilesCompared 个 tile、$wholes 次整图、$masks 次蒙版显示；'
       '缓存 ${cache.length} 项 ${(cache.bytes / (1 << 20)).toStringAsFixed(1)} MB，'
       '命中 ${cache.hits}，淘汰 ${cache.evictions}，内存下限拒绝 ${cache.refusedByMemory} / 清空 ${cache.clearedByMemory}',
     );

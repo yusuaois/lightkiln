@@ -445,6 +445,14 @@ abstract final class DocGraphBuilder {
   static bool _renderable(RetouchStroke s, EditDocument doc) =>
       retouchRuntimeFor(s.toolId)?.canRender(s, doc) ?? false;
 
+  /// [local] 的效果进不进渲染图：开着、数量大于 0、是参数效果而且参数不全是中性的。不进图的局部调整画上去画面
+  /// 逐位不变（它的蒙版只在蒙版显示时渲染）——「这个局部调整现在是不是中性的」只有这一个判断，界面也用它
+  /// （阶段 7b：效果是中性的时候涂抹中临时显示蒙版提示）
+  static bool localApplies(LocalAdjustment local) {
+    final effect = local.effect;
+    return local.enabled && local.amount > 0 && effect is ParamsEffect && !effect.params.isNeutral;
+  }
+
   /// 局部调整的生效位置只在这里决定（现在：develop 之后、锐化之前，`LocalStage.postDevelop`）
   static void _placeLocals(
     EditDocument doc,
@@ -458,10 +466,7 @@ abstract final class DocGraphBuilder {
       final shown = local.id == maskLocal;
       // 5b 只有参数效果；H2（HistoryRestoreEffect）的节点在阶段 6b，读不懂的效果禁用
       final effect = local.effect;
-      final applies = local.enabled &&
-          local.amount > 0 &&
-          effect is ParamsEffect &&
-          !effect.params.isNeutral;
+      final applies = localApplies(local);
       if (!applies && !shown) continue;
       final enabled = [
         for (final c in local.components)
@@ -491,7 +496,7 @@ abstract final class DocGraphBuilder {
       }
       nodes.add(MaskComposeNode(local, comps));
       maskEnd[local.id] = nodes.length;
-      if (applies) nodes.add(LocalApplyNode(local, effect));
+      if (applies && effect is ParamsEffect) nodes.add(LocalApplyNode(local, effect));
     }
   }
 

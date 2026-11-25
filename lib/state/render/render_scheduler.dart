@@ -7,7 +7,8 @@ import '../../render/graph/gpu_pacer.dart';
 import '../../utils/monotonic.dart';
 import '../interaction_state.dart';
 
-/// 渲染任务的优先级，低 → 高（阶段 6 子步骤 h）：可见的 tile > 整图预览 > 直方图、缩略图 > 预加载
+/// 渲染任务的优先级，低 → 高（阶段 6 子步骤 h）：可见的 tile > 整图预览 > 直方图、缩略图 > 预加载；
+/// 阶段 7b 在最上面加了涂抹中的实时会话
 enum RenderLane {
   /// 还没有人看的工作：预加载（视口外一圈的 tile、源图区域、细一层的层级）、被 tile 完全盖住的整图预览
   prefetch,
@@ -20,6 +21,10 @@ enum RenderLane {
 
   /// 视口里看得见的 tile
   visible,
+
+  /// 涂抹中的实时会话（阶段 7b，`ViewportRenderNotifier` 的 live*）：从落笔到这一笔晋升完。它每帧的 pass 很小、
+  /// 不等提交，别的渲染（上一笔之后的补齐、直方图、还没画完的 tile）在检查点上给它让路
+  live,
 }
 
 /// 渲染调度（阶段 6 子步骤 h）：几个各自为政的渲染循环（可见的 tile、整图预览、预加载、直方图……）之间的
@@ -63,9 +68,12 @@ final class RenderScheduler {
   /// 用户正在画一笔 / 拖滑块
   bool get interacting => _interactions > 0 || _dragging;
 
-  /// 现在可以做预加载这一类「没有人在等」的工作：没有交互，也没有可见的 tile、整图预览在画
+  /// 现在可以做预加载这一类「没有人在等」的工作：没有交互，也没有实时会话、可见的 tile、整图预览在画
   bool get canPrefetch =>
-      !interacting && _running[RenderLane.visible.index] == 0 && _running[RenderLane.preview.index] == 0;
+      !interacting &&
+      _running[RenderLane.live.index] == 0 &&
+      _running[RenderLane.visible.index] == 0 &&
+      _running[RenderLane.preview.index] == 0;
 
   /// 还没有结束的任务数（测试：全部静止之后应当是 0）
   @visibleForTesting
@@ -87,7 +95,9 @@ final class RenderScheduler {
     _running[lane.index]--;
     assert(_running[lane.index] >= 0);
     if (lane.index >= RenderLane.preview.index) _touchBusy();
-    if (lane.index > RenderLane.prefetch.index) {
+    // 实时会话结束时没有新的画面要上屏（晋升出来的与涂抹中最后一帧是同样的像素），不用让别的等：等着的
+    // （上一笔之后的补齐、直方图、蒙版提示）马上接着做
+    if (lane.index > RenderLane.prefetch.index && lane != RenderLane.live) {
       // 它的结果要上屏：比它低的先等一等（[kPresentGrace]）
       final now = monotonicNow();
       if (now > _graceUntil || lane.index >= _graceLane.index) {
@@ -142,6 +152,7 @@ final class RenderScheduler {
   /// 这时来的操作（平移、改参数）要等的是已经提交给 GPU 的那些，越少越好，而它们自己慢一点没有人在等
   void _applyBacklog() {
     final wanted =
+        _running[RenderLane.live.index] > 0 ||
         _running[RenderLane.visible.index] > 0 ||
         _running[RenderLane.preview.index] > 0 ||
         _running[RenderLane.background.index] > 0;

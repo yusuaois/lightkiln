@@ -4,7 +4,9 @@
 // 真的执行器和渲染缓存。对一份文档做随机的序列，每一步随机做一件事：
 //   编辑（调色、降噪 / 锐化、画笔、局部调整、修饰、几何、撤销 / 重做——与缓存的随机测试同一套）；
 //   缩放（换显示的层）、平移（换可见的 tile）；
-//   拖滑块（拖动途中连着改几次，松手）；画笔交互（落下 … 抬起，期间预加载让路）。
+//   拖滑块（拖动途中连着改几次，松手）；画笔交互（落下 … 抬起，期间预加载让路）；
+//   实时的一笔（阶段 7b）：落下、随机分帧（有的帧不等它算完）、途中偶尔改视口 / 改调色，然后提交、放弃，或者
+//   提交之后马上撤销。
 // 每一步之后随机地：不等（上一步还没渲染完就做下一步）、等一小会儿（渲染到一半）、或者等到全部静止。
 // 断言：
 //   ① 静止之后的画面（基层 + 视口里的 tile）与不带缓存的冷渲染**逐位相同**——被打断、过时的结果没有上屏，
@@ -30,6 +32,7 @@ import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
 
 import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/live_strokes.dart';
 import '../../helpers/random_session.dart';
 import '../../helpers/viewport_harness.dart';
 
@@ -98,7 +101,7 @@ void main() {
     final rnd = math.Random(seed * 7919 + 1);
     var zoom = 1.0;
     var center = const Offset(0.5, 0.5);
-    var interrupted = 0, checked = 0, maxTiles = 0;
+    var interrupted = 0, checked = 0, maxTiles = 0, lives = 0;
 
     String where(int i) =>
         '种子 $seed，第 $i 步（${s.log.isEmpty ? '开始' : s.log.last}）\n'
@@ -121,9 +124,71 @@ void main() {
       checked++;
     }
 
+    /// 实时的一笔：返回 false = 这份文档没有画笔组件，没有做
+    Future<bool> liveStroke() async {
+      final at = s.brushTarget();
+      if (at == null) return false;
+      final intent = LiveBrushIntent(placeInto(at.local, at.comp));
+      // 有时提前备（选中了画笔、过了一会儿才落笔），有时落笔时现开
+      if (rnd.nextBool()) {
+        h.notifier.liveArm(intent);
+        await Future<void>.delayed(Duration(milliseconds: rnd.nextInt(120)));
+      }
+      h.scheduler.interactionBegan();
+      final p = h.notifier.liveStart(intent);
+      final points = 3 + rnd.nextInt(44);
+      final stroke = s.liveStroke(points);
+      for (var k = 0; k < points;) {
+        k = math.min(points, k + 1 + rnd.nextInt(12));
+        h.notifier.liveUpdate(strokePrefix(stroke, k));
+        // 一帧；有时等它算完，有时下一个点接着就来
+        if (rnd.nextInt(3) == 0) {
+          await h.liveFrame();
+        } else {
+          await pumpFrame();
+          await Future<void>.delayed(Duration(milliseconds: rnd.nextInt(25)));
+        }
+        final e = rnd.nextInt(30);
+        if (e == 0) {
+          // 途中视口变了
+          zoom = const [1.0, 2.0, 4.0][rnd.nextInt(3)];
+          center = Offset(0.2 + 0.6 * rnd.nextDouble(), 0.2 + 0.6 * rnd.nextDouble());
+          s.log.add('涂抹中缩放 ×$zoom');
+          h.view(zoom, center);
+        } else if (e == 1) {
+          // 途中文档变了（别处改了调色）
+          s.commit('涂抹中改调色', s.doc.copyWith(develop: s.doc.develop.copyWith(exposure: s.doc.develop.exposure + 0.07)));
+          h.setDoc(s.doc);
+        }
+      }
+      final end = rnd.nextInt(10);
+      if (end < 2) {
+        h.notifier.liveCancel();
+        s.log.add('实时的一笔：放弃');
+      } else {
+        final fin = strokeCommitted(stroke);
+        h.notifier.liveCommit(fin);
+        s.commit('实时的一笔（$points 点）', p.apply(s.doc, fin));
+        h.setDoc(s.doc);
+        lives++;
+        if (end == 2) {
+          // 提交之后马上撤销
+          s.at -= 1;
+          s.doc = s.history[s.at];
+          s.log.add('马上撤销');
+          h.setDoc(s.doc);
+        }
+      }
+      h.scheduler.interactionEnded();
+      if (rnd.nextInt(4) == 0) h.notifier.liveArm(null);
+      return true;
+    }
+
     for (var i = 1; i <= _steps; i++) {
       final n = rnd.nextInt(100);
-      if (n < 52) {
+      if (n < 12 && await liveStroke()) {
+        // 实时的一笔
+      } else if (n < 52) {
         final before = s.doc;
         s.step();
         if (!identical(s.doc, before)) h.setDoc(s.doc);
@@ -185,7 +250,8 @@ void main() {
     expect(live.created, greaterThan(100));
     expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放（一共建过 ${live.created} 个）\n${live.describe()}');
     // ignore: avoid_print
-    print('种子 $seed：$_steps 步，其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，画面上最多 $maxTiles 个 tile；'
+    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
+        '画面上最多 $maxTiles 个 tile；'
         '建过 ${live.created} 个图句柄');
   }
 

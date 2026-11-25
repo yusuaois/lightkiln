@@ -22,6 +22,136 @@ import '../../utils/monotonic.dart';
 import '../../utils/shader_pass_util.dart';
 import '../providers.dart';
 
+/// 画笔工具现在指着哪里（局部调整的 overlay 报给 [ViewportRenderNotifier.liveArm] / `liveStart`，阶段 7b）
+@immutable
+class LiveBrushIntent {
+  /// 现在画一笔会落在哪里
+  final BrushStrokePlacement placement;
+
+  /// 涂抹中要逐帧更新的蒙版提示；不显示蒙版提示时为 null
+  final LiveMaskTarget? mask;
+
+  const LiveBrushIntent(this.placement, {this.mask});
+}
+
+/// 蒙版提示的那一张整图（7d 之前它由局部调整的 overlay 自己渲染：`DocPurpose.maskView`，整图）
+@immutable
+class LiveMaskTarget {
+  final NodeId local;
+
+  /// 那张图的输出 LOD
+  final int lod;
+
+  /// overlay 现在手里的那一张和它的内容键（`DocRenderResult.contentKey`）；没有时返回 null（实时会话自己画
+  /// 出来）。要用的时候才取（开会话时）：那一张会被 overlay 换掉、释放，记着句柄的话可能已经失效。键与落笔前的
+  /// 文档的对不上的图不会被当成底
+  final ({ui.Image image, int key})? Function()? current;
+
+  const LiveMaskTarget(this.local, this.lod, {this.current});
+}
+
+class _LiveTargetSpec {
+  final TileRect rect;
+
+  /// tile 目标是哪个 tile；整层的目标为 null
+  final TileId? id;
+  final ui.Image? image;
+  final int? key;
+  const _LiveTargetSpec(this.rect, this.id, this.image, this.key);
+}
+
+class _LiveSlotSpec {
+  final ui.Image src;
+  final int lod;
+
+  /// 目标是整层的一张（基层、蒙版提示），不是 tile
+  final bool whole;
+  final List<_LiveTargetSpec> targets;
+  final NodeId? maskLocal;
+  _LiveSlotSpec(this.src, this.lod, this.whole, this.targets, {this.maskLocal});
+
+  bool _disposed = false;
+
+  /// 目标图的 clone 用完了
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    for (final t in targets) {
+      t.image?.dispose();
+    }
+  }
+}
+
+class _LiveSpec {
+  final EditDocument doc;
+  final List<Object?> key;
+  final ShaderRegistry shaders;
+  final _LiveSlotSpec effect;
+  final _LiveSlotSpec? mask;
+  const _LiveSpec(this.doc, this.key, this.shaders, this.effect, this.mask);
+
+  void dispose() {
+    effect.dispose();
+    mask?.dispose();
+  }
+}
+
+/// 一个截断点的会话（效果，或者蒙版提示）
+class _LiveSlot {
+  final bool onBase;
+  final NodeId? maskLocal;
+
+  /// tile 目标：矩形 → tile
+  final Map<TileRect, TileId> ids;
+  _LiveSlot(this.onBase, this.maskLocal, this.ids);
+
+  factory _LiveSlot.of(_LiveSlotSpec s) => _LiveSlot(s.whole, s.maskLocal, {
+    for (final t in s.targets)
+      if (t.id != null) t.rect: t.id!,
+  });
+
+  bool get isMask => maskLocal != null;
+
+  /// 开会话（开不了时结果是 null）；开好了的那一个
+  late Future<LiveSession?> session;
+  LiveSession? ready;
+}
+
+/// 一笔的会话们：同一个放法、同一份文档
+class _LiveGroup {
+  final LiveBrushIntent intent;
+  final List<Object?> key;
+  final EditDocument doc;
+  _LiveGroup(this.intent, this.key, this.doc);
+
+  late _LiveSlot effect;
+  _LiveSlot? mask;
+
+  /// 已经落笔了：备会话不再给别的渲染让路
+  bool urgent = false;
+  final _hurry = Completer<void>();
+  Future<void> get hurried => _hurry.future;
+
+  void hurry() {
+    if (urgent) return;
+    urgent = true;
+    _hurry.complete();
+  }
+
+  bool cancelled = false;
+
+  /// 放弃 / 用完：还在开的开完就关
+  void close() {
+    if (cancelled) return;
+    cancelled = true;
+    if (!_hurry.isCompleted) _hurry.complete();
+    for (final slot in [effect, ?mask]) {
+      slot.ready?.cancel();
+      slot.session.then((s) => s?.cancel(), onError: (Object _) {});
+    }
+  }
+}
+
 @immutable
 class ViewportRenderState {
   /// 基层：整图预览（输出空间，[ViewportRenderNotifier] 的基层 LOD）。还没有画出第一帧时为 null
@@ -42,12 +172,25 @@ class ViewportRenderState {
   /// 取旧的）。修饰工具的示意、性能脚本用它判断「包含这次提交的画面出来了没有」
   final EditDocument? shownDoc;
 
+  /// 涂抹中的实时画面（阶段 7b）：这一笔改到的 tile 现在的整张图，画在 [tiles] 里同一个 tile 的上面；只有基层时
+  /// 是 [liveBase]（代替 [base] 显示）。它们不是文档的内容（[shownDoc] 不算它们）；没有在画时是空的 / null
+  final Map<TileId, ui.Image> liveTiles;
+  final ui.Image? liveBase;
+
+  /// 蒙版提示现在的整张图（局部调整 [liveMaskLocal] 的；overlay 用它代替自己渲染的那一张）。没有时为 null
+  final ui.Image? liveMask;
+  final NodeId? liveMaskLocal;
+
   const ViewportRenderState({
     this.base,
     this.baseDoc,
     this.tiles = const {},
     this.complete = false,
     this.shownDoc,
+    this.liveTiles = const {},
+    this.liveBase,
+    this.liveMask,
+    this.liveMaskLocal,
   });
 
   /// 有 tile 的层级
@@ -318,7 +461,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       !_baseRendering &&
       !_basePending &&
       _prefetchBusy == 0 &&
-      _selBusy == 0;
+      _selBusy == 0 &&
+      !_liveBusy &&
+      _liveWork == 0;
 
   /// 测试：[debugIdle] 为假时是哪几样还没完（静止不下来时打出来看）
   @visibleForTesting
@@ -331,6 +476,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (_basePending) '基层待排',
     if (_prefetchBusy != 0) '预加载 ×$_prefetchBusy',
     if (_selBusy != 0) '选中的覆盖率 ×$_selBusy',
+    if (_liveBusy) '实时会话的一帧',
+    if (_liveWork != 0) '实时会话的准备 / 晋升 ×$_liveWork',
   ].join('、');
 
   /// 安排了、还没有结束的预加载
@@ -351,6 +498,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     // 换了一张图：画面上的东西是上一张图的，不能留
     ref.listen(activeFilePathProvider, (prev, next) {
       if (prev == next) return;
+      // 涂抹中的画面、松手之后留着的都是上一张图的
+      _liveReset();
       _evictNow();
       _clearBase();
       // 另一张图、另一份文档：量到的 tile 耗时不作数了
@@ -369,6 +518,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
       // 同一张图换了源图（PPG → AHD）：旧的基层留到新的画出来（不闪一下）
       _runBase();
+      _restartLive();
     });
     ref.listen(hiResSourceProvider, (prev, next) {
       if (identical(prev, next)) return;
@@ -387,6 +537,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
       // 全尺寸的像素到了：基层按有像素的做法再核对一遍（键没变的直接命中）
       _runBase();
+      _restartLive();
     });
     ref.listen(zoomScaleProvider, (prev, next) {
       if (prev != next) _onViewChanged();
@@ -434,6 +585,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _dropBaseIfMisplaced(next);
       _wantFullSource();
       _runBase();
+      // 备好的会话是上一份文档的；涂抹中文档变了（撤销、别处写回）：按新的文档另开
+      _restartLive();
     });
     ref.listen(isUserDraggingSliderProvider, (prev, next) {
       // 拖动结束：基层按静止时的 LOD 重算；tile 按正式的请求核对一遍（带降噪时拖动途中的像素不同），拖动途中
@@ -465,6 +618,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _disposeTiles(_current.tiles.values);
       final base = _current.base;
       if (base != null) _disposeLater(base);
+      _liveRetarget.dispose();
+      _liveGroup?.close();
+      _liveGroup = null;
+      _promotingGroup?.close();
+      _liveTicket?.end();
+      _liveTicket = null;
+      _disposeTiles(_liveTiles.values);
+      for (final img in [_liveBaseImg, _liveMaskImg, _keptBase?.image, _keptMask?.image]) {
+        if (img != null) _disposeLater(img);
+      }
     });
     return _current = const ViewportRenderState();
   }
@@ -559,7 +722,17 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final bd = dropBase ? null : (baseDoc ?? state.baseDoc);
     final t = tiles ?? state.tiles;
     final c = complete ?? state.complete;
-    state = _current = ViewportRenderState(base: b, baseDoc: bd, tiles: t, complete: c, shownDoc: _shown(bd, t));
+    state = _current = ViewportRenderState(
+      base: b,
+      baseDoc: bd,
+      tiles: t,
+      complete: c,
+      shownDoc: _shown(bd, t),
+      liveTiles: _liveTiles,
+      liveBase: _liveBaseImg ?? _keptBase?.image,
+      liveMask: _liveMaskImg ?? _keptMask?.image,
+      liveMaskLocal: _liveMaskImg != null ? _liveMaskLocal : _keptMask?.local,
+    );
   }
 
   /// 最近一次给出的状态（onDispose 里用：那时不能读 state）
@@ -639,6 +812,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
       // 基层重新看得见了：不用再等空闲
       _wakeBase();
+      _liveViewChanged();
       return;
     }
     _wasFine = true;
@@ -648,6 +822,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (!covered) _wakeBase();
     _fillFromCache();
     _triggerRender();
+    _liveViewChanged();
   }
 
   void _trackPan() {
@@ -683,6 +858,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
 
   /// 把可见的、缓存里已经有的 tile 立刻补上（平移回看过的地方、预加载过的地方）。不画新的
   Future<void> _fillFromCache() async {
+    // 上一笔还在晋升：等它把缓存放好（放好之后会再排）
+    if (_promoting != null) return;
     if (_filling) {
       _fillAgain = true;
       return;
@@ -744,6 +921,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   }
 
   Future<void> _schedule() async {
+    // 上一笔还在晋升：提交后的文档的这一批等缓存里放好了再排（[liveCommit] 结束时会排），那时才全部命中
+    if (_promoting != null) return;
     if (_rendering) {
       // 进行中的一批按它自己的规则结束（isCancelled），然后按最新的状态重排
       _pending = true;
@@ -963,6 +1142,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _forgetCoarseIfGone(tiles);
     _set(tiles: tiles, complete: visible.isNotEmpty);
     _armSelectedCoverage();
+    _armLive();
     _armPrefetch();
   }
 
@@ -976,6 +1156,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (state.tiles.isNotEmpty || state.complete) _set(tiles: const {}, complete: false);
     // 基层重新看得见了
     _wakeBase();
+    // 备好的会话的目标没有了（涂抹中的不动：视口停稳之后按那时的情况另开）
+    if (_strokeIntent == null) _dropLiveGroup();
   }
 
   /// 不再需要 tile 之后延迟放掉画面上的（2 s 宽限，避免来回缩放时闪）。缓存不动：它有自己的预算
@@ -1049,14 +1231,22 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   }
 
   void _clearBase() {
+    // 松手之后留着显示的那一张（晋升出来的）跟着放掉
+    _dropKeptBase(notify: false);
+    _baseKey = null;
     final old = state.base;
-    if (old == null) return;
+    if (old == null) {
+      if (state.liveBase != null) _set();
+      return;
+    }
     _disposeLater(old);
     _set(dropBase: true);
   }
 
   Future<void> _runBase() async {
     if (_disposed || _baseUsers == 0) return;
+    // 上一笔还在晋升：等它把缓存放好（[liveCommit] 结束时会再来）
+    if (_promoting != null) return;
     if (_baseRendering) {
       _basePending = true;
       // 正在等空闲（被 tile 盖住）：让它重新计时
@@ -1114,6 +1304,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         return;
       }
       final old = state.base;
+      // 松手之后留着显示的那一张（晋升出来的）到这里换成正常渲染的基层。画的不是最新的文档时先留着（更新的一帧
+      // 马上来；这时放掉的话画面会退回去一下）
+      if (identical(doc, ref.read(debouncedDocumentProvider))) _dropKeptBase(notify: false);
+      _baseKey = result.contentKey;
       _set(base: result.image, baseDoc: doc);
       if (old != null) _disposeLater(old);
 
@@ -1141,6 +1335,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
       if (!draft && !isDragging) {
         _armSelectedCoverage();
+        _armLive();
         _armPrefetch();
       }
     } on DocRenderCancelled {
@@ -1229,6 +1424,625 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     runWarmupChain(tasks, clone, isMounted: () => !_disposed);
   }
 
+
+  // ── 实时会话：涂抹中的画面（阶段 7b）──
+  //
+  // overlay 把「画笔工具现在指着哪里」报上来（[liveArm]），这里趁空闲把会话备好（`DocRenderExecutor.beginLive`：
+  // 渲染图、键、各个目标的检查点、已提交的覆盖率）；落笔（[liveStart]）时备好的还对得上就直接用，否则现在备。
+  // 涂抹中 overlay 每来一个点报一次（[liveUpdate]），这里**每帧只算一次**——在那一帧开始的时候（transient 回调），
+  // 用到那一刻为止的全部点：会话的 pass 不等提交，结果当场写进状态，这一帧构建时就带着它；栅格线程把这些 pass
+  // 排在这一帧前面做完。松手（[liveCommit]）时会话把最后的图按提交后的文档的键放进缓存（晋升），这里把它们换进
+  // 画面：tile 连同键换进 `state.tiles`；基层、蒙版提示的那一张留着显示（[_keptBase] / [_keptMask]），到正常的
+  // 渲染把它们换掉。之后提交后的文档的那一批全部命中，画面不动。
+  //
+  // 目标：当前缩放要 tile 时是视口里看得见的 tile（那一层），否则是整层的基层。交给会话的图都带着内容键，由它核对
+  // 是不是落笔前的文档的内容。涂抹中文档变了、视口变了：按新的文档 / 目标另开一个会话，把到目前为止的整笔补上。
+
+  /// 画笔工具现在指着哪里（overlay 报的，[_armOwner] 是报的那个 overlay）；涂抹中的那一笔的（落笔到抬笔之间
+  /// 不为 null）
+  LiveBrushIntent? _armIntent;
+  Object? _armOwner;
+  LiveBrushIntent? _strokeIntent;
+
+  /// 备好的 / 正在用的会话（效果的一个，蒙版提示的一个）
+  _LiveGroup? _liveGroup;
+
+  /// 这一帧要算的那一笔（最新的）；最近一次交上来的那一笔（另开会话时补上）
+  Stroke? _liveStroke;
+  Stroke? _lastLiveStroke;
+  bool _liveFrameQueued = false;
+  bool _liveBusy = false;
+
+  /// 松手之后的晋升还没有完：这期间不排提交后的文档的渲染（等缓存里放好了再排，才会命中），下一笔也等它。
+  /// [_promotingGroup]：正在晋升的那一笔的会话（换图、销毁时作废）
+  Future<void>? _promoting;
+  _LiveGroup? _promotingGroup;
+  RenderTicket? _liveTicket;
+
+  /// 正在备会话 / 正在晋升的个数（[debugIdle]）
+  int _liveWork = 0;
+  final _liveRetarget = Debouncer();
+
+  /// 基层（`state.base`）的内容键：实时会话拿它核对这一张是不是落笔前的文档的内容（拖滑块途中的那一帧、像素还
+  /// 没有到时的那一帧、换源图之前的那一帧，文档相同而像素不同）
+  int? _baseKey;
+
+  /// 测试 / 性能脚本：实时会话出了几帧；其中几帧的结果没有赶上发起它的那一帧（在那一帧构建之后才到，晚一帧上屏）；
+  /// 画面上现在的实时结果里这一笔有几个点（落笔时归零；这一笔不影响画面——效果是中性的——时一直是 0）
+  int debugLiveFrames = 0;
+  int debugLiveLateFrames = 0;
+  int debugLiveShownPoints = 0;
+
+  /// 涂抹中的这一笔显示在画面上的图（归这里；换掉时帧之后释放）
+  Map<TileId, ui.Image> _liveTiles = const {};
+  ui.Image? _liveBaseImg;
+  ui.Image? _liveMaskImg;
+  NodeId? _liveMaskLocal;
+
+  /// 松手之后留着显示的（晋升出来的那一张和它的内容键）：基层的到正常的渲染把基层换成当前文档的为止；蒙版提示的
+  /// 到 overlay 换上自己重新渲染的那一张为止（[liveMaskAdopted]）。下一笔拿它们当底
+  ({ui.Image image, int key})? _keptBase;
+  ({ui.Image image, int key, NodeId local})? _keptMask;
+
+  /// 测试：现在有一个备好了、还没有用的会话
+  @visibleForTesting
+  bool get debugLiveArmed => _strokeIntent == null && _liveGroup?.effect.ready != null;
+
+  /// 测试：交上来的点都已经算进画面了（没有等着算的那一笔、没有在算的一帧）
+  @visibleForTesting
+  bool get debugLiveSettled => !_liveBusy && !_liveFrameQueued && _liveStroke == null;
+
+  /// 测试：这个预览区的执行器（数节点执行的次数）
+  @visibleForTesting
+  DocRenderExecutor? get debugExecutor => _executor;
+
+  /// 测试：正在用的 / 备好的效果会话
+  @visibleForTesting
+  LiveSession? get debugLiveSession => _liveGroup?.effect.ready;
+
+  /// 画笔工具现在指着哪里（局部调整的 overlay 在它的放法、蒙版提示的那张图变了的时候报；没有画笔工具时报 null）。
+  /// 这里趁空闲把实时会话备好。可以反复调用：指的地方没变就什么都不做。[owner]：谁报的（见 [liveDisarm]）
+  void liveArm(LiveBrushIntent? intent, {Object? owner}) {
+    if (_disposed) return;
+    _armIntent = intent;
+    _armOwner = intent == null ? null : owner;
+    if (intent == null && _strokeIntent == null) _dropKeptMask();
+    _armLive();
+  }
+
+  /// [owner] 的画笔工具收起来了（它的 overlay 卸载了）。这期间已经有另一个 overlay 报过（[liveArm]）时什么都
+  /// 不做：新的 overlay 先建、旧的后卸载，不能把新的那一个报的冲掉
+  void liveDisarm(Object owner) {
+    if (_disposed || !identical(_armOwner, owner)) return;
+    liveArm(null);
+  }
+
+  /// 落笔：这一笔开始了（还没有点）。返回这一笔的放法——备好的会话还对得上时是备它时用的那一个，提交要用它
+  /// （放法里新建的东西的 id 才与涂抹中的画面一致）
+  BrushStrokePlacement liveStart(LiveBrushIntent intent) {
+    if (_disposed) return intent.placement;
+    if (_strokeIntent != null) liveCancel();
+    _liveRetarget.cancel();
+    _strokeIntent = intent;
+    _liveStroke = null;
+    _lastLiveStroke = null;
+    debugLiveShownPoints = 0;
+    _liveTicket ??= _scheduler.begin(RenderLane.live);
+    _dropKeptMask(unless: intent.mask?.local);
+    final wait = _promoting;
+    if (wait != null) {
+      // 上一笔还在晋升（它换进画面的图、放进缓存的东西是这一笔的底）：等它完了再开，这期间交上来的点到时一起补
+      _dropLiveGroup();
+      wait.then((_) {
+        if (_disposed || !identical(_strokeIntent, intent) || _liveGroup != null) return;
+        _ensureLiveGroup(intent);
+        _replayLive();
+      });
+      return intent.placement;
+    }
+    final g = _ensureLiveGroup(intent);
+    if (g != null) _strokeIntent = g.intent;
+    return _strokeIntent!.placement;
+  }
+
+  /// 这一笔现在是 [stroke]（每来一个点报一次；同一个采样器的视图就行）。这一帧开始时按最新的那一笔算一次
+  void liveUpdate(Stroke stroke) {
+    if (_disposed || _strokeIntent == null) return;
+    _liveStroke = stroke;
+    _lastLiveStroke = stroke;
+    _queueLiveFrame();
+  }
+
+  /// 这一笔不作数（待定的一笔被放弃、指针被取消）：实时的画面撤掉，缓存里什么都没有放
+  void liveCancel() {
+    if (_disposed || _strokeIntent == null) return;
+    _strokeIntent = null;
+    _liveStroke = null;
+    _lastLiveStroke = null;
+    _liveRetarget.cancel();
+    _dropLiveGroup();
+    _endLiveTicket();
+    _armLive();
+  }
+
+  /// 抬笔：这一笔定了，是 [stroke]。**在把它提交进文档之前调用**：会话把最后的画面按提交后的文档的键放进缓存
+  /// （晋升），这期间不排新文档的渲染；放好之后提交后的文档的那一批全部命中，画面不动。
+  /// 之后文档没有变（提交被拒绝）的话调用方再调 [liveCancelCommitted]
+  void liveCommit(Stroke stroke) {
+    if (_disposed || _strokeIntent == null) return;
+    _strokeIntent = null;
+    _liveStroke = null;
+    _lastLiveStroke = null;
+    _liveRetarget.cancel();
+    final g = _liveGroup;
+    if (g == null) {
+      // 这一笔没有会话（开不了，或者还在等上一笔晋升）：提交之后照常渲染
+      _clearLiveDisplay();
+      _endLiveTicket();
+      return;
+    }
+    _liveGroup = null;
+    final before = _promoting;
+    final done = Completer<void>();
+    _promoting = done.future;
+    _promotingGroup = g;
+    _liveWork++;
+    // 这一笔的那一档留到晋升完（下一笔落笔时另登记它自己的）
+    final ticket = _liveTicket;
+    _liveTicket = null;
+    () async {
+      LivePromotion? effect, mask;
+      try {
+        if (before != null) await before;
+        final se = await g.effect.session, sm = await g.mask?.session;
+        effect = await se?.commit(stroke);
+        mask = await sm?.commit(stroke);
+        if (_disposed || g.cancelled) {
+          effect?.dispose();
+          mask?.dispose();
+          if (!_disposed) _clearLiveDisplay();
+        } else {
+          _adoptPromotion(g, effect, mask);
+          // 这个组件在规范层的覆盖率也放好了再往下：下一笔（和接下来备的会话）在它上面接着画
+          await effect?.coverageStored;
+          await mask?.coverageStored;
+        }
+      } catch (e) {
+        // 晋升不成：实时的画面撤掉，提交后的文档照常渲染
+        debugPrint('[ViewportRender] live promotion failed: $e');
+        if (!_disposed) _clearLiveDisplay();
+      } finally {
+        g.close();
+        _liveWork--;
+        if (identical(_promoting, done.future)) _promoting = null;
+        if (identical(_promotingGroup, g)) _promotingGroup = null;
+        done.complete();
+        ticket?.end();
+        if (!_disposed && _promoting == null) {
+          // 提交后的文档的渲染现在可以排了（文档变化的通知多半已经来过、在 [_promoting] 那里被挡了回去）
+          if (_fineNow()) {
+            _markContentStale();
+            _schedule();
+          }
+          _runBase();
+          _armLive();
+        }
+      }
+    }();
+  }
+
+  /// [liveCommit] 之后文档没有变（只读、提交被拒绝）：画面上换进去的是「提交后」的内容，要换回来
+  void liveCancelCommitted() {
+    if (_disposed) return;
+    final wait = _promoting;
+    void undo() {
+      if (_disposed) return;
+      _dropKeptBase();
+      _dropKeptMask();
+      if (_fineNow()) {
+        _markContentStale();
+        _schedule();
+      }
+      _runBase();
+    }
+
+    wait == null ? undo() : wait.then((_) => undo());
+  }
+
+  /// overlay 自己渲染的蒙版提示已经是提交后的文档的了：松手之后留着的那一张可以放掉
+  void liveMaskAdopted() {
+    if (_disposed) return;
+    _dropKeptMask();
+  }
+
+  void _endLiveTicket() {
+    _liveTicket?.end();
+    _liveTicket = null;
+  }
+
+  /// 换了一张图：涂抹中的一笔不作数，画面上实时的、松手之后留着的都放掉
+  void _liveReset() {
+    _strokeIntent = null;
+    _armIntent = null;
+    _liveStroke = null;
+    _lastLiveStroke = null;
+    _liveRetarget.cancel();
+    _dropLiveGroup();
+    // 正在晋升的那一笔是上一张图的：它的结果不换进画面
+    _promotingGroup?.close();
+    _endLiveTicket();
+    _dropKeptBase();
+    _dropKeptMask();
+  }
+
+  void _queueLiveFrame() {
+    if (_liveFrameQueued) return;
+    _liveFrameQueued = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _liveFrameQueued = false;
+      _liveFrame();
+    });
+  }
+
+  /// 到目前为止的整笔再算一次（另开了会话之后）
+  void _replayLive() {
+    final last = _lastLiveStroke;
+    if (last == null) return;
+    _liveStroke = last;
+    _queueLiveFrame();
+  }
+
+  /// 这一帧：按最新的那一笔更新会话，把它交出来的图换进画面
+  Future<void> _liveFrame() async {
+    if (_disposed || _strokeIntent == null || _liveBusy) return;
+    final g = _liveGroup;
+    final stroke = _liveStroke;
+    if (g == null || stroke == null) return;
+    _liveBusy = true;
+    _liveStroke = null;
+    try {
+      for (final slot in [g.effect, ?g.mask]) {
+        // 还在备（刚选中就落笔）：第一帧等它
+        final s = slot.ready ?? await slot.session;
+        if (s == null || g.cancelled || _disposed) continue;
+        final o = await s.update(stroke);
+        if (o == null) continue;
+        if (g.cancelled || _disposed || !identical(_liveGroup, g)) {
+          o.dispose();
+          continue;
+        }
+        if (!slot.isMask) {
+          debugLiveFrames++;
+          // 帧开始的回调之后、构建之前（微任务）到的：这一帧就带着它
+          if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.midFrameMicrotasks) debugLiveLateFrames++;
+          debugLiveShownPoints = stroke.points.length;
+        }
+        _showLive(slot, o);
+      }
+    } catch (e) {
+      // 这一笔的实时画面出不来：撤掉，松手之后照常渲染
+      debugPrint('[ViewportRender] live frame failed: $e');
+      if (!_disposed && identical(_liveGroup, g)) _dropLiveGroup();
+    } finally {
+      _liveBusy = false;
+      if (!_disposed && _strokeIntent != null && _liveStroke != null) _queueLiveFrame();
+    }
+  }
+
+  /// 会话这一帧交出来的图换进画面（图的所有权转到这里）
+  void _showLive(_LiveSlot slot, LiveOverlay o) {
+    if (slot.isMask) {
+      final img = o.images.values.firstOrNull;
+      if (img == null) return;
+      if (_liveMaskImg != null) _disposeLater(_liveMaskImg!);
+      _liveMaskImg = img;
+      _liveMaskLocal = slot.maskLocal;
+    } else if (slot.onBase) {
+      final img = o.images.values.firstOrNull;
+      if (img == null) return;
+      if (_liveBaseImg != null) _disposeLater(_liveBaseImg!);
+      _liveBaseImg = img;
+      _disposeTiles(_liveTiles.values);
+      _liveTiles = const {};
+    } else {
+      final tiles = <TileId, ui.Image>{};
+      for (final e in o.images.entries) {
+        final id = slot.ids[e.key];
+        id == null ? e.value.dispose() : tiles[id] = e.value;
+      }
+      _disposeTiles(_liveTiles.values);
+      _liveTiles = tiles;
+      if (_liveBaseImg != null) _disposeLater(_liveBaseImg!);
+      _liveBaseImg = null;
+    }
+    _set();
+  }
+
+  /// 松手之后留着的那张基层放掉（正常的渲染已经把基层换成当前文档的了，或者它不作数了）。[notify]：现在就更新状态
+  void _dropKeptBase({bool notify = true}) {
+    final k = _keptBase;
+    if (k == null) return;
+    _keptBase = null;
+    _disposeLater(k.image);
+    if (notify) _set();
+  }
+
+  /// 松手之后留着的那张蒙版提示放掉。[unless]：这个局部调整的留着（接着在它上面画）
+  void _dropKeptMask({NodeId? unless}) {
+    final k = _keptMask;
+    if (k == null || (unless != null && unless == k.local)) return;
+    _keptMask = null;
+    _disposeLater(k.image);
+    _set();
+  }
+
+  /// 涂抹中显示在画面上的东西撤掉（松手之后留着的那两张不动）。[notify]：现在就更新状态
+  void _clearLiveDisplay({bool notify = true}) {
+    var changed = false;
+    if (_liveTiles.isNotEmpty) {
+      _disposeTiles(_liveTiles.values);
+      _liveTiles = const {};
+      changed = true;
+    }
+    if (_liveBaseImg != null) {
+      _disposeLater(_liveBaseImg!);
+      _liveBaseImg = null;
+      changed = true;
+    }
+    if (_liveMaskImg != null) {
+      _disposeLater(_liveMaskImg!);
+      _liveMaskImg = null;
+      _liveMaskLocal = null;
+      changed = true;
+    }
+    if (changed && notify) _set();
+  }
+
+  /// 放弃现在的会话（备好的 / 正在用的）。[keepDisplay]：它显示在画面上的东西先留着（马上另开一个接上）
+  void _dropLiveGroup({bool keepDisplay = false}) {
+    final g = _liveGroup;
+    if (g != null) {
+      _liveGroup = null;
+      g.close();
+    }
+    if (!keepDisplay) _clearLiveDisplay();
+  }
+
+  /// 松手：晋升出来的图换进画面（与涂抹中最后显示的是同样的像素：画面不动）。旧的图帧之后才释放，状态只更新
+  /// 一次
+  void _adoptPromotion(_LiveGroup g, LivePromotion? effect, LivePromotion? mask) {
+    _clearLiveDisplay(notify: false);
+    Map<TileId, ui.Image>? tiles;
+    if (effect != null) {
+      if (g.effect.onBase) {
+        final f = effect.finals.values.firstOrNull;
+        if (f != null) {
+          // 基层：留着显示，等正常的渲染（命中缓存）把基层换成提交后的文档的
+          _dropKeptBase(notify: false);
+          _keptBase = (image: f.image, key: f.key);
+        }
+      } else {
+        // tile：连同键换进去——提交后的文档的那一批看到键相同，就不再要它们。已经不在画面上的（途中缩小了、
+        // 平移走了）不换进去：它在缓存里，回来时命中
+        tiles = Map<TileId, ui.Image>.from(state.tiles);
+        final visible = _fineNow() ? _target(coarse: false)?.visible.toSet() : null;
+        for (final e in effect.finals.entries) {
+          final id = g.effect.ids[e.key];
+          if (id == null || !(tiles.containsKey(id) || (visible?.contains(id) ?? false))) {
+            e.value.image.dispose();
+            continue;
+          }
+          final old = tiles[id];
+          tiles[id] = e.value.image;
+          _keys[id] = e.value.key;
+          if (old != null) _disposeLater(old);
+        }
+      }
+    }
+    final m = mask?.finals.values.firstOrNull;
+    final local = g.mask?.maskLocal;
+    if (m != null && local != null) {
+      final old = _keptMask;
+      _keptMask = (image: m.image, key: m.key, local: local);
+      if (old != null) _disposeLater(old.image);
+    }
+    _set(tiles: tiles);
+  }
+
+  /// 空闲时把会话备好（见上面的说明）。画面还没有稳定下来（tile 没到齐、基层不是当前文档的、在拖滑块）时先不备，
+  /// 稳定下来的时候会再来
+  void _armLive() {
+    if (_disposed || _strokeIntent != null || _promoting != null) return;
+    final intent = _armIntent;
+    final spec = intent == null ? null : _liveSpec(intent, settledOnly: true);
+    if (spec == null) {
+      _dropLiveGroup();
+      return;
+    }
+    final g = _liveGroup;
+    if (g != null && _sameLiveKey(g.key, spec.key)) {
+      spec.dispose();
+      return;
+    }
+    _dropLiveGroup();
+    _liveGroup = _openLive(intent!, spec, urgent: false);
+  }
+
+  /// 落笔时：备好的会话对得上就用它，否则现在开一个（不排队）
+  _LiveGroup? _ensureLiveGroup(LiveBrushIntent intent, {bool keepDisplay = false}) {
+    final spec = _liveSpec(intent, settledOnly: false);
+    if (spec == null) {
+      _dropLiveGroup(keepDisplay: keepDisplay);
+      return null;
+    }
+    var g = _liveGroup;
+    if (g != null && _sameLiveKey(g.key, spec.key)) {
+      spec.dispose();
+    } else {
+      _dropLiveGroup(keepDisplay: keepDisplay);
+      g = _liveGroup = _openLive(intent, spec, urgent: true);
+    }
+    g.hurry();
+    return g;
+  }
+
+  /// 文档 / 视口 / 源图变了。没有在画：按现在的情况重新备。涂抹中：另开一个会话，把到目前为止的整笔补上
+  /// （同一个放法）
+  void _restartLive() {
+    if (_disposed) return;
+    final intent = _strokeIntent;
+    if (intent == null) {
+      _armLive();
+      return;
+    }
+    // 上一笔还在晋升：这一笔的会话等它完了才开（[liveStart]），那时按最新的情况开
+    if (_promoting != null) return;
+    _ensureLiveGroup(intent, keepDisplay: true);
+    _replayLive();
+  }
+
+  /// 视口变了：等它停一下（[kViewSettle]）再按新的目标备 / 另开——平移、缩放的每一步都重开一次会话的话，那些帧
+  /// 要替它等。涂抹中这期间旧的会话接着出（新露出来的 tile 上暂时没有这一笔）
+  void _liveViewChanged() {
+    if (_armIntent == null && _strokeIntent == null) return;
+    _liveRetarget.run(kViewSettle, _restartLive);
+  }
+
+  static bool _sameLiveKey(List<Object?> a, List<Object?> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i]) && a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// 现在开会话要用的东西：文档、源图、层、目标（图各 clone 了一份，开完会话由 [_LiveSlotSpec.dispose] 释放）。
+  /// 开不了时为 null。[settledOnly]：画面还没有稳定下来（在拖滑块；要 tile 而 tile 没到齐 / 不是当前文档的；
+  /// 只有基层而基层不是当前文档的）时也返回 null
+  _LiveSpec? _liveSpec(LiveBrushIntent intent, {required bool settledOnly}) {
+    final doc = ref.read(debouncedDocumentProvider);
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (doc == null || shaders == null || _comparing()) return null;
+    if (settledOnly && ref.read(isUserDraggingSliderProvider)) return null;
+    final key = <Object?>[doc, intent.placement.key];
+    _LiveSlotSpec effect;
+    final t = _fineNow() ? _target(coarse: false) : null;
+    if (t != null) {
+      final current = state.complete && identical(_tilesDoc, doc) && !_contentStale && _coarseLod == null;
+      if (settledOnly && !current) return null;
+      final targets = <_LiveTargetSpec>[];
+      key.addAll(['tiles', t.src, t.lod]);
+      for (final id in t.visible) {
+        // 没有键的图不交（不知道它是哪份文档的内容）
+        final k = _keys[id];
+        final img = k == null ? null : state.tiles[id];
+        targets.add(_LiveTargetSpec(t.layer.rectOf(id), id, img?.clone(), img == null ? null : k));
+        // 键里放内容键，不放图的句柄：同样的内容换了一张图（晋升之后、从缓存补上的）时备好的会话还能用
+        key.addAll([id, img == null ? null : k]);
+      }
+      effect = _LiveSlotSpec(t.src, t.lod, false, targets);
+    } else {
+      final src = ref.read(previewSourceProvider);
+      if (src == null || _baseUsers == 0) return null;
+      final lod = baseLodFor(doc, dragging: false);
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, lod).bounds;
+      ui.Image? img;
+      int? k;
+      bool fits(ui.Image i) => i.width == layer.width && i.height == layer.height;
+      final kept = _keptBase;
+      final base = state.base;
+      if (kept != null && fits(kept.image)) {
+        // 上一笔晋升出来的那一张（正常的渲染还没有把基层换掉）
+        img = kept.image;
+        k = kept.key;
+      } else if (base != null && _baseKey != null && fits(base)) {
+        img = base;
+        k = _baseKey;
+        // 提前备：等基层是当前文档的再备（否则备出来的会话第一帧要整块画，基层到了又要重备）
+        if (settledOnly && !identical(state.baseDoc, doc)) return null;
+      }
+      if (settledOnly && img == null) return null;
+      key.addAll(['base', src, lod, k]);
+      effect = _LiveSlotSpec(src, lod, true, [_LiveTargetSpec(layer, null, img?.clone(), k)]);
+    }
+    _LiveSlotSpec? mask;
+    final m = intent.mask;
+    final src = ref.read(previewSourceProvider);
+    if (m != null && src != null && doc.localById(m.local) != null) {
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.maskView, m.lod).bounds;
+      ui.Image? img;
+      int? k;
+      bool fits(ui.Image i) => i.width == layer.width && i.height == layer.height;
+      final kept = _keptMask;
+      final cur = m.current?.call();
+      if (kept != null && kept.local == m.local && fits(kept.image)) {
+        img = kept.image;
+        k = kept.key;
+      } else if (cur != null && fits(cur.image)) {
+        img = cur.image;
+        k = cur.key;
+      }
+      key.addAll(['mask', m.local, m.lod, k]);
+      mask = _LiveSlotSpec(src, m.lod, true, [_LiveTargetSpec(layer, null, img?.clone(), k)], maskLocal: m.local);
+    }
+    return _LiveSpec(doc, key, shaders, effect, mask);
+  }
+
+  _LiveGroup _openLive(LiveBrushIntent intent, _LiveSpec spec, {required bool urgent}) {
+    final g = _LiveGroup(intent, spec.key, spec.doc);
+    if (urgent) g.hurry();
+    g.effect = _LiveSlot.of(spec.effect);
+    g.effect.session = _beginLiveSlot(g, g.effect, spec, spec.effect);
+    final m = spec.mask;
+    if (m != null) {
+      final slot = g.mask = _LiveSlot.of(m);
+      slot.session = _beginLiveSlot(g, slot, spec, m);
+    }
+    return g;
+  }
+
+  Future<LiveSession?> _beginLiveSlot(_LiveGroup g, _LiveSlot slot, _LiveSpec spec, _LiveSlotSpec s) async {
+    _liveWork++;
+    // 排在整图预览那一档：可见的一批先画完。落笔了（[_LiveGroup.hurry]）就不再等
+    final ticket = _scheduler.begin(RenderLane.preview);
+    try {
+      while (!g.urgent && !g.cancelled) {
+        final wait = ticket.pause();
+        if (wait == null) break;
+        await Future.any([wait, g.hurried]);
+      }
+      if (g.cancelled || _disposed) return null;
+      final session = await _executorFor(spec.shaders).beginLive(
+        DocRenderRequest(
+          document: g.doc,
+          purpose: slot.isMask ? DocPurpose.maskView : DocPurpose.viewport,
+          maskLocal: slot.maskLocal,
+          source: CanonicalSource(s.src, g.doc.source),
+          outputLod: s.lod,
+          isCancelled: () => g.cancelled || _disposed,
+          pause: () => g.urgent ? null : ticket.pause(),
+        ),
+        apply: g.intent.placement.apply,
+        targets: [for (final t in s.targets) LiveTarget(t.rect, image: t.image, key: t.key)],
+      );
+      if (g.cancelled || _disposed) {
+        session.cancel();
+        return null;
+      }
+      return slot.ready = session;
+    } on DocRenderCancelled {
+      return null;
+    } catch (e) {
+      // 开不了（蒙版提示：这个局部调整还没有可显示的蒙版……）：这一笔没有实时的画面，松手之后照常渲染
+      debugPrint('[ViewportRender] live session not prepared: $e');
+      return null;
+    } finally {
+      ticket.end();
+      s.dispose();
+      _liveWork--;
+    }
+  }
+
   // ── 预加载 ──
 
   /// 安排一次预加载：等空闲（没有交互、没有可见的渲染）之后做。期间视口、文档、源图变了就作废
@@ -1268,6 +2082,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     final local = doc.locals.where((l) => l.id == selected).firstOrNull;
     if (local == null || !local.components.any((c) => c is BrushComponent)) {
+      _selGen++;
+      return;
+    }
+    // 画笔工具正指着这个局部调整：实时会话备的时候就把它的覆盖率备了（[_armLive]），不重复做
+    if (_armIntent?.placement.local == selected) {
       _selGen++;
       return;
     }

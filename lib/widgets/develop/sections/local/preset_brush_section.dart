@@ -112,21 +112,24 @@ void commitPresetStroke(WidgetRef ref, PresetBrush b, Stroke stroke) => commitPr
 /// 同 [commitPresetStroke]，不经过控件的 `ref`（[read] 可以是 `ProviderContainer.read`：画到一半 overlay 被卸载时
 /// 用它把这一笔提交进去）
 void commitPresetStrokeWith(ProviderReader read, PresetBrush b, Stroke stroke) {
+  final p = presetStrokePlacement(read, b);
+  if (p != null) LocalAdjustmentActions.reading(read).commitStroke(p, stroke);
+}
+
+/// 预设画笔 [b] 现在画一笔会落在哪里：选中的是同一预设生成的局部调整就加到它里面，否则新建一个（带着这一笔，
+/// 同一次编辑）并选中。没有文档时为 null。涂抹中的画面和提交用同一个放法（阶段 7b）
+BrushStrokePlacement? presetStrokePlacement(ProviderReader read, PresetBrush b) {
   final doc = read(documentProvider).doc;
-  if (doc == null) return;
+  if (doc == null) return null;
   final actions = LocalAdjustmentActions.reading(read);
   final selected = read(selectedLocalIdProvider);
   final cur = selected == null ? null : doc.localById(selected);
-  if (cur != null && isPresetLocal(cur, b)) {
-    actions.addStroke(cur.id, stroke);
-    return;
-  }
+  if (cur != null && isPresetLocal(cur, b)) return actions.placementFor(cur.id);
   final st = read(presetBrushProvider);
-  actions.addFromPreset(
+  return actions.presetPlacement(
     b.preset,
     paramValue: b.sign * (b.isSponge ? st.saturation : st.ev),
     range: b.isSponge ? null : st.range,
-    firstStroke: stroke,
   );
 }
 

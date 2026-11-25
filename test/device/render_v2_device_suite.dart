@@ -96,6 +96,7 @@ import '../render/v2/vignette_linear_test.dart' as vignette;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
 import '../sr_service_test.dart' as sr_service;
 import '../utils/system_memory_test.dart' as system_memory;
+import '../viewport_live_stroke_test.dart' as viewport_live;
 import '../viewport_render_state_test.dart' as viewport_tiles;
 import '../viewport_scheduling_test.dart' as viewport_scheduling;
 
@@ -122,6 +123,8 @@ const _groups = <String, void Function()>{
 
 void _live() {
   group('session', live_session.main);
+  // 接进预览区调度之后：提前备、每帧、晋升换进画面、取消、撤销、途中改文档 / 视口、连着两笔、蒙版提示
+  group('viewport', viewport_live.main);
 }
 
 void _sched() {

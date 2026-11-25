@@ -313,11 +313,16 @@ class DocRenderResult {
   /// 规范空间的截断点：[image] 覆盖的 frame（SAM / 智能选区的结果栅格就用它，不经过任何裁剪数学）
   final RasterFrame? canonicalFrame;
 
+  /// [image] 的内容键（输出空间的截断点、执行器带缓存时；否则 null）：键相同 = 像素逐位相同。实时会话拿它核对
+  /// 「画面上这一张是不是落笔前的文档的内容」（[LiveTarget.key]）
+  final int? contentKey;
+
   const DocRenderResult({
     required this.image,
     required this.manifest,
     required this.space,
     this.canonicalFrame,
+    this.contentKey,
   });
 
   void dispose() => image.dispose();
@@ -1031,6 +1036,9 @@ class DocRenderExecutor {
     final p = await _prepare(req, cache: cache, priority: priority);
     final run = p.run;
     try {
+      // 输出空间的截断点：整层的结果按内容键存取（规范空间的截断点就是 `retouched` 检查点，在 prepareCanon 里）
+      int? key;
+      TileRect? layer;
       DocRenderResult result(ui.Image image) => DocRenderResult(
         image: image,
         manifest: DocManifest(
@@ -1044,11 +1052,9 @@ class DocRenderExecutor {
         ),
         space: req.purpose.spec.space,
         canonicalFrame: p.tap.canonical ? p.canonFrame : null,
+        contentKey: key,
       );
 
-      // 输出空间的截断点：整层的结果按内容键存取（规范空间的截断点就是 `retouched` 检查点，在 prepareCanon 里）
-      int? key;
-      TileRect? layer;
       // 蒙版显示的结果就是这个局部调整的蒙版：按蒙版的键存取，不另存一份
       final kind = p.tap.kind == DocTapKind.mask ? CacheKind.mask : CacheKind.finalTile;
       if (run.checkpoints && !p.tap.canonical) {

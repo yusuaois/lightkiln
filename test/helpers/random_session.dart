@@ -1,5 +1,6 @@
 // 随机编辑序列（阶段 6 子步骤 g / h 的随机测试共用）
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
@@ -15,6 +16,7 @@ import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
 import 'doc_v2_samples.dart';
+import 'live_strokes.dart';
 
 /// 一次随机编辑会话的状态：对一份文档做随机的编辑（[step]），记着撤销历史、当前的 LOD 和可见的 tile。
 /// 渲染缓存的随机测试（`render_cache_random_test.dart`）和调度的随机测试（`schedule_random_test.dart`）共用。
@@ -73,6 +75,32 @@ class RandomEditSession {
   }
 
   List<LocalAdjustment> get editableLocals => [for (final l in doc.locals) if (!l.isPlaceholder) l];
+
+  /// 实时的一笔（阶段 7b）落在哪里：随机一个有画笔组件的局部调整和它的一个画笔组件；没有时为 null
+  ({NodeId local, NodeId comp})? brushTarget() {
+    final withBrush = [
+      for (final l in editableLocals)
+        if (l.components.any((c) => c is BrushComponent)) l,
+    ];
+    if (withBrush.isEmpty) return null;
+    final l = pick(withBrush);
+    return (local: l.id, comp: pick(l.components.whereType<BrushComponent>().toList()).id);
+  }
+
+  /// 实时的一笔：随机游走，[points] 个点
+  Stroke liveStroke(int points) => walkStroke(
+    rnd.nextInt(1 << 30),
+    point(),
+    within: ui.Rect.fromLTWH(8, 8, w - 16.0, h - 16.0),
+    id: id('s'),
+    points: points,
+    step: r(2, 9),
+    radius: r(3, 24),
+    hardness: rnd.nextDouble(),
+    flow: rnd.nextBool() ? 1 : r(0.2, 0.9),
+    opacity: rnd.nextInt(4) == 0 ? r(0.3, 0.9) : 1,
+    mode: rnd.nextInt(5) == 0 ? StrokeMode.erase : StrokeMode.paint,
+  );
 
   // ── 各类编辑 ──
 

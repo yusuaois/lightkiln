@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
@@ -67,6 +68,36 @@ final selectedLocalProvider = Provider<LocalAdjustment?>((ref) {
 
 /// 读一个 provider 的当前值：控件的 `ref.read`，或者 `ProviderContainer.read`
 typedef ProviderReader = T Function<T>(ProviderListenable<T> provider);
+
+/// 一笔画笔笔画放进文档的哪里（阶段 7b）。涂抹中每帧的画面（实时会话）和松手时的提交用同一个 [apply]，所以
+/// 提交前最后一帧就是提交后的文档。落笔之前就定好（选中的局部调整、选中的组件、要新建的东西的 id）
+@immutable
+class BrushStrokePlacement {
+  /// 这一笔所在的局部调整（预设画笔新建一个时是新建的那一个）
+  final NodeId local;
+
+  /// 把这一笔放进文档。纯函数：同样的文档、同样的笔画给出内容相同的文档（要新建的组件 / 局部调整的 id 在建这个
+  /// 对象时就取好了）
+  final EditDocument Function(EditDocument doc, Stroke stroke) apply;
+
+  /// 历史里这一步的名字
+  final List<String> labelKeys;
+
+  /// 提交之后选中 [local]（它是这一笔新建的）
+  final bool selectsLocal;
+
+  /// 指的是不是同一个地方：选中的局部调整、组件、边缘感知、预设和它的参数都相同时相等（新取的 id 不算）。
+  /// 提前备好的实时会话按它判断落笔时还能不能用
+  final Object key;
+
+  const BrushStrokePlacement({
+    required this.local,
+    required this.apply,
+    required this.labelKeys,
+    required this.key,
+    this.selectsLocal = false,
+  });
+}
 
 /// 局部调整的修改。所有坐标在规范空间 C（§3.1.2）：界面上的默认位置按当前几何从输出空间换过来
 class LocalAdjustmentActions {
@@ -155,6 +186,14 @@ class LocalAdjustmentActions {
     double paramValue = 0,
     LumPreset? range,
     Stroke? firstStroke,
+  }) => _add(_presetLocal(preset, paramValue: paramValue, range: range, firstStroke: firstStroke));
+
+  /// 预设 [preset] 的一个新的局部调整（还没有放进文档；id 是新取的）
+  LocalAdjustment _presetLocal(
+    BrushToolPreset preset, {
+    double paramValue = 0,
+    LumPreset? range,
+    Stroke? firstStroke,
   }) {
     final components = <MaskComponent>[
       for (final r in preset.recipe)
@@ -172,60 +211,90 @@ class LocalAdjustmentActions {
         },
     ];
     final key = preset.paramKey;
-    return _add(
-      _newLocal(
-        components,
-        params: LocalParamValues({
-          if (key != null && paramValue != 0) key: paramValue,
-        }),
-        presetId: preset.id,
+    return _newLocal(
+      components,
+      params: LocalParamValues({
+        if (key != null && paramValue != 0) key: paramValue,
+      }),
+      presetId: preset.id,
+    );
+  }
+
+  /// 落笔时按预设 [preset] 新建一个局部调整、这一笔放进它的画笔组件——作为一个放法（[BrushStrokePlacement]）。
+  /// 新的局部调整和它的组件的 id 现在就取好：涂抹中每帧算出来的文档与提交的是同一份
+  BrushStrokePlacement presetPlacement(BrushToolPreset preset, {double paramValue = 0, LumPreset? range}) {
+    final fresh = _presetLocal(preset, paramValue: paramValue, range: range);
+    return BrushStrokePlacement(
+      local: fresh.id,
+      labelKeys: const ['local'],
+      selectsLocal: true,
+      key: ('preset', preset.id, paramValue, range),
+      apply: (d, stroke) => d.addLocal(
+        fresh.copyWith(
+          components: [
+            for (final c in fresh.components)
+              if (c is BrushComponent) c.copyWith(strokes: [stroke]) else c,
+          ],
+        ),
       ),
     );
   }
 
   /// 给 [id] 追加一笔（C 坐标）。落到选中的画笔组件；没有选中时落到最后一个画笔组件，
   /// 没有画笔组件时新建一个（add）
-  void addStroke(NodeId id, Stroke stroke, {EdgeRefine? refine}) {
+  void addStroke(NodeId id, Stroke stroke, {EdgeRefine? refine}) =>
+      commitStroke(placementFor(id, refine: refine), stroke);
+
+  /// 现在往 [id] 里画一笔会落在哪里（[addStroke] 的规则），作为一个放法
+  BrushStrokePlacement placementFor(NodeId id, {EdgeRefine? refine}) {
     final selected = _read(selectedComponentIdProvider);
-    _doc.apply((d) => d.updateLocal(id, (l) {
-      BrushComponent? target;
-      final sel = selected == null ? null : l.componentById(selected);
-      if (sel is BrushComponent) {
-        target = sel;
-      } else {
-        for (final c in l.components.reversed) {
-          if (c is BrushComponent) {
-            target = c;
-            break;
+    // 没有画笔组件时新建的那一个的 id：现在就取好（放法要是纯函数）
+    final fresh = NodeId.generate(NodeId.component);
+    return BrushStrokePlacement(
+      local: id,
+      labelKeys: const ['brush'],
+      key: ('local', id, selected, refine),
+      apply: (d, stroke) => d.updateLocal(id, (l) {
+        BrushComponent? target;
+        final sel = selected == null ? null : l.componentById(selected);
+        if (sel is BrushComponent) {
+          target = sel;
+        } else {
+          for (final c in l.components.reversed) {
+            if (c is BrushComponent) {
+              target = c;
+              break;
+            }
           }
         }
-      }
-      if (target == null) {
-        return l.addComponent(
-          BrushComponent(
-            id: NodeId.generate(NodeId.component),
-            strokes: [stroke],
-            refine: refine,
-          ),
-        );
-      }
-      final t = target;
-      return l.updateComponent(t.id, (_) {
-        final next = t.copyWith(strokes: [...t.strokes, stroke]);
-        // 边缘感知（阶段 7 才渲染）：打开时写进组件，关掉时不去掉已有的
-        return refine == null || t.refine == refine
-            ? next
-            : BrushComponent(
-                id: t.id,
-                op: t.op,
-                enabled: t.enabled,
-                opacity: t.opacity,
-                strokes: next.strokes,
-                refine: refine,
-                extras: t.extras,
-              );
-      });
-    }), labelKeys: const ['brush']);
+        if (target == null) {
+          return l.addComponent(BrushComponent(id: fresh, strokes: [stroke], refine: refine));
+        }
+        final t = target;
+        return l.updateComponent(t.id, (_) {
+          final next = t.copyWith(strokes: [...t.strokes, stroke]);
+          // 边缘感知（阶段 7 才渲染）：打开时写进组件，关掉时不去掉已有的
+          return refine == null || t.refine == refine
+              ? next
+              : BrushComponent(
+                  id: t.id,
+                  op: t.op,
+                  enabled: t.enabled,
+                  opacity: t.opacity,
+                  strokes: next.strokes,
+                  refine: refine,
+                  extras: t.extras,
+                );
+        });
+      }),
+    );
+  }
+
+  /// 按放法 [p] 把 [stroke] 提交进文档（一步历史）；放法新建了局部调整时选中它
+  void commitStroke(BrushStrokePlacement p, Stroke stroke) {
+    if (p.selectsLocal && !_doc.canEdit) return;
+    _doc.apply((d) => p.apply(d, stroke), labelKeys: p.labelKeys);
+    if (p.selectsLocal) _read(selectedLocalIdProvider.notifier).set(p.local);
   }
 
   /// 清空 [id] 里所有画笔组件的笔画（保留组件本身和其他组件）

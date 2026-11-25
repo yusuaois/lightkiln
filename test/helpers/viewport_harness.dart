@@ -211,14 +211,16 @@ class ViewportHarness {
   }
 
   /// 全部静止：调度没有在画、没有在等的工作，调度器里没有任务，执行器没有没结束的渲染，而且这样持续了
-  /// [stableMs]。超时就失败
-  Future<void> quiet({int stableMs = 200, int timeoutMs = 120000, String what = ''}) async {
+  /// [stableMs]。超时就失败。[stroking]：一笔正在涂抹中（它从落笔到晋升完一直登记在调度器里：那一个任务不算）
+  Future<void> quiet({int stableMs = 200, int timeoutMs = 120000, String what = '', bool stroking = false}) async {
     final sw = Stopwatch()..start();
     var since = -1;
     var nextReport = 5000;
     while (true) {
       final idle =
-          notifier.debugIdle && scheduler.debugActiveTasks == 0 && DocRenderExecutor.debugLiveRuns == 0;
+          notifier.debugIdle &&
+          scheduler.debugActiveTasks == (stroking ? 1 : 0) &&
+          DocRenderExecutor.debugLiveRuns == 0;
       if (!idle) {
         since = -1;
       } else {
@@ -315,6 +317,36 @@ class ViewportHarness {
     }
   }
 
+  /// 走帧，直到实时会话把交上去的点都算进画面（阶段 7b：会话每帧开始时算一次）
+  Future<void> liveFrame({int timeoutMs = 60000}) async {
+    final sw = Stopwatch()..start();
+    do {
+      await pumpFrame();
+      if (sw.elapsedMilliseconds > timeoutMs) fail('实时会话 $timeoutMs ms 内没有把这一帧算完（${notifier.debugBusy}）');
+    } while (!notifier.debugLiveSettled);
+  }
+
+  /// 涂抹中的画面是不是 [d]（落笔前的文档放进这一笔到目前为止的那一段）的内容，逐位与冷渲染比较：要 tile 时是视口里
+  /// 各个 tile 现在显示的那一张（实时的盖住原来的），否则是基层（实时的那一张代替它）
+  Future<void> expectLiveShows(EditDocument d, String where) async {
+    final st = state;
+    final baseLod = notifier.baseLodFor(d, dragging: false);
+    final lod = displayLod(d, container.read(zoomScaleProvider));
+    if (lod >= baseLod) {
+      final img = st.liveBase ?? st.base;
+      expect(img, isNotNull, reason: '$where：没有基层');
+      if (!_same(await pixelsOf(img!), await coldWhole(d, baseLod))) fail('$where：涂抹中的基层（LOD $baseLod）与冷渲染不同');
+      return;
+    }
+    final want = visible(d, lod);
+    final cold = await coldTiles(d, lod, want);
+    for (final id in want) {
+      final img = st.liveTiles[id] ?? st.tiles[id];
+      expect(img, isNotNull, reason: '$where：tile $id 没有图');
+      if (!_same(await pixelsOf(img!), cold[id]!)) fail('$where：涂抹中的 tile $id（LOD $lod）与冷渲染不同');
+    }
+  }
+
   /// 两份像素逐位相同
   static bool samePixels(Uint8List a, Uint8List b) => _same(a, b);
 
@@ -326,8 +358,13 @@ class ViewportHarness {
     return true;
   }
 
-  /// 收场：卸下基层、释放 container（调度、缓存跟着释放），把「帧之后再释放」的图放掉，等节流器的标记收完
+  bool _gone = false;
+
+  /// 收场：卸下基层、释放 container（调度、缓存跟着释放），把「帧之后再释放」的图放掉，等节流器的标记收完。
+  /// 可以重复调用
   Future<void> dispose() async {
+    if (_gone) return;
+    _gone = true;
     notifier.detachBase();
     container.dispose();
     for (var i = 0; i < 3; i++) {

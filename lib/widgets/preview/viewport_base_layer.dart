@@ -44,7 +44,8 @@ class _ViewportBaseLayerState extends ConsumerState<ViewportBaseLayer> {
 
   @override
   Widget build(BuildContext context) {
-    final base = ref.watch(viewportRenderProvider.select((s) => s.base));
+    // 涂抹中（只有基层时）显示实时的那一张（阶段 7b）
+    final base = ref.watch(viewportRenderProvider.select((s) => s.liveBase ?? s.base));
     if (base == null) {
       return const Center(
         child: SizedBox(

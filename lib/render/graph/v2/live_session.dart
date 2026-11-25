@@ -657,7 +657,9 @@ final class LiveSession {
       if (last == null || !identical(last, stroke)) {
         (await _update(stroke))?.dispose();
       }
-      if (_closed) return LivePromotion(const {}, Future.value());
+      // 调用方不要了（换了图、预览区销毁了）：不往缓存里放
+      bool gone() => _closed || (_req.isCancelled?.call() ?? false);
+      if (gone()) return LivePromotion(const {}, Future.value());
       await _settle();
       // 提交后的文档的键：不碰 GPU（调色用的纹理的装载序号与落笔前相同，这一笔不改调色）
       final committed = _apply(_req.document, stroke);
@@ -669,8 +671,10 @@ final class LiveSession {
         outputLod: _req.outputLod,
         maskLocal: _req.maskLocal,
         canonicalFrame: _req.canonicalFrame,
+        isCancelled: _req.isCancelled,
       );
       final doc = await _ex.resolvePendingSpotHeals(spec.document(committed), _req.source);
+      if (gone()) return LivePromotion(const {}, Future.value());
       final pc = _ex._plan(creq, doc, cache: _ex.cache);
       final finals = <TileRect, ({ui.Image image, int key})>{};
       BrushComponent? comp;
@@ -738,6 +742,8 @@ final class LiveSession {
               try {
                 _ex.cache?.markPainting([DocRenderExecutor.coverageLineage(c)]);
                 (await pc.run._coverageOn(c, rg)).image.dispose();
+              } on DocRenderCancelled {
+                // 调用方不要了
               } catch (e) {
                 // 只是预先放好：失败了下一笔照常现画
                 debugPrint('[LiveSession] coverage not promoted: $e');
