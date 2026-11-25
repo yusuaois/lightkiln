@@ -1,9 +1,12 @@
 // 阶段 7（无极画笔交互）的基线：`"s7": true` 时 s8_perf_main.dart 打开合成文档之后跑这里的场景，
 // 不跑原来的 1 / 4 / 7（5、2、6 照旧跑：文档先旋转 90° 并带拉直，与阶段 6 的数字同一个条件）。
 //
-// 只用公开的 provider 和 overlay 的 painter 上公开给测试看的字段，不依赖产品代码里的任何新钩子：
-// 同一份脚本可以放进以后的代码树里对照。量的东西（`docs/plan/07-stage7-plan.md` 第 1 节「基线」）：
-//   1 画一笔的延迟：指针事件 → **包含这个点的示意**上屏（看 painter 手里的覆盖率图盖到哪里，不是「下一帧」）；
+// 只用公开的 provider 和 overlay 的 painter 上公开给测试看的字段。**局部画笔从阶段 7b 起没有示意**（涂抹中画面上是
+// 真实的效果，由预览区的实时会话出）：它的「示意」各项量的是**真实结果**——画面上的实时结果里这一笔已经有几个点
+// （`ViewportRenderNotifier.debugLiveShownPoints`）。字段名不变（hintLatency…、downToFirstHintFrameMs、
+// strokeFirstHintFrameMs），与 7b 之前的基线（它自己那一版脚本，量示意）按同一个名字对照。修饰工具到 7c 之前仍是示意。
+// 量的东西（`docs/plan/07-stage7-plan.md` 第 1 节「基线」）：
+//   1 画一笔的延迟：指针事件 → **包含这个点的示意 / 真实结果**上屏（不是「下一帧」）；
 //   2 涂抹期间界面线程 / 栅格线程的帧时间；
 //   3 松手 → 最终画面上屏（局部画笔、仿制、修复、污点修复；污点修复的搜索单列）；
 //   4 松手前最后一帧示意与提交后最终画面的差（`"s7Diff": true`，截屏比较）；
@@ -15,9 +18,10 @@ part of 's8_perf_main.dart';
 
 final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 
-/// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / prep / pan / fit / diff）
+/// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / prep / pan / fit / diff /
+/// afterpan）。diff、pan、afterpan 要点名才跑
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
-bool _s7Has(String k) => _s7Only.isEmpty ? k != 'diff' && k != 'pan' : _s7Only.contains(k);
+bool _s7Has(String k) => _s7Only.isEmpty ? k != 'diff' && k != 'pan' && k != 'afterpan' : _s7Only.contains(k);
 
 /// `"s7Geom": "none"`：不先旋转 90° + 拉直（默认与 S8 相同：先跑场景 5）
 final String _s7Geom = (_cfg['s7Geom'] as String?) ?? 's8';
@@ -107,13 +111,12 @@ Vec2? _globalToCanon(RenderBox paintBox, Offset global) {
   return chain.toCanonical(view.displayToOutput(paintBox.globalToLocal(global)));
 }
 
-/// 这一帧的示意盖到 overlay 本地坐标的哪个 x（合成的笔画 x 单调增）；没有示意时为 null
-double? _hintMaxX(CustomPainter? painter) {
+/// 这一帧的示意盖到 overlay 本地坐标的哪个 x（合成的笔画 x 单调增）；没有示意时为 null。
+/// 局部画笔（阶段 7b 起）：画面上的真实结果里这一笔已经有几个点，换成第几个事件的 x（[localX]：各个事件的 x）
+double? _hintMaxX(CustomPainter? painter, List<double> localX) {
   if (painter is LocalMaskOverlayPainter) {
-    final r = painter.liveRect;
-    if (painter.liveCoverage != null && r != null) return r.right - painter.paintRadius - 2;
-    final pts = painter.painting;
-    return pts == null || pts.isEmpty ? null : pts.last.dx;
+    final n = c.read(viewportRenderProvider.notifier).debugLiveShownPoints;
+    return n <= 0 || localX.isEmpty ? null : localX[math.min(n, localX.length) - 1];
   }
   if (painter is RetouchOverlayPainter) {
     final r = painter.coverageRect;
@@ -334,8 +337,10 @@ Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, req
   final localX = [for (var i = 0; i < n; i++) paint.globalToLocal(pos(i)).dx];
   final recs = <(int, double?)>[];
   _installFrameHook();
-  _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter)));
+  _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter, localX)));
   final hiAtDown = tileState(c);
+  final vpn = c.read(viewportRenderProvider.notifier);
+  final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
   final synth = await _synthStroke(pos, n);
   final up = synth.up;
   final g0 = _gen;
@@ -400,6 +405,8 @@ Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, req
         k: during[k],
     },
     'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
+    // 局部画笔：实时会话出了几帧，其中几帧的结果没有赶上发起它的那一帧（晚一帧上屏）
+    'liveFrames': vpn.debugLiveFrames - liveFrames0, 'liveLateFrames': vpn.debugLiveLateFrames - liveLate0,
     'upToFinalStateMs': _msFrom(up, shownFinal), 'upToFinalOnScreenMs': _onScreenMs(up, shownFinal),
     'upToPreviewMs': previewMs,
     if (tool == S7Tool.spotHeal) ...{
@@ -407,6 +414,92 @@ Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, req
       'upToPendingOnScreenMs': _onScreenMs(up, shownPending),
     },
     'workUpToFinal': work,
+  };
+});
+
+// ── 刚平移到没看过的区域就落笔 ──
+
+/// 刚平移到没看过的区域就落笔（清晰的 tile 还没到齐）：落笔 → 第一帧**真实结果**上屏。只报，不作判据（你 2026-11-25
+/// 定的：手机 N = 500、1:1，至少 8 次；p90 ≤ 100 ms 就照现在的做法，超过再定方案）。
+///
+/// 这时实时会话的目标里有还没有图的 tile，第一帧要把它们整块画出来（§3.5.33 规则 8）。每次跳到一块新的区域——四个角和
+/// 四条边的中点，相邻两次的视口不相交（手机 1:1 时内容是视口的 3 倍多；窗口大的桌面上会有重叠，看 `missingAtDown`）——
+/// 停两帧就落笔，画 0.4 秒。每一笔记：落笔 → 第一帧真实结果上屏、落笔时视口里缺几个 tile、落笔 → 这一屏变清晰
+Future<Map<String, Object?>> s7StrokeAfterPan() => scenario('s7_stroke_after_pan_x8', () async {
+  final (tc, vp) = _viewer()!;
+  final s = _oneToOne();
+  final arm = await _armTool(S7Tool.local);
+  if (arm == null) return {'error': 'overlay not found'};
+  final paint = arm.paint, local = arm.local;
+  final box = c.read(hiResDisplaySizeProvider)!;
+  // 可以平移到的最远处（视口坐标）
+  final mx = math.max(0.0, (box.width * s - vp.width) / 2), my = math.max(0.0, (box.height * s - vp.height) / 2);
+  // 相邻两次离得远：角、对角、边的中点交替
+  final spots = [
+    Offset(mx, my), Offset(-mx, -my), Offset(mx, -my), Offset(-mx, my),
+    Offset(0, my), Offset(0, -my), Offset(mx, 0), Offset(-mx, 0),
+  ];
+  const n = 48;
+  final first = <double?>[], sharp = <int?>[];
+  final missing = <int>[], visible = <int>[];
+  final completeAtDown = <bool>[];
+  final vpn = c.read(viewportRenderProvider.notifier);
+  final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
+  _installFrameHook();
+  var maxFrame = 0.0;
+  for (var k = 0; k < spots.length; k++) {
+    final docBefore = c.read(documentProvider).doc;
+    final before = _localStrokes(docBefore, local!);
+    bool has(EditDocument d) => _localStrokes(d, local) > before;
+    tc.value = _zoomAbout(vp, s, pan: spots[k]);
+    await frames(2);
+    final area = _globalRectOf(paint).intersect(_viewerGlobalRect()!).deflate(40);
+    Offset pos(int i) {
+      final t = i / (n - 1);
+      return Offset(area.left + area.width * (0.3 + 0.3 * t), area.center.dy + area.height * 0.05 * math.sin(2 * math.pi * t));
+    }
+
+    final localX = [for (var i = 0; i < n; i++) paint.globalToLocal(pos(i)).dx];
+    final recs = <(int, double?)>[];
+    _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter, localX)));
+    final atDown = tileState(c);
+    final keysAtDown = atDown.tiles.keys.toSet();
+    completeAtDown.add(atDown.complete);
+    final synth = await _synthStroke(pos, n, pointer: 40 + k);
+    await frames(2);
+    _frameHook = null;
+    await _whenShown(has, timeoutMs: 30000);
+    await waitFor(_hiResReady, timeoutMs: 30000);
+    final tSharp = _now();
+    await sleep(1200); // FrameTiming 批量送达
+    int? firstDone;
+    for (final r in recs) {
+      if (r.$2 == null) continue;
+      firstDone = _rasterDoneOfFrameAt(r.$1);
+      if (firstDone != null) break;
+    }
+    first.add(firstDone == null ? null : _r((firstDone - synth.down) / 1000));
+    sharp.add(((tSharp - synth.down) / 1000).round());
+    final keysSharp = tileState(c).tiles.keys.toSet();
+    visible.add(keysSharp.length);
+    missing.add(keysSharp.difference(keysAtDown).length);
+    final fs = frameStats(synth.down, synth.up);
+    final mf = fs['maxFrame'];
+    if (mf is num && mf > maxFrame) maxFrame = mf.toDouble();
+  }
+  _disarmTool(arm.toolBefore);
+  final got = [for (final v in first) ?v];
+  return {
+    'strokes': spots.length, 'events': n,
+    // 落笔 → 显示第一帧真实结果的那一帧画完，各笔
+    'downToFirstFrameMs': first,
+    'first_p50': _r(_pct(got, .5)), 'first_p90': _r(_pct(got, .9)),
+    'first_max': got.isEmpty ? null : _r(got.reduce(math.max)),
+    // 落笔时视口里还缺几个 tile / 这一屏一共几个；落笔时是不是已经清晰（应该都是 false）
+    'missingAtDown': missing, 'visibleTiles': visible, 'completeAtDown': completeAtDown,
+    'downToSharpMs': sharp,
+    'maxFrameDuringStrokes': _r(maxFrame),
+    'liveFrames': vpn.debugLiveFrames - liveFrames0, 'liveLateFrames': vpn.debugLiveLateFrames - liveLate0,
   };
 });
 
@@ -435,18 +528,24 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10}) => scenario(
   final shownLog = <(int, int)>[];
   final sub = c.listen(viewportRenderProvider.select((s) => s.shownDoc), (_, d) => shownLog.add((_now(), countOf(d))));
   final recs = <(int, double?)>[];
+  final allX = [
+    for (var k = 0; k < count; k++) [for (var i = 0; i < n; i++) paint.globalToLocal(pos(k, i)).dx],
+  ];
+  var cur = 0;
   _installFrameHook();
-  _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter)));
+  _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter, allX[cur])));
   final ups = <int>[];
   final hint = <double>[], next = <double>[];
   final firstHint = <double?>[];
+  final vpn = c.read(viewportRenderProvider.notifier);
+  final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
   final t0 = _now();
-  final allAt = <List<int>>[], allX = <List<double>>[];
+  final allAt = <List<int>>[];
   for (var k = 0; k < count; k++) {
+    cur = k;
     final synth = await _synthStroke((i) => pos(k, i), n, pointer: 20 + k);
     ups.add(synth.up);
     allAt.add(synth.at);
-    allX.add([for (var i = 0; i < n; i++) paint.globalToLocal(pos(k, i)).dx]);
     await sleep(150);
   }
   final tLastUp = ups.last;
@@ -491,6 +590,7 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10}) => scenario(
     'steadyFirstHint_p50': _r(_pct([for (final v in firstHint.skip(1)) ?v], .5)),
     'steadyFirstHint_max': firstHint.skip(1).whereType<double>().fold<double>(0, math.max),
     'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),
+    'liveFrames': vpn.debugLiveFrames - liveFrames0, 'liveLateFrames': vpn.debugLiveLateFrames - liveLate0,
     'build_p50': fs['build_p50'], 'build_p90': fs['build_p90'], 'raster_p50': fs['raster_p50'], 'raster_p90': fs['raster_p90'],
     'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'], 'frames': fs['frames'],
     ...uiGapsBetween(t0, tAll),
@@ -1146,7 +1246,11 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
   await waitFor(() {
     final p = paint.painter;
     if (p is RetouchOverlayPainter) return p.waiting.isEmpty && p.stroke == null;
-    if (p is LocalMaskOverlayPainter) return p.liveCoverage == null && p.painting == null;
+    // 局部画笔：涂抹中的画面都换成了正常渲染的（实时的 tile、松手后留着的基层和蒙版提示都放掉了）
+    if (p is LocalMaskOverlayPainter) {
+      final s = c.read(viewportRenderProvider);
+      return s.liveTiles.isEmpty && s.liveBase == null && s.liveMask == null;
+    }
     return true;
   }, timeoutMs: 30000);
   await sleep(500);
@@ -1273,6 +1377,10 @@ Future<void> runS7(String label) async {
     await sleep(1500);
     await run(() => s7Stroke(S7Tool.spotHeal, seconds: 0.5, span: 0.15));
     await sleep(1500);
+  }
+  if (_s7Has('afterpan')) {
+    await run(s7StrokeAfterPan);
+    await recenter();
   }
   if (_s7Has('gradient')) {
     await run(() => s7Gradient('1to1'));

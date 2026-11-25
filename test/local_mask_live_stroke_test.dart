@@ -1,9 +1,21 @@
-// 局部画笔涂抹中的红色示意（5c 手测 B6：涂抹中只按内圈显示，松手后的实际蒙版按外圈显示）：
-// 涂抹中的这一笔由统一光栅化器画（LiveStrokeRaster），半径、硬度、不透明度与松手后提交的笔画相同，
-// 所以柔边衰减与最终蒙版一致；它和已有的蒙版在同一层里合成后一起着色（涂 = 加，擦 / 反相 = 减）。
+// 局部画笔涂抹中的画面（阶段 7b）：overlay 不再自己画笔迹的示意，把「到目前为止的这一笔」交给预览区的调度
+// （`ViewportRenderNotifier` 的 live* 接口），画面上是真实的效果。这里看 overlay 这一头（预览区那一头在
+// viewport_live_stroke_test.dart，会话本身在 render/v2/live_session_test.dart）：
 //
-// 真实控件、真实手势、真实 DocumentNotifier（与 overlay_fast_touch_test 同一套搭法）。
-// 显示坐标 × 2 = C 坐标（没有几何）。
+// ① 落笔 → liveStart；每个点 → liveUpdate，交出去的每个版本与松手时提交的是**同一笔**（同一个 id、半径、硬度、
+//    不透明度，点是提交的那一笔的前缀）；抬起 → 先 liveCommit、再提交进文档（那一刻文档里还没有这一笔），提交用的
+//    是 liveStart 返回的放法；
+// ② 半径按第一个点处的局部尺度（透视下各处尺度不同：涂抹中每帧的宽度不能跟着变）；
+// ③ 蒙版提示的三种情况（2026-11-25 定的）：开着——实时的蒙版提示逐帧显示，松手后留到重新渲染的那一张出来；
+//    关着、效果不是中性的——不显示；关着、效果是中性的——涂抹期间临时显示，松手后收起；
+// ④ 提前备：画笔工具在手时把「指着哪里」报给预览区；选中的组件、蒙版提示的开关变了重新报；换成点选工具、
+//    overlay 卸载时收回（已经有另一个 overlay 接手时不收）；
+// ⑤ 放弃（认定之前第二根手指、指针取消）→ liveCancel，不提交；画到一半被卸载 → 认定了的照样 liveCommit + 提交；
+// ⑥ 预设画笔（减淡）：第一笔新建局部调整——涂抹中用的放法和提交的是同一个（新建的那个局部调整 id 相同）；
+// ⑦ 提交被拒绝（只读……文档没有变）→ liveCancelCommitted。
+//
+// 真实控件、真实手势、真实 DocumentNotifier；预览区的调度换成只记调用的替身（helpers/fake_viewport.dart）。
+// 显示坐标 × 2 = C 坐标（没有几何时）。
 
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -16,38 +28,50 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
-import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
 
-import 'helpers/render_helpers.dart';
+import 'helpers/fake_viewport.dart';
 
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
 const _down = Offset(100, 150);
 const _localId = NodeId('l_brush');
 
-Widget _host(ProviderContainer c) => UncontrolledProviderScope(
-  container: c,
-  child: const MaterialApp(
-    home: Scaffold(
-      body: Align(
-        alignment: Alignment.topLeft,
-        child: SizedBox(width: 400, height: 300, child: LocalMaskOverlay(imageDisplaySize: _size)),
+Widget _host(ProviderContainer c, {Widget overlay = const LocalMaskOverlay(imageDisplaySize: _size), ValueNotifier<bool>? show}) =>
+    UncontrolledProviderScope(
+      container: c,
+      child: MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              height: 300,
+              // 预览区的结构：overlay 在 InteractiveViewer 里面（画笔工具在手时单指不平移，双指缩放照常）
+              child: InteractiveViewer(
+                maxScale: 8,
+                panEnabled: false,
+                child: show == null
+                    ? overlay
+                    : ValueListenableBuilder<bool>(
+                        valueListenable: show,
+                        builder: (_, v, _) => v ? overlay : const SizedBox.expand(),
+                      ),
+              ),
+            ),
+          ),
+        ),
       ),
-    ),
-  ),
-);
+    );
 
 void main() {
-  late ShaderRegistry shaders;
   late ProviderContainer c;
   late Directory dir;
-
-  setUpAll(() async {
-    shaders = await loadShaderRegistry();
-  });
+  late FakeViewport vp;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
@@ -56,13 +80,12 @@ void main() {
     dir = Directory.systemTemp.createTempSync('e4pix_live_stroke_');
     c = ProviderContainer(
       overrides: [
-        activeSourceInfoProvider.overrideWith(
-          (ref) => ref.watch(activeShotPathProvider) == null ? null : _grid,
-        ),
-        shaderRegistryProvider.overrideWith((ref) async => shaders),
+        activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
+        viewportRenderProvider.overrideWith(FakeViewport.new),
       ],
     );
     c.listen(documentProvider, (_, _) {});
+    vp = FakeViewport.of(c)..docNow = () => c.read(documentProvider).doc;
     addTearDown(() {
       SourceProbe.debugOverride = null;
       try {
@@ -71,27 +94,32 @@ void main() {
     });
   });
 
-  Future<void> open(WidgetTester tester, {bool invert = false}) async {
+  /// 一个局部调整、一个空的画笔组件。[params]：效果的参数（空 = 中性）
+  Future<void> open(
+    WidgetTester tester, {
+    Map<String, double> params = const {'exposure': 1},
+    DocumentGeometry geometry = DocumentGeometry.identity,
+    bool select = true,
+  }) async {
     await tester.runAsync(() async {
       final path = p.join(dir.path, 'a.jpg');
       File(path).writeAsBytesSync([0, 1, 2, 3]);
       await c.read(shotsNotifierProvider.notifier).addFiles([path]);
-      await c.read(shaderRegistryProvider.future);
     });
     c.read(documentProvider.notifier).applyLoaded(
       EditDocument(
         source: _grid,
+        geometry: geometry,
         locals: [
           LocalAdjustment(
             id: _localId,
-            invert: invert,
             components: const [BrushComponent(id: NodeId('c_brush'))],
-            effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+            effect: ParamsEffect(LocalParamValues(params)),
           ),
         ],
       ),
     );
-    c.read(selectedLocalIdProvider.notifier).set(_localId);
+    if (select) c.read(selectedLocalIdProvider.notifier).set(_localId);
   }
 
   LocalMaskOverlayPainter painter(WidgetTester tester) =>
@@ -102,76 +130,301 @@ void main() {
               .painter!
           as LocalMaskOverlayPainter;
 
-  Future<int> alphaAt(WidgetTester tester, ui.Image img, ui.Rect rect, ui.Offset at) async {
-    final bd = await tester.runAsync(() => img.toByteData(format: ui.ImageByteFormat.rawRgba));
-    final px = bd!.buffer.asUint8List();
-    final sx = img.width / rect.width, sy = img.height / rect.height;
-    final ix = ((at.dx - rect.left) * sx).floor(), iy = ((at.dy - rect.top) * sy).floor();
-    return px[(iy * img.width + ix) * 4 + 3];
+  List<Stroke> strokes([NodeId id = _localId]) =>
+      c.read(documentProvider).doc!.localById(id)!.components.whereType<BrushComponent>().expand((b) => b.strokes).toList();
+
+  /// 落下、移动 [moves] 次（每次 12 px：三次就过了拖动阈值）。不抬起
+  Future<TestGesture> begin(WidgetTester tester, {int moves = 8, int pointer = 1, Offset step = const Offset(12, 0)}) async {
+    final g = await tester.startGesture(_down, kind: PointerDeviceKind.touch, pointer: pointer);
+    await tester.pump();
+    for (var i = 0; i < moves; i++) {
+      await g.moveBy(step);
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    return g;
   }
 
-  testWidgets('涂抹中的示意与提交的笔画同一个半径、硬度、不透明度，由统一光栅化器画', (tester) async {
+  Future<ui.Image> blank(WidgetTester tester) async =>
+      (await tester.runAsync(() {
+        final rec = ui.PictureRecorder();
+        ui.Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 8, 6), Paint()..color = const Color(0x80FFFFFF));
+        return rec.endRecording().toImage(8, 6);
+      }))!;
+
+  testWidgets('① 涂抹中交给预览区的每个版本与提交的是同一笔；先 liveCommit、再提交进文档', (tester) async {
     await open(tester);
     c.read(brushSettingsProvider.notifier)
       ..setHardness(0.4)
       ..setFlow(0.6);
     await tester.pumpWidget(_host(c));
-
-    final g = await tester.startGesture(_down, kind: PointerDeviceKind.touch);
-    for (var i = 0; i < 8; i++) {
-      await g.moveBy(const Offset(12, 0));
-      await tester.pump(const Duration(milliseconds: 8));
-    }
-    // 让光栅化跑完（GPU 工作在真实异步里）
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
     await tester.pump();
-    final live = painter(tester);
-    expect(live.liveCoverage, isNotNull, reason: '涂抹中应当有光栅化的示意');
-    expect(live.liveRemoves, isFalse);
-    final rect = live.liveRect!;
-    // 外包 = 折线外扩 (r + 2)：从外包反推示意用的半径
-    final rLive = _down.dy - rect.top - 2;
-    expect(rLive, closeTo(live.paintRadius, 1e-9));
-    // 中线上覆盖率 = 不透明度（流量）；外圈（r 以外）为 0
-    final mid = Offset(_down.dx + 40, _down.dy);
-    expect(await alphaAt(tester, live.liveCoverage!, rect, mid), closeTo(0.6 * 255, 2));
-    expect(await alphaAt(tester, live.liveCoverage!, rect, mid + Offset(0, rLive + 1.5)), 0);
-    // 内圈（硬度部分）以外、外圈以内是过渡，不是硬边
-    final edge = await alphaAt(tester, live.liveCoverage!, rect, mid + Offset(0, rLive * 0.7));
-    expect(edge, inExclusiveRange(10, 150));
+
+    final g = await begin(tester);
+    expect(vp.strokes, hasLength(1));
+    final live = vp.strokes.single;
+    expect(live.updates, hasLength(9), reason: '落点 + 每个移动事件各交一次');
+    expect(live.updates.first.points.length, 1, reason: '落下那一刻就交了落点（不等拖动阈值）');
+    expect(strokes(), isEmpty);
+    expect(painter(tester).maskViz, isNull, reason: 'overlay 自己不画笔迹');
 
     await g.up();
     await tester.pump();
-    final s = (c.read(documentProvider).doc!.localById(_localId)!.components.single as BrushComponent)
-        .strokes
-        .single;
-    // 提交的笔画：C 坐标 = 显示 × 2
-    expect(s.radius, closeTo(rLive * 2, 1e-9));
+    final s = strokes().single;
+    expect(vp.log.where((e) => e == 'commit'), hasLength(1));
+    expect(identical(live.committed, s), isTrue, reason: '交给预览区的和进文档的是同一个对象');
+    expect(live.docAtCommit!.localById(_localId)!.components.whereType<BrushComponent>().single.strokes, isEmpty,
+        reason: 'liveCommit 的时候文档里还没有这一笔');
+    expect(live.rejected, isFalse);
+    // 提交的笔画：C 坐标 = 显示 × 2；画笔大小 3% × 800
+    expect(s.radius, closeTo(0.03 * 800, 1e-6));
     expect(s.hardness, 0.4);
     expect(s.opacity, 0.6);
+    expect(s.points.length, 9);
+    for (final (i, u) in live.updates.indexed) {
+      expect(u.id, s.id);
+      expect(u.radius, s.radius);
+      expect(u.hardness, s.hardness);
+      expect(u.opacity, s.opacity);
+      expect(u.flow, s.flow);
+      expect(u.mode, s.mode);
+      expect(u.points.length, i + 1);
+      for (var k = 0; k <= i; k++) {
+        expect(u.points.x(k), s.points.x(k));
+        expect(u.points.y(k), s.points.y(k));
+      }
+    }
+    // 用的是 liveStart 返回的放法：按它放进落笔前的文档，就是提交后的文档里的那一笔
+    final placed = live.intent.placement.apply(live.docAtCommit!, s);
+    expect(identical(placed.localById(_localId)!.components.whereType<BrushComponent>().single.strokes.single, s), isTrue);
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('擦除、往反相的局部调整里涂：示意让显示的蒙版变少', (tester) async {
-    await open(tester, invert: true);
+  testWidgets('② 半径按第一个点处的局部尺度：透视下涂抹中每个版本的半径都与提交的相同', (tester) async {
+    await open(
+      tester,
+      geometry: const DocumentGeometry(perspective: PerspectiveParams(topLeftX: 0.18, topRightX: -0.18)),
+    );
     await tester.pumpWidget(_host(c));
-    final g = await tester.startGesture(_down, kind: PointerDeviceKind.touch);
-    for (var i = 0; i < 4; i++) {
-      await g.moveBy(const Offset(12, 0));
+    await tester.pump();
+    // 从上往下画：透视下上面和下面的局部尺度不同
+    final g = await tester.startGesture(const Offset(200, 40), kind: PointerDeviceKind.touch);
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await g.moveBy(const Offset(0, 22));
       await tester.pump(const Duration(milliseconds: 8));
     }
-    expect(painter(tester).liveRemoves, isTrue, reason: '反相：涂 = 显示的蒙版变少');
     await g.up();
     await tester.pump();
+    final s = strokes().single;
+    final live = vp.strokes.single;
+    expect(live.updates.map((u) => u.radius).toSet(), {s.radius});
+    final chain = c.read(documentProvider).doc!.chain;
+    final rOut = 0.03 * chain.outputSize.width;
+    final first = chain.similarityAt(s.points[0])!.scale, mid = chain.similarityAt(s.points[5])!.scale;
+    expect(s.radius, closeTo(rOut / first, 1e-6));
+    expect((first - mid).abs() / first, greaterThan(0.02), reason: '这份文档里两处的尺度确实不同（否则这个用例什么都没测）');
+    await tester.pump(const Duration(seconds: 1));
+  });
 
-    c.read(brushSettingsProvider.notifier).setErase(true);
-    final g2 = await tester.startGesture(_down, kind: PointerDeviceKind.touch);
-    for (var i = 0; i < 4; i++) {
-      await g2.moveBy(const Offset(12, 0));
-      await tester.pump(const Duration(milliseconds: 8));
-    }
-    expect(painter(tester).liveRemoves, isFalse, reason: '反相 + 擦除 = 显示的蒙版变多');
+  group('③ 蒙版提示', () {
+    testWidgets('开着：实时的蒙版提示逐帧显示；松手后留到重新渲染的那一张出来', (tester) async {
+      await open(tester);
+      await tester.pumpWidget(_host(c));
+      await tester.pump();
+      final g = await begin(tester);
+      final live = vp.strokes.single;
+      expect(live.intent.mask?.local, _localId, reason: '蒙版提示开着：涂抹中逐帧更新它');
+      final img = await blank(tester);
+      addTearDown(img.dispose);
+      vp.showMask(img, _localId);
+      await tester.pump();
+      expect(identical(painter(tester).maskViz, img), isTrue, reason: '画的是实时会话交出来的那一张');
+      await g.up();
+      await tester.pump();
+      expect(identical(painter(tester).maskViz, img), isTrue, reason: '松手后还是它（预览区留着的），不闪');
+      // 别的局部调整的不显示
+      vp.showMask(img, const NodeId('l_other'));
+      await tester.pump();
+      expect(painter(tester).maskViz, isNull);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('关着、效果不是中性的：不显示，只看真实效果', (tester) async {
+      await open(tester);
+      c.read(maskOverlayVisibleProvider.notifier).set(false);
+      await tester.pumpWidget(_host(c));
+      await tester.pump();
+      final g = await begin(tester);
+      expect(vp.strokes.single.intent.mask, isNull, reason: '不要蒙版的实时会话');
+      final img = await blank(tester);
+      addTearDown(img.dispose);
+      vp.showMask(img, _localId);
+      await tester.pump();
+      expect(painter(tester).maskViz, isNull);
+      await g.up();
+      await tester.pump(const Duration(seconds: 1));
+      expect(painter(tester).maskViz, isNull);
+    });
+
+    testWidgets('关着、效果是中性的：涂抹期间临时显示，松手后收起', (tester) async {
+      await open(tester, params: const {});
+      c.read(maskOverlayVisibleProvider.notifier).set(false);
+      await tester.pumpWidget(_host(c));
+      await tester.pump();
+      expect(painter(tester).maskViz, isNull);
+      final g = await begin(tester);
+      expect(vp.strokes.single.intent.mask?.local, _localId, reason: '画上去看不出来：涂抹期间临时显示蒙版提示');
+      final img = await blank(tester);
+      addTearDown(img.dispose);
+      vp.showMask(img, _localId);
+      await tester.pump();
+      expect(identical(painter(tester).maskViz, img), isTrue);
+      await g.up();
+      await tester.pump();
+      expect(painter(tester).maskViz, isNull, reason: '松手后按开关恢复成不显示');
+      // 效果调到不是中性的之后：不再临时显示
+      c.read(documentProvider.notifier).apply(
+        (d) => d.updateLocal(_localId, (l) => l.copyWith(effect: ParamsEffect(LocalParamValues(const {'exposure': 0.5})))),
+        labelKeys: const ['local'],
+      );
+      await tester.pump();
+      final g2 = await begin(tester, pointer: 2);
+      expect(vp.strokes.last.intent.mask, isNull);
+      await g2.up();
+      await tester.pump(const Duration(seconds: 1));
+    });
+  });
+
+  testWidgets('④ 提前备：指着哪里报给预览区；选中的组件、开关变了重新报；点选工具、卸载时收回', (tester) async {
+    await open(tester);
+    final show = ValueNotifier(true);
+    await tester.pumpWidget(_host(c, show: show));
+    await tester.pump();
+    expect(vp.armed, isNotNull);
+    expect(vp.armed!.placement.local, _localId);
+    expect(vp.armed!.mask?.local, _localId);
+    final arms = vp.arms;
+    // 悬停、重建：指的地方没变，不重复报
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: _down);
+    await mouse.moveTo(_down + const Offset(30, 10));
+    await tester.pump();
+    expect(vp.arms, arms);
+    await mouse.removePointer();
+    await tester.pump();
+    // 蒙版提示关掉：不再要蒙版的实时会话
+    c.read(maskOverlayVisibleProvider.notifier).set(false);
+    await tester.pump();
+    await tester.pump();
+    expect(vp.arms, arms + 1);
+    expect(vp.armed!.mask, isNull);
+    // 选中了组件：这一笔落在哪里变了
+    c.read(selectedComponentIdProvider.notifier).set(const NodeId('c_brush'));
+    await tester.pump();
+    await tester.pump();
+    expect(vp.arms, arms + 2);
+    // 换成点选工具（智能选区）：不是画笔了
+    c.read(brushSettingsProvider.notifier).setMode(BrushMode.wand);
+    await tester.pump();
+    await tester.pump();
+    expect(vp.armed, isNull);
+    c.read(brushSettingsProvider.notifier).setMode(BrushMode.paint);
+    await tester.pump();
+    await tester.pump();
+    expect(vp.armed, isNotNull);
+    // overlay 卸载：收回
+    show.value = false;
+    await tester.pump();
+    await tester.pump();
+    expect(vp.log.last, 'disarm');
+    expect(vp.armed, isNull);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑤ 放弃 → liveCancel，不提交；画到一半被卸载 → 认定了的照样 liveCommit + 提交', (tester) async {
+    await open(tester);
+    final show = ValueNotifier(true);
+    await tester.pumpWidget(_host(c, show: show));
+    await tester.pump();
+    // 指针被取消
+    final g = await begin(tester);
+    await g.cancel();
+    await tester.pump();
+    expect(vp.strokes.single.cancelled, isTrue);
+    expect(vp.strokes.single.committed, isNull);
+    expect(strokes(), isEmpty);
+    // 还没认定（路程没过拖动阈值）时第二根手指落下：这一笔放弃。待定的一小段在这之前照常交给预览区显示
+    final f1 = await begin(tester, moves: 2, pointer: 5, step: const Offset(5, 0));
+    expect(vp.strokes.last.updates, hasLength(3));
+    final f2 = await tester.startGesture(const Offset(300, 150), kind: PointerDeviceKind.touch, pointer: 6);
+    await tester.pump();
+    expect(vp.strokes.last.cancelled, isTrue);
+    await f1.up();
+    await f2.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(strokes(), isEmpty);
+    // 画到一半（已经认定）被卸载
+    await begin(tester, pointer: 2);
+    show.value = false;
+    await tester.pump();
+    await tester.pump();
+    final last = vp.strokes.last;
+    expect(last.committed, isNotNull);
+    expect(identical(strokes().single, last.committed), isTrue);
+    expect(vp.log.sublist(vp.log.lastIndexOf('commit')), ['commit', 'disarm']);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑥ 预设画笔（减淡）：涂抹中用的放法和提交的是同一个，新建的局部调整 id 相同', (tester) async {
+    await open(tester, select: false);
+    await tester.pumpWidget(
+      _host(
+        c,
+        overlay: LocalMaskOverlay(
+          imageDisplaySize: _size,
+          presetPlacement: (read) => presetStrokePlacement(read, PresetBrush.dodge),
+          isPresetItem: (l) => isPresetLocal(l, PresetBrush.dodge),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(vp.armed, isNotNull, reason: '预设画笔在手：备好');
+    final before = c.read(documentProvider).doc!.locals.length;
+    final steps = c.read(documentProvider).history.length;
+    final g = await begin(tester);
+    final live = vp.strokes.single;
+    expect(live.intent.mask, isNull, reason: '这一笔新建局部调整：还没有蒙版可显示');
+    await g.up();
+    await tester.pump();
+    final doc = c.read(documentProvider).doc!;
+    expect(doc.locals.length, before + 1);
+    final created = doc.locals.last;
+    expect(created.id, live.intent.placement.local, reason: '新建的就是涂抹中画面里的那一个');
+    expect(c.read(selectedLocalIdProvider), created.id);
+    expect(identical(strokes(created.id).single, live.committed), isTrue);
+    expect(c.read(documentProvider).history.length, steps + 1, reason: '新建 + 这一笔是同一次编辑');
+    await tester.pump();
+    // 第二笔：加到同一项
+    final g2 = await begin(tester, pointer: 2);
+    expect(vp.strokes.last.intent.placement.local, created.id);
     await g2.up();
+    await tester.pump();
+    expect(c.read(documentProvider).doc!.locals.length, before + 1);
+    expect(strokes(created.id), hasLength(2));
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑦ 提交被拒绝（文档没有变）：liveCancelCommitted', (tester) async {
+    await open(tester);
+    await tester.pumpWidget(_host(c));
+    await tester.pump();
+    final g = await begin(tester);
+    // 落笔之后这个局部调整被删掉了（别处撤销……）：这一笔没有地方放
+    c.read(documentProvider.notifier).apply((d) => d.removeLocal(_localId), labelKeys: const ['local']);
+    await g.up();
+    await tester.pump();
+    expect(vp.strokes.single.committed, isNotNull);
+    expect(vp.strokes.single.rejected, isTrue, reason: '文档没有变：让预览区把画面换回来');
     await tester.pump(const Duration(seconds: 1));
   });
 }

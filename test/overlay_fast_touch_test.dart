@@ -163,7 +163,7 @@ void main() {
         Consumer(
           builder: (context, ref, _) => LocalMaskOverlay(
             imageDisplaySize: _size,
-            commitPresetStroke: (s) => commitPresetStroke(ref, PresetBrush.dodge, s),
+            presetPlacement: (read) => presetStrokePlacement(read, PresetBrush.dodge),
           ),
         ),
       ),

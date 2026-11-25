@@ -477,7 +477,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
         ],
       );
     } else if (presetBrush != null && !cropEditMode) {
-      // 减淡 / 加深 / 海绵：局部调整的预设画笔，一笔交给 commitPresetStroke
+      // 减淡 / 加深 / 海绵：局部调整的预设画笔，一笔落在 presetStrokePlacement 给的地方
       result = Stack(
         fit: StackFit.expand,
         children: [
@@ -485,7 +485,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           Positioned.fill(
             child: LocalMaskOverlay(
               imageDisplaySize: displaySize,
-              commitPresetStroke: (s) => commitPresetStroke(ref, presetBrush, s),
+              presetPlacement: (read) => presetStrokePlacement(read, presetBrush),
               // 只显示这支预设画笔自己的项的蒙版（切到另一支时不带着上一支的）
               isPresetItem: (l) => isPresetLocal(l, presetBrush),
             ),

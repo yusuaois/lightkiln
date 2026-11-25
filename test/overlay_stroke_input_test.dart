@@ -8,6 +8,7 @@
 //   ④ 指针被系统取消：不提交；
 //   ⑤ 画到一半控件被卸载：已经认定的一笔提交（画到卸载那一刻为止），没认定的不提交；
 //   ⑥ 手写笔落下即画（不等阈值）；修饰工具的取样也走同一套（点一下取样、认定前第二指 → 不取样）。
+// 局部画笔涂抹中的画面（阶段 7b 起由预览区的实时会话出，overlay 只把点交过去）在 local_mask_live_stroke_test.dart。
 
 import 'dart:io';
 
@@ -161,10 +162,6 @@ void main() {
     testWidgets('① 手指：第一个点是落点，点数等于事件数，dt 来自时间戳，压力写 1', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester);
-      // 涂抹中就有示意，从落点开始（不等阈值）
-      final painter = tester.widget<CustomPaint>(find.byType(CustomPaint).last).painter! as LocalMaskOverlayPainter;
-      expect(painter.painting, hasLength(11));
-      expect(painter.painting!.first, _down);
       await g.up(timeStamp: const Duration(milliseconds: 1100));
       await tester.pump();
       expect(strokes(), hasLength(1));
@@ -192,9 +189,6 @@ void main() {
       final g = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 3);
       await g.down(_down, timeStamp: const Duration(milliseconds: 500));
       await tester.pump();
-      // 一个移动事件都没有：笔已经在画（没有阈值），示意里是落点
-      final painter = tester.widget<CustomPaint>(find.byType(CustomPaint).last).painter! as LocalMaskOverlayPainter;
-      expect(painter.painting, [_down]);
       final pressures = [0.2, 0.35, 0.5, 0.75, 1.0];
       for (var i = 0; i < pressures.length; i++) {
         // TestGesture 不带压力：直接派发带压力的移动事件（同一个指针）
@@ -261,13 +255,8 @@ void main() {
       final log = await pumpOverlay(tester);
       final before = c.read(documentProvider).history.length;
       final g = await begin(tester, moves: 2); // 路程 10 < 36：待定
-      final painter = tester.widget<CustomPaint>(find.byType(CustomPaint).last).painter! as LocalMaskOverlayPainter;
-      expect(painter.painting, hasLength(3), reason: '待定的一小段照常显示');
       final g2 = await tester.startGesture(const Offset(300, 150), kind: PointerDeviceKind.touch, pointer: 2);
       await tester.pump();
-      final after = tester.widget<CustomPaint>(find.byType(CustomPaint).last).painter! as LocalMaskOverlayPainter;
-      expect(after.painting, isNull, reason: '放弃时示意撤掉');
-      expect(after.liveCoverage, isNull);
       for (var i = 0; i < 15; i++) {
         await g.moveBy(const Offset(-4, 0));
         await g2.moveBy(const Offset(4, 0));
@@ -289,8 +278,6 @@ void main() {
       await g.cancel();
       await tester.pump();
       expect(strokes(), isEmpty);
-      final painter = tester.widget<CustomPaint>(find.byType(CustomPaint).last).painter! as LocalMaskOverlayPainter;
-      expect(painter.painting, isNull);
       // 之后的一笔照常
       final h = await begin(tester, moves: 10, pointer: 5, t0Ms: 3000);
       await h.up(timeStamp: const Duration(milliseconds: 3100));
