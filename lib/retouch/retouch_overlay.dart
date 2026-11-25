@@ -432,6 +432,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         content: widget.tool.needsSource ? preview : null,
         contentOffset: _previewOffset,
         primary: Theme.of(context).colorScheme.primary,
+        markScale: 1 / zoom,
       ),
     );
     // 只读时不接受输入；一笔还在画的时候先不换（等它结束，提交时只读会拒绝）
@@ -512,6 +513,11 @@ class RetouchOverlayPainter extends CustomPainter {
   final Offset? contentOffset;
   final Color primary;
 
+  /// 屏幕上 1 个逻辑像素在 overlay 本地坐标里有多长（= 1 / 缩放）。overlay 在 `InteractiveViewer` 里面：标记的线宽、
+  /// 十字的臂长乘上它，在屏幕上才是固定的大小（原来是本地坐标里的固定值，放大 8 倍就是 8 倍）。[radius] 代表笔的
+  /// 大小，不乘
+  final double markScale;
+
   RetouchOverlayPainter({
     this.waiting = const [],
     required this.stroke,
@@ -524,6 +530,7 @@ class RetouchOverlayPainter extends CustomPainter {
     required this.content,
     required this.contentOffset,
     required this.primary,
+    this.markScale = 1,
   });
 
   @override
@@ -591,9 +598,10 @@ class RetouchOverlayPainter extends CustomPainter {
   }
 
   void _paintCursor(Canvas canvas) {
+    final k = markScale;
     final ring = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
+      ..strokeWidth = 1.2 * k
       ..color = Colors.white;
     final cur = cursor;
     if (cur != null) {
@@ -601,7 +609,7 @@ class RetouchOverlayPainter extends CustomPainter {
         _crosshair(canvas, cur, primary);
       } else {
         canvas.drawCircle(cur, radius, ring);
-        canvas.drawCircle(cur, radius, ring..color = Colors.black54..strokeWidth = 0.6);
+        canvas.drawCircle(cur, radius, ring..color = Colors.black54..strokeWidth = 0.6 * k);
       }
     }
     final s = source;
@@ -612,18 +620,20 @@ class RetouchOverlayPainter extends CustomPainter {
         radius,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1
+          ..strokeWidth = 1 * k
           ..color = Colors.white70,
       );
     }
   }
 
+  /// 十字：臂长 8、线宽 1.5 个屏幕像素（[markScale]）
   void _crosshair(Canvas canvas, Offset c, Color color) {
+    final arm = 8 * markScale;
     final p = Paint()
-      ..strokeWidth = 1.5
+      ..strokeWidth = 1.5 * markScale
       ..color = color;
-    canvas.drawLine(c - const Offset(8, 0), c + const Offset(8, 0), p);
-    canvas.drawLine(c - const Offset(0, 8), c + const Offset(0, 8), p);
+    canvas.drawLine(c - Offset(arm, 0), c + Offset(arm, 0), p);
+    canvas.drawLine(c - Offset(0, arm), c + Offset(0, arm), p);
   }
 
   @override

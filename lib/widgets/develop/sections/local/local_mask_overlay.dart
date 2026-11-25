@@ -680,6 +680,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
             : LocalCursorStyle.brushRing,
         // 主体的排除点：十字中心是红点
         negativePoint: isSubject && brush.samNegative,
+        markScale: 1 / zoomScale,
       ),
     );
 
@@ -773,21 +774,23 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
 
 enum LocalCursorStyle { brushRing, crosshair }
 
-/// 点选用的十字准星：黑边白线，臂长 [kCrosshairArm]，中心一个 [dot] 颜色的圆点
+/// 点选用的十字准星：黑边白线，臂长 [kCrosshairArm]，中心一个 [dot] 颜色的圆点。
+/// [scale]：屏幕上 1 个逻辑像素在画布坐标里有多长（画在缩放之下时给 1 / 缩放，屏幕上的大小才不变）
 const double kCrosshairArm = 11;
 
-void drawPointCrosshair(Canvas canvas, Offset c, Color dot) {
+void drawPointCrosshair(Canvas canvas, Offset c, Color dot, {double scale = 1}) {
+  final arm = kCrosshairArm * scale;
   final outline = Paint()
     ..color = Colors.black54
-    ..strokeWidth = 2.5;
+    ..strokeWidth = 2.5 * scale;
   final line = Paint()
     ..color = Colors.white
-    ..strokeWidth = 1.2;
+    ..strokeWidth = 1.2 * scale;
   for (final p in [outline, line]) {
-    canvas.drawLine(c + const Offset(-kCrosshairArm, 0), c + const Offset(kCrosshairArm, 0), p);
-    canvas.drawLine(c + const Offset(0, -kCrosshairArm), c + const Offset(0, kCrosshairArm), p);
+    canvas.drawLine(c + Offset(-arm, 0), c + Offset(arm, 0), p);
+    canvas.drawLine(c + Offset(0, -arm), c + Offset(0, arm), p);
   }
-  canvas.drawCircle(c, 3, Paint()..color = dot);
+  canvas.drawCircle(c, 3 * scale, Paint()..color = dot);
 }
 
 /// 局部调整 overlay 的画面：蒙版提示、渐变手柄、涂抹中的笔迹、光标（字段公开给测试看）
@@ -815,6 +818,11 @@ class LocalMaskOverlayPainter extends CustomPainter {
   /// 十字中心画成红点（主体的排除点）
   final bool negativePoint;
 
+  /// 屏幕上 1 个逻辑像素在 overlay 本地坐标里有多长（= 1 / 缩放）。overlay 在 `InteractiveViewer` 里面：光标圈和
+  /// 十字的线宽、十字的臂长、渐变手柄的圆点和连线乘上它，在屏幕上才是固定的大小。[paintRadius] 代表笔的大小，不乘。
+  /// 手柄的命中半径不在这里（7d）
+  final double markScale;
+
   LocalMaskOverlayPainter({
     required this.chain,
     required this.view,
@@ -830,6 +838,7 @@ class LocalMaskOverlayPainter extends CustomPainter {
     required this.cursor,
     required this.cursorStyle,
     this.negativePoint = false,
+    this.markScale = 1,
   });
 
   Offset? _screen(Vec2 c) {
@@ -882,10 +891,10 @@ class LocalMaskOverlayPainter extends CustomPainter {
       final selected = l.id == selectedId;
       final stroke = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = selected ? 2.0 : 1.0
+        ..strokeWidth = (selected ? 2.0 : 1.0) * markScale
         ..color = selected ? primary : Colors.white54;
       final fill = Paint()..color = selected ? primary : Colors.white38;
-      final r = selected ? 7.0 : 5.0;
+      final r = (selected ? 7.0 : 5.0) * markScale;
       for (final c in l.components) {
         switch (c) {
           case LinearGradientComponent():
@@ -926,14 +935,14 @@ class LocalMaskOverlayPainter extends CustomPainter {
     if (cur != null) {
       final ring = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
+        ..strokeWidth = 1.2 * markScale
         ..color = Colors.white;
       switch (cursorStyle) {
         case LocalCursorStyle.brushRing:
           canvas.drawCircle(cur, paintRadius, ring);
-          canvas.drawCircle(cur, paintRadius, ring..color = Colors.black54..strokeWidth = 0.6);
+          canvas.drawCircle(cur, paintRadius, ring..color = Colors.black54..strokeWidth = 0.6 * markScale);
         case LocalCursorStyle.crosshair:
-          drawPointCrosshair(canvas, cur, negativePoint ? Colors.redAccent : primary);
+          drawPointCrosshair(canvas, cur, negativePoint ? Colors.redAccent : primary, scale: markScale);
       }
     }
   }
