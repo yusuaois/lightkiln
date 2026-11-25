@@ -49,6 +49,10 @@
 //                序列中途打断，静止后的画面 ≡ 冷渲染，没有泄漏的图句柄和没结束的任务
 //   dither       8 位量化的抖动（阶段 6 子步骤 i）：没有改动的像素不变、随机取整的比例和均值、平滑渐变降噪后
 //                提亮不出台阶、tile ≡ 整图 ≡ 导出的块、带缓存 ≡ 冷渲染（哈希在 Impeller 的片元精度下要在真机上确认）
+//   live         实时会话（阶段 7b）：一笔分帧画，途中每帧 ≡「文档 + 这一笔的前缀」的冷渲染、提交前最后一帧 ≡ 提交后
+//                从头渲染，逐位（画 / 擦 / 压力 / 不透明度 / 软硬笔尖；拉直、透视、镜头校正；L0–L2；tile 和基层）；
+//                晋升之后渲染提交后的文档一个节点都不执行；放弃、撤销、涂抹中换视口。每帧的 pass 不等提交
+//                （`toImageSync`），补丁叠在 tile 上——Impeller 上要在真机上确认
 //   sr           全图超分的运行状态（取消、失败、排队：真实的 Isolate.spawn / kill，推理是假的）和内存保护
 //                （估算超过可用内存时不开始、导出失败）；系统的可用内存在这台设备上读得到（Android：/proc/meminfo）
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +74,7 @@ import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_accum_capability_test.dart' as live_accum;
+import '../render/v2/live_session_test.dart' as live_session;
 import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
 import '../render/v2/mask_fold_test.dart' as mask_fold;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
@@ -111,8 +116,13 @@ const _groups = <String, void Function()>{
   'export': _export,
   'sched': _sched,
   'dither': dither.main,
+  'live': _live,
   'sr': _sr,
 };
+
+void _live() {
+  group('session', live_session.main);
+}
 
 void _sched() {
   group('pacer', gpu_pacer.main);

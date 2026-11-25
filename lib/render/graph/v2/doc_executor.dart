@@ -18,6 +18,7 @@ import '../../curve_baker.dart';
 import '../../develop_uniforms.dart';
 import '../../dither.dart';
 import '../../float32.dart';
+import '../../raster/live_stroke_tracker.dart';
 import '../../raster/stroke_rasterizer.dart';
 import '../../tiles/region_assembler.dart';
 import '../../tiles/stroke_index.dart';
@@ -37,6 +38,8 @@ import 'mask_fold.dart';
 import 'named_uniforms.dart';
 import 'passes.dart';
 import 'warp_pass.dart';
+
+part 'live_session.dart';
 
 /// 规范空间 C 的源图：S0（或代理图）。[image] 覆盖 `[0, W]×[0, H]`
 @immutable
@@ -403,9 +406,13 @@ class DocRenderExecutor {
   DocRenderExecutor(this.shaders, {this.cache});
 
   /// 进程里还没有结束的渲染（建了执行状态、还没有释放它的中间结果）。调度的测试用：全部静止之后应当是 0——
-  /// 被取消的渲染也要走到释放那一步
+  /// 被取消的渲染也要走到释放那一步。实时会话备好之后留着的执行状态不算（[debugLiveSessions] 另数）
   @visibleForTesting
   static int debugLiveRuns = 0;
+
+  /// 进程里还没有结束（没有提交、没有放弃）的实时会话（[beginLive]）。测试用：收场之后应当是 0
+  @visibleForTesting
+  static int debugLiveSessions = 0;
 
   /// 测试钩子：每个检查点多等一下。「渲染中途来了新的修改」的用例要一次渲染持续一百多毫秒才落得进去，
   /// GPU 后端上同样的文档二三十毫秒就画完了（Windows、手机）：在那里用它把渲染拖长。平时为 null
@@ -714,6 +721,103 @@ class DocRenderExecutor {
       }
     } finally {
       run.disposeAll();
+    }
+  }
+
+  /// 开一个实时会话（[LiveSession]，阶段 7b）：一笔画笔笔画在涂抹中每帧的画面。
+  ///
+  /// [req]：落笔前的文档、用途（视口的效果，或者 `maskView` 的蒙版提示）、输出 LOD——只有 [DocPurposeSpec.tiles] 的
+  /// 用途可以。[apply]：把这一笔放进文档（提交时用的同一个函数）。[targets]：画面上要往上画的图（可见的 tile，或者
+  /// 整层的那一张）。
+  ///
+  /// 这里把落笔时要准备的都做完：渲染图和键（落笔前的文档、放进一笔探测笔画之后的文档各一份）、各个目标的检查点
+  /// （缓存里没有的现算、放进缓存）、这一笔所在的组件已提交的覆盖率。所以可以在落笔之前调用（选中画笔、文档变了、
+  /// 视口停稳之后），落笔时会话已经备好。[DocRenderRequest.isCancelled] / `pause` 在这一段的检查点上照常起作用；
+  /// 取消时抛 [DocRenderCancelled]，什么都不留。
+  ///
+  /// 返回的会话要以 [LiveSession.commit] 或 [LiveSession.cancel] 结束
+  Future<LiveSession> beginLive(
+    DocRenderRequest req, {
+    required LiveStrokeApply apply,
+    required List<LiveTarget> targets,
+  }) async {
+    if (!req.purpose.spec.tiles) {
+      throw ArgumentError('${req.purpose} 不能开实时会话');
+    }
+    final base = await _prepare(req, cache: cache);
+    _Prepared? live;
+    final states = <_LiveTarget>[];
+    ({ui.Image image, TileRect rect})? baseCov;
+    try {
+      // 放进一笔探测用的笔画：看它落进哪个组件、渲染图的结构变不变。位置无所谓（每帧执行时这个组件的覆盖率是现算的）
+      const probeId = NodeId('s_live_probe');
+      final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
+      live = await _prepare(
+        DocRenderRequest(
+          document: apply(req.document, probe),
+          purpose: req.purpose,
+          source: req.source,
+          outputLod: req.outputLod,
+          maskLocal: req.maskLocal,
+          canonicalFrame: req.canonicalFrame,
+          isCancelled: req.isCancelled,
+          pause: req.pause,
+        ),
+        cache: cache,
+      );
+      final lrun = live.run
+        ..storeIntermediates = false
+        ..deferPasses = true;
+      CoverageWarpNode? liveNode;
+      for (final n in live.nodes) {
+        final c = n is CoverageWarpNode ? n.component : null;
+        if (c is BrushComponent && c.strokes.any((s) => s.id == probeId)) liveNode = n as CoverageWarpNode;
+      }
+      final baseLocal = liveNode == null ? null : base.graph.doc.localById(liveNode.local);
+      final baseAt = liveNode == null ? null : baseLocal?.componentById(liveNode.component.id);
+      final baseComp = baseAt is BrushComponent ? baseAt : null;
+      final rebase = !_liveSameStructure(base, live, liveNode?.local, liveNode?.component.id);
+      final affects = liveNode != null || rebase;
+      final layer = lrun._outputLayer;
+      final brun = base.run;
+      for (final lt in targets) {
+        assert(!lt.rect.isEmpty && layer.contains(lt.rect), '${lt.rect} 不在输出层 $layer 之内');
+        final key = brun.keys.finalKey(base.tap, brun.withHalo(base.nodes, lt.rect, layer), lt.rect);
+        final t = _LiveTarget(lt.rect, lrun.withHalo(live.nodes, lt.rect, layer), key);
+        states.add(t);
+        if (!affects) continue;
+        final image = lt.image;
+        if (!rebase && image != null && (lt.key == null || lt.key == key)) t.underlay = image.clone();
+        await LiveSession._pin(base, live, liveNode, t);
+        // 这一笔所在的组件落笔前在输出空间的覆盖率（松手时并上这一笔，按提交后的键放进缓存）
+        if (liveNode != null) {
+          if (baseComp == null || baseComp.strokes.isEmpty) {
+            t.covKnown = true;
+          } else {
+            final hit = brun.checkpoints ? brun.fetch(CacheKind.mask, brun.keys.covOKey(baseComp, t.rectH)) : null;
+            t.covUnder = hit;
+            t.covKnown = hit != null || !brun.keys.brushTouches(baseComp, t.rectH);
+          }
+        }
+      }
+      if (liveNode != null && baseComp != null && baseComp.strokes.isNotEmpty && states.isNotEmpty) {
+        final cb = lrun._covBounds;
+        final region = LiveSession._coverageRegion(lrun, states) ?? cb;
+        cache?.markPainting([coverageLineage(baseComp)]);
+        await brun.step();
+        baseCov = await brun._coverageOn(baseComp, region);
+      }
+      brun.heldBySession();
+      lrun.heldBySession();
+      return LiveSession._(this, req, apply, base, live, liveNode, baseComp, rebase, states, baseCov);
+    } catch (_) {
+      baseCov?.image.dispose();
+      for (final t in states) {
+        t.dispose();
+      }
+      base.run.disposeAll();
+      live?.run.disposeAll();
+      rethrow;
     }
   }
 
@@ -1348,6 +1452,10 @@ class _Run {
   /// （`TileCache.put` / `get` 的 `guest`）
   bool guest = false;
 
+  /// 输出空间的 pass 不等提交（`rasterizePass` 的 `deferred`）：实时会话每帧执行节点用的那个执行状态
+  /// （[LiveSession]）。这样的执行状态不往缓存里放东西（[storeIntermediates] 关着）
+  bool deferPasses = false;
+
   /// 整张渲染图里的 `LocalApply` 节点，按顺序。一个节点的下标是它量化时抖动的盐；调色和它们这一串里最后一个
   /// pass 不抖动（`dither.dart`）
   final List<LocalApplyNode> applyNodes;
@@ -1380,6 +1488,17 @@ class _Run {
   }
 
   bool _disposed = false;
+
+  /// 归一个实时会话留着（[heldBySession]）
+  bool _held = false;
+
+  /// 这个执行状态由一个实时会话留到它结束：不再算「还没有结束的渲染」（`DocRenderExecutor.debugLiveRuns`）——
+  /// 备好了等落笔的会话可以留很久，它不是一次在进行的渲染
+  void heldBySession() {
+    if (_disposed || _held) return;
+    _held = true;
+    DocRenderExecutor.debugLiveRuns--;
+  }
 
   /// 拖滑块途中的渲染（`DocRenderRequest.transient`）
   final bool transient;
@@ -1817,12 +1936,16 @@ class _Run {
 
   /// [tile] 外扩锐化的 halo（[sharpenHalo]：模糊核的半宽、蒙版梯度的 ±r 再多 1 个纹素；没有锐化时为 0），
   /// 裁到层内
-  TileRect withHalo(List<DocNode> nodes, TileRect tile, TileRect layer) {
+  TileRect withHalo(List<DocNode> nodes, TileRect tile, TileRect layer) =>
+      tile.inflate(haloOf(nodes)).intersect(layer);
+
+  /// [nodes] 里锐化的 halo（像素；没有锐化时为 0）
+  int haloOf(List<DocNode> nodes) {
     var halo = 0;
     for (final n in nodes) {
       if (n is DocSharpenNode) halo = sharpenHalo(n, lodScale);
     }
-    return tile.inflate(halo).intersect(layer);
+    return halo;
   }
 
   /// 从缓存里取出矩形 [tile] 用得上的检查点（钉在这次渲染里），返回它外扩 halo 之后的矩形
@@ -1923,7 +2046,7 @@ class _Run {
   void disposeAll() {
     if (!_disposed) {
       _disposed = true;
-      DocRenderExecutor.debugLiveRuns--;
+      if (!_held) DocRenderExecutor.debugLiveRuns--;
     }
     linkStored();
     if (!_pixelsReleased) {
@@ -2996,7 +3119,7 @@ class _Run {
       lutSizeB: assets.lutSizeB,
       curveTexture: assets.curve,
     );
-    return passToImage(u, input.width, input.height);
+    return passToImage(u, input.width, input.height, deferred: deferPasses);
   }
 
   /// C 里的覆盖率（画笔组件：光栅化；栅格组件：资产图）经 geometry_warp 的覆盖率模式到 [rect]
@@ -3032,6 +3155,7 @@ class _Run {
         mode: WarpMode.coverage,
         supersample: supersample,
         debugOutOfBounds: DocRenderExecutor.debugWarpOutOfBounds,
+        deferred: deferPasses,
       );
     } finally {
       if (owned) input.dispose();
@@ -3351,7 +3475,7 @@ class _Run {
         );
         u.vec2('uSize', size.width.toDouble(), size.height.toDouble());
         u.debugExpectAll(shaderUniformNames[ShaderId.maskCompose]!);
-        final next = await passToImage(u, size.width, size.height);
+        final next = await passToImage(u, size.width, size.height, deferred: deferPasses);
         for (final img in owned) {
           img.dispose();
         }
@@ -3389,7 +3513,7 @@ class _Run {
       );
       u.vec2('uSize', size.width.toDouble(), size.height.toDouble());
       u.debugExpectAll(shaderUniformNames[ShaderId.maskCompose]!);
-      return await passToImage(u, size.width, size.height);
+      return await passToImage(u, size.width, size.height, deferred: deferPasses);
     } finally {
       for (final img in fold.owned) {
         img.dispose();
@@ -3449,7 +3573,7 @@ class _Run {
       bindDither(u, DitherSalt.local(index), originX: rect.left, originY: rect.top, enabled: dither);
       u.sampler('uInput', input);
       u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);
-      return await passToImage(u, input.width, input.height);
+      return await passToImage(u, input.width, input.height, deferred: deferPasses);
     } finally {
       for (final img in fold.owned) {
         img.dispose();
@@ -3492,7 +3616,7 @@ class _Run {
     final b = NamedUniforms.of(shaders, ShaderId.sharpenBlur);
     common(b);
     b.debugExpectAll(shaderUniformNames[ShaderId.sharpenBlur]!);
-    final blur = await passToRect(b, blurRect);
+    final blur = await passToRect(b, blurRect, deferred: deferPasses);
     try {
       final u = NamedUniforms.of(shaders, ShaderId.sharpen);
       common(u);
@@ -3510,7 +3634,7 @@ class _Run {
       u.vec2('uHalo', halo.base, halo.rel);
       u.sampler('uBlur', blur);
       u.debugExpectAll(shaderUniformNames[ShaderId.sharpen]!);
-      return await passToRect(u, outRect);
+      return await passToRect(u, outRect, deferred: deferPasses);
     } finally {
       blur.dispose();
     }

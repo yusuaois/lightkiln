@@ -233,14 +233,23 @@ final class StrokeRasterizer {
   /// 画布，画布与中间图都是 8 位，所以结果与把前面的笔画和 [strokes] 一起从头画相同（跨次渲染的
   /// 覆盖率缓存靠这一点）
   ///
+  /// [baseOrigin]：[base] 的左上角在 [frame] 的像素网格上的位置（整数）。给了它 [base] 可以比 [region] 大——只用
+  /// 落在 [region] 里的那一块（原样拷贝，逐字节），但必须盖住 [region]。实时会话每帧在一小块脏矩形上接着已提交的
+  /// 整块覆盖率画（阶段 7b）：不用先把那一小块裁出来（少一个 pass）。不给时 [base] 就是 [region] 那么大
+  ///
+  /// [deferred]：最后那个画布的 pass 不等它提交完（`rasterizePass` 的 `deferred`；实时会话每帧的 pass）。调用方保证
+  /// 后面有人用到这张图；这时中间 pass 栅化失败不在这里报
+  ///
   /// [checkpoint]：每次中途把画布栅格化之后调用并等它（按帧限量把一张画布切成了几段时，段与段之间）。调用方在
   /// 这里让路、取消（抛异常：中间结果都已释放）
   Future<ui.Image> rasterize(
     RasterFrame frame,
     Iterable<Stroke> strokes, {
     ui.Image? base,
+    ui.Offset? baseOrigin,
     ui.Rect? region,
     Future<void> Function()? checkpoint,
+    bool deferred = false,
   }) async {
     final canvasRect =
         region ?? ui.Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble());
@@ -249,7 +258,17 @@ final class StrokeRasterizer {
       'region 要在整像素上：$canvasRect',
     );
     final width = canvasRect.width.toInt(), height = canvasRect.height.toInt();
-    assert(base == null || (base.width == width && base.height == height));
+    assert(base == null || baseOrigin != null || (base.width == width && base.height == height));
+    assert(
+      base == null ||
+          baseOrigin == null ||
+          (baseOrigin == ui.Offset(baseOrigin.dx.roundToDouble(), baseOrigin.dy.roundToDouble()) &&
+              (baseOrigin & ui.Size(base.width.toDouble(), base.height.toDouble())).contains(canvasRect.topLeft) &&
+              baseOrigin.dx + base.width >= canvasRect.right &&
+              baseOrigin.dy + base.height >= canvasRect.bottom),
+      'base（左上角 $baseOrigin，${base.width}×${base.height}）没有盖住 $canvasRect',
+    );
+    final baseAt = baseOrigin ?? canvasRect.topLeft;
     debugLastIntermediatePasses = 0;
     debugLastDraws = 0;
     debugLastFlushes = 0;
@@ -272,8 +291,11 @@ final class StrokeRasterizer {
     }
     final cells = _cellsFor(prepared, canvasRect);
     final result = cells == null
-        ? await _rasterizeCanvas(prepared, canvasRect, base: base, baseOrigin: canvasRect.topLeft, checkpoint: checkpoint)
-        : await _rasterizeCells(prepared, canvasRect, cells, base: base, checkpoint: checkpoint);
+        ? await _rasterizeCanvas(
+            prepared, canvasRect, //
+            base: base, baseOrigin: baseAt, checkpoint: checkpoint, deferred: deferred,
+          )
+        : await _rasterizeCells(prepared, canvasRect, cells, base: base, baseOrigin: baseAt, checkpoint: checkpoint);
     trace?.call(
       'strokes=${prepared.length} draws=$debugLastDraws mid=$debugLastIntermediatePasses '
       'flush=$debugLastFlushes cells=$debugLastCells',
@@ -333,6 +355,7 @@ final class StrokeRasterizer {
     ui.Rect canvasRect,
     List<ui.Rect> cells, {
     ui.Image? base,
+    required ui.Offset baseOrigin,
     Future<void> Function()? checkpoint,
   }) async {
     final parts = <(ui.Image, ui.Rect)>[];
@@ -341,7 +364,7 @@ final class StrokeRasterizer {
         final mine = [for (final p in strokes) if (p.bounds.overlaps(cell)) p];
         // 没有笔画碰到这一格：拼的时候就是底图的这一块（没有底图时是空的）
         if (mine.isEmpty) continue;
-        final img = await _rasterizeCanvas(mine, cell, base: base, baseOrigin: canvasRect.topLeft, checkpoint: checkpoint);
+        final img = await _rasterizeCanvas(mine, cell, base: base, baseOrigin: baseOrigin, checkpoint: checkpoint);
         parts.add((img, cell));
         debugLastCells++;
         // 格与格之间：调用方可以在这里让路、取消
@@ -350,7 +373,7 @@ final class StrokeRasterizer {
       final recorder = ui.PictureRecorder();
       final c = ui.Canvas(recorder)..translate(-canvasRect.left, -canvasRect.top);
       final copy = ui.Paint()..blendMode = ui.BlendMode.src;
-      if (base != null) c.drawImage(base, canvasRect.topLeft, copy);
+      if (base != null) c.drawImage(base, baseOrigin, copy);
       for (final (img, cell) in parts) {
         c.drawImage(img, cell.topLeft, copy);
       }
@@ -375,6 +398,7 @@ final class StrokeRasterizer {
     ui.Image? base,
     required ui.Offset baseOrigin,
     Future<void> Function()? checkpoint,
+    bool deferred = false,
   }) async {
     final width = canvasRect.width.toInt(), height = canvasRect.height.toInt();
     final origin = canvasRect.topLeft;
@@ -528,10 +552,12 @@ final class StrokeRasterizer {
       u = null;
       final ui.Image result;
       try {
-        result = await rasterizePass(pic, width, height, heavy: true, cost: canvasCost + drawn);
+        result = await rasterizePass(pic, width, height, heavy: true, deferred: deferred, cost: canvasCost + drawn);
       } finally {
         pic.dispose();
       }
+      // 不等的时候中间图的栅化任务还没有执行，查不出失败（见 [rasterize] 的 `deferred`）
+      if (deferred) return result;
       try {
         _checkPending(pending);
       } catch (_) {

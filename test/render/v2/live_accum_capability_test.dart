@@ -8,7 +8,8 @@
 // 覆盖率**出发把到目前为止的整笔画一遍（`StrokeRasterizer.rasterize` 的 `base` + `region`，与覆盖率缓存「接着画」
 // 是同一个入口），不在上一帧的结果上叠加（srcOver 叠两次不等于一次）。
 //
-// 这里只用公开的光栅化器接口；阶段 7 的实时累积图照这个做。也在真机上跑：
+// 每帧的脏矩形由产品里的 `LiveStrokeTracker` 给（阶段 7b：实时会话用的就是它；这份测试原来自带一个原型，7b 换成了
+// 产品的那一个）。也在真机上跑：
 //   fvm flutter run test/render/v2/live_accum_capability_test.dart -d <设备>
 import 'dart:convert';
 import 'dart:math' as math;
@@ -23,6 +24,7 @@ import 'package:e4pix/core/geometry/raster_frame.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/raster/live_stroke_tracker.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 
 import '../../helpers/render_helpers.dart';
@@ -45,14 +47,10 @@ Future<ui.Image> _draw(int w, int h, void Function(ui.Canvas c) paint) async {
   }
 }
 
-ui.Rect _aligned(ui.Rect r) =>
-    ui.Rect.fromLTRB(r.left.floorToDouble(), r.top.floorToDouble(), r.right.ceilToDouble(), r.bottom.ceilToDouble());
+int finalChunks(int keptPoints) => LiveStrokeTracker.finalChunks(keptPoints);
 
-/// 折线有 [keptPoints] 个点时已经定下来的块数：第 k 块是点 [31k, 31k + 32)，它的点都不在最后两个里才算定下来
-@visibleForTesting
-int finalChunks(int keptPoints) => keptPoints < 34 ? 0 : (keptPoints - 34) ~/ 31 + 1;
-
-/// 涂抹中的覆盖率画布（阶段 7 实时累积图的原型）：[base] 是已提交的笔画的覆盖率，[live] 是加上正在画的这一笔之后的
+/// 涂抹中的覆盖率画布：[base] 是已提交的笔画的覆盖率，[live] 是加上正在画的这一笔之后的。每帧只重画
+/// [LiveStrokeTracker] 给的那一块
 class LiveCoverage {
   LiveCoverage(this.raster, this.frame, this.base) : live = base.clone();
 
@@ -61,8 +59,7 @@ class LiveCoverage {
   final ui.Image base;
   ui.Image live;
 
-  StrokePolyline? _prev;
-  int _prevFinal = 0;
+  late final LiveStrokeTracker _tracker = LiveStrokeTracker(frame);
 
   /// 统计：帧数、每帧脏矩形的面积、每帧的 draw 数和中间 pass 数
   int frames = 0;
@@ -75,14 +72,9 @@ class LiveCoverage {
   /// 这一笔到目前为止是 [partial]：更新 [live]。返回这一帧的脏矩形（没有可画的时为 null）
   Future<ui.Rect?> update(Stroke partial) async {
     if (partial.points.isEmpty) return null;
-    final line = StrokePolyline.of(partial, frame);
-    final from = 31 * _prevFinal;
-    var d = line.boundsOf(math.min(from, line.length - 1), line.length, kStrokeAaPx);
-    final p = _prev;
-    if (p != null) d = d.expandToInclude(p.boundsOf(math.min(from, p.length - 1), p.length, kStrokeAaPx));
-    _prev = line;
-    _prevFinal = finalChunks(line.length);
-    d = _aligned(d).intersect(_canvas);
+    final all = _tracker.advance(partial);
+    if (all == null) return null;
+    final d = all.intersect(_canvas);
     if (d.width <= 0 || d.height <= 0) return null;
     final w = d.width.toInt(), h = d.height.toInt();
     final copy = ui.Paint()..blendMode = ui.BlendMode.src;

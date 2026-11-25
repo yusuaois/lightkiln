@@ -6,13 +6,22 @@ import '../intermediate_format.dart';
 import 'named_uniforms.dart';
 
 /// 录制一个 [width]×[height] 的画布并栅格化（新管线分配渲染目标只走这里和
-/// [rasterizePass]，格式由中间格式开关决定）
-Future<ui.Image> drawToImage(int width, int height, void Function(ui.Canvas canvas) draw) async {
+/// [rasterizePass]，格式由中间格式开关决定）。
+///
+/// [deferred]（这个文件里的几个入口都有）：不等这个 pass 提交完（`rasterizePass` 的 `deferred`）。实时会话每帧的
+/// pass 用它（阶段 7b）：结果只被同一帧里紧接着的 pass 读，最后一个直接交给画面，一个都不等——手机上逐个等要
+/// 15–24 ms，不等时这些 pass 在栅格线程上约 10 ms，排在显示它的那一帧前面。调用方的责任见 `rasterizePass`
+Future<ui.Image> drawToImage(
+  int width,
+  int height,
+  void Function(ui.Canvas canvas) draw, {
+  bool deferred = false,
+}) async {
   final recorder = ui.PictureRecorder();
   draw(ui.Canvas(recorder));
   final pic = recorder.endRecording();
   try {
-    return await rasterizePass(pic, width, height);
+    return await rasterizePass(pic, width, height, deferred: deferred);
   } finally {
     pic.dispose();
   }
@@ -20,7 +29,7 @@ Future<ui.Image> drawToImage(int width, int height, void Function(ui.Canvas canv
 
 /// 用 [u] 的 shader 画满 [width]×[height]，然后释放 shader（[NamedUniforms.dispose]）：
 /// 一个 pass 一个 shader，录制完就不再需要它，留着会一直占着输入图
-Future<ui.Image> passToImage(NamedUniforms u, int width, int height) {
+Future<ui.Image> passToImage(NamedUniforms u, int width, int height, {bool deferred = false}) {
   final recorder = ui.PictureRecorder();
   ui.Canvas(recorder).drawRect(
     ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
@@ -28,20 +37,20 @@ Future<ui.Image> passToImage(NamedUniforms u, int width, int height) {
   );
   final pic = recorder.endRecording();
   u.dispose();
-  return rasterizePass(pic, width, height).whenComplete(pic.dispose);
+  return rasterizePass(pic, width, height, deferred: deferred).whenComplete(pic.dispose);
 }
 
 /// 用 [u] 的 shader 画层里的像素矩形 [rect]：画布平移到 [rect] 的左上角（整数），矩形仍画在层的坐标上，
 /// 所以 shader 里的 `FlutterFragCoord` 是层的像素坐标，与画的是哪一块无关。结果是 [rect] 那么大的图；
 /// 画完释放 shader（同 [passToImage]）
-Future<ui.Image> passToRect(NamedUniforms u, TileRect rect) {
+Future<ui.Image> passToRect(NamedUniforms u, TileRect rect, {bool deferred = false}) {
   final recorder = ui.PictureRecorder();
   ui.Canvas(recorder)
     ..translate(-rect.left.toDouble(), -rect.top.toDouble())
     ..drawRect(rect.toRect(), ui.Paint()..shader = u.shader);
   final pic = recorder.endRecording();
   u.dispose();
-  return rasterizePass(pic, rect.width, rect.height).whenComplete(pic.dispose);
+  return rasterizePass(pic, rect.width, rect.height, deferred: deferred).whenComplete(pic.dispose);
 }
 
 /// 把 [src] 整张缩放到 [width]×[height]（FilterQuality.low：双线性；缩小一半时正好是 2×2 盒式平均）

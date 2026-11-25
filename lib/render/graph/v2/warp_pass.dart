@@ -128,6 +128,7 @@ Future<ui.Image> runGeometryWarp({
   LensCorrectionParams lensColor = LensCorrectionParams.neutral,
   bool supersample = false,
   bool debugOutOfBounds = false,
+  bool deferred = false,
 }) async {
   final g = chain.warpGeometry(outputLod: outputLod);
   final tex = inputRect ?? TileRect(0, 0, inputLayer.width, inputLayer.height);
@@ -197,7 +198,8 @@ Future<ui.Image> runGeometryWarp({
   final pic = recorder.endRecording();
   u.dispose();
   try {
-    return await rasterizePass(pic, out.width, out.height);
+    // [deferred]：不等提交（实时会话每帧的 pass，见 `drawToImage`）
+    return await rasterizePass(pic, out.width, out.height, deferred: deferred);
   } finally {
     pic.dispose();
   }

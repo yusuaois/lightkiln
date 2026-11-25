@@ -1,0 +1,894 @@
+// 实时会话（阶段 7b，§3.2.8 的核心验收）：涂抹中每帧的画面就是最终结果，松手时晋升为缓存。
+//
+// 用脚本合成一笔、分帧喂给 `DocRenderExecutor.beginLive` 开的会话。「画面」= 各个目标（tile，或者整层的那一张）
+// 落笔前的图，会话给了新的就换上它的（补丁已经并进去的整张图）。判据：
+//   ① 提交前最后一帧 ≡ 提交后从头渲染（新的执行器、没有缓存），逐位：画、擦、压力控制大小 / 流量、不透明度 < 1、
+//      软硬不同的笔尖；文档没有几何、带旋转 + 拉直 + 裁剪、透视、镜头校正、全都有（修饰层、相减 / 相交的组件、
+//      明亮度范围、锐化）；L0 / L1 / L2；目标是 tile 时和只有整层一张（基层）时；
+//   ② 途中每隔几帧 ≡「文档 + 这一笔的前缀」的冷渲染；
+//   ③ 晋升：commit 之后带缓存渲染提交后的文档，一个节点都不执行（debugNodeRuns 不变），结果与会话交出来的、与冷
+//      渲染都逐位相同；这个组件在输出空间的覆盖率、在规范层的覆盖率也晋升了（之后改这个局部调整的数量：不重新
+//      warp、不重画笔画）；
+//   ④ cancel 之后缓存里的条目数与开会话之后相同，没有活着的图句柄，落笔前的文档照常命中；
+//   ⑤ 提交后立刻撤销：落笔前的文档的 tile 还是原来的像素（没有残留）；
+//   ⑥ 涂抹中视口变了（换了层、换了目标）：另开一个会话接着出，结果仍 ≡ 冷渲染。
+// 另外：渲染图的结构因为这一笔而变（空的画笔组件第一次有笔画、新建的组件）时整块重画一次；效果是中性的局部调整
+// 不出补丁；蒙版提示（maskView）的会话；目标没有图 / 图是别的文档的；笔画伸出目标之外；补丁确实只是一小块。
+//
+// 也在真机上跑（设备套件的 live 组）：`fvm flutter run test/render/v2/live_session_test.dart -d <设备>`
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/models/perspective_params.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/render_helpers.dart';
+import '../../helpers/viewport_harness.dart' show LiveImages;
+
+const int kW = 768, kH = 512;
+const _local = NodeId('l_brush'), _comp = NodeId('c_brush');
+
+Future<Uint8List> _pixels(ui.Image image) async {
+  final bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  return bd!.buffer.asUint8List();
+}
+
+/// 一笔的前 [n] 个点（同一个缓冲区上的视图，像采样器交出来的那样）
+Stroke _prefix(Stroke s, int n) => s.copyWith(
+  points: StrokePoints(
+    xy: Float32List.sublistView(s.points.xy, 0, 2 * n),
+    pressure: Uint8List.sublistView(s.points.pressure, 0, n),
+    dt: Uint16List.sublistView(s.points.dt, 0, n),
+  ),
+);
+
+/// 提交时的那一笔：点另拷一份（`StrokeInputSampler.toStrokePoints` 也是拷贝）
+Stroke _committed(Stroke s) => s.copyWith(
+  points: StrokePoints(
+    xy: Float32List.fromList(s.points.xy),
+    pressure: Uint8List.fromList(s.points.pressure),
+    dt: Uint16List.fromList(s.points.dt),
+  ),
+);
+
+/// 合成的一笔：从 [from]（C 坐标）出发的随机游走，[points] 个点、相邻点隔 [step] 个 C 像素上下，带随机的压力
+Stroke _walk(
+  int seed,
+  Vec2 from, {
+  int points = 90,
+  double step = 5,
+  double radius = 12,
+  double hardness = 0.7,
+  double flow = 1,
+  double opacity = 1,
+  StrokeMode mode = StrokeMode.paint,
+  PressureMapping pressure = PressureMapping.none,
+  ui.Rect? within,
+}) {
+  final r = math.Random(seed);
+  final b = within ?? const ui.Rect.fromLTWH(30, 30, kW - 60, kH - 60);
+  var x = from.x, y = from.y;
+  var th = r.nextDouble() * 2 * math.pi;
+  var p = 0.3 + 0.5 * r.nextDouble();
+  final pts = <Vec2>[], pr = <double>[];
+  for (var i = 0; i < points; i++) {
+    pts.add(Vec2(x, y));
+    pr.add(p);
+    th += (r.nextDouble() - 0.5) * 0.8;
+    final s = step * (0.5 + r.nextDouble());
+    x += math.cos(th) * s;
+    y += math.sin(th) * s;
+    if (x < b.left || x > b.right) {
+      th = math.pi - th;
+      x = x.clamp(b.left, b.right);
+    }
+    if (y < b.top || y > b.bottom) {
+      th = -th;
+      y = y.clamp(b.top, b.bottom);
+    }
+    p = (p + (r.nextDouble() - 0.5) * 0.3).clamp(0.05, 1.0);
+  }
+  return Stroke(
+    id: const NodeId('s_live'),
+    mode: mode,
+    radius: radius,
+    hardness: hardness,
+    flow: flow,
+    opacity: opacity,
+    pressure: pressure,
+    points: StrokePoints.fromVecs(pts, pressure01: pr),
+  );
+}
+
+/// 把一笔追加到局部调整 [local] 的画笔组件 [comp]（与 `LocalAdjustmentActions.addStroke` 同一种改法）
+LiveStrokeApply _into([NodeId local = _local, NodeId comp = _comp]) =>
+    (d, s) => d.updateLocal(
+      local,
+      (l) => l.updateComponent(comp, (c) => (c as BrushComponent).copyWith(strokes: [...c.strokes, s])),
+    );
+
+/// 「画面」：各个目标落笔前的图 + 会话这一刻要显示的东西
+class _Screen {
+  _Screen(this.targets);
+
+  /// 目标的矩形 → 落笔前的图（null = 没有）
+  final Map<TileRect, ui.Image?> targets;
+  LiveOverlay? overlay;
+
+  void show(LiveOverlay? o) {
+    if (o == null) return;
+    overlay?.dispose();
+    overlay = o;
+  }
+
+  /// 各个目标现在的像素：会话给了整张的用它的，否则是落笔前的图
+  Future<Map<TileRect, Uint8List>> pixels() async {
+    final o = overlay;
+    final out = <TileRect, Uint8List>{};
+    for (final e in targets.entries) {
+      final rect = e.key;
+      final img = o?.images[rect] ?? e.value;
+      if (img == null) continue;
+      expect((img.width, img.height), (rect.width, rect.height));
+      out[rect] = await _pixels(img);
+    }
+    return out;
+  }
+
+  void dispose() {
+    overlay?.dispose();
+    overlay = null;
+    for (final img in targets.values) {
+      img?.dispose();
+    }
+  }
+}
+
+void main() {
+  late ShaderRegistry shaders;
+  late ui.Image image;
+  late CanonicalSource source;
+  final docs = sampleDocs(kW, kH);
+
+  setUpAll(() async {
+    shaders = await loadShaderRegistry();
+    image = await photoLikeSource(kW, kH);
+    source = CanonicalSource(image, sourceOf(kW, kH));
+    TileLayer.debugTileEdge = 128;
+    TileLayer.debugSingleTileMaxEdge = 128;
+  });
+  tearDownAll(() {
+    TileLayer.debugTileEdge = null;
+    TileLayer.debugSingleTileMaxEdge = null;
+    LiveSession.debugSettleAfter = null;
+    image.dispose();
+  });
+  tearDown(() => LiveSession.debugSettleAfter = null);
+
+  TileCache newCache() => TileCache(budgetBytes: 512 << 20, availableMemory: () => null);
+
+  DocRenderRequest req(EditDocument d, int lod, {NodeId? mask}) => DocRenderRequest(
+    document: d,
+    purpose: mask == null ? DocPurpose.viewport : DocPurpose.maskView,
+    maskLocal: mask,
+    source: source,
+    outputLod: lod,
+  );
+
+  /// 不带缓存的冷渲染：输出层里 [rects] 各自的像素
+  Future<Map<TileRect, Uint8List>> cold(EditDocument d, int lod, Iterable<TileRect> rects, {NodeId? mask}) async {
+    final out = <TileRect, Uint8List>{};
+    await DocRenderExecutor(shaders).renderRegions(req(d, lod, mask: mask), [rects.toList()], (rect, img) async {
+      out[rect] = await _pixels(img);
+    });
+    return out;
+  }
+
+  /// 带缓存渲染 [d] 的 [ids]：图和内容键
+  Future<Map<TileId, ({ui.Image image, int key})>> tilesOf(
+    DocRenderExecutor ex,
+    EditDocument d,
+    int lod,
+    Iterable<TileId> ids,
+  ) async {
+    final keys = <TileId, int>{};
+    final images = <TileId, ui.Image>{};
+    await ex.renderTiles(req(d, lod), ids, (id, img) => images[id] = img, want: (id, key) {
+      keys[id] = key;
+      return true;
+    });
+    return {for (final id in images.keys) id: (image: images[id]!, key: keys[id]!)};
+  }
+
+  void expectSame(Map<TileRect, Uint8List> got, Map<TileRect, Uint8List> want, String where) {
+    expect(got.keys.toSet(), want.keys.toSet(), reason: '$where：目标不全');
+    for (final rect in want.keys) {
+      final a = got[rect]!, b = want[rect]!;
+      if (listEquals(a, b)) continue;
+      var n = 0, worst = 0, first = -1;
+      for (var i = 0; i < a.length; i++) {
+        if (a[i] != b[i]) {
+          n++;
+          worst = math.max(worst, (a[i] - b[i]).abs());
+          if (first < 0) first = i;
+        }
+      }
+      final px = first ~/ 4;
+      fail('$where：$rect 有 $n 个字节与冷渲染不同（最大差 $worst 级；第一处在 '
+          '(${rect.left + px % rect.width}, ${rect.top + px ~/ rect.width})）');
+    }
+  }
+
+  /// 一个完整的场景：落笔前的文档 [base] 带缓存渲染出目标 → 开会话 → 分帧喂 [stroke]（途中抽查）→ 最后一帧 →
+  /// 提交 → 晋升的核对。[whole]：目标是整层的一张（基层），否则是 [ids]（默认这一层全部的 tile）
+  Future<({LiveSession session, int frames})> scenario(
+    String name, {
+    required EditDocument base,
+    required Stroke stroke,
+    required int lod,
+    LiveStrokeApply? apply,
+    bool whole = false,
+    List<TileId> Function(TileLayer layer)? ids,
+    int seed = 7,
+    int checkEvery = 9,
+    bool expectRebase = false,
+    void Function(LiveSession s)? afterFrames,
+  }) async {
+    final put = apply ?? _into();
+    final cache = newCache();
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+    final tileIds = whole ? const <TileId>[] : (ids?.call(layer) ?? layer.tiles);
+    final liveTargets = <LiveTarget>[];
+    final screen = _Screen({});
+    if (whole) {
+      final r = await ex.render(req(base, lod));
+      screen.targets[layer.bounds] = r.image;
+      liveTargets.add(LiveTarget(layer.bounds, image: r.image));
+    } else {
+      final tiles = await tilesOf(ex, base, lod, tileIds);
+      for (final id in tileIds) {
+        final rect = layer.rectOf(id);
+        screen.targets[rect] = tiles[id]!.image;
+        liveTargets.add(LiveTarget(rect, image: tiles[id]!.image, key: tiles[id]!.key));
+      }
+    }
+    final rects = screen.targets.keys.toList();
+    final session = await ex.beginLive(req(base, lod), apply: put, targets: liveTargets);
+    expect(session.affects, isTrue, reason: '$name：这一笔应当影响画面');
+    expect(session.rebases, expectRebase, reason: '$name：渲染图的结构${expectRebase ? '应当' : '不应当'}变');
+    final n = stroke.points.length;
+    final r = math.Random(seed);
+    var have = 0, frame = 0;
+    try {
+      while (have < n) {
+        // 每帧来 1–5 个点（120 Hz 的输入对 60 Hz 的帧是 2 个；卡一下就是好几个）
+        have = math.min(n, have + 1 + r.nextInt(5));
+        screen.show(await session.update(_prefix(stroke, have)));
+        frame++;
+        if (frame % checkEvery == 0 && have < n) {
+          // ② 途中的帧 ≡「文档 + 这一笔的前缀」的冷渲染
+          expectSame(
+            await screen.pixels(),
+            await cold(put(base, _prefix(stroke, have)), lod, rects),
+            '$name，第 $frame 帧（$have / $n 个点）',
+          );
+        }
+      }
+      // 没有新的点：再来一次什么都不变
+      expect(await session.update(_prefix(stroke, n)), isNull, reason: '$name：没有新的点时不该有新的补丁');
+      afterFrames?.call(session);
+      // ① 提交前最后一帧 ≡ 提交后从头渲染
+      final fin = _committed(stroke);
+      final committed = put(base, fin);
+      final want = await cold(committed, lod, rects);
+      expectSame(await screen.pixels(), want, '$name，最后一帧');
+
+      // ③ 晋升
+      final promo = await session.commit(fin);
+      await promo.coverageStored;
+      expect(DocRenderExecutor.debugLiveSessions, 0);
+      // 交出来的图：键变了的目标提交后的像素
+      for (final e in promo.finals.entries) {
+        expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '$name：晋升的 ${e.key} ≠ 冷渲染');
+      }
+      final runsBefore = Map.of(ex.debugNodeRuns);
+      final strokesBefore = ex.debugStrokesDrawn;
+      final after = <TileRect, Uint8List>{};
+      if (whole) {
+        final res = await ex.render(req(committed, lod));
+        after[layer.bounds] = await _pixels(res.image);
+        res.dispose();
+      } else {
+        final tiles = await tilesOf(ex, committed, lod, tileIds);
+        for (final id in tileIds) {
+          final rect = layer.rectOf(id);
+          after[rect] = await _pixels(tiles[id]!.image);
+          final f = promo.finals[rect];
+          if (f != null) expect(tiles[id]!.key, f.key, reason: '$name：晋升的键 ≠ 提交后的文档的键（$rect）');
+          tiles[id]!.image.dispose();
+        }
+      }
+      expect(ex.debugNodeRuns, runsBefore, reason: '$name：晋升之后渲染提交后的文档，不该再执行任何节点');
+      expect(ex.debugStrokesDrawn, strokesBefore, reason: '$name：晋升之后不该再画笔画');
+      expectSame(after, want, '$name，晋升之后带缓存渲染');
+      promo.dispose();
+
+      // 覆盖率也晋升了：改这个局部调整的数量，warp 的结果、组件的覆盖率都还在，只剩 local_apply（和锐化）
+      if (!whole && committed.localById(_local) != null) {
+        final tweaked = committed.updateLocal(_local, (l) => l.copyWith(amount: 0.6));
+        final before = Map.of(ex.debugNodeRuns);
+        final drawn = ex.debugStrokesDrawn;
+        final tiles = await tilesOf(ex, tweaked, lod, tileIds);
+        final got = <TileRect, Uint8List>{};
+        for (final id in tileIds) {
+          got[layer.rectOf(id)] = await _pixels(tiles[id]!.image);
+          tiles[id]!.image.dispose();
+        }
+        int delta(DocNodeKind k) => (ex.debugNodeRuns[k] ?? 0) - (before[k] ?? 0);
+        expect(delta(DocNodeKind.geometryWarp), 0, reason: '$name：改数量不该重新 warp');
+        expect(delta(DocNodeKind.coverageWarp), 0, reason: '$name：这个组件在输出空间的覆盖率应当已经晋升');
+        expect(ex.debugStrokesDrawn, drawn, reason: '$name：改数量不该重画笔画');
+        expectSame(got, await cold(tweaked, lod, rects), '$name，晋升之后改数量');
+      }
+
+      // ⑤ 提交后立刻撤销：落笔前的文档的画面还是原来的（没有残留）
+      final undone = <TileRect, Uint8List>{};
+      if (whole) {
+        final res = await ex.render(req(base, lod));
+        undone[layer.bounds] = await _pixels(res.image);
+        res.dispose();
+      } else {
+        final tiles = await tilesOf(ex, base, lod, tileIds);
+        for (final id in tileIds) {
+          undone[layer.rectOf(id)] = await _pixels(tiles[id]!.image);
+          tiles[id]!.image.dispose();
+        }
+      }
+      expectSame(undone, await cold(base, lod, rects), '$name，提交后撤销');
+    } finally {
+      session.cancel();
+      screen.dispose();
+      cache.clear();
+    }
+    return (session: session, frames: frame);
+  }
+
+  final cx = kW / 2, cy = kH / 2;
+
+  /// 「全都有」的文档再加锐化，并让这一笔所在的局部调整带上相减的画笔组件和相交的明亮度范围
+  EditDocument rich() {
+    final d = docs['everything']!;
+    return d.copyWith(
+      develop: d.develop.copyWith(sharpenAmount: 60, sharpenRadius: 1.2),
+      locals: [
+        for (final l in d.locals)
+          if (l.id == _local)
+            l.copyWith(
+              components: [
+                ...l.components,
+                BrushComponent(
+                  id: const NodeId('c_sub'),
+                  op: MaskOp.subtract,
+                  opacity: 0.7,
+                  strokes: [strokeOf('s_sub', [Vec2(cx - 90, cy - 20), Vec2(cx + 40, cy + 30)], radius: 22)],
+                ),
+                const LuminanceRangeComponent(
+                  id: NodeId('c_range'),
+                  op: MaskOp.intersect,
+                  curve: LumPresetCurve(LumPreset.midtones),
+                ),
+              ],
+            )
+          else
+            l,
+      ],
+    );
+  }
+
+  EditDocument withLocals(String geometry) =>
+      docs[geometry]!.copyWith(develop: docs['locals']!.develop, locals: docs['locals']!.locals);
+
+  group('①②③⑤ 一笔分帧画完：途中 ≡ 前缀的冷渲染，最后一帧 ≡ 提交后，晋升之后全部命中', () {
+    test('没有几何，L0，tile：画', () async {
+      final r = await scenario(
+        '没有几何 L0',
+        base: docs['locals']!,
+        stroke: _walk(1, Vec2(cx - 120, cy - 30)),
+        lod: 0,
+        afterFrames: (s) {
+          // 补丁确实只是一小块：没有整块重画过目标，没有退回「整个目标」，每帧一两块
+          expect(s.debugFullTargets, 0);
+          expect(s.debugFallbacks, 0);
+          expect(s.debugPatches, lessThanOrEqualTo(s.debugFrames * 4));
+          // 平均每帧的补丁不到这一层的 1 / 20：重画的是笔尖附近的一小块（这一笔半径 12、每块 32 个点），不是碰到的 tile
+          expect(s.debugPatchPixels / s.debugFrames, lessThan(kW * kH / 20));
+          expect(s.debugSettles, greaterThan(0), reason: '这一笔够长，中途应当定过底图');
+        },
+      );
+      expect(r.frames, greaterThan(20));
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('没有几何，L1，tile：擦、不透明度 0.6、软边', () async {
+      await scenario(
+        '擦 L1',
+        base: docs['locals']!,
+        stroke: _walk(2, Vec2(cx - 150, cy - 50), radius: 26, hardness: 0.15, opacity: 0.6, mode: StrokeMode.erase),
+        lod: 1,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('没有几何，L2，只有基层（整层一张）：压力控制大小', () async {
+      await scenario(
+        '基层 L2',
+        base: docs['locals']!,
+        stroke: _walk(3, Vec2(cx - 100, cy), radius: 30, pressure: const PressureMapping(size: true, minSize: 0.2)),
+        lod: 2,
+        whole: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('旋转 90° + 拉直 3° + 裁剪，L0，tile：流量 0.5、压力控制流量', () async {
+      await scenario(
+        '拉直 L0',
+        base: withLocals('crop'),
+        stroke: _walk(4, Vec2(cx - 60, cy - 40), radius: 16, hardness: 0.4, flow: 0.5, pressure: const PressureMapping(flow: true)),
+        lod: 0,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('透视，L0，tile：压力控制大小和流量', () async {
+      await scenario(
+        '透视 L0',
+        base: withLocals('perspective'),
+        stroke: _walk(
+          5, Vec2(cx - 140, cy - 60), //
+          radius: 18, flow: 0.7, pressure: const PressureMapping(size: true, flow: true, minSize: 0.3),
+        ),
+        lod: 0,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('镜头校正，L1，tile：硬边', () async {
+      await scenario(
+        '镜头 L1',
+        base: withLocals('lens'),
+        stroke: _walk(6, Vec2(cx + 60, cy - 80), radius: 20, hardness: 1),
+        lod: 1,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('全都有（修饰层、相减的画笔、相交的明亮度范围、锐化、镜头 + 透视 + 旋转 + 裁剪），L0，tile', () async {
+      await scenario(
+        '全都有 L0',
+        base: rich(),
+        stroke: _walk(7, Vec2(cx - 40, cy - 20), radius: 14, hardness: 0.5, opacity: 0.8),
+        lod: 0,
+        checkEvery: 13,
+      );
+    }, timeout: const Timeout(Duration(minutes: 30)));
+
+    test('全都有，L1，只有基层', () async {
+      await scenario(
+        '全都有 基层 L1',
+        base: rich(),
+        stroke: _walk(8, Vec2(cx + 20, cy + 10), radius: 24, hardness: 0.3),
+        lod: 1,
+        whole: true,
+        checkEvery: 13,
+      );
+    }, timeout: const Timeout(Duration(minutes: 30)));
+
+    test('锐化半径 3（halo 大）、硬边的一笔，L0，tile：补丁要带上锐化带出去的那一圈', () async {
+      final d = docs['locals']!;
+      await scenario(
+        '锐化 L0',
+        base: d.copyWith(develop: d.develop.copyWith(sharpenAmount: 100, sharpenRadius: 3)),
+        stroke: _walk(24, Vec2(cx - 60, cy - 10), radius: 10, hardness: 1),
+        lod: 0,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('每 2 块补丁就把底图定一次，结果不变', () async {
+      LiveSession.debugSettleAfter = 2;
+      await scenario(
+        '每 2 块并一次',
+        base: withLocals('crop'),
+        stroke: _walk(9, Vec2(cx - 30, cy + 20), points: 60),
+        lod: 1,
+        afterFrames: (s) => expect(s.debugSettles, greaterThan(5)),
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('笔画伸到目标之外（目标只是一部分 tile）：目标上的画面照样 ≡ 冷渲染', () async {
+      await scenario(
+        '伸出目标',
+        base: docs['locals']!,
+        stroke: _walk(10, Vec2(cx - 20, cy - 10), points: 120, step: 9, radius: 18),
+        lod: 0,
+        // 中间的 2×2 个 tile
+        ids: (layer) => [for (final t in layer.tiles) if (t.ix >= 2 && t.ix <= 3 && t.iy >= 1 && t.iy <= 2) t],
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
+  group('渲染图的结构因为这一笔而变', () {
+    /// 局部调整已经调了效果、画笔组件还是空的：第一笔让它进渲染图（调色的抖动也跟着变）
+    EditDocument emptyBrush({Map<String, double> params = const {'exposure': 0.7}}) => docs['develop']!.copyWith(
+      locals: [localOf('l_brush', const [BrushComponent(id: _comp)], params)],
+    );
+
+    test('空的画笔组件第一次有笔画：第一帧整块重画各个目标，之后照常', () async {
+      await scenario(
+        '第一笔',
+        base: emptyBrush(),
+        stroke: _walk(11, Vec2(cx - 80, cy - 20)),
+        lod: 1,
+        expectRebase: true,
+        afterFrames: (s) {
+          expect(s.debugFullTargets, 6, reason: 'L1 的 6 个 tile 各整块画一次');
+          expect(s.debugPatches, greaterThan(10), reason: '第一帧之后是补丁');
+        },
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('这一笔新建一个画笔组件（局部调整原来只有渐变）', () async {
+      final base = docs['develop']!.copyWith(locals: [docs['locals']!.locals[1]]);
+      const comp = NodeId('c_new');
+      await scenario(
+        '新建组件',
+        base: base,
+        stroke: _walk(12, Vec2(cx - 60, cy + 30)),
+        lod: 1,
+        apply: (d, s) => d.updateLocal(
+          const NodeId('l_grad'),
+          (l) => l.addComponent(BrushComponent(id: comp, strokes: [s])),
+        ),
+        expectRebase: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('效果是中性的局部调整：这一笔不影响画面，不出补丁，提交后的键不变', () async {
+      final base = emptyBrush(params: const {});
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final tiles = await tilesOf(ex, base, 1, layer.tiles);
+      final session = await ex.beginLive(
+        req(base, 1),
+        apply: _into(),
+        targets: [for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key)],
+      );
+      try {
+        expect(session.affects, isFalse);
+        final stroke = _walk(13, Vec2(cx, cy), points: 20);
+        expect(await session.update(_prefix(stroke, 5)), isNull);
+        expect(await session.update(stroke), isNull);
+        final promo = await session.commit(_committed(stroke));
+        expect(promo.finals, isEmpty);
+        final after = await tilesOf(ex, _into()(base, stroke), 1, layer.tiles);
+        for (final id in layer.tiles) {
+          expect(after[id]!.key, tiles[id]!.key, reason: '中性的局部调整不在渲染图里：键不变');
+          after[id]!.image.dispose();
+        }
+      } finally {
+        session.cancel();
+        for (final t in tiles.values) {
+          t.image.dispose();
+        }
+        cache.clear();
+      }
+    });
+  });
+
+  group('蒙版提示（maskView）的会话', () {
+    Future<void> maskScenario(String name, EditDocument base, Stroke stroke, int lod, {bool expectRebase = false}) async {
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.maskView, lod).bounds;
+      final first = await ex.render(req(base, lod, mask: _local));
+      final screen = _Screen({layer: first.image});
+      final session = await ex.beginLive(
+        req(base, lod, mask: _local),
+        apply: _into(),
+        targets: [LiveTarget(layer, image: first.image)],
+      );
+      try {
+        expect(session.affects, isTrue);
+        expect(session.rebases, expectRebase);
+        final n = stroke.points.length;
+        final r = math.Random(3);
+        var have = 0, frame = 0;
+        while (have < n) {
+          have = math.min(n, have + 1 + r.nextInt(5));
+          screen.show(await session.update(_prefix(stroke, have)));
+          if (++frame % 8 == 0 || have == n) {
+            expectSame(
+              await screen.pixels(),
+              await cold(_into()(base, _prefix(stroke, have)), lod, [layer], mask: _local),
+              '$name，第 $frame 帧',
+            );
+          }
+        }
+        final fin = _committed(stroke);
+        final promo = await session.commit(fin);
+        await promo.coverageStored;
+        final committed = _into()(base, fin);
+        final before = Map.of(ex.debugNodeRuns);
+        final res = await ex.render(req(committed, lod, mask: _local));
+        expect(ex.debugNodeRuns, before, reason: '$name：晋升之后蒙版提示直接命中');
+        expectSame({layer: await _pixels(res.image)}, await cold(committed, lod, [layer], mask: _local), '$name，晋升之后');
+        res.dispose();
+        promo.dispose();
+      } finally {
+        session.cancel();
+        screen.dispose();
+        cache.clear();
+      }
+    }
+
+    test('带画笔的局部调整，L1：每帧 ≡ 冷渲染的蒙版，晋升之后命中', () async {
+      await maskScenario('蒙版 L1', withLocals('crop'), _walk(14, Vec2(cx - 70, cy - 10), radius: 20, hardness: 0.4), 1);
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('效果是中性的、画笔组件还是空的（新建之后先画蒙版）：蒙版提示照样逐帧出', () async {
+      final base = docs['develop']!.copyWith(
+        locals: [localOf('l_brush', const [BrushComponent(id: _comp)], const {})],
+      );
+      await maskScenario('中性的蒙版 L2', base, _walk(15, Vec2(cx - 90, cy + 20), radius: 28), 2);
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('带相减的画笔和相交的明亮度范围（蒙版读调色之后的图），L1', () async {
+      await maskScenario('明亮度范围的蒙版 L1', rich(), _walk(16, Vec2(cx - 30, cy - 30), radius: 18), 1);
+    }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
+  group('目标的各种情形', () {
+    test('目标没有图、图是别的文档的：会话自己整块画出来，画面 ≡ 冷渲染', () async {
+      final base = docs['locals']!;
+      final other = base.copyWith(develop: base.develop.copyWith(exposure: -1));
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final ids = layer.tiles;
+      final good = await tilesOf(ex, base, 1, ids);
+      final stale = await tilesOf(ex, other, 1, ids);
+      final screen = _Screen({});
+      final targets = <LiveTarget>[];
+      for (var i = 0; i < ids.length; i++) {
+        final rect = layer.rectOf(ids[i]);
+        switch (i % 3) {
+          case 0:
+            screen.targets[rect] = good[ids[i]]!.image.clone();
+            targets.add(LiveTarget(rect, image: good[ids[i]]!.image, key: good[ids[i]]!.key));
+          case 1:
+            // 没有图
+            screen.targets[rect] = null;
+            targets.add(LiveTarget(rect));
+          default:
+            // 画面上是别的文档的 tile（键对不上）：不能当底
+            screen.targets[rect] = stale[ids[i]]!.image.clone();
+            targets.add(LiveTarget(rect, image: stale[ids[i]]!.image, key: stale[ids[i]]!.key));
+        }
+      }
+      final session = await ex.beginLive(req(base, 1), apply: _into(), targets: targets);
+      try {
+        final stroke = _walk(17, Vec2(cx - 100, cy - 40), points: 50);
+        screen.show(await session.update(_prefix(stroke, 3)));
+        expect(session.debugFullTargets, 4, reason: '6 个目标里 4 个没有可用的底图');
+        final rects = [for (final id in ids) layer.rectOf(id)];
+        // 没有图的目标现在有了（会话画的）
+        expect((await screen.pixels()).keys.toSet(), rects.toSet());
+        expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, 3)), 1, rects), '第一帧');
+        screen.show(await session.update(stroke));
+        expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, rects), '最后一帧');
+        final promo = await session.commit(_committed(stroke));
+        await promo.coverageStored;
+        // 原来没有可用的底图的目标都晋升（会话画出来的）；有底图、这一笔又没有碰到的不用
+        final fresh = {
+          for (var i = 0; i < ids.length; i++)
+            if (i % 3 != 0) layer.rectOf(ids[i]),
+        };
+        expect(promo.finals.keys.toSet().containsAll(fresh), isTrue, reason: '原来没有图的目标也要晋升：${promo.finals.keys}');
+        promo.dispose();
+      } finally {
+        session.cancel();
+        screen.dispose();
+        for (final t in [...good.values, ...stale.values]) {
+          t.image.dispose();
+        }
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('④ cancel：缓存里的条目数不变，没有活着的图句柄，落笔前的文档照常命中', () async {
+      final base = withLocals('crop');
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final tiles = await tilesOf(ex, base, 1, layer.tiles);
+      final stroke = _walk(18, Vec2(cx - 60, cy), points: 60);
+      // 先开一次、放弃：进程里共用的东西（占位图……）不算泄漏
+      (await ex.beginLive(req(base, 1), apply: _into(), targets: [
+        for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+      ])).cancel();
+      final entries = cache.length, bytes = cache.bytes;
+      final live = LiveImages();
+      try {
+        final session = await ex.beginLive(req(base, 1), apply: _into(), targets: [
+          for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+        ]);
+        expect(cache.length, entries, reason: '检查点都在缓存里：开会话不往里放东西');
+        final overlays = <LiveOverlay>[];
+        var have = 0;
+        while (have < stroke.points.length) {
+          have = math.min(stroke.points.length, have + 4);
+          final o = await session.update(_prefix(stroke, have));
+          if (o != null) overlays.add(o);
+        }
+        expect(overlays, isNotEmpty);
+        session.cancel();
+        expect(await session.update(stroke), isNull, reason: '放弃之后不再出东西');
+        for (final o in overlays) {
+          o.dispose();
+        }
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+        expect(cache.length, entries, reason: '放弃之后缓存里的条目数与落笔前相同');
+        expect(cache.bytes, bytes);
+        await live.settle();
+        expect(live.created, greaterThan(30));
+        expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+      } finally {
+        live.stop();
+      }
+      // 落笔前的文档照常命中
+      final before = Map.of(ex.debugNodeRuns);
+      final again = await tilesOf(ex, base, 1, layer.tiles);
+      expect(ex.debugNodeRuns, before);
+      for (final id in layer.tiles) {
+        expect(listEquals(await _pixels(again[id]!.image), await _pixels(tiles[id]!.image)), isTrue);
+        again[id]!.image.dispose();
+        tiles[id]!.image.dispose();
+      }
+      cache.clear();
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('⑥ 涂抹中视口变了：放弃原来的会话，按新的层和目标另开一个接着出，结果仍 ≡ 冷渲染', () async {
+      final base = withLocals('crop');
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final stroke = _walk(19, Vec2(cx - 90, cy - 30), points: 100);
+
+      Future<({LiveSession session, _Screen screen, List<TileRect> rects})> open(int lod, bool Function(TileId t) pick) async {
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+        final ids = [for (final t in layer.tiles) if (pick(t)) t];
+        final tiles = await tilesOf(ex, base, lod, ids);
+        final screen = _Screen({for (final id in ids) layer.rectOf(id): tiles[id]!.image});
+        final session = await ex.beginLive(req(base, lod), apply: _into(), targets: [
+          for (final id in ids) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+        ]);
+        return (session: session, screen: screen, rects: [for (final id in ids) layer.rectOf(id)]);
+      }
+
+      // L0，左上的几个 tile
+      var v = await open(0, (t) => t.ix <= 3 && t.iy <= 2);
+      try {
+        for (var have = 3; have <= 40; have += 3) {
+          v.screen.show(await v.session.update(_prefix(stroke, have)));
+        }
+        expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 39)), 0, v.rects), '换视口之前');
+        // 缩小到 L1（另一层、另一批目标）：原来的会话放弃，新的会话第一帧就要把已经画的那一段都补上
+        v.session.cancel();
+        v.screen.dispose();
+        v = await open(1, (_) => true);
+        v.screen.show(await v.session.update(_prefix(stroke, 42)));
+        expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 42)), 1, v.rects), '换到 L1 的第一帧');
+        for (var have = 45; have <= 70; have += 3) {
+          v.screen.show(await v.session.update(_prefix(stroke, have)));
+        }
+        // 平移（同一层、另一批目标）
+        v.session.cancel();
+        v.screen.dispose();
+        v = await open(1, (t) => t.ix >= 1);
+        for (var have = 72; have <= 100; have += 4) {
+          v.screen.show(await v.session.update(_prefix(stroke, have)));
+        }
+        final fin = _committed(stroke);
+        expectSame(await v.screen.pixels(), await cold(_into()(base, fin), 1, v.rects), '最后一帧');
+        final promo = await v.session.commit(fin);
+        await promo.coverageStored;
+        promo.dispose();
+      } finally {
+        v.session.cancel();
+        v.screen.dispose();
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('连着画第二笔：上一笔晋升之后，开下一个会话不用重新 warp、不用重画笔画', () async {
+      final base = withLocals('crop');
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final ids = layer.tiles;
+      var doc = base;
+      var tiles = await tilesOf(ex, doc, 0, ids);
+      try {
+        for (final (k, from) in [(1, Vec2(cx - 100, cy - 40)), (2, Vec2(cx + 10, cy + 20))]) {
+          final runs = Map.of(ex.debugNodeRuns);
+          final drawn = ex.debugStrokesDrawn;
+          final session = await ex.beginLive(req(doc, 0), apply: _into(), targets: [
+            for (final id in ids) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+          ]);
+          if (k == 2) {
+            expect(ex.debugNodeRuns, runs, reason: '第二笔：检查点都在缓存里');
+            expect(ex.debugStrokesDrawn, drawn, reason: '第二笔：这个组件的覆盖率上一笔已经晋升');
+          }
+          final stroke = _walk(20 + k, from, points: 40).copyWith(id: NodeId('s_live$k'));
+          for (var have = 4; have <= 40; have += 4) {
+            (await session.update(_prefix(stroke, have)))?.dispose();
+          }
+          final fin = _committed(stroke);
+          final promo = await session.commit(fin);
+          await promo.coverageStored;
+          promo.dispose();
+          doc = _into()(doc, fin);
+          for (final t in tiles.values) {
+            t.image.dispose();
+          }
+          final before = Map.of(ex.debugNodeRuns);
+          tiles = await tilesOf(ex, doc, 0, ids);
+          expect(ex.debugNodeRuns, before, reason: '第 $k 笔晋升之后全部命中');
+        }
+        final got = {for (final id in ids) layer.rectOf(id): await _pixels(tiles[id]!.image)};
+        expectSame(got, await cold(doc, 0, got.keys), '两笔之后');
+      } finally {
+        for (final t in tiles.values) {
+          t.image.dispose();
+        }
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('没有缓存的执行器也能开会话（检查点现算、自己留着）', () async {
+      final base = docs['locals']!;
+      final ex = DocRenderExecutor(shaders);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 2);
+      final first = await ex.render(req(base, 2));
+      final screen = _Screen({layer.bounds: first.image});
+      final session = await ex.beginLive(req(base, 2), apply: _into(), targets: [LiveTarget(layer.bounds, image: first.image)]);
+      try {
+        final stroke = _walk(23, Vec2(cx - 50, cy - 20), points: 30, radius: 24);
+        for (var have = 5; have <= 30; have += 5) {
+          screen.show(await session.update(_prefix(stroke, have)));
+        }
+        expectSame(await screen.pixels(), await cold(_into()(base, stroke), 2, [layer.bounds]), '没有缓存');
+        final promo = await session.commit(_committed(stroke));
+        await promo.coverageStored;
+        expect(promo.finals.keys, [layer.bounds]);
+        promo.dispose();
+      } finally {
+        session.cancel();
+        screen.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
+  test('透视文档的 PerspectiveParams 在样例里（核对用到的几何确实不是恒等）', () {
+    expect(docs['perspective']!.geometry.perspective, isNot(PerspectiveParams.identity));
+    expect(docs['crop']!.chain.resamples, isTrue);
+    expect(docs['lens']!.chain.resamples, isTrue);
+  });
+}

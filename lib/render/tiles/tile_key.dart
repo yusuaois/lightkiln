@@ -299,6 +299,19 @@ final class TileKeyer {
   MaskComposeNode composeOf(NodeId local) =>
       _compose[local] ?? (throw ArgumentError('图里没有局部调整 ${local.value} 的蒙版'));
 
+  /// 忘掉按矩形 [rect] 记着的东西（输入区域、与它相交的笔画、键）。实时会话每帧的补丁矩形都不一样、用一次就不再用
+  /// （阶段 7b）：不清的话这些表一帧长一截，一笔画几秒就是几百项笔画列表
+  void forgetRect(TileRect rect) {
+    _canonInput.remove(rect);
+    _covInput.remove(rect);
+    _warped.remove(rect);
+    _developed.remove(rect);
+    _mask.removeWhere((k, _) => k.$2 == rect);
+    _cov.removeWhere((k, _) => k.$2 == rect);
+    _covO.removeWhere((k, _) => k.$2 == rect);
+    _covStrokes.removeWhere((k, _) => k.$2 == rect);
+  }
+
   /// 截断点 [tap] 在 [outRect] 上的结果。[rect]：锐化之前的节点执行的矩形（[outRect] 外扩 halo，没有锐化时
   /// 就是 [outRect]）
   int finalKey(DocTap tap, TileRect rect, TileRect outRect) {
