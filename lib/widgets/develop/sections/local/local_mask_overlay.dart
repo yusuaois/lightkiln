@@ -10,6 +10,7 @@ import '../../../../core/document/document.dart';
 import '../../../../core/geometry/geometry_chain.dart';
 import '../../../../core/geometry/vec.dart';
 import '../../../../core/geometry/view_transform.dart';
+import '../../../../input/pen_cursor_expiry.dart';
 import '../../../../input/stroke_gestures.dart';
 import '../../../../input/stroke_input_sampler.dart';
 import '../../../../render/graph/shader_registry.dart';
@@ -97,6 +98,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   double _zoomSeen = 1.0;
 
   Offset? _cursorScreen;
+
+  /// 光标是笔的事件带来的时，一阵子没有新的笔事件就收起来（笔离开感应范围没有事件；一笔还在画时不收）
+  late final PenCursorExpiry _penCursor = PenCursorExpiry(() {
+    if (mounted && _stroke == null && _cursorScreen != null) setState(() => _cursorScreen = null);
+  });
   bool _interactionWasWand = false;
   bool _interactionWasSubject = false;
 
@@ -155,6 +161,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     _setStroking(false);
     if (_holdingDragFlag) _dragFlag.releaseAfterUnmount();
     _commitAfterUnmount();
+    _penCursor.dispose();
     _maskViz?.dispose();
     _live.dispose();
     super.dispose();
@@ -419,6 +426,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     _strokePath = ref.read(documentProvider).path;
     _setStroking(true);
     _cursorScreen = e.localPosition;
+    _penCursor.seen(e.kind);
     _live.clear();
     _liveUntilRevision = null;
     _updateLive();
@@ -430,6 +438,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final sampler = _stroke;
     if (sampler == null) return;
     _cursorScreen = e.localPosition;
+    _penCursor.seen(e.kind);
     sampler.add(e);
     _updateLive();
     setState(() {});
@@ -763,7 +772,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     }
     if (!isBrush) return content;
     return MouseRegion(
-      onHover: (e) => setState(() => _cursorScreen = e.localPosition),
+      // 鼠标和笔的悬停都到这里；笔离开时没有 onExit（见 [PenCursorExpiry]）
+      onHover: (e) {
+        _penCursor.seen(e.kind);
+        setState(() => _cursorScreen = e.localPosition);
+      },
       onExit: (_) {
         if (_stroke == null) setState(() => _cursorScreen = null);
       },

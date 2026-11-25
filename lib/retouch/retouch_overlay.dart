@@ -11,6 +11,7 @@ import '../core/geometry/geometry_chain.dart';
 import '../core/geometry/vec.dart';
 import '../core/geometry/view_transform.dart';
 import '../core/registry/registry.dart';
+import '../input/pen_cursor_expiry.dart';
 import '../input/stroke_gestures.dart';
 import '../input/stroke_input_sampler.dart';
 import '../render/graph/v2/doc_executor.dart';
@@ -55,6 +56,11 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   double _zoomSeen = 1.0;
 
   Offset? _cursor;
+
+  /// 光标是笔的事件带来的时，一阵子没有新的笔事件就收起来（笔离开感应范围没有事件；笔还按着时不收）
+  late final PenCursorExpiry _penCursor = PenCursorExpiry(() {
+    if (mounted && _stroke == null && !_sampleThis && _cursor != null) setState(() => _cursor = null);
+  });
   bool _sampleThis = false;
 
   /// 这次交互的落点（拖动时在落点取样，S8 B1）
@@ -107,6 +113,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   void dispose() {
     _setStroking(false);
     _commitAfterUnmount(widget.tool);
+    _penCursor.dispose();
     _live.dispose();
     _clearWaiting();
     super.dispose();
@@ -190,6 +197,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   void _begin(GeometryChain chain, PointerDownEvent e) {
     final pos = e.localPosition;
     final st = ref.read(retouchToolProvider);
+    _penCursor.seen(e.kind);
     _downPos = pos;
     _sampleThis = widget.tool.needsSource && (st.sampling || _altPressed || st.source == null);
     if (_sampleThis) {
@@ -224,6 +232,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   /// 每个移动事件一个点（落在几何定义域外的点由采样器丢弃，§3.5.12）；取样时只是光标跟着走
   void _move(PointerMoveEvent e) {
     _cursor = e.localPosition;
+    _penCursor.seen(e.kind);
     final sampler = _stroke;
     if (sampler != null && !_sampleThis) {
       sampler.add(e);
@@ -234,6 +243,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
 
   /// 这一下不作数（认定之前第二根手指落下：交给外层缩放；指针被系统取消）：不取样、不提交，撤掉示意
   void _giveUp() {
+    _penCursor.touch();
     _sampleThis = false;
     _stroke = null;
     _strokeConfirmed = false;
@@ -245,6 +255,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
 
   /// 抬起（已经认定）。取样：点一下取在抬起的位置 [tapPos]，拖动取在落点（S8 B1）
   void _end(GeometryChain chain, Offset? tapPos) {
+    // 笔抬起之后可能再没有事件（直接离开了感应范围）：从这一刻起计时
+    _penCursor.touch();
     if (_sampleThis) {
       _sampleThis = false;
       final pos = tapPos ?? _downPos;
@@ -439,7 +451,11 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     if (readOnly && _stroke == null && !_sampleThis) return IgnorePointer(child: painter);
 
     return MouseRegion(
-      onHover: (e) => setState(() => _cursor = e.localPosition),
+      // 鼠标和笔的悬停都到这里；笔离开时没有 onExit（见 [PenCursorExpiry]）
+      onHover: (e) {
+        _penCursor.seen(e.kind);
+        setState(() => _cursor = e.localPosition);
+      },
       onExit: (_) {
         if (_stroke == null) setState(() => _cursor = null);
       },

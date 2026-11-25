@@ -1,0 +1,188 @@
+// 笔的光标在笔离开之后消失（7a 的手测，2026-11-25：平板上用笔画完一笔、笔离开之后，光标圈留在离开的地方）。
+//
+// 笔离开感应范围时没有事件（S7），`MouseRegion.onExit` 不会来。规则（计划 7e 的「悬停光标」里写的，提前做这一条）：
+// 光标来自笔的悬停 / 移动事件时，约 150 ms 没有新的事件就隐藏；鼠标不变。判据（两个 overlay，真实控件、合成事件）：
+//   ① 笔悬停之后不再有事件：150 ms 后光标消失；不到 150 ms 时还在；
+//   ② 笔的悬停事件一直在来：光标一直在；
+//   ③ 鼠标悬停之后不动：光标一直在（原来的行为）；
+//   ④ 笔按着不动（一笔还没结束）：光标不消失；抬起之后没有事件，150 ms 后消失。
+
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/retouch/retouch_overlay.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+
+const _size = Size(400, 300);
+const _grid = SourceInfo(800, 600);
+const _localId = NodeId('l_brush');
+
+void main() {
+  late ProviderContainer c;
+  late Directory dir;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    dir = Directory.systemTemp.createTempSync('e4pix_pen_cursor_');
+    c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
+      ],
+    );
+    c.listen(documentProvider, (_, _) {});
+    addTearDown(() {
+      SourceProbe.debugOverride = null;
+      try {
+        dir.deleteSync(recursive: true);
+      } on FileSystemException catch (_) {}
+    });
+  });
+
+  Future<void> open(WidgetTester tester, EditDocument doc) async {
+    await tester.runAsync(() async {
+      final path = p.join(dir.path, 'a.jpg');
+      File(path).writeAsBytesSync([0, 1, 2, 3]);
+      await c.read(shotsNotifierProvider.notifier).addFiles([path]);
+    });
+    c.read(documentProvider.notifier).applyLoaded(doc);
+  }
+
+  Widget host(Widget overlay) => UncontrolledProviderScope(
+    container: c,
+    child: MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox.fromSize(size: _size, child: overlay),
+        ),
+      ),
+    ),
+  );
+
+  CustomPainter painterOf(WidgetTester tester, Type overlay) => tester
+      .widget<CustomPaint>(find.descendant(of: find.byType(overlay), matching: find.byType(CustomPaint)).last)
+      .painter!;
+
+  /// 两个 overlay 各跑一遍同样的四条；[cursorOf] 取 painter 手里的光标位置
+  void cases(
+    String name,
+    Future<void> Function(WidgetTester tester) pump,
+    Offset? Function(WidgetTester tester) cursorOf,
+  ) {
+    group(name, () {
+      testWidgets('① 笔悬停之后不再有事件：150 ms 后光标消失', (tester) async {
+        await pump(tester);
+        final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
+        await pen.addPointer(location: const Offset(60, 60));
+        await pen.moveTo(const Offset(120, 110));
+        await tester.pump();
+        expect(cursorOf(tester), const Offset(120, 110));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(cursorOf(tester), const Offset(120, 110), reason: '不到 150 ms：还在');
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(cursorOf(tester), isNull, reason: '150 ms 没有新的笔事件：隐藏');
+        // 笔又靠近：光标回来
+        await pen.moveTo(const Offset(130, 115));
+        await tester.pump();
+        expect(cursorOf(tester), const Offset(130, 115));
+        await tester.pump(const Duration(milliseconds: 200));
+      });
+
+      testWidgets('② 笔的悬停事件一直在来：光标一直在', (tester) async {
+        await pump(tester);
+        final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
+        await pen.addPointer(location: const Offset(60, 60));
+        for (var i = 0; i < 6; i++) {
+          final at = Offset(100.0 + 3 * i, 100);
+          await pen.moveTo(at);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(cursorOf(tester), at, reason: '第 $i 个悬停事件之后 100 ms');
+        }
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(cursorOf(tester), isNull);
+      });
+
+      testWidgets('③ 鼠标悬停之后不动：光标一直在', (tester) async {
+        await pump(tester);
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: const Offset(60, 60));
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(const Offset(120, 110));
+        await tester.pump();
+        expect(cursorOf(tester), const Offset(120, 110));
+        await tester.pump(const Duration(seconds: 2));
+        expect(cursorOf(tester), const Offset(120, 110), reason: '鼠标不受影响');
+        // 先笔后鼠标：鼠标的光标不被笔留下的计时收走
+        final pen = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 7);
+        await pen.addPointer(location: const Offset(60, 60));
+        await pen.moveTo(const Offset(200, 200));
+        await tester.pump(const Duration(milliseconds: 50));
+        await mouse.moveTo(const Offset(140, 120));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(cursorOf(tester), const Offset(140, 120));
+      });
+
+      testWidgets('④ 笔按着不动：光标不消失；抬起之后没有事件，150 ms 后消失', (tester) async {
+        await pump(tester);
+        final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
+        await pen.down(const Offset(100, 150), timeStamp: const Duration(milliseconds: 1000));
+        await tester.pump();
+        await pen.moveBy(const Offset(20, 0), timeStamp: const Duration(milliseconds: 1008));
+        await tester.pump();
+        expect(cursorOf(tester), const Offset(120, 150));
+        // 按着不动 400 ms：一笔还没结束，光标留着
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(cursorOf(tester), const Offset(120, 150), reason: '笔还按着');
+        await pen.up(timeStamp: const Duration(milliseconds: 1500));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 160));
+        expect(cursorOf(tester), isNull, reason: '抬起之后 150 ms 没有笔事件：隐藏');
+        await tester.pump(const Duration(seconds: 1));
+      });
+    });
+  }
+
+  cases(
+    '局部调整',
+    (tester) async {
+      await open(
+        tester,
+        EditDocument(
+          source: _grid,
+          locals: [
+            LocalAdjustment(
+              id: _localId,
+              components: const [BrushComponent(id: NodeId('c_brush'))],
+              effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+            ),
+          ],
+        ),
+      );
+      c.read(selectedLocalIdProvider.notifier).set(_localId);
+      c.read(maskOverlayVisibleProvider.notifier).set(false);
+      await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _size)));
+    },
+    (tester) => (painterOf(tester, LocalMaskOverlay) as LocalMaskOverlayPainter).cursor,
+  );
+
+  cases(
+    '修饰工具（污点修复）',
+    (tester) async {
+      await open(tester, const EditDocument(source: _grid));
+      await tester.pumpWidget(host(const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal)));
+    },
+    (tester) => (painterOf(tester, RetouchOverlay) as RetouchOverlayPainter).cursor,
+  );
+}
