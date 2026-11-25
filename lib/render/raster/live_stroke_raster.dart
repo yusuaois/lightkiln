@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import '../../core/document/node_id.dart';
 import '../../core/document/stroke.dart';
 import '../../core/geometry/raster_frame.dart';
-import '../../core/geometry/vec.dart';
 import '../graph/shader_registry.dart';
 import 'stroke_rasterizer.dart';
 
@@ -17,7 +16,9 @@ import 'stroke_rasterizer.dart';
 /// 实心的带子）。几何是相似变换时位置、宽度与最终结果一致；透视、镜头下是近似（显示坐标里的等宽笔画）。
 ///
 /// 点变了就重画整笔：同一时间只有一次在画，画完再看有没有更新的点，所以示意最多落后一次光栅化。
-/// 画好之前（第一次）调用方用硬边折线代替（[fallbackPath]）。阶段 7 的实时增量光栅化取代这里
+/// 画好之前（第一次）调用方用硬边折线代替（[fallbackPath]）。阶段 7 的实时增量光栅化取代这里（7b、7c）。
+///
+/// 点由调用方的 `StrokeInputSampler` 给（阶段 7a）：[update] 拿到的是它的视图，这里不拷贝
 class LiveStrokeRaster {
   /// 新的覆盖率图画好了（调用方重绘）
   final VoidCallback onChanged;
@@ -42,10 +43,14 @@ class LiveStrokeRaster {
   static const maxEdgePx = 2048;
 
   /// 用 [points]（显示坐标）重画这一笔。[radius] 是显示坐标里的半径；[pixelsPerUnit] 是一个显示
-  /// 单位对应几个屏幕像素（缩放 × 设备像素比），覆盖率图按它取分辨率
+  /// 单位对应几个屏幕像素（缩放 × 设备像素比），覆盖率图按它取分辨率。
+  ///
+  /// [points] 不拷贝：交进来之后它的内容不能再变（`StrokeInputSampler` 的视图满足这一条）。[pointBounds] 是这些点
+  /// 的外包（不含半径；采样器逐点维护着），不给时这里遍历一遍
   void update(
     ShaderRegistry shaders,
-    List<ui.Offset> points, {
+    StrokePoints points, {
+    ui.Rect? pointBounds,
     required double radius,
     required double hardness,
     double opacity = 1.0,
@@ -53,7 +58,7 @@ class LiveStrokeRaster {
   }) {
     if (_disposed || points.isEmpty || radius <= 0) return;
     if (_raster?.shaders != shaders) _raster = StrokeRasterizer(shaders);
-    _next = _Request(List.of(points), radius, hardness, opacity, pixelsPerUnit, _gen);
+    _next = _Request(points, pointBounds ?? points.pointBounds!, radius, hardness, opacity, pixelsPerUnit, _gen);
     if (!_busy) _drain();
   }
 
@@ -96,7 +101,7 @@ class LiveStrokeRaster {
   }
 
   Future<(ui.Image?, ui.Rect)> _rasterize(_Request r) async {
-    final rect = boundsOf(r.points, r.radius);
+    final rect = boundsOf(r.pointBounds, r.radius);
     var ppu = math.max(r.pixelsPerUnit, 1e-3);
     final longest = math.max(rect.width, rect.height) * ppu;
     if (longest > maxEdgePx) ppu *= maxEdgePx / longest;
@@ -108,24 +113,16 @@ class LiveStrokeRaster {
       radius: r.radius,
       hardness: r.hardness,
       opacity: r.opacity,
-      points: StrokePoints.fromVecs([for (final p in r.points) Vec2(p.dx, p.dy)]),
+      points: r.points,
     );
     final img = await _raster!.rasterize(frame, [stroke]);
     return (img, frame.extent);
   }
 
-  /// 一笔（显示坐标）的外包，含半径和 2 个单位的余量
-  static ui.Rect boundsOf(List<ui.Offset> points, double radius) {
-    var minX = double.infinity, minY = double.infinity;
-    var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
-    for (final p in points) {
-      minX = math.min(minX, p.dx);
-      minY = math.min(minY, p.dy);
-      maxX = math.max(maxX, p.dx);
-      maxY = math.max(maxY, p.dy);
-    }
+  /// 一笔（显示坐标）的外包：点的外包 [pointBounds] 加上半径和 2 个单位的余量
+  static ui.Rect boundsOf(ui.Rect pointBounds, double radius) {
     final pad = radius + 2;
-    return ui.Rect.fromLTRB(minX - pad, minY - pad, maxX + pad, maxY + pad);
+    return ui.Rect.fromLTRB(pointBounds.left - pad, pointBounds.top - pad, pointBounds.right + pad, pointBounds.bottom + pad);
   }
 
   /// 光栅化结果到达之前的代替：按折线连接的硬边笔画（与最终结果一样连续）
@@ -152,8 +149,9 @@ class LiveStrokeRaster {
 }
 
 final class _Request {
-  final List<ui.Offset> points;
+  final StrokePoints points;
+  final ui.Rect pointBounds;
   final double radius, hardness, opacity, pixelsPerUnit;
   final int gen;
-  const _Request(this.points, this.radius, this.hardness, this.opacity, this.pixelsPerUnit, this.gen);
+  const _Request(this.points, this.pointBounds, this.radius, this.hardness, this.opacity, this.pixelsPerUnit, this.gen);
 }

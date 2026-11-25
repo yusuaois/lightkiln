@@ -22,6 +22,12 @@ bool _s7Has(String k) => _s7Only.isEmpty ? k != 'diff' && k != 'pan' : _s7Only.c
 /// `"s7Geom": "none"`：不先旋转 90° + 拉直（默认与 S8 相同：先跑场景 5）
 final String _s7Geom = (_cfg['s7Geom'] as String?) ?? 's8';
 
+/// `"s7ArmWaitMs": 1000`：画一笔的场景（`s7_stroke_*`）里，选中 / 切换到工具之后多等这么久再落笔。默认 0：选中后 4 帧
+/// 就落笔——量到的是「刚选中 / 刚切换工具后的第一笔」，这时界面线程还在做选中触发的准备（阶段 7a：Windows 上这一笔的
+/// 第一帧比稳定下来的笔晚一两帧）。**默认的做法保留，不要为了数字好看改成多等**；带这个开关再跑一遍得到的是
+/// 「稳定下来的笔」，两种分开报
+final int _s7ArmWaitMs = (_cfg['s7ArmWaitMs'] as int?) ?? 0;
+
 // ── 每帧的钩子：这一帧画完之后看 painter 手里是什么 ──
 
 void Function(int t)? _frameHook;
@@ -34,16 +40,31 @@ void _installFrameHook() {
   SchedulerBinding.instance.addPersistentFrameCallback((_) => _frameHook?.call(_now()));
 }
 
-/// 帧回调里记的时刻 [t] 所在的那一帧栅格化完成的时刻（帧的时间还没报上来时为 null）
-int? _rasterDoneOfFrameAt(int t) {
-  for (var i = _timings.length - 1; i >= 0; i--) {
-    final f = _timings[i];
+/// 帧回调里记的时刻 [t] 所在的那一帧栅格化完成的时刻；那一帧没有报上来（构建了但没有栅格化：被丢掉）时为 null。
+///
+/// 帧回调排在 `drawFrame` 之后，而引擎记的 buildFinish 是 `render()` 那一刻：之后还有 flushSemantics 和
+/// finalizeTree（这一帧有控件卸载 / 换掉时不止 0.3 ms，手机上常见）。原来按「t 落在 [buildStart, buildFinish] ± 0.3 ms」
+/// 找，这种帧就找不到，`downToFirstHintFrameMs` 成了 null（7a 的手机 / 平板轮次里约三分之一）。现在取「buildStart 不晚于
+/// t 的最后一帧」，它的 buildFinish 比 t 早 [_frameTailMaxUs] 以上才算 t 那一帧没有报上来。[tailUs] 给出 t − buildFinish
+int? _rasterDoneOfFrameAt(int t, {void Function(int tailUs)? tailUs}) {
+  ui.FrameTiming? best;
+  var bestStart = -1 << 62;
+  for (final f in _timings) {
     final b = f.timestampInMicroseconds(ui.FramePhase.buildStart) + _clockOffset;
-    final e = f.timestampInMicroseconds(ui.FramePhase.buildFinish) + _clockOffset;
-    if (t >= b - 300 && t <= e + 300) return f.timestampInMicroseconds(ui.FramePhase.rasterFinish) + _clockOffset;
+    if (b <= t + 300 && b > bestStart) {
+      best = f;
+      bestStart = b;
+    }
   }
-  return null;
+  if (best == null) return null;
+  final tail = t - (best.timestampInMicroseconds(ui.FramePhase.buildFinish) + _clockOffset);
+  tailUs?.call(tail);
+  if (tail > _frameTailMaxUs) return null;
+  return best.timestampInMicroseconds(ui.FramePhase.rasterFinish) + _clockOffset;
 }
+
+/// 帧回调比那一帧的 buildFinish 最多晚多少还算同一帧（微秒）。120 Hz 下相邻两帧的 buildFinish 隔 8.3 ms
+const _frameTailMaxUs = 4000;
 
 // ── overlay ──
 
@@ -160,8 +181,15 @@ List<double> _hintLatency(List<int> eventAt, List<double> localX, List<(int, dou
       j++;
     }
     if (j >= recs.length) break;
-    final done = _rasterDoneOfFrameAt(recs[j].$1);
-    if (done != null) out.add((done - eventAt[i]) / 1000);
+    // 那一帧被丢掉了（没有栅格化）：这个点是随后第一帧真正画出来的帧上屏的
+    int? done;
+    for (var k = j; k < recs.length && done == null; k++) {
+      final x = recs[k].$2;
+      if (x == null || x < localX[i] - 0.05) continue;
+      done = _rasterDoneOfFrameAt(recs[k].$1);
+    }
+    if (done == null) break;
+    out.add((done - eventAt[i]) / 1000);
   }
   return out;
 }
@@ -298,6 +326,7 @@ Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, req
     _setSourceNear(paint, pos(0));
     await frames(2);
   }
+  if (_s7ArmWaitMs > 0) await sleep(_s7ArmWaitMs);
   final docBefore = c.read(documentProvider).doc;
   final before = tool == S7Tool.local ? _localStrokes(docBefore, local!) : _retouchCount(docBefore);
   bool has(EditDocument d) => (tool == S7Tool.local ? _localStrokes(d, local!) : _retouchCount(d)) > before;
@@ -337,9 +366,19 @@ Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, req
   final next = _nextFrameLatency(synth.at);
   final during = frameStats(synth.down, up);
   final firstHint = recs.where((r) => r.$2 != null).map((r) => r.$1).firstOrNull;
+  // 第一次画出示意的那一帧上屏；那一帧被丢掉时是随后第一帧画出来的（带着示意的）帧
+  int? firstHintDone;
+  final firstHintTails = <int>[];
+  var hintFramesDropped = 0;
+  for (final r in recs) {
+    if (r.$2 == null) continue;
+    firstHintDone = _rasterDoneOfFrameAt(r.$1, tailUs: firstHintTails.add);
+    if (firstHintDone != null) break;
+    hintFramesDropped++;
+  }
   _disarmTool(arm.toolBefore);
   return {
-    'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed,
+    'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed, 'armWaitMs': _s7ArmWaitMs,
     'areaPx': '${area.width.round()}x${area.height.round()}',
     'dispatchLag_p50': _r(_pct(synth.lagMs, .5)), 'dispatchLag_p90': _r(_pct(synth.lagMs, .9)),
     // 包含这个点的示意上屏（新口径）
@@ -349,6 +388,13 @@ Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, req
     'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),
     // 落笔 → 第一帧示意上屏（拖动阈值、第一次光栅化）
     'downToFirstHintMs': firstHint == null ? null : _onScreenMs(synth.down, firstHint - 1),
+    // 同一件事的精确口径：第一次画出示意的**那一帧**栅格化完成。上面那个取的是「那一帧之后才开始构建的第一帧」，多算一帧
+    // （60 Hz 下约 16.7 ms）；留着是为了与阶段 7 之前的基线可比。再记下头几个事件各自的延迟（事件 → 包含它的示意上屏）
+    'downToFirstHintFrameMs': firstHintDone == null ? null : _r((firstHintDone - synth.down) / 1000),
+    // 第一次画出示意的那一帧之前丢了几帧（构建了没栅格化）；帧回调比那一帧的 buildFinish 晚多少（ms，见 _rasterDoneOfFrameAt）
+    'firstHintFramesDropped': hintFramesDropped,
+    'firstHintFrameTailMs': firstHintTails.isEmpty ? null : _r(firstHintTails.first / 1000),
+    'firstEventsHintLatency': [for (final v in hint.take(6)) _r(v)],
     'during': {
       for (final k in ['frames', 'build_p50', 'build_p90', 'raster_p50', 'raster_p90', 'total_p90', 'maxFrame', 'maxTotal', 'overBudget'])
         k: during[k],
@@ -393,6 +439,7 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10}) => scenario(
   _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter)));
   final ups = <int>[];
   final hint = <double>[], next = <double>[];
+  final firstHint = <double?>[];
   final t0 = _now();
   final allAt = <List<int>>[], allX = <List<double>>[];
   for (var k = 0; k < count; k++) {
@@ -413,7 +460,10 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10}) => scenario(
     // 每一笔只看它自己那一段时间里的帧（下一笔落下之前）
     final until = k + 1 < count ? allAt[k + 1].first : tAll;
     final mine = [for (final r in recs) if (r.$1 >= allAt[k].first && r.$1 <= until) r];
-    hint.addAll(_hintLatency(allAt[k], allX[k], mine));
+    final lat = _hintLatency(allAt[k], allX[k], mine);
+    hint.addAll(lat);
+    // 这一笔的「落笔 → 第一帧示意」（精确口径：画出落点的那一帧栅格化完成）
+    firstHint.add(lat.isEmpty ? null : _r(lat.first));
     next.addAll(_nextFrameLatency(allAt[k]));
   }
   final perStroke = <int?>[];
@@ -430,6 +480,16 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10}) => scenario(
     'upToOnScreen_max': perStroke.whereType<int>().fold<int>(0, math.max),
     'lastUpToAllOnScreenMs': _onScreenMs(tLastUp, shownLog.isEmpty ? 0 : shownLog.lastWhere((e) => e.$2 >= base + count, orElse: () => (0, 0)).$1),
     'hintLatency_p50': _r(_pct(hint, .5)), 'hintLatency_p90': _r(_pct(hint, .9)),
+    // 每一笔的落笔 → 第一帧示意（精确口径）。第 1 笔是刚选中工具后的第一笔；**第 2 笔起是「连着画的笔」**：工具早就
+    // 选好了、画面一直在出帧、两笔之间只隔 150 ms（空闲 500 ms 才开始的预加载撞不上），但上一笔的最终渲染还在进行。
+    // 7a 量到的（N = 500）：Windows 3–21 ms；手机中位数 27–34 ms、个别 35–50 ms（上一笔的渲染占着 GPU）。
+    // 不要用「选中后等一会儿再落笔」（"s7ArmWaitMs"）来量稳定下来的笔：等 1 秒正好撞上预加载（手机上第一帧 70–117 ms，
+    // 落笔时一次 14.4 MP 的源图上传正在进行），等 6 秒是空闲之后的第一帧（手机 38–54 ms；合成的事件没有系统对真实触摸的加速，
+    // 原因没有查）。见 docs/plan/07-stage7-plan.md 第 0 节「7a」
+    // 字段名里的 steady 是加这个字段时的叫法，含义是上面说的「第 2 笔起」
+    'strokeFirstHintFrameMs': firstHint,
+    'steadyFirstHint_p50': _r(_pct([for (final v in firstHint.skip(1)) ?v], .5)),
+    'steadyFirstHint_max': firstHint.skip(1).whereType<double>().fold<double>(0, math.max),
     'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),
     'build_p50': fs['build_p50'], 'build_p90': fs['build_p90'], 'raster_p50': fs['raster_p50'], 'raster_p90': fs['raster_p90'],
     'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'], 'frames': fs['frames'],
@@ -1102,7 +1162,9 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
   Offset inGrab(Offset g) => Offset(g.dx * dpr - (clip.left * dpr).floorToDouble(), g.dy * dpr - (clip.top * dpr).floorToDouble());
   // 显示坐标里的半径 → 屏幕上的物理像素（overlay 在缩放之下）
   final scale = _globalRectOf(paint).width / paint.size.width;
-  final rPx = radius * scale * dpr + 6;
+  // 光标圈画在缩放之下：它的线宽（1.2 个显示单位）在屏幕上跟着缩放变粗（手机 1:1 时约 19 个物理像素），整圈都要排除。
+  // 原来只留了 6 px：圈的外沿露在外面，被算成「示意伸出最终 70 px」的一小块（S8-T14「阶段 7 之前的基线」第 4 项）
+  final rPx = (radius + 1.0) * scale * dpr + 6;
   final end = pos(n - 1);
   final skip = <(Offset, double)>[
     (inGrab(end), rPx),
@@ -1132,6 +1194,22 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
       mf[i] = 0;
     }
   }
+  // `"s7DiffDump": true`：把三张截屏和两张「变了的像素」（限定范围之后）存成原始字节，主机上出差异图
+  // （查「示意伸出最终」那一块是什么用的；文件名里是 缩放_几何_工具）
+  if ((_cfg['s7DiffDump'] as bool?) ?? false) {
+    final stem = p.join(_work, 'diff_${oneToOne ? 'one' : 'fit'}_${geom}_${tool.name}');
+    File('${stem}_s0.rgba').writeAsBytesSync(h0.px);
+    File('${stem}_hint.rgba').writeAsBytesSync(hh.px);
+    File('${stem}_fin.rgba').writeAsBytesSync(hf.px);
+    File('${stem}_mh.gray').writeAsBytesSync(mh);
+    File('${stem}_mf.gray').writeAsBytesSync(mf);
+    final endG = inGrab(end), startG = inGrab(pos(0));
+    File('$stem.json').writeAsStringSync(jsonEncode({
+      'w': h0.w, 'h': h0.h, 'dpr': dpr, 'radiusPx': radius * scale * dpr, 'bandPx': rb,
+      'start': [startG.dx, startG.dy], 'end': [endG.dx, endG.dy],
+      'path': [for (var i = 0; i < n; i += 4) [inGrab(pos(i)).dx, inGrab(pos(i)).dy]],
+    }));
+  }
   return {
     'geom': geom, 'tool': tool.name, 'zoom': oneToOne ? '1:1' : 'fit',
     'grab': '${h0.w}x${h0.h}', 'radiusPx': _r(radius * scale * dpr), 'bandPx': _r(rb), 'strokeMs': ((synth.up - synth.down) / 1000).round(),
@@ -1144,6 +1222,8 @@ Future<void> s7Diff(String label) async {
   for (final oneToOne in [false, true]) {
     for (final geom in ['none', 'straighten', 'perspective', 'lens']) {
       for (final tool in [S7Tool.local, S7Tool.clone, S7Tool.heal]) {
+        final only = ((_cfg['s7DiffCases'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
+        if (only.isNotEmpty && !only.contains('${oneToOne ? 'one' : 'fit'}/${tool.name}')) continue;
         try {
           out({'n': label, 'scenario': 's7_diff', ...await _diffCase(geom, tool, oneToOne, clean)});
         } catch (e, st) {

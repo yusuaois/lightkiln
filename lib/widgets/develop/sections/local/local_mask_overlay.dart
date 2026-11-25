@@ -10,6 +10,8 @@ import '../../../../core/document/document.dart';
 import '../../../../core/geometry/geometry_chain.dart';
 import '../../../../core/geometry/vec.dart';
 import '../../../../core/geometry/view_transform.dart';
+import '../../../../input/stroke_gestures.dart';
+import '../../../../input/stroke_input_sampler.dart';
 import '../../../../render/graph/shader_registry.dart';
 import '../../../../render/graph/v2/doc_executor.dart';
 import '../../../../render/graph/v2/doc_graph.dart';
@@ -80,11 +82,21 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   Offset _dragStartPos = Offset.zero;
   MaskComponent? _componentAtDragStart;
 
-  /// 正在画的笔画：显示坐标（只用来画示意）和 C 坐标（提交）
-  List<Offset>? _paintingScreen;
-  List<Vec2>? _paintingC;
+  /// 正在画的一笔（阶段 7a）：从指针落下那一刻起，点由采样器攒着（C 坐标用来提交，显示坐标画示意）。
+  /// 还没认定是一笔（[_strokeConfirmed] 为 false：手指的路程没过拖动阈值）时也在；放弃时整个丢掉
+  StrokeInputSampler? _stroke;
+  bool _strokeConfirmed = false;
+
+  /// 这一笔开始时的几何、选中的局部调整、是哪张图：提交用（控件在一笔中途被卸载时也靠它们）
+  GeometryChain? _strokeChain;
+  NodeId? _strokeLocal;
+  String? _strokePath;
+
+  /// 最近一次 build 看到的画笔设置和缩放（dispose 里不能 `ref.read`）
+  BrushSettings? _brushSeen;
+  double _zoomSeen = 1.0;
+
   Offset? _cursorScreen;
-  bool _interactionWasBrush = false;
   bool _interactionWasWand = false;
   bool _interactionWasSubject = false;
 
@@ -127,20 +139,51 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     v ? _scheduler.interactionBegan() : _scheduler.interactionEnded();
   }
 
+  /// 控件卸载之后还要用的：画到一半被卸载时把这一笔提交进去（[_commitAfterUnmount]）
+  late final ProviderContainer _container = ProviderScope.containerOf(context, listen: false);
+
   @override
   void initState() {
     super.initState();
     _scheduler; // dispose 里不能再 ref.read：先取好
     _dragFlag;
+    _container;
   }
 
   @override
   void dispose() {
     _setStroking(false);
     if (_holdingDragFlag) _dragFlag.releaseAfterUnmount();
+    _commitAfterUnmount();
     _maskViz?.dispose();
     _live.dispose();
     super.dispose();
+  }
+
+  /// 一笔画到一半（已经认定）控件被卸载——手机上一根手指画着、另一根手指切了工具：指针的抬起不会再来，这一笔
+  /// 画到这里为止，提交（与拖滑块途中被卸载同一条规则，§3.5.30 规则 3：谁开始谁收尾，不丢用户画的东西）。
+  /// 还没认定的一笔不算。dispose 时控件树锁着、不能改 provider：延后一拍，经 [ProviderContainer] 提交。
+  /// 图已经换了（这一笔属于上一张图）就不提交
+  void _commitAfterUnmount() {
+    final sampler = _stroke, chain = _strokeChain, brush = _brushSeen;
+    _stroke = null;
+    if (sampler == null || !_strokeConfirmed || sampler.isEmpty || chain == null || brush == null) return;
+    final stroke = _makeStroke(sampler, brush, _zoomSeen, chain);
+    final preset = widget.commitPresetStroke;
+    final local = _strokeLocal, path = _strokePath, container = _container;
+    scheduleMicrotask(() {
+      try {
+        if (container.read(documentProvider).path != path) return;
+        if (preset != null) {
+          preset(stroke);
+        } else if (local != null) {
+          LocalAdjustmentActions.reading(container.read).addStroke(local, stroke, refine: _refineOf(brush));
+        }
+      } catch (e) {
+        // 容器已经销毁（整个应用在退出）：没有地方可以提交了
+        debugPrint('[LocalMaskOverlay] stroke not committed after unmount: $e');
+      }
+    });
   }
 
   /// 显示坐标里的笔刷半径（相对输出宽度 ÷ 缩放）
@@ -150,13 +193,15 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       widget.imageDisplaySize.width;
 
   void _updateLive() {
-    final pts = _paintingScreen;
+    final sampler = _stroke;
     final shaders = ref.read(shaderRegistryProvider).value;
-    if (pts == null || pts.isEmpty || shaders == null) return;
+    if (sampler == null || sampler.isEmpty || shaders == null) return;
     final brush = ref.read(brushSettingsProvider);
     _live.update(
       shaders,
-      pts,
+      // 采样器的视图：不拷贝点列（原来每个事件拷两遍）
+      sampler.displayPoints,
+      pointBounds: sampler.displayBounds,
       radius: _radiusScreen(),
       hardness: brush.hardness,
       // 与提交的笔画相同：「流量」是这一笔的上限（opacity）
@@ -262,36 +307,22 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
 
   // ── 交互 ──
 
-  /// 一次按下的交互从这里开始（onTapDown 和 onPanStart 都调用，位置都是落点；S8 B1：
-  /// 触摸落下后马上移动时 onTapDown 不触发，onPanStart 不能依赖它）
+  /// 手柄、点选（智能选区 / 主体）的一次按下从这里开始（onTapDown 和 onPanStart 都调用，位置都是落点；S8 B1：
+  /// 触摸落下后马上移动时 onTapDown 不触发，onPanStart 不能依赖它）。画笔不走这里（见 [_strokeStart]）
   void _beginInteraction(
     GeometryChain chain,
     Offset pos, {
     required List<LocalAdjustment> locals,
     required NodeId? selectedId,
-    required bool isBrush,
     required bool isWand,
     required bool isSubject,
   }) {
     _interactionWasWand = isWand;
     _interactionWasSubject = isSubject;
-    _interactionWasBrush = isBrush && !isWand && !isSubject;
     _drag = _Handle.none;
     _dragLocal = null;
     if (isWand || isSubject) {
       setState(() => _cursorScreen = pos);
-      return;
-    }
-    if (_interactionWasBrush) {
-      _setStroking(true);
-      _cursorScreen = pos;
-      _paintingScreen = [pos];
-      final c = _toC(chain, pos);
-      _paintingC = [?c];
-      _live.clear();
-      _liveUntilRevision = null;
-      _updateLive();
-      setState(() {});
       return;
     }
     final hit = _hitTest(chain, pos, locals, selectedId);
@@ -377,16 +408,76 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     _componentAtDragStart = null;
   }
 
-  void _commitBrushStroke(GeometryChain chain) {
+  // ── 画笔的一笔（StrokeInputRegion 的回调）──
+
+  /// 指针落下：这一笔从落点开始攒点、马上显示（手指的路程没过拖动阈值之前是「待定」，见 [_strokeGiveUp]）
+  void _strokeStart(GeometryChain chain, PointerDownEvent e) {
+    _stroke = StrokeInputSampler(toCanonical: (d) => _toC(chain, d))..add(e);
+    _strokeConfirmed = false;
+    _strokeChain = chain;
+    _strokeLocal = ref.read(selectedLocalIdProvider);
+    _strokePath = ref.read(documentProvider).path;
+    _setStroking(true);
+    _cursorScreen = e.localPosition;
+    _live.clear();
+    _liveUntilRevision = null;
+    _updateLive();
+    setState(() {});
+  }
+
+  /// 每个移动事件一个点（落在几何定义域外的点由采样器丢弃，§3.5.12）
+  void _strokePoint(PointerMoveEvent e) {
+    final sampler = _stroke;
+    if (sampler == null) return;
+    _cursorScreen = e.localPosition;
+    sampler.add(e);
+    _updateLive();
+    setState(() {});
+  }
+
+  /// 这一笔不作数（认定之前第二根手指落下：交给外层缩放；指针被系统取消）：撤掉示意，不提交
+  void _strokeGiveUp() {
     _setStroking(false);
-    final pts = _paintingC;
-    _paintingC = null;
-    _paintingScreen = null;
+    _stroke = null;
+    _strokeConfirmed = false;
+    _cursorScreen = null;
+    _live.clear();
+    _liveUntilRevision = null;
+    if (mounted) setState(() {});
+  }
+
+  EdgeRefine? _refineOf(BrushSettings brush) =>
+      brush.autoMask ? EdgeRefine(tolerance: brush.tolerance, edgeStrength: brush.edgeStrength) : null;
+
+  /// 采样器里的点 → 文档里的一笔。点带着事件的时间差和（手写笔的）原始压力；压力映射是 none（7f 才有选项），
+  /// 所以同样的点渲染出来与原来逐位相同
+  Stroke _makeStroke(StrokeInputSampler sampler, BrushSettings brush, double zoom, GeometryChain chain) {
+    // 画笔大小相对输出宽度（÷ 缩放，屏幕上大小不变）→ 输出像素 → C 像素（笔画中点处的局部尺度）
+    final rOut = brush.radius / zoom * chain.outputSize.width;
+    final mid = sampler[sampler.length ~/ 2];
+    final s = chain.similarityAt(mid)?.scale ?? 1.0;
+    return Stroke(
+      id: NodeId.generate(NodeId.stroke),
+      mode: brush.erase ? StrokeMode.erase : StrokeMode.paint,
+      radius: rOut / math.max(s, 1e-9),
+      hardness: brush.hardness,
+      // v1 的「流量」是每笔的上限（PS 的不透明度），与迁移相同（§3.5.11）
+      flow: 1.0,
+      opacity: brush.flow,
+      points: sampler.toStrokePoints(),
+    );
+  }
+
+  void _commitBrushStroke() {
+    _setStroking(false);
+    final sampler = _stroke, chain = _strokeChain;
+    _stroke = null;
+    _strokeConfirmed = false;
     _cursorScreen = null;
     setState(() {});
     final preset = widget.commitPresetStroke;
     final id = ref.read(selectedLocalIdProvider);
-    if (pts == null || pts.isEmpty || (preset == null && id == null)) {
+    if (sampler == null || sampler.isEmpty || chain == null || (preset == null && id == null)) {
       _live.clear();
       return;
     }
@@ -398,32 +489,12 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       _liveUntilRevision = null;
     }
     final brush = ref.read(brushSettingsProvider);
-    final z = ref.read(zoomScaleProvider);
-    // 画笔大小相对输出宽度（÷ 缩放，屏幕上大小不变）→ 输出像素 → C 像素（笔画中点处的局部尺度）
-    final rOut = brush.radius / z * chain.outputSize.width;
-    final mid = pts[pts.length ~/ 2];
-    final s = chain.similarityAt(mid)?.scale ?? 1.0;
-    final stroke = Stroke(
-      id: NodeId.generate(NodeId.stroke),
-      mode: brush.erase ? StrokeMode.erase : StrokeMode.paint,
-      radius: rOut / math.max(s, 1e-9),
-      hardness: brush.hardness,
-      // v1 的「流量」是每笔的上限（PS 的不透明度），与迁移相同（§3.5.11）
-      flow: 1.0,
-      opacity: brush.flow,
-      points: StrokePoints.fromVecs(pts),
-    );
+    final stroke = _makeStroke(sampler, brush, ref.read(zoomScaleProvider), chain);
     if (preset != null) {
       preset(stroke);
       return;
     }
-    LocalAdjustmentActions(ref).addStroke(
-      id!,
-      stroke,
-      refine: brush.autoMask
-          ? EdgeRefine(tolerance: brush.tolerance, edgeStrength: brush.edgeStrength)
-          : null,
-    );
+    LocalAdjustmentActions(ref).addStroke(id!, stroke, refine: _refineOf(brush));
   }
 
   Future<void> _runWand(GeometryChain chain, Offset pos) async {
@@ -562,6 +633,10 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final isWand = !presetMode && isBrush && brush.mode == BrushMode.wand;
     final isSubject = !presetMode && isBrush && brush.mode == BrushMode.subject;
     final busy = brush.wandBusy || brush.samBusy;
+    // 画笔：整个 overlay 是画布（一笔还在画的时候不换成别的，等它结束）
+    final strokeMode = (isBrush && !isWand && !isSubject) || _stroke != null;
+    _brushSeen = brush;
+    _zoomSeen = zoomScale;
 
     _ensureMaskViz(
       doc,
@@ -577,104 +652,95 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       pos,
       locals: locals,
       selectedId: selectedId,
-      isBrush: isBrush,
       isWand: isWand,
       isSubject: isSubject,
     );
 
     final radiusScreen = brush.radius / zoomScale * widget.imageDisplaySize.width;
 
-    Widget content = SinglePointerGestureDetector(
-      behavior: HitTestBehavior.translucent,
-      dragStartBehavior: DragStartBehavior.down,
-      onTapDown: (d) => begin(d.localPosition),
-      onPanStart: (d) {
-        begin(d.localPosition);
-        if (_drag != _Handle.none) {
-          _holdingDragFlag = true;
-          _dragFlag.set(true);
-        }
-      },
-      onPanUpdate: (d) {
-        if (_interactionWasWand || _interactionWasSubject) {
-          setState(() => _cursorScreen = d.localPosition);
-          return;
-        }
-        if (_interactionWasBrush) {
-          if (_paintingScreen == null) return;
-          _cursorScreen = d.localPosition;
-          _paintingScreen!.add(d.localPosition);
-          final c = _toC(chain, d.localPosition);
-          // 落在几何定义域外的点丢弃（§3.5.12）
-          if (c != null) _paintingC!.add(c);
-          _updateLive();
-          setState(() {});
-          return;
-        }
-        if (_drag == _Handle.none) return;
-        _applyDrag(chain, d.localPosition);
-      },
-      onPanEnd: (_) {
-        if (_interactionWasWand || _interactionWasSubject) return;
-        if (_interactionWasBrush) {
-          _commitBrushStroke(chain);
-          return;
-        }
-        _endDrag();
-      },
-      onPanCancel: () {
-        if (_interactionWasWand || _interactionWasSubject) return;
-        if (_interactionWasBrush) {
-          _commitBrushStroke(chain);
-          return;
-        }
-        _endDrag();
-      },
-      onTapUp: (d) {
-        if (_interactionWasWand) {
-          _runWand(chain, d.localPosition);
-          return;
-        }
-        if (_interactionWasSubject) {
-          _runSubject(chain, d.localPosition);
-          return;
-        }
-        if (_interactionWasBrush) {
-          _commitBrushStroke(chain);
-          return;
-        }
-        if (presetMode) return;
-        final hit = _hitTest(chain, d.localPosition, locals, selectedId);
-        if (hit == null) {
-          ref.read(selectedLocalIdProvider.notifier).set(null);
-        } else if (hit.$1 != selectedId) {
-          ref.read(selectedLocalIdProvider.notifier).set(hit.$1);
-        }
-      },
-      child: CustomPaint(
-        size: widget.imageDisplaySize,
-        painter: LocalMaskOverlayPainter(
-          chain: chain,
-          view: _view(chain),
-          locals: locals,
-          selectedId: selectedId,
-          primary: Theme.of(context).colorScheme.primary,
-          maskViz: _maskViz,
-          painting: _paintingScreen == null ? null : List.of(_paintingScreen!),
-          liveCoverage: _live.image,
-          liveRect: _live.rect,
-          paintRadius: radiusScreen,
-          // 擦除、或者往反相的局部调整里涂：显示的蒙版变少
-          liveRemoves: brush.erase != (!presetMode && (selected?.invert ?? false)),
-          cursor: isBrush || isWand || isSubject ? _cursorScreen : null,
-          cursorStyle: isWand || isSubject
-              ? LocalCursorStyle.crosshair
-              : LocalCursorStyle.brushRing,
-          // 主体的排除点：十字中心是红点
-          negativePoint: isSubject && brush.samNegative,
-        ),
+    final paint = CustomPaint(
+      size: widget.imageDisplaySize,
+      painter: LocalMaskOverlayPainter(
+        chain: chain,
+        view: _view(chain),
+        locals: locals,
+        selectedId: selectedId,
+        primary: Theme.of(context).colorScheme.primary,
+        maskViz: _maskViz,
+        // 采样器的视图（不拷贝）；一笔开始了但第一个点没有原像时是空的
+        painting: _stroke?.displayOffsets,
+        liveCoverage: _live.image,
+        liveRect: _live.rect,
+        paintRadius: radiusScreen,
+        // 擦除、或者往反相的局部调整里涂：显示的蒙版变少
+        liveRemoves: brush.erase != (!presetMode && (selected?.invert ?? false)),
+        cursor: isBrush || isWand || isSubject ? _cursorScreen : null,
+        cursorStyle: isWand || isSubject
+            ? LocalCursorStyle.crosshair
+            : LocalCursorStyle.brushRing,
+        // 主体的排除点：十字中心是红点
+        negativePoint: isSubject && brush.samNegative,
       ),
     );
+
+    Widget content = strokeMode
+        // 画笔（阶段 7a）：点从落下那一刻起逐个事件攒，不等拖动阈值；归属由识别器定——手写笔落下即画，手指 / 鼠标
+        // 过了阈值或点一下才认定，认定之前第二根手指落下就放弃（交给缩放），认定之后落下的手指不起作用
+        ? StrokeInputRegion(
+            onStart: (e) => _strokeStart(chain, e),
+            onPoint: _strokePoint,
+            onConfirmed: () => _strokeConfirmed = true,
+            onEnd: (_, {required tap}) => _commitBrushStroke(),
+            onGiveUp: _strokeGiveUp,
+            child: paint,
+          )
+        // 手柄、点选（智能选区 / 主体）、选中：原来的手势
+        : SinglePointerGestureDetector(
+            behavior: HitTestBehavior.translucent,
+            dragStartBehavior: DragStartBehavior.down,
+            onTapDown: (d) => begin(d.localPosition),
+            onPanStart: (d) {
+              begin(d.localPosition);
+              if (_drag != _Handle.none) {
+                _holdingDragFlag = true;
+                _dragFlag.set(true);
+              }
+            },
+            onPanUpdate: (d) {
+              if (_interactionWasWand || _interactionWasSubject) {
+                setState(() => _cursorScreen = d.localPosition);
+                return;
+              }
+              if (_drag == _Handle.none) return;
+              _applyDrag(chain, d.localPosition);
+            },
+            onPanEnd: (_) {
+              if (_interactionWasWand || _interactionWasSubject) return;
+              _endDrag();
+            },
+            onPanCancel: () {
+              if (_interactionWasWand || _interactionWasSubject) return;
+              _endDrag();
+            },
+            onTapUp: (d) {
+              if (_interactionWasWand) {
+                _runWand(chain, d.localPosition);
+                return;
+              }
+              if (_interactionWasSubject) {
+                _runSubject(chain, d.localPosition);
+                return;
+              }
+              if (presetMode) return;
+              final hit = _hitTest(chain, d.localPosition, locals, selectedId);
+              if (hit == null) {
+                ref.read(selectedLocalIdProvider.notifier).set(null);
+              } else if (hit.$1 != selectedId) {
+                ref.read(selectedLocalIdProvider.notifier).set(hit.$1);
+              }
+            },
+            child: paint,
+          );
 
     if (busy) {
       content = Stack(
@@ -698,7 +764,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     return MouseRegion(
       onHover: (e) => setState(() => _cursorScreen = e.localPosition),
       onExit: (_) {
-        if (_paintingScreen == null) setState(() => _cursorScreen = null);
+        if (_stroke == null) setState(() => _cursorScreen = null);
       },
       child: content,
     );

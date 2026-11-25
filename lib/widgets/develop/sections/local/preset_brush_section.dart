@@ -107,17 +107,21 @@ bool isPresetLocal(LocalAdjustment l, PresetBrush b) {
 
 /// 提交一笔预设画笔：选中的是同一预设生成的局部调整就加到它里面，否则新建一个（带着这一笔，
 /// 同一次编辑）并选中
-void commitPresetStroke(WidgetRef ref, PresetBrush b, Stroke stroke) {
-  final doc = ref.read(documentProvider).doc;
+void commitPresetStroke(WidgetRef ref, PresetBrush b, Stroke stroke) => commitPresetStrokeWith(ref.read, b, stroke);
+
+/// 同 [commitPresetStroke]，不经过控件的 `ref`（[read] 可以是 `ProviderContainer.read`：画到一半 overlay 被卸载时
+/// 用它把这一笔提交进去）
+void commitPresetStrokeWith(ProviderReader read, PresetBrush b, Stroke stroke) {
+  final doc = read(documentProvider).doc;
   if (doc == null) return;
-  final actions = LocalAdjustmentActions(ref);
-  final selected = ref.read(selectedLocalIdProvider);
+  final actions = LocalAdjustmentActions.reading(read);
+  final selected = read(selectedLocalIdProvider);
   final cur = selected == null ? null : doc.localById(selected);
   if (cur != null && isPresetLocal(cur, b)) {
     actions.addStroke(cur.id, stroke);
     return;
   }
-  final st = ref.read(presetBrushProvider);
+  final st = read(presetBrushProvider);
   actions.addFromPreset(
     b.preset,
     paramValue: b.sign * (b.isSponge ? st.saturation : st.ev),

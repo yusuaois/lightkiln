@@ -69,6 +69,17 @@ final class StrokePoints {
     return StrokePoints._(xy, pressure, dt);
   }
 
+  /// 直接用这三个数组，不逐点检查、不拷贝：给 `StrokeInputSampler`（涂抹中每个事件交一次「到目前为止的点」，
+  /// O(1)）。调用方保证点数一致、坐标都是有限数（采样器追加时逐点查过），并且交出去之后这些数组的内容不再改
+  factory StrokePoints.trusted({
+    required Float32List xy,
+    required Uint8List pressure,
+    required Uint16List dt,
+  }) {
+    assert(xy.length == 2 * pressure.length && dt.length == pressure.length);
+    return StrokePoints._(xy, pressure, dt);
+  }
+
   /// 由点列构造：压力 [pressure01]（0..1，缺省为 1），相邻点的时间差 [dtMs]（缺省每点 1 ms）
   factory StrokePoints.fromVecs(
     List<Vec2> points, {

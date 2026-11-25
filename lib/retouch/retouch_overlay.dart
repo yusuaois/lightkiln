@@ -1,7 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,10 +11,11 @@ import '../core/geometry/geometry_chain.dart';
 import '../core/geometry/vec.dart';
 import '../core/geometry/view_transform.dart';
 import '../core/registry/registry.dart';
+import '../input/stroke_gestures.dart';
+import '../input/stroke_input_sampler.dart';
 import '../render/graph/v2/doc_executor.dart';
 import '../render/raster/live_stroke_raster.dart';
 import '../state/providers.dart';
-import '../utils/single_pointer_gesture_detector.dart';
 import 'retouch_tool_state.dart';
 
 /// 修饰工具的 overlay（5c，从 `lib/brushes` 的各画笔 overlay 迁来）：取样、涂抹，一笔提交成文档里的
@@ -41,8 +42,18 @@ class RetouchOverlay extends ConsumerStatefulWidget {
 }
 
 class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
-  List<Offset>? _screen;
-  List<Vec2>? _canon;
+  /// 正在画的一笔（阶段 7a）：从指针落下那一刻起，点由采样器攒着（C 坐标用来提交，显示坐标画示意）。
+  /// 还没认定是一笔（[_strokeConfirmed] 为 false）时也在；放弃时整个丢掉
+  StrokeInputSampler? _stroke;
+  bool _strokeConfirmed = false;
+
+  /// 这一笔开始时的几何、是哪张图：提交用（控件在一笔中途被卸载时也靠它们）
+  GeometryChain? _strokeChain;
+  String? _strokePath;
+
+  /// 最近一次 build 看到的缩放（dispose 里不能 `ref.read`）
+  double _zoomSeen = 1.0;
+
   Offset? _cursor;
   bool _sampleThis = false;
 
@@ -82,18 +93,44 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _waiting.clear();
   }
 
+  /// 控件卸载之后还要用的：画到一半被卸载时把这一笔提交进去（[_commitAfterUnmount]）
+  late final ProviderContainer _container = ProviderScope.containerOf(context, listen: false);
+
   @override
   void initState() {
     super.initState();
     _scheduler; // dispose 里不能再 ref.read：先取好
+    _container;
   }
 
   @override
   void dispose() {
     _setStroking(false);
+    _commitAfterUnmount(widget.tool);
     _live.dispose();
     _clearWaiting();
     super.dispose();
+  }
+
+  /// 一笔画到一半（已经认定）控件被卸载、或者同一个 overlay 换了工具——手机上一根手指画着、另一根手指切了工具：
+  /// 指针的抬起不会再来，这一笔画到这里为止，提交（与拖滑块途中被卸载同一条规则，§3.5.30 规则 3）。还没认定的不算。
+  /// 这时控件树锁着、不能改 provider：延后一拍，经 [ProviderContainer] 提交。图已经换了就不提交。
+  /// 污点修复的源点这里不写回（这一笔留着未选定，渲染时自己搜；写回的规则在 7c）
+  void _commitAfterUnmount(RetouchToolKind tool) {
+    final sampler = _stroke, chain = _strokeChain, confirmed = _strokeConfirmed;
+    _stroke = null;
+    _strokeConfirmed = false;
+    if (sampler == null || !confirmed || sampler.isEmpty || chain == null) return;
+    final path = _strokePath, container = _container, zoom = _zoomSeen;
+    scheduleMicrotask(() {
+      try {
+        if (container.read(documentProvider).path != path) return;
+        _commit(container.read, tool, chain, sampler, zoom);
+      } catch (e) {
+        // 容器已经销毁（整个应用在退出）：没有地方可以提交了
+        debugPrint('[RetouchOverlay] stroke not committed after unmount: $e');
+      }
+    });
   }
 
   @override
@@ -101,8 +138,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     super.didUpdateWidget(old);
     // 换了工具（同一个 overlay 复用）：上一支工具的笔迹示意、取样状态都不带过来
     if (old.tool != widget.tool) {
-      _screen = null;
-      _canon = null;
+      _commitAfterUnmount(old.tool);
       _clearWaiting();
       _previewOffset = null;
       _sampleThis = false;
@@ -118,12 +154,14 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       widget.imageDisplaySize.width;
 
   void _updateLive() {
-    final pts = _screen;
+    final sampler = _stroke;
     final shaders = ref.read(shaderRegistryProvider).value;
-    if (pts == null || pts.isEmpty || shaders == null) return;
+    if (sampler == null || sampler.isEmpty || shaders == null) return;
     _live.update(
       shaders,
-      pts,
+      // 采样器的视图：不拷贝点列
+      sampler.displayPoints,
+      pointBounds: sampler.displayBounds,
       radius: _radiusScreen(),
       hardness: ref.read(retouchToolProvider).brushOf(widget.tool).hardness,
       pixelsPerUnit: ref.read(zoomScaleProvider) * MediaQuery.devicePixelRatioOf(context),
@@ -147,7 +185,10 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       HardwareKeyboard.instance.isAltPressed ||
       HardwareKeyboard.instance.logicalKeysPressed.contains(LogicalKeyboardKey.altLeft);
 
-  void _begin(GeometryChain chain, Offset pos) {
+  /// 指针落下（StrokeInputRegion 的 onStart）：取样，或者一笔从落点开始攒点、马上显示。手指的路程没过拖动阈值
+  /// 之前是「待定」（见 [_giveUp]）
+  void _begin(GeometryChain chain, PointerDownEvent e) {
+    final pos = e.localPosition;
     final st = ref.read(retouchToolProvider);
     _downPos = pos;
     _sampleThis = widget.tool.needsSource && (st.sampling || _altPressed || st.source == null);
@@ -159,9 +200,12 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         ref.read(historyPanelProvider).brushSource == null) {
       return; // 没有历史源：面板上有提示
     }
-    final c = _toC(chain, pos);
-    _screen = [pos];
-    _canon = [?c];
+    final sampler = StrokeInputSampler(toCanonical: (d) => _toC(chain, d))..add(e);
+    _stroke = sampler;
+    _strokeConfirmed = false;
+    _strokeChain = chain;
+    _strokePath = ref.read(documentProvider).path;
+    final c = sampler.isEmpty ? null : sampler.first;
     _cursor = pos;
     // 这一笔的源点：对齐之后是落点 + 对齐偏移，否则是取样点（第一笔由它定下对齐偏移）
     final src = c == null ? null : st.sourceFor(c);
@@ -177,19 +221,29 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     setState(() {});
   }
 
-  void _move(GeometryChain chain, Offset pos) {
-    _cursor = pos;
-    final s = _screen;
-    if (s != null) {
-      s.add(pos);
-      final c = _toC(chain, pos);
-      // 落在几何定义域外的点丢弃（§3.5.12）
-      if (c != null) _canon!.add(c);
+  /// 每个移动事件一个点（落在几何定义域外的点由采样器丢弃，§3.5.12）；取样时只是光标跟着走
+  void _move(PointerMoveEvent e) {
+    _cursor = e.localPosition;
+    final sampler = _stroke;
+    if (sampler != null && !_sampleThis) {
+      sampler.add(e);
       _updateLive();
     }
     setState(() {});
   }
 
+  /// 这一下不作数（认定之前第二根手指落下：交给外层缩放；指针被系统取消）：不取样、不提交，撤掉示意
+  void _giveUp() {
+    _sampleThis = false;
+    _stroke = null;
+    _strokeConfirmed = false;
+    _previewOffset = null;
+    _setStroking(false);
+    _live.clear();
+    if (mounted) setState(() {});
+  }
+
+  /// 抬起（已经认定）。取样：点一下取在抬起的位置 [tapPos]，拖动取在落点（S8 B1）
   void _end(GeometryChain chain, Offset? tapPos) {
     if (_sampleThis) {
       _sampleThis = false;
@@ -200,18 +254,20 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       setState(() {});
       return;
     }
-    final pts = _canon;
-    final screen = _screen;
-    _canon = null;
-    _screen = null;
+    final sampler = _stroke;
+    final strokeChain = _strokeChain;
+    _stroke = null;
+    _strokeConfirmed = false;
     _setStroking(false);
-    if (pts == null || pts.isEmpty || screen == null) {
+    if (sampler == null || sampler.isEmpty || strokeChain == null) {
       _live.clear();
       setState(() {});
       return;
     }
+    final screen = sampler.displayOffsets;
     final before = ref.read(documentProvider).doc;
-    _commit(chain, pts);
+    final committed = _commit(ref.read, widget.tool, strokeChain, sampler, ref.read(zoomScaleProvider));
+    if (committed != null && widget.tool == RetouchToolKind.spotHeal) _resolveSpotHeal(committed);
     final after = ref.read(documentProvider).doc;
     if (after == null || identical(after, before)) {
       // 没有提交成（没有源、没有历史快照）：没有要等的画面
@@ -234,34 +290,43 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     });
   }
 
-  void _commit(GeometryChain chain, List<Vec2> pts) {
-    final tool = widget.tool;
-    final st = ref.read(retouchToolProvider);
+  /// 把采样器里的这一笔提交成文档里的一条修饰笔画；返回它的 id（没有提交成——没有源、没有历史快照——时为 null）。
+  /// 点带着事件的时间差和（手写笔的）原始压力；压力映射是 none（7f 才有选项），同样的点渲染出来与原来逐位相同。
+  ///
+  /// [read] 是控件的 `ref.read`，或者控件卸载之后的 `ProviderContainer.read`（[_commitAfterUnmount]）：
+  /// 这个函数不碰控件自己的状态
+  static NodeId? _commit(
+    ProviderReader read,
+    RetouchToolKind tool,
+    GeometryChain chain,
+    StrokeInputSampler sampler,
+    double zoom,
+  ) {
+    final st = read(retouchToolProvider);
     final brush = st.brushOf(tool);
-    final z = ref.read(zoomScaleProvider);
-    final rOut = brush.radius / z * chain.outputSize.width;
-    final mid = pts[pts.length ~/ 2];
+    final rOut = brush.radius / zoom * chain.outputSize.width;
+    final mid = sampler[sampler.length ~/ 2];
     final scale = chain.similarityAt(mid)?.scale ?? 1.0;
     final stroke = Stroke(
       id: NodeId.generate(NodeId.stroke),
       radius: rOut / math.max(scale, 1e-9),
       hardness: brush.hardness,
-      points: StrokePoints.fromVecs(pts),
+      points: sampler.toStrokePoints(),
     );
-    final first = pts.first;
+    final first = sampler.first;
     ToolData data;
     HistoryBrushSource? snap;
     switch (tool) {
       case RetouchToolKind.clone || RetouchToolKind.heal:
         // 对齐：取样后的第一笔定下偏移，之后每一笔都用它
-        final o = ref.read(retouchToolProvider.notifier).offsetForStroke(first);
-        if (o == null) return;
+        final o = read(retouchToolProvider.notifier).offsetForStroke(first);
+        if (o == null) return null;
         data = OffsetToolData(o);
       case RetouchToolKind.spotHeal:
         data = SpotHealData.pending;
       case RetouchToolKind.history:
-        snap = ref.read(historyPanelProvider).brushSource;
-        if (snap == null) return;
+        snap = read(historyPanelProvider).brushSource;
+        if (snap == null) return null;
         data = HistoryToolData(snapshotId: snap.snapshotId);
     }
     final rs = RetouchStroke(
@@ -270,7 +335,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       toolVersion: retouchToolById(tool.toolId)!.version,
       data: data,
     );
-    final docs = ref.read(documentProvider.notifier);
+    final docs = read(documentProvider.notifier);
+    final before = read(documentProvider).doc;
     docs.apply((d) {
       var next = d;
       // 历史画笔：第一次用这个源时把快照写进文档（§3.5.2；与这一笔是同一次编辑）
@@ -279,8 +345,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       }
       return next.appendRetouchStroke(rs);
     }, labelKeys: [tool.titleKey]);
-    if (tool.needsSource) ref.read(retouchToolProvider.notifier).strokeEnded(pts.last);
-    if (tool == RetouchToolKind.spotHeal) _resolveSpotHeal(rs.id);
+    if (tool.needsSource) read(retouchToolProvider.notifier).strokeEnded(sampler.last);
+    // 只读、没有文档时 apply 什么都不做
+    return identical(read(documentProvider).doc, before) ? null : rs.id;
   }
 
   /// 污点修复：提交后在这一笔下面的内容上选定源点，写回同一条历史（§3.1.8 resolveOnCommit，
@@ -328,6 +395,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         return true;
       });
     }
+    _zoomSeen = zoom;
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     final src = st.source;
     // 取样点：只有仿制 / 修复有（切到污点修复、历史画笔时不显示）；对齐之后跟着光标走（不按下时
@@ -351,12 +419,13 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
               contentOffset: w.contentOffset,
             ),
         ],
-        stroke: _screen,
+        // 采样器的视图（不拷贝）
+        stroke: _stroke?.displayOffsets,
         coverage: _live.image,
         coverageRect: _live.rect,
         radius: radiusScreen,
         cursor: _cursor,
-        source: widget.tool.needsSource && _screen != null && _previewOffset != null && _cursor != null
+        source: widget.tool.needsSource && _stroke != null && _previewOffset != null && _cursor != null
             ? _cursor! + _previewOffset!
             : srcScreen,
         sampling: widget.tool.needsSource && (st.sampling || src == null),
@@ -365,28 +434,23 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         primary: Theme.of(context).colorScheme.primary,
       ),
     );
-    if (readOnly) return IgnorePointer(child: painter);
+    // 只读时不接受输入；一笔还在画的时候先不换（等它结束，提交时只读会拒绝）
+    if (readOnly && _stroke == null && !_sampleThis) return IgnorePointer(child: painter);
 
     return MouseRegion(
       onHover: (e) => setState(() => _cursor = e.localPosition),
       onExit: (_) {
-        if (_screen == null) setState(() => _cursor = null);
+        if (_stroke == null) setState(() => _cursor = null);
       },
-      child: SinglePointerGestureDetector(
-        behavior: HitTestBehavior.translucent,
-        // 落点就是笔画起点（S8 B1：触摸落下后马上移动时 onTapDown 不触发）
-        dragStartBehavior: DragStartBehavior.down,
-        onPanStart: (d) => _begin(chain, d.localPosition),
-        onPanUpdate: (d) => _sampleThis
-            ? setState(() => _cursor = d.localPosition)
-            : _move(chain, d.localPosition),
-        onPanEnd: (_) => _end(chain, null),
-        onPanCancel: () => _end(chain, null),
-        // 点击：在 onTapUp 取样或点一下（慢按不会先取样再画一笔，S8 B1）
-        onTapUp: (d) {
-          _begin(chain, d.localPosition);
-          _end(chain, d.localPosition);
-        },
+      // 阶段 7a：点从落下那一刻起逐个事件攒，不等拖动阈值（落点就是笔画的第一个点）；归属由识别器定——手写笔落下
+      // 即画，手指 / 鼠标过了阈值或点一下才认定，认定之前第二根手指落下就放弃（交给缩放），认定之后落下的手指不起作用。
+      // 取样（没有源点、取样按钮、Alt）也走这里：点一下取在抬起处，拖动取在落点
+      child: StrokeInputRegion(
+        onStart: (e) => _begin(chain, e),
+        onPoint: _move,
+        onConfirmed: () => _strokeConfirmed = true,
+        onEnd: (e, {required tap}) => _end(chain, tap ? e.localPosition : null),
+        onGiveUp: _giveUp,
         child: painter,
       ),
     );

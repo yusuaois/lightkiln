@@ -26,7 +26,8 @@
 //                结果与不带缓存的相同）；覆盖率接着画 = 从头画、从缓存的区域拼；缓存本身的预算和淘汰
 //                （真机上默认开着 Android 的内存下限）
 //   develop      调色的绝对语义：HSL 只作用于有颜色的像素、暗角在线性光里补偿、影调曲线（uniform 数组查表）
-//                与 Dart 的 ToneCurve 逐像素相同；锐化只改亮度、过冲有上界、频率响应与核一致；颜色降噪没有网格、
+//                与 Dart 的 ToneCurve 逐像素相同；锐化只改亮度、过冲有上界、频率响应与核一致，两个 pass 逐步对 Dart 的
+//                参照（3×3 晕边限制的循环在 2304FPN6DC 上要对着整数的参照核对，见 sharpen_reference_test）；颜色降噪没有网格、
 //                彩色边缘不渗、渐变上没有台阶（阶段 6 子步骤 e：新的 pass 把 16 / 12 位拆进 8 位通道，要在 Impeller
 //                上确认写进去、读出来不变）
 //   rasterApi    中间纹理的栅化方式：toImageSync 与 toImage 的结果逐字节相同、渲染后没有残留的 shader、
@@ -77,6 +78,7 @@ import '../render/v2/retouch_region_test.dart' as retouch_region;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
 import '../render/v2/schedule_random_test.dart' as schedule_random;
+import '../render/v2/sharpen_reference_test.dart' as sharpen_reference;
 import '../render/v2/sharpen_test.dart' as sharpen;
 import '../render/v2/source_tiling_test.dart' as source_tiling;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
@@ -132,6 +134,8 @@ void _develop() {
   group('vignette', vignette.main);
   group('tone', tone.main);
   group('sharpen', sharpen.main);
+  // 两个 pass 逐步对 Dart 的参照、3×3 的循环对整数的最大 / 最小值（阶段 7a 之前的核查：手机的 GPU 编译器）
+  group('sharpenReference', sharpen_reference.main);
   group('denoise', denoise.main);
 }
 

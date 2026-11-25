@@ -340,6 +340,26 @@ Map<String, Object?> uiGapsBetween(int t0, int t1) {
 /// [t0, t1] 里的渲染工作，按时间排（毫秒，相对 t0）：`P 面积 a..b` 不小于 0.2 MP 的 pass，`p×n a..b` 连着的小 pass，
 /// `S 笔画/draw/中间/中途/格 面积 a..b` 笔画光栅化，`U 面积 a..b` 上传，`D a..b` 按帧限量的等待，`G a..b` 界面线程
 /// 被占住
+/// 时刻 [t] 前后的明细（时间相对 t，ms）：每个 pass 的名字、大小、提交..返回；每一帧的构建和栅格化。
+/// 用来看「抬笔 → 清晰」这一段花在哪里（同样的 pass，时间不一样时）
+List<String> traceAround(int t, {int beforeMs = 30, int afterMs = 260}) {
+  final from = t - beforeMs * 1000, to = t + afterMs * 1000;
+  String ms(int a) => ((a - t) / 1000).toStringAsFixed(1);
+  final ev = <(int, String)>[];
+  for (final e in _passes) {
+    if (e.$3 < from || e.$2 > to) continue;
+    ev.add((e.$2, '${e.$1} ${e.$4}x${e.$5} ${ms(e.$2)}..${ms(e.$3)}'));
+  }
+  for (final f in _timings) {
+    int us(ui.FramePhase p) => f.timestampInMicroseconds(p) + _clockOffset;
+    final b0 = us(ui.FramePhase.buildStart), r1 = us(ui.FramePhase.rasterFinish);
+    if (r1 < from || b0 > to) continue;
+    ev.add((b0, 'F build ${ms(b0)}..${ms(us(ui.FramePhase.buildFinish))} raster ${ms(us(ui.FramePhase.rasterStart))}..${ms(r1)}'));
+  }
+  ev.sort((a, b) => a.$1.compareTo(b.$1));
+  return [for (final e in ev.take(200)) e.$2];
+}
+
 List<String> eventsBetween(int t0, int t1) {
   String at(int a, int b) => '${((a - t0) / 1000).round()}..${((b - t0) / 1000).round()}';
   final ev = <(int, int, String)>[];
@@ -852,7 +872,11 @@ Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) =>
   await done.future;
   final g0 = _gen;
   var lastTileChange = 0;
-  final stopTileWatch = listenTiles(c, (_) => lastTileChange = _now());
+  final tileChanges = <int>[];
+  final stopTileWatch = listenTiles(c, (_) {
+    lastTileChange = _now();
+    tileChanges.add(lastTileChange);
+  });
   final hiBefore = tileState(c);
   final hiChangedDuringStroke = !identical(hiBefore.tiles, hiAtDown.tiles);
   final up = _now();
@@ -911,6 +935,9 @@ Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) =>
     'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
     'hiResTilesAtUp': hiBefore.tiles.length, 'hiResChangedDuringStroke': hiChangedDuringStroke,
     'strokeCommitted': strokeCount() == strokesBefore + 1, 'area': '${area.left.round()},${area.top.round()} ${area.width.round()}x${area.height.round()}',
+    // 抬笔前后的明细（相对抬笔，ms）：tile 状态每次变化的时刻、每个 pass、每一帧
+    'tileChangesAfterUpMs': [for (final t in tileChanges) _r((t - up) / 1000)],
+    'afterUp': traceAround(up),
   };
 });
 

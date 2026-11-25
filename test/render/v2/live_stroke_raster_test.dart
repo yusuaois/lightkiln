@@ -88,7 +88,7 @@ void main() {
     const r = 10.0, h = 0.5;
     live.update(
       shaders,
-      const [ui.Offset(20, 40), ui.Offset(220, 40)],
+      StrokePoints.fromVecs(const [Vec2(20, 40), Vec2(220, 40)]),
       radius: r,
       hardness: h,
       pixelsPerUnit: 1,

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../../core/document/document.dart';
 import '../../core/geometry/geometry_chain.dart';
@@ -64,13 +65,20 @@ final selectedLocalProvider = Provider<LocalAdjustment?>((ref) {
   return ref.watch(documentProvider.select((s) => s.doc?.localById(id)));
 });
 
+/// 读一个 provider 的当前值：控件的 `ref.read`，或者 `ProviderContainer.read`
+typedef ProviderReader = T Function<T>(ProviderListenable<T> provider);
+
 /// 局部调整的修改。所有坐标在规范空间 C（§3.1.2）：界面上的默认位置按当前几何从输出空间换过来
 class LocalAdjustmentActions {
-  final WidgetRef ref;
-  LocalAdjustmentActions(this.ref);
+  final ProviderReader _read;
+  LocalAdjustmentActions(WidgetRef ref) : _read = ref.read;
 
-  DocumentNotifier get _doc => ref.read(documentProvider.notifier);
-  EditDocument? get _current => ref.read(documentProvider).doc;
+  /// 不经过控件的 `ref`：控件已经卸载、还要把画到一半的一笔提交进去时用（`ref` 在 dispose 之后不能用），
+  /// 传 `ProviderContainer.read`
+  LocalAdjustmentActions.reading(ProviderReader read) : _read = read;
+
+  DocumentNotifier get _doc => _read(documentProvider.notifier);
+  EditDocument? get _current => _read(documentProvider).doc;
 
   LocalAdjustment _newLocal(
     List<MaskComponent> components, {
@@ -86,7 +94,7 @@ class LocalAdjustmentActions {
   NodeId? _add(LocalAdjustment l) {
     if (!_doc.canEdit) return null;
     _doc.apply((d) => d.addLocal(l), labelKeys: const ['local']);
-    ref.read(selectedLocalIdProvider.notifier).set(l.id);
+    _read(selectedLocalIdProvider.notifier).set(l.id);
     return l.id;
   }
 
@@ -178,7 +186,7 @@ class LocalAdjustmentActions {
   /// 给 [id] 追加一笔（C 坐标）。落到选中的画笔组件；没有选中时落到最后一个画笔组件，
   /// 没有画笔组件时新建一个（add）
   void addStroke(NodeId id, Stroke stroke, {EdgeRefine? refine}) {
-    final selected = ref.read(selectedComponentIdProvider);
+    final selected = _read(selectedComponentIdProvider);
     _doc.apply((d) => d.updateLocal(id, (l) {
       BrushComponent? target;
       final sel = selected == null ? null : l.componentById(selected);
@@ -267,13 +275,13 @@ class LocalAdjustmentActions {
 
   void deleteLocal(NodeId id) {
     _doc.apply((d) => d.removeLocal(id), labelKeys: const ['local']);
-    if (ref.read(selectedLocalIdProvider) == id) {
-      ref.read(selectedLocalIdProvider.notifier).set(null);
+    if (_read(selectedLocalIdProvider) == id) {
+      _read(selectedLocalIdProvider.notifier).set(null);
     }
   }
 
   /// 取消选中（返回到全局调整面板）
   void deselect() {
-    ref.read(selectedLocalIdProvider.notifier).set(null);
+    _read(selectedLocalIdProvider.notifier).set(null);
   }
 }
