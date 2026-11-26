@@ -359,6 +359,7 @@ Future<Map<String, Object?>> s7Stroke(
   final hiAtDown = tileState(c);
   final vpn = c.read(viewportRenderProvider.notifier);
   final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
+  final tip0 = vpn.debugTipBlockMs.length;
   final readyAtDown = vpn.debugLiveReady;
   vpn.debugLastPromotionMs = null;
   final synth = await _synthStroke(pos, n);
@@ -432,6 +433,8 @@ Future<Map<String, Object?>> s7Stroke(
     'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
     // 局部画笔：实时会话出了几帧，其中几帧的结果没有赶上发起它的那一帧（晚一帧上屏）
     'liveFrames': vpn.debugLiveFrames - liveFrames0, 'liveLateFrames': vpn.debugLiveLateFrames - liveLate0,
+    // 这一笔在笔尖周围备了几块已提交的覆盖率、每块那一帧多等了多少毫秒
+    'tipBlockMs': [for (final v in vpn.debugTipBlockMs.skip(tip0)) _r(v)],
     'upToFinalStateMs': _msFrom(up, shownFinal), 'upToFinalOnScreenMs': _onScreenMs(up, shownFinal),
     'upToPreviewMs': previewMs,
     if (tool == S7Tool.spotHeal) ...{
@@ -565,6 +568,7 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   final firstHint = <double?>[];
   final vpn = c.read(viewportRenderProvider.notifier);
   final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
+  final tip0 = vpn.debugTipBlockMs.length;
   final t0 = _now();
   final allAt = <List<int>>[];
   for (var k = 0; k < count; k++) {
@@ -617,6 +621,7 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
     'steadyFirstHint_max': firstHint.skip(1).whereType<double>().fold<double>(0, math.max),
     'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),
     'liveFrames': vpn.debugLiveFrames - liveFrames0, 'liveLateFrames': vpn.debugLiveLateFrames - liveLate0,
+    'tipBlockMs': [for (final v in vpn.debugTipBlockMs.skip(tip0)) _r(v)],
     'build_p50': fs['build_p50'], 'build_p90': fs['build_p90'], 'raster_p50': fs['raster_p50'], 'raster_p90': fs['raster_p90'],
     'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'], 'frames': fs['frames'],
     ...uiGapsBetween(t0, tAll),
@@ -1370,6 +1375,9 @@ Future<void> s7Diff(String label) async {
 
 Future<void> runS7(String label) async {
   if (label == 'empty') return;
+  // `"s7TipMargin": 256`：实时会话在笔尖周围备已提交覆盖率的那一块外扩多少（规范层像素，默认 LiveSession.kTipMargin）
+  final tip = _cfg['s7TipMargin'] as int?;
+  if (tip != null) LiveSession.debugTipMargin = tip;
   Future<void> run(Future<Map<String, Object?>> Function() s) async {
     try {
       out({'n': label, ...await s(), ...?cacheStats(c)});

@@ -21,6 +21,9 @@ class LiveTarget {
   const LiveTarget(this.rect, {this.image, this.key});
 }
 
+/// 已提交的覆盖率的一块（[LiveSession._baseCov]）
+typedef _CovBase = ({ui.Image image, TileRect rect, TileRect valid});
+
 /// 一块补丁：输出层里 [rect] 那一块的新内容（[image] 就那么大）
 class _LivePatch {
   final TileRect rect;
@@ -164,8 +167,11 @@ final class LiveSession {
     this._rebase,
     this._targets,
     this._baseCov,
+    this._covRegion,
   ) : _tracker = LiveStrokeTracker(_live.run.canonFrame) {
     DocRenderExecutor.debugLiveSessions++;
+    final have = _baseCov;
+    if (have != null) _usedCov.add(have.valid);
   }
 
   final DocRenderExecutor _ex;
@@ -190,19 +196,20 @@ final class LiveSession {
   final bool _rebase;
   final List<_LiveTarget> _targets;
 
-  /// 这个组件已提交的覆盖率：规范层像素网格上 `rect` 那一块（盖住各个目标要读的区域）。null = 没有已提交的笔画，
-  /// 或者整块的还在后台画（[_fullCov]）
-  ({ui.Image image, TileRect rect})? _baseCov;
+  /// 这个组件已提交的覆盖率，每帧在它上面接着画这一笔：规范层像素网格上 `rect` 那一块的图，在 `valid` 之内是
+  /// 已提交的笔画的结果（`valid` ⊆ `rect`；缓存里取出来的图可以比核对过的范围大）。null = 没有已提交的笔画，或者
+  /// 还没有取（[_committedCoverageFor]）。
+  ///
+  /// 来源（7b 后半段 a 的后续）：落笔前缓存里有整块的（空闲时的备料 `prewarmCoverage` 画的，或者上一笔晋升时存回去
+  /// 的）就用整块；没有时在**笔尖周围一块有界的区域**上把碰到它的已提交笔画画一次（[_tipBlock]，照常进缓存），
+  /// 笔画走出这一块时再备下一块。涂抹期间不在后台画整幅
+  _CovBase? _baseCov;
 
-  /// 落笔前缓存里没有整块的已提交覆盖率（手机 N = 500 时缓存一直是满的，不在画的组件的覆盖率最先被挤掉）：会话在
-  /// 后台用落笔前的文档的执行状态画整块（照常进缓存，[_startFullCoverage]），不挡着备会话、不挡第一帧。画好之前每帧
-  /// 在补丁要读的那一小块上现画（[_liveCoverage]）；画好了下一帧换过去（[_fullReady]），两种画法逐位相同
-  Future<void>? _fullCov;
-  ({ui.Image image, TileRect rect})? _fullReady;
+  /// 各个目标合起来要读的那一块（规范层像素网格；整幅时是 `_covBounds`）：整块的已提交覆盖率指的是它
+  final TileRect? _covRegion;
 
-  /// 后台画整块的已提交覆盖率的那一段；null = 不用画（缓存里有、没有已提交的笔画）。调用方可以把调度的那一档留到
-  /// 它结束
-  Future<void>? get coverageReady => _fullCov;
+  /// 这一笔用过的已提交覆盖率的范围（各块的 `valid`）：松手时在这些范围上补画这一笔、按提交后的笔画存回去
+  final _usedCov = <TileRect>[];
 
   final LiveStrokeTracker _tracker;
 
@@ -268,9 +275,18 @@ final class LiveSession {
   int debugCellSettles = 0;
   int debugWholeDetaches = 0;
 
-  /// 在补丁要读的那一小块上现画已提交覆盖率的次数；后台画好的整块换过来的次数（0 或 1）
-  int debugPartialCoverage = 0;
-  int debugCoverageSwaps = 0;
+  /// 已提交的覆盖率：在笔尖周围备了几块、各用了多少毫秒（那一帧多出来的时间）；从缓存里取到现成的几次（落笔前的
+  /// 那一次不算）
+  int debugTipBlocks = 0;
+  final debugTipBlockMs = <double>[];
+  int debugCoverageHits = 0;
+
+  /// 笔尖周围那一块在脏区域外面各留这么多（规范层像素），再向外对齐到 [kTipAlign]
+  static const int kTipMargin = 384;
+  static const int kTipAlign = 128;
+
+  /// 测试 / 性能脚本：代替 [kTipMargin]
+  static int? debugTipMargin;
 
   /// 最近一帧的补丁矩形（测试用）
   List<TileRect> debugLastRects = const [];
@@ -599,28 +615,14 @@ final class LiveSession {
     final cin = run.keys.coverageInput(r);
     // 规范层像素网格上要画的那一块（null = 整幅）
     final abs = (cin ?? TileRect(0, 0, cb.width, cb.height)).shift(cb.left, cb.top);
-    // 后台画好的整块：从这一帧起换过去
-    final ready = _fullReady;
-    if (ready != null) {
-      _fullReady = null;
-      _baseCov?.image.dispose();
-      _baseCov = ready;
-      debugCoverageSwaps++;
-    }
     var base = _baseCov;
-    var strokes = [stroke];
     final comp = _baseComp;
-    if (comp != null && comp.strokes.isNotEmpty && (base == null || !base.rect.contains(abs))) {
-      // 整块的还没有画好（或者笔画到了它的边上，极少）：这一块上把碰到它的已提交笔画和这一笔一起从头画。与「在
-      // 整块上接着画这一笔」逐位相同：光栅化器按文档顺序合成，外包碰不到这一块的笔画在这里的贡献恰好是 0
-      // （[_Run._coverageOn] 按区域拼缓存的同一个道理）。不等、不进缓存
-      strokes = [..._base.run._strokesIn(comp, abs), stroke];
-      base = null;
-      debugPartialCoverage++;
+    if (comp != null && comp.strokes.isNotEmpty && (base == null || !base.valid.contains(abs))) {
+      base = await _committedCoverageFor(abs);
     }
     final cov = await _ex._raster.rasterize(
       run.canonFrame,
-      strokes,
+      [stroke],
       base: base?.image,
       baseOrigin: base == null ? null : ui.Offset(base.rect.left.toDouble(), base.rect.top.toDouble()),
       region: abs.toRect(),
@@ -645,22 +647,25 @@ final class LiveSession {
     }
   }
 
-  /// 缓存里正好有组件 [c] 在 [need]（规范层像素网格上）上的已提交覆盖率时取出来（一块包住 [need]、它画过的碰到
-  /// [need] 的笔画正好是现在碰到 [need] 的那些）：只查表，不光栅化。与 [_Run._coverageFromCache]「一块就够」的
-  /// 那条路同样的判断；拼不出整块时为 null（由 [_startFullCoverage] 在后台画）
-  static ({ui.Image image, TileRect rect})? _cachedCoverage(_Run run, BrushComponent c, TileRect need) {
+  /// 缓存里组件 [c] 包住 [need]（规范层像素网格上）的已提交覆盖率：一块包住 [need]、它画过的笔画里碰到它整块的
+  /// 那些正好是现在碰到它的那些（在它的**整个**矩形上核对：之后的帧只要落在它里面就接着用）。只查表，不光栅化；
+  /// 有几块时取最大的。没有时为 null
+  static _CovBase? _cachedCoverage(_Run run, BrushComponent c, TileRect need) {
     final cache = run.cache;
     if (cache == null || !run.checkpoints) return null;
-    final q = run._strokeQueryRect(need);
-    bool touches(Stroke s) {
-      final b = s.bounds;
-      return b != null && b.left <= q.right && b.right >= q.left && b.top <= q.bottom && b.bottom >= q.top;
-    }
-
-    final now = [for (final s in run._strokesIn(c, need)) if (touches(s)) s];
     final frameKey = contentKey(['covFrame', ...TileKeyer.frameKeyOf(run.canonFrame)]);
-    for (final e in cache.coverageRegions(frameKey, DocRenderExecutor.coverageLineage(c))) {
-      if (!e.rect.contains(need)) continue;
+    final found = [
+      for (final e in cache.coverageRegions(frameKey, DocRenderExecutor.coverageLineage(c)))
+        if (e.rect.contains(need)) e,
+    ]..sort((a, b) => b.rect.area.compareTo(a.rect.area));
+    for (final e in found) {
+      final q = run._strokeQueryRect(e.rect);
+      bool touches(Stroke s) {
+        final b = s.bounds;
+        return b != null && b.left <= q.right && b.right >= q.left && b.top <= q.bottom && b.bottom >= q.top;
+      }
+
+      final now = [for (final s in run._strokesIn(c, e.rect)) if (touches(s)) s];
       final had = [for (final s in e.strokes) if (touches(s)) s];
       if (had.length != now.length) continue;
       var same = true;
@@ -669,32 +674,104 @@ final class LiveSession {
       }
       if (!same) continue;
       final img = cache.get(CacheKind.coverage, e.key);
-      if (img != null) return (image: img, rect: e.rect);
+      if (img != null) return (image: img, rect: e.rect, valid: e.rect);
     }
     return null;
   }
 
-  /// 在后台画这个组件在 [region] 上的整块已提交覆盖率（落笔前的文档的执行状态：照常等、照常进缓存、检查点上照常
-  /// 让路和取消），画好了交给下一帧（[_fullReady]）
-  void _startFullCoverage(TileRect region) {
+  /// 松手时存回去的覆盖率还在画的（[commit] 的 `coverageStored`）：下一笔要现备一块之前先等它（多半就是要的那一块，
+  /// 只差上一笔）。按执行器记
+  static final _storing = Expando<Future<void>>('liveCoverageStoring');
+
+  /// 这一帧要读 [abs] 而手头的已提交覆盖率不包住它：先看缓存（空闲时的备料画好的整块、上一笔存回去的、这一笔之前
+  /// 备的块），没有就在笔尖周围备一块（[_tipBlock]：碰到它的已提交笔画画一次，照常进缓存——它就是整块覆盖率在这一块
+  /// 上的那一部分，逐位相同，见 [_Run._coverageOn]）。这一帧为此多等的时间记在 [debugTipBlockMs]
+  Future<_CovBase> _committedCoverageFor(TileRect abs) async {
     final comp = _baseComp!;
     final brun = _base.run;
-    _fullCov = () async {
-      try {
-        await brun.step();
-        final r = await brun._coverageOn(comp, region);
-        if (_closed) {
-          r.image.dispose();
-        } else {
-          _fullReady = r;
+    final pending = _storing[_ex];
+    if (pending != null) await pending;
+    if (_closed) throw const DocRenderCancelled();
+    var got = _cachedCoverage(brun, comp, abs);
+    if (got != null) {
+      debugCoverageHits++;
+    } else {
+      final block = _tipBlock(abs);
+      final sw = Stopwatch()..start();
+      final r = await brun._coverageOn(comp, block);
+      got = (image: r.image, rect: r.rect, valid: block);
+      debugTipBlocks++;
+      debugTipBlockMs.add(sw.elapsedMicroseconds / 1000);
+    }
+    _baseCov?.image.dispose();
+    _baseCov = got;
+    if (!_usedCov.any((u) => u.contains(got!.valid))) {
+      _usedCov
+        ..removeWhere((u) => got!.valid.contains(u))
+        ..add(got.valid);
+    }
+    return got;
+  }
+
+  /// 笔尖周围要备的那一块：[abs] 各边外扩 [kTipMargin]，向外对齐到 [kTipAlign]，裁到覆盖率层之内（规范层像素网格）
+  TileRect _tipBlock(TileRect abs) {
+    final cb = _base.run._covBounds;
+    final m = debugTipMargin ?? kTipMargin;
+    const a = kTipAlign;
+    int down(int v) => (v / a).floor() * a;
+    int up(int v) => (v / a).ceil() * a;
+    return TileRect(down(abs.left - m), down(abs.top - m), up(abs.right + m), up(abs.bottom + m)).intersect(cb);
+  }
+
+  /// 测试：会话现在手头的已提交覆盖率够落笔用（没有已提交的笔画；或者整块的在手上 / 在缓存里——在缓存里的这里就
+  /// 取过来）
+  bool get coverageAtHand {
+    final comp = _baseComp;
+    if (_closed || _liveNode == null || comp == null || comp.strokes.isEmpty) return true;
+    final region = _covRegion ?? _base.run._covBounds;
+    final have = _baseCov;
+    if (have != null && have.valid.contains(region)) return true;
+    final got = _cachedCoverage(_base.run, comp, region);
+    if (got == null) return false;
+    have?.image.dispose();
+    _baseCov = got;
+    _usedCov
+      ..removeWhere((u) => got.valid.contains(u))
+      ..add(got.valid);
+    return true;
+  }
+
+  /// 测试：这一笔用过的已提交覆盖率的范围
+  @visibleForTesting
+  List<TileRect> get debugUsedCoverage => List.unmodifiable(_usedCov);
+
+  /// 测试：现在手头的那一块已提交覆盖率（[_baseCov]）在它核对过的范围上，与把这个组件已提交的笔画在整个覆盖率层上
+  /// 从头画（不经过缓存）的那一份裁出来的有几个字节不同；手头没有时为 null
+  @visibleForTesting
+  Future<({TileRect valid, int differing})?> debugCompareWithFull() async {
+    final have = _baseCov, comp = _baseComp;
+    if (have == null || comp == null) return null;
+    final run = _base.run;
+    final cb = run._covBounds;
+    final full = await _ex._raster.rasterize(run.canonFrame, comp.strokes, region: cb.toRect());
+    try {
+      final a = (await have.image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+      final b = (await full.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+      final v = have.valid;
+      var n = 0;
+      for (var y = v.top; y < v.bottom; y++) {
+        for (var x = v.left; x < v.right; x++) {
+          final ia = ((y - have.rect.top) * have.rect.width + (x - have.rect.left)) * 4;
+          final ib = ((y - cb.top) * cb.width + (x - cb.left)) * 4;
+          for (var k = 0; k < 4; k++) {
+            if (a[ia + k] != b[ib + k]) n++;
+          }
         }
-      } on DocRenderCancelled {
-        // 会话不要了
-      } catch (e) {
-        // 只是换一种画法：画不出来就一直按小块现画
-        debugPrint('[LiveSession] committed coverage not prepared: $e');
       }
-    }();
+      return (valid: v, differing: n);
+    } finally {
+      full.dispose();
+    }
   }
 
   // ── 并进目标 ──
@@ -896,7 +973,7 @@ final class LiveSession {
       final pc = _ex._plan(creq, doc, cache: _ex.cache);
       final finals = <TileRect, ({ui.Image image, int key})>{};
       BrushComponent? comp;
-      TileRect? region;
+      List<TileRect>? regions;
       try {
         final assets = _run._devAssets;
         pc.run._devAssets = _DevelopAssets(
@@ -939,10 +1016,12 @@ final class LiveSession {
             crun.store(CacheKind.mask, crun.keys.covOKey(node.component, t.rectH), cov.clone(), at: t.rectH);
           }
         }
-        // 规范层上要留的那一块覆盖率：落笔前备的那一块
+        // 规范层上要存回去的覆盖率：这一笔用过的那些块（整块的、笔尖周围的）上补画这一笔。组件原来没有笔画时
+        // 就是这一笔，在各个目标要读的那一块上画
         if (comp != null && crun.checkpoints) {
           final cb = crun._covBounds;
-          region = _baseCov?.rect ?? _coverageRegion(crun, _targets) ?? cb;
+          final hadStrokes = _baseComp != null && _baseComp.strokes.isNotEmpty;
+          regions = hadStrokes ? List.of(_usedCov) : [_coverageRegion(crun, _targets, pc.nodes) ?? cb];
         }
       } catch (_) {
         pc.run.disposeAll();
@@ -951,18 +1030,24 @@ final class LiveSession {
         }
         rethrow;
       }
-      // 规范层的覆盖率：在落笔前那一块上补画这一笔、放进缓存（照常等；不挡着画面换上去）
-      final c = comp, rg = region;
-      final full = _fullCov;
-      if (c == null || rg == null) pc.run.disposeAll();
-      final stored = c == null || rg == null
+      // 规范层的覆盖率：在用过的那些块上补画这一笔、放进缓存（照常等；**晋升不等它**：画面换上去就算晋升完，
+      // 下一笔要现备覆盖率之前先等它，[_storing]）。落笔前缓存里没有整块的、这一笔也没有用过整块的：整块的留给
+      // 空闲时的备料
+      final c = comp, rgs = regions;
+      if (c == null || rgs == null || rgs.isEmpty) pc.run.disposeAll();
+      final before = _storing[_ex];
+      final stored = c == null || rgs == null || rgs.isEmpty
           ? Future<void>.value()
           : () async {
               try {
-                // 后台的整块还在画：等它（它进了缓存，下面只在它上面补画这一笔）
-                if (full != null) await full;
+                if (before != null) await before;
                 _ex.cache?.markPainting([DocRenderExecutor.coverageLineage(c)]);
-                (await pc.run._coverageOn(c, rg)).image.dispose();
+                // 小块先（下一笔多半就落在这附近）
+                rgs.sort((a, b) => a.area.compareTo(b.area));
+                for (final rg in rgs) {
+                  await pc.run.step();
+                  (await pc.run._coverageOn(c, rg)).image.dispose();
+                }
               } on DocRenderCancelled {
                 // 调用方不要了
               } catch (e) {
@@ -972,6 +1057,13 @@ final class LiveSession {
                 pc.run.disposeAll();
               }
             }();
+      if (!identical(stored, before)) {
+        final mine = stored.catchError((Object _) {});
+        _storing[_ex] = mine;
+        mine.whenComplete(() {
+          if (identical(_storing[_ex], mine)) _storing[_ex] = null;
+        });
+      }
       return LivePromotion(finals, stored);
     } finally {
       _close();
@@ -980,11 +1072,23 @@ final class LiveSession {
 
   /// 各个目标合起来要读的那一块覆盖率（规范层像素网格上的矩形）；有目标算不出输入区域、或者合起来太大时为 null
   /// （= 整幅）
-  static TileRect? _coverageRegion(_Run run, List<_LiveTarget> targets) {
+  ///
+  /// 整层的目标按这一层的各个 tile 合起来算（与空闲时的备料 `DocRenderExecutor.prewarmCoverage` 同一个算法：它画的
+  /// 整块才包得住这里要的）
+  static TileRect? _coverageRegion(_Run run, List<_LiveTarget> targets, List<DocNode> nodes) {
     final cb = run._covBounds;
+    final layer = run._outputLayer;
+    final rects = <TileRect>[
+      for (final t in targets)
+        if (t.rectH == layer)
+          for (final id in TileLayer.output(run.chain.outputSize, run.k).tiles)
+            run.withHalo(nodes, TileLayer.output(run.chain.outputSize, run.k).rectOf(id), layer)
+        else
+          t.rectH,
+    ];
     TileRect? region;
-    for (final t in targets) {
-      final r = t.rectH == run._outputLayer ? null : run.keys.coverageInput(t.rectH);
+    for (final rect in rects) {
+      final r = rect == layer ? null : run.keys.coverageInput(rect);
       if (r == null) return null;
       region = region == null ? r : region.expandToInclude(r);
     }
@@ -1015,17 +1119,7 @@ final class LiveSession {
     _baseCov?.image.dispose();
     _baseCov = null;
     _live.run.disposeAll();
-    final full = _fullCov;
-    if (full == null) {
-      _base.run.disposeAll();
-    } else {
-      // 后台的整块还在用落笔前的执行状态：等它结束（取消了的话在下一个检查点上停）再释放
-      full.whenComplete(() {
-        _fullReady?.image.dispose();
-        _fullReady = null;
-        _base.run.disposeAll();
-      });
-    }
+    _base.run.disposeAll();
   }
 }
 

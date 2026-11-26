@@ -567,4 +567,62 @@ void main() {
       }
     }
   });
+
+  test('⑬ 会话备好要等已提交的覆盖率：空闲时的备料画好才算备好；缓存里没有时落笔在笔尖周围备块，结果照样 ≡ 冷渲染', () async {
+    for (final fit in [false, true]) {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      // 缓存里没有已提交的覆盖率（手机 N = 500 时缓存满了的情形）
+      final cache = h.container.read(renderCacheProvider);
+      cache.clear();
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      expect(h.notifier.debugLiveArmed, isTrue, reason: '会话照样备好（fit=$fit）');
+      expect(h.notifier.debugLiveReady, isFalse, reason: '已提交的覆盖率不在缓存里：还不算备好（fit=$fit）');
+      // 选中这个局部调整：空闲时的备料把整块的覆盖率画好，会话这才算备好
+      h.container.read(selectedLocalIdProvider.notifier).set(_local);
+      await h.quiet(what: '空闲时的备料');
+      expect(h.notifier.debugLiveReady, isTrue, reason: '备料画好之后算备好（fit=$fit）');
+      var p = h.notifier.liveStart(intent);
+      final s1 = walk(31, fit ? 1.6 : zoom, id: 's_one');
+      await paint(h, s1, const [1, 12, 30, 60], p, on: doc, where: '⑬ 备好之后（fit=$fit）');
+      expect(h.notifier.debugLiveSession!.debugTipBlocks, 0, reason: '整块的在手上：不用在笔尖周围备');
+      final f1 = strokeCommitted(s1);
+      final d1 = p.apply(doc, f1);
+      h.notifier.liveCommit(f1);
+      h.setDoc(d1);
+      await h.quiet(what: '第一笔提交');
+      await h.expectShowsCurrent('⑬ 第一笔之后（fit=$fit）');
+
+      // 不选中（没有备料）、收起画笔工具（没有备好的会话）、清掉缓存，再落笔：现开的会话在缓存里找不到已提交的
+      // 覆盖率，在笔尖周围备块
+      h.container.read(selectedLocalIdProvider.notifier).set(null);
+      h.notifier.liveArm(null);
+      final d1b = d1.copyWith(develop: d1.develop.copyWith(exposure: 0.15));
+      h.setDoc(d1b);
+      await h.quiet(what: '改调色');
+      cache.clear();
+      final blocks = h.notifier.debugTipBlocks;
+      p = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
+      final s2 = walk(32, fit ? 1.6 : zoom, id: 's_two');
+      await paint(h, s2, const [1, 8, 30, 60], p, on: d1b, where: '⑬ 缓存里没有（fit=$fit）');
+      final f2 = strokeCommitted(s2);
+      final d2 = p.apply(d1b, f2);
+      h.notifier.liveCommit(f2);
+      h.setDoc(d2);
+      await h.quiet(what: '第二笔提交');
+      expect(h.notifier.debugTipBlocks, greaterThan(blocks), reason: '缓存里没有：应当在笔尖周围备过（fit=$fit）');
+      await h.expectShowsCurrent('⑬ 第二笔之后（fit=$fit）');
+      // 画笔工具再指着它、再选中：空闲时的备料（在晋升存回去的块之外）把整块画好，又算备好
+      h.notifier.liveArm(intent);
+      h.container.read(selectedLocalIdProvider.notifier).set(_local);
+      await h.quiet(what: '又一次备料');
+      expect(h.notifier.debugLiveReady, isTrue, reason: '备料做完又算备好（fit=$fit）');
+      await h.dispose();
+    }
+  });
 }

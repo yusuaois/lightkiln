@@ -54,6 +54,7 @@ import 'package:e4pix/main.dart' show E4pixApp;
 import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart' show debugPassTrace;
+import 'package:e4pix/render/graph/v2/doc_executor.dart' show LiveSession;
 import 'package:e4pix/retouch/retouch_overlay.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/debug/debug_log_service.dart';

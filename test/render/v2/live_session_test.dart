@@ -174,11 +174,13 @@ void main() {
     TileLayer.debugSingleTileMaxEdge = null;
     LiveSession.debugSettleAfter = null;
     LiveSession.debugCellEdge = null;
+    LiveSession.debugTipMargin = null;
     image.dispose();
   });
   tearDown(() {
     LiveSession.debugSettleAfter = null;
     LiveSession.debugCellEdge = null;
+    LiveSession.debugTipMargin = null;
   });
 
   TileCache newCache() => TileCache(budgetBytes: 512 << 20, availableMemory: () => null);
@@ -248,7 +250,7 @@ void main() {
     int seed = 7,
     int checkEvery = 9,
     bool expectRebase = false,
-    void Function(LiveSession s)? afterFrames,
+    Future<void> Function(LiveSession s)? afterFrames,
     bool dropCoverage = false,
     Future<void> Function(int frame, LiveSession s)? onFrame,
   }) async {
@@ -298,7 +300,7 @@ void main() {
       }
       // 没有新的点：再来一次什么都不变
       expect(await session.update(_prefix(stroke, n)), isNull, reason: '$name：没有新的点时不该有新的补丁');
-      afterFrames?.call(session);
+      await afterFrames?.call(session);
       // ① 提交前最后一帧 ≡ 提交后从头渲染
       final fin = _committed(stroke);
       final committed = put(base, fin);
@@ -420,7 +422,7 @@ void main() {
         base: docs['locals']!,
         stroke: _walk(1, Vec2(cx - 120, cy - 30)),
         lod: 0,
-        afterFrames: (s) {
+        afterFrames: (s) async {
           // 补丁确实只是一小块：没有整块重画过目标，没有退回「整个目标」，每帧一两块
           expect(s.debugFullTargets, 0);
           expect(s.debugFallbacks, 0);
@@ -520,7 +522,7 @@ void main() {
         base: withLocals('crop'),
         stroke: _walk(9, Vec2(cx - 30, cy + 20), points: 60),
         lod: 1,
-        afterFrames: (s) => expect(s.debugSettles, greaterThan(5)),
+        afterFrames: (s) async => expect(s.debugSettles, greaterThan(5)),
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
@@ -537,7 +539,7 @@ void main() {
           lod: lod,
           whole: true,
           checkEvery: 7,
-          afterFrames: (s) {
+          afterFrames: (s) async {
             expect(s.debugSettles, greaterThanOrEqualTo(2), reason: '这一笔应当定过至少两次');
             expect(s.debugCellSettles, greaterThan(1), reason: '应当是按格子定的');
             expect(s.debugWholeDetaches, 0, reason: '松手之前不该整张另存');
@@ -547,35 +549,90 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 30)));
     }
 
-    // 7b 后半段的 a：落笔前缓存里没有整块的已提交覆盖率——会话不等它，后台画；画好之前每帧在补丁要读的那一小块上
-    // 现画（碰到它的已提交笔画 + 这一笔），第 6 帧之后等后台画好，下一帧换过去。换之前、换之后的帧都 ≡ 冷渲染
-    Future<void> awaitFullAt6(int frame, LiveSession s) async {
-      if (frame == 6) {
-        expect(s.coverageReady, isNotNull, reason: '缓存里没有已提交的覆盖率，会话应当在后台画');
-        await s.coverageReady;
-      }
+    // 7b 后半段 a 的后续：落笔前缓存里没有整块的已提交覆盖率——会话不在后台画整幅，在笔尖周围备一块（碰到它的
+    // 已提交笔画画一次、进缓存），笔画走出这一块时再备下一块。外扩缩到 8、对齐 128，让一笔走出好几块。每一帧手头
+    // 的那一块 ≡ 整幅从头画的那一份在这一块上的，每 3 帧 ≡ 冷渲染
+    Future<void> blockSameAsFull(int frame, LiveSession s) async {
+      final c = await s.debugCompareWithFull();
+      if (c != null) expect(c.differing, 0, reason: '第 $frame 帧：笔尖周围的那一块 ${c.valid} 与整幅的那一份不同');
     }
 
-    void swapped(LiveSession s) {
-      expect(s.debugPartialCoverage, greaterThan(0), reason: '换过去之前应当按小块现画过');
-      expect(s.debugCoverageSwaps, 1, reason: '后台画好的整块应当换过去一次');
+    Future<void> leftBlocks(LiveSession s) async {
+      expect(s.debugTipBlocks, greaterThanOrEqualTo(2), reason: '这一笔应当走出过第一块、备过下一块');
+      expect(s.debugUsedCoverage.length, greaterThanOrEqualTo(2));
     }
 
-    for (final (name, lod, whole) in [('tile L0', 0, false), ('基层 L1', 1, true)]) {
-      test('落笔前缓存里没有已提交的覆盖率（$name）：先按小块现画，后台画好的整块换过去，前后都 ≡ 冷渲染', () async {
+    for (final (name, lod, whole) in [('tile L0', 0, false), ('基层 L1', 1, true), ('全都有 tile L1', 1, false)]) {
+      test('落笔前缓存里没有已提交的覆盖率（$name）：在笔尖周围备一块，走出去再备下一块，每块 ≡ 整幅的，每帧 ≡ 冷渲染', () async {
+        LiveSession.debugTipMargin = 8;
         await scenario(
-          '覆盖率后台备 $name',
-          base: whole ? rich() : docs['locals']!,
-          stroke: _walk(51 + lod, Vec2(cx - 60, cy + 10), points: 70, radius: 18),
+          '笔尖周围的块 $name',
+          base: whole || name.startsWith('全都有') ? rich() : docs['locals']!,
+          stroke: _walk(51 + lod, Vec2(cx - 60, cy + 10), points: 70, radius: 18, step: 7),
           lod: lod,
           whole: whole,
           checkEvery: 3,
           dropCoverage: true,
-          onFrame: awaitFullAt6,
-          afterFrames: swapped,
+          onFrame: blockSameAsFull,
+          afterFrames: leftBlocks,
         );
       }, timeout: const Timeout(Duration(minutes: 30)));
     }
+
+    test('晋升不等整幅：松手时只在用过的块上补画这一笔；下一笔落在附近时直接用存回去的块，不再备', () async {
+      LiveSession.debugTipMargin = 8;
+      final base = docs['locals']!;
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final ids = layer.tiles;
+      var doc = base;
+      var tiles = await tilesOf(ex, doc, 0, ids);
+      // 已提交的覆盖率不在缓存里
+      cache.clear();
+      try {
+        final s1 = _walk(61, Vec2(cx - 40, cy), points: 30, radius: 14).copyWith(id: const NodeId('s_live1'));
+        // 第二笔从第一笔走到的地方附近起笔，只走几步：落在第一笔用过的块里
+        final end = s1.points[s1.points.length - 1];
+        final s2 = _walk(62, Vec2(end.x, end.y), points: 6, step: 2, radius: 10).copyWith(id: const NodeId('s_live2'));
+        for (final (k, stroke) in [(1, s1), (2, s2)]) {
+          final session = await ex.beginLive(req(doc, 0), apply: _into(), targets: [
+            for (final id in ids) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+          ]);
+          for (var have = 3; have <= stroke.points.length; have += 3) {
+            (await session.update(_prefix(stroke, have)))?.dispose();
+          }
+          (await session.update(stroke))?.dispose();
+          if (k == 1) {
+            expect(session.debugTipBlocks, greaterThan(0), reason: '第一笔：缓存里没有，应当在笔尖周围备过');
+          } else {
+            expect(session.debugTipBlocks, 0, reason: '第二笔：上一笔存回去的块应当直接命中');
+            expect(session.debugCoverageHits, greaterThan(0));
+          }
+          final regions = ex.debugCoverageRegionsDrawn, strokes = ex.debugStrokesDrawn;
+          final fin = _committed(stroke);
+          final promo = await session.commit(fin);
+          await promo.coverageStored;
+          final dr = ex.debugCoverageRegionsDrawn - regions, ds = ex.debugStrokesDrawn - strokes;
+          // 每块只补画了这一笔（整幅从头画的话一块里就是这个组件全部的笔画）
+          expect(ds, dr, reason: '第 $k 笔：存回去时每块只该补画这一笔');
+          expect(dr, lessThanOrEqualTo(session.debugUsedCoverage.length));
+          promo.dispose();
+          doc = _into()(doc, fin);
+          for (final t in tiles.values) {
+            t.image.dispose();
+          }
+          tiles = await tilesOf(ex, doc, 0, ids);
+        }
+        final got = {for (final id in ids) layer.rectOf(id): await _pixels(tiles[id]!.image)};
+        expectSame(got, await cold(doc, 0, got.keys), '两笔之后');
+      } finally {
+        for (final t in tiles.values) {
+          t.image.dispose();
+        }
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
 
     test('笔画伸到目标之外（目标只是一部分 tile）：目标上的画面照样 ≡ 冷渲染', () async {
       await scenario(
@@ -602,7 +659,7 @@ void main() {
         stroke: _walk(11, Vec2(cx - 80, cy - 20)),
         lod: 1,
         expectRebase: true,
-        afterFrames: (s) {
+        afterFrames: (s) async {
           expect(s.debugFullTargets, 6, reason: 'L1 的 6 个 tile 各整块画一次');
           expect(s.debugPatches, greaterThan(10), reason: '第一帧之后是补丁');
         },
@@ -743,19 +800,20 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('落笔前缓存里没有已提交的覆盖率：蒙版提示的会话同样先按小块现画、后台画好再换过去，L1', () async {
+    test('落笔前缓存里没有已提交的覆盖率：蒙版提示的会话同样在笔尖周围备块、走出去再备，每块 ≡ 整幅的，L1', () async {
+      LiveSession.debugTipMargin = 8;
       await maskScenario(
-        '蒙版 覆盖率后台备 L1',
+        '蒙版 笔尖周围的块 L1',
         withLocals('crop'),
-        _walk(18, Vec2(cx - 70, cy - 10), points: 60, radius: 20),
+        _walk(18, Vec2(cx - 70, cy - 10), points: 60, radius: 20, step: 7),
         1,
         dropCoverage: true,
         onFrame: (frame, s) async {
-          if (frame == 5) await s.coverageReady;
+          final c = await s.debugCompareWithFull();
+          if (c != null) expect(c.differing, 0, reason: '第 $frame 帧：${c.valid} 与整幅的不同');
         },
         afterCommit: (s) {
-          expect(s.debugPartialCoverage, greaterThan(0));
-          expect(s.debugCoverageSwaps, 1);
+          expect(s.debugTipBlocks, greaterThanOrEqualTo(2));
         },
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
@@ -888,13 +946,11 @@ void main() {
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
       final tiles = await tilesOf(ex, base, 1, layer.tiles);
       final stroke = _walk(18, Vec2(cx - 60, cy), points: 60);
-      // 先开一次、放弃：进程里共用的东西（占位图……）不算泄漏。这个组件已提交的覆盖率不在缓存里时会话在后台画，
-      // 放弃之后照样画完、放进缓存（下一笔用得上）：等它画完再量
+      // 先开一次、放弃：进程里共用的东西（占位图……）不算泄漏
       final first = await ex.beginLive(req(base, 1), apply: _into(), targets: [
         for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
       ]);
       first.cancel();
-      await first.coverageReady;
       final entries = cache.length, bytes = cache.bytes;
       final live = LiveImages();
       try {
