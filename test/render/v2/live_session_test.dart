@@ -713,6 +713,60 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
+    test('从实时会话放进缓存的图都另存过（独立的图，不带着绘制记录）', () async {
+      // 只有 toImageSync 的路径上有这回事（Skia：主机、Windows）；Impeller 上图本来就是独立的
+      if (ui.ImageFilter.isShaderFilterSupported) return;
+      // 记下每个图句柄是在哪里建的：toImageSync 直接出来的图带着绘制记录（和它读过的那些图），另存过的（toImage）不带
+      final created = <(ui.Image, String)>[];
+      final prev = ui.Image.onCreate;
+      ui.Image.onCreate = (img) {
+        created.add((img, StackTrace.current.toString()));
+        prev?.call(img);
+      };
+      addTearDown(() => ui.Image.onCreate = prev);
+      bool raw(ui.Image img) => created.firstWhere((c) => img.isCloneOf(c.$1), orElse: () => (img, '')).$2.contains('toImageSync');
+      final base = docs['locals']!;
+      for (final whole in [false, true]) {
+        created.clear();
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+        // 目标都没有图：会话第一帧把它们整块画出来；这一笔只碰到一小块，别的目标到松手都没有再并过补丁
+        final rects = whole ? [layer.bounds] : [for (final id in layer.tiles) layer.rectOf(id)];
+        final session = await ex.beginLive(req(base, 1), apply: _into(), targets: [for (final r in rects) LiveTarget(r)]);
+        final stroke = _walk(
+          31,
+          Vec2(cx - 100, cy - 40),
+          points: 12,
+          radius: 8,
+          within: ui.Rect.fromLTWH(cx - 130, cy - 70, 60, 60),
+        );
+        (await session.update(_prefix(stroke, 2)))?.dispose();
+        (await session.update(stroke))?.dispose();
+        expect(session.debugFullTargets, rects.length);
+        final promo = await session.commit(_committed(stroke));
+        await promo.coverageStored;
+        var checked = 0;
+        for (final (kind, img) in cache.debugImages) {
+          // 源图的层级不另存（整图缩小出来的层级：另存比重新缩小还贵，它的链只有源图和中间那几级）
+          if (kind == CacheKind.sourceLevel) continue;
+          expect(
+            raw(img),
+            isFalse,
+            reason: '缓存里 ${kind.name} 的一张图（${img.width}×${img.height}，目标是${whole ? '整层' : ' tile'}）没有另存：'
+                '它是 toImageSync 直接出来的',
+          );
+          checked++;
+        }
+        expect(checked, greaterThan(rects.length), reason: '目标的最终图、组件的覆盖率都应该在缓存里');
+        for (final f in promo.finals.values) {
+          expect(raw(f.image), isFalse, reason: '交给调用方的图没有另存');
+        }
+        promo.dispose();
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
     test('④ cancel：缓存里的条目数不变，没有活着的图句柄，落笔前的文档照常命中', () async {
       final base = withLocals('crop');
       final cache = newCache();

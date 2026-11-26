@@ -84,6 +84,11 @@ class _LiveTarget {
   /// 这个目标现在的内容不再是调用方给的那一张
   bool changed = false;
 
+  /// [underlay] / [covUnder] 是会话自己整块画出来的（这个目标落笔时没有图），还带着那一次渲染的绘制记录：放进缓存
+  /// 之前要另存成独立的图（`rasterizePass` 第 3 条：Skia 上不另存的话它一直留着那条链上的中间纹理）
+  bool underlayRaw = false;
+  bool covRaw = false;
+
   ui.Image? get current => shown ?? underlay;
 
   /// 检查点：`warp` 之后的图、别的带纹理的组件在输出空间的覆盖率（都盖住 [rectH]）。没有某个组件的 = 那个局部调整
@@ -313,11 +318,13 @@ final class LiveSession {
       if (!t.pinned) await _pin(_base, _live, _liveNode, t);
       final r = await _renderRect(t.rect, stroke);
       t.underlay = r.image;
+      t.underlayRaw = true;
       t.changed = true;
       if (r.covO != null) {
         t.covUnder?.dispose();
         t.covUnder = r.covO;
         t.covKnown = true;
+        t.covRaw = true;
       }
       debugFullTargets++;
       rects.add(t.rect);
@@ -620,11 +627,13 @@ final class LiveSession {
         final next = await detachImage(shown);
         t.underlay?.dispose();
         t.underlay = next;
+        t.underlayRaw = false;
       }
       if (t.covKnown && cov.any((p) => p.rect.overlaps(t.rectH))) {
         final next = await detachImage(await _merge(t.rectH, t.covUnder, cov));
         t.covUnder?.dispose();
         t.covUnder = next;
+        t.covRaw = false;
       }
     }
     // 另存（Skia 上是一次读回）之后才释放：补丁的栅化失败在那里报出来
@@ -633,6 +642,25 @@ final class LiveSession {
     }
     _patches.removeRange(0, patches.length);
     _covPatches.removeRange(0, cov.length);
+  }
+
+  /// 会话自己整块画出来、之后没有再并过补丁的目标：它的图（和这个组件在输出空间的覆盖率）还带着绘制记录，另存成
+  /// 独立的图。放进缓存之前调用——从实时会话进缓存的图都经过另存
+  Future<void> _detachRaw() async {
+    for (final t in _targets) {
+      final under = t.underlay;
+      if (t.underlayRaw && under != null) {
+        t.underlay = null;
+        t.underlay = await detachImage(under);
+        t.underlayRaw = false;
+      }
+      final cov = t.covUnder;
+      if (t.covRaw && cov != null) {
+        t.covUnder = null;
+        t.covUnder = await detachImage(cov);
+        t.covRaw = false;
+      }
+    }
   }
 
   // ── 结束 ──
@@ -661,6 +689,8 @@ final class LiveSession {
       bool gone() => _closed || (_req.isCancelled?.call() ?? false);
       if (gone()) return LivePromotion(const {}, Future.value());
       await _settle();
+      await _detachRaw();
+      if (gone()) return LivePromotion(const {}, Future.value());
       // 提交后的文档的键：不碰 GPU（调色用的纹理的装载序号与落笔前相同，这一笔不改调色）
       final committed = _apply(_req.document, stroke);
       final spec = _req.purpose.spec;

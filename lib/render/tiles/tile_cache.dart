@@ -240,6 +240,10 @@ final class TileCache {
   @visibleForTesting
   CachePriority? priorityOf(CacheKind kind, int key) => _map[(kind, key)]?.priority;
 
+  /// 测试：缓存里现在的图（种类和图本身——是缓存自己的句柄，不要释放）
+  @visibleForTesting
+  List<(CacheKind, ui.Image)> get debugImages => [for (final e in _map.values) (e.kind, e.image)];
+
   /// [kind] 这一类的条目现在各自的优先级（测试用）
   @visibleForTesting
   List<CachePriority> prioritiesOf(CacheKind kind) => [
