@@ -1488,6 +1488,15 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   @visibleForTesting
   bool get debugLiveArmed => _strokeIntent == null && _liveGroup?.effect.ready != null;
 
+  /// 性能脚本：备好的会话全都备完了（效果的，和有蒙版提示时蒙版的那一个），还没有落笔。「稳定下来的笔」等的就是它
+  bool get debugLiveReady {
+    final g = _liveGroup;
+    return _strokeIntent == null && _promoting == null && g != null && g.effect.ready != null && (g.mask == null || g.mask!.ready != null);
+  }
+
+  /// 性能脚本：最近一次松手时晋升（会话的 commit 到换进画面）用了多少毫秒；null = 还没有过
+  double? debugLastPromotionMs;
+
   /// 测试：交上来的点都已经算进画面了（没有等着算的那一笔、没有在算的一帧）
   @visibleForTesting
   bool get debugLiveSettled => !_liveBusy && !_liveFrameQueued && _liveStroke == null;
@@ -1592,6 +1601,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveTicket = null;
     () async {
       LivePromotion? effect, mask;
+      final sw = Stopwatch()..start();
       try {
         if (before != null) await before;
         final se = await g.effect.session, sm = await g.mask?.session;
@@ -1603,6 +1613,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           if (!_disposed) _clearLiveDisplay();
         } else {
           _adoptPromotion(g, effect, mask);
+          debugLastPromotionMs = sw.elapsedMicroseconds / 1000;
           // 这个组件在规范层的覆盖率也放好了再往下：下一笔（和接下来备的会话）在它上面接着画
           await effect?.coverageStored;
           await mask?.coverageStored;

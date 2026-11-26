@@ -91,6 +91,12 @@ class _LiveTarget {
 
   ui.Image? get current => shown ?? underlay;
 
+  /// 定下来的格子（比一个 tile 大的目标才有，见 [LiveSession._settle]）：[rect] 按 [LiveSession.kCellEdge] 分成的格子里
+  /// 已经另存过的那些，各是这一格现在的内容（独立的图），盖在 [underlay] 上。[covCells]：同样，[rectH] 的格子、
+  /// 盖在 [covUnder] 上
+  final cells = <TileRect, ui.Image>{};
+  final covCells = <TileRect, ui.Image>{};
+
   /// 检查点：`warp` 之后的图、别的带纹理的组件在输出空间的覆盖率（都盖住 [rectH]）。没有某个组件的 = 那个局部调整
   /// 在这块矩形上处处为 0
   ui.Image? warped;
@@ -109,10 +115,12 @@ class _LiveTarget {
     shown?.dispose();
     warped?.dispose();
     covUnder?.dispose();
-    for (final img in covO.values) {
+    for (final img in [...covO.values, ...cells.values, ...covCells.values]) {
       img.dispose();
     }
     covO.clear();
+    cells.clear();
+    covCells.clear();
   }
 }
 
@@ -205,6 +213,28 @@ final class LiveSession {
   @visibleForTesting
   static int? debugSettleAfter;
 
+  /// 比一个 tile 大的目标（整层的基层、蒙版提示的整图）按这么大的格子定，见 [_settle]
+  static const int kCellEdge = 512;
+
+  /// 测试用：代替 [kCellEdge]
+  @visibleForTesting
+  static int? debugCellEdge;
+
+  static int get _cellEdge => debugCellEdge ?? kCellEdge;
+
+  /// [r] 这么大的目标按格子定：一个 tile（连同锐化的 halo）不算
+  static bool _byCells(TileRect r) => r.area > (_cellEdge * 5 ~/ 4) * (_cellEdge * 5 ~/ 4);
+
+  /// [r] 按 [kCellEdge] 分成的格子（从它的左上角排起）
+  static Iterable<TileRect> _cellsOf(TileRect r) sync* {
+    final e = _cellEdge;
+    for (var y = r.top; y < r.bottom; y += e) {
+      for (var x = r.left; x < r.right; x += e) {
+        yield TileRect(x, y, math.min(x + e, r.right), math.min(y + e, r.bottom));
+      }
+    }
+  }
+
   /// 这一笔影响这个截断点（否则 [update] / [commit] 什么都不做）
   bool get affects => _liveNode != null || _rebase;
 
@@ -222,6 +252,10 @@ final class LiveSession {
   int debugSettles = 0;
   int debugFallbacks = 0;
   int debugPatchPixels = 0;
+
+  /// 按格子另存了几格；松手时把几个目标整张另存了一次
+  int debugCellSettles = 0;
+  int debugWholeDetaches = 0;
 
   /// 最近一帧的补丁矩形（测试用）
   List<TileRect> debugLastRects = const [];
@@ -359,7 +393,7 @@ final class LiveSession {
     // 这一帧的补丁碰到的目标：底图盖上攒着的补丁（这一帧整块画过的不用：它的底图已经是这一帧的内容）
     for (final t in _targets) {
       if (t.underlay == null || fresh.contains(t) || !added.any((p) => p.rect.overlaps(t.rect))) continue;
-      final next = await _merge(t.rect, t.underlay, _patches);
+      final next = await _merge(t.rect, t.underlay, _patches, cells: t.cells);
       t.shown?.dispose();
       t.shown = next;
       t.changed = true;
@@ -594,13 +628,33 @@ final class LiveSession {
     ..blendMode = ui.BlendMode.src
     ..filterQuality = ui.FilterQuality.none;
 
-  /// [under]（盖住 [rect]；null = 透明）上按先后盖上 [patches] 里与 [rect] 相交的部分：逐字节拷贝
-  static Future<ui.Image> _merge(TileRect rect, ui.Image? under, List<_LivePatch> patches) => drawToImage(
+  /// [under]（盖住 [underRect]，默认就是 [rect]；null = 透明）上先盖上 [cells]（定下来的格子）、再按先后盖上
+  /// [patches]，都只取与 [rect] 相交的部分：逐字节拷贝
+  static Future<ui.Image> _merge(
+    TileRect rect,
+    ui.Image? under,
+    List<_LivePatch> patches, {
+    TileRect? underRect,
+    Map<TileRect, ui.Image> cells = const {},
+  }) => drawToImage(
     rect.width,
     rect.height,
     deferred: true,
     (c) {
-      if (under != null) c.drawImage(under, ui.Offset.zero, _copy);
+      if (under != null) {
+        final at = underRect ?? rect;
+        c.drawImage(under, ui.Offset((at.left - rect.left).toDouble(), (at.top - rect.top).toDouble()), _copy);
+      }
+      for (final e in cells.entries) {
+        final x = e.key.intersect(rect);
+        if (x.isEmpty) continue;
+        c.drawImageRect(
+          e.value,
+          x.shift(-e.key.left, -e.key.top).toRect(),
+          x.shift(-rect.left, -rect.top).toRect(),
+          _copy,
+        );
+      }
       for (final p in patches) {
         final x = p.rect.intersect(rect);
         if (x.isEmpty) continue;
@@ -614,22 +668,59 @@ final class LiveSession {
     },
   );
 
-  /// 把各个目标现在的图定成新的底图（连同这个组件在输出空间的覆盖率），攒着的补丁清空。底图另存成独立的图
-  /// （Skia 上它带着上一张底图和各块补丁的绘制记录，一次读回；Impeller 上不用）
+  /// 把攒着的补丁定下来、清空（连同这个组件在输出空间的覆盖率）。定 = 另存成独立的图（Skia 上它带着底图和各块补丁
+  /// 的绘制记录，另存是一次读回，约 6.7 ms / MP；Impeller 上不用）。
+  ///
+  /// 目标不比一个 tile 大多少时：把它现在的整张图另存成新的底图。**更大的目标（整层的基层、蒙版提示的整图）只另存
+  /// 这一批补丁碰到的格子**（[kCellEdge] 见方）：整层每次都读回的话，每攒一批就卡住两三帧（Windows 上适应窗口时量到的：
+  /// 基层 + 覆盖率 + 蒙版的两张，一次 20–35 ms）。它的整张图每帧由「底图 + 定下来的格子 + 攒着的补丁」拼出来，松手时
+  /// 才整张另存一次（[_wholeTargets]）
   Future<void> _settle() async {
     if (_patches.isEmpty && _covPatches.isEmpty) return;
     debugSettles++;
     final patches = List.of(_patches), cov = List.of(_covPatches);
     for (final t in _targets) {
-      final shown = t.shown;
-      if (shown != null) {
-        t.shown = null;
-        final next = await detachImage(shown);
-        t.underlay?.dispose();
-        t.underlay = next;
-        t.underlayRaw = false;
+      if (_byCells(t.rect)) {
+        var touched = false;
+        for (final cell in _cellsOf(t.rect)) {
+          if (!patches.any((p) => p.rect.overlaps(cell))) continue;
+          final old = t.cells[cell];
+          final next = await detachImage(
+            await _merge(cell, old ?? t.underlay, patches, underRect: old == null ? t.rect : cell),
+          );
+          old?.dispose();
+          t.cells[cell] = next;
+          debugCellSettles++;
+          touched = true;
+        }
+        if (touched) {
+          // 现在的整张图 = 底图 + 格子（与刚才「底图 + 格子 + 补丁」是同样的像素）
+          final next = await _merge(t.rect, t.underlay, const [], cells: t.cells);
+          t.shown?.dispose();
+          t.shown = next;
+        }
+      } else {
+        final shown = t.shown;
+        if (shown != null) {
+          t.shown = null;
+          final next = await detachImage(shown);
+          t.underlay?.dispose();
+          t.underlay = next;
+          t.underlayRaw = false;
+        }
       }
-      if (t.covKnown && cov.any((p) => p.rect.overlaps(t.rectH))) {
+      if (!t.covKnown) continue;
+      if (_byCells(t.rectH)) {
+        for (final cell in _cellsOf(t.rectH)) {
+          if (!cov.any((p) => p.rect.overlaps(cell))) continue;
+          final old = t.covCells[cell];
+          final next = await detachImage(
+            await _merge(cell, old ?? t.covUnder, cov, underRect: old == null ? t.rectH : cell),
+          );
+          old?.dispose();
+          t.covCells[cell] = next;
+        }
+      } else if (cov.any((p) => p.rect.overlaps(t.rectH))) {
         final next = await detachImage(await _merge(t.rectH, t.covUnder, cov));
         t.covUnder?.dispose();
         t.covUnder = next;
@@ -644,18 +735,40 @@ final class LiveSession {
     _covPatches.removeRange(0, cov.length);
   }
 
-  /// 会话自己整块画出来、之后没有再并过补丁的目标：它的图（和这个组件在输出空间的覆盖率）还带着绘制记录，另存成
-  /// 独立的图。放进缓存之前调用——从实时会话进缓存的图都经过另存
-  Future<void> _detachRaw() async {
+  /// 松手：每个目标一张独立的整图（和这个组件在输出空间的覆盖率）——放进缓存的图都得是独立的，从实时会话进缓存的
+  /// 图都经过另存。带着格子的目标把「底图 + 格子」另存成一张（整层的目标在这里才读回一次）；会话自己整块画出来、
+  /// 之后没有再并过补丁的目标，它的图还带着那一次渲染的绘制记录，也另存
+  Future<void> _wholeTargets() async {
     for (final t in _targets) {
       final under = t.underlay;
-      if (t.underlayRaw && under != null) {
+      if (under != null && t.cells.isNotEmpty) {
+        final merged = t.shown ?? await _merge(t.rect, under, const [], cells: t.cells);
+        t.shown = null;
+        final whole = await detachImage(merged);
+        t.underlay = whole;
+        under.dispose();
+        for (final c in t.cells.values) {
+          c.dispose();
+        }
+        t.cells.clear();
+        t.underlayRaw = false;
+        debugWholeDetaches++;
+      } else if (under != null && t.underlayRaw) {
         t.underlay = null;
         t.underlay = await detachImage(under);
         t.underlayRaw = false;
       }
       final cov = t.covUnder;
-      if (t.covRaw && cov != null) {
+      if (t.covCells.isNotEmpty) {
+        final whole = await detachImage(await _merge(t.rectH, cov, const [], cells: t.covCells));
+        t.covUnder = whole;
+        cov?.dispose();
+        for (final c in t.covCells.values) {
+          c.dispose();
+        }
+        t.covCells.clear();
+        t.covRaw = false;
+      } else if (cov != null && t.covRaw) {
         t.covUnder = null;
         t.covUnder = await detachImage(cov);
         t.covRaw = false;
@@ -689,7 +802,7 @@ final class LiveSession {
       bool gone() => _closed || (_req.isCancelled?.call() ?? false);
       if (gone()) return LivePromotion(const {}, Future.value());
       await _settle();
-      await _detachRaw();
+      await _wholeTargets();
       if (gone()) return LivePromotion(const {}, Future.value());
       // 提交后的文档的键：不碰 GPU（调色用的纹理的装载序号与落笔前相同，这一笔不改调色）
       final committed = _apply(_req.document, stroke);

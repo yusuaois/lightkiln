@@ -173,9 +173,13 @@ void main() {
     TileLayer.debugTileEdge = null;
     TileLayer.debugSingleTileMaxEdge = null;
     LiveSession.debugSettleAfter = null;
+    LiveSession.debugCellEdge = null;
     image.dispose();
   });
-  tearDown(() => LiveSession.debugSettleAfter = null);
+  tearDown(() {
+    LiveSession.debugSettleAfter = null;
+    LiveSession.debugCellEdge = null;
+  });
 
   TileCache newCache() => TileCache(budgetBytes: 512 << 20, availableMemory: () => null);
 
@@ -512,6 +516,29 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
+    // 整层的目标（基层）每攒一批补丁只另存碰到的格子，整张图每帧由「底图 + 格子 + 补丁」拼出来，松手时才整张
+    // 另存一次（7b 后半段的 c）。格子缩到 96、每 4 块补丁定一次，让一笔定好几次、碰到好几格
+    for (final (name, lod, doc) in [('locals L0', 0, 'locals'), ('全都有 L1', 1, 'rich')]) {
+      test('只有基层、按格子定（$name）：一笔定了不止两次，松手时整张另存一次，结果不变', () async {
+        LiveSession.debugSettleAfter = 4;
+        LiveSession.debugCellEdge = 96;
+        final r = await scenario(
+          '按格子定 $name',
+          base: doc == 'rich' ? rich() : docs[doc]!,
+          stroke: _walk(41 + lod, Vec2(cx - 140, cy - 20), points: 110, radius: 16),
+          lod: lod,
+          whole: true,
+          checkEvery: 7,
+          afterFrames: (s) {
+            expect(s.debugSettles, greaterThanOrEqualTo(2), reason: '这一笔应当定过至少两次');
+            expect(s.debugCellSettles, greaterThan(1), reason: '应当是按格子定的');
+            expect(s.debugWholeDetaches, 0, reason: '松手之前不该整张另存');
+          },
+        );
+        expect(r.session.debugWholeDetaches, 1, reason: '松手时整张另存一次');
+      }, timeout: const Timeout(Duration(minutes: 30)));
+    }
+
     test('笔画伸到目标之外（目标只是一部分 tile）：目标上的画面照样 ≡ 冷渲染', () async {
       await scenario(
         '伸出目标',
@@ -594,7 +621,14 @@ void main() {
   });
 
   group('蒙版提示（maskView）的会话', () {
-    Future<void> maskScenario(String name, EditDocument base, Stroke stroke, int lod, {bool expectRebase = false}) async {
+    Future<void> maskScenario(
+      String name,
+      EditDocument base,
+      Stroke stroke,
+      int lod, {
+      bool expectRebase = false,
+      void Function(LiveSession s)? afterCommit,
+    }) async {
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.maskView, lod).bounds;
@@ -625,6 +659,7 @@ void main() {
         final fin = _committed(stroke);
         final promo = await session.commit(fin);
         await promo.coverageStored;
+        afterCommit?.call(session);
         final committed = _into()(base, fin);
         final before = Map.of(ex.debugNodeRuns);
         final res = await ex.render(req(committed, lod, mask: _local));
@@ -648,6 +683,22 @@ void main() {
         locals: [localOf('l_brush', const [BrushComponent(id: _comp)], const {})],
       );
       await maskScenario('中性的蒙版 L2', base, _walk(15, Vec2(cx - 90, cy + 20), radius: 28), 2);
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('蒙版提示的整图按格子定（格子 96、每 4 块补丁定一次），L0', () async {
+      LiveSession.debugSettleAfter = 4;
+      LiveSession.debugCellEdge = 96;
+      await maskScenario(
+        '按格子定的蒙版 L0',
+        withLocals('crop'),
+        _walk(17, Vec2(cx - 120, cy - 10), points: 110, radius: 16),
+        0,
+        afterCommit: (s) {
+          expect(s.debugSettles, greaterThanOrEqualTo(2));
+          expect(s.debugCellSettles, greaterThan(1));
+          expect(s.debugWholeDetaches, 1);
+        },
+      );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
     test('带相减的画笔和相交的明亮度范围（蒙版读调色之后的图），L1', () async {
@@ -726,7 +777,10 @@ void main() {
       addTearDown(() => ui.Image.onCreate = prev);
       bool raw(ui.Image img) => created.firstWhere((c) => img.isCloneOf(c.$1), orElse: () => (img, '')).$2.contains('toImageSync');
       final base = docs['locals']!;
-      for (final whole in [false, true]) {
+      // 第三遍：整层的目标按格子定过（格子在松手时才拼成整张另存）
+      for (final (whole, cells) in [(false, false), (true, false), (true, true)]) {
+        LiveSession.debugSettleAfter = cells ? 1 : null;
+        LiveSession.debugCellEdge = cells ? 96 : null;
         created.clear();
         final cache = newCache();
         final ex = DocRenderExecutor(shaders, cache: cache);
@@ -744,6 +798,7 @@ void main() {
         (await session.update(_prefix(stroke, 2)))?.dispose();
         (await session.update(stroke))?.dispose();
         expect(session.debugFullTargets, rects.length);
+        if (cells) expect(session.debugCellSettles, greaterThan(0));
         final promo = await session.commit(_committed(stroke));
         await promo.coverageStored;
         var checked = 0;

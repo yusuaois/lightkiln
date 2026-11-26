@@ -18,7 +18,7 @@ part of 's8_perf_main.dart';
 
 final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 
-/// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / prep / pan / fit / diff /
+/// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / ready / prep / pan / fit / diff /
 /// afterpan）。diff、pan、afterpan 要点名才跑
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) => _s7Only.isEmpty ? k != 'diff' && k != 'pan' && k != 'afterpan' : _s7Only.contains(k);
@@ -310,11 +310,29 @@ void _setSourceNear(RenderCustomPaint paint, Offset firstGlobal) {
   c.read(retouchToolProvider.notifier).setSource(Vec2(c0.x + dx, c0.y + dy));
 }
 
-/// 画一笔（[seconds] 秒、横向占可画区域的 [span]），量延迟、帧时间、松手 → 最终画面
-Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, required double span}) =>
-    scenario('s7_stroke_${tool.name}', () async {
+/// 画一笔（[seconds] 秒、横向占可画区域的 [span]），量延迟、帧时间、松手 → 最终画面。
+///
+/// [waitReady]（局部画笔，7b 后半段加的，你 2026-11-26 定的）：选中之后**等实时会话备好**再落笔（按会话的状态等，
+/// 不按固定的时间）——这是「稳定下来的笔」（判据：手机 ≤ 50 ms、Windows ≤ 33 ms）。不等的（选中 4 帧后落笔）是
+/// 「刚选中工具后的第一笔」（7b 的判据：手机 ≤ 100 ms、Windows ≤ 50 ms）
+Future<Map<String, Object?>> s7Stroke(
+  S7Tool tool, {
+  required double seconds,
+  required double span,
+  bool waitReady = false,
+  String suffix = '',
+}) => scenario('s7_stroke_${tool.name}$suffix', () async {
   final arm = await _armTool(tool);
   if (arm == null) return {'error': 'overlay not found'};
+  int? readyWaitMs;
+  if (waitReady) {
+    final vpn0 = c.read(viewportRenderProvider.notifier);
+    final t0 = _now();
+    await waitFor(() => vpn0.debugLiveReady, timeoutMs: 30000);
+    readyWaitMs = ((_now() - t0) / 1000).round();
+    // 备好的那一刻可能正好有一帧在等它：再走两帧
+    await frames(2);
+  }
   final paint = arm.paint, area = arm.area, local = arm.local;
   final n = math.max(8, (seconds * 120).round());
   Offset pos(int i) {
@@ -341,6 +359,8 @@ Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, req
   final hiAtDown = tileState(c);
   final vpn = c.read(viewportRenderProvider.notifier);
   final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
+  final readyAtDown = vpn.debugLiveReady;
+  vpn.debugLastPromotionMs = null;
   final synth = await _synthStroke(pos, n);
   final up = synth.up;
   final g0 = _gen;
@@ -370,6 +390,8 @@ Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, req
   final hint = _hintLatency(synth.at, localX, recs);
   final next = _nextFrameLatency(synth.at);
   final during = frameStats(synth.down, up);
+  // 松手那一帧：松手之后 150 ms 里最长的帧（晋升、整张另存都在这里）
+  final release = frameStats(up, up + 150000);
   final firstHint = recs.where((r) => r.$2 != null).map((r) => r.$1).firstOrNull;
   // 第一次画出示意的那一帧上屏；那一帧被丢掉时是随后第一帧画出来的（带着示意的）帧
   int? firstHintDone;
@@ -384,6 +406,9 @@ Future<Map<String, Object?>> s7Stroke(S7Tool tool, {required double seconds, req
   _disarmTool(arm.toolBefore);
   return {
     'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed, 'armWaitMs': _s7ArmWaitMs,
+    'waitReady': waitReady, 'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
+    'release': {for (final k in ['frames', 'maxFrame', 'maxTotal']) k: release[k]},
+    'promotionMs': vpn.debugLastPromotionMs == null ? null : _r(vpn.debugLastPromotionMs!),
     'areaPx': '${area.width.round()}x${area.height.round()}',
     'dispatchLag_p50': _r(_pct(synth.lagMs, .5)), 'dispatchLag_p90': _r(_pct(synth.lagMs, .9)),
     // 包含这个点的示意上屏（新口径）
@@ -506,7 +531,8 @@ Future<Map<String, Object?>> s7StrokeAfterPan() => scenario('s7_stroke_after_pan
 // ── 8：连画 10 笔、按住撤销 ──
 
 /// 连画 [count] 笔：每笔 0.3 s、间隔 150 ms，落点各不相同。每一笔：松手 → 包含它的画面上屏
-Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10}) => scenario('s7_multi_${tool.name}_x$count${_profiling ? '_prof' : ''}', () async {
+Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix = ''}) =>
+    scenario('s7_multi_${tool.name}_x$count$suffix${_profiling ? '_prof' : ''}', () async {
   final arm = await _armTool(tool, localIndex: 1);
   if (arm == null) return {'error': 'overlay not found'};
   final paint = arm.paint, area = arm.area, local = arm.local;
@@ -1401,6 +1427,12 @@ Future<void> runS7(String label) async {
     await run(s7HoldUndo);
     await sleep(1000);
   }
+  if (_s7Has('ready')) {
+    // 稳定下来的笔（1:1）：选中之后等会话备好再落笔
+    await recenter();
+    await run(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7, waitReady: true, suffix: '_ready'));
+    await sleep(1500);
+  }
   if (_s7Has('prep')) {
     // 界面线程的时间花在哪里：开着采样把连画、按住撤销、连续平移各再跑一遍（这几遍的延迟数字不作基线）
     await _setProfiler(true);
@@ -1421,5 +1453,13 @@ Future<void> runS7(String label) async {
     await run(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7));
     await sleep(1200);
     await run(s6UndoRedo);
+  }
+  if (_s7Has('ready')) {
+    // 适应窗口：稳定下来的笔（等会话备好）、连着画的笔（只报：第 2–10 笔的落笔 → 第一帧）
+    await sleep(1200);
+    await run(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7, waitReady: true, suffix: '_ready_fit'));
+    await sleep(1500);
+    await run(() => s7Multi(S7Tool.local, suffix: '_fit'));
+    await sleep(1500);
   }
 }
