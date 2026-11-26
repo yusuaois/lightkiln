@@ -315,6 +315,18 @@ void _setSourceNear(RenderCustomPaint paint, Offset firstGlobal) {
 /// [waitReady]（局部画笔，7b 后半段加的，你 2026-11-26 定的）：选中之后**等实时会话备好**再落笔（按会话的状态等，
 /// 不按固定的时间）——这是「稳定下来的笔」（判据：手机 ≤ 50 ms、Windows ≤ 33 ms）。不等的（选中 4 帧后落笔）是
 /// 「刚选中工具后的第一笔」（7b 的判据：手机 ≤ 100 ms、Windows ≤ 50 ms）
+/// 缓存现在多大（MB）：预算、总量、画笔覆盖率、其中画笔工具指着的组件留着的那几块（7b 第四段，办法 1）
+Map<String, Object?> _cacheStats() {
+  final cache = c.read(renderCacheProvider);
+  double mb(int b) => _r(b / (1 << 20));
+  return {
+    'budgetMb': mb(cache.budgetBytes),
+    'mb': mb(cache.bytes),
+    'coverageMb': mb(cache.bytesOf(CacheKind.coverage)),
+    'heldMb': mb(cache.heldCoverageBytes),
+  };
+}
+
 Future<Map<String, Object?>> s7Stroke(
   S7Tool tool, {
   required double seconds,
@@ -361,6 +373,7 @@ Future<Map<String, Object?>> s7Stroke(
   final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
   final tip0 = vpn.debugTipBlockMs.length;
   final readyAtDown = vpn.debugLiveReady;
+  final cacheAtDown = _cacheStats();
   vpn.debugLastPromotionMs = null;
   final synth = await _synthStroke(pos, n);
   final up = synth.up;
@@ -408,6 +421,7 @@ Future<Map<String, Object?>> s7Stroke(
   return {
     'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed, 'armWaitMs': _s7ArmWaitMs,
     'waitReady': waitReady, 'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
+    'cacheAtDown': cacheAtDown,
     'release': {for (final k in ['frames', 'maxFrame', 'maxTotal']) k: release[k]},
     'promotionMs': vpn.debugLastPromotionMs == null ? null : _r(vpn.debugLastPromotionMs!),
     'areaPx': '${area.width.round()}x${area.height.round()}',
@@ -536,6 +550,9 @@ Future<Map<String, Object?>> s7StrokeAfterPan() => scenario('s7_stroke_after_pan
 /// 连画 [count] 笔：每笔 0.3 s、间隔 150 ms，落点各不相同。每一笔：松手 → 包含它的画面上屏
 Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix = ''}) =>
     scenario('s7_multi_${tool.name}_x$count$suffix${_profiling ? '_prof' : ''}', () async {
+  final vpn0 = c.read(viewportRenderProvider.notifier);
+  final ev0 = vpn0.debugSelEvents.length;
+  final armAt = monotonicNow();
   final arm = await _armTool(tool, localIndex: 1);
   if (arm == null) return {'error': 'overlay not found'};
   final paint = arm.paint, area = arm.area, local = arm.local;
@@ -571,8 +588,10 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   final tip0 = vpn.debugTipBlockMs.length;
   final t0 = _now();
   final allAt = <List<int>>[];
+  final readyAtDown = <bool>[];
   for (var k = 0; k < count; k++) {
     cur = k;
+    readyAtDown.add(vpn.debugLiveReady);
     final synth = await _synthStroke((i) => pos(k, i), n, pointer: 20 + k);
     ups.add(synth.up);
     allAt.add(synth.at);
@@ -602,8 +621,28 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   }
   final fs = frameStats(t0, tAll);
   _disarmTool(arm.toolBefore);
+  // 选中的局部调整的覆盖率备料（7b 第四段，你的第 3 条）：从选中到第一次做完多久；每次松手（实时那一档结束）之后
+  // 停着的备料多久接着做
+  final ev = vpn.debugSelEvents.skip(ev0).toList();
+  int ms(Duration d) => (d - armAt).inMilliseconds;
+  final doneAt = [for (final e in ev) if (e.$1 == 'done') ms(e.$2)];
+  final upToLiveEnd = <int>[], liveEndToResume = <int?>[];
+  for (var i = 0; i < ev.length; i++) {
+    if (ev[i].$1 == 'up') {
+      final end = ev.skip(i).where((e) => e.$1 == 'liveEnd').firstOrNull;
+      if (end != null) upToLiveEnd.add((end.$2 - ev[i].$2).inMilliseconds);
+    }
+    if (ev[i].$1 == 'liveEnd') {
+      final next = ev.skip(i + 1).where((e) => e.$1 != 'done').firstOrNull;
+      liveEndToResume.add(next != null && next.$1 == 'resume' ? (next.$2 - ev[i].$2).inMilliseconds : null);
+    }
+  }
+  final readyFrom = readyAtDown.indexOf(true);
   return {
     'tool': tool.name, 'strokes': count, 'committed': countOf(c.read(documentProvider).doc) - base,
+    'selDoneMs': doneAt, 'selEvents': [for (final e in ev) '${e.$1}@${ms(e.$2)}'],
+    'upToLiveEndMs': upToLiveEnd, 'liveEndToResumeMs': liveEndToResume,
+    'readyAtDown': readyAtDown, 'readyFromStroke': readyFrom < 0 ? null : readyFrom + 1,
     'upToOnScreenMs': perStroke,
     'upToOnScreen_p50': _r(_pct([for (final v in perStroke) if (v != null) v.toDouble()], .5)),
     'upToOnScreen_max': perStroke.whereType<int>().fold<int>(0, math.max),

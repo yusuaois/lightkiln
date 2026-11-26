@@ -480,6 +480,54 @@ void main() {
     expect(pinned, [2, 3, 4, 5], reason: '最近的 4 块（4 KB = 预算的 1/4）');
   });
 
+  test('画笔工具指着的组件（7b 第四段，办法 1）：视口范围里每个矩形的最新一版不算进 1/4 的线；旧版本、范围外照旧', () {
+    final c = cache(budget: 16 * _kb);
+    const frame = 7, a = 1, b = 2;
+    final s = [for (var i = 0; i < 5; i++) _stroke('s$i')];
+    TileRect at(int i) => TileRect(100 * i, 0, 100 * i + 16, 16);
+    // a 的 6 块（各 1 KB）：1/4 的线是 4 KB，只钉得住最近的 4 块
+    for (var i = 0; i < 6; i++) {
+      c.putCoverage(i, frame, a, at(i), s.sublist(0, 2), _tile(), total: 2);
+    }
+    c.putCoverage(50, frame, b, at(0), s.sublist(0, 2), _tile(), total: 2);
+    c.markPainting([a]);
+    List<int> pinned() => [
+      for (final k in [0, 1, 2, 3, 4, 5, 6, 50])
+        if (c.priorityOf(CacheKind.coverage, k) == CachePriority.pinned) k,
+    ];
+    expect(pinned(), [2, 3, 4, 5]);
+    // 视口要用的范围盖住最老的两块：它们留着，不占线（最近的 4 块照样钉住）
+    c.holdCoverage(#v, frameKey: frame, rect: const TileRect(0, 0, 200, 16), lineages: [a]);
+    expect(pinned(), [0, 1, 2, 3, 4, 5]);
+    expect(c.debugHeldCoverage, {0, 1});
+    // 同一个矩形上的新一版：留的是新的，旧的按原来的规矩（最近的 4 块里没有它了）
+    c.putCoverage(6, frame, a, at(0), s.sublist(0, 3), _tile(), total: 3);
+    expect(c.debugHeldCoverage, {6, 1});
+    expect(c.priorityOf(CacheKind.coverage, 0), CachePriority.normal);
+    // 缓存满了：让位的是别的条目，留着的块都还在；另一个组件（b）、另一层上的不受影响
+    c.putCoverage(60, frame + 1, a, at(0), s.sublist(0, 2), _tile(), total: 3);
+    expect(c.debugHeldCoverage, {6, 1});
+    for (var i = 100; i < 140; i++) {
+      c.put(CacheKind.finalTile, i, _tile());
+    }
+    expect(c.contains(CacheKind.coverage, 6), isTrue);
+    expect(c.contains(CacheKind.coverage, 1), isTrue);
+    expect(c.contains(CacheKind.coverage, 50), isFalse, reason: '不在画的组件的块最先走');
+    // 撤掉之后回到 1/4 的线
+    c.releaseCoverageHold(#v);
+    expect(c.debugHeldCoverage, isEmpty);
+    final p = [
+      for (final k in [1, 2, 3, 4, 5, 6])
+        if (c.priorityOf(CacheKind.coverage, k) == CachePriority.pinned) k,
+    ];
+    expect(p.length, lessThanOrEqualTo(4));
+    // 清空时一起撤掉
+    c.holdCoverage(#v, frameKey: frame, rect: const TileRect(0, 0, 200, 16), lineages: [a]);
+    c.clear();
+    c.putCoverage(0, frame, a, at(0), s.sublist(0, 2), _tile(), total: 2);
+    expect(c.debugHeldCoverage, isEmpty);
+  });
+
   test('覆盖率：同一个矩形的版本加起来不超过预算的 1/4，最新的一个总是留着', () {
     // 一块 1 KB。预算 16 KB：1/4 是 4 KB，按个数留（最近 2 个 + 2 个锚点）；8 KB：1/4 是 2 KB，只留得下最近两个；
     // 4 KB：1/4 正好一块，只留最新的

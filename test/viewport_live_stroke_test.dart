@@ -625,4 +625,53 @@ void main() {
       await h.dispose();
     }
   });
+
+  test('⑭ 落笔时空闲的备料不取消：停在检查点上，松手之后接着；画笔工具指着时备好的那一块留着', () async {
+    addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+    for (final fit in [false, true]) {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      final cache = h.container.read(renderCacheProvider);
+      cache.clear();
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      // 把渲染拖长：落笔时备料还在做
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 30));
+      final cancels = h.notifier.debugSelCancels;
+      h.container.read(selectedLocalIdProvider.notifier).set(_local);
+      expect(await _until(() => h.notifier.debugSelBusy > 0), isTrue);
+      final p = h.notifier.liveStart(intent);
+      final s1 = walk(41, fit ? 1.6 : zoom, id: 's_hold');
+      await paint(h, s1, const [1, 12, 30, 60], p, on: doc, where: '⑭ 备料停着（fit=$fit）');
+      expect(h.notifier.debugSelBusy, greaterThan(0), reason: '涂抹期间备料停着，没有结束（fit=$fit）');
+      expect(h.notifier.debugSelCancels, cancels, reason: '落笔不取消备料（fit=$fit）');
+      DocRenderExecutor.debugStepDelay = null;
+      final f1 = strokeCommitted(s1);
+      final d1 = p.apply(doc, f1);
+      h.notifier.liveCommit(f1);
+      h.setDoc(d1);
+      await h.quiet(what: '提交');
+      expect(h.notifier.debugSelCancels, cancels, reason: '提交只改了文档：备料做完、按新的文档补，不作废（fit=$fit）');
+      expect(h.notifier.debugSelBusy, 0);
+      expect(h.notifier.debugLiveReady, isTrue, reason: '备料做完、会话又备好了（fit=$fit）');
+      expect(cache.debugHeldCoverage, isNotEmpty, reason: '画笔工具指着：备好的那一块留着（fit=$fit）');
+      await h.expectShowsCurrent('⑭ 提交之后（fit=$fit）');
+      // 画笔工具收起来：不再留
+      h.notifier.liveArm(null);
+      await h.quiet(what: '收起画笔');
+      expect(cache.debugHeldCoverage, isEmpty, reason: 'fit=$fit');
+      // 画笔工具指着、再取消选中（切到别的工具）：同样撤掉
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '又指着');
+      expect(cache.debugHeldCoverage, isNotEmpty, reason: 'fit=$fit');
+      h.container.read(selectedLocalIdProvider.notifier).set(null);
+      await h.quiet(what: '取消选中');
+      expect(cache.debugHeldCoverage, isEmpty, reason: '取消选中之后不再留（fit=$fit）');
+      await h.dispose();
+    }
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }

@@ -488,7 +488,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   int _selBusy = 0;
 
   /// 进行中的那一次是给什么备的（文档、局部调整、层、tile）和它的代数：同样的请求不重来
-  ({EditDocument doc, NodeId local, int lod, List<TileId> tiles, int? maskLod, int gen})? _selJob;
+  ({EditDocument doc, NodeId local, int lod, List<TileId> tiles, int? maskLod, bool hold, int gen})? _selJob;
+
+  /// 进行中的那一次是上一份文档的（只是文档变了：它画的仍是正确的内容，作废的话已经画了的几十笔白画）：做完之后
+  /// 按现在的文档再来一次（多半只补画新的那一笔）
+  bool _selRerun = false;
 
   bool _comparing() =>
       ref.read(compareBypassProvider) || ref.read(compareViewModeProvider) == CompareViewMode.hold;
@@ -560,7 +564,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (identical(next, prev)) return;
       _docGen++;
       _prefetchGen++;
-      _selGen++;
+      // 选中的局部调整的覆盖率备料：只有几何变了才作废（别的修改之后它画的仍是对的内容，做完按新的文档补，
+      // [_armSelectedCoverage]）
+      if (next == null || prev == null || next.chain != prev.chain) _selGen++;
       // 输出的几何变了：tile 的位置对不上新的画面，不能留着。按住对比原图 / 松开：要马上看到另一份
       // 文档，不能让这一份的 tile 盖在上面等新的画出来
       final placed = _placedDoc;
@@ -1511,6 +1517,22 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   int debugTipBlocks = 0;
   final debugTipBlockMs = <double>[];
 
+  /// 测试：选中的局部调整的覆盖率备料开始了几次、作废了几次（[_armSelectedCoverage]），现在有几个没结束
+  @visibleForTesting
+  int debugSelJobs = 0;
+  @visibleForTesting
+  int debugSelCancels = 0;
+  @visibleForTesting
+  int get debugSelBusy => _selBusy;
+
+  /// 性能脚本：覆盖率备料的事件（开始、停过之后接着做、做完、作废）和实时会话那一档结束（松手 / 放弃之后）的时刻
+  final debugSelEvents = <(String, Duration)>[];
+
+  void _selEvent(String what) {
+    if (debugSelEvents.length >= 512) debugSelEvents.removeRange(0, 256);
+    debugSelEvents.add((what, monotonicNow()));
+  }
+
   /// 测试：交上来的点都已经算进画面了（没有等着算的那一笔、没有在算的一帧）
   @visibleForTesting
   bool get debugLiveSettled => !_liveBusy && !_liveFrameQueued && _liveStroke == null;
@@ -1553,8 +1575,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _lastLiveStroke = null;
     debugLiveShownPoints = 0;
     _liveTicket ??= _scheduler.begin(RenderLane.live);
-    // 空闲时的覆盖率备料（[_armSelectedCoverage]）不和这一笔抢：取消，晋升之后空闲了再接着
-    _selGen++;
+    // 空闲时的覆盖率备料（[_armSelectedCoverage]）不和这一笔抢，但也不取消（7b 第四段，办法 1）：它在整图预览那一档，
+    // 实时会话那一档开着的时候停在下一个检查点上（已经画好的那几段留着），松手 / 放弃之后接着
     _dropKeptMask(unless: intent.mask?.local);
     final wait = _promoting;
     if (wait != null) {
@@ -1618,6 +1640,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     // 这一笔的那一档留到晋升完（下一笔落笔时另登记它自己的）
     final ticket = _liveTicket;
     _liveTicket = null;
+    _selEvent('up');
     () async {
       LivePromotion? effect, mask;
       final sw = Stopwatch()..start();
@@ -1655,6 +1678,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           g.close();
           _liveWork--;
           ticket?.end();
+          _selEvent('liveEnd');
         }
 
         if (stores.isEmpty || _disposed) {
@@ -2127,11 +2151,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final src = ref.read(previewSourceProvider);
     if (selected == null || shaders == null || doc == null || src == null) {
       _selGen++;
+      ref.read(renderCacheProvider).releaseCoverageHold();
       return;
     }
     final local = doc.locals.where((l) => l.id == selected).firstOrNull;
     if (local == null || !local.components.any((c) => c is BrushComponent)) {
       _selGen++;
+      ref.read(renderCacheProvider).releaseCoverageHold();
       return;
     }
     // 涂抹中、晋升中不备（落笔时取消了，晋升完再来）
@@ -2140,25 +2166,43 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     // 层上。跟着粗一层走的话，拖动途中每一批都按「正在画的」（钉住）存一块松手之后用不上的覆盖率
     final t = _target(coarse: false);
     final lod = t?.lod ?? baseLodFor(doc, dragging: false);
+    // 放大时只备可见区域（7b 第四段：外加一圈时每次停稳之后要画的面积大约 2.8 倍，平移回看慢约 10 ms；笔走出可见区域时
+    // 在笔尖周围备块，那一段由笔迹兜底给第一帧），适应窗口时整幅
     final tiles = (t?.visible ?? DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, lod).tiles).toList();
+    // 画笔工具指着这个局部调整：备好的那一块在缓存里留着（[TileCache.holdCoverage]）
+    final hold = _armIntent?.placement.local == selected;
+    final cache = ref.read(renderCacheProvider);
+    if (!hold) cache.releaseCoverageHold();
     // 蒙版提示的实时会话在它自己的那一层上读覆盖率：画笔工具指着这个局部调整、带着蒙版提示时那一层也备
     final m = _armIntent?.mask;
-    final mask = m != null && m.local == selected && _armIntent?.placement.local == selected ? m : null;
+    final mask = m != null && m.local == selected && hold ? m : null;
+    if (mask == null) cache.releaseCoverageHold(_kMaskHold);
     // 同样的一次还在进行（一批 tile 画完、基层出了一帧都会来叫一次）：不重来
     final job = _selJob;
     if (job != null &&
         job.gen == _selGen &&
-        identical(job.doc, doc) &&
         job.local == selected &&
         job.lod == lod &&
         job.maskLod == mask?.lod &&
+        job.hold == hold &&
         listEquals(job.tiles, tiles)) {
+      // 只是文档变了：让它做完，之后按现在的文档补（[_selRerun]）
+      if (!identical(job.doc, doc)) _selRerun = true;
       return;
     }
     final gen = ++_selGen;
-    _selJob = (doc: doc, local: selected, lod: lod, tiles: tiles, maskLod: mask?.lod, gen: gen);
+    _selRerun = false;
+    _selJob = (doc: doc, local: selected, lod: lod, tiles: tiles, maskLod: mask?.lod, hold: hold, gen: gen);
+    debugSelJobs++;
+    _selEvent('start');
     _selBusy++;
     final ticket = _scheduler.begin(RenderLane.preview);
+    // 性能脚本：停在检查点上之后什么时候接着做（松手之后多久）
+    Future<void>? pause() {
+      final w = ticket.pause();
+      return w?.then((_) => _selEvent('resume'));
+    }
+
     () async {
       try {
         // 先排队：可见的一批刚到齐时由它叫起来的，等显示那一批的帧走了再开始
@@ -2171,10 +2215,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             source: CanonicalSource(t?.src ?? src, doc.source),
             outputLod: lod,
             isCancelled: () => _disposed || gen != _selGen,
-            pause: ticket.pause,
+            pause: pause,
           ),
           tiles,
           selected,
+          holdSlot: hold ? _kViewHold : null,
         );
         if (mask != null && !_disposed && gen == _selGen) {
           await _executorFor(shaders).prewarmCoverage(
@@ -2185,23 +2230,38 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
               source: CanonicalSource(src, doc.source),
               outputLod: mask.lod,
               isCancelled: () => _disposed || gen != _selGen,
-              pause: ticket.pause,
+              pause: pause,
             ),
             DocRenderExecutor.outputLayer(doc, DocPurpose.maskView, mask.lod).tiles,
             selected,
+            holdSlot: _kMaskHold,
           );
         }
+        if (!_disposed && gen == _selGen) _selEvent('done');
       } on DocRenderCancelled {
         // 作废了
+        debugSelCancels++;
+        _selEvent('cancel');
       } catch (e) {
         debugPrint('[ViewportRender] coverage prewarm failed: $e');
       } finally {
         ticket.end();
         _selBusy--;
-        if (_selJob?.gen == gen) _selJob = null;
+        if (_selJob?.gen == gen) {
+          _selJob = null;
+          if (_selRerun) {
+            _selRerun = false;
+            if (!_disposed) _armSelectedCoverage();
+          }
+        }
       }
     }();
   }
+
+  /// [holdCoverage] 的两个槽：视口的效果、蒙版提示
+  static const _kViewHold = #viewportCoverageHold;
+  static const _kMaskHold = #maskCoverageHold;
+
 
   /// 预加载（最低的优先级，见类的说明）。[gen] 不是当前的一代、开始交互、有可见的渲染要做时在检查点结束
   Future<void> _prefetch(int gen) async {

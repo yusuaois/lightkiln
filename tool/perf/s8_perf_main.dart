@@ -55,6 +55,8 @@ import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart' show debugPassTrace;
 import 'package:e4pix/render/graph/v2/doc_executor.dart' show LiveSession;
+import 'package:e4pix/render/tiles/tile_cache.dart' show CacheKind;
+import 'package:e4pix/utils/monotonic.dart';
 import 'package:e4pix/retouch/retouch_overlay.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/debug/debug_log_service.dart';
@@ -168,6 +170,9 @@ final bool _heal40 = (_cfg['heal40'] as bool?) ?? const bool.fromEnvironment('S8
 
 /// `"panOnly": true`：照常打开 N 笔的文档，只跑「连续平移到新区域」（[sPanNew]）
 final bool _panOnly = (_cfg['panOnly'] as bool?) ?? false;
+
+/// 原场景前让画笔工具指着局部调整：`"on"` / `"off"`（蒙版提示开 / 关），null = 不（7b 第四段）
+final String? _armLocal = _cfg['armLocal'] as String?;
 
 List<RetouchItem> _heal40Strokes(int sw, int sh) {
   final r = SyntheticRng(77);
@@ -1280,6 +1285,14 @@ Future<void> runFor(String label) async {
     return;
   }
   final skip = _skip.split(',').where((e) => e.isNotEmpty).toSet();
+  // 7b 第四段：原场景前先让画笔工具指着第一个带画笔的局部调整（`"armLocal": "on"` 蒙版提示开、`"off"` 关），
+  // 量画笔工具指着时缓存里留着的覆盖率对平移回看、撤销、滑块拖回来的影响
+  if (_armLocal != null && label != 'empty') {
+    final armed = await _armTool(S7Tool.local);
+    c.read(maskOverlayVisibleProvider.notifier).set(_armLocal == 'on');
+    await sleep(3000);
+    out({'n': label, 'event': 'armLocal', 'mask': _armLocal, 'armed': armed != null, 'cache': _cacheStats()});
+  }
   for (final (id, s) in [
     ('1', s1Static),
     ('4', s4Slider),

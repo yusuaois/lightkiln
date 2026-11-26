@@ -690,8 +690,11 @@ class DocRenderExecutor {
   /// 预加载（阶段 6 子步骤 h）：局部调整 [local] 的画笔组件在 [tiles] 合起来要读的那一块区域上的覆盖率，画好放进
   /// 缓存，并把这些组件记成「正在画的」（它们的覆盖率最后淘汰）。用户选中一个带画笔的局部调整时调用：之后在它
   /// 上面画的第一笔只补画那一笔，不用先把它已有的笔画重画一遍（缓存紧的时候不在画的组件的覆盖率最先淘汰）。
-  /// [local] 没有画笔组件、没有缓存时什么都不做
-  Future<void> prewarmCoverage(DocRenderRequest req, Iterable<TileId> tiles, NodeId local) async {
+  /// [local] 没有画笔组件、没有缓存时什么都不做。
+  ///
+  /// [holdSlot]：画笔工具指着这个局部调整时给（视口的效果、蒙版提示各一个槽）：这一块的最新一版在缓存里不受
+  /// 「正在画的组件至多四分之一预算」的线限制（[TileCache.holdCoverage]），落笔时它在手上
+  Future<void> prewarmCoverage(DocRenderRequest req, Iterable<TileId> tiles, NodeId local, {Object? holdSlot}) async {
     if (cache == null || !req.purpose.spec.tiles) return;
     final p = await _prepare(req, cache: cache);
     final run = p.run;
@@ -719,9 +722,18 @@ class DocRenderExecutor {
       }
       // 这个局部调整的画笔组件一起记成「正在画的」（一个一个记的话后记的顶掉先记的）
       cache!.markPainting([for (final c in brushes) coverageLineage(c)]);
+      final abs = region.shift(run._covBounds.left, run._covBounds.top);
+      if (holdSlot != null) {
+        cache!.holdCoverage(
+          holdSlot,
+          frameKey: contentKey(['covFrame', ...TileKeyer.frameKeyOf(run.canonFrame)]),
+          rect: abs,
+          lineages: [for (final c in brushes) coverageLineage(c)],
+        );
+      }
       for (final c in brushes) {
         await run.step();
-        final cov = await run._coverageOn(c, region.shift(run._covBounds.left, run._covBounds.top));
+        final cov = await run._coverageOn(c, abs);
         cov.image.dispose();
       }
     } finally {
