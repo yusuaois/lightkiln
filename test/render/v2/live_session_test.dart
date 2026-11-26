@@ -249,6 +249,8 @@ void main() {
     int checkEvery = 9,
     bool expectRebase = false,
     void Function(LiveSession s)? afterFrames,
+    bool dropCoverage = false,
+    Future<void> Function(int frame, LiveSession s)? onFrame,
   }) async {
     final put = apply ?? _into();
     final cache = newCache();
@@ -270,6 +272,8 @@ void main() {
       }
     }
     final rects = screen.targets.keys.toList();
+    // 落笔前缓存里没有这个组件已提交的覆盖率（手机上缓存满了时的情形）：清掉缓存，检查点由会话现算
+    if (dropCoverage) cache.clear();
     final session = await ex.beginLive(req(base, lod), apply: put, targets: liveTargets);
     expect(session.affects, isTrue, reason: '$name：这一笔应当影响画面');
     expect(session.rebases, expectRebase, reason: '$name：渲染图的结构${expectRebase ? '应当' : '不应当'}变');
@@ -282,6 +286,7 @@ void main() {
         have = math.min(n, have + 1 + r.nextInt(5));
         screen.show(await session.update(_prefix(stroke, have)));
         frame++;
+        await onFrame?.call(frame, session);
         if (frame % checkEvery == 0 && have < n) {
           // ② 途中的帧 ≡「文档 + 这一笔的前缀」的冷渲染
           expectSame(
@@ -308,6 +313,7 @@ void main() {
       for (final e in promo.finals.entries) {
         expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '$name：晋升的 ${e.key} ≠ 冷渲染');
       }
+      // 清过缓存的（dropCoverage）：没有被这一笔碰到、键也没有变的目标不由晋升放进缓存，它们要重新渲染——只比像素
       final runsBefore = Map.of(ex.debugNodeRuns);
       final strokesBefore = ex.debugStrokesDrawn;
       final after = <TileRect, Uint8List>{};
@@ -325,13 +331,15 @@ void main() {
           tiles[id]!.image.dispose();
         }
       }
-      expect(ex.debugNodeRuns, runsBefore, reason: '$name：晋升之后渲染提交后的文档，不该再执行任何节点');
-      expect(ex.debugStrokesDrawn, strokesBefore, reason: '$name：晋升之后不该再画笔画');
+      if (!dropCoverage) {
+        expect(ex.debugNodeRuns, runsBefore, reason: '$name：晋升之后渲染提交后的文档，不该再执行任何节点');
+        expect(ex.debugStrokesDrawn, strokesBefore, reason: '$name：晋升之后不该再画笔画');
+      }
       expectSame(after, want, '$name，晋升之后带缓存渲染');
       promo.dispose();
 
       // 覆盖率也晋升了：改这个局部调整的数量，warp 的结果、组件的覆盖率都还在，只剩 local_apply（和锐化）
-      if (!whole && committed.localById(_local) != null) {
+      if (!whole && !dropCoverage && committed.localById(_local) != null) {
         final tweaked = committed.updateLocal(_local, (l) => l.copyWith(amount: 0.6));
         final before = Map.of(ex.debugNodeRuns);
         final drawn = ex.debugStrokesDrawn;
@@ -539,6 +547,36 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 30)));
     }
 
+    // 7b 后半段的 a：落笔前缓存里没有整块的已提交覆盖率——会话不等它，后台画；画好之前每帧在补丁要读的那一小块上
+    // 现画（碰到它的已提交笔画 + 这一笔），第 6 帧之后等后台画好，下一帧换过去。换之前、换之后的帧都 ≡ 冷渲染
+    Future<void> awaitFullAt6(int frame, LiveSession s) async {
+      if (frame == 6) {
+        expect(s.coverageReady, isNotNull, reason: '缓存里没有已提交的覆盖率，会话应当在后台画');
+        await s.coverageReady;
+      }
+    }
+
+    void swapped(LiveSession s) {
+      expect(s.debugPartialCoverage, greaterThan(0), reason: '换过去之前应当按小块现画过');
+      expect(s.debugCoverageSwaps, 1, reason: '后台画好的整块应当换过去一次');
+    }
+
+    for (final (name, lod, whole) in [('tile L0', 0, false), ('基层 L1', 1, true)]) {
+      test('落笔前缓存里没有已提交的覆盖率（$name）：先按小块现画，后台画好的整块换过去，前后都 ≡ 冷渲染', () async {
+        await scenario(
+          '覆盖率后台备 $name',
+          base: whole ? rich() : docs['locals']!,
+          stroke: _walk(51 + lod, Vec2(cx - 60, cy + 10), points: 70, radius: 18),
+          lod: lod,
+          whole: whole,
+          checkEvery: 3,
+          dropCoverage: true,
+          onFrame: awaitFullAt6,
+          afterFrames: swapped,
+        );
+      }, timeout: const Timeout(Duration(minutes: 30)));
+    }
+
     test('笔画伸到目标之外（目标只是一部分 tile）：目标上的画面照样 ≡ 冷渲染', () async {
       await scenario(
         '伸出目标',
@@ -628,12 +666,15 @@ void main() {
       int lod, {
       bool expectRebase = false,
       void Function(LiveSession s)? afterCommit,
+      bool dropCoverage = false,
+      Future<void> Function(int frame, LiveSession s)? onFrame,
     }) async {
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.maskView, lod).bounds;
       final first = await ex.render(req(base, lod, mask: _local));
       final screen = _Screen({layer: first.image});
+      if (dropCoverage) cache.clear();
       final session = await ex.beginLive(
         req(base, lod, mask: _local),
         apply: _into(),
@@ -648,6 +689,7 @@ void main() {
         while (have < n) {
           have = math.min(n, have + 1 + r.nextInt(5));
           screen.show(await session.update(_prefix(stroke, have)));
+          await onFrame?.call(frame + 1, session);
           if (++frame % 8 == 0 || have == n) {
             expectSame(
               await screen.pixels(),
@@ -697,6 +739,23 @@ void main() {
           expect(s.debugSettles, greaterThanOrEqualTo(2));
           expect(s.debugCellSettles, greaterThan(1));
           expect(s.debugWholeDetaches, 1);
+        },
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('落笔前缓存里没有已提交的覆盖率：蒙版提示的会话同样先按小块现画、后台画好再换过去，L1', () async {
+      await maskScenario(
+        '蒙版 覆盖率后台备 L1',
+        withLocals('crop'),
+        _walk(18, Vec2(cx - 70, cy - 10), points: 60, radius: 20),
+        1,
+        dropCoverage: true,
+        onFrame: (frame, s) async {
+          if (frame == 5) await s.coverageReady;
+        },
+        afterCommit: (s) {
+          expect(s.debugPartialCoverage, greaterThan(0));
+          expect(s.debugCoverageSwaps, 1);
         },
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
@@ -829,10 +888,13 @@ void main() {
       final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
       final tiles = await tilesOf(ex, base, 1, layer.tiles);
       final stroke = _walk(18, Vec2(cx - 60, cy), points: 60);
-      // 先开一次、放弃：进程里共用的东西（占位图……）不算泄漏
-      (await ex.beginLive(req(base, 1), apply: _into(), targets: [
+      // 先开一次、放弃：进程里共用的东西（占位图……）不算泄漏。这个组件已提交的覆盖率不在缓存里时会话在后台画，
+      // 放弃之后照样画完、放进缓存（下一笔用得上）：等它画完再量
+      final first = await ex.beginLive(req(base, 1), apply: _into(), targets: [
         for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
-      ])).cancel();
+      ]);
+      first.cancel();
+      await first.coverageReady;
       final entries = cache.length, bytes = cache.bytes;
       final live = LiveImages();
       try {

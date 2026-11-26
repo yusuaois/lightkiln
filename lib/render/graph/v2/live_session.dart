@@ -190,8 +190,19 @@ final class LiveSession {
   final bool _rebase;
   final List<_LiveTarget> _targets;
 
-  /// 这个组件已提交的覆盖率：规范层像素网格上 `rect` 那一块（盖住各个目标要读的区域）。null = 没有已提交的笔画
+  /// 这个组件已提交的覆盖率：规范层像素网格上 `rect` 那一块（盖住各个目标要读的区域）。null = 没有已提交的笔画，
+  /// 或者整块的还在后台画（[_fullCov]）
   ({ui.Image image, TileRect rect})? _baseCov;
+
+  /// 落笔前缓存里没有整块的已提交覆盖率（手机 N = 500 时缓存一直是满的，不在画的组件的覆盖率最先被挤掉）：会话在
+  /// 后台用落笔前的文档的执行状态画整块（照常进缓存，[_startFullCoverage]），不挡着备会话、不挡第一帧。画好之前每帧
+  /// 在补丁要读的那一小块上现画（[_liveCoverage]）；画好了下一帧换过去（[_fullReady]），两种画法逐位相同
+  Future<void>? _fullCov;
+  ({ui.Image image, TileRect rect})? _fullReady;
+
+  /// 后台画整块的已提交覆盖率的那一段；null = 不用画（缓存里有、没有已提交的笔画）。调用方可以把调度的那一档留到
+  /// 它结束
+  Future<void>? get coverageReady => _fullCov;
 
   final LiveStrokeTracker _tracker;
 
@@ -256,6 +267,10 @@ final class LiveSession {
   /// 按格子另存了几格；松手时把几个目标整张另存了一次
   int debugCellSettles = 0;
   int debugWholeDetaches = 0;
+
+  /// 在补丁要读的那一小块上现画已提交覆盖率的次数；后台画好的整块换过来的次数（0 或 1）
+  int debugPartialCoverage = 0;
+  int debugCoverageSwaps = 0;
 
   /// 最近一帧的补丁矩形（测试用）
   List<TileRect> debugLastRects = const [];
@@ -584,42 +599,102 @@ final class LiveSession {
     final cin = run.keys.coverageInput(r);
     // 规范层像素网格上要画的那一块（null = 整幅）
     final abs = (cin ?? TileRect(0, 0, cb.width, cb.height)).shift(cb.left, cb.top);
+    // 后台画好的整块：从这一帧起换过去
+    final ready = _fullReady;
+    if (ready != null) {
+      _fullReady = null;
+      _baseCov?.image.dispose();
+      _baseCov = ready;
+      debugCoverageSwaps++;
+    }
     var base = _baseCov;
-    ({ui.Image image, TileRect rect})? extra;
+    var strokes = [stroke];
     final comp = _baseComp;
     if (comp != null && comp.strokes.isNotEmpty && (base == null || !base.rect.contains(abs))) {
-      // 备好的那一块没有盖住（笔画到了备好的区域的边上，极少）：单取这一块。照常等
-      extra = base = await _base.run._coverageOn(comp, abs);
+      // 整块的还没有画好（或者笔画到了它的边上，极少）：这一块上把碰到它的已提交笔画和这一笔一起从头画。与「在
+      // 整块上接着画这一笔」逐位相同：光栅化器按文档顺序合成，外包碰不到这一块的笔画在这里的贡献恰好是 0
+      // （[_Run._coverageOn] 按区域拼缓存的同一个道理）。不等、不进缓存
+      strokes = [..._base.run._strokesIn(comp, abs), stroke];
+      base = null;
+      debugPartialCoverage++;
     }
+    final cov = await _ex._raster.rasterize(
+      run.canonFrame,
+      strokes,
+      base: base?.image,
+      baseOrigin: base == null ? null : ui.Offset(base.rect.left.toDouble(), base.rect.top.toDouble()),
+      region: abs.toRect(),
+      deferred: true,
+    );
     try {
-      final cov = await _ex._raster.rasterize(
-        run.canonFrame,
-        [stroke],
-        base: base?.image,
-        baseOrigin: base == null ? null : ui.Offset(base.rect.left.toDouble(), base.rect.top.toDouble()),
-        region: abs.toRect(),
+      return await runGeometryWarp(
+        shaders: run.shaders,
+        chain: run.chain,
+        outputLod: run.k,
+        input: cov,
+        inputLayer: run._covFrame,
+        inputRect: cin,
+        outputRect: r,
+        mode: WarpMode.coverage,
+        supersample: run.supersample,
+        debugOutOfBounds: DocRenderExecutor.debugWarpOutOfBounds,
         deferred: true,
       );
-      try {
-        return await runGeometryWarp(
-          shaders: run.shaders,
-          chain: run.chain,
-          outputLod: run.k,
-          input: cov,
-          inputLayer: run._covFrame,
-          inputRect: cin,
-          outputRect: r,
-          mode: WarpMode.coverage,
-          supersample: run.supersample,
-          debugOutOfBounds: DocRenderExecutor.debugWarpOutOfBounds,
-          deferred: true,
-        );
-      } finally {
-        cov.dispose();
-      }
     } finally {
-      extra?.image.dispose();
+      cov.dispose();
     }
+  }
+
+  /// 缓存里正好有组件 [c] 在 [need]（规范层像素网格上）上的已提交覆盖率时取出来（一块包住 [need]、它画过的碰到
+  /// [need] 的笔画正好是现在碰到 [need] 的那些）：只查表，不光栅化。与 [_Run._coverageFromCache]「一块就够」的
+  /// 那条路同样的判断；拼不出整块时为 null（由 [_startFullCoverage] 在后台画）
+  static ({ui.Image image, TileRect rect})? _cachedCoverage(_Run run, BrushComponent c, TileRect need) {
+    final cache = run.cache;
+    if (cache == null || !run.checkpoints) return null;
+    final q = run._strokeQueryRect(need);
+    bool touches(Stroke s) {
+      final b = s.bounds;
+      return b != null && b.left <= q.right && b.right >= q.left && b.top <= q.bottom && b.bottom >= q.top;
+    }
+
+    final now = [for (final s in run._strokesIn(c, need)) if (touches(s)) s];
+    final frameKey = contentKey(['covFrame', ...TileKeyer.frameKeyOf(run.canonFrame)]);
+    for (final e in cache.coverageRegions(frameKey, DocRenderExecutor.coverageLineage(c))) {
+      if (!e.rect.contains(need)) continue;
+      final had = [for (final s in e.strokes) if (touches(s)) s];
+      if (had.length != now.length) continue;
+      var same = true;
+      for (var i = 0; i < had.length && same; i++) {
+        same = identical(had[i], now[i]) || had[i].fp == now[i].fp;
+      }
+      if (!same) continue;
+      final img = cache.get(CacheKind.coverage, e.key);
+      if (img != null) return (image: img, rect: e.rect);
+    }
+    return null;
+  }
+
+  /// 在后台画这个组件在 [region] 上的整块已提交覆盖率（落笔前的文档的执行状态：照常等、照常进缓存、检查点上照常
+  /// 让路和取消），画好了交给下一帧（[_fullReady]）
+  void _startFullCoverage(TileRect region) {
+    final comp = _baseComp!;
+    final brun = _base.run;
+    _fullCov = () async {
+      try {
+        await brun.step();
+        final r = await brun._coverageOn(comp, region);
+        if (_closed) {
+          r.image.dispose();
+        } else {
+          _fullReady = r;
+        }
+      } on DocRenderCancelled {
+        // 会话不要了
+      } catch (e) {
+        // 只是换一种画法：画不出来就一直按小块现画
+        debugPrint('[LiveSession] committed coverage not prepared: $e');
+      }
+    }();
   }
 
   // ── 并进目标 ──
@@ -878,11 +953,14 @@ final class LiveSession {
       }
       // 规范层的覆盖率：在落笔前那一块上补画这一笔、放进缓存（照常等；不挡着画面换上去）
       final c = comp, rg = region;
+      final full = _fullCov;
       if (c == null || rg == null) pc.run.disposeAll();
       final stored = c == null || rg == null
           ? Future<void>.value()
           : () async {
               try {
+                // 后台的整块还在画：等它（它进了缓存，下面只在它上面补画这一笔）
+                if (full != null) await full;
                 _ex.cache?.markPainting([DocRenderExecutor.coverageLineage(c)]);
                 (await pc.run._coverageOn(c, rg)).image.dispose();
               } on DocRenderCancelled {
@@ -936,8 +1014,18 @@ final class LiveSession {
     }
     _baseCov?.image.dispose();
     _baseCov = null;
-    _base.run.disposeAll();
     _live.run.disposeAll();
+    final full = _fullCov;
+    if (full == null) {
+      _base.run.disposeAll();
+    } else {
+      // 后台的整块还在用落笔前的执行状态：等它结束（取消了的话在下一个检查点上停）再释放
+      full.whenComplete(() {
+        _fullReady?.image.dispose();
+        _fullReady = null;
+        _base.run.disposeAll();
+      });
+    }
   }
 }
 

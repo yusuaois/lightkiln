@@ -805,16 +805,21 @@ class DocRenderExecutor {
           }
         }
       }
+      // 这个组件已提交的覆盖率：缓存里正好有整块时取出来；没有时不在这里画（手机 N = 500 上整幅要几百毫秒），会话在
+      // 后台画、画好之前每帧现画补丁要读的那一小块（7b 后半段的 a）
+      TileRect? fullRegion;
       if (liveNode != null && baseComp != null && baseComp.strokes.isNotEmpty && states.isNotEmpty) {
         final cb = lrun._covBounds;
         final region = LiveSession._coverageRegion(lrun, states) ?? cb;
         cache?.markPainting([coverageLineage(baseComp)]);
-        await brun.step();
-        baseCov = await brun._coverageOn(baseComp, region);
+        baseCov = LiveSession._cachedCoverage(brun, baseComp, region);
+        if (baseCov == null) fullRegion = region;
       }
       brun.heldBySession();
       lrun.heldBySession();
-      return LiveSession._(this, req, apply, base, live, liveNode, baseComp, rebase, states, baseCov);
+      final session = LiveSession._(this, req, apply, base, live, liveNode, baseComp, rebase, states, baseCov);
+      if (fullRegion != null) session._startFullCoverage(fullRegion);
+      return session;
     } catch (_) {
       baseCov?.image.dispose();
       for (final t in states) {

@@ -2016,6 +2016,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveWork++;
     // 排在整图预览那一档：可见的一批先画完。落笔了（[_LiveGroup.hurry]）就不再等
     final ticket = _scheduler.begin(RenderLane.preview);
+    // 会话在后台画已提交的覆盖率（[LiveSession.coverageReady]）：那一档和「还在备」的计数留到它画完
+    Future<void>? background;
     try {
       while (!g.urgent && !g.cancelled) {
         final wait = ticket.pause();
@@ -2036,6 +2038,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         apply: g.intent.placement.apply,
         targets: [for (final t in s.targets) LiveTarget(t.rect, image: t.image, key: t.key)],
       );
+      background = session.coverageReady;
       if (g.cancelled || _disposed) {
         session.cancel();
         return null;
@@ -2048,9 +2051,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       debugPrint('[ViewportRender] live session not prepared: $e');
       return null;
     } finally {
-      ticket.end();
       s.dispose();
-      _liveWork--;
+      void done() {
+        ticket.end();
+        _liveWork--;
+      }
+
+      background == null ? done() : background.whenComplete(done);
     }
   }
 
