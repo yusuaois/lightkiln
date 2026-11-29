@@ -1567,6 +1567,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   int debugLiveLateFrames = 0;
   int debugLiveShownPoints = 0;
 
+  /// 性能脚本（7b 第六段 b）：两个会话各自的 `update` 调了几次、提交了几个 pass、多少像素（`effect` / `mask`；后两项由
+  /// 性能脚本的 pass 钩子按 [debugLiveSlotNow] 记）。含拼整图的那一个（[LiveSession.debugAssembles] 另记）
+  final debugLiveWork = <String, List<int>>{'effect': [0, 0, 0], 'mask': [0, 0, 0]};
+
+  /// 性能脚本：现在在 `update` 里的是哪个会话（`effect` / `mask`），不在时为 null
+  static String? debugLiveSlotNow;
+
   /// 涂抹中的这一笔显示在画面上的图（归这里；换掉时帧之后释放）
   Map<TileId, ui.Image> _liveTiles = const {};
   ui.Image? _liveBaseImg;
@@ -1963,7 +1970,15 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           }
           continue;
         }
-        final o = await s.update(stroke);
+        final slotName = slot.isMask ? 'mask' : 'effect';
+        debugLiveWork[slotName]![0]++;
+        debugLiveSlotNow = slotName;
+        final LiveOverlay? o;
+        try {
+          o = await s.update(stroke);
+        } finally {
+          debugLiveSlotNow = null;
+        }
         if (o == null) continue;
         if (o.pending) {
           pending = true;

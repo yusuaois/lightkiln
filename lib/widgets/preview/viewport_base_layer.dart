@@ -12,6 +12,10 @@ class ViewportBaseLayer extends ConsumerStatefulWidget {
 
   @override
   ConsumerState<ViewportBaseLayer> createState() => _ViewportBaseLayerState();
+
+  /// 性能脚本（7b 第六段 b）：代替显示基层时的滤波（默认是 `RawImage` 的 `FilterQuality.medium`，缩小显示时要 mipmap）。
+  /// 量每帧换一张新的整图带来的 mipmap 生成；**开着时画面不同**，只给测量用
+  static FilterQuality? debugFilterQuality;
 }
 
 class _ViewportBaseLayerState extends ConsumerState<ViewportBaseLayer> {
@@ -55,6 +59,9 @@ class _ViewportBaseLayerState extends ConsumerState<ViewportBaseLayer> {
         ),
       );
     }
-    return SizedBox.expand(child: RawImage(image: base, fit: BoxFit.fill));
+    final q = ViewportBaseLayer.debugFilterQuality;
+    return SizedBox.expand(
+      child: q == null ? RawImage(image: base, fit: BoxFit.fill) : RawImage(image: base, fit: BoxFit.fill, filterQuality: q),
+    );
   }
 }

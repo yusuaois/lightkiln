@@ -246,6 +246,14 @@ final class LiveSession {
   @visibleForTesting
   static int? debugCellEdge;
 
+  /// 性能脚本（7b 第六段 b 的分项测量）：按格子定的目标（整层的基层、蒙版提示的整图）涂抹中不拼整图、不交给画面，
+  /// 量「每帧拼整图 + 换整图上屏」合起来的代价。**开着时涂抹中的画面不对**（松手照常），只给测量用
+  static bool debugNoAssemble = false;
+
+  /// 性能脚本：涂抹中每帧拼整图（按格子定的目标）的次数和像素数（所有会话合计）
+  static int debugAssembles = 0;
+  static int debugAssemblePixels = 0;
+
   static int get _cellEdge => debugCellEdge ?? kCellEdge;
 
   /// [r] 这么大的目标按格子定：一个 tile（连同锐化的 halo）不算
@@ -457,6 +465,11 @@ final class LiveSession {
     // 这一帧的补丁碰到的目标：底图盖上攒着的补丁（这一帧整块画过的不用：它的底图已经是这一帧的内容）
     for (final t in _targets) {
       if (t.underlay == null || fresh.contains(t) || !added.any((p) => p.rect.overlaps(t.rect))) continue;
+      if (_byCells(t.rect)) {
+        if (debugNoAssemble) continue;
+        debugAssembles++;
+        debugAssemblePixels += t.rect.area;
+      }
       final next = await _merge(t.rect, t.underlay, _patches, cells: t.cells);
       t.shown?.dispose();
       t.shown = next;
@@ -999,7 +1012,7 @@ final class LiveSession {
           debugCellSettles++;
           touched = true;
         }
-        if (touched) {
+        if (touched && !debugNoAssemble) {
           // 现在的整张图 = 底图 + 格子（与刚才「底图 + 格子 + 补丁」是同样的像素）
           final next = await _merge(t.rect, t.underlay, const [], cells: t.cells);
           t.shown?.dispose();

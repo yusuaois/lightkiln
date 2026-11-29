@@ -63,6 +63,7 @@ import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:e4pix/widgets/preview/viewport_base_layer.dart';
 
 import 's8_cache_stats.dart';
 import 'synthetic_doc.dart';
@@ -1373,7 +1374,16 @@ Future<void> main() async {
   c.listen(renderedPreviewGenerationProvider, (_, _) => _previewAt.add(_now()));
   SchedulerBinding.instance.addTimingsCallback(_timings.addAll);
   watchUiThread();
-  debugPassTrace = (what, t0, t1, w, h) => _passes.add((what, t0, t1, w, h));
+  debugPassTrace = (what, t0, t1, w, h) {
+    _passes.add((what, t0, t1, w, h));
+    // 7b 第六段 b：实时会话的 pass 按会话记
+    final slot = ViewportRenderNotifier.debugLiveSlotNow;
+    if (slot != null && !what.startsWith('strokes') && what != 'wait') {
+      final work = c.read(viewportRenderProvider.notifier).debugLiveWork[slot]!;
+      work[1]++;
+      work[2] += w * h;
+    }
+  };
   hookHistogram((doc) => _histAt.add((_now(), doc)));
   Timer.periodic(const Duration(milliseconds: 100), (_) {
     _rss.add((_now(), ProcessInfo.currentRss));

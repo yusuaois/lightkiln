@@ -21,7 +21,8 @@ final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 /// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / ready / prep / pan / fit / diff /
 /// afterpan）。diff、pan、afterpan 要点名才跑
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
-bool _s7Has(String k) => _s7Only.isEmpty ? k != 'diff' && k != 'pan' && k != 'afterpan' : _s7Only.contains(k);
+bool _s7Has(String k) =>
+    _s7Only.isEmpty ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep'}.contains(k) : _s7Only.contains(k);
 
 /// `"s7Geom": "none"`：不先旋转 90° + 拉直（默认与 S8 相同：先跑场景 5）
 final String _s7Geom = (_cfg['s7Geom'] as String?) ?? 's8';
@@ -398,6 +399,8 @@ Future<Map<String, Object?>> s7Stroke(
   final readyAtDown = vpn.debugLiveReady;
   final cacheAtDown = _cacheStats();
   final trace0 = vpn.debugTraceFrames;
+  final work0 = {for (final e in vpn.debugLiveWork.entries) e.key: List.of(e.value)};
+  final asm0 = LiveSession.debugAssembles, asmPx0 = LiveSession.debugAssemblePixels;
   vpn.debugLastPromotionMs = null;
   final synth = await _synthStroke(pos, n);
   final up = synth.up;
@@ -485,6 +488,166 @@ Future<Map<String, Object?>> s7Stroke(
       'upToPendingOnScreenMs': _onScreenMs(up, shownPending),
     },
     'workUpToFinal': work,
+    // 7b 第六段 b：两个会话各自 update 了几次、提交了几个 pass、多少 MP（含拼整图）；拼整图的次数和 MP；涂抹期间的工作
+    'liveWork': {
+      for (final e in vpn.debugLiveWork.entries)
+        e.key: [e.value[0] - work0[e.key]![0], e.value[1] - work0[e.key]![1], _r((e.value[2] - work0[e.key]![2]) / 1e6)],
+    },
+    'assembles': LiveSession.debugAssembles - asm0,
+    'assembleMP': _r((LiveSession.debugAssemblePixels - asmPx0) / 1e6),
+    'workDuring': workBetween(synth.down, up),
+  };
+});
+
+// ── 7b 第六段 b：适应窗口每帧的代价，分项 ──
+
+/// 适应窗口、等会话备好的一笔，按 [variant] 开关分项（`fitb` 点名才跑）：`n` 照常；`na` 整层的目标不拼整图、不换上屏
+/// （`LiveSession.debugNoAssemble`，画面不对）；`lf` 基层用 `FilterQuality.low` 显示（没有 mipmap，画面不同）。[mask]：蒙版提示开 / 关
+Future<Map<String, Object?>> s7FitVariant(bool mask, String variant) async {
+  c.read(maskOverlayVisibleProvider.notifier).set(mask);
+  LiveSession.debugNoAssemble = variant == 'na';
+  ViewportBaseLayer.debugFilterQuality = variant == 'lf' ? FilterQuality.low : null;
+  await frames(3);
+  try {
+    return await s7Stroke(S7Tool.local, seconds: 2, span: 0.7, waitReady: true, suffix: '_fitb_${mask ? 'm' : 'e'}_$variant');
+  } finally {
+    LiveSession.debugNoAssemble = false;
+    ViewportBaseLayer.debugFilterQuality = null;
+    await frames(3);
+  }
+}
+
+/// 一个 pass 在 GPU 上多久：画 [reps] 次，每次之后读回一个像素（Impeller 上 `toImage` 在提交时就返回）。返回中位数（ms）
+Future<double> _gpuMs(int reps, ui.Image? Function() make) async {
+  final ts = <double>[];
+  for (var i = 0; i < reps; i++) {
+    final sw = Stopwatch()..start();
+    final img = make();
+    if (img == null) return -1;
+    final rec = ui.PictureRecorder();
+    ui.Canvas(rec).drawImageRect(img, const Rect.fromLTWH(0, 0, 1, 1), const Rect.fromLTWH(0, 0, 1, 1), Paint());
+    final pic = rec.endRecording();
+    final one = pic.toImageSync(1, 1);
+    await one.toByteData();
+    ts.add(sw.elapsedMicroseconds / 1000);
+    one.dispose();
+    pic.dispose();
+    img.dispose();
+    await frames(1);
+  }
+  ts.sort();
+  return _r(ts[ts.length ~/ 2]);
+}
+
+/// 适应窗口：基层那一张整图（[w]×[h]）拼一次（逐字节拷贝，与 `LiveSession._merge` 同样的画法）、拷成新图后缩小显示
+/// （medium 要生成 mipmap / low 不要）在 GPU 上各多久。每样减去「1×1 的 pass + 读回」的往返
+Future<Map<String, Object?>> s7FitProbes() => scenario('s7_fit_gpu_probes', () async {
+  final base = c.read(viewportRenderProvider).base;
+  if (base == null) return {'error': 'no base'};
+  final w = base.width, h = base.height;
+  final vr = _viewerGlobalRect();
+  if (vr == null) return {'error': 'no viewer'};
+  final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+  final fit = math.min(vr.width * dpr / w, vr.height * dpr / h);
+  final sw = (w * fit).round(), sh = (h * fit).round();
+  final copy = Paint()
+    ..blendMode = BlendMode.src
+    ..filterQuality = FilterQuality.none;
+  ui.Image draw(int ow, int oh, void Function(Canvas c) f) {
+    final rec = ui.PictureRecorder();
+    f(Canvas(rec));
+    final pic = rec.endRecording();
+    final img = pic.toImageSync(ow, oh);
+    pic.dispose();
+    return img;
+  }
+
+  ui.Image assemble() => draw(w, h, (cv) => cv.drawImage(base, Offset.zero, copy));
+  ui.Image shownWith(FilterQuality q, {required bool fresh}) {
+    final src = fresh ? assemble() : base;
+    final img = draw(sw, sh, (cv) {
+      cv.drawImageRect(src, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+          Rect.fromLTWH(0, 0, sw.toDouble(), sh.toDouble()), Paint()..filterQuality = q);
+    });
+    if (fresh) src.dispose();
+    return img;
+  }
+
+  const reps = 15;
+  final rt = await _gpuMs(reps, () => draw(1, 1, (cv) => cv.drawRect(const Rect.fromLTWH(0, 0, 1, 1), Paint())));
+  final asm = await _gpuMs(reps, assemble);
+  final medFresh = await _gpuMs(reps, () => shownWith(FilterQuality.medium, fresh: true));
+  final lowFresh = await _gpuMs(reps, () => shownWith(FilterQuality.low, fresh: true));
+  final medSame = await _gpuMs(reps, () => shownWith(FilterQuality.medium, fresh: false));
+  final lowSame = await _gpuMs(reps, () => shownWith(FilterQuality.low, fresh: false));
+  return {
+    'layer': '${w}x$h', 'screen': '${sw}x$sh', 'roundTripMs': rt,
+    'assembleMs': asm, 'freshMediumMs': medFresh, 'freshLowMs': lowFresh, 'sameMediumMs': medSame, 'sameLowMs': lowSame,
+  };
+});
+
+/// Windows 适应窗口：选中工具时整层的覆盖率备料（缓存里的覆盖率先清掉）在栅格线程上占多久、分几次交出去。每 4 ms 往
+/// 栅格线程上送一个 1×1 的读回（`toImageSync` + `toByteData`），它等多久就是那一刻栅格线程上排着多少活
+Future<Map<String, Object?>> s7FitPrepOccupancy() => scenario('s7_fit_prep_occupancy', () async {
+  final cache = c.read(renderCacheProvider);
+  cache.clearKind(CacheKind.coverage);
+  await sleep(1500);
+  final vpn = c.read(viewportRenderProvider.notifier);
+  final pings = <(int, double)>[];
+  var stop = false;
+  Future<void> pinger() async {
+    while (!stop) {
+      final t = _now();
+      final rec = ui.PictureRecorder();
+      ui.Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 1, 1), Paint());
+      final pic = rec.endRecording();
+      final img = pic.toImageSync(1, 1);
+      await img.toByteData();
+      pings.add((t, (_now() - t) / 1000));
+      img.dispose();
+      pic.dispose();
+      await sleep(4);
+    }
+  }
+
+  final ping = pinger();
+  await sleep(300);
+  final armAt = monotonicNow();
+  final t0 = _now();
+  final arm = await _armTool(S7Tool.local);
+  if (arm == null) {
+    stop = true;
+    await ping;
+    return {'error': 'overlay not found'};
+  }
+  await waitFor(() => vpn.debugSelEvents.any((e) => e.$2 >= armAt && e.$1 == 'done'), timeoutMs: 30000);
+  final tDone = _now();
+  await sleep(400);
+  stop = true;
+  await ping;
+  final t1 = _now();
+  _disarmTool(arm.toolBefore);
+  final mine = [for (final p in pings) if (p.$1 >= t0) p];
+  final busy = mine.where((p) => p.$2 > 8).fold<double>(0, (a, p) => a + p.$2);
+  var rasters = 0, strokes = 0, hostUs = 0;
+  final sizes = <String>[];
+  for (final e in _passes) {
+    if (e.$2 < t0 || e.$2 > t1 || !e.$1.startsWith('strokes')) continue;
+    final n = [for (final m in RegExp(r'\d+').allMatches(e.$1)) int.parse(m.group(0)!)];
+    if (n.isEmpty || n[0] == 0) continue;
+    rasters++;
+    strokes += n[0];
+    hostUs += e.$3 - e.$2;
+    if (sizes.length < 12) sizes.add('${n[0]}s ${(e.$4 * e.$5 / 1e6).toStringAsFixed(1)}MP ${((e.$2 - t0) / 1000).round()}..${((e.$3 - t0) / 1000).round()}');
+  }
+  final ev = [for (final e in vpn.debugSelEvents) if (e.$2 >= armAt) '${e.$1}@${(e.$2 - armAt).inMilliseconds}'];
+  return {
+    'armToDoneMs': _r((tDone - t0) / 1000), 'selEvents': ev,
+    'strokeRasters': rasters, 'strokesDrawn': strokes, 'rasterHostMs': _r(hostUs / 1000), 'rasterFirst': sizes,
+    'pings': mine.length, 'pingMaxMs': mine.isEmpty ? null : _r(mine.map((p) => p.$2).reduce(math.max)),
+    'pingOver16': mine.where((p) => p.$2 > 16).length, 'pingBusyMs': _r(busy),
+    'pingTop': [for (final p in (List.of(mine)..sort((a, b) => b.$2.compareTo(a.$2))).take(8)) '${_r(p.$2)}@${((p.$1 - t0) / 1000).round()}'],
+    ...frameStats(t0, t1),
   };
 });
 
@@ -1558,6 +1721,27 @@ Future<void> runS7(String label) async {
     await run(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7));
     await sleep(1200);
     await run(s6UndoRedo);
+  }
+  if (_s7Has('fitb')) {
+    // 7b 第六段 b：适应窗口每帧的代价分项（每样两遍，交替）
+    await sleep(1200);
+    await run(s7FitProbes);
+    for (var rep = 0; rep < 2; rep++) {
+      for (final mask in [true, false]) {
+        for (final v in (_cfg['s7FitVariants'] as String? ?? 'n,na,lf').split(',')) {
+          await run(() => s7FitVariant(mask, v));
+          await sleep(1200);
+        }
+      }
+    }
+    await run(s7FitProbes);
+  }
+  if (_s7Has('fitprep')) {
+    await sleep(1200);
+    for (var rep = 0; rep < 3; rep++) {
+      await run(s7FitPrepOccupancy);
+      await sleep(1500);
+    }
   }
   if (_s7Has('ready')) {
     // 适应窗口：稳定下来的笔（等会话备好）、连着画的笔（只报：第 2–10 笔的落笔 → 第一帧）
