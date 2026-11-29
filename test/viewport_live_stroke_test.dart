@@ -452,7 +452,10 @@ void main() {
     await h.quiet(what: '备会话');
     final p = h.notifier.liveStart(intent);
     final s = walk(21, zoom);
-    for (final n in const [1, 15, 44, 60]) {
+    // 蒙版提示隔帧更新（7b 第六段 b）：隔过去的那一帧画面上留着上一帧的那一张（就是上一个前缀的结果），下一帧用最新的
+    // 点补上——这里每次都等到会话把欠着的补完（`liveFrame` 等到 `debugLiveSettled`），所以每一张 ≡ 这一次的前缀
+    final skips0 = h.notifier.debugMaskSkips;
+    for (final n in const [1, 15, 30, 44, 52, 60]) {
       final part = strokePrefix(s, n);
       h.notifier.liveUpdate(part);
       await h.liveFrame();
@@ -465,6 +468,7 @@ void main() {
         reason: '⑩ 前 $n 个点：实时的蒙版与冷渲染不同',
       );
     }
+    expect(h.notifier.debugMaskSkips - skips0, greaterThan(0), reason: '⑩ 蒙版提示应当隔帧更新');
     final fin = strokeCommitted(s);
     final committed = p.apply(doc, fin);
     h.notifier.liveCommit(fin);

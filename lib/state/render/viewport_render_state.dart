@@ -1574,6 +1574,18 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 性能脚本：现在在 `update` 里的是哪个会话（`effect` / `mask`），不在时为 null
   static String? debugLiveSlotNow;
 
+  /// 蒙版提示的会话隔帧更新（7b 第六段 b）：效果的会话出着真实结果时，蒙版提示每两帧更新一次（[_liveFrame]）。
+  /// 手机适应窗口、蒙版提示开着时，两个会话每帧都更新的话延迟 p50 34–35 ms（判据 33），蒙版提示关着时 24 ms。
+  /// 中途显示的每一张蒙版 ≡ 某个前缀的冷渲染；松手时 `commit` 用整笔补一帧，≡ 提交后的
+  static bool maskEveryOtherFrame = true;
+
+  /// 下一次 [_liveFrame] 跳过蒙版提示的会话；上一次跳过了、它还欠着最新的点
+  bool _skipMaskNext = false;
+  bool _maskOwed = false;
+
+  /// 测试：蒙版提示的会话被隔过去的帧数
+  int debugMaskSkips = 0;
+
   /// 涂抹中的这一笔显示在画面上的图（归这里；换掉时帧之后释放）
   Map<TileId, ui.Image> _liveTiles = const {};
   ui.Image? _liveBaseImg;
@@ -1664,6 +1676,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _strokeIntent = intent;
     _liveStroke = null;
     _lastLiveStroke = null;
+    _skipMaskNext = false;
+    _maskOwed = false;
     debugLiveShownPoints = 0;
     debugFeedbackShownPoints = 0;
     _strokeReal = false;
@@ -1955,10 +1969,22 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         }
       }
       var pending = false;
+      _maskOwed = false;
       for (final slot in slots) {
         // 还在开：等它（笔迹已经在画面上了）
         final s = slot.ready ?? await slot.session;
         if (s == null || g.cancelled || _disposed) continue;
+        if (slot.isMask && maskEveryOtherFrame && s.realShown) {
+          // 隔帧：效果的会话这一笔出着真实结果（效果是中性的时候蒙版提示是唯一的反馈，每帧都更新）
+          final eff = g.effect.ready;
+          final skip = _skipMaskNext && eff != null && eff.affects && eff.realShown;
+          _skipMaskNext = !skip;
+          if (skip) {
+            debugMaskSkips++;
+            _maskOwed = true;
+            continue;
+          }
+        }
         if (pendingOf(s)) {
           pending = true;
           // 备料等显示这一帧笔迹的那一帧提交之后再开始：不抢在它前面进 GPU 的队列
@@ -2016,6 +2042,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         o.dispose();
       }
       _liveBusy = false;
+      // 隔过去的蒙版提示欠着最新的点，而之后没有新的点（笔停着）：下一帧用同一笔补上（效果的会话那一帧没有变化，不出东西）
+      if (_maskOwed && _liveStroke == null && identical(_liveGroup, g)) _liveStroke = stroke;
       if (!_disposed && _strokeIntent != null && _liveStroke != null) _queueLiveFrame();
     }
   }

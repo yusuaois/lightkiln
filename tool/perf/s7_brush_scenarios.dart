@@ -401,6 +401,7 @@ Future<Map<String, Object?>> s7Stroke(
   final trace0 = vpn.debugTraceFrames;
   final work0 = {for (final e in vpn.debugLiveWork.entries) e.key: List.of(e.value)};
   final asm0 = LiveSession.debugAssembles, asmPx0 = LiveSession.debugAssemblePixels;
+  final skips0 = vpn.debugMaskSkips;
   vpn.debugLastPromotionMs = null;
   final synth = await _synthStroke(pos, n);
   final up = synth.up;
@@ -496,23 +497,27 @@ Future<Map<String, Object?>> s7Stroke(
     'assembles': LiveSession.debugAssembles - asm0,
     'assembleMP': _r((LiveSession.debugAssemblePixels - asmPx0) / 1e6),
     'workDuring': workBetween(synth.down, up),
+    'maskSkips': vpn.debugMaskSkips - skips0,
   };
 });
 
 // ── 7b 第六段 b：适应窗口每帧的代价，分项 ──
 
 /// 适应窗口、等会话备好的一笔，按 [variant] 开关分项（`fitb` 点名才跑）：`n` 照常；`na` 整层的目标不拼整图、不换上屏
-/// （`LiveSession.debugNoAssemble`，画面不对）；`lf` 基层用 `FilterQuality.low` 显示（没有 mipmap，画面不同）。[mask]：蒙版提示开 / 关
+/// （`LiveSession.debugNoAssemble`，画面不对）；`lf` 基层用 `FilterQuality.low` 显示（没有 mipmap，画面不同）；`nx` 蒙版提示
+/// 每帧都更新（隔帧之前的做法，`ViewportRenderNotifier.maskEveryOtherFrame` = false）。[mask]：蒙版提示开 / 关
 Future<Map<String, Object?>> s7FitVariant(bool mask, String variant) async {
   c.read(maskOverlayVisibleProvider.notifier).set(mask);
   LiveSession.debugNoAssemble = variant == 'na';
   ViewportBaseLayer.debugFilterQuality = variant == 'lf' ? FilterQuality.low : null;
+  ViewportRenderNotifier.maskEveryOtherFrame = variant != 'nx';
   await frames(3);
   try {
     return await s7Stroke(S7Tool.local, seconds: 2, span: 0.7, waitReady: true, suffix: '_fitb_${mask ? 'm' : 'e'}_$variant');
   } finally {
     LiveSession.debugNoAssemble = false;
     ViewportBaseLayer.debugFilterQuality = null;
+    ViewportRenderNotifier.maskEveryOtherFrame = true;
     await frames(3);
   }
 }
@@ -1728,7 +1733,7 @@ Future<void> runS7(String label) async {
     await run(s7FitProbes);
     for (var rep = 0; rep < 2; rep++) {
       for (final mask in [true, false]) {
-        for (final v in (_cfg['s7FitVariants'] as String? ?? 'n,na,lf').split(',')) {
+        for (final v in (_cfg['s7FitVariants'] as String? ?? (mask ? 'n,nx,na,lf' : 'n,na,lf')).split(',')) {
           await run(() => s7FitVariant(mask, v));
           await sleep(1200);
         }
