@@ -177,10 +177,13 @@ void main() {
     LiveSession.debugTipMargin = null;
     image.dispose();
   });
+  // 这里核对的是每一帧的真实结果：没备好时在 update 里等（笔迹兜底另有一组，见文件末尾）
+  setUp(() => LiveSession.debugWaitForCoverage = true);
   tearDown(() {
     LiveSession.debugSettleAfter = null;
     LiveSession.debugCellEdge = null;
     LiveSession.debugTipMargin = null;
+    LiveSession.debugWaitForCoverage = false;
   });
 
   TileCache newCache() => TileCache(budgetBytes: 512 << 20, availableMemory: () => null);
@@ -1109,6 +1112,72 @@ void main() {
       } finally {
         session.cancel();
         screen.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
+  group('笔迹兜底（7b 第四段）', () {
+    setUp(() => LiveSession.debugWaitForCoverage = false);
+
+    test('没备好：先出「没备好」，调用方叫了才备；备好之后的那一帧是到目前为止的整笔，之后每一帧 ≡ 冷渲染，晋升照常', () async {
+      for (final whole in [false, true]) {
+        final lod = whole ? 2 : 1;
+        final base = docs['locals']!;
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+        final screen = _Screen({});
+        if (whole) {
+          final r = await ex.render(req(base, lod));
+          screen.targets[layer.bounds] = r.image;
+        } else {
+          final tiles = await tilesOf(ex, base, lod, layer.tiles);
+          for (final e in tiles.entries) {
+            screen.targets[layer.rectOf(e.key)] = e.value.image;
+          }
+        }
+        final rects = screen.targets.keys.toList();
+        // 落笔前缓存里没有这个组件已提交的覆盖率
+        cache.clear();
+        final session = await ex.beginLive(
+          req(base, lod),
+          apply: _into(),
+          targets: [for (final r in rects) LiveTarget(r, image: screen.targets[r])],
+        );
+        final stroke = _walk(43, Vec2(cx - 100, cy), points: 70);
+        try {
+          final first = await session.update(_prefix(stroke, 6));
+          expect(first?.pending, isTrue, reason: '已提交的覆盖率不在手上：这一帧出不来（whole=$whole）');
+          expect(session.realShown, isFalse);
+          // 又来了一帧：照样出不来。备料由调用方在显示了笔迹的那一帧之后开始（视口），这里直接叫
+          expect((await session.update(_prefix(stroke, 12)))?.pending, isTrue);
+          expect(session.preparing, isFalse, reason: 'update 不自己开始备');
+          final p = session.prepare(_prefix(stroke, 12));
+          expect(identical(session.prepare(_prefix(stroke, 12)), p), isTrue, reason: '在备时不重复备');
+          await p;
+          expect(session.debugPendingFrames, 2);
+          expect(session.debugPrepareMs, isNotNull);
+          // 备好之后：到目前为止的整笔
+          screen.show(await session.update(_prefix(stroke, 20)));
+          expect(session.realShown, isTrue);
+          expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, 20)), lod, rects), '备好之后的第一帧（whole=$whole）');
+          for (final n in [33, 51, 70]) {
+            screen.show(await session.update(_prefix(stroke, n)));
+            expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, n)), lod, rects), '前 $n 个点（whole=$whole）');
+          }
+          final fin = _committed(stroke);
+          final promo = await session.commit(fin);
+          await promo.coverageStored;
+          final want = await cold(_into()(base, fin), lod, rects);
+          for (final e in promo.finals.entries) {
+            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '晋升的 ${e.key}（whole=$whole）');
+          }
+          promo.dispose();
+        } finally {
+          session.cancel();
+          screen.dispose();
+        }
+        expect(DocRenderExecutor.debugLiveSessions, 0);
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
   });

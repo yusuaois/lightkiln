@@ -40,7 +40,13 @@ class LiveOverlay {
   /// 内容变了的目标：矩形 → 现在的整张图
   final Map<TileRect, ui.Image> images;
 
-  const LiveOverlay(this.images);
+  /// 真实结果这一帧出不来（落笔要用的东西还没备好，见 [LiveSession.prepare]）：画面显示这一笔的笔迹
+  final bool pending;
+
+  const LiveOverlay(this.images, {this.pending = false});
+
+  /// [pending] 的那一个（没有图）
+  static const notReady = LiveOverlay({}, pending: true);
 
   void dispose() {
     for (final img in images.values) {
@@ -113,11 +119,13 @@ class _LiveTarget {
   ui.Image? covUnder;
   bool covKnown = false;
 
+  /// 可以重复调用（会话结束时放一次，结束时还在备的检查点备完之后再放一次）
   void dispose() {
     underlay?.dispose();
     shown?.dispose();
     warped?.dispose();
     covUnder?.dispose();
+    underlay = shown = warped = covUnder = null;
     for (final img in [...covO.values, ...cells.values, ...covCells.values]) {
       img.dispose();
     }
@@ -299,7 +307,16 @@ final class LiveSession {
 
   /// [LiveSession] 的检查点：目标 [t] 外扩 halo 的矩形上 `warp` 之后的图、别的组件在输出空间的覆盖率。先从缓存取；
   /// 缺的在落笔前的文档的执行状态上现算（照常等、照常放进缓存）
-  static Future<void> _pin(_Prepared base, _Prepared live, CoverageWarpNode? liveNode, _LiveTarget t) async {
+  ///
+  /// [cacheOnly]：只从缓存取；缺的不现算，目标留着没备好（开会话时：平移之后 tile 都还没画出来，现算就是一整批
+  /// tile 的活，会话开出来之前一帧都出不了。缺的由后台的备料现算，这期间画面显示笔迹，7b 第四段）
+  static Future<void> _pin(
+    _Prepared base,
+    _Prepared live,
+    CoverageWarpNode? liveNode,
+    _LiveTarget t, {
+    bool cacheOnly = false,
+  }) async {
     final run = base.run, lrun = live.run;
     final layer = lrun._outputLayer;
     final maskTap = live.tap.kind == DocTapKind.mask ? live.tap.local : null;
@@ -327,6 +344,7 @@ final class LiveSession {
       }
     }
     final missing = [for (final n in wanted) if (!t.covO.containsKey(n)) n];
+    if (cacheOnly && ((needWarped && t.warped == null) || missing.isNotEmpty)) return;
     if ((needWarped && t.warped == null) || missing.isNotEmpty) {
       final whole = t.rectH == layer;
       final rr = _RectRun(run, t.rectH, whole: whole, needDeveloped: false);
@@ -367,13 +385,28 @@ final class LiveSession {
     return done;
   }
 
-  Future<LiveOverlay?> _update(Stroke stroke) async {
+  Future<LiveOverlay?> _update(Stroke stroke, {bool force = false}) async {
     if (_closed || !affects) return null;
     _last = stroke;
+    // 笔迹兜底（7b 第四段）：还没出过真实结果，而落笔要用的东西（已提交的覆盖率、各个目标的检查点）没有备好：
+    // 不等，交出「没备好」，由画面显示笔迹，调用方在那一帧之后叫 [prepare]。备好之后的那一帧把到目前为止的整笔画一遍。
+    // 出过一次真实结果之后不再回到笔迹
+    if (!_realShown && !force && !debugWaitForCoverage && !readyFor(stroke)) {
+      _resync = true;
+      debugPendingFrames++;
+      if (!_prepareClock.isRunning && debugPrepareMs == null) _prepareClock.start();
+      return LiveOverlay.notReady;
+    }
     final run = _run;
+    for (final t in _targets) {
+      if (_closed) return null;
+      if (!t.pinned) await _pin(_base, _live, _liveNode, t);
+    }
     final fresh = [for (final t in _targets) if (t.underlay == null) t];
     // 这一帧规范层上要重画的那一块（整像素，规范层的像素网格）
-    final dirty = _liveNode == null ? null : _tracker.advance(stroke);
+    final dirty = _liveNode == null ? null : _tracker.advance(stroke, all: _resync);
+    _resync = false;
+    _realShown = true;
     if (fresh.isEmpty && dirty == null) return null;
     debugFrames++;
     final rects = <TileRect>[];
@@ -439,6 +472,127 @@ final class LiveSession {
     for (final t in _targets)
       if (t.changed && t.current != null) t.rect: t.current!.clone(),
   });
+
+  // ── 笔迹兜底（7b 第四段）──
+
+  /// 已经出过真实结果：之后的帧都按真实结果出（出不来的东西在 [_update] 里等）
+  bool _realShown = false;
+
+  /// 出过笔迹：下一次出真实结果时把到目前为止的整笔画一遍
+  bool _resync = false;
+
+  /// 后台正在备的（[prepare]）
+  Future<void>? _preparing;
+
+  /// 测试：没备好时不出「没备好」，照 7b 第三段的做法在 [update] 里等（缺的已提交覆盖率在笔尖周围备块）。核对每一帧
+  /// 真实结果的测试用：它们要的是每一帧都有真实结果
+  static bool debugWaitForCoverage = false;
+
+  /// 测试：后台的备料开始之前先等它（让「没备好」的帧可控地多几帧）
+  @visibleForTesting
+  static Future<void> Function()? debugBeforePrepare;
+
+  /// 测试 / 性能脚本：出了几帧「没备好」（画面显示笔迹的帧）；从第一帧没备好到备好用了多少毫秒
+  int debugPendingFrames = 0;
+  double? debugPrepareMs;
+  final _prepareClock = Stopwatch();
+
+  /// 测试：后台在备的那些做完（没有在备时马上完成）
+  @visibleForTesting
+  Future<void> get debugPrepared => _preparing ?? Future.value();
+
+  /// 这一笔已经出过真实结果
+  bool get realShown => _realShown;
+
+  /// 这一帧的真实结果能不能不等任何东西就算出来：各个目标都有检查点，已提交的覆盖率在手上（或者在缓存里，这里就
+  /// 取过来），上一笔存回去的覆盖率已经存完
+  bool readyFor(Stroke stroke) {
+    // 备料还在做：它做完会换掉手头的覆盖率，这一帧不能用
+    if (_preparing != null || _targets.any((t) => !t.pinned)) return false;
+    final comp = _baseComp;
+    if (_liveNode == null || comp == null || comp.strokes.isEmpty) return true;
+    if (_storing[_ex] != null) return false;
+    final need = _prepareRegion(stroke);
+    if (need == null) return true;
+    final have = _baseCov;
+    if (have != null && have.valid.contains(need)) return true;
+    final got = _cachedCoverage(_base.run, comp, need);
+    if (got == null) return false;
+    have?.image.dispose();
+    _baseCov = got;
+    _usedCov
+      ..removeWhere((u) => got.valid.contains(u))
+      ..add(got.valid);
+    return true;
+  }
+
+  /// 备好之后要在手上的那一块已提交覆盖率（规范层像素网格）：这一笔到目前为止要读的那一块（备的时候外加
+  /// [kTipMargin]，[_committedCoverageFor]）。不备各个目标合起来的整块：手机 N = 500 上备整块要 2.9 s，比一笔长，
+  /// 连着画时真实结果一笔都出不来（7b 第四段）。null = 这一笔不读
+  TileRect? _prepareRegion(Stroke stroke) {
+    final b = LiveStrokeTracker(_run.canonFrame).advance(stroke);
+    if (b == null) return null;
+    final out = _outRectOf(b);
+    final cb = _run._covBounds;
+    final cin = out == null ? null : _run.keys.coverageInput(out.value);
+    return (cin ?? TileRect(0, 0, cb.width, cb.height)).shift(cb.left, cb.top);
+  }
+
+  /// 在后台把这一笔落笔要用的东西备好（[update] 交出「没备好」之后由调用方叫；已经在备时什么都不做）。
+  /// **调用方在画面显示了第一帧笔迹之后才叫**（7b 第四段）：备料是几百笔的光栅化、可见 tile 的检查点，先进 GPU 的
+  /// 队列的话，那一帧要排在它们后面。返回备完的 future
+  Future<void> prepare(Stroke stroke) {
+    if (_closed || _realShown) return Future.value();
+    final have = _preparing;
+    if (have != null) return have;
+    final mine = _prepare(stroke);
+    _preparing = mine;
+    mine.whenComplete(() {
+      if (identical(_preparing, mine)) _preparing = null;
+    });
+    return mine;
+  }
+
+  /// 后台正在备（[prepare]）
+  bool get preparing => _preparing != null;
+
+  Future<void> _prepare(Stroke stroke) async {
+    try {
+      final gate = debugBeforePrepare;
+      if (gate != null) await gate();
+      for (final t in _targets) {
+        if (_closed) return;
+        if (!t.pinned) await _pin(_base, _live, _liveNode, t);
+        // 备的时候会话结束了：_close 已经放过这个目标，之后取到的检查点在这里放
+        if (_closed) t.dispose();
+      }
+      final comp = _baseComp;
+      if (_liveNode != null && comp != null && comp.strokes.isNotEmpty) {
+        final pending = _storing[_ex];
+        if (pending != null) await pending;
+        final need = _prepareRegion(stroke);
+        if (_closed || need == null) return;
+        final have = _baseCov;
+        // 缓存里有的由 _committedCoverageFor 取过来（不在这里另取一份：取出的是克隆）
+        if (!(have != null && have.valid.contains(need))) {
+          await _committedCoverageFor(need);
+          if (_closed) {
+            _baseCov?.image.dispose();
+            _baseCov = null;
+          }
+        }
+      }
+      if (_prepareClock.isRunning) {
+        _prepareClock.stop();
+        debugPrepareMs = _prepareClock.elapsedMicroseconds / 1000;
+      }
+    } on DocRenderCancelled {
+      // 会话结束了
+    } catch (e) {
+      if (!_closed) debugPrint('[LiveSession] prepare failed: $e');
+    }
+  }
+
 
   /// 规范层像素网格上的矩形 [dirty] 被输出层的哪些像素读到：保守的外包（输出层的像素矩形，已经外扩锐化的 halo、
   /// 裁到层内；可以是空的）。算不出来（它的边上有点映不到输出空间）时返回 null。
@@ -947,8 +1101,13 @@ final class LiveSession {
     try {
       if (!affects) return LivePromotion(const {}, Future.value());
       final last = _last;
-      if (last == null || !identical(last, stroke)) {
-        (await _update(stroke))?.dispose();
+      if (last == null || !identical(last, stroke) || !_realShown) {
+        // 还没出过真实结果（一直是笔迹）：这里一定要算出真实结果再晋升——先等后台的备料（它会换掉手头的覆盖率），
+        // 缺的照 7b 第三段的做法现备
+        final p = _preparing;
+        if (p != null) await p;
+        if (_closed) return LivePromotion(const {}, Future.value());
+        (await _update(stroke, force: true))?.dispose();
       }
       // 调用方不要了（换了图、预览区销毁了）：不往缓存里放
       bool gone() => _closed || (_req.isCancelled?.call() ?? false);

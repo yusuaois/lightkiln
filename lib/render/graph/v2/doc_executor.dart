@@ -805,7 +805,8 @@ class DocRenderExecutor {
         if (!affects) continue;
         final image = lt.image;
         if (!rebase && image != null && (lt.key == null || lt.key == key)) t.underlay = image.clone();
-        await LiveSession._pin(base, live, liveNode, t);
+        // 检查点只从缓存取：缺的由会话在后台现算（7b 第四段，[LiveSession._prepare]）
+        await LiveSession._pin(base, live, liveNode, t, cacheOnly: true);
         // 这一笔所在的组件落笔前在输出空间的覆盖率（松手时并上这一笔，按提交后的键放进缓存）
         if (liveNode != null) {
           if (baseComp == null || baseComp.strokes.isEmpty) {

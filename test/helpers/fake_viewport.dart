@@ -57,9 +57,11 @@ class FakeViewport extends ViewportRenderNotifier {
   }
 
   @override
-  void liveUpdate(Stroke stroke) {
+  void liveUpdate(Stroke stroke, {List<ui.Offset>? display, double? displayWidth}) {
     log.add('update');
     _current?.updates.add(stroke);
+    _current?.displays.add(display);
+    _current?.displayWidths.add(displayWidth);
   }
 
   @override
@@ -96,6 +98,10 @@ class FakeViewport extends ViewportRenderNotifier {
 }
 
 class FakeLiveStroke {
+  /// 每次 liveUpdate 交上来的显示坐标的点、笔在显示坐标里的直径（笔迹，7b 第四段）
+  final displays = <List<ui.Offset>?>[];
+  final displayWidths = <double?>[];
+
   FakeLiveStroke(this.intent);
   final LiveBrushIntent intent;
   final updates = <Stroke>[];

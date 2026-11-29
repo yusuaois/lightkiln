@@ -120,6 +120,8 @@ void main() {
       await h.quiet(what: where(i));
       expect(violation, isNull, reason: where(i));
       await h.expectShowsCurrent(where(i));
+      // 笔迹兜底（7b 第四段）：安静下来之后画面上没有笔迹
+      expect(h.state.liveTraces, isEmpty, reason: '${where(i)}：还有笔迹');
       maxTiles = math.max(maxTiles, h.state.tiles.length);
       checked++;
     }

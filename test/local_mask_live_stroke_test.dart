@@ -18,6 +18,7 @@
 // 显示坐标 × 2 = C 坐标（没有几何时）。
 
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
@@ -28,11 +29,13 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
+import 'package:e4pix/widgets/preview/live_trace_layer.dart';
 
 import 'helpers/fake_viewport.dart';
 
@@ -426,5 +429,76 @@ void main() {
     expect(vp.strokes.single.committed, isNotNull);
     expect(vp.strokes.single.rejected, isTrue, reason: '文档没有变：让预览区把画面换回来');
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑧ 笔迹的几何（7b 第四段）：经过的点 = 采样器的显示坐标；宽度 = 落笔处笔在屏幕上的直径（缩放 1 倍、8 倍，透视、镜头）', (tester) async {
+    const persp = DocumentGeometry(perspective: PerspectiveParams(topLeftX: 0.18, topRightX: -0.18));
+    const lens = DocumentGeometry(lens: LensCorrectionParams(enabled: true, distortionEnabled: true, distortionK1: -0.08));
+    for (final (name, geometry, zoom) in [
+      ('没有几何 ×1', DocumentGeometry.identity, 1.0),
+      ('没有几何 ×8', DocumentGeometry.identity, 8.0),
+      ('透视 ×1', persp, 1.0),
+      ('镜头 ×1', lens, 1.0),
+    ]) {
+      vp.strokes.clear();
+      await open(tester, geometry: geometry);
+      c.read(zoomScaleProvider.notifier).set(zoom);
+      await tester.pumpWidget(_host(c));
+      await tester.pump();
+      final at = <Offset>[const Offset(120, 60)];
+      final g = await tester.startGesture(at.first, kind: PointerDeviceKind.touch);
+      await tester.pump();
+      for (var i = 0; i < 8; i++) {
+        final d = Offset(17.0 + i, 11.0 - i);
+        await g.moveBy(d);
+        at.add(at.last + d);
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      final live = vp.strokes.last;
+      final pts = live.displays.last!;
+      final w = live.displayWidths.last!;
+      // 经过的点：采样器给的显示坐标（= overlay 里的指针位置；这里 overlay 在 (0, 0)、viewer 没有缩放）
+      expect(pts.length, at.length, reason: name);
+      for (var i = 0; i < at.length; i++) {
+        expect((pts[i] - at[i]).distance, lessThan(1e-3), reason: '$name 第 $i 个点');
+      }
+      // 宽度：落笔处笔的直径。与提交的那一笔核对：C 里的半径 × 落点处的局部尺度 = 输出空间的半径，× 每个输出像素的显示宽度
+      final stroke = live.updates.last;
+      final chain = c.read(documentProvider).doc!.chain;
+      final scale = chain.similarityAt(stroke.points[0])!.scale;
+      final want = 2 * stroke.radius * scale * _size.width / chain.outputSize.width;
+      expect(w, closeTo(want, 1e-6 * want), reason: name);
+      // 屏幕上：显示坐标再 × 缩放 = 画笔设置的大小（相对输出宽度）× 2 × 显示宽度，与缩放无关
+      expect(w * zoom, closeTo(2 * c.read(brushSettingsProvider).radius * _size.width, 1e-6), reason: name);
+      await g.up();
+      await tester.pump(const Duration(seconds: 1));
+      c.read(zoomScaleProvider.notifier).set(1);
+    }
+  });
+
+  test('⑨ 笔迹的画法：折线经过的点上是蒙版提示的颜色，离折线超过半个宽度的地方没有；擦除只描轮廓', () async {
+    const w = 10.0;
+    final pts = [const Offset(20, 30), const Offset(60, 30), const Offset(60, 70)];
+    Future<ByteData> render(LiveTrace t) async {
+      final rec = ui.PictureRecorder();
+      LiveTracePainter([t]).paint(Canvas(rec), const Size(100, 100));
+      final img = await rec.endRecording().toImage(100, 100);
+      final bd = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+      img.dispose();
+      return bd;
+    }
+
+    int alphaAt(ByteData bd, double x, double y) => bd.getUint8((y.floor() * 100 + x.floor()) * 4 + 3);
+    final paint = await render(LiveTrace(pts, w));
+    for (final (x, y) in [(20.0, 30.0), (40.0, 30.0), (60.0, 50.0), (60.0, 70.0), (40.0, 33.5)]) {
+      expect(alphaAt(paint, x, y), closeTo(kTraceColor.a * 255, 2), reason: '折线上 ($x, $y)');
+    }
+    for (final (x, y) in [(40.0, 37.0), (40.0, 23.0), (67.0, 50.0), (53.0, 50.0), (13.0, 30.0)]) {
+      expect(alphaAt(paint, x, y), 0, reason: '离折线超过半个宽度 ($x, $y)');
+    }
+    // 擦除：轮廓上有，中间空
+    final erase = await render(LiveTrace(pts, w, erase: true));
+    expect(alphaAt(erase, 40, 30), 0, reason: '擦除的笔中间是空的');
+    expect(alphaAt(erase, 40, 25.5), greaterThan(0), reason: '擦除的笔描出轮廓');
   });
 }

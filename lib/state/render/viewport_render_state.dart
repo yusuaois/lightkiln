@@ -181,6 +181,10 @@ class ViewportRenderState {
   final ui.Image? liveMask;
   final NodeId? liveMaskLocal;
 
+  /// 涂抹中真实结果出不来时这一笔的笔迹（阶段 7b 第四段，[LiveTrace]：显示坐标的折线，图层直接画），和松手时还没有
+  /// 真实结果、画面上的文档还没有包含它的那几笔的笔迹：按蒙版提示的颜色画在基层、tile 之上
+  final List<LiveTrace> liveTraces;
+
   const ViewportRenderState({
     this.base,
     this.baseDoc,
@@ -191,6 +195,7 @@ class ViewportRenderState {
     this.liveBase,
     this.liveMask,
     this.liveMaskLocal,
+    this.liveTraces = const [],
   });
 
   /// 有 tile 的层级
@@ -478,6 +483,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (_selBusy != 0) '选中的覆盖率 ×$_selBusy',
     if (_liveBusy) '实时会话的一帧',
     if (_liveWork != 0) '实时会话的准备 / 晋升 ×$_liveWork',
+    if (_keptTraces.isNotEmpty) '松手时留着的笔迹 ×${_keptTraces.length}',
   ].join('、');
 
   /// 安排了、还没有结束的预加载
@@ -593,6 +599,19 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _runBase();
       // 备好的会话是上一份文档的；涂抹中文档变了（撤销、别处写回）：按新的文档另开
       _restartLive();
+      if (_keptTraces.isNotEmpty) {
+        var dropped = false;
+        for (final k in [..._keptTraces]) {
+          final has = next != null && _docHasStroke(next, k.stroke);
+          if (has) {
+            k.seen = true;
+          } else if (k.seen || next == null || !identical(next, k.before)) {
+            _keptTraces.remove(k);
+            dropped = true;
+          }
+        }
+        if (dropped) _set();
+      }
     });
     ref.listen(isUserDraggingSliderProvider, (prev, next) {
       // 拖动结束：基层按静止时的 LOD 重算；tile 按正式的请求核对一遍（带降噪时拖动途中的像素不同），拖动途中
@@ -634,7 +653,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _liveTicket?.end();
       _liveTicket = null;
       _disposeTiles(_liveTiles.values);
-      for (final img in [_liveBaseImg, _liveMaskImg, _keptBase?.image, _keptMask?.image]) {
+      for (final img in [
+        _liveBaseImg,
+        _liveMaskImg,
+        _keptBase?.image,
+        _keptMask?.image,
+      ]) {
         if (img != null) _disposeLater(img);
       }
     });
@@ -731,17 +755,44 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final bd = dropBase ? null : (baseDoc ?? state.baseDoc);
     final t = tiles ?? state.tiles;
     final c = complete ?? state.complete;
+    final shown = _shown(bd, t);
+    // 松手时留着的笔迹：画面上的文档包含了那一笔就撤掉（同一次状态更新里）
+    if (_keptTraces.isNotEmpty && shown != null) {
+      for (final k in [..._keptTraces]) {
+        if (_docHasStroke(shown, k.stroke)) {
+          _keptTraces.remove(k);
+        }
+      }
+    }
     state = _current = ViewportRenderState(
       base: b,
       baseDoc: bd,
       tiles: t,
       complete: c,
-      shownDoc: _shown(bd, t),
+      shownDoc: shown,
       liveTiles: _liveTiles,
       liveBase: _liveBaseImg ?? _keptBase?.image,
       liveMask: _liveMaskImg ?? _keptMask?.image,
       liveMaskLocal: _liveMaskImg != null ? _liveMaskLocal : _keptMask?.local,
+      liveTraces: [?_liveTrace, for (final k in _keptTraces) k.trace],
     );
+  }
+
+  /// [d] 里有没有 id 为 [id] 的画笔笔画
+  static bool _docHasStroke(EditDocument d, NodeId id) {
+    for (final l in d.locals) {
+      for (final c in l.components) {
+        if (c is BrushComponent && c.strokes.any((s) => s.id == id)) return true;
+      }
+    }
+    return false;
+  }
+
+  /// 留着的笔迹都撤掉
+  void _dropKeptTraces({bool notify = true}) {
+    if (_keptTraces.isEmpty) return;
+    _keptTraces.clear();
+    if (notify) _set();
   }
 
   /// 最近一次给出的状态（onDispose 里用：那时不能读 state）
@@ -1462,6 +1513,37 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   bool _liveFrameQueued = false;
   bool _liveBusy = false;
 
+  /// 这一笔现在显示的笔迹（真实结果出不来的帧，7b 第四段）；松手时还没有真实结果的笔的笔迹，留到画面上的文档
+  /// 包含那一笔（`seen`：文档里已经有过它——之后文档里又没有了就是撤销了）
+  LiveTrace? _liveTrace;
+
+  /// overlay 交上来的这一笔在显示坐标里的样子（[liveUpdate]），画笔迹用
+  LiveTrace? _liveDisplay;
+
+  /// 这一笔已经换成了真实结果：之后不再显示笔迹（会话重开时清掉，[_restartLive]）
+  bool _strokeReal = false;
+
+  /// [_liveFrame] 上一次判定这一笔的真实结果还出不来（显示了笔迹）：之后每帧由 [_queueTrace] 更新笔迹，直到换成真实结果
+  bool _tracePending = false;
+
+  /// [_liveFrame] 为这一笔（这一个会话）判定过备没备好
+  bool _liveDecided = false;
+
+  /// 落笔时会话没有备好（[_armedReady]；会话重开之后也是）：真实结果的第一帧算出来之前先显示笔迹，即使会话这一帧
+  /// 就能出真实结果（7b 第五段：连着画时上一笔的覆盖率还在存回去、备料还在 GPU 上，那第一帧真实结果要 40–66 ms，
+  /// 笔迹 20–30 ms）。备好的笔照旧直接出真实结果
+  bool _traceFirst = false;
+  bool _traceQueued = false;
+  final _keptTraces = <_KeptTrace>[];
+
+  /// 性能脚本：出了几帧笔迹；画面上（真实结果或者笔迹）已经包含这一笔的前几个点
+  /// 测试：晋升开始之前先等它（让下一笔落在「上一笔还在晋升」的那一段里）
+  @visibleForTesting
+  static Future<void> Function()? debugBeforePromote;
+
+  int debugTraceFrames = 0;
+  int debugFeedbackShownPoints = 0;
+
   /// 松手之后的晋升还没有完：这期间不排提交后的文档的渲染（等缓存里放好了再排，才会命中），下一笔也等它。
   /// [_promotingGroup]：正在晋升的那一笔的会话（换图、销毁时作废）
   Future<void>? _promoting;
@@ -1501,9 +1583,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   bool get debugLiveArmed => _strokeIntent == null && _liveGroup?.effect.ready != null;
 
   /// 性能脚本：备好的会话全都备完了（效果的，和有蒙版提示时蒙版的那一个），还没有落笔。「稳定下来的笔」等的就是它
-  bool get debugLiveReady {
+  bool get debugLiveReady => _strokeIntent == null && _armedReady();
+
+  /// 备好的会话开好了，而且它们落笔要用的已提交覆盖率在手上（[debugLiveReady] 不看是不是在画）
+  bool _armedReady() {
     final g = _liveGroup;
-    if (_strokeIntent != null || _promoting != null || g == null) return false;
+    if (_promoting != null || g == null) return false;
     // 会话开好了，而且它落笔要用的已提交覆盖率在手上（7b 后半段 a 的后续：整块的由空闲时的备料画）
     bool ok(_LiveSlot? s) => s == null || (s.ready != null && s.ready!.coverageAtHand);
     return ok(g.effect) && (g.mask == null || ok(g.mask));
@@ -1541,8 +1626,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   @visibleForTesting
   DocRenderExecutor? get debugExecutor => _executor;
 
-  /// 测试：正在用的 / 备好的效果会话
-  @visibleForTesting
+  /// 测试、性能脚本：正在用的 / 备好的效果会话
   LiveSession? get debugLiveSession => _liveGroup?.effect.ready;
 
   /// 画笔工具现在指着哪里（局部调整的 overlay 在它的放法、蒙版提示的那张图变了的时候报；没有画笔工具时报 null）。
@@ -1574,6 +1658,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveStroke = null;
     _lastLiveStroke = null;
     debugLiveShownPoints = 0;
+    debugFeedbackShownPoints = 0;
+    _strokeReal = false;
+    _tracePending = false;
+    _liveDecided = false;
+    _liveDisplay = null;
+    _selEvent('lstart');
     _liveTicket ??= _scheduler.begin(RenderLane.live);
     // 空闲时的覆盖率备料（[_armSelectedCoverage]）不和这一笔抢，但也不取消（7b 第四段，办法 1）：它在整图预览那一档，
     // 实时会话那一档开着的时候停在下一个检查点上（已经画好的那几段留着），松手 / 放弃之后接着
@@ -1582,6 +1672,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (wait != null) {
       // 上一笔还在晋升（它换进画面的图、放进缓存的东西是这一笔的底）：等它完了再开，这期间交上来的点到时一起补
       _dropLiveGroup();
+      _traceFirst = true;
       wait.then((_) {
         if (_disposed || !identical(_strokeIntent, intent) || _liveGroup != null) return;
         _ensureLiveGroup(intent);
@@ -1591,15 +1682,47 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     final g = _ensureLiveGroup(intent);
     if (g != null) _strokeIntent = g.intent;
+    _traceFirst = !_armedReady();
     return _strokeIntent!.placement;
   }
 
   /// 这一笔现在是 [stroke]（每来一个点报一次；同一个采样器的视图就行）。这一帧开始时按最新的那一笔算一次
-  void liveUpdate(Stroke stroke) {
+  ///
+  /// [display]：同一笔在显示坐标（预览内容的坐标，与 tile、基层同一个）里的点，采样器的视图；[displayWidth]：落笔处
+  /// 笔在显示坐标里的直径。真实结果出不来的帧里画面画这条折线（笔迹，7b 第四段）
+  void liveUpdate(Stroke stroke, {List<ui.Offset>? display, double? displayWidth}) {
     if (_disposed || _strokeIntent == null) return;
     _liveStroke = stroke;
     _lastLiveStroke = stroke;
+    if (display != null && displayWidth != null) {
+      if (_liveDisplay == null) _selEvent('lupd0 g=${_liveGroup == null ? 0 : 1} busy=${_liveBusy ? 1 : 0}');
+      _liveDisplay = LiveTrace(display, displayWidth, erase: stroke.mode == StrokeMode.erase);
+      _queueTrace();
+    }
     _queueLiveFrame();
+  }
+
+  /// 这一笔的笔迹按最新的点更新（每帧一次，帧开始时）。不经过 [_liveFrame]：没有会话（上一笔还在晋升、会话开不了）
+  /// 时它不跑，它在等会话开好 / 等一帧真实结果时也不跑，笔迹不能跟着停（7b 第五段：连着画、刚平移完时第一帧笔迹
+  /// 晚到 50–190 ms 的原因）。有会话、还不知道备没备好时由 [_liveFrame] 定（它在同一帧里接着跑）
+  void _queueTrace() {
+    if (_traceQueued || _strokeReal) return;
+    _traceQueued = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _traceQueued = false;
+      if (_disposed || _strokeIntent == null || _strokeReal) return;
+      final display = _liveDisplay, stroke = _lastLiveStroke;
+      if (display == null || stroke == null) return;
+      // 有会话：上一帧判定为没备好；或者这一笔还没被判定过、而 [_liveFrame] 还在忙上一笔 / 上一个会话的那一帧（它这一帧
+      // 不跑）。还没判定过、它又不忙：交给它（同一帧里接着跑）
+      if (_liveGroup != null && !_tracePending && (_liveDecided || !_liveBusy)) return;
+      if (identical(_liveTrace, display)) return;
+      if (_liveTrace == null) _selEvent('trace tq');
+      _liveTrace = display;
+      debugTraceFrames++;
+      debugFeedbackShownPoints = stroke.points.length;
+      _set();
+    });
   }
 
   /// 这一笔不作数（待定的一笔被放弃、指针被取消）：实时的画面撤掉，缓存里什么都没有放
@@ -1625,12 +1748,38 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _lastLiveStroke = null;
     _liveRetarget.cancel();
     final g = _liveGroup;
-    if (g == null) {
+    final trace = _liveTrace;
+    if (g == null && trace == null) {
       // 这一笔没有会话（开不了，或者还在等上一笔晋升）：提交之后照常渲染
       _clearLiveDisplay();
       _endLiveTicket();
       return;
     }
+    if (trace != null) {
+      // 松手时还没有真实结果（7b 第四段；没有会话的笔也一样，7b 第五段）：不晋升，提交之后照常渲染；笔迹留到画面上的
+      // 文档包含这一笔
+      _liveGroup = null;
+      g?.close();
+      _liveTrace = null;
+      final kept = _KeptTrace(trace, stroke.id, ref.read(debouncedDocumentProvider));
+      _keptTraces.add(kept);
+      // 提交、撤销在去抖的文档里并成一次（文档没有变过）时，文档的监听不会来：过一会儿文档里还没有这一笔就撤掉
+      Timer(_kKeptTraceCheck, () {
+        if (_disposed || !_keptTraces.contains(kept)) return;
+        final d = ref.read(debouncedDocumentProvider);
+        if (d == null || !_docHasStroke(d, kept.stroke)) {
+          _keptTraces.remove(kept);
+          _set();
+        }
+      });
+      _clearLiveDisplay(notify: false);
+      _endLiveTicket();
+      _selEvent('up');
+      _selEvent('liveEnd');
+      _set();
+      return;
+    }
+    if (g == null) return; // 上面已经处理（g 为 null 时 trace 一定不为 null）
     _liveGroup = null;
     final before = _promoting;
     final done = Completer<void>();
@@ -1646,6 +1795,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       final sw = Stopwatch()..start();
       try {
         if (before != null) await before;
+        final gate = debugBeforePromote;
+        if (gate != null) await gate();
         final se = await g.effect.session, sm = await g.mask?.session;
         effect = await se?.commit(stroke);
         mask = await sm?.commit(stroke);
@@ -1670,6 +1821,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       } finally {
         if (identical(_promoting, done.future)) _promoting = null;
         if (identical(_promotingGroup, g)) _promotingGroup = null;
+        _selEvent('promoted');
         done.complete();
         // 覆盖率还在存回去：这一笔的会话（请求的取消看它）、那一档、「在忙」的计数留到存完——下一笔不等它
         final stores = [?effect?.coverageStored, ?mask?.coverageStored];
@@ -1704,6 +1856,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// [liveCommit] 之后文档没有变（只读、提交被拒绝）：画面上换进去的是「提交后」的内容，要换回来
   void liveCancelCommitted() {
     if (_disposed) return;
+    _dropKeptTraces();
     final wait = _promoting;
     void undo() {
       if (_disposed) return;
@@ -1746,6 +1899,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _endLiveTicket();
     _dropKeptBase();
     _dropKeptMask();
+    _dropKeptTraces();
   }
 
   void _queueLiveFrame() {
@@ -1773,37 +1927,86 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (g == null || stroke == null) return;
     _liveBusy = true;
     _liveStroke = null;
+    if (!_liveDecided) _selEvent('lf0 ready=${g.effect.ready == null ? 0 : 1}');
+    final shown = <(_LiveSlot, LiveOverlay)>[];
     try {
-      for (final slot in [g.effect, ?g.mask]) {
-        // 还在备（刚选中就落笔）：第一帧等它
+      final slots = [g.effect, ?g.mask];
+      // 会话这一帧出不出得来真实结果：还在开（刚选中就落笔）、或者落笔要用的东西没备好（7b 第四段）
+      bool pendingOf(LiveSession? s) =>
+          s == null || (!s.realShown && !LiveSession.debugWaitForCoverage && !s.readyFor(stroke));
+      // 笔迹先上：它只是画面那一层直接画的折线，不等会话、不进 GPU 的队列
+      final display = _liveDisplay;
+      _liveDecided = true;
+      if (!_strokeReal && display != null && (_traceFirst || slots.any((slot) => pendingOf(slot.ready)))) {
+        _tracePending = true;
+        if (!identical(_liveTrace, display)) {
+          if (_liveTrace == null) _selEvent('trace lf');
+          _liveTrace = display;
+          debugTraceFrames++;
+          debugFeedbackShownPoints = stroke.points.length;
+          _set();
+        }
+      }
+      var pending = false;
+      for (final slot in slots) {
+        // 还在开：等它（笔迹已经在画面上了）
         final s = slot.ready ?? await slot.session;
         if (s == null || g.cancelled || _disposed) continue;
-        final o = await s.update(stroke);
-        if (o == null) continue;
-        if (g.cancelled || _disposed || !identical(_liveGroup, g)) {
-          o.dispose();
+        if (pendingOf(s)) {
+          pending = true;
+          // 备料等显示这一帧笔迹的那一帧提交之后再开始：不抢在它前面进 GPU 的队列
+          if (!s.preparing) {
+            SchedulerBinding.instance.addPostFrameCallback((_) {
+              if (!_disposed && identical(_liveGroup, g)) s.prepare(stroke);
+            });
+            SchedulerBinding.instance.scheduleFrame();
+          }
           continue;
         }
+        final o = await s.update(stroke);
+        if (o == null) continue;
+        if (o.pending) {
+          pending = true;
+          continue;
+        }
+        shown.add((slot, o));
+      }
+      if (g.cancelled || _disposed || !identical(_liveGroup, g)) return;
+      for (final (slot, o) in shown) {
         if (!slot.isMask) {
           debugLiveFrames++;
           // 帧开始的回调之后、构建之前（微任务）到的：这一帧就带着它
           if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.midFrameMicrotasks) debugLiveLateFrames++;
           debugLiveShownPoints = stroke.points.length;
+          debugFeedbackShownPoints = stroke.points.length;
         }
-        _showLive(slot, o);
+        _showLive(slot, o, notify: false);
       }
+      final anyShown = shown.isNotEmpty;
+      shown.clear();
+      if (!pending && anyShown) {
+        // 换成真实结果：同一次状态更新里撤掉笔迹，这一笔之后不再显示笔迹
+        if (!_strokeReal) _selEvent('real');
+        _strokeReal = true;
+        _tracePending = false;
+        _liveTrace = null;
+      }
+      if (anyShown) _set();
     } catch (e) {
       // 这一笔的实时画面出不来：撤掉，松手之后照常渲染
       debugPrint('[ViewportRender] live frame failed: $e');
       if (!_disposed && identical(_liveGroup, g)) _dropLiveGroup();
     } finally {
+      for (final (_, o) in shown) {
+        o.dispose();
+      }
       _liveBusy = false;
       if (!_disposed && _strokeIntent != null && _liveStroke != null) _queueLiveFrame();
     }
   }
 
   /// 会话这一帧交出来的图换进画面（图的所有权转到这里）
-  void _showLive(_LiveSlot slot, LiveOverlay o) {
+  void _showLive(_LiveSlot slot, LiveOverlay o, {bool notify = true}) {
     if (slot.isMask) {
       final img = o.images.values.firstOrNull;
       if (img == null) return;
@@ -1828,7 +2031,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (_liveBaseImg != null) _disposeLater(_liveBaseImg!);
       _liveBaseImg = null;
     }
-    _set();
+    if (notify) _set();
   }
 
   /// 松手之后留着的那张基层放掉（正常的渲染已经把基层换成当前文档的了，或者它不作数了）。[notify]：现在就更新状态
@@ -1850,8 +2053,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   }
 
   /// 涂抹中显示在画面上的东西撤掉（松手之后留着的那两张不动）。[notify]：现在就更新状态
-  void _clearLiveDisplay({bool notify = true}) {
+  void _clearLiveDisplay({bool notify = true, bool keepTrace = false}) {
     var changed = false;
+    if (!keepTrace && _liveTrace != null) {
+      _liveTrace = null;
+      changed = true;
+    }
     if (_liveTiles.isNotEmpty) {
       _disposeTiles(_liveTiles.values);
       _liveTiles = const {};
@@ -1963,6 +2170,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// （同一个放法）
   void _restartLive() {
     if (_disposed) return;
+    // 会话重开（涂抹中缩放 / 平移、文档变了）：新的会话备好之前可以再显示笔迹（7b 第四段）
+    _strokeReal = false;
+    _liveDecided = false;
+    _traceFirst = true;
     final intent = _strokeIntent;
     if (intent == null) {
       _armLive();
@@ -2085,6 +2296,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         await Future.any([wait, g.hurried]);
       }
       if (g.cancelled || _disposed) return null;
+      if (g.urgent && _strokeIntent != null) {
+        // 涂抹中才开的会话（刚平移完、刚选中就落笔、上一笔晋升完）：开会话的准备在界面线程上要几十到上百毫秒
+        // （N = 500 的手机），先让显示这一笔第一帧笔迹的那一帧出去（7b 第五段：不等的话落笔 → 第一帧笔迹 30–210 ms）。
+        // 最多等 [_kTraceFrameWait]：没有帧的时候（测试里不走帧、进了后台）不卡住
+        await Future.any([SchedulerBinding.instance.endOfFrame, Future<void>.delayed(_kTraceFrameWait)]);
+        if (g.cancelled || _disposed) return null;
+      }
+      _selEvent('open');
       final session = await _executorFor(spec.shaders).beginLive(
         DocRenderRequest(
           document: g.doc,
@@ -2417,3 +2636,33 @@ List<List<TileId>> prefetchStrips(TileLayer layer, List<TileId> visible, ui.Offs
 final viewportRenderProvider = NotifierProvider<ViewportRenderNotifier, ViewportRenderState>(
   ViewportRenderNotifier.new,
 );
+
+/// 一笔的笔迹（7b 第四段）：显示坐标（预览内容的坐标）里的折线，由画面那一层直接画（`LiveTraceLayer`）。
+/// [points] 是采样器的视图（不再变），[width] 是落笔处笔在显示坐标里的直径
+@immutable
+class LiveTrace {
+  final List<ui.Offset> points;
+  final double width;
+
+  /// 擦除的笔（画面用另一种画法，能和画的区分开）
+  final bool erase;
+
+  const LiveTrace(this.points, this.width, {this.erase = false});
+}
+
+/// 松手时还没有真实结果的一笔的笔迹（[ViewportRenderNotifier._keptTraces]）
+class _KeptTrace {
+  final LiveTrace trace;
+  final NodeId stroke;
+
+  /// 提交之前的文档（去抖后的）：之后来的文档不是它、又没有这一笔，就是撤销了或者提交没有成
+  final EditDocument? before;
+  bool seen = false;
+  _KeptTrace(this.trace, this.stroke, this.before);
+}
+
+/// 涂抹中才开的会话最多等多久让第一帧笔迹先出去（[ViewportRenderNotifier._beginLiveSlot]）
+const _kTraceFrameWait = Duration(milliseconds: 50);
+
+/// 松手时留着的笔迹最晚多久核对一次文档里有没有那一笔（见 [ViewportRenderNotifier.liveCommit]）
+const _kKeptTraceCheck = Duration(seconds: 1);

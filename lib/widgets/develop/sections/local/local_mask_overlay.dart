@@ -297,7 +297,10 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   void _feedLive() {
     final sampler = _stroke;
     if (sampler == null || sampler.isEmpty || _strokePlacement == null) return;
-    _viewport.liveUpdate(_strokeOf(sampler, sampler.points));
+    // 显示坐标的点和落笔处笔的直径：真实结果出不来的帧里画面画这条折线（笔迹，7b 第四段）。直径 = 输出空间里的
+    // 半径（画笔大小相对输出宽度 ÷ 缩放，与 [_strokeOf] 同一个）× 2 × 每个输出像素的显示宽度
+    final width = 2 * _strokeBrush!.radius / _strokeZoom * widget.imageDisplaySize.width;
+    _viewport.liveUpdate(_strokeOf(sampler, sampler.points), display: sampler.displayOffsets, displayWidth: width);
   }
 
   DocRenderExecutor _maskExecutorFor(ShaderRegistry shaders) {

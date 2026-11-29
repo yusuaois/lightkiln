@@ -113,6 +113,25 @@ Vec2? _globalToCanon(RenderBox paintBox, Offset global) {
 
 /// 这一帧的示意盖到 overlay 本地坐标的哪个 x（合成的笔画 x 单调增）；没有示意时为 null。
 /// 局部画笔（阶段 7b 起）：画面上的真实结果里这一笔已经有几个点，换成第几个事件的 x（[localX]：各个事件的 x）
+/// 与 [_hintMaxX] 相同，但局部画笔看的是画面上的**反馈**（真实结果或者笔迹，7b 第四段）包含到第几个点
+double? _feedbackMaxX(CustomPainter? painter, List<double> localX) {
+  if (painter is LocalMaskOverlayPainter) {
+    final n = c.read(viewportRenderProvider.notifier).debugFeedbackShownPoints;
+    return n <= 0 || localX.isEmpty ? null : localX[math.min(n, localX.length) - 1];
+  }
+  return _hintMaxX(painter, localX);
+}
+
+/// [recs] 里第一帧有内容的那一帧画完，距 [down] 多少毫秒（与「刚平移完」的口径相同）
+double? _firstFrameMs(List<(int, double?)> recs, int down) {
+  for (final r in recs) {
+    if (r.$2 == null) continue;
+    final done = _rasterDoneOfFrameAt(r.$1);
+    if (done != null) return _r((done - down) / 1000);
+  }
+  return null;
+}
+
 double? _hintMaxX(CustomPainter? painter, List<double> localX) {
   if (painter is LocalMaskOverlayPainter) {
     final n = c.read(viewportRenderProvider.notifier).debugLiveShownPoints;
@@ -367,13 +386,18 @@ Future<Map<String, Object?>> s7Stroke(
   final localX = [for (var i = 0; i < n; i++) paint.globalToLocal(pos(i)).dx];
   final recs = <(int, double?)>[];
   _installFrameHook();
-  _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter, localX)));
+  final fb = <(int, double?)>[];
+  _frameHook = (t) {
+    recs.add((t, _hintMaxX(paint.painter, localX)));
+    fb.add((t, _feedbackMaxX(paint.painter, localX)));
+  };
   final hiAtDown = tileState(c);
   final vpn = c.read(viewportRenderProvider.notifier);
   final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
   final tip0 = vpn.debugTipBlockMs.length;
   final readyAtDown = vpn.debugLiveReady;
   final cacheAtDown = _cacheStats();
+  final trace0 = vpn.debugTraceFrames;
   vpn.debugLastPromotionMs = null;
   final synth = await _synthStroke(pos, n);
   final up = synth.up;
@@ -422,6 +446,11 @@ Future<Map<String, Object?>> s7Stroke(
     'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed, 'armWaitMs': _s7ArmWaitMs,
     'waitReady': waitReady, 'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
     'cacheAtDown': cacheAtDown,
+    // 7b 第四段：落笔 → 第一帧反馈（真实结果或者笔迹）、反馈的延迟、这一笔出了几帧笔迹
+    'downToFirstFeedbackMs': _firstFrameMs(fb, synth.down),
+    'feedbackLatency_p50': _r(_pct(_hintLatency(synth.at, localX, fb), .5)),
+    'feedbackLatency_p90': _r(_pct(_hintLatency(synth.at, localX, fb), .9)),
+    'traceFrames': vpn.debugTraceFrames - trace0,
     'release': {for (final k in ['frames', 'maxFrame', 'maxTotal']) k: release[k]},
     'promotionMs': vpn.debugLastPromotionMs == null ? null : _r(vpn.debugLastPromotionMs!),
     'areaPx': '${area.width.round()}x${area.height.round()}',
@@ -482,9 +511,10 @@ Future<Map<String, Object?>> s7StrokeAfterPan() => scenario('s7_stroke_after_pan
     Offset(0, my), Offset(0, -my), Offset(mx, 0), Offset(-mx, 0),
   ];
   const n = 48;
-  final first = <double?>[], sharp = <int?>[];
+  final first = <double?>[], sharp = <int?>[], firstFeedback = <double?>[], traces = <int>[];
   final missing = <int>[], visible = <int>[];
   final completeAtDown = <bool>[];
+  final events = <List<String>>[];
   final vpn = c.read(viewportRenderProvider.notifier);
   final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
   _installFrameHook();
@@ -503,7 +533,13 @@ Future<Map<String, Object?>> s7StrokeAfterPan() => scenario('s7_stroke_after_pan
 
     final localX = [for (var i = 0; i < n; i++) paint.globalToLocal(pos(i)).dx];
     final recs = <(int, double?)>[];
-    _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter, localX)));
+    final fb = <(int, double?)>[];
+    _frameHook = (t) {
+      recs.add((t, _hintMaxX(paint.painter, localX)));
+      fb.add((t, _feedbackMaxX(paint.painter, localX)));
+    };
+    final trace0 = vpn.debugTraceFrames;
+    final evFrom = monotonicNow();
     final atDown = tileState(c);
     final keysAtDown = atDown.tiles.keys.toSet();
     completeAtDown.add(atDown.complete);
@@ -521,6 +557,14 @@ Future<Map<String, Object?>> s7StrokeAfterPan() => scenario('s7_stroke_after_pan
       if (firstDone != null) break;
     }
     first.add(firstDone == null ? null : _r((firstDone - synth.down) / 1000));
+    firstFeedback.add(_firstFrameMs(fb, synth.down));
+    traces.add(vpn.debugTraceFrames - trace0);
+    // 这一笔的事件（落笔、第一个点、第一帧笔迹……），相对落笔的毫秒（两个时钟按现在的差换算）
+    final off = _now() - monotonicNow().inMicroseconds;
+    events.add([
+      for (final e in vpn.debugSelEvents) if (e.$2 >= evFrom)
+        if (e.$2.inMicroseconds + off - synth.down < 400000) '${e.$1}@${((e.$2.inMicroseconds + off - synth.down) / 1000).toStringAsFixed(1)}',
+    ]);
     sharp.add(((tSharp - synth.down) / 1000).round());
     final keysSharp = tileState(c).tiles.keys.toSet();
     visible.add(keysSharp.length);
@@ -535,6 +579,8 @@ Future<Map<String, Object?>> s7StrokeAfterPan() => scenario('s7_stroke_after_pan
     'strokes': spots.length, 'events': n,
     // 落笔 → 显示第一帧真实结果的那一帧画完，各笔
     'downToFirstFrameMs': first,
+    // 7b 第四段：落笔 → 第一帧反馈（真实结果或者笔迹）；各笔出了几帧笔迹
+    'downToFirstFeedbackMs': firstFeedback, 'traceFrames': traces, 'strokeEvents': events,
     'first_p50': _r(_pct(got, .5)), 'first_p90': _r(_pct(got, .9)),
     'first_max': got.isEmpty ? null : _r(got.reduce(math.max)),
     // 落笔时视口里还缺几个 tile / 这一屏一共几个；落笔时是不是已经清晰（应该都是 false）
@@ -551,7 +597,6 @@ Future<Map<String, Object?>> s7StrokeAfterPan() => scenario('s7_stroke_after_pan
 Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix = ''}) =>
     scenario('s7_multi_${tool.name}_x$count$suffix${_profiling ? '_prof' : ''}', () async {
   final vpn0 = c.read(viewportRenderProvider.notifier);
-  final ev0 = vpn0.debugSelEvents.length;
   final armAt = monotonicNow();
   final arm = await _armTool(tool, localIndex: 1);
   if (arm == null) return {'error': 'overlay not found'};
@@ -579,7 +624,13 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   ];
   var cur = 0;
   _installFrameHook();
-  _frameHook = (t) => recs.add((t, _hintMaxX(paint.painter, allX[cur])));
+  final fbRecs = <(int, double?)>[];
+  _frameHook = (t) {
+    recs.add((t, _hintMaxX(paint.painter, allX[cur])));
+    fbRecs.add((t, _feedbackMaxX(paint.painter, allX[cur])));
+  };
+  final trace0 = vpn0.debugTraceFrames;
+  final firstFeedback = <double?>[];
   final ups = <int>[];
   final hint = <double>[], next = <double>[];
   final firstHint = <double?>[];
@@ -589,9 +640,11 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   final t0 = _now();
   final allAt = <List<int>>[];
   final readyAtDown = <bool>[];
+  final downAt = <int>[];
   for (var k = 0; k < count; k++) {
     cur = k;
     readyAtDown.add(vpn.debugLiveReady);
+    downAt.add((monotonicNow() - armAt).inMilliseconds);
     final synth = await _synthStroke((i) => pos(k, i), n, pointer: 20 + k);
     ups.add(synth.up);
     allAt.add(synth.at);
@@ -609,6 +662,8 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
     final until = k + 1 < count ? allAt[k + 1].first : tAll;
     final mine = [for (final r in recs) if (r.$1 >= allAt[k].first && r.$1 <= until) r];
     final lat = _hintLatency(allAt[k], allX[k], mine);
+    final fbLat = _hintLatency(allAt[k], allX[k], [for (final r in fbRecs) if (r.$1 >= allAt[k].first && r.$1 <= until) r]);
+    firstFeedback.add(fbLat.isEmpty ? null : _r(fbLat.first));
     hint.addAll(lat);
     // 这一笔的「落笔 → 第一帧示意」（精确口径：画出落点的那一帧栅格化完成）
     firstHint.add(lat.isEmpty ? null : _r(lat.first));
@@ -623,7 +678,8 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   _disarmTool(arm.toolBefore);
   // 选中的局部调整的覆盖率备料（7b 第四段，你的第 3 条）：从选中到第一次做完多久；每次松手（实时那一档结束）之后
   // 停着的备料多久接着做
-  final ev = vpn.debugSelEvents.skip(ev0).toList();
+  // 按时间取，不按下标：列表满了会删掉前一半
+  final ev = [for (final e in vpn.debugSelEvents) if (e.$2 >= armAt) e];
   int ms(Duration d) => (d - armAt).inMilliseconds;
   final doneAt = [for (final e in ev) if (e.$1 == 'done') ms(e.$2)];
   final upToLiveEnd = <int>[], liveEndToResume = <int?>[];
@@ -640,7 +696,7 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   final readyFrom = readyAtDown.indexOf(true);
   return {
     'tool': tool.name, 'strokes': count, 'committed': countOf(c.read(documentProvider).doc) - base,
-    'selDoneMs': doneAt, 'selEvents': [for (final e in ev) '${e.$1}@${ms(e.$2)}'],
+    'downAtMs': downAt, 'selDoneMs': doneAt, 'selEvents': [for (final e in ev) '${e.$1}@${ms(e.$2)}'],
     'upToLiveEndMs': upToLiveEnd, 'liveEndToResumeMs': liveEndToResume,
     'readyAtDown': readyAtDown, 'readyFromStroke': readyFrom < 0 ? null : readyFrom + 1,
     'upToOnScreenMs': perStroke,
@@ -656,6 +712,8 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
     // 原因没有查）。见 docs/plan/07-stage7-plan.md 第 0 节「7a」
     // 字段名里的 steady 是加这个字段时的叫法，含义是上面说的「第 2 笔起」
     'strokeFirstHintFrameMs': firstHint,
+    // 7b 第四段：每一笔的落笔 → 第一帧反馈（真实结果或者笔迹）；一共出了几帧笔迹
+    'strokeFirstFeedbackMs': firstFeedback, 'traceFrames': vpn.debugTraceFrames - trace0,
     'steadyFirstHint_p50': _r(_pct([for (final v in firstHint.skip(1)) ?v], .5)),
     'steadyFirstHint_max': firstHint.skip(1).whereType<double>().fold<double>(0, math.max),
     'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),

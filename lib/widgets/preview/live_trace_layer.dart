@@ -1,0 +1,89 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../state/providers.dart';
+import '../develop/sections/local/mask_tint.dart';
+
+/// 笔迹层（阶段 7b 第四段）：涂抹中真实结果出不来的帧里这一笔的笔迹，和松手时还没有真实结果、画面上的文档还没有
+/// 包含它的那几笔的笔迹（[ViewportRenderState.liveTraces]）。画在基层、tile 之上，画笔 overlay 之下，**在这一层自己
+/// 的那一帧里直接用 Canvas 画**：显示坐标的折线，宽度是落笔处笔的直径，圆头圆角，蒙版提示的颜色、半透明、硬边。不做
+/// 离屏的 pass（手机上一个 pass 约 2 ms 起，渲染出来的笔迹每帧 13–15 ms 的 GPU，还要排在备料后面）
+class LiveTraceLayer extends ConsumerWidget {
+  const LiveTraceLayer({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final traces = ref.watch(viewportRenderProvider.select((s) => s.liveTraces));
+    if (traces.isEmpty) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: SizedBox.expand(child: CustomPaint(painter: LiveTracePainter(traces))),
+    );
+  }
+}
+
+/// 蒙版提示的颜色（[kMaskTintFilter] 在覆盖率 1 处给出的颜色）
+const Color kTraceColor = Color.fromARGB(89, 230, 40, 40); // 0.35 × 255 ≈ 89
+
+/// 画 [traces]（公开给测试：画到一张图上核对几何）
+class LiveTracePainter extends CustomPainter {
+  final List<LiveTrace> traces;
+  const LiveTracePainter(this.traces);
+
+  /// 一笔的折线（只有一个点时是一个圆点）
+  static ui.Path pathOf(LiveTrace t) {
+    final path = ui.Path();
+    final pts = t.points;
+    if (pts.isEmpty) return path;
+    path.moveTo(pts[0].dx, pts[0].dy);
+    if (pts.length == 1) {
+      path.lineTo(pts[0].dx, pts[0].dy);
+    } else {
+      for (var i = 1; i < pts.length; i++) {
+        path.lineTo(pts[i].dx, pts[i].dy);
+      }
+    }
+    return path;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final t in traces) {
+      if (t.points.isEmpty) continue;
+      final path = pathOf(t);
+      final w = t.width;
+      final stroke = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = w
+        ..isAntiAlias = true
+        ..color = kTraceColor;
+      if (!t.erase) {
+        // 一次 draw：自己和自己重叠的地方不会更深
+        canvas.drawPath(path, stroke);
+        continue;
+      }
+      // 擦除：只描出这一笔的轮廓（空心），和画的区分开。轮廓线宽在屏幕上约 2 个像素以内，取直径的 1/6 封顶
+      final edge = (w / 6).clamp(0.5, 2.0);
+      canvas.saveLayer(null, Paint());
+      canvas.drawPath(path, stroke..color = const Color.fromARGB(200, 230, 40, 40));
+      if (w > 2 * edge) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..strokeWidth = w - 2 * edge
+            ..blendMode = BlendMode.clear,
+        );
+      }
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant LiveTracePainter old) => !identical(old.traces, traces);
+}
