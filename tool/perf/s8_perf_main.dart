@@ -1022,8 +1022,41 @@ Future<Map<String, Object?>> s7Resharpen() => scenario('7_1to1_resharpen', () as
 
   // 拖曝光 2 s：超清的画面换了几次（tile 的图换了才算）、整图预览更新了几次。
   // 先停 2.5 s：空闲时把粗一层的中间结果备好（之前紧跟在撤销 / 重做后面开始拖，备不上——用户也总要先找到滑块）
+  // 7b 第八段探针：拖动前 2.5 s 里视口在忙什么（每 10 ms 看一次，记变化）、各 pass 的次数和时间
+  final tPause = _now();
+  final vpn = c.read(viewportRenderProvider.notifier);
+  final busyLog = <String>[];
+  var lastBusy = '?';
+  final busyTimer = Timer.periodic(const Duration(milliseconds: 10), (_) {
+    // ignore: invalid_use_of_visible_for_testing_member
+    final b = vpn.debugBusy;
+    if (b != lastBusy) {
+      busyLog.add('${((_now() - tPause) / 1000).round()} ${b.isEmpty ? "-" : b}');
+      lastBusy = b;
+    }
+  });
   await sleep(2500);
-  final viewportBeforeDrag = viewportPerf(c);
+  busyTimer.cancel();
+  final tPause1 = _now();
+  final pauseByName = <String, List<int>>{};
+  for (final e in _passes) {
+    if (e.$2 < tPause || e.$2 > tPause1) continue;
+    final k = e.$1.replaceAll(RegExp(r"\d+"), "#");
+    final v = pauseByName.putIfAbsent(k, () => [0, 0, 1 << 40, 0]);
+    v[0]++;
+    v[1] += e.$3 - e.$2;
+    if (e.$2 < v[2]) v[2] = e.$2;
+    if (e.$3 > v[3]) v[3] = e.$3;
+  }
+  final pauseProbe = {
+    'busy': busyLog,
+    'passes': [
+      for (final MapEntry(:key, :value) in pauseByName.entries)
+        '$key ×${value[0]} ${(value[1] / 1000).round()}ms @${((value[2] - tPause) / 1000).round()}..${((value[3] - tPause) / 1000).round()}',
+    ],
+    'events': eventsBetween(tPause, tPause1),
+  };
+  final viewportBeforeDrag = {...viewportPerf(c), 'pauseProbe': pauseProbe};
   final g0 = _gen;
   var hiUpdates = 0;
   var lastTiles = tileState(c).tiles;
