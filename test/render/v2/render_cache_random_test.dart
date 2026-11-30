@@ -511,5 +511,90 @@ void main() {
         );
       }
     });
+
+    test('④ 实时会话的晋升按开会话时的请求：像素在涂抹中途才挂上、拖动途中的请求开的会话，松手之后带缓存 ≡ 冷渲染', () async {
+      const f = false, t = true;
+      const steps = [(f, f), (f, t), (t, f), (t, t)];
+      const local = NodeId('l_brush'), comp = NodeId('c_brush');
+      final locals = sampleDocs(_w, _h)['locals']!.locals;
+      final place = placeInto(local, comp);
+      final docs = <(String, EditDocument Function())>[
+        ('带降噪的文档', denoiseDoc),
+        ('要重采样的文档', () => straightenDoc().copyWith(locals: locals)),
+      ];
+
+      /// 在 [ex] 上对 [d] 开实时会话（[r] 的属性），画一笔（中途调 [midway]）、松手。返回提交后的文档
+      Future<EditDocument> paint(
+        DocRenderExecutor ex,
+        EditDocument d,
+        DocRenderRequest r,
+        int seed, {
+        void Function()? midway,
+      }) async {
+        final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, r.outputLod!);
+        final session = await ex.beginLive(
+          r,
+          apply: place.apply,
+          targets: [for (final id in layer.tiles) LiveTarget(layer.rectOf(id))],
+        );
+        final stroke = walkStroke(
+          seed,
+          const Vec2(_w / 2, _h / 2),
+          within: const ui.Rect.fromLTWH(40, 40, _w - 80, _h - 80),
+          points: 40,
+          radius: 14,
+        );
+        try {
+          (await session.update(strokePrefix(stroke, 20)))?.dispose();
+          midway?.call();
+          (await session.update(strokePrefix(stroke, 40)))?.dispose();
+          final fin = strokeCommitted(stroke);
+          final promo = await session.commit(fin);
+          await promo.coverageStored;
+          promo.dispose();
+          return place.apply(d, fin);
+        } finally {
+          session.cancel();
+        }
+      }
+
+      // 这里看的是晋升的键：每一帧都出真实结果（没备好时在 update 里等）
+      LiveSession.debugWaitForCoverage = true;
+      addTearDown(() => LiveSession.debugWaitForCoverage = false);
+
+      // ⓐ 像素在涂抹中途才挂上（RAW：界面上拿着金字塔的第 1 层）
+      final px = SourcePixels.copyOf(await _pixels(image), _w, _h);
+      final level = await pyramidLevelFromPixels(shaders, px, 1);
+      addTearDown(() {
+        SourcePixels.attach(level, null);
+        level.dispose();
+        px.release();
+      });
+      final src = CanonicalSource(level, info);
+      for (final (name, make) in docs) {
+        SourcePixels.attach(level, null);
+        final d = make();
+        final ex = DocRenderExecutor(shaders, cache: newCache());
+        // 落笔前的文档在没有像素时各种请求都画过（检查点在缓存里）
+        await sequence('$name，没有像素', ex, d, src, steps, cold: make);
+        final committed = await paint(ex, d, req(d, src, lod), 81, midway: () => SourcePixels.attach(level, px));
+        expect(src.pixels, isNotNull);
+        for (final k in [1, 2]) {
+          await sequence('$name，像素在涂抹中途挂上，松手之后，LOD $k', ex, committed, src, steps, k: k);
+        }
+      }
+
+      // ⓑ 拖动途中的请求开的会话（全尺寸的标准图：两种降噪的做法像素不同）
+      for (final (name, make) in docs) {
+        final d = make();
+        final ex = DocRenderExecutor(shaders, cache: newCache());
+        final committed = await paint(ex, d, req(d, source, lod, transient: true), 82);
+        await sequence('$name，拖动途中开的会话，松手之后', ex, committed, source, steps);
+        // 反过来：正式的请求开的会话，之后拖动途中的请求不能拿到它的像素
+        final ex2 = DocRenderExecutor(shaders, cache: newCache());
+        final committed2 = await paint(ex2, d, req(d, source, lod), 83);
+        await sequence('$name，正式的请求开的会话，松手之后', ex2, committed2, source, [(t, f), (t, t), (f, f), (f, t)]);
+      }
+    });
   });
 }

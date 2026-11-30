@@ -176,6 +176,7 @@ final class LiveSession {
     this._targets,
     this._baseCov,
     this._covRegion,
+    this._props,
   ) : _tracker = LiveStrokeTracker(_live.run.canonFrame) {
     DocRenderExecutor.debugLiveSessions++;
     final have = _baseCov;
@@ -215,6 +216,14 @@ final class LiveSession {
 
   /// 各个目标合起来要读的那一块（规范层像素网格；整幅时是 `_covBounds`）：整块的已提交覆盖率指的是它
   final TileRect? _covRegion;
+
+  /// 开会话时请求里影响像素的属性（[_Run.pixelProps]，落笔前的文档的那个执行状态的）：会话的检查点、每帧的补丁都是
+  /// 按它算的。**晋升用的请求属性 = 开会话时的；对不上就不晋升**（[_commit]）
+  final ({int sourceKey, bool fullSource, int denoiseMode, bool transient, int k, int salt}) _props;
+
+  /// 测试：松手时请求的属性与开会话时的对不上、没有晋升的次数（所有会话合计）
+  @visibleForTesting
+  static int debugUnpromoted = 0;
 
   /// 这一笔用过的已提交覆盖率的范围（各块的 `valid`）：松手时在这些范围上补画这一笔、按提交后的笔画存回去
   final _usedCov = <TileRect>[];
@@ -1138,11 +1147,21 @@ final class LiveSession {
         outputLod: _req.outputLod,
         maskLocal: _req.maskLocal,
         canonicalFrame: _req.canonicalFrame,
+        debugOutputLod: _req.debugOutputLod,
         isCancelled: _req.isCancelled,
+        transient: _req.transient,
       );
       final doc = await _ex.resolvePendingSpotHeals(spec.document(committed), _req.source);
       if (gone()) return LivePromotion(const {}, Future.value());
       final pc = _ex._plan(creq, doc, cache: _ex.cache);
+      // 这个执行状态只用来算提交后的键，像素是会话开着的时候算的。请求里影响像素的属性在这期间变了（全尺寸的像素
+      // 挂到了源图上：比那张图细的规范层、降噪的做法跟着变；调试开关变了）：键是「现在」的，像素是「那时」的，
+      // 放进去就是键相同、像素不同。不晋升，提交后的文档照常渲染
+      if (pc.run.pixelProps != _props) {
+        pc.run.disposeAll();
+        debugUnpromoted++;
+        return LivePromotion(const {}, Future.value());
+      }
       final finals = <TileRect, ({ui.Image image, int key})>{};
       BrushComponent? comp;
       List<TileRect>? regions;

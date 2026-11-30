@@ -762,6 +762,8 @@ class DocRenderExecutor {
       throw ArgumentError('${req.purpose} 不能开实时会话');
     }
     final base = await _prepare(req, cache: cache);
+    // 会话的像素（检查点、每帧的补丁）都按这一刻的请求属性算：松手时核对（[LiveSession.commit]）
+    final props = base.run.pixelProps;
     _Prepared? live;
     final states = <_LiveTarget>[];
     _CovBase? baseCov;
@@ -769,6 +771,7 @@ class DocRenderExecutor {
       // 放进一笔探测用的笔画：看它落进哪个组件、渲染图的结构变不变。位置无所谓（每帧执行时这个组件的覆盖率是现算的）
       const probeId = NodeId('s_live_probe');
       final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
+      // 影响像素的请求属性照传（`DocRenderRequest` 的说明：要么进键，要么由父请求传给子请求）
       live = await _prepare(
         DocRenderRequest(
           document: apply(req.document, probe),
@@ -777,7 +780,9 @@ class DocRenderExecutor {
           outputLod: req.outputLod,
           maskLocal: req.maskLocal,
           canonicalFrame: req.canonicalFrame,
+          debugOutputLod: req.debugOutputLod,
           isCancelled: req.isCancelled,
+          transient: req.transient,
           pause: req.pause,
         ),
         cache: cache,
@@ -828,7 +833,7 @@ class DocRenderExecutor {
       }
       brun.heldBySession();
       lrun.heldBySession();
-      return LiveSession._(this, req, apply, base, live, liveNode, baseComp, rebase, states, baseCov, region);
+      return LiveSession._(this, req, apply, base, live, liveNode, baseComp, rebase, states, baseCov, region, props);
     } catch (_) {
       baseCov?.image.dispose();
       for (final t in states) {
@@ -1709,6 +1714,19 @@ class _Run {
   /// 只由请求决定（是不是拖动途中、哪一层、有没有全尺寸），不看缓存里有什么：带缓存的渲染与冷渲染逐位相同
   late final int denoiseMode =
       DocRenderExecutor.debugDenoiseFromFull && !transient && (_canonLevel ?? 0) >= 1 && _hasFullSource ? 1 : 0;
+
+  /// 请求里影响像素、又不在文档里的那几样（[DocRenderRequest] 的说明）在这次渲染里的取值：源图在规范层上的内容
+  /// 由什么决定、手里有没有全尺寸、降噪的做法、是不是拖动途中、输出 LOD、调试开关。两次渲染的这一项相同，它们与
+  /// 文档无关的差别就只剩文档本身。实时会话用它核对「晋升用的请求属性 = 开会话时的」（[LiveSession.commit]）：
+  /// 会话的像素出自开会话时建的执行状态，松手时另建的那一个只用来算键，两者的这一项不同就不能把像素放到那些键下面
+  late final ({int sourceKey, bool fullSource, int denoiseMode, bool transient, int k, int salt}) pixelProps = (
+    sourceKey: sourceKey,
+    fullSource: _hasFullSource,
+    denoiseMode: denoiseMode,
+    transient: transient,
+    k: k,
+    salt: DocRenderExecutor._debugSalt,
+  );
 
   /// 这份文档的修饰层在规范 frame 上的计划（没有修饰段时为 null）。整层渲染和按区域渲染共用：补丁、膜的键，
   /// 规范层内容的键，层不透明度 < 1 时混合作用的矩形

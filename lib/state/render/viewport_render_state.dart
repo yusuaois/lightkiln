@@ -2252,13 +2252,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (doc == null || shaders == null || _comparing()) return null;
     if (settledOnly && ref.read(isUserDraggingSliderProvider)) return null;
     final key = <Object?>[doc, intent.placement.key];
+    // 源图有没有全尺寸的像素：像素挂在同一张图上（句柄、源图身份都不变），而会话的检查点、每帧的补丁是按开它时的
+    // 状态算的——像素到了要按有像素另开（否则涂抹中的画面还是没有像素时的，松手时也不能晋升，`LiveSession.commit`）
+    bool hasPixels(ui.Image src) => CanonicalSource(src, doc.source).pixels != null;
     _LiveSlotSpec effect;
     final t = _fineNow() ? _target(coarse: false) : null;
     if (t != null) {
       final current = state.complete && identical(_tilesDoc, doc) && !_contentStale && _coarseLod == null;
       if (settledOnly && !current) return null;
       final targets = <_LiveTargetSpec>[];
-      key.addAll(['tiles', t.src, t.lod]);
+      key.addAll(['tiles', t.src, hasPixels(t.src), t.lod]);
       for (final id in t.visible) {
         // 没有键的图不交（不知道它是哪份文档的内容）
         final k = _keys[id];
@@ -2289,7 +2292,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (settledOnly && !identical(state.baseDoc, doc)) return null;
       }
       if (settledOnly && img == null) return null;
-      key.addAll(['base', src, lod, k]);
+      key.addAll(['base', src, hasPixels(src), lod, k]);
       effect = _LiveSlotSpec(src, lod, true, [_LiveTargetSpec(layer, null, img?.clone(), k)]);
     }
     _LiveSlotSpec? mask;
@@ -2309,7 +2312,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         img = cur.image;
         k = cur.key;
       }
-      key.addAll(['mask', m.local, m.lod, k]);
+      key.addAll(['mask', m.local, hasPixels(src), m.lod, k]);
       mask = _LiveSlotSpec(src, m.lod, true, [_LiveTargetSpec(layer, null, img?.clone(), k)], maskLocal: m.local);
     }
     return _LiveSpec(doc, key, shaders, effect, mask);

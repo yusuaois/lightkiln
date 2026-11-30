@@ -30,6 +30,8 @@ import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pixels.dart';
+import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
@@ -1114,6 +1116,161 @@ void main() {
         screen.dispose();
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
+  group('请求的属性：晋升按开会话时的请求，对不上就不晋升', () {
+    // RAW 的样子：界面上拿着的是金字塔的第 1 层，全尺寸的像素后来才挂上去（从解码缓存取回来的图，
+    // `ImageNotifier.requestFullSource` 的解码几秒之后才回来）。文档要重采样：输出 L1 读规范层 L0，比那张图细，
+    // 它的内容取决于有没有像素（`DocRenderExecutor.sourceKeyFor`）
+    for (final late in [false, true]) {
+      test(late ? '像素在涂抹中途才挂上：不晋升，提交后的文档带缓存渲染 ≡ 冷渲染' : '对照：像素一开始就在，照常晋升', () async {
+        final px = SourcePixels.copyOf(await _pixels(image), kW, kH);
+        final level = await pyramidLevelFromPixels(shaders, px, 1);
+        SourcePixels.attach(level, late ? null : px);
+        addTearDown(() {
+          SourcePixels.attach(level, null);
+          level.dispose();
+          px.release();
+        });
+        final src = CanonicalSource(level, sourceOf(kW, kH));
+        DocRenderRequest rq(EditDocument d) =>
+            DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: src, outputLod: 1);
+        final base = withLocals('crop');
+        final cache = newCache();
+        addTearDown(cache.clear);
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+        // 只有基层（适应窗口）：整层的那一张，带着它的内容键
+        final shown = await ex.render(rq(base));
+        addTearDown(shown.dispose);
+        final session = await ex.beginLive(
+          rq(base),
+          apply: _into(),
+          targets: [LiveTarget(layer.bounds, image: shown.image, key: shown.contentKey)],
+        );
+        final stroke = _walk(31, Vec2(cx - 60, cy), points: 40);
+        (await session.update(_prefix(stroke, 20)))?.dispose();
+        // 像素到了：挂在同一张图上（源图身份不变）
+        if (late) SourcePixels.attach(level, px);
+        expect(src.pixels, isNotNull);
+        (await session.update(_prefix(stroke, 40)))?.dispose();
+        final fin = _committed(stroke);
+        final committed = _into()(base, fin);
+        final entries = cache.length;
+        final promo = await session.commit(fin);
+        await promo.coverageStored;
+        expect(promo.finals.isEmpty, late, reason: late ? '会话的像素是没有全尺寸时算的：不能按现在的键晋升' : '照常晋升');
+        if (late) expect(cache.length, entries, reason: '不晋升：什么都不往缓存里放');
+        promo.dispose();
+        // 提交后的文档：带缓存与冷渲染
+        final before = Map.of(ex.debugNodeRuns);
+        final warm = await ex.render(rq(committed));
+        if (!late) expect(ex.debugNodeRuns, before, reason: '晋升之后全部命中');
+        final cold = await DocRenderExecutor(shaders).render(rq(committed));
+        final a = await _pixels(warm.image), b = await _pixels(cold.image);
+        warm.dispose();
+        cold.dispose();
+        expect(listEquals(a, b), isTrue, reason: '提交后的文档带缓存渲染与冷渲染不同（键相同 ≠ 像素相同）');
+      }, timeout: const Timeout(Duration(minutes: 10)));
+    }
+
+    test('拖动途中的请求（transient）开的会话：检查点、每帧的画面、晋升的键都是拖动途中的', () async {
+      // 带降噪、规范层是第 1 层、手里有全尺寸：正式的渲染在全尺寸上降噪再缩小，拖动途中的在这一层上直接降噪
+      final base = docs['locals']!.copyWith(
+        develop: docs['locals']!.develop.copyWith(denoiseLuma: 60, denoiseColor: 40),
+      );
+      DocRenderRequest rq(EditDocument d, {required bool transient}) => DocRenderRequest(
+        document: d,
+        purpose: DocPurpose.viewport,
+        source: source,
+        outputLod: 1,
+        transient: transient,
+      );
+      Future<Uint8List> whole(DocRenderExecutor e, EditDocument d, {required bool transient}) async {
+        final r = await e.render(rq(d, transient: transient));
+        try {
+          return await _pixels(r.image);
+        } finally {
+          r.dispose();
+        }
+      }
+
+      final stroke = _walk(52, Vec2(cx - 60, cy), points: 40);
+      final fin = _committed(stroke);
+      final committed = _into()(base, fin);
+      final coldT = await whole(DocRenderExecutor(shaders), committed, transient: true);
+      final coldF = await whole(DocRenderExecutor(shaders), committed, transient: false);
+      expect(listEquals(coldT, coldF), isFalse, reason: '两种降噪的做法在这份文档上像素不同（不然量不到东西）');
+      final cache = newCache();
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final shown = await ex.render(rq(base, transient: true));
+      addTearDown(shown.dispose);
+      final session = await ex.beginLive(
+        rq(base, transient: true),
+        apply: _into(),
+        targets: [LiveTarget(layer.bounds, image: shown.image, key: shown.contentKey)],
+      );
+      (await session.update(_prefix(stroke, 20)))?.dispose();
+      final last = await session.update(_prefix(stroke, 40));
+      expect(listEquals(await _pixels(last!.images[layer.bounds]!), coldT), isTrue, reason: '最后一帧 ≡ 拖动途中的冷渲染');
+      last.dispose();
+      final promo = await session.commit(fin);
+      await promo.coverageStored;
+      expect(promo.finals, isNotEmpty);
+      promo.dispose();
+      // 拖动途中的请求：全部命中，≡ 冷渲染
+      final before = Map.of(ex.debugNodeRuns);
+      expect(listEquals(await whole(ex, committed, transient: true), coldT), isTrue, reason: '拖动途中的请求');
+      expect(ex.debugNodeRuns, before, reason: '晋升进的是拖动途中的键：拖动途中的请求一个节点都不执行');
+      // 正式的请求：不能拿到拖动途中的像素
+      expect(listEquals(await whole(ex, committed, transient: false), coldF), isTrue, reason: '正式的请求');
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('测试钩子 debugOutputLod 传给会话的每一个请求（每帧的画面、晋升都在那一层上）', () async {
+      final base = docs['locals']!;
+      DocRenderRequest rq(EditDocument d) =>
+          DocRenderRequest(document: d, purpose: DocPurpose.export, source: source, debugOutputLod: 1);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.export, 1);
+      Future<Map<TileRect, Uint8List>> tiles(DocRenderExecutor e, EditDocument d) async {
+        final out = <TileRect, Uint8List>{};
+        final images = <TileId, ui.Image>{};
+        await e.renderTiles(rq(d), layer.tiles, (id, img) => images[id] = img);
+        for (final en in images.entries) {
+          out[layer.rectOf(en.key)] = await _pixels(en.value);
+          en.value.dispose();
+        }
+        return out;
+      }
+
+      final cache = newCache();
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final stroke = _walk(53, Vec2(cx - 60, cy), points: 40);
+      final fin = _committed(stroke);
+      final committed = _into()(base, fin);
+      final session = await ex.beginLive(
+        rq(base),
+        apply: _into(),
+        targets: [for (final id in layer.tiles) LiveTarget(layer.rectOf(id))],
+      );
+      final screen = _Screen({for (final id in layer.tiles) layer.rectOf(id): null});
+      try {
+        screen.show(await session.update(_prefix(stroke, 40)));
+        final want = await tiles(DocRenderExecutor(shaders), committed);
+        expectSame(await screen.pixels(), want, '最后一帧');
+        final promo = await session.commit(fin);
+        await promo.coverageStored;
+        promo.dispose();
+        final before = Map.of(ex.debugNodeRuns);
+        expectSame(await tiles(ex, committed), want, '晋升之后');
+        expect(ex.debugNodeRuns, before, reason: '晋升之后全部命中');
+      } finally {
+        session.cancel();
+        screen.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
   group('笔迹兜底（7b 第四段）', () {

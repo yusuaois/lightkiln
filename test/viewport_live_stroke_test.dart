@@ -15,6 +15,7 @@
 // ⑩ 蒙版提示：实时的那一张 ≡ 蒙版的冷渲染；松手后留着到 overlay 说换好了。
 // ⑪ 效果是中性的局部调整：效果的会话不出图（画面不动），蒙版的照出。
 // ⑫ 涂抹中换图 / 销毁：没有泄漏的图句柄、没有没结束的渲染、调度器里没有任务。
+// ⑱ 涂抹中全尺寸的像素才挂到源图上：会话按有像素重开，之后每帧、松手后都 ≡ 有像素的冷渲染，照常晋升。
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
@@ -29,11 +30,14 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pixels.dart';
+import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
 
 import 'helpers/doc_v2_samples.dart';
 import 'helpers/live_strokes.dart';
+import 'helpers/render_helpers.dart';
 import 'helpers/viewport_harness.dart';
 
 const int _w = 480, _h = 320;
@@ -897,4 +901,55 @@ void main() {
       await h.dispose();
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
+
+  test('⑱ 涂抹中全尺寸的像素才挂上：会话按有像素重开；之后每帧 ≡ 冷渲染，松手照常晋升', () async {
+    // RAW 的样子：界面上拿着的是金字塔的第 1 层，全尺寸的像素后来才挂上去（从解码缓存取回来的图）。文档要重采样：
+    // 基层读的规范层比那张图细，内容取决于有没有像素
+    final px = SourcePixels.copyOf(await pixelsOf(image), _w, _h);
+    final level = await pyramidLevelFromPixels(await loadShaderRegistry(), px, 1);
+    SourcePixels.attach(level, null);
+    final h = await ViewportHarness.create(
+      image: level,
+      display: _display,
+      idleEdge: 260,
+      draggingEdge: 70,
+      fullSource: false,
+    );
+    addTearDown(() async {
+      await h.dispose();
+      SourcePixels.attach(level, null);
+      level.dispose();
+      px.release();
+    });
+    final d0 = sampleDocs(_w, _h)['crop']!.copyWith(develop: doc.develop, locals: doc.locals);
+    h.setDoc(d0);
+    h.view(1);
+    await h.quiet(what: '打开');
+    expect(h.state.tiles, isEmpty);
+    final baseLod = h.notifier.baseLodFor(d0, dragging: false);
+    final without = await h.coldWhole(d0, baseLod);
+    final intent = LiveBrushIntent(placeInto(_local, _comp));
+    h.notifier.liveArm(intent);
+    await h.quiet(what: '备会话');
+    final p = h.notifier.liveStart(intent);
+    final s = walk(71, 1.6);
+    await paint(h, s, const [3, 12, 25], p, on: d0, where: '⑱ 像素到之前');
+    final first = h.notifier.debugLiveSession;
+    expect(first, isNotNull);
+
+    // 像素到了：挂在同一张图上（源图身份不变，图的句柄不变）
+    SourcePixels.attach(level, px);
+    h.setFullSource(true);
+    expect(ViewportHarness.samePixels(without, await h.coldWhole(d0, baseLod)), isFalse, reason: '有没有像素，这份文档的基层像素不同');
+    final unpromoted = LiveSession.debugUnpromoted;
+    await paint(h, s, const [40, 60], p, on: d0, where: '⑱ 像素到之后');
+    expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: '像素到了：原来的会话是按没有像素开的，要重开');
+    final fin = strokeCommitted(s);
+    final committed = p.apply(d0, fin);
+    h.notifier.liveCommit(fin);
+    h.setDoc(committed);
+    await h.quiet(what: '提交');
+    expect(LiveSession.debugUnpromoted, unpromoted, reason: '重开的会话是按有像素开的：照常晋升');
+    await h.expectShowsCurrent('⑱ 提交后');
+  });
 }

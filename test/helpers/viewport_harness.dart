@@ -35,6 +35,15 @@ class _Image extends Notifier<ui.Image?> {
 
 final _imageProvider = NotifierProvider<_Image, ui.Image?>(_Image.new);
 
+class _HasFull extends Notifier<bool> {
+  @override
+  bool build() => true;
+  void set(bool v) => state = v;
+}
+
+/// 这张图能不能渲染全尺寸（RAW：像素挂上了没有；`hiResSourceProvider` 据此给不给图）
+final _hasFullProvider = NotifierProvider<_HasFull, bool>(_HasFull.new);
+
 /// 这段时间里建了、还没有释放的图句柄（`ui.Image` 的每个句柄，clone 也算）。[traces]：记下每个句柄是在哪里建的
 /// （查泄漏时开，慢）
 class LiveImages {
@@ -147,6 +156,7 @@ class ViewportHarness {
     int draggingEdge = 800,
     bool matchScreen = false,
     bool attach = true,
+    bool fullSource = true,
   }) async {
     final c = ProviderContainer(
       overrides: [
@@ -157,6 +167,7 @@ class ViewportHarness {
     );
     await c.read(shaderRegistryProvider.future);
     c.read(_imageProvider.notifier).set(image);
+    c.read(_hasFullProvider.notifier).set(fullSource);
     c.listen(viewportRenderProvider, (_, _) {});
     c.read(previewEdgesProvider.notifier).set((idle: idleEdge, dragging: draggingEdge, matchScreen: matchScreen));
     c.read(hiResDisplaySizeProvider.notifier).set(display);
@@ -176,6 +187,10 @@ class ViewportHarness {
 
   void setDoc(EditDocument d) => container.read(_docProvider.notifier).set(d);
   void setImage(ui.Image i) => container.read(_imageProvider.notifier).set(i);
+
+  /// 全尺寸的像素到了没有（像 RAW 那样：[image] 是金字塔的一层，像素由测试挂到它上面，`SourcePixels.attach`）。
+  /// 建的时候给 `fullSource: false`，挂上像素之后叫这个
+  void setFullSource(bool v) => container.read(_hasFullProvider.notifier).set(v);
   void setDragging(bool v) => container.read(isUserDraggingSliderProvider.notifier).set(v);
 
   /// 缩放到 [zoom]，画面上 [center]（相对整幅，0..1）那一点在视口正中
@@ -379,5 +394,5 @@ class ViewportHarness {
 
 class _FullSource extends HiResSourceNotifier {
   @override
-  ui.Image? build() => ref.watch(_imageProvider);
+  ui.Image? build() => ref.watch(_hasFullProvider) ? ref.watch(_imageProvider) : null;
 }
