@@ -9,7 +9,8 @@ import '../develop/sections/local/mask_tint.dart';
 /// 笔迹层（阶段 7b 第四段）：涂抹中真实结果出不来的帧里这一笔的笔迹，和松手时还没有真实结果、画面上的文档还没有
 /// 包含它的那几笔的笔迹（[ViewportRenderState.liveTraces]）。画在基层、tile 之上，画笔 overlay 之下，**在这一层自己
 /// 的那一帧里直接用 Canvas 画**：显示坐标的折线，宽度是落笔处笔的直径，圆头圆角，蒙版提示的颜色、半透明、硬边。不做
-/// 离屏的 pass（手机上一个 pass 约 2 ms 起，渲染出来的笔迹每帧 13–15 ms 的 GPU，还要排在备料后面）
+/// 离屏的 pass（手机上一个离屏 pass 连提交、GPU、往返约 5 ms：渲染出来的笔迹三个 pass，每帧 13–15 ms，还要排在备料
+/// 后面）
 class LiveTraceLayer extends ConsumerWidget {
   const LiveTraceLayer({super.key});
 
