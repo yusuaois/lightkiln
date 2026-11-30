@@ -596,5 +596,65 @@ void main() {
         await sequence('$name，正式的请求开的会话，松手之后', ex2, committed2, source, [(t, f), (t, t), (f, f), (f, t)]);
       }
     });
+
+    test('⑤ 一次渲染进行到一半全尺寸的像素才挂上：这一次的键和像素都按没有像素；之后有像素的渲染 ≡ 冷渲染', () async {
+      // 「有没有像素」在一次请求里只读一次：键（规范层、源图的层级、历史快照的子渲染）和像素出自同一个时刻。
+      // 途中再去问源图的话，这一次按没有像素算出来的层级（把缩小图放大）会存在「有像素」的键下面，之后有像素的
+      // 渲染命中它，画面一直是放大的那一张
+      final px = SourcePixels.copyOf(await _pixels(image), _w, _h);
+      final level = await pyramidLevelFromPixels(shaders, px, 1);
+      SourcePixels.attach(level, null);
+      addTearDown(() {
+        DocRenderExecutor.debugStepDelay = null;
+        SourcePixels.attach(level, null);
+        level.dispose();
+        px.release();
+      });
+      final src = CanonicalSource(level, info);
+      const f = false, t = true;
+      for (final (name, make) in <(String, EditDocument Function())>[
+        ('要重采样的文档', straightenDoc),
+        ('带降噪的文档', denoiseDoc),
+        ('历史画笔 + 带降噪的快照', histDoc),
+      ]) {
+        for (final whole in [true, false]) {
+          for (final k in [0, 1, 2]) {
+            final what = '$name，${whole ? '整层' : 'tile'}，LOD $k';
+            SourcePixels.attach(level, null);
+            final d = make();
+            // 参照：没有像素时的冷渲染
+            final coldWhole = whole ? await wholeOf(DocRenderExecutor(shaders), req(make(), src, k)) : null;
+            final coldTiles = whole ? null : await tilesOf(DocRenderExecutor(shaders), req(make(), src, k));
+            final ex = DocRenderExecutor(shaders, cache: newCache());
+            // 这一次渲染的第一个检查点上像素挂上：它的执行状态是按没有像素建的
+            var attached = false;
+            DocRenderExecutor.debugStepDelay = () async {
+              if (attached) return;
+              attached = true;
+              SourcePixels.attach(level, px);
+            };
+            final Uint8List? gotWhole;
+            final Map<TileId, Uint8List>? gotTiles;
+            try {
+              gotWhole = whole ? await wholeOf(ex, req(d, src, k)) : null;
+              gotTiles = whole ? null : await tilesOf(ex, req(d, src, k));
+            } finally {
+              DocRenderExecutor.debugStepDelay = null;
+            }
+            expect(attached, isTrue, reason: '$what：这一次渲染没有经过检查点');
+            expect(src.pixels, isNotNull);
+            if (whole) {
+              expect(listEquals(gotWhole, coldWhole), isTrue, reason: '$what：途中挂上像素的那一次 ≠ 没有像素的冷渲染');
+            } else {
+              sameTiles(gotTiles!, coldTiles!, '$what：途中挂上像素的那一次与没有像素的冷渲染');
+            }
+            // 之后（像素在了）：同一个缓存上各种请求都 ≡ 一开始就有像素的冷渲染
+            for (final k2 in [k, if (k != 1) 1]) {
+              await sequence('$what，之后 LOD $k2', ex, d, src, [(f, whole), (f, !whole), (t, f), (t, t)], cold: make, k: k2);
+            }
+          }
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
   });
 }

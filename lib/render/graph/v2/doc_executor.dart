@@ -56,19 +56,38 @@ final class CanonicalSource {
 
   final SourcePixels? _pixels;
 
+  /// [pixels] 已经定下来了（[pinned]）：就是 [_pixels]，不再去问 [image] 上现在挂着什么
+  final bool _pinned;
+
   const CanonicalSource(ui.Image this.image, this.info, {ui.Image? identityOf, SourcePixels? pixels})
     : _identityOf = identityOf,
-      _pixels = pixels;
+      _pixels = pixels,
+      _pinned = false;
 
   /// 只有全尺寸的像素（内存里），没有现成的缩小图：各个层级都从它算
-  const CanonicalSource.fromPixels(SourcePixels pixels, this.info) : image = null, _identityOf = null, _pixels = pixels;
+  const CanonicalSource.fromPixels(SourcePixels pixels, this.info)
+    : image = null,
+      _identityOf = null,
+      _pixels = pixels,
+      _pinned = false;
+
+  const CanonicalSource._pin(this.image, this.info, this._identityOf, this._pixels) : _pinned = true;
+
+  /// 同一份源图，「有没有全尺寸的像素」定在这一刻（源图身份不变）。
+  ///
+  /// 像素是挂在 [image] 上的（[SourcePixels.attach]），随时可以挂上、取下，而一次渲染里有好几处要问它：执行状态
+  /// 手里的像素、规范层的键、源图各层在缓存里的键、历史快照的子渲染。这几处各问各的话，渲染途中像素挂上（后台解码
+  /// 完成）时键和像素就不是同一个时刻的——按没有像素算出来的层级（把缩小图放大）存到了「有像素」的键下面，之后
+  /// 有像素的渲染一直命中它。所以执行器在一次请求的开头定一次（`DocRenderExecutor._prepare`），这次请求里
+  /// 从头到尾、连同它的子请求都用这一份
+  CanonicalSource pinned() => _pinned ? this : CanonicalSource._pin(image, info, _identityOf, pixels);
 
   /// 全尺寸的像素（在内存里，阶段 6 子步骤 g「源图分块」）：显式给的，或者挂在 [image] 上的
   /// （[SourcePixels.attach]）。有它时规范层比 [image] 细的渲染从它取：全尺寸只上传要的那一块，整层的全尺寸纹理
   /// 不存在（可以超过最大纹理边长）。已经释放的不算
   SourcePixels? get pixels {
     final img = _identityOf ?? image;
-    final p = _pixels ?? (img == null ? null : SourcePixels.of(img));
+    final p = _pixels ?? (_pinned || img == null ? null : SourcePixels.of(img));
     return p == null || p.isFreed ? null : p;
   }
 
@@ -115,6 +134,8 @@ final class CanonicalSource {
 /// - 源图有没有全尺寸的像素（[CanonicalSource.pixels]）：比 [CanonicalSource.image] 细的规范层从像素取还是把
 ///   那张图放大（`DocRenderExecutor.sourceKeyFor`），以及降噪的做法；
 /// - 调试开关（`DocRenderExecutor._debugSalt`、[CanonicalSource.identity]）。
+/// 「有没有全尺寸的像素」一次请求里只读一次（`DocRenderExecutor._prepare` 里 [CanonicalSource.pinned]），执行
+/// 状态、各个键、子请求都用那一个答案：像素是挂在图上的，渲染途中可以挂上、取下。
 /// 降噪的做法进底图的键（`TileKeyer.baseKeyOf`，文档带降噪时）和历史快照的键（`_Run._snapshotKey`，快照带降噪
 /// 时）；快照的子渲染继承父请求的 [transient]（整层：`_Run._snapshot`；按区域：同一个 `_Run`）。污点修复选源
 /// 的子渲染不继承（选到的源点不能随用途变），它的备忘按「有没有全尺寸」分开记
@@ -771,12 +792,13 @@ class DocRenderExecutor {
       // 放进一笔探测用的笔画：看它落进哪个组件、渲染图的结构变不变。位置无所谓（每帧执行时这个组件的覆盖率是现算的）
       const probeId = NodeId('s_live_probe');
       final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
-      // 影响像素的请求属性照传（`DocRenderRequest` 的说明：要么进键，要么由父请求传给子请求）
+      // 影响像素的请求属性照传（`DocRenderRequest` 的说明：要么进键，要么由父请求传给子请求）。源图用上面那个
+      // 执行状态定下来的那一份：两个执行状态对「有没有全尺寸的像素」是同一个答案
       live = await _prepare(
         DocRenderRequest(
           document: apply(req.document, probe),
           purpose: req.purpose,
-          source: req.source,
+          source: base.run.source,
           outputLod: req.outputLod,
           maskLocal: req.maskLocal,
           canonicalFrame: req.canonicalFrame,
@@ -1108,14 +1130,17 @@ class DocRenderExecutor {
       req.source.info.sameGrid(req.document.source),
       '源图网格 ${req.source.info} 与文档的 ${req.document.source} 不符',
     );
-    // 全尺寸的像素从这里起就留住：下面有 await，调用方在这期间换了源图也不会抽走内存
+    // 「有没有全尺寸的像素」在这里读一次，这次请求从头到尾用这一个答案（[CanonicalSource.pinned]）：下面有 await，
+    // 渲染本身更久，像素在这期间挂上 / 取下时，键和像素仍然出自同一个时刻
+    final source = req.source.pinned();
+    // 全尺寸的像素从这里起就留住：调用方在这期间换了源图也不会抽走内存
     // （[_Run] 建好之后由它自己留着，到 disposeAll）
-    final early = req.source.pixels?..retain();
+    final early = source.pixels?..retain();
     final EditDocument doc;
     final _Prepared p;
     try {
-      doc = await resolvePendingSpotHeals(spec.document(req.document), req.source);
-      p = _plan(req, doc, cache: cache, batched: batched, priority: priority);
+      doc = await resolvePendingSpotHeals(spec.document(req.document), source);
+      p = _plan(req, doc, source: source, cache: cache, batched: batched, priority: priority);
     } finally {
       early?.release();
     }
@@ -1138,11 +1163,12 @@ class DocRenderExecutor {
   }
 
   /// [_prepare] 里不碰 GPU 的那一部分：建图、定 LOD 和规范层、建这次渲染的执行状态。[doc] 是这个用途实际
-  /// 渲染的文档（污点修复的源点已经解析）
+  /// 渲染的文档（污点修复的源点已经解析）。[source]：[_prepare] 定下来的那一份源图（不给时在这里定）
   _Prepared _plan(
     DocRenderRequest req,
     EditDocument doc, {
     required TileCache? cache,
+    CanonicalSource? source,
     bool batched = false,
     CachePriority? priority,
   }) {
@@ -1171,7 +1197,7 @@ class DocRenderExecutor {
       this,
       doc,
       chain,
-      req.source,
+      source ?? req.source.pinned(),
       canonFrame,
       k ?? 0,
       supersample,
@@ -1439,6 +1465,9 @@ class _Run {
   final DocRenderExecutor ex;
   final EditDocument doc;
   final GeometryChain chain;
+
+  /// 这次请求定下来的那一份源图（[CanonicalSource.pinned]）：它的 `pixels` 与这里的 [pixels] 是同一个答案，
+  /// 从它推出的键（[sourceKey]、源图各层的键）、交给子请求的源图都跟着一致
   final CanonicalSource source;
   final RasterFrame canonFrame;
   final int k;
