@@ -397,9 +397,37 @@ final class LiveSession {
   /// 这一笔现在是 [stroke]（上一次的那一笔接着往后加了点）。返回画面要显示的东西（归调用方，用完 `dispose`）；
   /// 与上一次相比没有变化、或者这一笔不影响这个截断点时为 null。会话已经结束（[cancel] / [commit]）时也是 null
   Future<LiveOverlay?> update(Stroke stroke) {
-    final done = _tail.then((_) => _update(stroke));
+    final done = _tail.then(
+      (_) => _whileOpen(() async {
+        try {
+          return await _update(stroke);
+        } on DocRenderCancelled {
+          // 途中被放弃（[cancel]）：不是错误，这一帧不出东西
+          if (_closed) return null;
+          rethrow;
+        }
+      }),
+    );
     _tail = done.then<void>((_) {}, onError: (Object _) {});
     return done;
+  }
+
+  // ── 进行中的调用与放弃 ──
+
+  /// 正在进行的调用（[update] / [commit] / [prepare] 的函数体）有几个还没有返回
+  int _inFlight = 0;
+
+  /// [body] 是会话的一次调用：它返回之前会话的东西（执行状态、各个目标、补丁、手头的覆盖率）都留着。[cancel] 是
+  /// 同步的，这时 [body] 可以正停在某个 await 上，醒来之后还要用执行状态、往目标上放刚算出来的图——当场放掉的话，
+  /// 那些图没有人释放，[_settle] 还会用到已经释放的图。所以 [_close] 只置标志，这里等最后一个调用返回才 [_release]
+  Future<T> _whileOpen<T>(Future<T> Function() body) async {
+    _inFlight++;
+    try {
+      return await body();
+    } finally {
+      _inFlight--;
+      if (_closed && _inFlight == 0) _release();
+    }
   }
 
   Future<LiveOverlay?> _update(Stroke stroke, {bool force = false}) async {
@@ -529,6 +557,8 @@ final class LiveSession {
   /// 这一帧的真实结果能不能不等任何东西就算出来：各个目标都有检查点，已提交的覆盖率在手上（或者在缓存里，这里就
   /// 取过来），上一笔存回去的覆盖率已经存完
   bool readyFor(Stroke stroke) {
+    // 结束了的会话不再从缓存里取东西（取出来的克隆没有人释放）
+    if (_closed) return false;
     // 备料还在做：它做完会换掉手头的覆盖率，这一帧不能用
     if (_preparing != null || _targets.any((t) => !t.pinned)) return false;
     final comp = _baseComp;
@@ -567,7 +597,7 @@ final class LiveSession {
     if (_closed || _realShown) return Future.value();
     final have = _preparing;
     if (have != null) return have;
-    final mine = _prepare(stroke);
+    final mine = _whileOpen(() => _prepare(stroke));
     _preparing = mine;
     mine.whenComplete(() {
       if (identical(_preparing, mine)) _preparing = null;
@@ -585,8 +615,6 @@ final class LiveSession {
       for (final t in _targets) {
         if (_closed) return;
         if (!t.pinned) await _pin(_base, _live, _liveNode, t);
-        // 备的时候会话结束了：_close 已经放过这个目标，之后取到的检查点在这里放
-        if (_closed) t.dispose();
       }
       final comp = _baseComp;
       if (_liveNode != null && comp != null && comp.strokes.isNotEmpty) {
@@ -596,13 +624,8 @@ final class LiveSession {
         if (_closed || need == null) return;
         final have = _baseCov;
         // 缓存里有的由 _committedCoverageFor 取过来（不在这里另取一份：取出的是克隆）
-        if (!(have != null && have.valid.contains(need))) {
-          await _committedCoverageFor(need);
-          if (_closed) {
-            _baseCov?.image.dispose();
-            _baseCov = null;
-          }
-        }
+        if (!(have != null && have.valid.contains(need))) await _committedCoverageFor(need);
+        if (_closed) return;
       }
       if (_prepareClock.isRunning) {
         _prepareClock.stop();
@@ -875,6 +898,10 @@ final class LiveSession {
       final block = _tipBlock(abs);
       final sw = Stopwatch()..start();
       final r = await brun._coverageOn(comp, block);
+      if (_closed) {
+        r.image.dispose();
+        throw const DocRenderCancelled();
+      }
       got = (image: r.image, rect: r.rect, valid: block);
       debugTipBlocks++;
       debugTipBlockMs.add(sw.elapsedMicroseconds / 1000);
@@ -1008,9 +1035,12 @@ final class LiveSession {
     debugSettles++;
     final patches = List.of(_patches), cov = List.of(_covPatches);
     for (final t in _targets) {
+      // 途中被放弃：不接着另存（Skia 上每一次都是读回）。手上的东西都还在会话里，[_release] 一起放
+      if (_closed) return;
       if (_byCells(t.rect)) {
         var touched = false;
         for (final cell in _cellsOf(t.rect)) {
+          if (_closed) return;
           if (!patches.any((p) => p.rect.overlaps(cell))) continue;
           final old = t.cells[cell];
           final next = await detachImage(
@@ -1038,8 +1068,10 @@ final class LiveSession {
         }
       }
       if (!t.covKnown) continue;
+      if (_closed) return;
       if (_byCells(t.rectH)) {
         for (final cell in _cellsOf(t.rectH)) {
+          if (_closed) return;
           if (!cov.any((p) => p.rect.overlaps(cell))) continue;
           final old = t.covCells[cell];
           final next = await detachImage(
@@ -1055,6 +1087,7 @@ final class LiveSession {
         t.covRaw = false;
       }
     }
+    if (_closed) return;
     // 另存（Skia 上是一次读回）之后才释放：补丁的栅化失败在那里报出来
     for (final p in [...patches, ...cov]) {
       p.image.dispose();
@@ -1068,6 +1101,7 @@ final class LiveSession {
   /// 之后没有再并过补丁的目标，它的图还带着那一次渲染的绘制记录，也另存
   Future<void> _wholeTargets() async {
     for (final t in _targets) {
+      if (_closed) return;
       final under = t.underlay;
       if (under != null && t.cells.isNotEmpty) {
         final merged = t.shown ?? await _merge(t.rect, under, const [], cells: t.cells);
@@ -1113,7 +1147,16 @@ final class LiveSession {
   /// 目标上没有被任何补丁盖到、键却变了的（这一笔的外包碰到了它读的区域，像素其实没变）：原来的图按新的键放进去。
   /// 会话随之结束。返回键变了的目标提交后的图和键（图归调用方）
   Future<LivePromotion> commit(Stroke stroke) {
-    final done = _tail.then((_) => _commit(stroke));
+    final done = _tail.then(
+      (_) => _whileOpen(() async {
+        try {
+          return await _commit(stroke);
+        } on DocRenderCancelled {
+          // 调用方不要了（[cancel]、请求的 isCancelled）：没有可晋升的
+          return LivePromotion(const {}, Future.value());
+        }
+      }),
+    );
     _tail = done.then<void>((_) {}, onError: (Object _) {});
     return done;
   }
@@ -1292,13 +1335,26 @@ final class LiveSession {
     return region.shift(cb.left, cb.top);
   }
 
-  /// 放弃（待定的一笔被放弃、指针取消、视口变了要另开一个）：补丁都丢掉，缓存里什么都没有放。可以重复调用
+  /// 放弃（待定的一笔被放弃、指针取消、视口变了要另开一个）：补丁都丢掉，这一笔什么都不晋升。可以重复调用。
+  ///
+  /// **任何时刻都可以调**，包括 [update] / [commit] / [prepare] 正在进行的时候：那一次调用在它的下一个检查点结束
+  /// （[update] 交出 null、[commit] 交出空的晋升，不抛异常；它已经做完、按内容键放进缓存的检查点留着——那是那些键
+  /// 的正确内容），会话的图和执行状态在它返回之后释放（[_whileOpen]）。没有调用在进行时当场释放
   void cancel() => _close();
 
   void _close() {
     if (_closed) return;
     _closed = true;
     DocRenderExecutor.debugLiveSessions--;
+    if (_inFlight == 0) _release();
+  }
+
+  bool _released = false;
+
+  /// 会话的图和两个执行状态放掉：会话结束了，而且没有还在进行的调用（[_whileOpen]）
+  void _release() {
+    if (_released) return;
+    _released = true;
     for (final p in [..._patches, ..._covPatches]) {
       p.image.dispose();
     }

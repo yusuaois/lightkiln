@@ -74,6 +74,7 @@ import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_accum_capability_test.dart' as live_accum;
+import '../render/v2/live_cancel_test.dart' as live_cancel;
 import '../render/v2/live_session_test.dart' as live_session;
 import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
 import '../render/v2/mask_fold_test.dart' as mask_fold;
@@ -123,6 +124,8 @@ const _groups = <String, void Function()>{
 
 void _live() {
   group('session', live_session.main);
+  // 任何时刻放弃：备料途中、晋升途中、update 停在另存上（Skia 的 GPU 后端上才是真的等待：`-d windows` 必须过）
+  group('cancel', live_cancel.main);
   // 接进预览区调度之后：提前备、每帧、晋升换进画面、取消、撤销、途中改文档 / 视口、连着两笔、蒙版提示
   group('viewport', viewport_live.main);
 }
