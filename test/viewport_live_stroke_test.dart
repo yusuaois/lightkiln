@@ -24,6 +24,8 @@
 // ㉓ 松手后留着的那张基层不盖住拖滑块途中的基层：落地的基层里有这一笔就放掉它。
 // ㉔ 会话在涂抹中才开出来：换成真实结果的那一次更新里，画面上这一笔的点数不比上一帧的笔迹少。
 // ㉕ 蒙版提示隔帧更新、正好欠着一帧时松手：松手后留着的那一张 ≡ 提交后的蒙版的冷渲染。
+// ㉖ 一笔按着不动超过 `liveIdleYield`（指针可以一直不抬起也不取消）：让出调度器里实时那一档，等着它的渲染接着
+//    做完；来了新的点重新登记；会话和画面留着，松手照常晋升。
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
@@ -42,6 +44,7 @@ import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/utils/monotonic.dart';
 
 import 'helpers/doc_v2_samples.dart';
 import 'helpers/live_strokes.dart';
@@ -67,6 +70,7 @@ void main() {
   late EditDocument doc;
 
   final coarseDefault = ViewportRenderNotifier.dragCoarserTiles;
+  final idleYieldDefault = ViewportRenderNotifier.liveIdleYield;
   setUpAll(() async {
     image = await photoLikeSource(_w, _h, sensorNoise: 3);
     doc = sampleDocs(_w, _h)['locals']!;
@@ -84,7 +88,11 @@ void main() {
     ViewportRenderNotifier.dragCoarserTiles = false;
     // 这里核对的是每一帧的真实结果：没备好时在会话里等（笔迹兜底的用例自己关掉）
     LiveSession.debugWaitForCoverage = true;
+    // 一笔按着不动很久就让出实时那一档（㉖ 自己打开）：这里每交一个点都拿冷渲染核对一遍画面，两个点之间隔的真实
+    // 时间由它们定（⑭ 还把渲染拖长），而 ⑦、⑭ 断言的正是涂抹期间那一档一直占着
+    ViewportRenderNotifier.liveIdleYield = const Duration(hours: 1);
     addTearDown(() {
+      ViewportRenderNotifier.liveIdleYield = idleYieldDefault;
       LiveSession.debugWaitForCoverage = false;
       TileLayer.debugTileEdge = null;
       TileLayer.debugSingleTileMaxEdge = null;
@@ -1348,6 +1356,81 @@ void main() {
     );
     h.notifier.liveMaskAdopted();
   }, timeout: const Timeout(Duration(minutes: 3)));
+
+  for (final fit in [false, true]) {
+    test('㉖ 一笔按着不动超过 liveIdleYield：让出实时那一档、等着它的备料接着做完；来了新的点再登记；松手照常晋升（fit=$fit）', () async {
+      addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+      // 单调时钟 = 真的时钟 + skew：只有 skew 往前跳才算「过了那么久」，调度器的宽限期照常按真的时间过
+      final clock = Stopwatch()..start();
+      var skew = const Duration(hours: 1);
+      debugMonotonicNow = () => clock.elapsed + skew;
+      addTearDown(() => debugMonotonicNow = null);
+      final t = ViewportRenderNotifier.liveIdleYield = idleYieldDefault;
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      h.container.read(renderCacheProvider).clear();
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      // 选中的覆盖率的备料（整图预览那一档）拖长：落笔时还在做，涂抹期间停在检查点上
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 30));
+      h.container.read(selectedLocalIdProvider.notifier).set(_local);
+      expect(await _until(() => h.notifier.debugSelBusy > 0), isTrue);
+      final p = h.notifier.liveStart(intent);
+      expect(h.notifier.debugHoldsLiveLane, isTrue);
+      expect(h.notifier.debugLiveIdleArmed, isTrue, reason: '占着那一档时，到点核对的定时器开着');
+      // 备料从这里起等的是实时那一档，不用再拖长。到让出为止不拿冷渲染核对：两个点之间隔的真实时间要远小于
+      // liveIdleYield（定时器是真的），画面在让出之后核对
+      DocRenderExecutor.debugStepDelay = null;
+      final s = walk(81, fit ? 1.6 : zoom, id: 's_idle');
+      await paint(h, s, const [1, 12, 31], p);
+
+      // 还没到点：核对一次，照样占着（定时器按还差的时间再等），备料照样停着
+      skew += t - const Duration(seconds: 2);
+      h.notifier.debugLiveIdleFire();
+      expect(h.notifier.debugHoldsLiveLane, isTrue, reason: '没有新的点还不到 ${t.inSeconds} 秒：不让');
+      expect(h.notifier.debugLiveIdleArmed, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(h.notifier.debugSelBusy, greaterThan(0), reason: '涂抹期间备料停着（fit=$fit）');
+
+      // 到点了：让出。等着它的备料做完，调度器里没有任务；会话和画面上的这一笔都留着
+      skew += const Duration(seconds: 3);
+      h.notifier.debugLiveIdleFire();
+      expect(await _until(() => h.notifier.debugSelBusy == 0, timeoutMs: 10000), isTrue, reason: '让出之后备料没有接着做完（fit=$fit）');
+      expect(h.notifier.debugHoldsLiveLane, isFalse);
+      expect(h.notifier.debugLiveIdleArmed, isFalse, reason: '让出之后不再定时');
+      await h.quiet(what: '让出之后');
+      expect(h.scheduler.debugActiveTasks, 0);
+      expect(h.notifier.debugLiveSession, isNotNull, reason: '会话留着');
+      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 31)), '㉖ 让出之后（fit=$fit）');
+
+      // 来了新的点：重新登记，照常出真实结果
+      h.notifier.liveUpdate(strokePrefix(s, 45));
+      expect(h.notifier.debugHoldsLiveLane, isTrue, reason: '新的点来了要重新登记');
+      expect(h.notifier.debugLiveIdleArmed, isTrue);
+      expect(h.scheduler.debugActiveTasks, 1);
+      await h.liveFrame();
+      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 45)), '㉖ 重新登记之后（fit=$fit）');
+
+      // 又让出去，这时松手：照常晋升（晋升期间占着那一档），画面 ≡ 提交后的文档
+      skew += t + const Duration(seconds: 1);
+      h.notifier.debugLiveIdleFire();
+      expect(h.notifier.debugHoldsLiveLane, isFalse);
+      final fin = strokeCommitted(strokePrefix(s, 45));
+      final committed = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      expect(h.scheduler.debugActiveTasks, greaterThan(0), reason: '晋升期间登记在调度器里');
+      expect(h.notifier.debugLiveIdleArmed, isFalse);
+      h.setDoc(committed);
+      await h.quiet(what: '提交');
+      expect(h.notifier.debugLastPromotionMs, isNotNull, reason: '照常晋升');
+      expect(h.scheduler.debugActiveTasks, 0);
+      await h.expectShowsCurrent('㉖ 提交后（fit=$fit）');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
 
   test('⑫′ 涂抹中 / 晋升中换图：实时的画面撤掉、调度器里没有任务、之后还能画、没有泄漏', () async {
     addTearDown(() => ViewportRenderNotifier.debugBeforePromote = null);

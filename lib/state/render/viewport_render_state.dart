@@ -650,6 +650,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       for (final sg in [..._storingGroups]) {
         sg.close();
       }
+      _liveIdleTimer?.cancel();
       _liveTicket?.end();
       _liveTicket = null;
       _disposeTiles(_liveTiles.values);
@@ -1560,7 +1561,25 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
 
   /// 晋升完了、提交后的覆盖率还在存回去的那些笔的会话（换图、销毁时作废）
   final _storingGroups = <_LiveGroup>{};
+
+  /// 涂抹中的这一笔在调度器里占着的实时那一档（[RenderLane.live]）。落笔时登记，松手时交给晋升（留到晋升完），
+  /// 放弃、换图时结束；**一笔按着不动超过 [liveIdleYield] 时先让出**（[_liveIdleCheck]），来了新的点再登记
   RenderTicket? _liveTicket;
+
+  /// 一笔进行中、这么久没有新的点：让出实时那一档，下一个点来时重新登记；会话、画面上的东西都留着。
+  ///
+  /// 这一档只靠抬起 / 取消 / 卸载 / 换图结束，而指针可以一直不抬起也不取消：Windows 上按着鼠标时窗口失去焦点
+  /// （Alt+Tab、别的程序弹窗）、在别处松开，光标又还停在我们的窗口上时，引擎什么事件都不补（3.44.1 的嵌入层只在
+  /// `WM_MOUSELEAVE` 时补取消）。这一档占着的时候整图预览、直方图、缩略图、覆盖率的备料都停在检查点上，不让的话
+  /// 它们停到用户回来再点一下为止。3 秒：正常画的时候笔按着不动这么久很少见；让出之后再动笔，最坏是下面那几档
+  /// 已经交给 GPU 的活挡住这一笔的一两帧，所以不能更短。
+  ///
+  /// 可以改是给测试用的：逐帧拿冷渲染核对画面的用例里，两个点之间隔的真实时间由那些冷渲染定，会超过 3 秒
+  static Duration liveIdleYield = const Duration(seconds: 3);
+
+  /// 这一笔最近一次来点（或者落笔）的时刻（单调时钟）；到点核对的定时器（占着那一档时才有）
+  Duration _lastLivePoint = Duration.zero;
+  Timer? _liveIdleTimer;
 
   /// 正在备会话 / 正在晋升的个数（[debugIdle]）
   int _liveWork = 0;
@@ -1699,7 +1718,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveDecided = false;
     _liveDisplay = null;
     _selEvent('lstart');
-    _liveTicket ??= _scheduler.begin(RenderLane.live);
+    _holdLiveLane();
     // 空闲时的覆盖率备料（[_armSelectedCoverage]）不和这一笔抢，但也不取消（7b 第四段，办法 1）：它在整图预览那一档，
     // 实时会话那一档开着的时候停在下一个检查点上（已经画好的那几段留着），松手 / 放弃之后接着
     _dropKeptMask(unless: intent.mask?.local);
@@ -1728,6 +1747,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 笔在显示坐标里的直径。真实结果出不来的帧里画面画这条折线（笔迹，7b 第四段）
   void liveUpdate(Stroke stroke, {List<ui.Offset>? display, double? displayWidth}) {
     if (_disposed || _strokeIntent == null) return;
+    _holdLiveLane();
     _liveStroke = stroke;
     _lastLiveStroke = stroke;
     _idleReplays = 0;
@@ -1827,9 +1847,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _promoting = done.future;
     _promotingGroup = g;
     _liveWork++;
-    // 这一笔的那一档留到晋升完（下一笔落笔时另登记它自己的）
+    // 这一笔的那一档留到晋升完（下一笔落笔时另登记它自己的）。按着不动让出去过的（[_liveIdleCheck]）：晋升照常占着
+    _holdLiveLane();
     final ticket = _liveTicket;
     _liveTicket = null;
+    _liveIdleTimer?.cancel();
+    _liveIdleTimer = null;
     _selEvent('up');
     () async {
       LivePromotion? effect, mask;
@@ -1937,9 +1960,47 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   }
 
   void _endLiveTicket() {
+    _liveIdleTimer?.cancel();
+    _liveIdleTimer = null;
     _liveTicket?.end();
     _liveTicket = null;
   }
+
+  /// 这一笔刚落下 / 来了新的点（每个点一次，只记时刻）：占着实时那一档——让出去过就重新登记
+  void _holdLiveLane() {
+    _lastLivePoint = monotonicNow();
+    if (_liveTicket == null) {
+      _liveTicket = _scheduler.begin(RenderLane.live);
+      _selEvent('liveHold');
+    }
+    _liveIdleTimer ??= Timer(liveIdleYield, _liveIdleCheck);
+  }
+
+  /// [_liveIdleTimer] 到点：这一笔已经 [liveIdleYield] 没有新的点就让出那一档（见那里的说明），否则按还差的时间
+  /// 再等。只动调度：会话、画面上的真实结果 / 笔迹都不动，之后松手照常提交
+  void _liveIdleCheck() {
+    _liveIdleTimer?.cancel();
+    _liveIdleTimer = null;
+    if (_disposed || _strokeIntent == null || _liveTicket == null) return;
+    final left = liveIdleYield - (monotonicNow() - _lastLivePoint);
+    if (left > Duration.zero) {
+      _liveIdleTimer = Timer(left, _liveIdleCheck);
+      return;
+    }
+    _selEvent('liveYield');
+    _liveTicket!.end();
+    _liveTicket = null;
+  }
+
+  /// 测试：涂抹中的这一笔现在占着实时那一档；到点核对的定时器开着
+  @visibleForTesting
+  bool get debugHoldsLiveLane => _liveTicket != null;
+  @visibleForTesting
+  bool get debugLiveIdleArmed => _liveIdleTimer != null;
+
+  /// 测试：[_liveIdleTimer] 到点时做的那一次核对（时钟换成假的之后，不用真的等 [liveIdleYield]）
+  @visibleForTesting
+  void debugLiveIdleFire() => _liveIdleCheck();
 
   /// 换了一张图：涂抹中的一笔不作数，画面上实时的、松手之后留着的都放掉
   void _liveReset() {

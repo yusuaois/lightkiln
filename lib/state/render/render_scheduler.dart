@@ -23,7 +23,8 @@ enum RenderLane {
   visible,
 
   /// 涂抹中的实时会话（阶段 7b，`ViewportRenderNotifier` 的 live*）：从落笔到这一笔晋升完。它每帧的 pass 很小、
-  /// 不等提交，别的渲染（上一笔之后的补齐、直方图、还没画完的 tile）在检查点上给它让路
+  /// 不等提交，别的渲染（上一笔之后的补齐、直方图、整图预览）在检查点上给它让路。一笔按着不动、很久没有新的点时
+  /// 先让出，来了新的点再登记（`ViewportRenderNotifier.liveIdleYield`）：指针可以一直不抬起也不取消
   live,
 }
 
