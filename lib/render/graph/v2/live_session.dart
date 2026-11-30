@@ -85,7 +85,10 @@ class _Unverified {
   /// 画进 [kept]、已经没有人拿着的图（补丁、换下来的底图 / 格子）：查过之后释放
   final List<ui.Image> inputs;
 
-  const _Unverified(this.kept, this.inputs);
+  /// 这一批不等着做的那一次核对（`verifyDeferredPasses`；[LiveSession._verifyLater]）。当场查的那条路上没有
+  Future<Object?>? check;
+
+  _Unverified(this.kept, this.inputs);
 }
 
 /// 一个目标在会话里的状态
@@ -1263,8 +1266,10 @@ final class LiveSession {
 
   /// [batch] 不等着查：核对完成时记下结果、把画进去的图放掉（[_checkBatch]）
   void _verifyLater(_Unverified batch) {
-    verifyDeferredPasses([...batch.inputs, ...batch.kept]).then((e) {
-      // 会话已经放掉、或者松手时已经一起查过了：这一批不在表里，结果不用记
+    final check = verifyDeferredPasses([...batch.inputs, ...batch.kept]);
+    batch.check = check;
+    check.then((e) {
+      // 会话已经放掉了：这一批不在表里，结果不用记
       if (e != null && _unverified.contains(batch)) _failure ??= e;
       _checkBatch(batch, verified: true);
     });
@@ -1285,11 +1290,10 @@ final class LiveSession {
     }
   }
 
-  /// 松手时还没有查过的图：记着的各批、画补丁时的中间图、这一笔还攒着的补丁、[_retired]，连同 [kept]（各个目标的
-  /// 整图和覆盖率）
+  /// 松手时还没有查过、也不在任何一批里的图：画补丁时的中间图、这一笔还攒着的补丁、[_retired]，连同 [kept]（各个
+  /// 目标的整图和覆盖率）。记着的各批（[_unverified]）不在里面：每一批有它自己的那一次核对，核对完它的图就释放了——
+  /// 再放进另一次核对里，那一次动手时图可能已经没有了
   List<ui.Image> _pendingImages(List<ui.Image> kept) => [
-    for (final batch in _unverified) ...batch.inputs,
-    for (final batch in _unverified) ...batch.kept,
     ..._frameInputs,
     for (final p in _patches) p.image,
     for (final p in _covPatches) p.image,
@@ -1297,9 +1301,18 @@ final class LiveSession {
     ...kept,
   ];
 
-  /// 松手，进缓存、交给画面之前：还没有查过的图全部查一遍（[_pendingImages]），有栅格化失败的就抛。[checks]：留下来的
-  /// 图没有另存过的那条路上（Impeller）调用方已经排上的核对（`verifyDeferredPasses`，[kept] 都在里面），这里等它们——
-  /// **松手时的这一次等是这项核对唯一让调用方等的地方**；是空的（Skia：留下来的图另存时等过）就当场查
+  /// 松手时要等的核对（留下来的图没有另存过的那条路上，Impeller）：记着的各批各自的那一次，加上对 [_pendingImages]
+  /// 新排的一次。不等，交给 [_verifyAll] 等。当场查的那条路上（Skia）是空的
+  List<Future<Object?>> _startReleaseChecks(List<ui.Image> kept) => [
+    if (deferredResultsNeedMark && !debugSkipKeptCheck) ...[
+      for (final batch in _unverified) ?batch.check,
+      verifyDeferredPasses(_pendingImages(kept)),
+    ],
+  ];
+
+  /// 松手，进缓存、交给画面之前：还没有查过的图全部查一遍，有栅格化失败的就抛。[checks]：[_startReleaseChecks] 排上的
+  /// 核对（[kept] 都在里面），这里等它们——**松手时的这一次等是这项核对唯一让调用方等的地方**；是空的（Skia：留下来的
+  /// 图另存时等过）就当场查
   Future<void> _verifyAll(List<ui.Image> kept, List<Future<Object?>> checks) async {
     if (debugSkipKeptCheck) return;
     if (checks.isEmpty) {
@@ -1318,7 +1331,7 @@ final class LiveSession {
     }
     debugKeptChecks++;
     debugKeptCheckMs += sw.elapsedMicroseconds / 1000;
-    // 记着的各批已经在这一次里查过了
+    // 记着的各批各自的核对都等过了（结果在上面记了）：画进去的图放掉
     for (final batch in List.of(_unverified)) {
       _checkBatch(batch, verified: true);
     }
@@ -1412,10 +1425,7 @@ final class LiveSession {
       await _settle(stage: false);
       await _wholeTargets();
       // 到这里为止要查的图都交给栅格线程了：核对先排上、不等，下面算提交后的键的时候栅格线程在执行它们
-      final checks = <Future<Object?>>[
-        if (deferredResultsNeedMark && !debugSkipKeptCheck)
-          verifyDeferredPasses(_pendingImages([for (final t in _targets) ...[?t.underlay, ?t.covUnder]])),
-      ];
+      final checks = _startReleaseChecks([for (final t in _targets) ...[?t.underlay, ?t.covUnder]]);
       if (gone()) return LivePromotion(const {}, Future.value());
       // 提交后的文档的键：不碰 GPU（调色用的纹理的装载序号与落笔前相同，这一笔不改调色）
       final committed = _apply(_req.document, stroke);
