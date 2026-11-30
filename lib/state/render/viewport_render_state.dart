@@ -1770,9 +1770,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _lastLiveStroke = null;
     _liveRetarget.cancel();
     final g = _liveGroup;
-    final trace = _liveTrace;
+    // 松手时这一笔在画面上还不是真实结果：走「留着笔迹」那条路。**还没有走到第一帧的笔也一样**（很快的一点；界面线程
+    // 正忙、帧来得晚）——[_liveTrace] 要到这一笔的第一个帧回调才有，这里按第一帧会怎么判来判
+    final trace = _liveTrace ?? _traceBeforeFirstFrame(g, stroke);
     if (g == null && trace == null) {
-      // 这一笔没有会话（开不了，或者还在等上一笔晋升）：提交之后照常渲染
+      // 这一笔没有会话（开不了，或者还在等上一笔晋升），也没有可画的笔迹（调用方没有给显示坐标）：提交之后照常渲染
       _clearLiveDisplay();
       _endLiveTicket();
       return;
@@ -1875,6 +1877,23 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }();
   }
 
+  /// 会话 [s] 现在出不出得来 [stroke] 的真实结果：还在开（刚选中就落笔）、或者落笔要用的东西没备好（7b 第四段）
+  bool _sessionPending(LiveSession? s, Stroke stroke) =>
+      s == null || (!s.realShown && !LiveSession.debugWaitForCoverage && !s.readyFor(stroke));
+
+  /// 松手时这一笔的第一帧还没有走到：那一帧会不会显示笔迹（[_liveFrame] 的判断：落笔时没备好、还没有会话、会话
+  /// 还在开、落笔要用的东西没备好）。会的话返回要留着的笔迹——不这样，这样的笔会走晋升，在 `LiveSession.commit`
+  /// 里现备（各个目标的检查点、笔尖周围的块：没备好时是几百毫秒），做完才换进画面，这期间画面上没有这一笔的任何
+  /// 反馈，提交后的渲染也都等着它。备好的会话照常晋升（真实结果一两帧就到）。调用方没有给显示坐标时为 null
+  LiveTrace? _traceBeforeFirstFrame(_LiveGroup? g, Stroke stroke) {
+    final display = _liveDisplay;
+    if (_strokeReal || display == null) return null;
+    // 第一帧已经判过、判的是「备好了」：真实结果的那一帧正在算，晋升会等它
+    if (_liveDecided && !_tracePending) return null;
+    if (g == null || _traceFirst) return display;
+    return [g.effect, ?g.mask].any((slot) => _sessionPending(slot.ready, stroke)) ? display : null;
+  }
+
   /// [liveCommit] 之后文档没有变（只读、提交被拒绝）：画面上换进去的是「提交后」的内容，要换回来
   void liveCancelCommitted() {
     if (_disposed) return;
@@ -1955,9 +1974,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final shown = <(_LiveSlot, LiveOverlay)>[];
     try {
       final slots = [g.effect, ?g.mask];
-      // 会话这一帧出不出得来真实结果：还在开（刚选中就落笔）、或者落笔要用的东西没备好（7b 第四段）
-      bool pendingOf(LiveSession? s) =>
-          s == null || (!s.realShown && !LiveSession.debugWaitForCoverage && !s.readyFor(stroke));
+      // 会话这一帧出不出得来真实结果
+      bool pendingOf(LiveSession? s) => _sessionPending(s, stroke);
       // 笔迹先上：它只是画面那一层直接画的折线，不等会话、不进 GPU 的队列
       final display = _liveDisplay;
       _liveDecided = true;

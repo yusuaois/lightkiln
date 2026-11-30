@@ -18,6 +18,7 @@
 // ⑱ 涂抹中全尺寸的像素才挂到源图上：会话按有像素重开，之后每帧、松手后都 ≡ 有像素的冷渲染，照常晋升。
 // ⑲ 松手到晋升换进画面之间：画面上一直是这一笔的最后一帧（效果和蒙版提示）——提交进文档、下一笔落下、下一笔被
 //    放弃都不把它撤掉。
+// ⑳ 第一帧之前就松手（很快的一点）：会话没备好时走「留着笔迹」那条路（不在晋升里现备），备好时照常晋升。
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
@@ -1005,4 +1006,88 @@ void main() {
       await showsStroke('晋升完');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
+
+  /// 像 overlay 那样交一次（带显示坐标），不走帧
+  void feed(ViewportHarness h, Stroke part) {
+    final k = _display.width / _w;
+    h.notifier.liveUpdate(
+      part,
+      display: [for (var i = 0; i < part.points.length; i++) Offset(part.points[i].x * k, part.points[i].y * k)],
+      displayWidth: 2 * part.radius * k,
+    );
+  }
+
+  for (final fit in [false, true]) {
+    test('⑳ 第一帧之前就松手、会话没有备好：留着笔迹，照常提交，不在晋升里现备（fit=$fit）', () async {
+      addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+      LiveSession.debugWaitForCoverage = false;
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      h.container.read(renderCacheProvider).clear();
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      expect(h.notifier.debugLiveArmed, isTrue);
+      expect(h.notifier.debugLiveReady, isFalse, reason: '检查点、已提交的覆盖率都不在缓存里：没备好');
+      // 现备的那些拖长（手机 N = 500 时是几百毫秒）：走晋升的话，这期间画面上什么都没有
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 20));
+      final promoted = h.notifier.debugLastPromotionMs;
+      final p = h.notifier.liveStart(intent);
+      final part = strokePrefix(walk(72, fit ? 1.6 : zoom, id: 's_tap'), 2);
+      feed(h, part);
+      // 还没有走过一帧就松手
+      final fin = strokeCommitted(part);
+      final d1 = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      expect(h.state.liveTraces, hasLength(1), reason: '松手那一刻起画面上就有这一笔的笔迹');
+      h.setDoc(d1);
+      // 到画面上的文档包含这一笔为止，每一帧都有它的反馈
+      final sw = Stopwatch()..start();
+      var without = 0;
+      while (!identical(h.state.shownDoc, d1) && sw.elapsedMilliseconds < 30000) {
+        if (h.state.liveTraces.isEmpty && h.state.liveTiles.isEmpty && h.state.liveBase == null) without++;
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 4));
+      }
+      DocRenderExecutor.debugStepDelay = null;
+      expect(without, 0, reason: '松手之后有 $without 帧画面上既没有笔迹也没有真实结果');
+      await h.quiet(what: '提交');
+      expect(h.notifier.debugLastPromotionMs, promoted, reason: '没备好的笔不晋升');
+      expect(h.state.liveTraces, isEmpty, reason: '画面上的文档包含了这一笔：笔迹撤掉');
+      await h.expectShowsCurrent('⑳ 提交后（fit=$fit）');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
+
+  test('⑳′ 第一帧之前就松手、会话备好了：照常晋升（不留笔迹），提交后一个节点都不执行', () async {
+    LiveSession.debugWaitForCoverage = false;
+    final h = await harness(attach: false);
+    h.setDoc(doc);
+    final zoom = zoomFor(h, doc, 0);
+    h.view(zoom);
+    // 选中这个局部调整：空闲时把它已提交的覆盖率备好
+    h.container.read(selectedLocalIdProvider.notifier).set(_local);
+    await h.quiet(what: '打开');
+    final intent = LiveBrushIntent(placeInto(_local, _comp));
+    h.notifier.liveArm(intent);
+    await h.quiet(what: '备会话');
+    expect(h.notifier.debugLiveReady, isTrue);
+    final p = h.notifier.liveStart(intent);
+    final part = strokePrefix(walk(73, zoom, id: 's_tap2'), 2);
+    feed(h, part);
+    final fin = strokeCommitted(part);
+    final d1 = p.apply(doc, fin);
+    h.notifier.liveCommit(fin);
+    expect(h.state.liveTraces, isEmpty, reason: '备好的笔不留笔迹：真实结果一两帧就到');
+    final ex = h.notifier.debugExecutor!;
+    h.setDoc(d1);
+    await _until(() => h.notifier.debugLastPromotionMs != null);
+    final runs = Map.of(ex.debugNodeRuns);
+    await h.quiet(what: '提交');
+    expect(h.notifier.debugLastPromotionMs, isNotNull, reason: '备好的笔照常晋升');
+    expect(ex.debugNodeRuns, runs, reason: '晋升之后提交后的文档全部命中');
+    await h.expectLiveShows(d1, '⑳′ 提交后');
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }
