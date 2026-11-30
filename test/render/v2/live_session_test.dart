@@ -1131,13 +1131,16 @@ void main() {
       debugFailDeferredPass = null;
     });
 
-    /// 栅格线程把已经交给它的任务都做完（失败要在任务执行过之后才查得出来）
+    /// 栅格线程把已经交给它的任务都做完（失败要在任务执行过之后才查得出来），排在前面的读回也都回来了（会话不等的
+    /// 那些核对在 Impeller 上是一次读回，`verifyDeferredPasses`）
     Future<void> rasterIdle() async {
       final rec = ui.PictureRecorder();
       ui.Canvas(rec);
       final pic = rec.endRecording();
       try {
-        (await pic.toImage(1, 1)).dispose();
+        final img = await pic.toImage(1, 1);
+        await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+        img.dispose();
       } finally {
         pic.dispose();
       }
@@ -1274,9 +1277,9 @@ void main() {
         expect(cache.bytes, bytes, reason: name);
         expect(promo, isNull, reason: '$name：晋升照常交出了结果');
         if (failIn == 'settle') {
-          expect(updateError, isA<ui.PictureRasterizationException>(), reason: '$name：定底图之后的那一次 update 应当抛出来');
+          expect(isRasterizationFailure(updateError), isTrue, reason: '$name：定底图之后的那一次 update 应当抛出来（$updateError）');
         }
-        expect(commitError, isA<ui.PictureRasterizationException>(), reason: '$name：commit 应当抛出来');
+        expect(isRasterizationFailure(commitError), isTrue, reason: '$name：commit 应当抛出来（$commitError）');
         expect(DocRenderExecutor.debugLiveSessions, 0, reason: name);
         for (final o in overlays) {
           o?.dispose();

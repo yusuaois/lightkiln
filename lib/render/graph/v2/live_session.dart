@@ -1212,17 +1212,14 @@ final class LiveSession {
     _frameInputBytes = 0;
     _unverified.add(batch);
     debugKeptMarks++;
-    rasterMark().then((e) {
-      if (e != null) _failure ??= e;
-      _checkBatch(batch);
-    });
+    _verifyLater(batch);
   }
 
   /// 记下来、还没有查过的各批（[_stage]；只在留下来的图没有另存过的那条路上有，Impeller）
   final _unverified = <_Unverified>[];
 
-  /// 留下来的图栅格化失败过（[_checkBatch] / [_verifyAll] 查出来的，或者并图时引擎报出来的）：会话手里的底图不可信了，
-  /// 之后的 [update] / [commit] 都抛它
+  /// 留下来的图栅格化失败过（[_checkBatch] / [_verifyLater] / [_verifyAll] 查出来的，或者并图时引擎报出来的；
+  /// `isRasterizationFailure`）：会话手里的底图不可信了，之后的 [update] / [commit] 都抛它
   Object? _failure;
 
   /// 性能脚本：不查留下来的图（量这项核对的代价：同一个包里开 / 关交替）。**开着时失败的图会留下来**，只给测量用
@@ -1238,12 +1235,12 @@ final class LiveSession {
 
   /// 每帧的 pass 都是不等的（`rasterizePass` 的 `deferred`）：失败不会自己报出来，而一张失败的图画进下一张时下一张并不
   /// 失败。所以留下来的图（定下来的底图 / 格子，松手时各个目标的整图和覆盖率）连同画进它们的图要查过才算数、画进去的
-  /// 图查过才释放。栅格化任务执行过才查得出来：Skia 上留下来的图另存时等过；Impeller 上另存原样返回，要排一个标记在
-  /// 它们后面（`rasterMark`）。每帧的补丁不在出它的那一帧查。
+  /// 图查过才释放。栅格化任务执行过才查得出来：Skia 上留下来的图另存时等过，当场查；Impeller 上另存原样返回，而且引擎
+  /// 不在 `drawImage` 时报失败，要用 `verifyDeferredPasses`（等任务执行过、读回一张探针图）。每帧的补丁不在出它的那一帧查。
   ///
-  /// 涂抹中定底图时：[kept] 和画进它们的 [inputs]（归这里了）记成一批，**不等**——标记完成时查（[_checkBatch]），
-  /// 查出失败记在 [_failure] 里，下一次 [update] / [commit] 抛出来。等的话那一帧的结果赶不上它自己那一帧（手机上一次
-  /// 7–13 ms：栅格线程要先把这一帧的 pass 做完）。[kept] 是空的 = [inputs] 没有画进任何留下来的图，直接放掉
+  /// 涂抹中定底图时：[kept] 和画进它们的 [inputs]（归这里了）记成一批，**不等**——核对完成时记下结果、放掉 [inputs]
+  /// （[_verifyLater]），查出失败记在 [_failure] 里，下一次 [update] / [commit] 抛出来。等的话那一帧的结果赶不上它自己
+  /// 那一帧。[kept] 是空的 = [inputs] 没有画进任何留下来的图，直接放掉
   void _stage(List<ui.Image> kept, List<ui.Image> inputs) {
     if (debugSkipKeptCheck || kept.isEmpty) {
       for (final img in inputs) {
@@ -1261,17 +1258,24 @@ final class LiveSession {
       return;
     }
     debugKeptMarks++;
-    rasterMark().then((e) {
-      if (e != null) _failure ??= e;
-      _checkBatch(batch);
+    _verifyLater(batch);
+  }
+
+  /// [batch] 不等着查：核对完成时记下结果、把画进去的图放掉（[_checkBatch]）
+  void _verifyLater(_Unverified batch) {
+    verifyDeferredPasses([...batch.inputs, ...batch.kept]).then((e) {
+      // 会话已经放掉、或者松手时已经一起查过了：这一批不在表里，结果不用记
+      if (e != null && _unverified.contains(batch)) _failure ??= e;
+      _checkBatch(batch, verified: true);
     });
   }
 
-  /// [batch] 的栅格化任务都执行过了：查，画进去的图放掉。已经查过、或者会话已经放掉时什么都不做
-  void _checkBatch(_Unverified batch) {
+  /// [batch] 的栅格化任务都执行过了：查（[verified]：已经由 `verifyDeferredPasses` 查过，结果记在 [_failure] 里了），
+  /// 画进去的图放掉。已经处理过、或者会话已经放掉时什么都不做
+  void _checkBatch(_Unverified batch, {bool verified = false}) {
     if (!_unverified.remove(batch)) return;
     try {
-      throwIfAnyRasterizationFailed(batch.inputs.followedBy(batch.kept));
+      if (!verified) throwIfAnyRasterizationFailed(batch.inputs.followedBy(batch.kept));
     } catch (e) {
       _failure ??= e;
     } finally {
@@ -1281,30 +1285,45 @@ final class LiveSession {
     }
   }
 
-  /// 松手，进缓存、交给画面之前：还没有查过的各批、[kept]（各个目标的整图和覆盖率）、这一笔还攒着的补丁和 [_retired]
-  /// 全部查一遍，有栅格化失败的就抛。[mark]：调用方在交出最后一个 pass 之后排的标记（`rasterMark`；Skia 上不需要，
-  /// 为 null），这里等它——**松手时的这一次等是这项核对唯一让调用方等的地方**
-  Future<void> _verifyAll(List<ui.Image> kept, Future<Object?>? mark) async {
+  /// 松手时还没有查过的图：记着的各批、画补丁时的中间图、这一笔还攒着的补丁、[_retired]，连同 [kept]（各个目标的
+  /// 整图和覆盖率）
+  List<ui.Image> _pendingImages(List<ui.Image> kept) => [
+    for (final batch in _unverified) ...batch.inputs,
+    for (final batch in _unverified) ...batch.kept,
+    ..._frameInputs,
+    for (final p in _patches) p.image,
+    for (final p in _covPatches) p.image,
+    ..._retired,
+    ...kept,
+  ];
+
+  /// 松手，进缓存、交给画面之前：还没有查过的图全部查一遍（[_pendingImages]），有栅格化失败的就抛。[checks]：留下来的
+  /// 图没有另存过的那条路上（Impeller）调用方已经排上的核对（`verifyDeferredPasses`，[kept] 都在里面），这里等它们——
+  /// **松手时的这一次等是这项核对唯一让调用方等的地方**；是空的（Skia：留下来的图另存时等过）就当场查
+  Future<void> _verifyAll(List<ui.Image> kept, List<Future<Object?>> checks) async {
     if (debugSkipKeptCheck) return;
-    if (mark != null) {
-      final sw = Stopwatch()..start();
-      final e = await mark;
-      debugKeptChecks++;
-      debugKeptCheckMs += sw.elapsedMicroseconds / 1000;
+    if (checks.isEmpty) {
+      for (final batch in List.of(_unverified)) {
+        _checkBatch(batch);
+      }
+      final failure = _failure;
+      if (failure != null) throw failure;
+      throwIfAnyRasterizationFailed(_pendingImages(kept));
+      return;
+    }
+    final sw = Stopwatch()..start();
+    for (final check in checks) {
+      final e = await check;
       if (e != null) _failure ??= e;
     }
+    debugKeptChecks++;
+    debugKeptCheckMs += sw.elapsedMicroseconds / 1000;
+    // 记着的各批已经在这一次里查过了
     for (final batch in List.of(_unverified)) {
-      _checkBatch(batch);
+      _checkBatch(batch, verified: true);
     }
     final failure = _failure;
     if (failure != null) throw failure;
-    throwIfAnyRasterizationFailed([
-      ..._frameInputs,
-      for (final p in _patches) p.image,
-      for (final p in _covPatches) p.image,
-      ..._retired,
-      ...kept,
-    ]);
   }
 
   /// 松手：每个目标一张独立的整图（和这个组件在输出空间的覆盖率）——放进缓存的图都得是独立的，从实时会话进缓存的
@@ -1392,8 +1411,11 @@ final class LiveSession {
       if (gone()) return LivePromotion(const {}, Future.value());
       await _settle(stage: false);
       await _wholeTargets();
-      // 标记排在到这里为止交给栅格线程的所有 pass 后面。先不等：下面算提交后的键的时候栅格线程在执行它们
-      var mark = deferredResultsNeedMark && !debugSkipKeptCheck ? rasterMark() : null;
+      // 到这里为止要查的图都交给栅格线程了：核对先排上、不等，下面算提交后的键的时候栅格线程在执行它们
+      final checks = <Future<Object?>>[
+        if (deferredResultsNeedMark && !debugSkipKeptCheck)
+          verifyDeferredPasses(_pendingImages([for (final t in _targets) ...[?t.underlay, ?t.covUnder]])),
+      ];
       if (gone()) return LivePromotion(const {}, Future.value());
       // 提交后的文档的键：不碰 GPU（调色用的纹理的装载序号与落笔前相同，这一笔不改调色）
       final committed = _apply(_req.document, stroke);
@@ -1454,8 +1476,9 @@ final class LiveSession {
         // 不要。下面往缓存里放的那一段没有 await：换图、预览区销毁落在晋升当中时，要么都放了，要么一样都不放
         for (final t in _targets) {
           if (!wantsCov(t) || t.covUnder != null) continue;
-          t.covUnder = await detachImage(await _merge(t.rectH, null, const []));
-          if (mark != null) mark = rasterMark();
+          final blank = await detachImage(await _merge(t.rectH, null, const []));
+          t.covUnder = blank;
+          if (checks.isNotEmpty) checks.add(verifyDeferredPasses([blank]));
           if (gone()) {
             pc.run.disposeAll();
             return LivePromotion(const {}, Future.value());
@@ -1468,7 +1491,7 @@ final class LiveSession {
             if (t.underlay != null) t.underlay!,
             if (t.covUnder != null) t.covUnder!,
           ],
-        ], mark);
+        ], checks);
         if (gone()) {
           pc.run.disposeAll();
           return LivePromotion(const {}, Future.value());

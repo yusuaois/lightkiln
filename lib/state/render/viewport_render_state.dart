@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/document/document.dart';
 import '../../core/geometry/view_transform.dart';
 import '../../render/gpu_warmup.dart';
+import '../../render/graph/intermediate_format.dart' show isRasterizationFailure;
 import '../../render/graph/shader_registry.dart';
 import '../../render/graph/v2/doc_executor.dart';
 import '../../render/graph/v2/doc_lod.dart';
@@ -1892,7 +1893,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           debugTipBlockMs.addAll(s.debugTipBlockMs);
         }
         // 有栅格化失败的按栅格化失败处理（下面：那个会话的最后一帧不留）
-        final failed = [re.error, rm.error].whereType<ui.PictureRasterizationException>().firstOrNull ?? re.error ?? rm.error;
+        final failed = [re.error, rm.error].where(isRasterizationFailure).firstOrNull ?? re.error ?? rm.error;
         if (failed != null) throw failed;
         if (_disposed || g.cancelled) {
           effect?.dispose();
@@ -1915,7 +1916,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             mask?.dispose();
           }
           if (!_disposed) _clearLiveDisplay(promoted: true);
-        } else if (e is ui.PictureRasterizationException) {
+        } else if (isRasterizationFailure(e)) {
           // 会话留下来的图栅格化失败（`LiveSession._verifyAll`）：没有交出东西的那个会话在画面上的最后一帧可能就是
           // 失败的那一张（画它会抛），不留。效果的会话没有交出东西时，这一笔换成笔迹，留到画面上的文档包含它
           if (effect == null && display != null) _keepTrace(display, stroke.id);

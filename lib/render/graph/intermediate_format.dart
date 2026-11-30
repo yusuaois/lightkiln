@@ -296,7 +296,8 @@ ui.Image blankSamplerImage() {
 /// [ui.PictureRasterizationException]。任务还没执行时查不出来：先等一个排在它后面的 pass
 /// （[settlePass]、[detachImage]，或者 [rasterizePass] 里会等的那些）。
 ///
-/// 做法：引擎在 `drawImage` 时报告这张图之前的栅化失败，所以往一个不用的画布上画一次
+/// 做法：引擎在 `drawImage` 时报告这张图之前的栅化失败，所以往一个不用的画布上画一次。**只在 Skia 上管用**：
+/// Impeller（引擎 3.44.1）不在 `drawImage` 时报，这里什么都查不出来；要在两个后端上都查出来用 [verifyDeferredPasses]
 void throwIfRasterizationFailed(ui.Image image) => throwIfAnyRasterizationFailed([image]);
 
 /// [throwIfRasterizationFailed] 对一批图：在同一张不用的画布上各画一次
@@ -314,14 +315,97 @@ void throwIfAnyRasterizationFailed(Iterable<ui.Image> images) {
 }
 
 /// `deferred` 的 pass（[rasterizePass]）的结果当作要留下来的图时，调用方得自己等它们的栅格化任务执行过、再查失败
-/// （[rasterMark] + [throwIfAnyRasterizationFailed]）：`toImage` 的路径（Impeller）上 [detachImage] 原样返回、不等也不查。
+/// （[verifyDeferredPasses]）：`toImage` 的路径（Impeller）上 [detachImage] 原样返回、不等也不查。
 /// false = `toImageSync` 的路径（Skia）：留下来的图都经过 [detachImage]，它等过排在前面的任务、也查过那一张自己，
-/// 画进它的图这时可以直接查
+/// 画进它的图这时可以直接查（[throwIfAnyRasterizationFailed]）
 bool get deferredResultsNeedMark => !_useSyncRaster;
 
+/// 不等的 pass 的结果栅格化失败了：[verifyDeferredPasses] 在 Impeller 上查出来的（[count] 张没有纹理）。Skia 上是引擎
+/// 自己抛的 [ui.PictureRasterizationException]；两种一起认用 [isRasterizationFailure]
+class DeferredPassFailed implements Exception {
+  final int count;
+  const DeferredPassFailed(this.count);
+
+  @override
+  String toString() => 'DeferredPassFailed: $count deferred pass result(s) failed to rasterize (no texture)';
+}
+
+/// [e] 是「图栅格化失败」：引擎报的，或者 [verifyDeferredPasses] 查出来的
+bool isRasterizationFailure(Object? e) => e is ui.PictureRasterizationException || e is DeferredPassFailed;
+
+/// [images]（`deferred` 的 pass 的结果）里有没有栅格化失败的：等它们的栅格化任务执行过，查。都好：null；有失败的、
+/// 或者这次核对自己出错：那个错误作为结果交出来（不抛：没有人等的 future 出错会成为未处理的异常）。**不必等它**：
+/// 调用方可以接着做别的，它完成时再处理（实时会话涂抹中定底图时这样做）；[images] 要留到它完成。
+///
+/// 两个后端的查法不同（引擎 3.44.1）：
+/// - **Skia**：引擎记下失败，`Canvas.drawImage*` 录制时报出来。排一个标记在已经交给栅格线程的任务后面（[rasterMark]），
+///   它完成之后各画一次（[throwIfAnyRasterizationFailed]）。
+/// - **Impeller**：`DlDeferredImageGPUImpeller` 也记下了失败，但没有把它交出来（没有重写 `DlImage::get_error`），
+///   `drawImage` 不报——[throwIfRasterizationFailed] 在 Impeller 上查不出任何东西（手机上核对过）。失败的图没有纹理，
+///   画它等于没画（画进去的那一张也不失败）。所以用一张探针图：每张图取一个纹素画进探针图的一个像素，套一个常数的
+///   颜色矩阵（有纹理 → 不透明，不管内容），读回探针图，alpha 是 0 的那一张失败了。代价是一次读回（2304FPN6DC 空闲时
+///   3–15 ms，与查几张关系不大；只等一个标记是 0.3–1.4 ms）
+Future<Object?> verifyDeferredPasses(List<ui.Image> images) async {
+  if (images.isEmpty) return null;
+  if (ui.ImageFilter.isShaderFilterSupported) return _presenceProbe(images);
+  final e = await rasterMark();
+  if (e != null) return e;
+  try {
+    throwIfAnyRasterizationFailed(images);
+    return null;
+  } catch (e) {
+    return e;
+  }
+}
+
+/// [verifyDeferredPasses] 的探针图一行放几张
+const int _kProbeColumns = 256;
+
+final ui.Paint _probePaint = ui.Paint()
+  ..blendMode = ui.BlendMode.src
+  ..filterQuality = ui.FilterQuality.none
+  ..colorFilter = const ui.ColorFilter.matrix(<double>[
+    0, 0, 0, 0, 255, //
+    0, 0, 0, 0, 255, //
+    0, 0, 0, 0, 255, //
+    0, 0, 0, 0, 255, //
+  ]);
+
+Future<Object?> _presenceProbe(List<ui.Image> images) async {
+  final n = images.length;
+  final width = n < _kProbeColumns ? n : _kProbeColumns;
+  final height = (n + _kProbeColumns - 1) ~/ _kProbeColumns;
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  const texel = ui.Rect.fromLTWH(0, 0, 1, 1);
+  for (var i = 0; i < n; i++) {
+    final at = ui.Rect.fromLTWH((i % _kProbeColumns).toDouble(), (i ~/ _kProbeColumns).toDouble(), 1, 1);
+    canvas.drawImageRect(images[i], texel, at, _probePaint);
+  }
+  final picture = recorder.endRecording();
+  ui.Image? probe;
+  try {
+    probe = await picture.toImage(width, height);
+    final data = await probe.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (data == null) return StateError('verifyDeferredPasses: the probe could not be read back');
+    final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    var failed = 0;
+    // 行优先：一行放满 [_kProbeColumns] 张才换行，第 i 张就是第 i 个像素
+    for (var i = 0; i < n; i++) {
+      if (bytes[i * 4 + 3] == 0) failed++;
+    }
+    return failed == 0 ? null : DeferredPassFailed(failed);
+  } catch (e) {
+    return e;
+  } finally {
+    probe?.dispose();
+    picture.dispose();
+  }
+}
+
 /// 排在已经交给栅格线程的任务后面的一个标记（一张 1×1 的空图）：它完成时，在它之前交出去的 `deferred` 的 pass 都
-/// 执行过了，[throwIfRasterizationFailed] 查得出它们有没有失败。**不必等它**：调用方可以接着做别的，标记完成时再查
-/// （实时会话涂抹中定底图时这样做——等的话那一帧的结果赶不上它自己那一帧）。
+/// 执行过了。Skia 上这时 [throwIfRasterizationFailed] 查得出它们有没有失败（Impeller 上查不出，见
+/// [verifyDeferredPasses]）。
 ///
 /// 标记自己出错时不抛，把错误作为结果交出来（没有人等的 future 出错会成为未处理的异常）；正常完成是 null
 Future<Object?> rasterMark() async {

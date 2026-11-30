@@ -163,14 +163,14 @@ void main() {
     });
   });
 
-  group('⑥ 不等的 pass 的结果：栅格化失败要等任务执行过才查得出来（rasterMark）', () {
+  group('⑥ 不等的 pass 的结果：栅格化失败要等任务执行过才查得出来（verifyDeferredPasses）', () {
     tearDown(() {
       debugUseSyncRaster = null;
       debugFailDeferredPass = null;
     });
 
     for (final sync in [true, false]) {
-      test('${sync ? 'toImageSync' : 'toImage'} 的路径：标记完成之后，排在它前面的 pass 里失败的查得出来，好的不报', () async {
+      test('${sync ? 'toImageSync' : 'toImage'} 的路径：排在核对前面的 pass 里失败的查得出来，好的不报', () async {
         debugUseSyncRaster = sync;
         expect(deferredResultsNeedMark, !sync);
         // 一个不等的 pass；[fail]：让它真的栅格化失败（debugFailDeferredPass）
@@ -185,19 +185,32 @@ void main() {
 
         final bad = await pass(fail: true);
         final good = await pass();
-        // 标记不必马上等：先做别的，它完成时前面的任务都执行过了
-        final mark = rasterMark();
+        // 核对不必马上等：先做别的，它完成时排在它前面的任务都执行过了
+        final check = verifyDeferredPasses([good, bad]);
         final later = await pass();
-        expect(await mark, isNull, reason: '标记自己没有出错');
-        throwIfAnyRasterizationFailed([good]);
-        expect(() => throwIfRasterizationFailed(bad), throwsA(isA<ui.PictureRasterizationException>()));
-        expect(() => throwIfAnyRasterizationFailed([good, bad]), throwsA(isA<ui.PictureRasterizationException>()));
-        expect(() => throwIfAnyRasterizationFailed([bad, good]), throwsA(isA<ui.PictureRasterizationException>()));
-        // 画着一张好图的 pass、排在标记后面的 pass：标记之后不报
+        expect(isRasterizationFailure(await check), isTrue, reason: '有一张失败的');
+        expect(isRasterizationFailure(await verifyDeferredPasses([bad])), isTrue);
+        expect(isRasterizationFailure(await verifyDeferredPasses([bad, good])), isTrue);
+        expect(await verifyDeferredPasses([good]), isNull, reason: '好的不报');
+        // 完全透明的图不是失败的图
+        final blank = await drawToImage(8, 8, deferred: true, (c) {});
+        // 画着一张好图的 pass、排在前一次核对后面的 pass
         final merged = await drawToImage(8, 8, deferred: true, (c) => c.drawImage(good, ui.Offset.zero, ui.Paint()));
-        expect(await rasterMark(), isNull);
-        throwIfAnyRasterizationFailed([merged, later]);
-        for (final img in [bad, good, later, merged]) {
+        expect(await verifyDeferredPasses([merged, later, blank, good]), isNull);
+        expect(await rasterMark(), isNull, reason: '标记自己没有出错');
+        if (ui.ImageFilter.isShaderFilterSupported) {
+          // Impeller（引擎 3.44.1）：`drawImage` 不报失败（`DlDeferredImageGPUImpeller` 没有重写 `get_error`），所以
+          // verifyDeferredPasses 在这里用的是读回探针图的办法。Flutter 升级之后这一条开始失败 = 引擎在 `drawImage` 时报了，
+          // 那时 Impeller 上也可以改回只排标记、不读回
+          expect(() => throwIfRasterizationFailed(bad), returnsNormally);
+        } else {
+          throwIfAnyRasterizationFailed([good]);
+          expect(() => throwIfRasterizationFailed(bad), throwsA(isA<ui.PictureRasterizationException>()));
+          expect(() => throwIfAnyRasterizationFailed([good, bad]), throwsA(isA<ui.PictureRasterizationException>()));
+          expect(() => throwIfAnyRasterizationFailed([bad, good]), throwsA(isA<ui.PictureRasterizationException>()));
+          throwIfAnyRasterizationFailed([merged, later, blank]);
+        }
+        for (final img in [bad, good, later, merged, blank]) {
           img.dispose();
         }
       });
@@ -231,7 +244,8 @@ void main() {
       expect(() => throwIfRasterizationFailed(bad), throwsA(isA<ui.PictureRasterizationException>()));
       await expectLater(detachImage(bad), throwsA(isA<ui.PictureRasterizationException>()));
       expect(bad.debugDisposed, isTrue, reason: '另存不成时原图没有释放');
-    });
+      // Impeller 不在 `drawImage` 时报失败（见 ⑥）：这条路只在 Skia 上有
+    }, skip: ui.ImageFilter.isShaderFilterSupported ? 'Impeller 不在 drawImage 时报栅格化失败' : null);
 
     test('detachImage 的副本逐字节相同，原图被释放', () async {
       final a = await drawToImage(300, 200, (c) {
