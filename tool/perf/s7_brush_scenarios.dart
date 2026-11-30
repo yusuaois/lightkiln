@@ -19,7 +19,7 @@ part of 's8_perf_main.dart';
 final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 
 /// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / ready / prep / pan / fit / diff /
-/// afterpan）。diff、pan、afterpan 要点名才跑
+/// afterpan / hold）。diff、pan、afterpan、hold 要点名才跑
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) =>
     _s7Only.isEmpty ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep'}.contains(k) : _s7Only.contains(k);
@@ -1638,6 +1638,59 @@ Future<void> s7Diff(String label) async {
 
 // ── 入口 ──
 
+/// 放大到 1:1 后小步平移、每到一处画几笔，重复 [places] 处（`"s7Only": "hold"`）：画笔工具指着的组件的已提交覆盖率
+/// 在缓存里留着多少（`TileCache.heldCoverageBytes`）。每到一处先等清晰、等会话备好（最多 [readyMs]），再画 [per] 笔
+Future<Map<String, Object?>> s7StepPanHold({int places = 14, int per = 3, int readyMs = 8000}) =>
+    scenario('s7_step_pan_hold_x$places', () async {
+      final (tc, vp) = _viewer()!;
+      final s = _oneToOne();
+      final arm = await _armTool(S7Tool.local);
+      if (arm == null) return {'error': 'overlay not found'};
+      final paint = arm.paint, local = arm.local;
+      final box = c.read(hiResDisplaySizeProvider)!;
+      final mx = math.max(0.0, (box.width * s - vp.width) / 2);
+      // 一步五分之一个视口（相邻两处的范围大部分重叠），到头就停在最远处
+      final step = math.min(vp.width * 0.2, mx <= 0 ? 0.0 : 2 * mx / (places - 1));
+      final vpn = c.read(viewportRenderProvider.notifier);
+      final cache = c.read(renderCacheProvider);
+      double mb(int b) => _r(b / (1 << 20));
+      const n = 24;
+      final held = <double>[], coverage = <double>[], total = <double>[];
+      final readyAt = <bool>[], traces = <int>[];
+      var pointer = 60;
+      for (var k = 0; k < places; k++) {
+        tc.value = _zoomAbout(vp, s, pan: Offset((-mx + step * k).clamp(-mx, mx), 0));
+        await waitFor(_hiResReady, timeoutMs: 30000);
+        await waitFor(() => vpn.debugLiveReady, timeoutMs: readyMs);
+        readyAt.add(vpn.debugLiveReady);
+        final area = _globalRectOf(paint).intersect(_viewerGlobalRect()!).deflate(40);
+        final trace0 = vpn.debugTraceFrames;
+        for (var j = 0; j < per; j++) {
+          final before = _localStrokes(c.read(documentProvider).doc, local!);
+          bool has(EditDocument d) => _localStrokes(d, local) > before;
+          final y = area.top + area.height * (0.3 + 0.2 * j);
+          Offset pos(int i) => Offset(area.left + area.width * (0.3 + 0.4 * i / (n - 1)), y);
+          await _synthStroke(pos, n, pointer: pointer++);
+          await _whenShown(has, timeoutMs: 30000);
+          await frames(4);
+        }
+        traces.add(vpn.debugTraceFrames - trace0);
+        held.add(mb(cache.heldCoverageBytes));
+        coverage.add(mb(cache.bytesOf(CacheKind.coverage)));
+        total.add(mb(cache.bytes));
+      }
+      _disarmTool(arm.toolBefore);
+      return {
+        'places': places, 'strokesPerPlace': per, 'stepPx': _r(step),
+        // 每一处画完之后：留着的覆盖率、覆盖率一共、缓存一共（MB）
+        'heldMbAt': held, 'coverageMbAt': coverage, 'cacheMbAt': total,
+        'heldMb_max': held.isEmpty ? null : held.reduce(math.max),
+        'heldMb_last': held.isEmpty ? null : held.last,
+        // 每一处落笔前会话备好了没有；那几笔一共出了几帧笔迹
+        'readyBeforeStrokes': readyAt, 'traceFrames': traces,
+      };
+    });
+
 Future<void> runS7(String label) async {
   if (label == 'empty') return;
   // `"s7TipMargin": 256`：实时会话在笔尖周围备已提交覆盖率的那一块外扩多少（规范层像素，默认 LiveSession.kTipMargin）
@@ -1679,6 +1732,10 @@ Future<void> runS7(String label) async {
   }
   if (_s7Has('afterpan')) {
     await run(s7StrokeAfterPan);
+    await recenter();
+  }
+  if (_s7Only.contains('hold')) {
+    await run(s7StepPanHold);
     await recenter();
   }
   if (_s7Has('gradient')) {
