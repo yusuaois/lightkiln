@@ -19,6 +19,7 @@
 // ⑲ 松手到晋升换进画面之间：画面上一直是这一笔的最后一帧（效果和蒙版提示）——提交进文档、下一笔落下、下一笔被
 //    放弃都不把它撤掉。
 // ⑳ 第一帧之前就松手（很快的一点）：会话没备好时走「留着笔迹」那条路（不在晋升里现备），备好时照常晋升。
+// ㉑ 一帧出错之后：这一笔余下的部分退回笔迹（每一次状态更新都有反馈），松手后照常渲染。
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
@@ -1090,4 +1091,54 @@ void main() {
     expect(ex.debugNodeRuns, runs, reason: '晋升之后提交后的文档全部命中');
     await h.expectLiveShows(d1, '⑳′ 提交后');
   }, timeout: const Timeout(Duration(minutes: 3)));
+
+  for (final fit in [false, true]) {
+    test('㉑ 一帧出错之后：这一笔余下的部分退回笔迹，松手后照常渲染（fit=$fit）', () async {
+      addTearDown(() => LiveSession.debugBeforeRender = null);
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      final p = h.notifier.liveStart(intent);
+      final s = walk(81, fit ? 1.6 : zoom, id: 's_err');
+      await paint(h, s, const [2, 8], p, on: doc, where: '㉑ 出错之前（fit=$fit）', trace: true);
+      expect(h.state.liveTraces, isEmpty, reason: '备好的会话：真实结果');
+      // 从这里起每一次状态更新：这一笔在画面上要么是真实结果、要么是笔迹
+      var without = 0;
+      final sub = h.container.listen(viewportRenderProvider, (_, st) {
+        if (st.liveTraces.isEmpty && st.liveTiles.isEmpty && st.liveBase == null) without++;
+      });
+      addTearDown(sub.close);
+      // 下一帧在会话里出错
+      LiveSession.debugBeforeRender = () => throw StateError('测试：这一帧出错');
+      await paint(h, s, const [16], p, trace: true);
+      expect(h.state.liveTraces, hasLength(1), reason: '出错之后退回笔迹（fit=$fit）');
+      expect(h.notifier.debugFeedbackShownPoints, strokePrefix(s, 16).points.length);
+      LiveSession.debugBeforeRender = null;
+      // 之后的点：笔迹跟着走
+      final t0 = h.notifier.debugTraceFrames;
+      // 没有会话了：只交点、走一帧（`liveFrame` 等的是会话把这一帧算完）
+      for (final n in const [30, 44]) {
+        feed(h, strokePrefix(s, n));
+        await pumpFrame();
+      }
+      expect(h.notifier.debugTraceFrames - t0, 2, reason: '出错之后每一帧都更新笔迹（fit=$fit）');
+      expect(h.notifier.debugFeedbackShownPoints, strokePrefix(s, 44).points.length);
+      final fin = strokeCommitted(strokePrefix(s, 44));
+      final d1 = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      expect(h.state.liveTraces, hasLength(1), reason: '松手时不是真实结果：笔迹留着');
+      h.setDoc(d1);
+      sub.close();
+      await h.quiet(what: '提交');
+      expect(without, 0, reason: '有 $without 次状态更新里这一笔既没有真实结果也没有笔迹（fit=$fit）');
+      expect(h.state.liveTraces, isEmpty);
+      await h.expectShowsCurrent('㉑ 提交后（fit=$fit）');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+  }
 }

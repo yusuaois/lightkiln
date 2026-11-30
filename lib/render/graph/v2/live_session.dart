@@ -467,6 +467,8 @@ final class LiveSession {
     _realShown = true;
     if (fresh.isEmpty && dirty == null) return null;
     debugFrames++;
+    final hook = debugBeforeRender;
+    if (hook != null) await hook();
     final rects = <TileRect>[];
     // ① 还没有底图的目标：整块画一次（它就是这个目标现在的内容）
     for (final t in fresh) {
@@ -553,6 +555,10 @@ final class LiveSession {
   /// 测试：后台的备料开始之前先等它（让「没备好」的帧可控地多几帧）
   @visibleForTesting
   static Future<void> Function()? debugBeforePrepare;
+
+  /// 测试：一帧开始渲染之前调它（抛出 = 这一帧在会话里出错）
+  @visibleForTesting
+  static Future<void> Function()? debugBeforeRender;
 
   /// 测试 / 性能脚本：出了几帧「没备好」（画面显示笔迹的帧）；从第一帧没备好到备好用了多少毫秒
   int debugPendingFrames = 0;

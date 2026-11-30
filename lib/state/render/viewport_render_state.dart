@@ -2055,9 +2055,24 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
       if (anyShown) _set();
     } catch (e) {
-      // 这一笔的实时画面出不来：撤掉，松手之后照常渲染
+      // 这一笔的实时画面出不来：会话放掉，余下的部分退回笔迹（同一次状态更新里换上，画面上不能两样都没有），
+      // 松手之后照常渲染。不另开会话接着试：多半还会再出错（涂抹中视口 / 文档变了另开的那一个照常）
       debugPrint('[ViewportRender] live frame failed: $e');
-      if (!_disposed && identical(_liveGroup, g)) _dropLiveGroup();
+      if (!_disposed && identical(_liveGroup, g)) {
+        _strokeReal = false;
+        _tracePending = false;
+        _liveDecided = false;
+        _traceFirst = true;
+        _dropLiveGroup(keepDisplay: true);
+        _clearLiveDisplay(notify: false);
+        final display = _liveDisplay, last = _lastLiveStroke;
+        if (display != null && last != null && _strokeIntent != null) {
+          _liveTrace = display;
+          debugTraceFrames++;
+          debugFeedbackShownPoints = last.points.length;
+        }
+        _set();
+      }
     } finally {
       for (final (_, o) in shown) {
         o.dispose();
