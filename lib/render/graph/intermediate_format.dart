@@ -133,6 +133,14 @@ Future<ui.Image> rasterizePass(
   return image;
 }
 
+/// 测试：对一个 `deferred` 的 pass 返回 true 时，这个 pass **真的**栅格化失败（不是模拟）：按引擎建不出渲染目标的
+/// 尺寸栅格化（[_kUnrasterizableWidth] × 1——Skia 上超过最大纹理边长，引擎记下错误；Impeller 把超限的尺寸等比缩小，
+/// 另一边缩成 0，渲染目标建不出来）。得到的图的标称尺寸因此不是这个 pass 的尺寸
+@visibleForTesting
+bool Function(int width, int height)? debugFailDeferredPass;
+
+const int _kUnrasterizableWidth = 65536;
+
 Future<ui.Image> _rasterizePass(
   ui.Picture picture,
   int width,
@@ -141,6 +149,7 @@ Future<ui.Image> _rasterizePass(
   required bool deferred,
 }) async {
   if (deferred) {
+    if (debugFailDeferredPass?.call(width, height) ?? false) return picture.toImageSync(_kUnrasterizableWidth, 1);
     if (_useSyncRaster) _chainBytes += width * height * 4;
     return picture.toImageSync(width, height);
   }
@@ -172,7 +181,14 @@ Future<ui.Image> detachImage(ui.Image image) async {
   if (!_useSyncRaster) return image;
   debugDetachCount++;
   final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawImage(image, ui.Offset.zero, ui.Paint()..blendMode = ui.BlendMode.src);
+  try {
+    ui.Canvas(recorder).drawImage(image, ui.Offset.zero, ui.Paint()..blendMode = ui.BlendMode.src);
+  } catch (_) {
+    // [image] 的栅化任务已经执行过、失败了：引擎在录制时就报出来。照样释放它
+    recorder.endRecording().dispose();
+    image.dispose();
+    rethrow;
+  }
   final picture = recorder.endRecording();
   try {
     final out = await picture.toImage(image.width, image.height);

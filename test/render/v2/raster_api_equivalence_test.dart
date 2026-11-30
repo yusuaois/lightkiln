@@ -178,6 +178,20 @@ void main() {
       b.dispose();
     });
 
+    test('detachImage：图的栅化已经失败（引擎在录制时就报出来）时照样抛出、照样释放原图', () async {
+      addTearDown(() => debugFailDeferredPass = null);
+      // 让一个不等的 pass 真的栅化失败（按引擎建不出渲染目标的尺寸），再等一个排在它后面的 pass：它的任务执行过了
+      debugFailDeferredPass = (w, h) => true;
+      final bad = await drawToImage(8, 8, deferred: true, (c) {});
+      debugFailDeferredPass = null;
+      final later = await drawToImage(8, 8, (c) {});
+      await settlePass(later);
+      later.dispose();
+      expect(() => throwIfRasterizationFailed(bad), throwsA(isA<ui.PictureRasterizationException>()));
+      await expectLater(detachImage(bad), throwsA(isA<ui.PictureRasterizationException>()));
+      expect(bad.debugDisposed, isTrue, reason: '另存不成时原图没有释放');
+    });
+
     test('detachImage 的副本逐字节相同，原图被释放', () async {
       final a = await drawToImage(300, 200, (c) {
         c.drawPaint(ui.Paint()..color = const ui.Color(0x80336699));
