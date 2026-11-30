@@ -1641,7 +1641,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 性能脚本：覆盖率备料的事件（开始、停过之后接着做、做完、作废）和实时会话那一档结束（松手 / 放弃之后）的时刻
   final debugSelEvents = <(String, Duration)>[];
 
+  /// 记不记 [debugSelEvents]：只有性能脚本打开（产品里每一笔、每一次备料都要走到这里，不该替一份没有人读的时间线
+  /// 拼字符串、取时钟）
+  static bool debugRecordSelEvents = false;
+
   void _selEvent(String what) {
+    if (!debugRecordSelEvents) return;
     if (debugSelEvents.length >= 512) debugSelEvents.removeRange(0, 256);
     debugSelEvents.add((what, monotonicNow()));
   }
@@ -1727,7 +1732,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _lastLiveStroke = stroke;
     _idleReplays = 0;
     if (display != null && displayWidth != null) {
-      if (_liveDisplay == null) _selEvent('lupd0 g=${_liveGroup == null ? 0 : 1} busy=${_liveBusy ? 1 : 0}');
+      if (debugRecordSelEvents && _liveDisplay == null) {
+        _selEvent('lupd0 g=${_liveGroup == null ? 0 : 1} busy=${_liveBusy ? 1 : 0}');
+      }
       _liveDisplay = LiveTrace(display, displayWidth, erase: stroke.mode == StrokeMode.erase);
       _queueTrace();
     }
@@ -1980,7 +1987,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (g == null || stroke == null) return;
     _liveBusy = true;
     _liveStroke = null;
-    if (!_liveDecided) _selEvent('lf0 ready=${g.effect.ready == null ? 0 : 1}');
+    if (debugRecordSelEvents && !_liveDecided) _selEvent('lf0 ready=${g.effect.ready == null ? 0 : 1}');
     final shown = <(_LiveSlot, LiveOverlay)>[];
     try {
       final slots = [g.effect, ?g.mask];

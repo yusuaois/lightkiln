@@ -1400,6 +1400,8 @@ Future<double> timerProbe() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 画笔场景读预览区的时间线（`debugSelEvents`）：产品里不记
+  ViewportRenderNotifier.debugRecordSelEvents = true;
   raiseTimerResolution();
   applyPerfSwitches(_cfg);
   await EasyLocalization.ensureInitialized();
