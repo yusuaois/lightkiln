@@ -6,16 +6,18 @@
 //   缩放（换显示的层）、平移（换可见的 tile）；
 //   拖滑块（拖动途中连着改几次，松手）；画笔交互（落下 … 抬起，期间预加载让路）；
 //   实时的一笔（阶段 7b）：落下、随机分帧（有的帧不等它算完）、途中偶尔改视口 / 改调色，然后提交、放弃，或者
-//   提交之后马上撤销。
+//   提交之后马上撤销。像 overlay 那样连同显示坐标交上去（会话没备好的帧画面上是笔迹，松手时还是笔迹的留到文档
+//   里有这一笔），一半的笔带着蒙版提示的槽（松手后留着的那一张 ≡ 蒙版的冷渲染）。
+//   第四个种子的源图像 RAW：界面上拿着金字塔的第 1 层，全尺寸的像素在某一笔的中途才挂上（之前只有基层）。
 // 每一步之后随机地：不等（上一步还没渲染完就做下一步）、等一小会儿（渲染到一半）、或者等到全部静止。
 // 断言：
 //   ① 静止之后的画面（基层 + 视口里的 tile）与不带缓存的冷渲染**逐位相同**——被打断、过时的结果没有上屏，
 //      留在缓存里的中间结果没有被错用；
 //   ② 任何时刻，画面报告「到齐了」时它显示的一定是当前的文档；
 //   ③ 收场之后没有泄漏的图句柄、没有没结束的渲染、调度器里没有任务、节流器没有悬着的标记。
-// 三个种子各用一种配置（阶段 6 子步骤 h 的收尾）：拖滑块途中 tile 粗一层（Android 上默认开）开 / 关，
+// 前三个种子各用一种配置（阶段 6 子步骤 h 的收尾）：拖滑块途中 tile 粗一层（Android 上默认开）开 / 关，
 // 预加载「tile 太贵就不画视口外那一圈」按默认的上限 / 不设上限。
-// 种子固定（失败时报种子、第几步、做了什么，能原样重放）。步数：SCHEDULE_STEPS（默认 45）× 3 个种子；
+// 种子固定（失败时报种子、第几步、做了什么，能原样重放）。步数：SCHEDULE_STEPS（默认 45）× 4 个种子；
 // 主机、Windows GPU、手机（设备套件的 sched 组）都跑。真机上按帧限量默认开着，这里也就连它一起测了。
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -28,6 +30,8 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/retouch_tools.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/source_pixels.dart';
+import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
 
@@ -85,23 +89,49 @@ void main() {
     );
   }
 
-  Future<void> session(int seed) async {
+  /// [raw]：源图像 RAW——界面上拿着的是金字塔的第 1 层，全尺寸的像素到某一笔的中途才挂上（之前不能渲染全尺寸：
+  /// 放大了也只有基层）
+  Future<void> session(int seed, {bool raw = false}) async {
     // 先跑一遍：进程里共用、不释放的东西（占位的 sampler 图……）不算泄漏
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
     warm.setDoc(start());
     warm.view(2);
     await warm.quiet(what: '预热');
+    SourcePixels? px;
+    ui.Image? level;
+    if (raw) {
+      px = SourcePixels.copyOf(await pixelsOf(image), _w, _h);
+      level = await pyramidLevelFromPixels(warm.shaders, px, 1);
+      SourcePixels.attach(level, null);
+      addTearDown(() {
+        SourcePixels.attach(level!, null);
+        level.dispose();
+        px!.release();
+      });
+    }
     await warm.dispose();
 
     final live = LiveImages(traces: const bool.fromEnvironment('LEAK_TRACES'));
     addTearDown(live.stop);
     final runs0 = DocRenderExecutor.debugLiveRuns;
-    final h = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
+    final h = await ViewportHarness.create(
+      image: level ?? image,
+      display: _display,
+      idleEdge: 130,
+      draggingEdge: 70,
+      fullSource: !raw,
+    );
     final s = RandomEditSession(seed, start(), w: _w, h: _h);
     final rnd = math.Random(seed * 7919 + 1);
+    // 实时的一笔后来加的几样（带不带显示坐标、蒙版提示的槽、松手后等不等）另用一个随机序列：原来那一串操作不变
+    final rnd2 = math.Random(seed * 104729 + 7);
     var zoom = 1.0;
     var center = const Offset(0.5, 0.5);
     var interrupted = 0, checked = 0, maxTiles = 0, lives = 0;
+    var withDisplay = 0, withMask = 0, masksChecked = 0, keptTraces = 0;
+    // 像素挂上了没有、是不是在一笔的中途挂上的
+    var attached = !raw, attachedInStroke = false;
+    final unpromoted0 = LiveSession.debugUnpromoted;
 
     String where(int i) =>
         '种子 $seed，第 $i 步（${s.log.isEmpty ? '开始' : s.log.last}）\n'
@@ -126,11 +156,22 @@ void main() {
       checked++;
     }
 
-    /// 实时的一笔：返回 false = 这份文档没有画笔组件，没有做
-    Future<bool> liveStroke() async {
+    /// 实时的一笔：返回 false = 这份文档没有画笔组件，没有做。[attachNow]：这一笔的中途把全尺寸的像素挂上
+    Future<bool> liveStroke({bool attachNow = false}) async {
       final at = s.brushTarget();
       if (at == null) return false;
-      final intent = LiveBrushIntent(placeInto(at.local, at.comp));
+      // 一半的笔带着蒙版提示的槽（overlay 开着蒙版提示）。overlay 自己的那一张这时已经是当前文档的
+      final masked = rnd2.nextBool();
+      final maskLod = h.notifier.baseLodFor(s.doc, dragging: false);
+      if (masked) {
+        withMask++;
+        h.notifier.liveMaskAdopted();
+      }
+      final intent = LiveBrushIntent(placeInto(at.local, at.comp), mask: masked ? LiveMaskTarget(at.local, maskLod) : null);
+      // 像 overlay 那样连同显示坐标交上去（偶尔不带：别的调用方）。这里不看笔迹画在哪里，坐标按没有几何的文档换算
+      final display = rnd2.nextInt(6) != 0;
+      if (display) withDisplay++;
+      final unpromoted = LiveSession.debugUnpromoted;
       // 有时提前备（选中了画笔、过了一会儿才落笔），有时落笔时现开
       if (rnd.nextBool()) {
         h.notifier.liveArm(intent);
@@ -142,7 +183,24 @@ void main() {
       final stroke = s.liveStroke(points);
       for (var k = 0; k < points;) {
         k = math.min(points, k + 1 + rnd.nextInt(12));
-        h.notifier.liveUpdate(strokePrefix(stroke, k));
+        final part = strokePrefix(stroke, k);
+        if (display) {
+          const c2d = 40 / _w;
+          h.notifier.liveUpdate(
+            part,
+            display: [for (var j = 0; j < part.points.length; j++) Offset(part.points[j].x * c2d, part.points[j].y * c2d)],
+            displayWidth: 2 * part.radius * c2d,
+          );
+        } else {
+          h.notifier.liveUpdate(part);
+        }
+        if (attachNow && !attached) {
+          // 后台解码完成：像素挂在同一张图上（句柄、源图身份不变），这张图从此可以渲染全尺寸
+          attached = attachedInStroke = true;
+          s.log.add('涂抹中全尺寸的像素挂上');
+          SourcePixels.attach(level!, px);
+          h.setFullSource(true);
+        }
         // 一帧；有时等它算完，有时下一个点接着就来
         if (rnd.nextInt(3) == 0) {
           await h.liveFrame();
@@ -182,13 +240,29 @@ void main() {
         }
       }
       h.scheduler.interactionEnded();
+      if (h.state.liveTraces.isNotEmpty) keptTraces++;
+      if (masked && end > 2 && rnd2.nextBool()) {
+        // 蒙版提示：松手后留着的那一张（晋升出来的）≡ 提交后的文档的蒙版的冷渲染。没有晋升的笔（松手时还是笔迹、
+        // 请求的属性对不上）留着的是最后一帧或者没有，不比
+        await h.quiet(what: '${where(s.log.length)}：实时的一笔之后');
+        final m = h.state.liveMask;
+        if (m != null && h.state.liveMaskLocal == at.local && LiveSession.debugUnpromoted == unpromoted) {
+          if (!ViewportHarness.samePixels(await pixelsOf(m), await h.coldMask(s.doc, at.local, maskLod))) {
+            fail('${where(s.log.length)}：松手后留着的蒙版提示与提交后的冷渲染不同');
+          }
+          masksChecked++;
+        }
+        h.notifier.liveMaskAdopted();
+      }
       if (rnd.nextInt(4) == 0) h.notifier.liveArm(null);
       return true;
     }
 
     for (var i = 1; i <= _steps; i++) {
       final n = rnd.nextInt(100);
-      if (n < 12 && await liveStroke()) {
+      // 像素还没有挂上：走过三分之一之后的第一笔，在它的中途挂上（这份文档没有画笔组件时等下一步）
+      final attachNow = !attached && i > _steps ~/ 3;
+      if ((n < 12 || attachNow) && await liveStroke(attachNow: attachNow)) {
         // 实时的一笔
       } else if (n < 52) {
         final before = s.doc;
@@ -239,6 +313,8 @@ void main() {
       }
     }
     await check(_steps);
+    if (raw) expect(attachedInStroke, isTrue, reason: '种子 $seed：全尺寸的像素没有在一笔的中途挂上（这份文档一直没有画笔组件？）');
+    final traceFrames = h.notifier.debugTraceFrames;
 
     // ③ 收场：没有泄漏
     sub.close();
@@ -252,7 +328,9 @@ void main() {
     expect(live.created, greaterThan(100));
     expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放（一共建过 ${live.created} 个）\n${live.describe()}');
     // ignore: avoid_print
-    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
+    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
+        '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；没有晋升 ${LiveSession.debugUnpromoted - unpromoted0} 次'
+        '${raw ? '；像素在一笔的中途挂上' : ''}），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
         '画面上最多 $maxTiles 个 tile；'
         '建过 ${live.created} 个图句柄');
   }
@@ -265,4 +343,11 @@ void main() {
       await session(seed);
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
+
+  test('随机的编辑 / 缩放 / 平移，中途打断（种子 4，源图像 RAW：全尺寸的像素在一笔的中途才挂上）：'
+      '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+    ViewportRenderNotifier.dragCoarserTiles = true;
+    ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
+    await session(4, raw: true);
+  }, timeout: const Timeout(Duration(minutes: 30)));
 }

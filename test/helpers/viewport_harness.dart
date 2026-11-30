@@ -245,7 +245,8 @@ class ViewportHarness {
       if (sw.elapsedMilliseconds > timeoutMs) {
         fail(
           '$what：$timeoutMs ms 内没有静止（还没完的：${notifier.debugBusy}；调度器里的任务 ${scheduler.debugActiveTasks}，'
-          '没结束的渲染 ${DocRenderExecutor.debugLiveRuns}，节流器的标记 ${GpuPacer.debugOutstanding}）',
+          '没结束的渲染 ${DocRenderExecutor.debugLiveRuns}，节流器的标记 ${GpuPacer.debugOutstanding}；'
+          '调度器：${scheduler.debugDescribe}）',
         );
       }
       // 迟迟静止不下来：每 5 秒说一次卡在哪（真机上用例级的超时先到，看不到上面那条失败信息）
@@ -269,6 +270,24 @@ class ViewportHarness {
         source: CanonicalSource(image, d.source),
         outputLod: lod,
         transient: transient,
+      ),
+    );
+    try {
+      return await pixelsOf(r.image);
+    } finally {
+      r.dispose();
+    }
+  }
+
+  /// 不带缓存的冷渲染：局部调整 [local] 的蒙版（蒙版提示的那一张），输出 LOD [lod]
+  Future<Uint8List> coldMask(EditDocument d, NodeId local, int lod) async {
+    final r = await DocRenderExecutor(shaders).render(
+      DocRenderRequest(
+        document: d,
+        purpose: DocPurpose.maskView,
+        maskLocal: local,
+        source: CanonicalSource(image, d.source),
+        outputLod: lod,
       ),
     );
     try {
@@ -322,6 +341,11 @@ class ViewportHarness {
     final zoom = container.read(zoomScaleProvider);
     final lod = displayLod(d, zoom);
     if (lod >= baseLod) return; // 基层够用：tile 可以还留着（宽限期），不看
+    // 全尺寸还渲染不了（RAW 的像素没有到，`fullSource: false`）：放大了也只有基层
+    if (container.read(hiResSourceProvider) == null) {
+      expect(st.tiles, isEmpty, reason: '$where：全尺寸的像素还没有到，不该有 tile');
+      return;
+    }
     final want = visible(d, lod);
     expect(st.complete, isTrue, reason: '$where：可见的 tile 没有到齐');
     expect(st.tiles.keys.toSet(), want.toSet(), reason: '$where：画面上的 tile 不是可见的那些（LOD $lod）');
