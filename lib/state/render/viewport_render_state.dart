@@ -1364,9 +1364,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         return;
       }
       final old = state.base;
-      // 松手之后留着显示的那一张（晋升出来的）到这里换成正常渲染的基层。画的不是最新的文档时先留着（更新的一帧
-      // 马上来；这时放掉的话画面会退回去一下）
-      if (identical(doc, ref.read(debouncedDocumentProvider))) _dropKeptBase(notify: false);
+      // 松手之后留着显示的那一张（晋升出来的）到这里换成正常渲染的基层。落地的这一张不是最新的文档、里面又没有
+      // 那一笔（松手之前就开始画的）时先留着：更新的一帧马上来，这时放掉的话画面会退回去一下。里面有那一笔的就
+      // 放掉，哪怕不是最新的文档——拖滑块途中每一帧落地时文档都已经又变了，一直留着的话画面停在松手时的内容，
+      // 滑块没有反馈（松手后基层还没换上就开始拖：晋升的条目没存进缓存时那一次是真的渲染）
+      final kept = _keptBase;
+      if (kept != null && (identical(doc, ref.read(debouncedDocumentProvider)) || _docHasStroke(doc, kept.stroke))) {
+        _dropKeptBase(notify: false);
+      }
       _baseKey = result.contentKey;
       _set(base: result.image, baseDoc: doc);
       if (old != null) _disposeLater(old);
@@ -1598,7 +1603,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
 
   /// 松手之后留着显示的（晋升出来的那一张和它的内容键）：基层的到正常的渲染把基层换成当前文档的为止；蒙版提示的
   /// 到 overlay 换上自己重新渲染的那一张为止（[liveMaskAdopted]）。下一笔拿它们当底
-  ({ui.Image image, int key})? _keptBase;
+  ({ui.Image image, int key, NodeId stroke})? _keptBase;
   ({ui.Image image, int key, NodeId local})? _keptMask;
 
   /// 测试：现在有一个备好了、还没有用的会话
@@ -1840,7 +1845,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         } else {
           // 画面换好就算晋升完（7b 后半段 a 的后续）：这个组件在规范层的覆盖率在后台存回去，不等它——下一笔要现备
           // 覆盖率之前由会话自己等（`LiveSession._storing`）
-          _adoptPromotion(g, effect, mask);
+          _adoptPromotion(g, stroke.id, effect, mask);
           debugLastPromotionMs = sw.elapsedMicroseconds / 1000;
         }
       } catch (e) {
@@ -2192,7 +2197,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
 
   /// 松手：晋升出来的图换进画面（与涂抹中最后显示的是同样的像素：画面不动）。旧的图帧之后才释放，状态只更新
   /// 一次
-  void _adoptPromotion(_LiveGroup g, LivePromotion? effect, LivePromotion? mask) {
+  void _adoptPromotion(_LiveGroup g, NodeId stroke, LivePromotion? effect, LivePromotion? mask) {
     _clearLiveDisplay(notify: false, promoted: true);
     Map<TileId, ui.Image>? tiles;
     if (effect != null) {
@@ -2201,7 +2206,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (f != null) {
           // 基层：留着显示，等正常的渲染（命中缓存）把基层换成提交后的文档的
           _dropKeptBase(notify: false);
-          _keptBase = (image: f.image, key: f.key);
+          _keptBase = (image: f.image, key: f.key, stroke: stroke);
         }
       } else {
         // tile：连同键换进去——提交后的文档的那一批看到键相同，就不再要它们。已经不在画面上的（途中缩小了、

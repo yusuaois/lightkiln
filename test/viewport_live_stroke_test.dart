@@ -21,6 +21,7 @@
 // ⑳ 第一帧之前就松手（很快的一点）：会话没备好时走「留着笔迹」那条路（不在晋升里现备），备好时照常晋升。
 // ㉑ 一帧出错之后：这一笔余下的部分退回笔迹（每一次状态更新都有反馈），松手后照常渲染。
 // ㉒ 备料做完之后没有新的点（笔按着不动）：自己补一帧，换成真实结果。
+// ㉓ 松手后留着的那张基层不盖住拖滑块途中的基层：落地的基层里有这一笔就放掉它。
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
@@ -1174,4 +1175,57 @@ void main() {
       await h.quiet(what: '收场');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
+
+  test('㉓ 画完一笔马上拖滑块（基层还没换上）：拖动途中的基层落地就放掉留着的那一张，画面跟着滑块走', () async {
+    addTearDown(() {
+      ViewportRenderNotifier.debugBeforePromote = null;
+      DocRenderExecutor.debugStepDelay = null;
+    });
+    final h = await harness();
+    h.setDoc(doc);
+    h.view(1);
+    await h.quiet(what: '打开');
+    final intent = LiveBrushIntent(placeInto(_local, _comp));
+    h.notifier.liveArm(intent);
+    await h.quiet(what: '备会话');
+    final p = h.notifier.liveStart(intent);
+    final s = walk(91, 1.6, id: 's_then_drag');
+    await paint(h, s, const [1, 20, 60], p);
+    final fin = strokeCommitted(s);
+    final d1 = p.apply(doc, fin);
+    // 晋升还没完就开始拖滑块：晋升换进画面的那一刻基层要画的已经是拖动途中的文档（一次真的渲染，不是命中）
+    final gate = Completer<void>();
+    ViewportRenderNotifier.debugBeforePromote = () => gate.future;
+    h.notifier.liveCommit(fin);
+    h.setDoc(d1);
+    await pumpFrame();
+    h.setDragging(true);
+    EditDocument dragged(int i) => d1.copyWith(develop: d1.develop.copyWith(exposure: d1.develop.exposure + 0.02 * i));
+    h.setDoc(dragged(1));
+    // 每一次基层的渲染都比两次滑块的变化长：它落地时文档总是已经又变了
+    DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 15));
+    gate.complete();
+    ViewportRenderNotifier.debugBeforePromote = null;
+    var landed = 0, covered = 0;
+    EditDocument? lastBase;
+    for (var i = 2; i < 60; i++) {
+      h.setDoc(dragged(i));
+      await pumpFrame();
+      await Future<void>.delayed(const Duration(milliseconds: 8));
+      final st = h.state;
+      // 拖动途中的一帧基层落地了（它的文档里有这一笔）
+      if (!identical(st.baseDoc, lastBase) && !identical(st.baseDoc, doc) && st.baseDoc != null) {
+        lastBase = st.baseDoc;
+        landed++;
+      }
+      if (landed > 0 && st.liveBase != null) covered++;
+    }
+    DocRenderExecutor.debugStepDelay = null;
+    expect(landed, greaterThan(1), reason: '拖动途中基层应该落地过几次（否则这条用例没有测到东西）');
+    expect(covered, 0, reason: '拖动途中基层落地之后，有 $covered 帧画面上仍是松手时留着的那一张（滑块没有反馈）');
+    h.setDragging(false);
+    await h.quiet(what: '拖动结束');
+    expect(h.state.liveBase, isNull);
+    await h.expectShowsCurrent('㉓ 拖动结束');
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }
