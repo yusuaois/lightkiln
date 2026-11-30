@@ -84,6 +84,16 @@ final class RenderScheduler {
   @visibleForTesting
   int get debugWaiting => _waiters.length;
 
+  /// 测试：静止不下来时打出来看——各档在进行的任务数、等着的各是哪一档、宽限期还剩多久、到点叫醒的定时器在不在
+  @visibleForTesting
+  String get debugDescribe {
+    final left = _graceUntil - monotonicNow();
+    return '在进行 ${[for (final l in RenderLane.values) if (_running[l.index] > 0) '${l.name}×${_running[l.index]}'].join(' ')}；'
+        '在等 ${[for (final w in _waiters) w.lane.name].join(' ')}；'
+        '宽限期 ${_graceLane.name} 还剩 ${left.inMicroseconds} µs，定时器${_graceTimer == null ? '没有' : '在'}；'
+        '交互 $_interactions${_dragging ? '、在拖滑块' : ''}';
+  }
+
   /// 开始一个任务。结束时（无论成功、取消、出错）必须 [RenderTicket.end]
   RenderTicket begin(RenderLane lane) {
     _running[lane.index]++;
@@ -117,31 +127,40 @@ final class RenderScheduler {
     return false;
   }
 
-  /// 比 [lane] 高的一档刚结束（[kPresentGrace] 之内）
-  bool _held(RenderLane lane) => lane.index < _graceLane.index && monotonicNow() < _graceUntil;
+  /// 比 [lane] 高的一档刚结束（[kPresentGrace] 之内）。[now]：这一次判断用的时刻。
+  ///
+  /// **「要不要等」和「定时器还要多久」（[_armGraceTimer]）必须按同一个时刻算**，所以时钟由调用方读一次传进来。
+  /// 各读各的话，宽限期在两次读之间到头时，前一次判成要等、后一次算出来已经过了点而不设定时器：等着的任务没有人
+  /// 叫醒，之后没有别的任务结束就一直停着（基层、会话的备料停在检查点上）。这不只是几微秒的巧合——定时器是按
+  /// 设它那一刻的宽限期到点的，宽限期之后被另一个任务的结束延长一两毫秒时（一批全部命中缓存的 tile 紧接着上一批
+  /// 结束），它到点的时刻正好落在延长后的宽限期到头的前后
+  bool _held(RenderLane lane, Duration now) => lane.index < _graceLane.index && now < _graceUntil;
 
   Future<void>? _pauseFor(RenderLane lane) {
-    if (!_higherActive(lane) && !_held(lane)) return null;
+    final now = monotonicNow();
+    if (!_higherActive(lane) && !_held(lane, now)) return null;
     final done = Completer<void>();
     _waiters.add((lane: lane, done: done));
-    _armGraceTimer();
+    _armGraceTimer(now);
     return done.future;
   }
 
   void _wake() {
     if (_waiters.isEmpty) return;
+    final now = monotonicNow();
     for (final w in _waiters.toList()) {
-      if (_higherActive(w.lane) || _held(w.lane)) continue;
+      if (_higherActive(w.lane) || _held(w.lane, now)) continue;
       _waiters.remove(w);
       w.done.complete();
     }
-    _armGraceTimer();
+    _armGraceTimer(now);
   }
 
-  /// 还有只因为 [kPresentGrace] 等着的任务：到点叫醒（没有人等就不设定时器）
-  void _armGraceTimer() {
+  /// 还有只因为 [kPresentGrace] 等着的任务：到点叫醒（没有人等就不设定时器）。[now]：刚才判断谁要等时用的那个
+  /// 时刻（见 [_held]）：有任务按它判成了要等，这里按它算出来的就一定还没过点
+  void _armGraceTimer(Duration now) {
     if (_graceTimer != null || _waiters.isEmpty) return;
-    final left = _graceUntil - monotonicNow();
+    final left = _graceUntil - now;
     if (left.isNegative) return;
     _graceTimer = Timer(left + const Duration(milliseconds: 1), () {
       _graceTimer = null;
