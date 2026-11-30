@@ -145,6 +145,66 @@ AdjustmentParams syntheticDocument({
   );
 }
 
+/// 更像真实使用的文档（label `r<N>`，例如 `r150`）：3 个画笔局部调整，每个 [perLocalMin]–[perLocalMax] 笔
+/// （N 是总数，只用来定种子之外的笔数上限：每个局部调整取 min(N / 3, 区间里的随机数)），每笔是一段长度为图宽
+/// 5–15% 的平滑曲线（点距 0.25 × 半径），半径 15–100 源图像素，10% 是擦除；另有 [cloneStrokes] 笔仿制。
+/// 合成的 N = 500 是一个组件约 167 笔、每笔是 50–400 个点的随机游走（横跨大半张图），这一份是它的对照
+AdjustmentParams realisticDocument({
+  required int strokes,
+  required int srcW,
+  required int srcH,
+  int perLocalMin = 30,
+  int perLocalMax = 60,
+  int cloneStrokes = 20,
+  int seed = 20261130,
+}) {
+  final r = SyntheticRng(seed);
+  final perLocal = List.generate(3, (_) => <BrushStroke>[]);
+  for (var l = 0; l < 3; l++) {
+    final count = math.min((strokes / 3).ceil(), r.intRange(perLocalMin, perLocalMax));
+    // 每个局部调整的笔画集中在图上的一片区域里（真实的修图：天空、人脸、前景）
+    final cx = r.range(0.2, 0.8) * srcW, cy = r.range(0.2, 0.8) * srcH;
+    for (var i = 0; i < count; i++) {
+      final radius = r.range(15, 100);
+      final length = r.range(0.05, 0.15) * srcW;
+      final spacing = radius * 0.25;
+      final pts = math.max(3, (length / spacing).round());
+      var x = (cx + r.gauss() * 0.08 * srcW).clamp(0, srcW.toDouble());
+      var y = (cy + r.gauss() * 0.08 * srcH).clamp(0, srcH.toDouble());
+      var theta = r.range(0, 2 * math.pi);
+      final path = <Offset>[Offset(x.toDouble(), y.toDouble())];
+      for (var k = 1; k < pts; k++) {
+        theta += r.gauss() * 0.08;
+        x = (x + math.cos(theta) * spacing).clamp(0, srcW.toDouble());
+        y = (y + math.sin(theta) * spacing).clamp(0, srcH.toDouble());
+        path.add(Offset(x.toDouble(), y.toDouble()));
+      }
+      perLocal[l].add(
+        BrushStroke(
+          points: [for (final p in path) Offset(p.dx / srcW, p.dy / srcH)],
+          radius: radius / srcW,
+          hardness: r.range(0.3, 1.0),
+          flow: r.range(0.5, 1.0),
+          erase: r.next() < 0.1,
+        ),
+      );
+    }
+  }
+  final base = syntheticDocument(strokes: 0, cloneStrokes: cloneStrokes, srcW: srcW, srcH: srcH, seed: seed);
+  return AdjustmentParams(
+    locals: [
+      for (var i = 0; i < 3; i++)
+        LocalAdjustment(
+          id: base.locals[i].id,
+          name: base.locals[i].name,
+          mask: BrushMask(strokes: perLocal[i]),
+          params: base.locals[i].params,
+        ),
+    ],
+    brushMarks: base.brushMarks,
+  );
+}
+
 /// 场景 3 / 6 里新增的一笔（在给定的源图像素路径上）
 BrushStroke syntheticStroke(List<Offset> srcPx, int srcW, int srcH, {double radiusPx = 60}) =>
     BrushStroke(

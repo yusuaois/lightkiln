@@ -1226,7 +1226,9 @@ Future<Map<String, Object?>> s6UndoRedo() async {
 }
 
 Future<void> runFor(String label) async {
-  final n = label == 'empty' ? 0 : int.parse(label);
+  // `r<N>`：更像真实使用的文档（realisticDocument），N 是笔数的上限
+  final realistic = label.startsWith('r');
+  final n = label == 'empty' ? 0 : int.parse(realistic ? label.substring(1) : label);
   final dir = Directory(p.join(_work, 'n_$label'))..createSync(recursive: true);
   final path = p.join(dir.path, p.basename(_source));
   if (!File(path).existsSync()) File(_source).copySync(path);
@@ -1238,6 +1240,8 @@ Future<void> runFor(String label) async {
   // empty：只有 3 个空的画笔局部调整（场景 3、6 要往里画），没有笔画、没有仿制
   final doc = label == 'empty'
       ? syntheticDocument(strokes: 0, cloneStrokes: 0, srcW: sw, srcH: sh)
+      : realistic
+      ? realisticDocument(strokes: n, srcW: sw, srcH: sh)
       : syntheticDocument(strokes: n, srcW: sw, srcH: sh);
   sidecar.writeAsStringSync(jsonEncode({'version': kSidecarVersion, 'params': doc.toJson(), 'rating': 0, 'flag': 'none'}));
   final sidecarMB = sidecar.existsSync() ? sidecar.lengthSync() / (1 << 20) : 0.0;
