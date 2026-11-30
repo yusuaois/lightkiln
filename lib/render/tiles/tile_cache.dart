@@ -604,10 +604,18 @@ final class TileCache {
 
   void _capPinned() {
     final held = _heldKeys();
-    final mine = [
-      for (final m in _coverage.values)
-        if (_activeLineages.contains(m.lineage) || held.contains(m.key)) _map[(CacheKind.coverage, m.key)]!,
-    ]..sort((a, b) => b.lastUse.compareTo(a.lastUse));
+    final mine = <_Entry>[];
+    for (final m in _coverage.values) {
+      final e = _map[(CacheKind.coverage, m.key)]!;
+      if (_activeLineages.contains(m.lineage) || held.contains(m.key)) {
+        mine.add(e);
+      } else if (e.priority == CachePriority.pinned) {
+        // 不是正在画的组件的，也没有被留着，却还钉着：它是被 [holdCoverage] 钉住的，这期间正在画的组件换成了别的
+        // （撤销 / 重做落在另一个组件上），现在 hold 撤掉了。它不再归哪条规矩管：按不在画的组件的块算
+        e.priority = CachePriority.bulk;
+      }
+    }
+    mine.sort((a, b) => b.lastUse.compareTo(a.lastUse));
     final cap = budgetBytes ~/ coveragePinShare;
     var bytes = 0;
     for (final e in mine) {

@@ -528,6 +528,33 @@ void main() {
     expect(c.debugHeldCoverage, isEmpty);
   });
 
+  test('撤掉 hold 时，已经不是「正在画的组件」的块不再是 pinned', () {
+    final c = cache(budget: 16 * _kb);
+    const frame = 7, a = 1, b = 2;
+    final s = [for (var i = 0; i < 4; i++) _stroke('s$i')];
+    const rect = TileRect(0, 0, 16, 16);
+    // 选中局部调整 a、画笔工具指着它：备好的那一块留着
+    c.putCoverage(10, frame, a, rect, s.sublist(0, 2), _tile(), total: 2);
+    c.markPainting([a]);
+    c.holdCoverage(#v, frameKey: frame, rect: rect, lineages: [a]);
+    expect(c.priorityOf(CacheKind.coverage, 10), CachePriority.pinned);
+    // 另一个组件 b 的笔画数变了（撤销 / 重做落在 b 上、别处写回）：b 成为「正在画的」
+    c.putCoverage(20, frame, b, const TileRect(100, 0, 116, 16), s.sublist(0, 1), _tile(), total: 1);
+    c.putCoverage(21, frame, b, const TileRect(100, 0, 116, 16), s.sublist(0, 2), _tile(), total: 2);
+    // a 的那一块还被 hold 留着
+    expect(c.debugHeldCoverage, {10});
+    expect(c.priorityOf(CacheKind.coverage, 10), CachePriority.pinned);
+    // 画笔工具收起来 / 取消选中：撤掉 hold。a 既不是正在画的，也没有被留着
+    c.releaseCoverageHold();
+    expect(c.debugHeldCoverage, isEmpty);
+    expect(
+      c.priorityOf(CacheKind.coverage, 10),
+      CachePriority.bulk,
+      reason: '撤掉 hold 之后这一块不归任何规则管：按不在画的组件的块算',
+    );
+    expect(c.priorityOf(CacheKind.coverage, 21), CachePriority.pinned);
+  });
+
   test('覆盖率：同一个矩形的版本加起来不超过预算的 1/4，最新的一个总是留着', () {
     // 一块 1 KB。预算 16 KB：1/4 是 4 KB，按个数留（最近 2 个 + 2 个锚点）；8 KB：1/4 是 2 KB，只留得下最近两个；
     // 4 KB：1/4 正好一块，只留最新的
