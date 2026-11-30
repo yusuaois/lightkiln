@@ -802,7 +802,10 @@ final class LiveSession {
   /// 以及这一笔所在的组件在输出空间的覆盖率（盖住 [p] 外扩 halo 的矩形；这一笔不影响截断点时为 null）。
   /// 图归调用方。pass 都不等提交；途中做出来的每一张图都记一份在 [_frameInputs] 里（查过栅格化失败才释放）
   Future<({ui.Image image, ui.Image? covO})> _renderRect(TileRect p, Stroke stroke) =>
-      collectingDeferredPasses(debugSkipKeptCheck ? null : _frameInputs, () => _renderRectIn(p, stroke));
+      collectingDeferredPasses(
+        debugSkipKeptCheck || debugSkipFrameInputs ? null : _frameInputs,
+        () => _renderRectIn(p, stroke),
+      );
 
   Future<({ui.Image image, ui.Image? covO})> _renderRectIn(TileRect p, Stroke stroke) async {
     final run = _run;
@@ -1224,6 +1227,9 @@ final class LiveSession {
 
   /// 性能脚本：不查留下来的图（量这项核对的代价：同一个包里开 / 关交替）。**开着时失败的图会留下来**，只给测量用
   static bool debugSkipKeptCheck = false;
+
+  /// 性能脚本：不留画补丁时的中间图（[_frameInputs]；量留着它们的代价）。**开着时中间图失败查不出来**，只给测量用
+  static bool debugSkipFrameInputs = false;
 
   /// 性能脚本：松手时为了查留下来的图等了几次、一共多少毫秒；涂抹中排了几个标记（都是所有会话合计）
   static int debugKeptChecks = 0;

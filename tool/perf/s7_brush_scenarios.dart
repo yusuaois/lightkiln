@@ -1821,6 +1821,8 @@ Future<void> runS7(String label) async {
   if (tip != null) LiveSession.debugTipMargin = tip;
   // `"s7SkipKeptCheck": true`：实时会话不查留下来的图有没有栅格化失败（量这项核对的代价：同一个包里开 / 关交替）
   LiveSession.debugSkipKeptCheck = (_cfg['s7SkipKeptCheck'] as bool?) ?? false;
+  // `"s7SkipFrameInputs": true`：只是不留画补丁时的中间图（留下来的图和补丁照常查）
+  LiveSession.debugSkipFrameInputs = (_cfg['s7SkipFrameInputs'] as bool?) ?? false;
   Future<void> run(Future<Map<String, Object?>> Function() s) async {
     try {
       out({'n': label, ...await s(), ...?cacheStats(c)});
