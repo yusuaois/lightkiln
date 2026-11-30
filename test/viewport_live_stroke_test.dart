@@ -16,6 +16,8 @@
 // ⑪ 效果是中性的局部调整：效果的会话不出图（画面不动），蒙版的照出。
 // ⑫ 涂抹中换图 / 销毁：没有泄漏的图句柄、没有没结束的渲染、调度器里没有任务。
 // ⑱ 涂抹中全尺寸的像素才挂到源图上：会话按有像素重开，之后每帧、松手后都 ≡ 有像素的冷渲染，照常晋升。
+// ⑲ 松手到晋升换进画面之间：画面上一直是这一笔的最后一帧（效果和蒙版提示）——提交进文档、下一笔落下、下一笔被
+//    放弃都不把它撤掉。
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
@@ -952,4 +954,55 @@ void main() {
     expect(LiveSession.debugUnpromoted, unpromoted, reason: '重开的会话是按有像素开的：照常晋升');
     await h.expectShowsCurrent('⑱ 提交后');
   });
+
+  for (final fit in [true, false]) {
+    test('⑲ 松手到晋升换进画面之间，画面上一直是这一笔的最后一帧，蒙版提示同样（fit=$fit）', () async {
+      addTearDown(() => ViewportRenderNotifier.debugBeforePromote = null);
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      final maskLod = h.notifier.baseLodFor(doc, dragging: false);
+      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      final p1 = h.notifier.liveStart(intent);
+      final s1 = walk(18, fit ? 1.6 : zoom, id: 's_one');
+      await paint(h, s1, const [1, 20, 60], p1);
+      final f1 = strokeCommitted(s1);
+      final d1 = p1.apply(doc, f1);
+      final wantMask = await coldMask(h, d1, _local, maskLod);
+
+      Future<void> showsStroke(String where) async {
+        await h.expectLiveShows(d1, '⑲ $where（fit=$fit）');
+        final m = h.state.liveMask;
+        expect(m, isNotNull, reason: '⑲ $where（fit=$fit）：蒙版提示被撤掉了');
+        expect(ViewportHarness.samePixels(await pixelsOf(m!), wantMask), isTrue, reason: '⑲ $where（fit=$fit）：蒙版提示');
+      }
+
+      await showsStroke('松手之前');
+      // 晋升停在开头：看松手之后、换进画面之前的这一段（真实的长短 = 晋升里真的等待，Skia 上是另存的读回）
+      final gate = Completer<void>();
+      ViewportRenderNotifier.debugBeforePromote = () => gate.future;
+      h.notifier.liveCommit(f1);
+      // 提交进文档：文档的监听跟着来
+      h.setDoc(d1);
+      await pumpFrame();
+      await showsStroke('提交进文档之后、晋升之中');
+      // 下一笔落下（还没有点）
+      h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod)));
+      await pumpFrame();
+      await showsStroke('下一笔落下之后、上一笔还在晋升');
+      // 下一笔被放弃（第二根手指）
+      h.notifier.liveCancel();
+      await pumpFrame();
+      await showsStroke('下一笔被放弃之后、上一笔还在晋升');
+      gate.complete();
+      ViewportRenderNotifier.debugBeforePromote = null;
+      await h.quiet(what: '晋升完');
+      await h.expectShowsCurrent('⑲ 晋升完（fit=$fit）');
+      await showsStroke('晋升完');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
 }

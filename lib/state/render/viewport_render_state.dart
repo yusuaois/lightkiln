@@ -1691,7 +1691,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _dropKeptMask(unless: intent.mask?.local);
     final wait = _promoting;
     if (wait != null) {
-      // 上一笔还在晋升（它换进画面的图、放进缓存的东西是这一笔的底）：等它完了再开，这期间交上来的点到时一起补
+      // 上一笔还在晋升（它换进画面的图、放进缓存的东西是这一笔的底）：等它完了再开，这期间交上来的点到时一起补。
+      // 画面上上一笔的最后一帧留着，到晋升出来的换上（[_clearLiveDisplay]）
       _dropLiveGroup();
       _traceFirst = true;
       wait.then((_) {
@@ -1828,7 +1829,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (_disposed || g.cancelled) {
           effect?.dispose();
           mask?.dispose();
-          if (!_disposed) _clearLiveDisplay();
+          if (!_disposed) _clearLiveDisplay(promoted: true);
         } else {
           // 画面换好就算晋升完（7b 后半段 a 的后续）：这个组件在规范层的覆盖率在后台存回去，不等它——下一笔要现备
           // 覆盖率之前由会话自己等（`LiveSession._storing`）
@@ -1838,7 +1839,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       } catch (e) {
         // 晋升不成：实时的画面撤掉，提交后的文档照常渲染
         debugPrint('[ViewportRender] live promotion failed: $e');
-        if (!_disposed) _clearLiveDisplay();
+        if (!_disposed) _clearLiveDisplay(promoted: true);
       } finally {
         if (identical(_promoting, done.future)) _promoting = null;
         if (identical(_promotingGroup, g)) _promotingGroup = null;
@@ -1911,7 +1912,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveStroke = null;
     _lastLiveStroke = null;
     _liveRetarget.cancel();
-    _dropLiveGroup();
+    _dropLiveGroup(keepDisplay: true);
+    // 画面上的都是上一张图的，连同正在晋升的那一笔的最后一帧
+    _clearLiveDisplay(force: true);
     // 正在晋升的那一笔是上一张图的：它的结果不换进画面，覆盖率也不再存回去
     _promotingGroup?.close();
     for (final sg in [..._storingGroups]) {
@@ -2095,12 +2098,22 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _set();
   }
 
-  /// 涂抹中显示在画面上的东西撤掉（松手之后留着的那两张不动）。[notify]：现在就更新状态
-  void _clearLiveDisplay({bool notify = true, bool keepTrace = false}) {
+  /// 涂抹中显示在画面上的东西撤掉（松手之后留着的那两张不动）。[notify]：现在就更新状态。
+  ///
+  /// **晋升期间画面上的那几张图（tile、基层、蒙版提示）是正在晋升的那一笔的最后一帧**——下一笔这时还没有会话
+  /// （[liveStart] 等晋升完才开），它在画面上只有笔迹。那几张图由晋升自己换成晋升出来的（[_adoptPromotion]）或者
+  /// 撤掉（晋升不成、作废），那些调用给 [promoted]；别的调用在这期间只撤笔迹：提交进文档（文档的监听 →
+  /// [_evictNow]）、下一笔落下、下一笔被放弃都不能让画面退回到没有这一笔的内容（Windows 适应窗口每次松手退回
+  /// 1–3 帧，量到过）。[force]：换了一张图，全都撤掉
+  void _clearLiveDisplay({bool notify = true, bool keepTrace = false, bool promoted = false, bool force = false}) {
     var changed = false;
     if (!keepTrace && _liveTrace != null) {
       _liveTrace = null;
       changed = true;
+    }
+    if (_promoting != null && !promoted && !force) {
+      if (changed && notify) _set();
+      return;
     }
     if (_liveTiles.isNotEmpty) {
       _disposeTiles(_liveTiles.values);
@@ -2134,7 +2147,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 松手：晋升出来的图换进画面（与涂抹中最后显示的是同样的像素：画面不动）。旧的图帧之后才释放，状态只更新
   /// 一次
   void _adoptPromotion(_LiveGroup g, LivePromotion? effect, LivePromotion? mask) {
-    _clearLiveDisplay(notify: false);
+    _clearLiveDisplay(notify: false, promoted: true);
     Map<TileId, ui.Image>? tiles;
     if (effect != null) {
       if (g.effect.onBase) {
