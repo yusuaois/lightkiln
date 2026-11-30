@@ -1800,6 +1800,25 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _armSelectedCoverage();
   }
 
+  /// [stroke] 这一笔的笔迹留在画面上，到画面上的文档包含它为止（[_set]）；文档里一直没有它（撤销了、提交没有成）
+  /// 就撤掉
+  void _keepTrace(LiveTrace trace, NodeId stroke) {
+    final doc = ref.read(debouncedDocumentProvider);
+    final kept = _KeptTrace(trace, stroke, doc);
+    // 晋升出错之后才留的（[liveCommit]）：这时文档里可能已经有这一笔了
+    kept.seen = doc != null && _docHasStroke(doc, stroke);
+    _keptTraces.add(kept);
+    // 提交、撤销在去抖的文档里并成一次（文档没有变过）时，文档的监听不会来：过一会儿文档里还没有这一笔就撤掉
+    Timer(_kKeptTraceCheck, () {
+      if (_disposed || !_keptTraces.contains(kept)) return;
+      final d = ref.read(debouncedDocumentProvider);
+      if (d == null || !_docHasStroke(d, kept.stroke)) {
+        _keptTraces.remove(kept);
+        _set();
+      }
+    });
+  }
+
   /// 抬笔：这一笔定了，是 [stroke]。**在把它提交进文档之前调用**：会话把最后的画面按提交后的文档的键放进缓存
   /// （晋升），这期间不排新文档的渲染；放好之后提交后的文档的那一批全部命中，画面不动。
   /// 之后文档没有变（提交被拒绝）的话调用方再调 [liveCancelCommitted]
@@ -1825,17 +1844,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _liveGroup = null;
       g?.close();
       _liveTrace = null;
-      final kept = _KeptTrace(trace, stroke.id, ref.read(debouncedDocumentProvider));
-      _keptTraces.add(kept);
-      // 提交、撤销在去抖的文档里并成一次（文档没有变过）时，文档的监听不会来：过一会儿文档里还没有这一笔就撤掉
-      Timer(_kKeptTraceCheck, () {
-        if (_disposed || !_keptTraces.contains(kept)) return;
-        final d = ref.read(debouncedDocumentProvider);
-        if (d == null || !_docHasStroke(d, kept.stroke)) {
-          _keptTraces.remove(kept);
-          _set();
-        }
-      });
+      _keepTrace(trace, stroke.id);
       _clearLiveDisplay(notify: false);
       _endLiveTicket();
       _selEvent('up');
@@ -1857,6 +1866,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveIdleTimer?.cancel();
     _liveIdleTimer = null;
     _selEvent('up');
+    // 这一笔在显示坐标里的折线（调用方给了的话）：晋升因为栅格化失败而不成时换成它
+    final display = _liveDisplay;
     () async {
       LivePromotion? effect, mask;
       var adopting = false;
@@ -1880,7 +1891,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           debugTipBlocks += s.debugTipBlocks;
           debugTipBlockMs.addAll(s.debugTipBlockMs);
         }
-        // 有栅格化失败的按栅格化失败处理
+        // 有栅格化失败的按栅格化失败处理（下面：那个会话的最后一帧不留）
         final failed = [re.error, rm.error].whereType<ui.PictureRasterizationException>().firstOrNull ?? re.error ?? rm.error;
         if (failed != null) throw failed;
         if (_disposed || g.cancelled) {
@@ -1904,6 +1915,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             mask?.dispose();
           }
           if (!_disposed) _clearLiveDisplay(promoted: true);
+        } else if (e is ui.PictureRasterizationException) {
+          // 会话留下来的图栅格化失败（`LiveSession._verifyAll`）：没有交出东西的那个会话在画面上的最后一帧可能就是
+          // 失败的那一张（画它会抛），不留。效果的会话没有交出东西时，这一笔换成笔迹，留到画面上的文档包含它
+          if (effect == null && display != null) _keepTrace(display, stroke.id);
+          _adoptPromotion(g, stroke.id, effect, mask, keepLast: false);
         } else {
           _adoptPromotion(g, stroke.id, effect, mask);
         }
@@ -2296,10 +2312,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 等提交后的文档渲染出来才又有。留法都是已有的：基层、蒙版提示的进 [_keptBase] / [_keptMask]，tile 的换进
   /// `state.tiles`；都**不带内容键**（它们不是按现在的请求算的，[_keys] 里没有的 tile 就是「等着被替换的」）：下一笔
   /// 不拿它们当底，提交后的那一批照常重画、整批换上
-  void _adoptPromotion(_LiveGroup g, NodeId stroke, LivePromotion? effect, LivePromotion? mask) {
+  ///
+  /// [keepLast] 为 false（晋升因为栅格化失败而不成）：没有晋升出东西的会话的最后一帧不留，撤掉
+  void _adoptPromotion(_LiveGroup g, NodeId stroke, LivePromotion? effect, LivePromotion? mask, {bool keepLast = true}) {
     Map<TileId, ui.Image>? tiles;
     var unkeyed = false;
-    if (effect == null || !effect.promoted) {
+    if (keepLast && (effect == null || !effect.promoted)) {
       final base = _liveBaseImg;
       if (base != null) {
         _liveBaseImg = null;
@@ -2323,7 +2341,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _liveTiles = const {};
       }
     }
-    if (mask == null || !mask.promoted) {
+    if (keepLast && (mask == null || !mask.promoted)) {
       final m = _liveMaskImg, local = _liveMaskLocal;
       if (m != null && local != null) {
         _liveMaskImg = null;

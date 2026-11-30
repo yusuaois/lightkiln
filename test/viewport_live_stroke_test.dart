@@ -39,6 +39,7 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
+import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/source_pixels.dart';
@@ -1513,6 +1514,80 @@ void main() {
         await h.quiet(what: '收场');
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
+  }
+
+  for (final fit in [true, false]) {
+    test('㉘ 松手时会话留下来的图栅格化失败（真的失败）：晋升不成，可能失败的那一帧不留、换成笔迹，之后画面 ≡ 冷渲染（fit=$fit）', () async {
+      addTearDown(() {
+        debugUseSyncRaster = null;
+        debugFailDeferredPass = null;
+      });
+      // 「另存原样返回」的那条路（手机上本来就是；主机、Windows 上强制）：留下来的图就是不等的 pass 的结果
+      debugUseSyncRaster = false;
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      final maskLod = h.notifier.baseLodFor(doc, dragging: false);
+      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      final p = h.notifier.liveStart(intent);
+      final s = walk(93, fit ? 1.6 : zoom, id: 's_rasterfail');
+      await paint(h, s, const [1, 20, 40], p, on: doc, where: '㉘ 松手之前（fit=$fit）', trace: true);
+      expect(h.state.liveTraces, isEmpty, reason: '松手之前画面上是真实结果');
+      // 松手时还有没算进去的点：会话在晋升里补一帧。从松手到晋升收场，并出来的整张图（目标那么大的 pass）都让它
+      // 真的失败（两个会话的晋升是一起做的；整层的目标松手时把整张重拼一次，留下来的是后拼的那一张）
+      final sizes = {
+        for (final img in [...h.state.liveTiles.values, ?h.state.liveBase]) (img.width, img.height),
+      };
+      expect(sizes, isNotEmpty);
+      var failed = 0, armed = true;
+      debugFailDeferredPass = (w, hh) {
+        if (!armed || !sizes.contains((w, hh))) return false;
+        failed++;
+        return true;
+      };
+      bool has(EditDocument? d) =>
+          d != null && d.locals.any((l) => l.components.any((c) => c is BrushComponent && c.strokes.any((x) => x.id == s.id)));
+      // 从松手起每一次状态更新：要么还是这一笔的实时画面（失败还没有查出来），要么是它的笔迹，要么画面上的文档里已经有它
+      var noFeedback = 0, traceOnly = 0, updates = 0;
+      final sub = h.container.listen(viewportRenderProvider, (_, st) {
+        updates++;
+        final live = st.liveBase != null || st.liveTiles.isNotEmpty;
+        // 实时的画面撤掉了 = 晋升收场了：之后的渲染照常
+        if (!live) armed = false;
+        if (!live && st.liveTraces.isEmpty && !has(st.shownDoc)) noFeedback++;
+        if (!live && st.liveTraces.isNotEmpty) traceOnly++;
+      });
+      addTearDown(sub.close);
+      h.notifier.debugLastPromotionMs = null;
+      final fin = strokeCommitted(s);
+      final committed = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      h.setDoc(committed);
+      await h.quiet(what: '提交');
+      debugFailDeferredPass = null;
+      sub.close();
+      expect(failed, greaterThan(0), reason: '没有哪个 pass 被弄失败（按尺寸 $sizes 没认到）');
+      expect(h.notifier.debugLastPromotionMs, isNull, reason: '留下来的图失败了，却照常晋升');
+      expect(updates, greaterThan(0));
+      expect(noFeedback, 0, reason: '松手之后有 $noFeedback 次状态更新画面上没有这一笔的任何东西（fit=$fit）');
+      expect(traceOnly, greaterThan(0), reason: '晋升不成之后应当换成笔迹（fit=$fit）');
+      expect(h.state.liveTraces, isEmpty, reason: '画面上的文档包含这一笔之后笔迹撤掉');
+      expect(h.state.liveTiles, isEmpty);
+      expect(h.state.liveBase, isNull);
+      // 失败的图没有进缓存、没有留在画面上：画面 ≡ 提交后的文档的冷渲染
+      await h.expectShowsCurrent('㉘ 提交后（fit=$fit）');
+      // 下一笔照常
+      h.notifier.liveMaskAdopted();
+      final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod)));
+      final s2 = walk(94, fit ? 1.6 : zoom, id: 's_next');
+      await paint(h, s2, const [8, 30], p2, on: committed, where: '㉘ 下一笔（fit=$fit）');
+      h.notifier.liveCancel();
+      await h.quiet(what: '收场');
+    }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
   test('⑫′ 涂抹中 / 晋升中换图：实时的画面撤掉、调度器里没有任务、之后还能画、没有泄漏', () async {
