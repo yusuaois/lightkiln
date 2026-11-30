@@ -421,6 +421,9 @@ final class LiveSession {
           // 途中被放弃（[cancel]）：不是错误，这一帧不出东西
           if (_closed) return null;
           rethrow;
+        } on ui.PictureRasterizationException catch (e) {
+          _failure ??= e;
+          rethrow;
         }
       }),
     );
@@ -448,6 +451,8 @@ final class LiveSession {
 
   Future<LiveOverlay?> _update(Stroke stroke, {bool force = false}) async {
     if (_closed || !affects) return null;
+    final failure = _failure;
+    if (failure != null) throw failure;
     _last = stroke;
     // 笔迹兜底（7b 第四段）：还没出过真实结果，而落笔要用的东西（已提交的覆盖率、各个目标的检查点）没有备好：
     // 不等，交出「没备好」，由画面显示笔迹，调用方在那一帧之后叫 [prepare]。备好之后的那一帧把到目前为止的整笔画一遍。
@@ -824,7 +829,8 @@ final class LiveSession {
         await rr.exec(n);
       }
       final out = rr.take(tap);
-      assert(out.width == p.width && out.height == p.height);
+      // 测试让这个 pass 真的栅格化失败时，得到的图的标称尺寸不是 pass 的尺寸（`debugFailDeferredPass`）
+      assert((out.width == p.width && out.height == p.height) || debugFailingDeferredPasses);
       final cov = liveCovO;
       liveCovO = null;
       return (image: out, covO: cov);
@@ -1072,10 +1078,14 @@ final class LiveSession {
   /// 这一批补丁碰到的格子**（[kCellEdge] 见方）：整层每次都读回的话，每攒一批就卡住两三帧（Windows 上适应窗口时量到的：
   /// 基层 + 覆盖率 + 蒙版的两张，一次 20–35 ms）。它的整张图每帧由「底图 + 定下来的格子 + 攒着的补丁」拼出来，松手时
   /// 才整张另存一次（[_wholeTargets]）
-  Future<void> _settle() async {
+  ///
+  /// 画进留下来的图的补丁要查过栅格化失败才释放（[_stage]）。[stage] 为 false（松手）：这里不查、补丁留着，由
+  /// [_commit] 在放缓存之前与各个目标的整图一起查
+  Future<void> _settle({bool stage = true}) async {
     if (_patches.isEmpty && _covPatches.isEmpty) return;
     debugSettles++;
     final patches = List.of(_patches), cov = List.of(_covPatches);
+    final kept = <ui.Image>[];
     for (final t in _targets) {
       // 途中被放弃：不接着另存（Skia 上每一次都是读回）。手上的东西都还在会话里，[_release] 一起放
       if (_closed) return;
@@ -1090,6 +1100,7 @@ final class LiveSession {
           );
           old?.dispose();
           t.cells[cell] = next;
+          kept.add(next);
           debugCellSettles++;
           touched = true;
         }
@@ -1107,6 +1118,7 @@ final class LiveSession {
           t.underlay?.dispose();
           t.underlay = next;
           t.underlayRaw = false;
+          kept.add(next);
         }
       }
       if (!t.covKnown) continue;
@@ -1121,21 +1133,53 @@ final class LiveSession {
           );
           old?.dispose();
           t.covCells[cell] = next;
+          kept.add(next);
         }
       } else if (cov.any((p) => p.rect.overlaps(t.rectH))) {
         final next = await detachImage(await _merge(t.rectH, t.covUnder, cov));
         t.covUnder?.dispose();
         t.covUnder = next;
         t.covRaw = false;
+        kept.add(next);
       }
     }
-    if (_closed) return;
-    // 另存（Skia 上是一次读回）之后才释放：补丁的栅化失败在那里报出来
-    for (final p in [...patches, ...cov]) {
-      p.image.dispose();
-    }
+    if (_closed || !stage) return;
+    final inputs = [for (final p in patches) p.image, for (final p in cov) p.image];
     _patches.removeRange(0, patches.length);
     _covPatches.removeRange(0, cov.length);
+    _stage(kept, inputs);
+  }
+
+  /// 留下来的图、或者画进它们的补丁栅格化失败过（[_stage] / [_verifyAll] 查出来的，或者并图时引擎报出来的）：
+  /// 会话手里的底图不可信了，之后的 [update] / [commit] 都抛它
+  Object? _failure;
+
+  /// 每帧的 pass 都是不等的（`rasterizePass` 的 `deferred`）：失败不会自己报出来，而一张失败的图画进下一张时下一张并不
+  /// 失败——补丁在画出它的那一帧就并进了目标的图，那时它的栅格化任务还没有执行。所以画进留下来的图（[kept]：定下来的
+  /// 底图 / 格子）的补丁（[inputs]，归这里了）要查过才释放：留下来的图另存时等过，排在它前面的任务都执行过了，这时
+  /// 查得出来。查出失败：记在 [_failure] 里、抛出来。[kept] 是空的 = [inputs] 没有画进任何留下来的图，直接放掉
+  void _stage(List<ui.Image> kept, List<ui.Image> inputs) {
+    try {
+      if (kept.isNotEmpty) throwIfAnyRasterizationFailed(inputs.followedBy(kept));
+    } catch (e) {
+      _failure ??= e;
+      rethrow;
+    } finally {
+      for (final img in inputs) {
+        img.dispose();
+      }
+    }
+  }
+
+  /// 松手，进缓存、交给画面之前：[kept]（各个目标的整图和覆盖率）和这一笔还攒着的补丁查一遍，有栅格化失败的就抛
+  void _verifyAll(List<ui.Image> kept) {
+    final failure = _failure;
+    if (failure != null) throw failure;
+    throwIfAnyRasterizationFailed([
+      for (final p in _patches) p.image,
+      for (final p in _covPatches) p.image,
+      ...kept,
+    ]);
   }
 
   /// 松手：每个目标一张独立的整图（和这个组件在输出空间的覆盖率）——放进缓存的图都得是独立的，从实时会话进缓存的
@@ -1196,6 +1240,9 @@ final class LiveSession {
         } on DocRenderCancelled {
           // 调用方不要了（[cancel]、请求的 isCancelled）：没有可晋升的
           return LivePromotion(const {}, Future.value());
+        } on ui.PictureRasterizationException catch (e) {
+          _failure ??= e;
+          rethrow;
         }
       }),
     );
@@ -1207,6 +1254,8 @@ final class LiveSession {
     if (_closed) return LivePromotion(const {}, Future.value());
     try {
       if (!affects) return LivePromotion(const {}, Future.value());
+      final failure = _failure;
+      if (failure != null) throw failure;
       final last = _last;
       if (last == null || !identical(last, stroke) || !_realShown) {
         // 还没出过真实结果（一直是笔迹）：这里一定要算出真实结果再晋升——先等后台的备料（它会换掉手头的覆盖率），
@@ -1219,7 +1268,7 @@ final class LiveSession {
       // 调用方不要了（换了图、预览区销毁了）：不往缓存里放
       bool gone() => _closed || (_req.isCancelled?.call() ?? false);
       if (gone()) return LivePromotion(const {}, Future.value());
-      await _settle();
+      await _settle(stage: false);
       await _wholeTargets();
       if (gone()) return LivePromotion(const {}, Future.value());
       // 提交后的文档的键：不碰 GPU（调色用的纹理的装载序号与落笔前相同，这一笔不改调色）
@@ -1287,6 +1336,14 @@ final class LiveSession {
             return LivePromotion(const {}, Future.value());
           }
         }
+        // 进缓存、交给画面之前：各个目标的整图和覆盖率，连同这一笔还没有查过的补丁，查一次栅格化失败（失败 = 抛：
+        // 什么都不放，调用方照「晋升出错」处理）
+        _verifyAll([
+          for (final t in _targets) ...[
+            if (t.underlay != null) t.underlay!,
+            if (t.covUnder != null) t.covUnder!,
+          ],
+        ]);
         for (final t in _targets) {
           final under = t.underlay;
           if (under == null) continue;

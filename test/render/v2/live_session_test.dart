@@ -26,6 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
+import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
@@ -1119,6 +1120,212 @@ void main() {
         screen.dispose();
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
+  group('留下来的图栅格化失败（真的失败，debugFailDeferredPass）：会话的调用抛出来，什么都不进缓存', () {
+    // 两条栅格化的路径：null = 这个后端自己的（主机、Windows：toImageSync，留下来的图另存；手机：toImage，另存原样
+    // 返回）；false = 强制后一条（主机上也走到手机的做法）
+    final paths = <bool?>[null];
+    tearDown(() {
+      debugUseSyncRaster = null;
+      debugFailDeferredPass = null;
+    });
+
+    /// 栅格线程把已经交给它的任务都做完（失败要在任务执行过之后才查得出来）
+    Future<void> rasterIdle() async {
+      final rec = ui.PictureRecorder();
+      ui.Canvas(rec);
+      final pic = rec.endRecording();
+      try {
+        (await pic.toImage(1, 1)).dispose();
+      } finally {
+        pic.dispose();
+      }
+    }
+
+    /// 让栅格线程忙一阵（一个慢的、不等的栅格化任务）：排在它后面的任务这期间不执行。返回的图用完由调用方释放
+    /// （先释放的话那个任务就不做了）
+    ui.Image blockRaster() {
+      final rec = ui.PictureRecorder();
+      final c = ui.Canvas(rec);
+      final paint = ui.Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40);
+      for (var i = 0; i < 40; i++) {
+        c.drawCircle(ui.Offset(100.0 + 45 * i, 100.0 + 45 * i), 300, paint..color = ui.Color(0xFF000000 + i * 4000));
+      }
+      final pic = rec.endRecording();
+      try {
+        return pic.toImageSync(2048, 2048);
+      } finally {
+        pic.dispose();
+      }
+    }
+
+    /// [failIn]：
+    /// - `frame`：涂抹的最后一帧并出来的 tile 失败，之后松手；
+    /// - `patch`：涂抹的最后一帧的补丁失败，之后松手。补丁在画出它的那一帧就并进了目标的图，那时它的栅格化任务还没有
+    ///   执行（用例让栅格线程先忙着，[blockRaster]），并出来的那一张自己并不失败。任务抢在并图之前执行了的话，引擎在
+    ///   并图录制时就报出来、那一次 `update` 抛：也算查到了；
+    /// - `settle`：涂抹中定底图的那一次留下来的图失败——那一帧不等（只排一个标记），标记完成之后的下一次 `update` 抛；
+    /// - `commit`：松手时做出来的图失败——tile：这个组件在输出空间的覆盖率；[whole]（目标是整层的一张、按格子定）：
+    ///   格子拼成的整张图和整张覆盖率。
+    /// 后两种只在「另存原样返回」的那条路上：toImageSync 的路上图一做出来就另存，另存按图的标称尺寸重画一遍，而
+    /// 钩子做出来的失败的图标称尺寸不是 pass 的尺寸（钩子的副作用，与要核对的事无关）
+    Future<void> run(bool? sync, String failIn, {bool whole = false}) async {
+      debugUseSyncRaster = sync;
+      final name = '${sync == null ? '后端自己的路径' : '强制 toImage'}，$failIn${whole ? '，整层' : ''}';
+      LiveSession.debugSettleAfter = failIn == 'settle' ? 1 : (whole ? 8 : null);
+      LiveSession.debugCellEdge = whole ? 96 : null;
+      final base = docs['locals']!;
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final tiles = whole ? const <TileId, ({ui.Image image, int key})>{} : await tilesOf(ex, base, 1, layer.tiles);
+      final wholeImage = whole ? (await ex.render(req(base, 1))).image : null;
+      List<LiveTarget> targets() => whole
+          ? [LiveTarget(layer.bounds, image: wholeImage)]
+          : [for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key)];
+      final rects = [for (final t in targets()) t.rect];
+      final stroke = _walk(31, Vec2(cx - 100, cy - 40), points: 12, radius: 8, within: ui.Rect.fromLTWH(cx - 130, cy - 70, 60, 60));
+      final committed = _into()(base, _committed(stroke));
+      // 先开一次、画完、放弃：进程里共用的东西、缓存里这一笔要用的检查点（笔尖周围的覆盖率）都在了
+      final warm = await ex.beginLive(req(base, 1), apply: _into(), targets: targets());
+      (await warm.update(stroke))?.dispose();
+      warm.cancel();
+
+      // 要失败的 pass：按尺寸认（并出来的整张图 / 覆盖率是目标那么大，补丁比它小）
+      final size = whole ? (layer.bounds.width, layer.bounds.height) : (128, 128);
+      // `patch`：按次序认——补丁是那一帧里第一张并图之前的最后一个 pass。先开一个会话照同样的几帧走一遍，记下最后
+      // 一帧各个不等的 pass 的尺寸
+      int? patchAt;
+      if (failIn == 'patch') {
+        final probe = await ex.beginLive(req(base, 1), apply: _into(), targets: targets());
+        (await probe.update(_prefix(stroke, 4)))?.dispose();
+        (await probe.update(_prefix(stroke, 8)))?.dispose();
+        final seen = <(int, int)>[];
+        debugFailDeferredPass = (w, h) {
+          seen.add((w, h));
+          return false;
+        };
+        (await probe.update(stroke))?.dispose();
+        debugFailDeferredPass = null;
+        probe.cancel();
+        patchAt = seen.indexOf(size) - 1;
+        expect(patchAt, greaterThanOrEqualTo(0), reason: '$name：最后一帧里没有认到补丁（各个 pass：$seen）');
+        expect(seen[patchAt], isNot(size), reason: '$name：$seen');
+      }
+      var armed = false, failed = 0, nth = 0;
+      final blockers = <ui.Image>[];
+      debugFailDeferredPass = (w, h) {
+        if (!armed) return false;
+        if (patchAt != null ? nth++ != patchAt : (w, h) != size) return false;
+        failed++;
+        // 补丁的栅格化任务排到一个慢的任务后面：并图录制的时候它还没有执行
+        if (patchAt != null) blockers.add(blockRaster());
+        return true;
+      };
+      final live = LiveImages();
+      try {
+        final session = await ex.beginLive(req(base, 1), apply: _into(), targets: targets());
+        final overlays = <LiveOverlay?>[];
+        Object? updateError, commitError;
+        overlays.add(await session.update(_prefix(stroke, 4)));
+        if (failIn == 'frame' || failIn == 'patch') {
+          overlays.add(await session.update(_prefix(stroke, 8)));
+          armed = true;
+          try {
+            overlays.add(await session.update(stroke));
+          } on ui.PictureRasterizationException {
+            // 补丁的任务抢在并图录制之前执行了，引擎在录制时报出来：也是查到了，之后的 commit 照样要抛
+            if (failIn != 'patch') rethrow;
+          }
+          armed = false;
+          await rasterIdle();
+          for (final b in blockers) {
+            b.dispose();
+          }
+        } else if (failIn == 'settle') {
+          armed = true;
+          overlays.add(await session.update(_prefix(stroke, 8)));
+          armed = false;
+          await rasterIdle();
+          try {
+            overlays.add(await session.update(stroke));
+          } catch (e) {
+            updateError = e;
+          }
+        } else {
+          overlays.add(await session.update(stroke));
+          armed = true;
+        }
+        final entries = cache.length, bytes = cache.bytes;
+        LivePromotion? promo;
+        try {
+          promo = await session.commit(_committed(stroke));
+          await promo.coverageStored;
+        } catch (e) {
+          commitError = e;
+        }
+        armed = false;
+        expect(failed, greaterThan(0), reason: '$name：没有哪个 pass 被弄失败（按尺寸 $size 没认到）');
+        // 先看缓存：失败的图按提交后的键放进去的话，这里多出条目
+        expect(cache.length, entries, reason: '$name：一张栅格化失败的图留下来了，缓存里却多了条目');
+        expect(cache.bytes, bytes, reason: name);
+        expect(promo, isNull, reason: '$name：晋升照常交出了结果');
+        if (failIn == 'settle') {
+          expect(updateError, isA<ui.PictureRasterizationException>(), reason: '$name：定底图之后的那一次 update 应当抛出来');
+        }
+        expect(commitError, isA<ui.PictureRasterizationException>(), reason: '$name：commit 应当抛出来');
+        expect(DocRenderExecutor.debugLiveSessions, 0, reason: name);
+        for (final o in overlays) {
+          o?.dispose();
+        }
+        await live.settle();
+        expect(live.count, 0, reason: '$name：还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+      } finally {
+        live.stop();
+        debugFailDeferredPass = null;
+      }
+      // 之后照常：提交后的文档带缓存渲染 ≡ 冷渲染；再画同样的一笔，照常晋升
+      final want = await cold(committed, 1, rects);
+      Future<Map<TileRect, Uint8List>> cached() async {
+        final out = <TileRect, Uint8List>{};
+        if (whole) {
+          final res = await ex.render(req(committed, 1));
+          out[layer.bounds] = await _pixels(res.image);
+          res.dispose();
+        } else {
+          final got = await tilesOf(ex, committed, 1, layer.tiles);
+          for (final id in layer.tiles) {
+            out[layer.rectOf(id)] = await _pixels(got[id]!.image);
+            got[id]!.image.dispose();
+          }
+        }
+        return out;
+      }
+
+      cache.clear();
+      final again = await ex.beginLive(req(base, 1), apply: _into(), targets: targets());
+      (await again.update(stroke))?.dispose();
+      final promo = await again.commit(_committed(stroke));
+      await promo.coverageStored;
+      expect(promo.promoted, isTrue, reason: name);
+      expect(promo.finals, isNotEmpty, reason: name);
+      promo.dispose();
+      expectSame(await cached(), want, '$name，之后的一笔晋升之后带缓存渲染');
+      wholeImage?.dispose();
+      for (final t in tiles.values) {
+        t.image.dispose();
+      }
+      cache.clear();
+    }
+
+    for (final sync in paths) {
+      final path = sync == null ? '后端自己的路径' : '强制 toImage 的路径';
+      test('$path：最后一帧并出来的 tile 失败 → commit 抛，缓存里没有它', () => run(sync, 'frame'),
+          timeout: const Timeout(Duration(minutes: 20)));
+      test('$path：最后一帧的补丁失败（并进了目标的图，那张图自己没有失败）→ commit 抛，缓存里没有它', () => run(sync, 'patch'),
+          timeout: const Timeout(Duration(minutes: 20)));
+    }
   });
 
   group('请求的属性：晋升按开会话时的请求，对不上就不晋升', () {

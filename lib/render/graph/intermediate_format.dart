@@ -141,6 +141,9 @@ bool Function(int width, int height)? debugFailDeferredPass;
 
 const int _kUnrasterizableWidth = 65536;
 
+/// 测试正在让不等的 pass 栅格化失败（[debugFailDeferredPass]）：这时一个 pass 的结果的标称尺寸可以不是它的尺寸
+bool get debugFailingDeferredPasses => debugFailDeferredPass != null;
+
 Future<ui.Image> _rasterizePass(
   ui.Picture picture,
   int width,
@@ -276,10 +279,17 @@ ui.Image blankSamplerImage() {
 /// （[settlePass]、[detachImage]，或者 [rasterizePass] 里会等的那些）。
 ///
 /// 做法：引擎在 `drawImage` 时报告这张图之前的栅化失败，所以往一个不用的画布上画一次
-void throwIfRasterizationFailed(ui.Image image) {
+void throwIfRasterizationFailed(ui.Image image) => throwIfAnyRasterizationFailed([image]);
+
+/// [throwIfRasterizationFailed] 对一批图：在同一张不用的画布上各画一次
+void throwIfAnyRasterizationFailed(Iterable<ui.Image> images) {
   final check = ui.PictureRecorder();
   try {
-    ui.Canvas(check).drawImage(image, ui.Offset.zero, ui.Paint());
+    final canvas = ui.Canvas(check);
+    final paint = ui.Paint();
+    for (final image in images) {
+      canvas.drawImage(image, ui.Offset.zero, paint);
+    }
   } finally {
     check.endRecording().dispose();
   }
