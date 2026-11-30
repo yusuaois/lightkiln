@@ -501,6 +501,124 @@ Future<Map<String, Object?>> s7Stroke(
   };
 });
 
+// ── 松手的探针：松手 → 晋升换进画面这一段，逐帧记画面上有没有这一笔 ──
+
+/// `"s7Only": "rel"` 才跑（次数 `"s7RelReps"`）；只读状态，不改 app 的行为。[where]：`1to1`（tile）/ `fit`（只有基层）。
+/// [secondAfterMs]：松手之后这么多毫秒落下第二笔（上一笔还在晋升时落笔）。
+///
+/// 判据：`hiddenFramesOnScreen`（松手之后 500 ms 里上了屏、画面上却没有这一笔的帧）= 0。涂抹中的实时画面被撤掉、
+/// 晋升出来的还没有换上的那几帧就是它（Windows 适应窗口量到过每次松手 1–3 帧）。
+///
+/// 每一帧画完（持久的帧回调，排在 build / paint 之后）记下这一帧构建时的状态；状态每变一次另记一次。状态的代码：
+/// L = `liveBase` 不为 null（涂抹中的那一张，或者晋升之后留着的那一张：都带着这一笔）；B = 基层的文档里有这一笔；
+/// T = `liveTiles` 不空；A = `tiles` 这张表在落笔之后换过（晋升换进去了）；S = `shownDoc` 里有这一笔；
+/// M = `liveMask` 不为 null；t = 有笔迹；`p<n>` = 画面上的反馈（笔迹或者真实结果）包含这一笔的前 n 个点。
+/// 画面上有这一笔：适应窗口 = L 或 B；1:1 = T 或 A 或 S
+Future<Map<String, Object?>> s7ReleaseProbe(String where, bool mask, int rep, {int? secondAfterMs}) => scenario(
+  's7_release_probe_${where}_${mask ? 'm' : 'e'}${secondAfterMs == null ? '' : '_2nd$secondAfterMs'}_$rep',
+  () async {
+    final maskBefore = c.read(maskOverlayVisibleProvider);
+    c.read(maskOverlayVisibleProvider.notifier).set(mask);
+    await frames(3);
+    final arm = await _armTool(S7Tool.local);
+    if (arm == null) return {'error': 'overlay not found'};
+    final vpn = c.read(viewportRenderProvider.notifier);
+    final readyWaitMs = await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000);
+    await frames(2);
+    final area = arm.area, local = arm.local!;
+    const n = 72; // 0.6 s
+    Offset pos(int i) {
+      final t = i / (n - 1);
+      return Offset(
+        area.left + area.width * (0.2 + 0.4 * t),
+        area.center.dy + area.height * 0.2 * math.sin(2 * math.pi * t),
+      );
+    }
+
+    final before = _localStrokes(c.read(documentProvider).doc, local);
+    bool has(EditDocument? d) => d != null && _localStrokes(d, local) > before;
+    final tilesAtDown = c.read(viewportRenderProvider).tiles;
+    String code(ViewportRenderState s) =>
+        '${s.liveBase != null ? 'L' : ''}${has(s.baseDoc) ? 'B' : ''}${s.liveTiles.isNotEmpty ? 'T' : ''}'
+        '${identical(s.tiles, tilesAtDown) ? '' : 'A'}${has(s.shownDoc) ? 'S' : ''}'
+        '${s.liveMask != null ? 'M' : ''}${s.liveTraces.isNotEmpty ? 't' : ''}p${vpn.debugFeedbackShownPoints}';
+    final fit = where == 'fit';
+    bool vis(String k) => fit ? (k.contains('L') || k.contains('B')) : (k.contains('T') || k.contains('A') || k.contains('S'));
+    final states = <(int, String)>[];
+    final sub = c.listen(viewportRenderProvider, (_, s) {
+      final k = code(s);
+      if (states.isEmpty || states.last.$2 != k) states.add((_now(), k));
+    });
+    final recs = <(int, String)>[];
+    _installFrameHook();
+    _frameHook = (t) => recs.add((t, code(c.read(viewportRenderProvider))));
+    final clockOff = _now() - monotonicNow().inMicroseconds;
+    final m0 = monotonicNow();
+    final readyAtDown = vpn.debugLiveReady;
+    final hiAtDown = tileState(c);
+    vpn.debugLastPromotionMs = null;
+    final synth = await _synthStroke(pos, n);
+    final up = synth.up;
+    int? secondDown;
+    if (secondAfterMs != null) {
+      if (secondAfterMs > 0) await sleep(secondAfterMs);
+      final s2 = await _synthStroke((i) => pos(i * 2) + const Offset(0, 36), 24, pointer: 8);
+      secondDown = s2.down;
+    }
+    // 不另外催帧：只看 app 自己出的帧
+    await sleep(600);
+    _frameHook = null;
+    sub.close();
+    final promotionMs = vpn.debugLastPromotionMs;
+    await sleep(1500); // FrameTiming 批量送达
+    String rel(int t) => ((t - up) / 1000).toStringAsFixed(1);
+    final events = [
+      for (final e in vpn.debugSelEvents)
+        if (e.$2 >= m0 && e.$1.length < 12) '${e.$1}@${rel(e.$2.inMicroseconds + clockOff)}',
+    ];
+    final frameLog = <String>[];
+    var hidden = 0, hiddenShown = 0;
+    int? hiddenFrom, hiddenTo;
+    var lastVisBeforeUp = false;
+    for (final r in recs) {
+      if (r.$1 < up) {
+        lastVisBeforeUp = vis(r.$2);
+        if (r.$1 < up - 40000) continue;
+      }
+      final done = _rasterDoneOfFrameAt(r.$1);
+      frameLog.add('${rel(r.$1)}${done == null ? 'x' : '>${rel(done)}'}:${r.$2.isEmpty ? '-' : r.$2}');
+      if (r.$1 < up || r.$1 > up + 500000) continue;
+      if (!vis(r.$2)) {
+        hidden++;
+        if (done != null) {
+          hiddenShown++;
+          hiddenFrom ??= done;
+        }
+      } else if (hiddenFrom != null && hiddenTo == null && done != null) {
+        hiddenTo = done;
+      }
+    }
+    _disarmTool(arm.toolBefore);
+    c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
+    return {
+      'where': where, 'mask': mask, 'rep': rep, 'secondAfterMs': secondAfterMs,
+      'secondDownAfterUpMs': secondDown == null ? null : _r((secondDown - up) / 1000),
+      'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
+      'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
+      'strokeCommitted': has(c.read(documentProvider).doc),
+      'promotionMs': promotionMs == null ? null : _r(promotionMs),
+      'visibleBeforeUp': lastVisBeforeUp,
+      // 松手之后 500 ms 里，构建时画面上没有这一笔的帧数；其中真的栅格化了（上屏了）的；这一段在屏幕上持续了多久
+      'hiddenFrames': hidden, 'hiddenFramesOnScreen': hiddenShown,
+      'hiddenOnScreenMs': hiddenFrom == null || hiddenTo == null ? null : _r((hiddenTo - hiddenFrom) / 1000),
+      'selEvents': events,
+      // 状态的变化（相对松手的毫秒：代码）；各帧（帧回调的时刻 > 那一帧栅格化完成的时刻：代码；x = 没有栅格化）
+      'states': [for (final s in states) if (s.$1 >= up - 40000) '${rel(s.$1)}:${s.$2.isEmpty ? '-' : s.$2}'],
+      'framesAroundUp': frameLog.take(60).toList(),
+    };
+  },
+);
+
 // ── 7b 第六段 b：适应窗口每帧的代价，分项 ──
 
 /// 适应窗口、等会话备好的一笔，按 [variant] 开关分项（`fitb` 点名才跑）：`n` 照常；`na` 整层的目标不拼整图、不换上屏
@@ -1720,6 +1838,36 @@ Future<void> runS7(String label) async {
 
   if (_s7Has('pan')) await run(sPanNew);
   await recenter();
+  if (_s7Only.contains('rel')) {
+    // 松手的探针：松手时画面上有没有这一笔。先 1:1（和「晋升中落下一笔」），再适应窗口（蒙版提示关 / 开）。
+    // 每一种 "s7RelReps" 次（默认 5）
+    final reps = (_cfg['s7RelReps'] as int?) ?? 5;
+    for (final mask in const [false, true]) {
+      for (var rep = 0; rep < reps; rep++) {
+        await run(() => s7ReleaseProbe('1to1', mask, rep));
+        await sleep(1200);
+      }
+    }
+    for (final gap in const [0, 30]) {
+      for (var rep = 0; rep < 2; rep++) {
+        await run(() => s7ReleaseProbe('1to1', false, rep, secondAfterMs: gap));
+        await sleep(1500);
+      }
+    }
+    tc.value = Matrix4.identity();
+    await sleep(1500);
+    for (final mask in const [false, true]) {
+      for (var rep = 0; rep < reps; rep++) {
+        await run(() => s7ReleaseProbe('fit', mask, rep));
+        await sleep(1200);
+      }
+    }
+    for (var rep = 0; rep < 2; rep++) {
+      await run(() => s7ReleaseProbe('fit', false, rep, secondAfterMs: 0));
+      await sleep(1500);
+    }
+    return;
+  }
   if (_s7Has('stroke')) {
     await run(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7));
     await sleep(1500);
