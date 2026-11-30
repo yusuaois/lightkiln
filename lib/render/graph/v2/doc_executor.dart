@@ -3274,6 +3274,12 @@ class _Run {
     return out;
   }
 
+  /// [_coverageOn] 为（[c]，[need]）留在备忘里的那一份放掉。执行状态留得很久的调用方（实时会话）拿到图之后调用：
+  /// 备忘是给一次渲染里读同一块的几个矩形用的，留到会话结束就是一份不在缓存预算里的纹理
+  void forgetCoverage(BrushComponent c, TileRect need) {
+    _covMemo.remove((c.id.value, need))?.image.dispose();
+  }
+
   /// 在 [base]（`now[0, from)` 在 [rect] 上的结果；从头画时为 null）上接着画 `now[from, …)`。
   ///
   /// 整幅的覆盖率（整图预览：每画一笔都在同一个矩形上接着画）途中经过锚点——笔画数是

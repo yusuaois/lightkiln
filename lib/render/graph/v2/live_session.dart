@@ -327,7 +327,9 @@ final class LiveSession {
   ///
   /// [cacheOnly]：只从缓存取；缺的不现算，目标留着没备好（开会话时：平移之后 tile 都还没画出来，现算就是一整批
   /// tile 的活，会话开出来之前一帧都出不了。缺的由后台的备料现算，这期间画面显示笔迹，7b 第四段）
-  static Future<void> _pin(
+  ///
+  /// 返回 true = 现算了东西（[base] 的执行状态里留下了这一次用过的图，见 [_dropPrepLeftovers]）
+  static Future<bool> _pin(
     _Prepared base,
     _Prepared live,
     CoverageWarpNode? liveNode,
@@ -361,8 +363,10 @@ final class LiveSession {
       }
     }
     final missing = [for (final n in wanted) if (!t.covO.containsKey(n)) n];
-    if (cacheOnly && ((needWarped && t.warped == null) || missing.isNotEmpty)) return;
+    if (cacheOnly && ((needWarped && t.warped == null) || missing.isNotEmpty)) return false;
+    var computed = false;
     if ((needWarped && t.warped == null) || missing.isNotEmpty) {
+      computed = true;
       final whole = t.rectH == layer;
       final rr = _RectRun(run, t.rectH, whole: whole, needDeveloped: false);
       try {
@@ -390,7 +394,14 @@ final class LiveSession {
       }
     }
     t.pinned = true;
+    return computed;
   }
+
+  /// 各个目标的检查点都备完之后：落笔前的文档的那个执行状态里只属于这一次备料的图放掉——现算 `warp` 时的规范层
+  /// 区域、别的组件在规范层的覆盖率（[_Run._covMemo]）、快照的区域。它们算出来的检查点已经在各个目标上、在缓存里
+  /// 了；这个执行状态留到会话结束，留在它里面的图不算在缓存的预算里（一个目标一份，手机上可见 9 个 tile、平板 16 个）。
+  /// 整批备完才放，不是一个目标放一次：读整幅覆盖率的几个目标合用备忘里的那一份
+  void _dropPrepLeftovers() => _base.run.endBatch();
 
   // ── 每一帧 ──
 
@@ -443,10 +454,12 @@ final class LiveSession {
       return LiveOverlay.notReady;
     }
     final run = _run;
+    var pinnedNow = false;
     for (final t in _targets) {
       if (_closed) return null;
-      if (!t.pinned) await _pin(_base, _live, _liveNode, t);
+      if (!t.pinned && await _pin(_base, _live, _liveNode, t)) pinnedNow = true;
     }
+    if (pinnedNow) _dropPrepLeftovers();
     final fresh = [for (final t in _targets) if (t.underlay == null) t];
     // 这一帧规范层上要重画的那一块（整像素，规范层的像素网格）
     final dirty = _liveNode == null ? null : _tracker.advance(stroke, all: _resync);
@@ -458,7 +471,6 @@ final class LiveSession {
     // ① 还没有底图的目标：整块画一次（它就是这个目标现在的内容）
     for (final t in fresh) {
       if (_closed) return null;
-      if (!t.pinned) await _pin(_base, _live, _liveNode, t);
       final r = await _renderRect(t.rect, stroke);
       t.underlay = r.image;
       t.underlayRaw = true;
@@ -612,10 +624,12 @@ final class LiveSession {
     try {
       final gate = debugBeforePrepare;
       if (gate != null) await gate();
+      var pinnedNow = false;
       for (final t in _targets) {
         if (_closed) return;
-        if (!t.pinned) await _pin(_base, _live, _liveNode, t);
+        if (!t.pinned && await _pin(_base, _live, _liveNode, t)) pinnedNow = true;
       }
+      if (pinnedNow) _dropPrepLeftovers();
       final comp = _baseComp;
       if (_liveNode != null && comp != null && comp.strokes.isNotEmpty) {
         final pending = _storing[_ex];
@@ -898,6 +912,9 @@ final class LiveSession {
       final block = _tipBlock(abs);
       final sw = Stopwatch()..start();
       final r = await brun._coverageOn(comp, block);
+      // 这一块归会话了（也进了缓存）：这个执行状态的备忘里不另留一份——它留到会话结束，缓存按预算把这一块淘汰了，
+      // 那一份纹理也还活着（一笔最多备十几块，一块 1 MP 上下）
+      brun.forgetCoverage(comp, block);
       if (_closed) {
         r.image.dispose();
         throw const DocRenderCancelled();
@@ -942,6 +959,14 @@ final class LiveSession {
       ..removeWhere((u) => got.valid.contains(u))
       ..add(got.valid);
     return true;
+  }
+
+  /// 测试：落笔前的文档的那个执行状态里现在留着几张只属于某一次备料的图（现算检查点时的规范层区域、算过的覆盖率、
+  /// 快照的区域）。备完之后应当是 0，见 [_dropPrepLeftovers]
+  @visibleForTesting
+  int get debugRunLeftovers {
+    final run = _base.run;
+    return run._covMemo.length + run._regionKeep.length + (run._canon == null ? 0 : 1);
   }
 
   /// 测试：这一笔用过的已提交覆盖率的范围

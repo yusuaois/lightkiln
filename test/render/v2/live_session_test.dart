@@ -565,6 +565,9 @@ void main() {
     Future<void> leftBlocks(LiveSession s) async {
       expect(s.debugTipBlocks, greaterThanOrEqualTo(2), reason: '这一笔应当走出过第一块、备过下一块');
       expect(s.debugUsedCoverage.length, greaterThanOrEqualTo(2));
+      // 备出来的块、现算检查点时用过的规范层区域和别的组件的覆盖率：会话拿到手（放进缓存）之后，留到会话结束的
+      // 那个执行状态里不另留一份——那些图不在缓存的预算里
+      expect(s.debugRunLeftovers, 0, reason: '会话的执行状态里还留着备料用过的图');
     }
 
     for (final (name, lod, whole) in [('tile L0', 0, false), ('基层 L1', 1, true), ('全都有 tile L1', 1, false)]) {
