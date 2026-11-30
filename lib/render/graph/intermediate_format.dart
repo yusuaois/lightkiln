@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer' show Timeline;
 import 'dart:ui' as ui;
 
@@ -144,6 +145,17 @@ const int _kUnrasterizableWidth = 65536;
 /// 测试正在让不等的 pass 栅格化失败（[debugFailDeferredPass]）：这时一个 pass 的结果的标称尺寸可以不是它的尺寸
 bool get debugFailingDeferredPasses => debugFailDeferredPass != null;
 
+const Symbol _kDeferredPassSink = #e4pixDeferredPassSink;
+
+/// [body] 里（连同它等的那些调用）做出来的每一个 `deferred` 的 pass 的结果，各记一份在 [sink] 里（`clone`，归 [sink]
+/// 的主人：查过栅格化失败之后释放）。
+///
+/// 为什么要记：这些图用完就被各自的主人释放了，而一张失败的图画进下一张时下一张并不失败——一串不等的 pass 里有没有
+/// 失败的，只看最后一张看不出来，得把每一张都留到它的栅格化任务执行过、查过为止（[throwIfAnyRasterizationFailed]）。
+/// 实时会话画每帧的补丁时用它。[sink] 为 null：这一段里不记（套在外面的那一层也不记）
+Future<R> collectingDeferredPasses<R>(List<ui.Image>? sink, Future<R> Function() body) =>
+    runZoned(body, zoneValues: {_kDeferredPassSink: sink});
+
 Future<ui.Image> _rasterizePass(
   ui.Picture picture,
   int width,
@@ -152,9 +164,15 @@ Future<ui.Image> _rasterizePass(
   required bool deferred,
 }) async {
   if (deferred) {
-    if (debugFailDeferredPass?.call(width, height) ?? false) return picture.toImageSync(_kUnrasterizableWidth, 1);
-    if (_useSyncRaster) _chainBytes += width * height * 4;
-    return picture.toImageSync(width, height);
+    final ui.Image image;
+    if (debugFailDeferredPass?.call(width, height) ?? false) {
+      image = picture.toImageSync(_kUnrasterizableWidth, 1);
+    } else {
+      if (_useSyncRaster) _chainBytes += width * height * 4;
+      image = picture.toImageSync(width, height);
+    }
+    (Zone.current[_kDeferredPassSink] as List<ui.Image>?)?.add(image.clone());
+    return image;
   }
   if (!_useSyncRaster) return picture.toImage(width, height);
   final image = switch (kIntermediateFormat) {

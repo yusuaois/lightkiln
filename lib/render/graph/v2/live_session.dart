@@ -550,6 +550,7 @@ final class LiveSession {
     debugLastRects = rects;
     if (_patches.length >= (debugSettleAfter ?? kSettleAfter)) await _settle();
     if (_closed) return null;
+    _stageFrameInputs();
     return _overlay();
   }
 
@@ -799,8 +800,11 @@ final class LiveSession {
 
   /// 「落笔前的文档 + [stroke]」在输出层的矩形 [p] 上的结果（[p] 外扩 halo 之后要落在备好检查点的范围里），
   /// 以及这一笔所在的组件在输出空间的覆盖率（盖住 [p] 外扩 halo 的矩形；这一笔不影响截断点时为 null）。
-  /// 图归调用方。pass 都不等提交
-  Future<({ui.Image image, ui.Image? covO})> _renderRect(TileRect p, Stroke stroke) async {
+  /// 图归调用方。pass 都不等提交；途中做出来的每一张图都记一份在 [_frameInputs] 里（查过栅格化失败才释放）
+  Future<({ui.Image image, ui.Image? covO})> _renderRect(TileRect p, Stroke stroke) =>
+      collectingDeferredPasses(debugSkipKeptCheck ? null : _frameInputs, () => _renderRectIn(p, stroke));
+
+  Future<({ui.Image image, ui.Image? covO})> _renderRectIn(TileRect p, Stroke stroke) async {
     final run = _run;
     final nodes = _live.nodes, tap = _live.tap;
     final layer = _layer;
@@ -945,7 +949,8 @@ final class LiveSession {
     } else {
       final block = _tipBlock(abs);
       final sw = Stopwatch()..start();
-      final r = await brun._coverageOn(comp, block);
+      // 已提交的覆盖率照常渲染（光栅化器自己等、自己查它的中间图）：不记进这一帧的 [_frameInputs]
+      final r = await collectingDeferredPasses(null, () => brun._coverageOn(comp, block));
       // 这一块归会话了（也进了缓存）：这个执行状态的备忘里不另留一份——它留到会话结束，缓存按预算把这一块淘汰了，
       // 那一份纹理也还活着（一笔最多备十几块，一块 1 MP 上下）
       brun.forgetCoverage(comp, block);
@@ -1157,9 +1162,16 @@ final class LiveSession {
       }
     }
     if (_closed || !stage) return;
-    // 这一批的补丁、换下来的图：查过才释放（一张失败的补丁并进底图时，底图自己并不失败）
+    // 这一批的补丁、换下来的图：查过才释放（一张失败的补丁并进底图时，底图自己并不失败）。画出这些补丁的中间图
+    // （[_frameInputs]）跟着这一批查；没有图定下来的这一次不带它们（Skia 上这时没有等过，查不出来），留到下一批
     final inputs = [for (final p in patches) p.image, for (final p in cov) p.image, ..._retired];
     _retired.clear();
+    if (kept.isNotEmpty) {
+      inputs.addAll(_frameInputs);
+      _frameInputs.clear();
+      _frameInputsCounted = 0;
+      _frameInputBytes = 0;
+    }
     _patches.removeRange(0, patches.length);
     _covPatches.removeRange(0, cov.length);
     _stage(kept, inputs);
@@ -1168,6 +1180,40 @@ final class LiveSession {
   /// 画进留下来的图、已经没有人拿着的图（换下来的底图、拼成整张之后的格子）：查过栅格化失败之后才释放
   /// （[_stage] / [_verifyAll]）
   final _retired = <ui.Image>[];
+
+  /// 画补丁（和整块重画的目标）时做出来的每一个不等的 pass 的结果，各一份（`collectingDeferredPasses`，[_renderRect]）：
+  /// 补丁自己、它读的覆盖率、拼出来的输入、调色和各个局部调整的中间图、光栅化器的中间图。它们的主人用完就释放了；
+  /// 这里留到查过栅格化失败为止——中间图失败时，用它画出来的补丁自己并不失败（Windows GPU 上核对过：不留的话那张
+  /// 补丁照常并进底图、晋升进缓存）。跟着定底图的那一批查（[_settle]），松手时查剩下的（[_verifyAll]）
+  final _frameInputs = <ui.Image>[];
+
+  /// [_frameInputs] 里前 [_frameInputsCounted] 张一共多少字节（8 位 RGBA 的标称值）
+  int _frameInputBytes = 0;
+  int _frameInputsCounted = 0;
+
+  /// [_frameInputs] 攒到这么多字节就不等定底图、自己排一个标记去查（[_stageFrameInputs]）
+  static const int kFrameInputBudget = 16 << 20;
+
+  /// 这一帧的 pass 都交出去之后：[_frameInputs] 攒得多了（整块重画的目标、很大的笔尖）就排一个标记，标记完成时查、
+  /// 放掉，不留到下一次定底图。只在留下来的图没有另存过的那条路上（Impeller：图不带着它的输入，留着就是多占显存）；
+  /// Skia 上补丁的绘制记录本来就拿着这些图，到补丁释放为止，留着不多占
+  void _stageFrameInputs() {
+    for (; _frameInputsCounted < _frameInputs.length; _frameInputsCounted++) {
+      final img = _frameInputs[_frameInputsCounted];
+      _frameInputBytes += img.width * img.height * 4;
+    }
+    if (!deferredResultsNeedMark || _frameInputBytes < kFrameInputBudget) return;
+    final batch = _Unverified(const [], List.of(_frameInputs));
+    _frameInputs.clear();
+    _frameInputsCounted = 0;
+    _frameInputBytes = 0;
+    _unverified.add(batch);
+    debugKeptMarks++;
+    rasterMark().then((e) {
+      if (e != null) _failure ??= e;
+      _checkBatch(batch);
+    });
+  }
 
   /// 记下来、还没有查过的各批（[_stage]；只在留下来的图没有另存过的那条路上有，Impeller）
   final _unverified = <_Unverified>[];
@@ -1247,6 +1293,7 @@ final class LiveSession {
     final failure = _failure;
     if (failure != null) throw failure;
     throwIfAnyRasterizationFailed([
+      ..._frameInputs,
       for (final p in _patches) p.image,
       for (final p in _covPatches) p.image,
       ..._retired,
@@ -1548,10 +1595,11 @@ final class LiveSession {
     for (final t in _targets) {
       t.dispose();
     }
-    for (final img in [..._retired, for (final batch in _unverified) ...batch.inputs]) {
+    for (final img in [..._retired, ..._frameInputs, for (final batch in _unverified) ...batch.inputs]) {
       img.dispose();
     }
     _retired.clear();
+    _frameInputs.clear();
     _unverified.clear();
     _baseCov?.image.dispose();
     _baseCov = null;

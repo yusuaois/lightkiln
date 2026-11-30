@@ -1165,6 +1165,8 @@ void main() {
     /// - `patch`：涂抹的最后一帧的补丁失败，之后松手。补丁在画出它的那一帧就并进了目标的图，那时它的栅格化任务还没有
     ///   执行（用例让栅格线程先忙着，[blockRaster]），并出来的那一张自己并不失败。任务抢在并图之前执行了的话，引擎在
     ///   并图录制时就报出来、那一次 `update` 抛：也算查到了；
+    /// - `inner`：涂抹的最后一帧里画出补丁的一个中间 pass 失败（补丁之前的那一个），之后松手。用它画出来的补丁自己
+    ///   并不失败；
     /// - `settle`：涂抹中定底图的那一次留下来的图失败——那一帧不等（只排一个标记），标记完成之后的下一次 `update` 抛；
     /// - `commit`：松手时做出来的图失败——tile：这个组件在输出空间的覆盖率；[whole]（目标是整层的一张、按格子定）：
     ///   格子拼成的整张图和整张覆盖率。
@@ -1197,7 +1199,7 @@ void main() {
       // `patch`：按次序认——补丁是那一帧里第一张并图之前的最后一个 pass。先开一个会话照同样的几帧走一遍，记下最后
       // 一帧各个不等的 pass 的尺寸
       int? patchAt;
-      if (failIn == 'patch') {
+      if (failIn == 'patch' || failIn == 'inner') {
         final probe = await ex.beginLive(req(base, 1), apply: _into(), targets: targets());
         (await probe.update(_prefix(stroke, 4)))?.dispose();
         (await probe.update(_prefix(stroke, 8)))?.dispose();
@@ -1209,7 +1211,7 @@ void main() {
         (await probe.update(stroke))?.dispose();
         debugFailDeferredPass = null;
         probe.cancel();
-        patchAt = seen.indexOf(size) - 1;
+        patchAt = seen.indexOf(size) - (failIn == 'inner' ? 2 : 1);
         expect(patchAt, greaterThanOrEqualTo(0), reason: '$name：最后一帧里没有认到补丁（各个 pass：$seen）');
         expect(seen[patchAt], isNot(size), reason: '$name：$seen');
       }
@@ -1229,14 +1231,14 @@ void main() {
         final overlays = <LiveOverlay?>[];
         Object? updateError, commitError;
         overlays.add(await session.update(_prefix(stroke, 4)));
-        if (failIn == 'frame' || failIn == 'patch') {
+        if (failIn == 'frame' || failIn == 'patch' || failIn == 'inner') {
           overlays.add(await session.update(_prefix(stroke, 8)));
           armed = true;
           try {
             overlays.add(await session.update(stroke));
           } on ui.PictureRasterizationException {
             // 补丁的任务抢在并图录制之前执行了，引擎在录制时报出来：也是查到了，之后的 commit 照样要抛
-            if (failIn != 'patch') rethrow;
+            if (failIn == 'frame') rethrow;
           }
           armed = false;
           await rasterIdle();
@@ -1324,6 +1326,8 @@ void main() {
       test('$path：最后一帧并出来的 tile 失败 → commit 抛，缓存里没有它', () => run(sync, 'frame'),
           timeout: const Timeout(Duration(minutes: 20)));
       test('$path：最后一帧的补丁失败（并进了目标的图，那张图自己没有失败）→ commit 抛，缓存里没有它', () => run(sync, 'patch'),
+          timeout: const Timeout(Duration(minutes: 20)));
+      test('$path：最后一帧里画出补丁的一个中间 pass 失败（补丁自己没有失败）→ commit 抛，缓存里没有它', () => run(sync, 'inner'),
           timeout: const Timeout(Duration(minutes: 20)));
       if (sync == false || ui.ImageFilter.isShaderFilterSupported) {
         test('$path：涂抹中定底图时留下来的图失败 → 之后的 update 抛，commit 也抛', () => run(sync, 'settle'),
