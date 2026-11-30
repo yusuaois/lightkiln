@@ -402,6 +402,8 @@ Future<Map<String, Object?>> s7Stroke(
   final work0 = {for (final e in vpn.debugLiveWork.entries) e.key: List.of(e.value)};
   final asm0 = LiveSession.debugAssembles, asmPx0 = LiveSession.debugAssemblePixels;
   final skips0 = vpn.debugMaskSkips;
+  final checks0 = LiveSession.debugKeptChecks, checkMs0 = LiveSession.debugKeptCheckMs;
+  final marks0 = LiveSession.debugKeptMarks;
   vpn.debugLastPromotionMs = null;
   final synth = await _synthStroke(pos, n);
   final up = synth.up;
@@ -457,6 +459,9 @@ Future<Map<String, Object?>> s7Stroke(
     'traceFrames': vpn.debugTraceFrames - trace0,
     'release': {for (final k in ['frames', 'maxFrame', 'maxTotal']) k: release[k]},
     'promotionMs': vpn.debugLastPromotionMs == null ? null : _r(vpn.debugLastPromotionMs!),
+    // 留下来的图查栅格化失败：松手时等了几次、一共多少毫秒；涂抹中定底图时排了几个标记（不等）
+    'keptChecks': LiveSession.debugKeptChecks - checks0, 'keptCheckMs': _r(LiveSession.debugKeptCheckMs - checkMs0),
+    'keptMarks': LiveSession.debugKeptMarks - marks0,
     'areaPx': '${area.width.round()}x${area.height.round()}',
     'dispatchLag_p50': _r(_pct(synth.lagMs, .5)), 'dispatchLag_p90': _r(_pct(synth.lagMs, .9)),
     // 包含这个点的示意上屏（新口径）
@@ -1814,6 +1819,8 @@ Future<void> runS7(String label) async {
   // `"s7TipMargin": 256`：实时会话在笔尖周围备已提交覆盖率的那一块外扩多少（规范层像素，默认 LiveSession.kTipMargin）
   final tip = _cfg['s7TipMargin'] as int?;
   if (tip != null) LiveSession.debugTipMargin = tip;
+  // `"s7SkipKeptCheck": true`：实时会话不查留下来的图有没有栅格化失败（量这项核对的代价：同一个包里开 / 关交替）
+  LiveSession.debugSkipKeptCheck = (_cfg['s7SkipKeptCheck'] as bool?) ?? false;
   Future<void> run(Future<Map<String, Object?>> Function() s) async {
     try {
       out({'n': label, ...await s(), ...?cacheStats(c)});
