@@ -8,6 +8,9 @@
 //    Skia 的 GPU 后端上是真的等待（一次读回）：主机的软件光栅化上它在定时器事件之前就完成、Impeller 上原样返回，
 //    那里这一条只是走一遍；**在 `-d windows` 上它必须真的停在 `_settle` 里**（设备套件的 live 组）。
 //
+// ③ commit 往缓存里放东西的那一段：调用方在它中途不要了（换图、预览区销毁：请求的 isCancelled），就一样都不放——
+//    要等的事（另存一张透明的覆盖率）都在开始放之前做完，放的那一段不再有 await。
+//
 // 也在真机上跑：`fvm flutter run test/render/v2/live_cancel_test.dart -d <设备>`
 import 'dart:io' show Platform;
 import 'dart:ui' as ui;
@@ -16,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/render/graph/intermediate_format.dart' show debugDetachCount;
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
@@ -28,6 +32,9 @@ import '../../helpers/render_helpers.dart';
 import '../../helpers/viewport_harness.dart' show LiveImages;
 
 const _local = NodeId('l_brush'), _comp = NodeId('c_brush');
+
+/// 另存（`detachImage`）在这个后端上是不是一次 `Picture.toImage`（Skia；Impeller 上原样返回）
+bool get _detachCounts => !ui.ImageFilter.isShaderFilterSupported;
 
 /// 另存（`detachImage`）在这个后端上是不是真的等待：Skia 的 GPU 后端（`toImageSync` 的路径、不是 flutter_tester）
 bool get _detachWaits => !ui.ImageFilter.isShaderFilterSupported && !Platform.environment.containsKey('FLUTTER_TEST');
@@ -113,6 +120,7 @@ void main() {
             busy = session.commit(strokeCommitted(strokePrefix(stroke, 40))).then((p) {
               // 放弃之前就晋升完了的：提交后的覆盖率还在后台存回去（一块正在画的会画完、放进缓存）
               stores.add(p.coverageStored);
+              if (cancelled) expect(p.finals, isEmpty, reason: '途中被放弃的 commit 不晋升');
               p.dispose();
             });
           } else {
@@ -269,6 +277,108 @@ void main() {
 
     test('tile 的目标（整张另存）', () async {
       await run(whole: false, extraTurns: [0, 0, 1, 1, 2, 3, 5, 8]);
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  });
+
+  group('③ commit 途中调用方不要了', () {
+    const w = 768, h = 512;
+    late ui.Image image;
+    setUpAll(() async => image = await photoLikeSource(w, h));
+    tearDownAll(() => image.dispose());
+
+    test('落在「另存一张透明的覆盖率」的等待上：缓存里一样都不多', () async {
+      TileLayer.debugTileEdge = 128;
+      TileLayer.debugSingleTileMaxEdge = 128;
+      LiveSession.debugWaitForCoverage = true;
+      // 蒙版提示的会话、目标是各个 tile。组件已提交的只有左上角的一小笔，这一笔在右下角：中间的 tile 落笔前处处为 0、
+      // 这一笔也没有碰到——晋升时要给它们各另存一张透明的覆盖率
+      Stroke dot(String id, double x, double y) => Stroke(
+        id: NodeId(id),
+        radius: 8,
+        points: StrokePoints.fromVecs([Vec2(x, y), Vec2(x + 6, y + 4)]),
+      );
+      final base = sampleDocs(w, h)['locals']!.updateLocal(
+        _local,
+        (l) => l.updateComponent(_comp, (c) => (c as BrushComponent).copyWith(strokes: [dot('s_old', 40, 40)])),
+      );
+      final stroke = dot('s_live', w - 60, h - 50);
+      final source = CanonicalSource(image, sourceOf(w, h));
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.maskView, 1);
+
+      /// 画完、松手。[cancelAfter]：commit 开始之后第几次另存起调用方不要了（null = 一直要）。返回：commit 途中每次
+      /// 问「还要不要」时已经另存了几次、commit 返回时调用方是不是已经不要了、缓存里多了几项、晋升出来几个目标
+      Future<({List<int> asked, bool goneAtReturn, int added, int finals})> run(int? cancelAfter) async {
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        DocRenderRequest rq({bool Function()? isCancelled}) => DocRenderRequest(
+          document: base,
+          purpose: DocPurpose.maskView,
+          maskLocal: _local,
+          source: source,
+          outputLod: 1,
+          isCancelled: isCancelled,
+        );
+        // 各个 tile 落笔前的图（带键）；然后清掉缓存：检查点、这个组件在输出空间的覆盖率都不在缓存里
+        final keys = <TileId, int>{};
+        final tiles = <TileId, ui.Image>{};
+        await ex.renderTiles(rq(), layer.tiles, (id, img) => tiles[id] = img, want: (id, key) {
+          keys[id] = key;
+          return true;
+        });
+        cache.clear();
+        var armed = false;
+        var start = 0;
+        final asked = <int>[];
+        bool gone() {
+          if (!armed) return false;
+          final n = debugDetachCount - start;
+          asked.add(n);
+          return cancelAfter != null && n >= cancelAfter;
+        }
+
+        final session = await ex.beginLive(
+          rq(isCancelled: gone),
+          apply: apply,
+          targets: [for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id], key: keys[id])],
+        );
+        try {
+          (await session.update(stroke))?.dispose();
+          final entries = cache.length;
+          start = debugDetachCount;
+          armed = true;
+          final promo = await session.commit(stroke);
+          final askedInCommit = List.of(asked);
+          final goneAtReturn = cancelAfter != null && debugDetachCount - start >= cancelAfter;
+          final finals = promo.finals.length;
+          final added = cache.length - entries;
+          await promo.coverageStored;
+          promo.dispose();
+          return (asked: askedInCommit, goneAtReturn: goneAtReturn, added: added, finals: finals);
+        } finally {
+          session.cancel();
+          for (final img in tiles.values) {
+            img.dispose();
+          }
+          cache.clear();
+        }
+      }
+
+      final dry = await run(null);
+      expect(dry.finals, greaterThan(0));
+      expect(dry.added, greaterThan(0), reason: '照常晋升时缓存里多了东西');
+      if (!_detachCounts) {
+        // Impeller：另存原样返回，没有可以落进去的等待
+        // ignore: avoid_print
+        print('[live_cancel] ③ 这个后端上另存不是等待：核对不了');
+        return;
+      }
+      // commit 开头问三次（把补丁定下来之前、各个目标另存成整图之后、解析完污点修复之后），之后才是放缓存的那一段：
+      // 那一段里的第一次另存（一张透明的覆盖率）起，调用方不要了
+      expect(dry.asked.length, greaterThanOrEqualTo(3));
+      final cut = await run(dry.asked[2] + 1);
+      expect(cut.goneAtReturn, isTrue, reason: '这个场景里晋升没有另存透明的覆盖率：没有测到东西');
+      expect(cut.finals, 0, reason: '调用方不要了：没有可晋升的');
+      expect(cut.added, 0, reason: '调用方不要了：缓存里不该多出东西');
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 }

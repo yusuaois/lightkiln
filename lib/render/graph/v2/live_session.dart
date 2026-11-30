@@ -1228,6 +1228,23 @@ final class LiveSession {
                   .where((n) => n.local == _liveNode.local && n.component.id == _liveNode.component.id)
                   .firstOrNull;
         comp = node?.component as BrushComponent?;
+        // 这个组件在输出空间的覆盖率：提交后的图里用得上它的目标（蒙版显示；出效果时这个局部调整在这里不为 0）
+        bool wantsCov(_LiveTarget t) =>
+            node != null &&
+            t.underlay != null &&
+            t.covKnown &&
+            crun.checkpoints &&
+            (pc.tap.kind == DocTapKind.mask || !crun.maskIsZeroOn(node.local, t.rectH));
+        // 要等的事先做完（落笔前处处为 0、这一笔也没有碰到的目标：另存一张透明的覆盖率），做完再问一次调用方还要
+        // 不要。下面往缓存里放的那一段没有 await：换图、预览区销毁落在晋升当中时，要么都放了，要么一样都不放
+        for (final t in _targets) {
+          if (!wantsCov(t) || t.covUnder != null) continue;
+          t.covUnder = await detachImage(await _merge(t.rectH, null, const []));
+          if (gone()) {
+            pc.run.disposeAll();
+            return LivePromotion(const {}, Future.value());
+          }
+        }
         for (final t in _targets) {
           final under = t.underlay;
           if (under == null) continue;
@@ -1239,15 +1256,8 @@ final class LiveSession {
               crun.linkOutput(kind, key, pc.nodes, pc.tap, t.rect, _layer);
             }
           }
-          // 这个组件在输出空间的覆盖率：提交后的图里用得上它的目标（蒙版显示；出效果时这个局部调整在这里不为 0）
-          if (node != null &&
-              t.covKnown &&
-              crun.checkpoints &&
-              (pc.tap.kind == DocTapKind.mask || !crun.maskIsZeroOn(node.local, t.rectH))) {
-            var cov = t.covUnder;
-            // 落笔前处处为 0、这一笔也没有碰到：一张透明的
-            cov ??= t.covUnder = await detachImage(await _merge(t.rectH, null, const []));
-            crun.store(CacheKind.mask, crun.keys.covOKey(node.component, t.rectH), cov.clone(), at: t.rectH);
+          if (wantsCov(t)) {
+            crun.store(CacheKind.mask, crun.keys.covOKey(node!.component, t.rectH), t.covUnder!.clone(), at: t.rectH);
           }
         }
         // 规范层上要存回去的覆盖率：这一笔用过的那些块（整块的、笔尖周围的）上补画这一笔。组件原来没有笔画时
