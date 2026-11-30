@@ -20,6 +20,7 @@
 //    放弃都不把它撤掉。
 // ⑳ 第一帧之前就松手（很快的一点）：会话没备好时走「留着笔迹」那条路（不在晋升里现备），备好时照常晋升。
 // ㉑ 一帧出错之后：这一笔余下的部分退回笔迹（每一次状态更新都有反馈），松手后照常渲染。
+// ㉒ 备料做完之后没有新的点（笔按着不动）：自己补一帧，换成真实结果。
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
@@ -1140,5 +1141,37 @@ void main() {
       await h.expectShowsCurrent('㉑ 提交后（fit=$fit）');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    test('㉒ 备料做完之后没有新的点：自己换成真实结果（fit=$fit）', () async {
+      addTearDown(() => LiveSession.debugBeforePrepare = null);
+      LiveSession.debugWaitForCoverage = false;
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      h.container.read(renderCacheProvider).clear();
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      expect(h.notifier.debugLiveReady, isFalse);
+      final gate = Completer<void>();
+      LiveSession.debugBeforePrepare = () => gate.future;
+      final p = h.notifier.liveStart(intent);
+      final s = walk(82, fit ? 1.6 : zoom, id: 's_still');
+      await paint(h, s, const [1, 4, 8], p, trace: true);
+      expect(h.state.liveTraces, hasLength(1), reason: '没备好：笔迹');
+      // 笔按着不动：备料做完之后没有新的点
+      gate.complete();
+      bool real() => h.state.liveTraces.isEmpty && (h.state.liveTiles.isNotEmpty || h.state.liveBase != null);
+      final sw = Stopwatch()..start();
+      while (!real() && sw.elapsedMilliseconds < 10000) {
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(real(), isTrue, reason: '备料做完了、笔没有动：画面上还是笔迹（fit=$fit）');
+      await h.expectLiveShows(p.apply(doc, strokePrefix(s, 8)), '㉒ 备好之后（fit=$fit）');
+      h.notifier.liveCancel();
+      await h.quiet(what: '收场');
+    }, timeout: const Timeout(Duration(minutes: 3)));
   }
 }

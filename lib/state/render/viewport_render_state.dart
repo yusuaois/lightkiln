@@ -1534,6 +1534,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 笔迹 20–30 ms）。备好的笔照旧直接出真实结果
   bool _traceFirst = false;
   bool _traceQueued = false;
+
+  /// 备料做完之后没有新的点、自己补帧（[_liveFrame]）连着补了几次；来了新的点归零
+  int _idleReplays = 0;
+  static const _kMaxIdleReplays = 8;
   final _keptTraces = <_KeptTrace>[];
 
   /// 性能脚本：出了几帧笔迹；画面上（真实结果或者笔迹）已经包含这一笔的前几个点
@@ -1716,6 +1720,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (_disposed || _strokeIntent == null) return;
     _liveStroke = stroke;
     _lastLiveStroke = stroke;
+    _idleReplays = 0;
     if (display != null && displayWidth != null) {
       if (_liveDisplay == null) _selEvent('lupd0 g=${_liveGroup == null ? 0 : 1} busy=${_liveBusy ? 1 : 0}');
       _liveDisplay = LiveTrace(display, displayWidth, erase: stroke.mode == StrokeMode.erase);
@@ -2011,7 +2016,15 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           // 备料等显示这一帧笔迹的那一帧提交之后再开始：不抢在它前面进 GPU 的队列
           if (!s.preparing) {
             SchedulerBinding.instance.addPostFrameCallback((_) {
-              if (!_disposed && identical(_liveGroup, g)) s.prepare(stroke);
+              if (_disposed || !identical(_liveGroup, g)) return;
+              s.prepare(stroke).whenComplete(() {
+                // 备完了。帧是新的点催的：笔按着不动（鼠标按住不动常见）就没有下一帧，笔迹会一直留着，这时松手还走
+                // 「留着笔迹」那条路。用到目前为止的整笔补一帧：备好了就换成真实结果；这期间笔又走出了备好的范围，
+                // 那一帧接着备下一块。备料出错的不补（没有新的点时每帧重试一次没有意义），等下一个点
+                if (_disposed || !identical(_liveGroup, g) || _strokeIntent == null || _strokeReal) return;
+                // 有上限：备料「做完」了而会话仍说没备好的情形不该有，万一有，也不能没有新的点时每帧空转
+                if (!s.prepareFailed && _idleReplays++ < _kMaxIdleReplays) _replayLive();
+              });
             });
             SchedulerBinding.instance.scheduleFrame();
           }

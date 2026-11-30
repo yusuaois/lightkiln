@@ -626,7 +626,12 @@ final class LiveSession {
   /// 后台正在备（[prepare]）
   bool get preparing => _preparing != null;
 
+  /// 最近一次 [prepare] 出了错（不是被放弃）：调用方不要立刻再叫一次
+  bool get prepareFailed => _prepareFailed;
+  bool _prepareFailed = false;
+
   Future<void> _prepare(Stroke stroke) async {
+    _prepareFailed = false;
     try {
       final gate = debugBeforePrepare;
       if (gate != null) await gate();
@@ -654,6 +659,7 @@ final class LiveSession {
     } on DocRenderCancelled {
       // 会话结束了
     } catch (e) {
+      _prepareFailed = true;
       if (!_closed) debugPrint('[LiveSession] prepare failed: $e');
     }
   }
