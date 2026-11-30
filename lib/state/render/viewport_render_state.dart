@@ -1866,12 +1866,23 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         final gate = debugBeforePromote;
         if (gate != null) await gate();
         final se = await g.effect.session, sm = await g.mask?.session;
-        effect = await se?.commit(stroke);
-        mask = await sm?.commit(stroke);
+        // 两个会话的晋升一起做，不是一个做完再做另一个：各自在放缓存之前要等栅格线程把它留下来的图做完（Impeller 上查
+        // 栅格化失败，`LiveSession._verifyAll`），先后做就是等两次（手机上各 7 ms 上下，松手 → 上屏多出一帧多）。
+        // 一个不成时另一个照样做完：它交出来的照常换进画面
+        Future<({LivePromotion? value, Object? error})> settled(Future<LivePromotion>? f) => f == null
+            ? Future.value((value: null, error: null))
+            : f.then((v) => (value: v, error: null), onError: (Object e) => (value: null, error: e));
+        final fe = settled(se?.commit(stroke)), fm = settled(sm?.commit(stroke));
+        final re = await fe, rm = await fm;
+        effect = re.value;
+        mask = rm.value;
         for (final s in [?se, ?sm]) {
           debugTipBlocks += s.debugTipBlocks;
           debugTipBlockMs.addAll(s.debugTipBlockMs);
         }
+        // 有栅格化失败的按栅格化失败处理
+        final failed = [re.error, rm.error].whereType<ui.PictureRasterizationException>().firstOrNull ?? re.error ?? rm.error;
+        if (failed != null) throw failed;
         if (_disposed || g.cancelled) {
           effect?.dispose();
           mask?.dispose();

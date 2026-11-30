@@ -163,6 +163,47 @@ void main() {
     });
   });
 
+  group('⑥ 不等的 pass 的结果：栅格化失败要等任务执行过才查得出来（rasterMark）', () {
+    tearDown(() {
+      debugUseSyncRaster = null;
+      debugFailDeferredPass = null;
+    });
+
+    for (final sync in [true, false]) {
+      test('${sync ? 'toImageSync' : 'toImage'} 的路径：标记完成之后，排在它前面的 pass 里失败的查得出来，好的不报', () async {
+        debugUseSyncRaster = sync;
+        expect(deferredResultsNeedMark, !sync);
+        // 一个不等的 pass；[fail]：让它真的栅格化失败（debugFailDeferredPass）
+        Future<ui.Image> pass({bool fail = false}) async {
+          debugFailDeferredPass = (w, h) => fail;
+          try {
+            return await drawToImage(8, 8, deferred: true, (c) => c.drawPaint(ui.Paint()..color = const ui.Color(0xFF336699)));
+          } finally {
+            debugFailDeferredPass = null;
+          }
+        }
+
+        final bad = await pass(fail: true);
+        final good = await pass();
+        // 标记不必马上等：先做别的，它完成时前面的任务都执行过了
+        final mark = rasterMark();
+        final later = await pass();
+        expect(await mark, isNull, reason: '标记自己没有出错');
+        throwIfAnyRasterizationFailed([good]);
+        expect(() => throwIfRasterizationFailed(bad), throwsA(isA<ui.PictureRasterizationException>()));
+        expect(() => throwIfAnyRasterizationFailed([good, bad]), throwsA(isA<ui.PictureRasterizationException>()));
+        expect(() => throwIfAnyRasterizationFailed([bad, good]), throwsA(isA<ui.PictureRasterizationException>()));
+        // 画着一张好图的 pass、排在标记后面的 pass：标记之后不报
+        final merged = await drawToImage(8, 8, deferred: true, (c) => c.drawImage(good, ui.Offset.zero, ui.Paint()));
+        expect(await rasterMark(), isNull);
+        throwIfAnyRasterizationFailed([merged, later]);
+        for (final img in [bad, good, later, merged]) {
+          img.dispose();
+        }
+      });
+    }
+  });
+
   group('⑤ 链的切断', () {
     // 在 toImageSync 的路径上测（toImage 的路径上 detachImage 原样返回，下面的计数不适用）
     setUp(() => debugUseSyncRaster = true);

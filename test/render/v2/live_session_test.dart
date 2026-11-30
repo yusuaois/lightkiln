@@ -1125,7 +1125,7 @@ void main() {
   group('留下来的图栅格化失败（真的失败，debugFailDeferredPass）：会话的调用抛出来，什么都不进缓存', () {
     // 两条栅格化的路径：null = 这个后端自己的（主机、Windows：toImageSync，留下来的图另存；手机：toImage，另存原样
     // 返回）；false = 强制后一条（主机上也走到手机的做法）
-    final paths = <bool?>[null];
+    final paths = <bool?>[null, if (!ui.ImageFilter.isShaderFilterSupported) false];
     tearDown(() {
       debugUseSyncRaster = null;
       debugFailDeferredPass = null;
@@ -1325,6 +1325,14 @@ void main() {
           timeout: const Timeout(Duration(minutes: 20)));
       test('$path：最后一帧的补丁失败（并进了目标的图，那张图自己没有失败）→ commit 抛，缓存里没有它', () => run(sync, 'patch'),
           timeout: const Timeout(Duration(minutes: 20)));
+      if (sync == false || ui.ImageFilter.isShaderFilterSupported) {
+        test('$path：涂抹中定底图时留下来的图失败 → 之后的 update 抛，commit 也抛', () => run(sync, 'settle'),
+            timeout: const Timeout(Duration(minutes: 20)));
+        test('$path：松手时这个组件在输出空间的覆盖率失败 → commit 抛，缓存里没有它', () => run(sync, 'commit'),
+            timeout: const Timeout(Duration(minutes: 20)));
+        test('$path：松手时格子拼成的整层失败 → commit 抛，缓存里没有它', () => run(sync, 'commit', whole: true),
+            timeout: const Timeout(Duration(minutes: 20)));
+      }
     }
   });
 

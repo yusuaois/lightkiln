@@ -294,3 +294,28 @@ void throwIfAnyRasterizationFailed(Iterable<ui.Image> images) {
     check.endRecording().dispose();
   }
 }
+
+/// `deferred` 的 pass（[rasterizePass]）的结果当作要留下来的图时，调用方得自己等它们的栅格化任务执行过、再查失败
+/// （[rasterMark] + [throwIfAnyRasterizationFailed]）：`toImage` 的路径（Impeller）上 [detachImage] 原样返回、不等也不查。
+/// false = `toImageSync` 的路径（Skia）：留下来的图都经过 [detachImage]，它等过排在前面的任务、也查过那一张自己，
+/// 画进它的图这时可以直接查
+bool get deferredResultsNeedMark => !_useSyncRaster;
+
+/// 排在已经交给栅格线程的任务后面的一个标记（一张 1×1 的空图）：它完成时，在它之前交出去的 `deferred` 的 pass 都
+/// 执行过了，[throwIfRasterizationFailed] 查得出它们有没有失败。**不必等它**：调用方可以接着做别的，标记完成时再查
+/// （实时会话涂抹中定底图时这样做——等的话那一帧的结果赶不上它自己那一帧）。
+///
+/// 标记自己出错时不抛，把错误作为结果交出来（没有人等的 future 出错会成为未处理的异常）；正常完成是 null
+Future<Object?> rasterMark() async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder);
+  final picture = recorder.endRecording();
+  try {
+    (await picture.toImage(1, 1)).dispose();
+    return null;
+  } catch (e) {
+    return e;
+  } finally {
+    picture.dispose();
+  }
+}
