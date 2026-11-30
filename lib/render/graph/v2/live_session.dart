@@ -63,7 +63,12 @@ class LivePromotion {
   /// 这个组件提交后的覆盖率放进缓存时完成（下一笔在它上面接着画）；没有可放的时马上完成
   final Future<void> coverageStored;
 
-  const LivePromotion(this.finals, this.coverageStored);
+  /// false = 会话的结果没有按提交后的文档的键交出来（请求的属性与开会话时对不上，[LiveSession.commit]）：
+  /// [finals] 是空的，而提交后的内容与落笔前不同——调用方手里这一笔的最后一帧要留到正常的渲染出来。
+  /// true 而 [finals] 是空的：这一笔没有改变任何目标的内容
+  final bool promoted;
+
+  const LivePromotion(this.finals, this.coverageStored, {this.promoted = true});
 
   void dispose() {
     for (final f in finals.values) {
@@ -1240,7 +1245,7 @@ final class LiveSession {
       if (pc.run.pixelProps != _props) {
         pc.run.disposeAll();
         debugUnpromoted++;
-        return LivePromotion(const {}, Future.value());
+        return LivePromotion(const {}, Future.value(), promoted: false);
       }
       final finals = <TileRect, ({ui.Image image, int key})>{};
       BrushComponent? comp;

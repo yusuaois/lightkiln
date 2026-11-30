@@ -1622,8 +1622,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
 
   /// 松手之后留着显示的（晋升出来的那一张和它的内容键）：基层的到正常的渲染把基层换成当前文档的为止；蒙版提示的
   /// 到 overlay 换上自己重新渲染的那一张为止（[liveMaskAdopted]）。下一笔拿它们当底
-  ({ui.Image image, int key, NodeId stroke})? _keptBase;
-  ({ui.Image image, int key, NodeId local})? _keptMask;
+  ///
+  /// `key` 为 null：这一张是没有晋升出东西的那一笔在画面上的最后一帧（[_adoptPromotion]），不是按现在的请求算的，
+  /// 只留着显示，下一笔不拿它当底
+  ({ui.Image image, int? key, NodeId stroke})? _keptBase;
+  ({ui.Image image, int? key, NodeId local})? _keptMask;
 
   /// 测试：现在有一个备好了、还没有用的会话
   @visibleForTesting
@@ -1856,6 +1859,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _selEvent('up');
     () async {
       LivePromotion? effect, mask;
+      var adopting = false;
       final sw = Stopwatch()..start();
       try {
         if (before != null) await before;
@@ -1875,13 +1879,23 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         } else {
           // 画面换好就算晋升完（7b 后半段 a 的后续）：这个组件在规范层的覆盖率在后台存回去，不等它——下一笔要现备
           // 覆盖率之前由会话自己等（`LiveSession._storing`）
+          adopting = true;
           _adoptPromotion(g, stroke.id, effect, mask);
           debugLastPromotionMs = sw.elapsedMicroseconds / 1000;
         }
       } catch (e) {
-        // 晋升不成：实时的画面撤掉，提交后的文档照常渲染
+        // 晋升不成：提交后的文档照常渲染。已经交出来的那个会话的结果照常换进画面，没有交出来的那一个在画面上的
+        // 最后一帧留到正常的渲染出来（[_adoptPromotion]）；换图、销毁了的，和换进画面时出的错，都撤掉
         debugPrint('[ViewportRender] live promotion failed: $e');
-        if (!_disposed) _clearLiveDisplay(promoted: true);
+        if (_disposed || g.cancelled || adopting) {
+          if (!adopting) {
+            effect?.dispose();
+            mask?.dispose();
+          }
+          if (!_disposed) _clearLiveDisplay(promoted: true);
+        } else {
+          _adoptPromotion(g, stroke.id, effect, mask);
+        }
       } finally {
         if (identical(_promoting, done.future)) _promoting = null;
         if (identical(_promotingGroup, g)) _promotingGroup = null;
@@ -2264,11 +2278,52 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   }
 
   /// 松手：晋升出来的图换进画面（与涂抹中最后显示的是同样的像素：画面不动）。旧的图帧之后才释放，状态只更新
-  /// 一次
+  /// 一次。
+  ///
+  /// **没有晋升出东西的会话**（[LivePromotion.promoted] 为 false：请求的属性与开会话时对不上；null：晋升出错，或者
+  /// 这个会话没有开出来）：它在画面上的最后一帧接着留着，到正常的渲染把它换掉——撤掉的话画面退回到没有这一笔，
+  /// 等提交后的文档渲染出来才又有。留法都是已有的：基层、蒙版提示的进 [_keptBase] / [_keptMask]，tile 的换进
+  /// `state.tiles`；都**不带内容键**（它们不是按现在的请求算的，[_keys] 里没有的 tile 就是「等着被替换的」）：下一笔
+  /// 不拿它们当底，提交后的那一批照常重画、整批换上
   void _adoptPromotion(_LiveGroup g, NodeId stroke, LivePromotion? effect, LivePromotion? mask) {
-    _clearLiveDisplay(notify: false, promoted: true);
     Map<TileId, ui.Image>? tiles;
-    if (effect != null) {
+    var unkeyed = false;
+    if (effect == null || !effect.promoted) {
+      final base = _liveBaseImg;
+      if (base != null) {
+        _liveBaseImg = null;
+        _dropKeptBase(notify: false);
+        _keptBase = (image: base, key: null, stroke: stroke);
+      } else if (_liveTiles.isNotEmpty) {
+        tiles = Map<TileId, ui.Image>.from(state.tiles);
+        final visible = _fineNow() ? _target(coarse: false)?.visible.toSet() : null;
+        for (final e in _liveTiles.entries) {
+          // 已经不在画面上的不留（与下面晋升出来的 tile 同一个判断）
+          if (!(tiles.containsKey(e.key) || (visible?.contains(e.key) ?? false))) {
+            _disposeLater(e.value);
+            continue;
+          }
+          final old = tiles[e.key];
+          tiles[e.key] = e.value;
+          _keys.remove(e.key);
+          if (old != null) _disposeLater(old);
+          unkeyed = true;
+        }
+        _liveTiles = const {};
+      }
+    }
+    if (mask == null || !mask.promoted) {
+      final m = _liveMaskImg, local = _liveMaskLocal;
+      if (m != null && local != null) {
+        _liveMaskImg = null;
+        _liveMaskLocal = null;
+        final old = _keptMask;
+        _keptMask = (image: m, key: null, local: local);
+        if (old != null) _disposeLater(old.image);
+      }
+    }
+    _clearLiveDisplay(notify: false, promoted: true);
+    if (effect != null && effect.promoted) {
       if (g.effect.onBase) {
         final f = effect.finals.values.firstOrNull;
         if (f != null) {
@@ -2301,7 +2356,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _keptMask = (image: m.image, key: m.key, local: local);
       if (old != null) _disposeLater(old.image);
     }
-    _set(tiles: tiles);
+    if (unkeyed) {
+      // 画面上有了不是当前内容的 tile：不算「都清晰」，等提交后的那一批把它们换掉
+      _contentStale = true;
+      _set(tiles: tiles, complete: false);
+    } else {
+      _set(tiles: tiles);
+    }
   }
 
   /// 空闲时把会话备好（见上面的说明）。画面还没有稳定下来（tile 没到齐、基层不是当前文档的、在拖滑块）时先不备，
@@ -2413,8 +2474,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       bool fits(ui.Image i) => i.width == layer.width && i.height == layer.height;
       final kept = _keptBase;
       final base = state.base;
-      if (kept != null && fits(kept.image)) {
-        // 上一笔晋升出来的那一张（正常的渲染还没有把基层换掉）
+      if (kept != null && kept.key != null && fits(kept.image)) {
+        // 上一笔晋升出来的那一张（正常的渲染还没有把基层换掉）。没有键的（上一笔没有晋升出东西，留着的是它的
+        // 最后一帧）不交
         img = kept.image;
         k = kept.key;
       } else if (base != null && _baseKey != null && fits(base)) {
@@ -2437,7 +2499,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       bool fits(ui.Image i) => i.width == layer.width && i.height == layer.height;
       final kept = _keptMask;
       final cur = m.current?.call();
-      if (kept != null && kept.local == m.local && fits(kept.image)) {
+      if (kept != null && kept.key != null && kept.local == m.local && fits(kept.image)) {
         img = kept.image;
         k = kept.key;
       } else if (cur != null && fits(cur.image)) {

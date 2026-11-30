@@ -37,6 +37,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
@@ -1430,6 +1431,88 @@ void main() {
       expect(h.scheduler.debugActiveTasks, 0);
       await h.expectShowsCurrent('㉖ 提交后（fit=$fit）');
     }, timeout: const Timeout(Duration(minutes: 3)));
+  }
+
+  for (final why in ['请求的属性对不上', '晋升出错']) {
+    for (final fit in [true, false]) {
+      test('㉗ 晋升没有交出东西（$why）：这一笔的最后一帧留在画面上，到正常的渲染把它换掉；蒙版提示同样（fit=$fit）', () async {
+        addTearDown(() {
+          debugDitherLastPass = false;
+          LiveSession.debugBeforeRender = null;
+        });
+        final h = await harness();
+        h.setDoc(doc);
+        final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        final maskLod = h.notifier.baseLodFor(doc, dragging: false);
+        final intent = LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod));
+        h.notifier.liveArm(intent);
+        await h.quiet(what: '备会话');
+        final before = Map.of(h.state.tiles);
+        final p = h.notifier.liveStart(intent);
+        final s = walk(91, fit ? 1.6 : zoom, id: 's_unpromoted');
+        await paint(h, s, const [1, 20, 40], p, on: doc, where: '㉗ 松手之前（$why，fit=$fit）');
+        // 这一笔改到的 tile（各自最后一帧的那一张）
+        final touched = h.state.liveTiles.keys.toList();
+        expect(fit ? h.state.liveBase != null : touched.isNotEmpty, isTrue);
+        expect(h.state.liveMask, isNotNull);
+
+        // 从松手起每一次状态更新：这一笔都在画面上（基层：实时 / 留着的那一张，或者基层的文档里已经有它；tile：它改到
+        // 的每个 tile 显示的都不是落笔前的那一张）；蒙版提示一直在（这里没有 overlay 来说「换好了」）
+        var without = 0, withoutMask = 0, updates = 0;
+        bool has(EditDocument? d) =>
+            d != null && d.locals.any((l) => l.components.any((c) => c is BrushComponent && c.strokes.any((x) => x.id == s.id)));
+        final sub = h.container.listen(viewportRenderProvider, (_, st) {
+          updates++;
+          if (fit) {
+            if (st.liveBase == null && !has(st.baseDoc)) without++;
+          } else if (touched.any((id) => st.liveTiles[id] == null && (st.tiles[id] == null || identical(st.tiles[id], before[id])))) {
+            without++;
+          }
+          if (st.liveMask == null) withoutMask++;
+        });
+        addTearDown(sub.close);
+
+        final unpromoted = LiveSession.debugUnpromoted;
+        final fin = strokeCommitted(s);
+        if (why == '晋升出错') {
+          // 松手时还有没算进去的点：会话在晋升里补一帧，让它出错
+          var thrown = false;
+          LiveSession.debugBeforeRender = () {
+            if (thrown) return Future.value();
+            thrown = true;
+            throw StateError('测试：晋升出错');
+          };
+        } else {
+          // 影响像素的调试开关在涂抹中变了：会话的像素是按原来的算的，不能放到现在的键下面（真实的情形：全尺寸的
+          // 像素挂上之后、会话重开之前松手）
+          debugDitherLastPass = true;
+        }
+        final committed = p.apply(doc, fin);
+        h.notifier.liveCommit(fin);
+        h.setDoc(committed);
+        await h.quiet(what: '提交');
+        LiveSession.debugBeforeRender = null;
+        if (why == '请求的属性对不上') {
+          expect(LiveSession.debugUnpromoted, greaterThan(unpromoted), reason: '这个用例要走到「不晋升」');
+        }
+        expect(updates, greaterThan(0));
+        expect(without, 0, reason: '松手之后有 $without 次状态更新画面上没有这一笔（$why，fit=$fit）');
+        expect(withoutMask, 0, reason: '松手之后有 $withoutMask 次状态更新没有蒙版提示（$why，fit=$fit）');
+        sub.close();
+        expect(h.state.liveTiles, isEmpty);
+        if (fit) expect(h.state.liveBase, isNull, reason: '基层换成提交后的文档的之后，留着的那一张放掉');
+        await h.expectShowsCurrent('㉗ 提交后（$why，fit=$fit）');
+        // 留着的那几张没有内容键：下一笔不拿它们当底，照样每帧 ≡ 冷渲染
+        h.notifier.liveMaskAdopted();
+        final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod)));
+        final s2 = walk(92, fit ? 1.6 : zoom, id: 's_next');
+        await paint(h, s2, const [8, 30], p2, on: committed, where: '㉗ 下一笔（$why，fit=$fit）');
+        h.notifier.liveCancel();
+        await h.quiet(what: '收场');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
   }
 
   test('⑫′ 涂抹中 / 晋升中换图：实时的画面撤掉、调度器里没有任务、之后还能画、没有泄漏', () async {
