@@ -487,6 +487,7 @@ final class TileCache {
     _lineageTotals.clear();
     _activeLineages = const {};
     _holds.clear();
+    _holdLast.clear();
     _bytes = 0;
   }
 
@@ -634,9 +635,19 @@ final class TileCache {
   /// 留着的范围：槽（视口的效果、蒙版提示各一个）→ 覆盖率层、规范层像素网格上的矩形、组件
   final _holds = <Object, ({int frameKey, TileRect rect, Set<int> lineages})>{};
 
-  /// 组件 [lineages]（画笔工具指着的局部调整的画笔组件）在覆盖率层 [frameKey] 上与 [rect]（当前视口要用的范围：
-  /// 可见区域外加一圈，适应窗口时整幅）相交的块里，每个矩形最近用过的那一版按 [CachePriority.pinned] 留着，
-  /// **不算进 [coveragePinShare] 的上限**；旧版本、范围外的块照原来的规矩。
+  /// 每个槽、每个组件现在留着的那一块（键）：范围变了、包住新范围的那一块还没备出来时接着留它（[_heldKeys]）
+  final _holdLast = <(Object, int), int>{};
+
+  /// 组件 [lineages]（画笔工具指着的局部调整的画笔组件）在覆盖率层 [frameKey] 上**包住 [rect]**（当前视口要用的
+  /// 范围：可见区域，适应窗口时整幅）的块里最近用过的那一版按 [CachePriority.pinned] 留着，**不算进
+  /// [coveragePinShare] 的上限**。一个槽、一个组件只留这一块：旧版本、只是与范围相交的块、范围外的块照原来的规矩
+  /// （正在画的组件的块，最近用过的优先，合起来不超过四分之一）。
+  ///
+  /// 范围变了（平移了一步）而包住新范围的那一块还没有备出来时，原来留着的那一块只要还与新范围相交就接着留：刚平移完
+  /// 就落笔的那一笔、备新范围的那一块，都从它接着画。新的一块进了缓存就换成新的。
+  ///
+  /// 原来留的是「与范围相交的每个矩形各自最新的一版」，没有上限：放大后小步平移、每到一处画几笔，每处的块都不同、
+  /// 都与现在的范围相交，全部不占线地钉着（一块 10–20 MB）。
   ///
   /// 为什么（7b 第三段的结论）：N = 500 时落笔那一刻手上没有这一块已提交的覆盖率，就要在落笔之后光栅化上百笔（手机上
   /// 几百毫秒，切成多小的块都一样）。手机 384 MB 的预算下 24 MP 整幅的覆盖率约 96 MB，正好碰到四分之一的线，与别的
@@ -645,7 +656,9 @@ final class TileCache {
   ///
   /// [slot] 再给一次就换掉原来的范围；[releaseCoverageHold] 撤掉
   void holdCoverage(Object slot, {required int frameKey, required TileRect rect, required Iterable<int> lineages}) {
-    _holds[slot] = (frameKey: frameKey, rect: rect, lineages: lineages.toSet());
+    final set = lineages.toSet();
+    _holds[slot] = (frameKey: frameKey, rect: rect, lineages: set);
+    _holdLast.removeWhere((k, _) => k.$1 == slot && !set.contains(k.$2));
     _capPinned();
   }
 
@@ -654,8 +667,11 @@ final class TileCache {
     if (_holds.isEmpty) return;
     if (slot == null) {
       _holds.clear();
+      _holdLast.clear();
     } else if (_holds.remove(slot) == null) {
       return;
+    } else {
+      _holdLast.removeWhere((k, _) => k.$1 == slot);
     }
     _capPinned();
   }
@@ -673,21 +689,39 @@ final class TileCache {
     return n;
   }
 
+  /// 现在留着的条目：每个槽、每个组件至多一块，见 [holdCoverage]
   Set<int> _heldKeys() {
     if (_holds.isEmpty) return const {};
-    final best = <(int, int, TileRect), _Entry>{};
-    for (final m in _coverage.values) {
-      for (final h in _holds.values) {
-        if (m.frameKey != h.frameKey || !h.lineages.contains(m.lineage) || !m.rect.overlaps(h.rect)) continue;
-        final e = _map[(CacheKind.coverage, m.key)];
-        if (e == null) break;
-        final k = (m.frameKey, m.lineage, m.rect);
-        final b = best[k];
-        if (b == null || e.lastUse > b.lastUse) best[k] = e;
-        break;
+    final out = <int>{};
+    for (final h in _holds.entries) {
+      final hold = h.value;
+      for (final lineage in hold.lineages) {
+        _Entry? best;
+        for (final m in _coverage.values) {
+          if (m.frameKey != hold.frameKey || m.lineage != lineage || !m.rect.contains(hold.rect)) continue;
+          final e = _map[(CacheKind.coverage, m.key)];
+          if (e != null && (best == null || e.lastUse > best.lastUse)) best = e;
+        }
+        final slot = (h.key, lineage);
+        if (best != null) {
+          _holdLast[slot] = best.key;
+          out.add(best.key);
+          continue;
+        }
+        // 包住现在的范围的还没有：原来留着的那一块还在、还与范围相交就接着留
+        final last = _holdLast[slot];
+        final m = last == null ? null : _coverage[last];
+        if (m != null &&
+            m.frameKey == hold.frameKey &&
+            m.rect.overlaps(hold.rect) &&
+            _map.containsKey((CacheKind.coverage, m.key))) {
+          out.add(m.key);
+        } else {
+          _holdLast.remove(slot);
+        }
       }
     }
-    return {for (final e in best.values) e.key};
+    return out;
   }
 
   // ── 逐像素的层（降噪后的底图）：按区域存，按「包住」查 ──

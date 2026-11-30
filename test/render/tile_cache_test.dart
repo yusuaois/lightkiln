@@ -480,52 +480,80 @@ void main() {
     expect(pinned, [2, 3, 4, 5], reason: '最近的 4 块（4 KB = 预算的 1/4）');
   });
 
-  test('画笔工具指着的组件（7b 第四段，办法 1）：视口范围里每个矩形的最新一版不算进 1/4 的线；旧版本、范围外照旧', () {
+  test('画笔工具指着的组件（7b 第四段，办法 1）：包住视口范围的那一块的最新一版不算进 1/4 的线；只是相交的、旧版本、范围外照旧', () {
     final c = cache(budget: 16 * _kb);
     const frame = 7, a = 1, b = 2;
     final s = [for (var i = 0; i < 5; i++) _stroke('s$i')];
     TileRect at(int i) => TileRect(100 * i, 0, 100 * i + 16, 16);
-    // a 的 6 块（各 1 KB）：1/4 的线是 4 KB，只钉得住最近的 4 块
+    const view = TileRect(0, 0, 200, 16);
+    // 视口要用的范围上备好的那一块（最老）
+    c.putCoverage(7, frame, a, view, s.sublist(0, 2), _tile(), total: 2);
+    // a 的另外 6 块（各 1 KB，at(0)、at(1) 与范围相交，不包住它）：1/4 的线是 4 KB，只钉得住最近的 4 块
     for (var i = 0; i < 6; i++) {
       c.putCoverage(i, frame, a, at(i), s.sublist(0, 2), _tile(), total: 2);
     }
     c.putCoverage(50, frame, b, at(0), s.sublist(0, 2), _tile(), total: 2);
     c.markPainting([a]);
     List<int> pinned() => [
-      for (final k in [0, 1, 2, 3, 4, 5, 6, 50])
+      for (final k in [0, 1, 2, 3, 4, 5, 7, 8, 9, 50])
         if (c.priorityOf(CacheKind.coverage, k) == CachePriority.pinned) k,
     ];
     expect(pinned(), [2, 3, 4, 5]);
-    // 视口要用的范围盖住最老的两块：它们留着，不占线（最近的 4 块照样钉住）
-    c.holdCoverage(#v, frameKey: frame, rect: const TileRect(0, 0, 200, 16), lineages: [a]);
-    expect(pinned(), [0, 1, 2, 3, 4, 5]);
-    expect(c.debugHeldCoverage, {0, 1});
-    // 同一个矩形上的新一版：留的是新的，旧的按原来的规矩（最近的 4 块里没有它了）
-    c.putCoverage(6, frame, a, at(0), s.sublist(0, 3), _tile(), total: 3);
-    expect(c.debugHeldCoverage, {6, 1});
-    expect(c.priorityOf(CacheKind.coverage, 0), CachePriority.normal);
-    // 缓存满了：让位的是别的条目，留着的块都还在；另一个组件（b）、另一层上的不受影响
-    c.putCoverage(60, frame + 1, a, at(0), s.sublist(0, 2), _tile(), total: 3);
-    expect(c.debugHeldCoverage, {6, 1});
+    // 留着的只有包住范围的那一块，不占线（最近的 4 块照样钉住）；与范围相交的 at(0)、at(1) 不因此留着
+    c.holdCoverage(#v, frameKey: frame, rect: view, lineages: [a]);
+    expect(c.debugHeldCoverage, {7});
+    expect(pinned(), [2, 3, 4, 5, 7]);
+    // 同一个矩形上的新一版（画了一笔，存回去的）：留的是新的，旧的按原来的规矩
+    c.putCoverage(8, frame, a, view, s.sublist(0, 3), _tile(), total: 3);
+    expect(c.debugHeldCoverage, {8});
+    expect(c.priorityOf(CacheKind.coverage, 7), isNot(CachePriority.pinned));
+    // 平移了一小步，新范围的那一块还没备出来：原来留着的那一块（与新范围相交）先留着——刚平移完就落笔、备新的
+    // 那一块都要用它
+    const moved = TileRect(20, 0, 220, 16);
+    c.holdCoverage(#v, frameKey: frame, rect: moved, lineages: [a]);
+    expect(c.debugHeldCoverage, {8});
+    // 缓存满了：让位的是别的条目，留着的那一块还在；另一个组件（b）的不受影响
     for (var i = 100; i < 140; i++) {
       c.put(CacheKind.finalTile, i, _tile());
     }
-    expect(c.contains(CacheKind.coverage, 6), isTrue);
-    expect(c.contains(CacheKind.coverage, 1), isTrue);
+    expect(c.contains(CacheKind.coverage, 8), isTrue);
     expect(c.contains(CacheKind.coverage, 50), isFalse, reason: '不在画的组件的块最先走');
+    // 新范围的那一块备出来了：留它，原来那一块不再留
+    c.putCoverage(9, frame, a, moved, s.sublist(0, 3), _tile(), total: 3);
+    expect(c.debugHeldCoverage, {9});
+    // 另一层上的不受影响
+    c.putCoverage(60, frame + 1, a, moved, s.sublist(0, 2), _tile(), total: 3);
+    expect(c.debugHeldCoverage, {9});
     // 撤掉之后回到 1/4 的线
     c.releaseCoverageHold(#v);
     expect(c.debugHeldCoverage, isEmpty);
-    final p = [
-      for (final k in [1, 2, 3, 4, 5, 6])
-        if (c.priorityOf(CacheKind.coverage, k) == CachePriority.pinned) k,
-    ];
-    expect(p.length, lessThanOrEqualTo(4));
+    expect(pinned().length, lessThanOrEqualTo(4));
     // 清空时一起撤掉
-    c.holdCoverage(#v, frameKey: frame, rect: const TileRect(0, 0, 200, 16), lineages: [a]);
+    c.holdCoverage(#v, frameKey: frame, rect: view, lineages: [a]);
     c.clear();
-    c.putCoverage(0, frame, a, at(0), s.sublist(0, 2), _tile(), total: 2);
+    c.putCoverage(0, frame, a, view, s.sublist(0, 2), _tile(), total: 2);
     expect(c.debugHeldCoverage, isEmpty);
+  });
+
+  test('留着的覆盖率有上限：一个槽、一个组件一块。放大后小步平移、一处一块，与现在的范围相交的旧块不留着', () {
+    final c = cache(budget: 16 * _kb);
+    const frame = 7, a = 1;
+    final s = [for (var i = 0; i < 4; i++) _stroke('s$i')];
+    c.markPainting([a]);
+    // 平移 12 处：每到一处备一块（各不相同、都与下一处的范围相交），画笔工具指着它
+    for (var i = 0; i < 12; i++) {
+      final view = TileRect(8 * i, 0, 8 * i + 16, 16);
+      c.holdCoverage(#v, frameKey: frame, rect: view, lineages: [a]);
+      expect(c.debugHeldCoverage.length, lessThanOrEqualTo(1), reason: '第 $i 处，新的一块备出来之前');
+      c.putCoverage(i, frame, a, view, s.sublist(0, 2), _tile(), total: 2);
+      expect(c.debugHeldCoverage, {i}, reason: '第 $i 处');
+      expect(c.heldCoverageBytes, _kb);
+    }
+    final pinnedBytes = [
+      for (var k = 0; k < 12; k++)
+        if (c.priorityOf(CacheKind.coverage, k) == CachePriority.pinned) k,
+    ].length * _kb;
+    expect(pinnedBytes, lessThanOrEqualTo(16 * _kb ~/ 4 + _kb), reason: 'pinned 的覆盖率一共 $pinnedBytes 字节（预算 ${16 * _kb}）');
   });
 
   test('撤掉 hold 时，已经不是「正在画的组件」的块不再是 pinned', () {
