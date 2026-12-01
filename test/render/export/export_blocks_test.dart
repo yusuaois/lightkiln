@@ -82,6 +82,18 @@ class _LiveImages {
 
   int get count => _live.length;
 
+  /// 还活着的句柄各是多大的图（按帧限量的标记读回的那一张是 1×1）
+  String describe() => [for (final i in _live) '${i.width}×${i.height}'].join('、');
+
+  /// 等到没有活着的句柄，最多 [ms] 毫秒。按帧限量的标记各拿着一张 1×1 的图去读回，读回是不等的：渲染返回（取消、
+  /// 出错的那几条路尤其）时最后一两个标记的读回可能还没回来，真机上碰得到（手机上撞到过一次）。真的泄漏等多久都
+  /// 不会归零
+  Future<void> settle({int ms = 2000}) async {
+    for (var i = 0; i < ms ~/ 5 && _live.isNotEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
   void stop() {
     ui.Image.onCreate = _prevCreate;
     ui.Image.onDispose = _prevDispose;
@@ -310,6 +322,10 @@ void main() {
       expect(done, 3);
       expect(ExportPixels.debugLiveCount, buffers);
       expect(live.created, greaterThan(20), reason: '图的创建回调没有在计数');
+      final early = live.count == 0 ? null : live.describe();
+      await live.settle();
+      // ignore: avoid_print
+      if (early != null) print('取消的那一刻还有没回来的读回：$early');
       expect(live.count, 0, reason: '取消之后还有没释放的图');
     });
 
@@ -334,6 +350,7 @@ void main() {
             reason: name,
           );
           expect(ExportPixels.debugLiveCount, buffers, reason: name);
+          await live.settle();
           expect(live.count, 0, reason: '$name：失败之后还有没释放的图');
         } finally {
           live.stop();
@@ -350,6 +367,7 @@ void main() {
       addTearDown(live.stop);
       final r = await Exporter.renderPixels(shaders: shaders, document: doc, source: source);
       expect(live.created, greaterThan(50));
+      await live.settle();
       expect(live.count, 0);
       expect(ExportPixels.debugLiveCount, buffers + 1);
       r.pixels.dispose();
