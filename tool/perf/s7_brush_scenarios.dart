@@ -1819,7 +1819,10 @@ Future<void> runS7(String label) async {
   // `"s7TipMargin": 256`：实时会话在笔尖周围备已提交覆盖率的那一块外扩多少（规范层像素，默认 LiveSession.kTipMargin）
   final tip = _cfg['s7TipMargin'] as int?;
   if (tip != null) LiveSession.debugTipMargin = tip;
-  // `"s7SkipKeptCheck": true`：实时会话不查留下来的图有没有栅格化失败（量这项核对的代价：同一个包里开 / 关交替）
+  // `"s7KeptCheck": true`：Impeller 上也查实时会话留下来的图有没有栅格化失败（那里默认不查，
+  // `LiveSession.checkKeptOnImpeller`；量这项核对的代价：同一个包里开 / 关交替）
+  LiveSession.checkKeptOnImpeller = (_cfg['s7KeptCheck'] as bool?) ?? false;
+  // `"s7SkipKeptCheck": true`：哪个后端上都不查（Skia 上默认是查的）
   LiveSession.debugSkipKeptCheck = (_cfg['s7SkipKeptCheck'] as bool?) ?? false;
   // `"s7SkipFrameInputs": true`：只是不留画补丁时的中间图（留下来的图和补丁照常查）
   LiveSession.debugSkipFrameInputs = (_cfg['s7SkipFrameInputs'] as bool?) ?? false;
