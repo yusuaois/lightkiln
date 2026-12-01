@@ -132,6 +132,8 @@ void main() {
     // 像素挂上了没有、是不是在一笔的中途挂上的
     var attached = !raw, attachedInStroke = false;
     final unpromoted0 = LiveSession.debugUnpromoted;
+    // 最近一次「提交之后马上撤销」过了多久（见 check）
+    final sinceUndone = Stopwatch();
 
     String where(int i) =>
         '种子 $seed，第 $i 步（${s.log.isEmpty ? '开始' : s.log.last}）\n'
@@ -150,8 +152,15 @@ void main() {
       await h.quiet(what: where(i));
       expect(violation, isNull, reason: where(i));
       await h.expectShowsCurrent(where(i));
+      // 提交之后马上撤销的一笔：两次改动落在同一轮里，预览区没有见过带着这一笔的文档，松手时留着的笔迹由它自己
+      // 松手后 1 秒的那一次核对撤掉（这期间文档又变了的话当场撤）。静止只等 200 ms，核对可能还没有到：等过它再看。
+      // 松手时会话没备好才有这样的笔迹（平板上撞到过：种子 2 第 9 步）
+      while (h.state.liveTraces.isNotEmpty && sinceUndone.isRunning && sinceUndone.elapsedMilliseconds < 1500) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      sinceUndone.stop();
       // 笔迹兜底（7b 第四段）：安静下来之后画面上没有笔迹
-      expect(h.state.liveTraces, isEmpty, reason: '${where(i)}：还有笔迹');
+      expect(h.state.liveTraces, isEmpty, reason: '${where(i)}：还有笔迹（${h.notifier.debugBusy}）');
       maxTiles = math.max(maxTiles, h.state.tiles.length);
       checked++;
     }
@@ -237,6 +246,9 @@ void main() {
           s.doc = s.history[s.at];
           s.log.add('马上撤销');
           h.setDoc(s.doc);
+          sinceUndone
+            ..reset()
+            ..start();
         }
       }
       h.scheduler.interactionEnded();
