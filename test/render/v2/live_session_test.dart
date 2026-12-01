@@ -1126,7 +1126,10 @@ void main() {
     // 两条栅格化的路径：null = 这个后端自己的（主机、Windows：toImageSync，留下来的图另存；手机：toImage，另存原样
     // 返回）；false = 强制后一条（主机上也走到手机的做法）
     final paths = <bool?>[null, if (!ui.ImageFilter.isShaderFilterSupported) false];
+    // 「另存原样返回」的那条路上这项核对默认关着（`LiveSession.checkKeptOnImpeller`）：这一组看的是核对本身，打开
+    setUp(() => LiveSession.checkKeptOnImpeller = true);
     tearDown(() {
+      LiveSession.checkKeptOnImpeller = false;
       debugUseSyncRaster = null;
       debugFailDeferredPass = null;
     });
@@ -1342,6 +1345,67 @@ void main() {
       }
     }
   });
+
+  test('「另存原样返回」的那条路上留下来的图默认不查：涂抹中不排核对、松手时不等，照常晋升，之后带缓存渲染 ≡ 冷渲染', () async {
+    addTearDown(() {
+      debugUseSyncRaster = null;
+      LiveSession.debugSettleAfter = null;
+    });
+    // 手机上本来就是这条路；主机、Windows 上强制
+    if (!ui.ImageFilter.isShaderFilterSupported) debugUseSyncRaster = false;
+    expect(LiveSession.checkKeptOnImpeller, isFalse, reason: '默认值');
+    expect(deferredResultsNeedMark, isTrue);
+    // 每帧都定一次底图：核对开着的话每一次都排一次
+    LiveSession.debugSettleAfter = 1;
+    final base = docs['locals']!;
+    final cache = newCache();
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+    final tiles = await tilesOf(ex, base, 1, layer.tiles);
+    final targets = [for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key)];
+    final stroke = _walk(31, Vec2(cx - 100, cy - 40), points: 12, radius: 8, within: ui.Rect.fromLTWH(cx - 130, cy - 70, 60, 60));
+    final committed = _into()(base, _committed(stroke));
+    final checks = LiveSession.debugKeptChecks, marks = LiveSession.debugKeptMarks;
+    final live = LiveImages();
+    try {
+      final session = await ex.beginLive(req(base, 1), apply: _into(), targets: targets);
+      (await session.update(_prefix(stroke, 4)))?.dispose();
+      (await session.update(_prefix(stroke, 8)))?.dispose();
+      (await session.update(stroke))?.dispose();
+      final promo = await session.commit(_committed(stroke));
+      await promo.coverageStored;
+      expect(promo.promoted, isTrue);
+      expect(promo.finals, isNotEmpty);
+      expect(LiveSession.debugKeptMarks, marks, reason: '涂抹中排了核对');
+      expect(LiveSession.debugKeptChecks, checks, reason: '松手时等了核对');
+      promo.dispose();
+      expect(DocRenderExecutor.debugLiveSessions, 0);
+      // 会话自己的图都放掉了（留着等核对的那几样在不查时当场释放）：剩下的只有放进缓存的
+      cache.clear();
+      await live.settle();
+      expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+    } finally {
+      live.stop();
+    }
+    // 再画一遍，晋升进缓存的 ≡ 冷渲染
+    final again = await ex.beginLive(req(base, 1), apply: _into(), targets: targets);
+    (await again.update(stroke))?.dispose();
+    final promo = await again.commit(_committed(stroke));
+    await promo.coverageStored;
+    promo.dispose();
+    final want = await cold(committed, 1, [for (final id in layer.tiles) layer.rectOf(id)]);
+    final got = await tilesOf(ex, committed, 1, layer.tiles);
+    final out = <TileRect, Uint8List>{};
+    for (final id in layer.tiles) {
+      out[layer.rectOf(id)] = await _pixels(got[id]!.image);
+      got[id]!.image.dispose();
+    }
+    expectSame(out, want, '默认不查：晋升之后带缓存渲染');
+    for (final t in tiles.values) {
+      t.image.dispose();
+    }
+    cache.clear();
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   group('请求的属性：晋升按开会话时的请求，对不上就不晋升', () {
     // RAW 的样子：界面上拿着的是金字塔的第 1 层，全尺寸的像素后来才挂上去（从解码缓存取回来的图，

@@ -1519,10 +1519,13 @@ void main() {
   for (final fit in [true, false]) {
     test('㉘ 松手时会话留下来的图栅格化失败（真的失败）：晋升不成，可能失败的那一帧不留、换成笔迹，之后画面 ≡ 冷渲染（fit=$fit）', () async {
       addTearDown(() {
+        LiveSession.checkKeptOnImpeller = false;
         debugUseSyncRaster = null;
         debugFailDeferredPass = null;
       });
-      // 「另存原样返回」的那条路（手机上本来就是；主机、Windows 上强制）：留下来的图就是不等的 pass 的结果
+      // 「另存原样返回」的那条路（手机上本来就是；主机、Windows 上强制）：留下来的图就是不等的 pass 的结果。这条路上
+      // 核对默认关着，这一条看的是核对查出失败之后预览区怎么办：打开
+      LiveSession.checkKeptOnImpeller = true;
       debugUseSyncRaster = false;
       final h = await harness();
       h.setDoc(doc);

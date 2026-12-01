@@ -806,7 +806,7 @@ final class LiveSession {
   /// 图归调用方。pass 都不等提交；途中做出来的每一张图都记一份在 [_frameInputs] 里（查过栅格化失败才释放）
   Future<({ui.Image image, ui.Image? covO})> _renderRect(TileRect p, Stroke stroke) =>
       collectingDeferredPasses(
-        debugSkipKeptCheck || debugSkipFrameInputs ? null : _frameInputs,
+        !_checksKept || debugSkipFrameInputs ? null : _frameInputs,
         () => _renderRectIn(p, stroke),
       );
 
@@ -1225,7 +1225,18 @@ final class LiveSession {
   /// `isRasterizationFailure`）：会话手里的底图不可信了，之后的 [update] / [commit] 都抛它
   Object? _failure;
 
-  /// 性能脚本：不查留下来的图（量这项核对的代价：同一个包里开 / 关交替）。**开着时失败的图会留下来**，只给测量用
+  /// 留下来的图没有另存过的那条路上（Impeller）查不查栅格化失败。**默认不查**（2026-12-01 定的）：那里引擎不报失败，
+  /// 要读回一张探针图才查得出来（`verifyDeferredPasses`），松手时等它让「画面上的文档包含这一笔」晚两帧上下——手机上
+  /// 1:1 连着画的笔松手 → 上屏 p50 26–37 → 58–70 ms，单笔的松手 → 最终画面晚 20–50 ms（涂抹中没有代价）。不查时那里
+  /// 失败的图会留下来、按内容键进缓存（已知的限制；要查又不晚，办法是先换上屏、核对完再进缓存）。Skia 上留下来的图
+  /// 另存时等过，总是查，不看这个开关。查失败的用例（设备套件的 `live` 组）自己打开；性能脚本用 `"s7KeptCheck"` 打开
+  static bool checkKeptOnImpeller = false;
+
+  /// 这一次查不查留下来的图（[_stage] / [_verifyAll]，连同画补丁时留不留中间图）
+  static bool get _checksKept => !debugSkipKeptCheck && (!deferredResultsNeedMark || checkKeptOnImpeller);
+
+  /// 性能脚本：哪一条路上都不查留下来的图（量这项核对的代价：同一个包里开 / 关交替）。**开着时失败的图会留下来**，
+  /// 只给测量用
   static bool debugSkipKeptCheck = false;
 
   /// 性能脚本：不留画补丁时的中间图（[_frameInputs]；量留着它们的代价）。**开着时中间图失败查不出来**，只给测量用
@@ -1239,13 +1250,14 @@ final class LiveSession {
   /// 每帧的 pass 都是不等的（`rasterizePass` 的 `deferred`）：失败不会自己报出来，而一张失败的图画进下一张时下一张并不
   /// 失败。所以留下来的图（定下来的底图 / 格子，松手时各个目标的整图和覆盖率）连同画进它们的图要查过才算数、画进去的
   /// 图查过才释放。栅格化任务执行过才查得出来：Skia 上留下来的图另存时等过，当场查；Impeller 上另存原样返回，而且引擎
-  /// 不在 `drawImage` 时报失败，要用 `verifyDeferredPasses`（等任务执行过、读回一张探针图）。每帧的补丁不在出它的那一帧查。
+  /// 不在 `drawImage` 时报失败，要用 `verifyDeferredPasses`（等任务执行过、读回一张探针图）——**这条路上默认不查**
+  /// （[checkKeptOnImpeller]），下面说的是打开之后的做法。每帧的补丁不在出它的那一帧查。
   ///
   /// 涂抹中定底图时：[kept] 和画进它们的 [inputs]（归这里了）记成一批，**不等**——核对完成时记下结果、放掉 [inputs]
   /// （[_verifyLater]），查出失败记在 [_failure] 里，下一次 [update] / [commit] 抛出来。等的话那一帧的结果赶不上它自己
   /// 那一帧。[kept] 是空的 = [inputs] 没有画进任何留下来的图，直接放掉
   void _stage(List<ui.Image> kept, List<ui.Image> inputs) {
-    if (debugSkipKeptCheck || kept.isEmpty) {
+    if (!_checksKept || kept.isEmpty) {
       for (final img in inputs) {
         img.dispose();
       }
@@ -1304,7 +1316,7 @@ final class LiveSession {
   /// 松手时要等的核对（留下来的图没有另存过的那条路上，Impeller）：记着的各批各自的那一次，加上对 [_pendingImages]
   /// 新排的一次。不等，交给 [_verifyAll] 等。当场查的那条路上（Skia）是空的
   List<Future<Object?>> _startReleaseChecks(List<ui.Image> kept) => [
-    if (deferredResultsNeedMark && !debugSkipKeptCheck) ...[
+    if (deferredResultsNeedMark && _checksKept) ...[
       for (final batch in _unverified) ?batch.check,
       verifyDeferredPasses(_pendingImages(kept)),
     ],
@@ -1314,7 +1326,7 @@ final class LiveSession {
   /// 核对（[kept] 都在里面），这里等它们——**松手时的这一次等是这项核对唯一让调用方等的地方**；是空的（Skia：留下来的
   /// 图另存时等过）就当场查
   Future<void> _verifyAll(List<ui.Image> kept, List<Future<Object?>> checks) async {
-    if (debugSkipKeptCheck) return;
+    if (!_checksKept) return;
     if (checks.isEmpty) {
       for (final batch in List.of(_unverified)) {
         _checkBatch(batch);
