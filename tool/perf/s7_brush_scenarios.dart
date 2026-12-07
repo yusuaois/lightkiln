@@ -376,11 +376,12 @@ final int _s7ReadyStrokes = (_cfg['s7ReadyStrokes'] as int?) ?? 8;
 
 /// 备好的笔，每份 [count] 笔（2026-12-07 起；之前每份一笔，一个样本定不了「第一帧 ≤ 50 ms」这一行）。
 ///
-/// 每一笔都是：等「备好」成立并稳住两帧 → 落笔 → 画完 → 等最终画面上屏。**第 1 笔与原来的单笔完全一样**（同一条路径、
-/// 同样的等法），这一行原有的字段（`downToFirstHintFrameMs`、`during`、`ms`、`work`……）仍是它的数，旧的出表脚本照常读；
-/// 它留在文档里。**第 2 笔起走同一条路径、量完撤销**（撤之前先等这一笔之后的备料做完）：每一笔落笔时的文档都是
-/// 「原来的 + 第 1 笔」，画的地方、碰到的 tile、每帧重画的范围都相同，各笔之间只差先后；场景结束时文档与原来的单笔
-/// 之后相同（多一条可以重做的记录，下一个场景的第一次提交就没了），后面的场景看到的文档不变。
+/// 每一笔都是：等「备好」成立并稳住两帧 → 落笔 → 画完 → 等最终画面上屏。**第 1 笔与原来的单笔完全一样**（同样的等法、
+/// 同一条路径），这一行原有的字段（`downToFirstHintFrameMs`、`during`、`ms`、`work`、帧的统计……）仍是它的数，旧的出表
+/// 脚本照常读。**每一笔量完就撤销、再画下一笔，只有最后一笔留在文档里**（撤之前先等这一笔之后的备料做完）：各笔走同一条
+/// 路径，落笔时的文档都是原来的那一份，画的地方、碰到的 tile、每帧重画的范围都相同；第 2 笔起前面都是「撤销 → 重新备好」，
+/// 各笔之间只差先后。场景结束时文档是「原来的 + 这一笔」、历史里多一条——与原来的单笔之后相同，后面的场景看到的不变。
+/// （留第 1 笔、撤后面的也试过：第 2 笔前面没有撤销，它落下时已经空闲了两秒、预加载正在交活，与另外几笔不是一种情形。）
 ///
 /// 合起来的数在 `readyStrokes` 里：各笔的第一帧（落笔 → 第一帧真实结果上屏）、头 6 个事件的延迟、落笔时备好了没有、
 /// 视口在忙什么（备料 / 预加载 / 晋升）、落笔前 100 ms 里交了多少 GPU 的活、落笔距各种空闲任务上一次开始 / 做完多久；
@@ -397,15 +398,32 @@ Future<Map<String, Object?>> s7ReadyStrokes({required String suffix, int? count}
   final a = arm;
   if (a == null) return first;
   final rows = [first];
+  // 每一笔之后撤掉了没有（最后一笔留着：null）
+  final undone = <bool?>[];
   try {
     for (var k = 1; k < total; k++) {
-      rows.add(await _strokeOnce(S7Tool.local, a, seconds: 2, span: 0.7, waitReady: true, pointer: 70 + k, undoAfter: true));
+      undone.add(rows.last['strokeCommitted'] == true && await _undoLocalStroke(a.local!));
+      rows.add(await _strokeOnce(S7Tool.local, a, seconds: 2, span: 0.7, waitReady: true, pointer: 70 + k));
     }
+    undone.add(null);
   } finally {
     _disarmTool(a.toolBefore);
   }
   await sleep(1200);
-  return {...first, 'readyStrokes': _readySummary(rows)};
+  return {...first, 'readyStrokes': {..._readySummary(rows), 'undoneAfter': undone}};
+}
+
+/// 撤掉刚画的那一笔：先等它之后的备料做完，撤销，等画面回到没有它的文档。返回文档里是不是少了这一笔
+Future<bool> _undoLocalStroke(NodeId local) async {
+  final vpn = c.read(viewportRenderProvider.notifier);
+  await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000);
+  final n = _localStrokes(c.read(documentProvider).doc, local);
+  c.read(documentProvider.notifier).undo();
+  final ok = _localStrokes(c.read(documentProvider).doc, local) == n - 1;
+  await _whenShown((d) => _localStrokes(d, local) == n - 1, timeoutMs: 30000);
+  if (tileState(c).tiles.isNotEmpty) await waitFor(_hiResReady, timeoutMs: 30000);
+  await frames(2);
+  return ok;
 }
 
 double? _median(Iterable<double> values) {
@@ -444,7 +462,6 @@ Map<String, Object?> _readySummary(List<Map<String, Object?>> rows) {
     'sinceJobMs': col('sinceJobMs'),
     'eventsAroundDown': col('eventsAroundDown'),
     'upToFinalOnScreenMs': col('upToFinalOnScreenMs'), 'promotionMs': col('promotionMs'),
-    'undone': col('undone'),
   };
 }
 
@@ -455,7 +472,6 @@ Future<Map<String, Object?>> _strokeOnce(
   required double span,
   required bool waitReady,
   int pointer = 7,
-  bool undoAfter = false,
 }) async {
   int? readyWaitMs;
   if (waitReady) {
@@ -575,7 +591,7 @@ Future<Map<String, Object?>> _strokeOnce(
     if (ms <= 0) sinceJob[e.$1.split(' ').first] = (-ms).round();
     if (ms >= -3000 && ms <= 300) around.add('${e.$1}@${ms.toStringAsFixed(1)}');
   }
-  final row = <String, Object?>{
+  return {
     'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed, 'armWaitMs': _s7ArmWaitMs,
     'waitReady': waitReady, 'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
     'busyAtDown': busyAtDown, 'activeTasksAtDown': tasksAtDown,
@@ -637,20 +653,6 @@ Future<Map<String, Object?>> _strokeOnce(
     'workDuring': workBetween(synth.down, up),
     'maskSkips': vpn.debugMaskSkips - skips0,
   };
-  if (undoAfter) {
-    // 量完撤掉：先等这一笔之后的备料做完（下一笔、后面的场景都从「原来的文档、备好」开始）
-    await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000);
-    var undone = false;
-    if (committed && tool == S7Tool.local) {
-      c.read(documentProvider.notifier).undo();
-      undone = _localStrokes(c.read(documentProvider).doc, local!) == before;
-      await _whenShown((d) => _localStrokes(d, local) == before, timeoutMs: 30000);
-      if (tileState(c).tiles.isNotEmpty) await waitFor(_hiResReady, timeoutMs: 30000);
-      await frames(2);
-    }
-    row['undone'] = undone;
-  }
-  return row;
 }
 
 // ── 松手的探针：松手 → 晋升换进画面这一段，逐帧记画面上有没有这一笔 ──
