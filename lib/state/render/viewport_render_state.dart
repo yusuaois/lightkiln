@@ -116,6 +116,10 @@ class _LiveSlot {
   /// 开会话（开不了时结果是 null）；开好了的那一个
   late Future<LiveSession?> session;
   LiveSession? ready;
+
+  /// 会话在检查点上给谁让路（它的请求的 `pause` 问的就是这个）：开会话、落笔前备检查点时是那一次在调度器里的登记，
+  /// 别的时候为 null（落笔之后会话在最上面一档，不让）
+  Future<void>? Function()? pause;
 }
 
 /// 一笔的会话们：同一个放法、同一份文档
@@ -140,6 +144,16 @@ class _LiveGroup {
   }
 
   bool cancelled = false;
+
+  /// 落笔前的检查点备料正在做（`ViewportRenderNotifier._armCheckpoints`）
+  bool preparing = false;
+
+  /// 检查点上让路的那个 future，落笔了（[hurry]）就不再等：停在那里的备料是这一笔马上要用的
+  Future<void>? pauseOn(RenderTicket ticket) {
+    if (urgent) return null;
+    final wait = ticket.pause();
+    return wait == null ? null : Future.any([wait, hurried]);
+  }
 
   /// 放弃 / 用完：还在开的开完就关
   void close() {
@@ -2053,6 +2067,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _lastLiveStroke = null;
     _liveRetarget.cancel();
     _dropLiveGroup(keepDisplay: true);
+    _releaseCheckpoints();
     // 画面上的都是上一张图的，连同正在晋升的那一笔的最后一帧
     _clearLiveDisplay(force: true);
     // 正在晋升的那一笔是上一张图的：它的结果不换进画面，覆盖率也不再存回去
@@ -2401,6 +2416,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   void _armLive() {
     if (_disposed || _strokeIntent != null || _promoting != null) return;
     final intent = _armIntent;
+    // 画笔工具收起来了：检查点不再留着
+    if (intent == null) _releaseCheckpoints();
     final spec = intent == null ? null : _liveSpec(intent, settledOnly: true);
     if (spec == null) {
       _dropLiveGroup();
@@ -2456,6 +2473,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 要替它等。涂抹中这期间旧的会话接着出（新露出来的 tile 上暂时没有这一笔）
   void _liveViewChanged() {
     if (_armIntent == null && _strokeIntent == null) return;
+    // 留着的检查点是原来那些目标的：视口一动就撤，它们照常按远近、新旧淘汰；停稳之后新的会话按新的目标再留
+    _releaseCheckpoints();
     _liveRetarget.run(kViewSettle, _restartLive);
   }
 
@@ -2575,6 +2594,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (g.cancelled || _disposed) return null;
       }
       _selEvent('open');
+      slot.pause = () => g.pauseOn(ticket);
       final session = await _executorFor(spec.shaders).beginLive(
         DocRenderRequest(
           document: g.doc,
@@ -2583,7 +2603,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           source: CanonicalSource(s.src, g.doc.source),
           outputLod: s.lod,
           isCancelled: () => g.cancelled || _disposed,
-          pause: () => g.urgent ? null : ticket.pause(),
+          pause: () => slot.pause?.call(),
         ),
         apply: g.intent.placement.apply,
         targets: [for (final t in s.targets) LiveTarget(t.rect, image: t.image, key: t.key)],
@@ -2592,7 +2612,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         session.cancel();
         return null;
       }
-      return slot.ready = session;
+      slot.ready = session;
+      // 各个目标的检查点在缓存里留着（会话重开时只从缓存取），缺的趁空闲备上
+      _holdCheckpoints(slot, session);
+      scheduleMicrotask(_armCheckpoints);
+      return session;
     } on DocRenderCancelled {
       return null;
     } catch (e) {
@@ -2601,9 +2625,77 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       return null;
     } finally {
       s.dispose();
+      slot.pause = null;
       ticket.end();
       _liveWork--;
     }
+  }
+
+  // ── 画笔工具指着时：会话各个目标的检查点（`warp` 之后的图、别的组件在输出空间的覆盖率）──
+  //
+  // 落笔的第一帧要它们都在手上（`LiveSession.readyToStart`），而会话只从缓存取。两件事：
+  // - **缺的趁空闲备上**（[_armCheckpoints]）：缓存挤的时候它们被淘汰了；平移到预加载过的 tile 上时那一圈只存了最终
+  //   结果。排在选中的局部调整的覆盖率备料之后（先有覆盖率），整图预览那一档；落笔时不取消，改成不让路接着做完——
+  //   那一笔本来就要它们，这期间画面上是笔迹。
+  // - **备好之后在缓存里留着**（[_holdCheckpoints]，`TileCache.holdEntries`）：会话每一笔之后、视口停稳之后都重开，
+  //   重开时再取。不留的话缓存挤的时候每次重开都要现算。视口一动就撤（那些条目照常按远近、新旧淘汰：平移回去
+  //   只要最终 tile），停稳之后新的会话按新的目标再留；画笔工具收起来、换图也撤。
+
+  static const _kViewCkHold = #viewportCheckpointHold;
+  static const _kMaskCkHold = #maskCheckpointHold;
+
+  void _holdCheckpoints(_LiveSlot slot, LiveSession session) {
+    ref.read(renderCacheProvider).holdEntries(slot.isMask ? _kMaskCkHold : _kViewCkHold, session.checkpointKeys);
+  }
+
+  void _releaseCheckpoints() {
+    final cache = ref.read(renderCacheProvider);
+    cache.releaseEntryHold(_kViewCkHold);
+    cache.releaseEntryHold(_kMaskCkHold);
+  }
+
+  /// 测试：落笔前的检查点备料开始了几次
+  @visibleForTesting
+  int debugCheckpointJobs = 0;
+
+  /// 备好的会话还缺检查点：趁空闲现算（见上面的说明）。可以反复调用：在画、在晋升、会话还在开、选中的覆盖率
+  /// 还在备、已经在做时什么都不做——这些结束的时候都会再来
+  void _armCheckpoints() {
+    final g = _liveGroup;
+    if (_disposed || g == null || g.cancelled || g.preparing) return;
+    if (_strokeIntent != null || _promoting != null || _selBusy > 0) return;
+    final slots = [g.effect, ?g.mask];
+    if (slots.any((s) => s.ready == null)) return;
+    if (!slots.any((s) => s.ready!.debugUnpinnedTargets > 0)) return;
+    g.preparing = true;
+    debugCheckpointJobs++;
+    _liveWork++;
+    _selEvent('ckstart');
+    final ticket = _scheduler.begin(RenderLane.preview);
+    () async {
+      try {
+        // 先排队：可见的一批刚到齐时叫起来的，等显示那一批的帧走了再开始。落笔了就不排了
+        for (var wait = g.pauseOn(ticket); wait != null; wait = g.pauseOn(ticket)) {
+          await wait;
+        }
+        for (final slot in slots) {
+          if (g.cancelled || _disposed) break;
+          slot.pause = () => g.pauseOn(ticket);
+          try {
+            await slot.ready!.prepareAhead();
+          } finally {
+            slot.pause = null;
+          }
+        }
+        if (!g.cancelled && !_disposed) _selEvent('ckdone');
+      } finally {
+        ticket.end();
+        _liveWork--;
+        g.preparing = false;
+        // 备的时候落笔了：这一笔在等它（画面上是笔迹）。没有新的点时自己补一帧，换成真实结果
+        if (!_disposed && identical(_liveGroup, g) && _strokeIntent != null && !_strokeReal) _replayLive();
+      }
+    }();
   }
 
   // ── 预加载 ──
@@ -2744,6 +2836,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             if (!_disposed) _armSelectedCoverage();
           }
         }
+        // 覆盖率备完了：会话还缺的检查点接着备
+        if (!_disposed && _selBusy == 0) _armCheckpoints();
       }
     }();
   }

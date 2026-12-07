@@ -133,6 +133,9 @@ class _LiveTarget {
   /// 检查点备好了
   bool pinned = false;
 
+  /// 检查点在缓存里的键（[LiveSession._pin] 记的；没有缓存时是空的）
+  List<(CacheKind, int)> keys = const [];
+
   /// 这一笔所在的组件在输出空间的覆盖率（盖住 [rectH]）：落笔前的并上已经并进去的补丁。null 且 [covKnown] =
   /// 落笔前处处为 0（还没有建图）；![covKnown] = 不知道落笔前的（不晋升）
   ui.Image? covUnder;
@@ -341,11 +344,36 @@ final class LiveSession {
 
   // ── 落笔前 ──
 
+  /// 检查点里要不要 `warp` 之后的图：蒙版显示又没有明亮度范围时不读它
+  static bool _needsWarped(_Prepared live) {
+    final maskTap = live.tap.kind == DocTapKind.mask ? live.tap.local : null;
+    final nodes = live.nodes;
+    final maskHasRange = maskTap != null && nodes.any((n) => n is RangeMaskNode && n.local == maskTap);
+    return nodes.any((n) => n is GeometryWarpNode) && (maskTap == null || maskHasRange);
+  }
+
+  /// 目标 [t] 的检查点里要哪些组件的覆盖率：蒙版显示时只有那一个局部调整的；出效果时去掉处处为 0 的局部调整的。
+  /// 这一笔所在的组件每帧现算，不在里面
+  static List<CoverageWarpNode> _wantedCoverage(_Prepared live, CoverageWarpNode? liveNode, _LiveTarget t) {
+    final maskTap = live.tap.kind == DocTapKind.mask ? live.tap.local : null;
+    return [
+      for (final n in live.nodes)
+        if (n is CoverageWarpNode &&
+            !identical(n, liveNode) &&
+            (maskTap == null
+                ? (n.local == liveNode?.local || !live.run.maskIsZeroOn(n.local, t.rectH))
+                : n.local == maskTap))
+          n,
+    ];
+  }
+
   /// [LiveSession] 的检查点：目标 [t] 外扩 halo 的矩形上 `warp` 之后的图、别的组件在输出空间的覆盖率。先从缓存取；
   /// 缺的在落笔前的文档的执行状态上现算（照常等、照常放进缓存）
   ///
   /// [cacheOnly]：只从缓存取；缺的不现算，目标留着没备好（开会话时：平移之后 tile 都还没画出来，现算就是一整批
   /// tile 的活，会话开出来之前一帧都出不了。缺的由后台的备料现算，这期间画面显示笔迹，7b 第四段）
+  ///
+  /// [canonReady]：规范层里这个目标要读的那一块已经由调用方备好了（几个目标合起来的一块，[_pinMissing]）
   ///
   /// 返回 true = 现算了东西（[base] 的执行状态里留下了这一次用过的图，见 [_dropPrepLeftovers]）
   static Future<bool> _pin(
@@ -354,27 +382,18 @@ final class LiveSession {
     CoverageWarpNode? liveNode,
     _LiveTarget t, {
     bool cacheOnly = false,
+    bool canonReady = false,
   }) async {
-    final run = base.run, lrun = live.run;
-    final layer = lrun._outputLayer;
-    final maskTap = live.tap.kind == DocTapKind.mask ? live.tap.local : null;
-    final nodes = live.nodes;
-    final maskHasRange = maskTap != null && nodes.any((n) => n is RangeMaskNode && n.local == maskTap);
-    final needWarped =
-        nodes.any((n) => n is GeometryWarpNode) && (maskTap == null || maskHasRange);
-    // 要哪些组件的覆盖率：蒙版显示时只有那一个局部调整的；出效果时去掉处处为 0 的局部调整的。这一笔所在的组件
-    // 每帧现算，不在这里
-    final wanted = <CoverageWarpNode>[
-      for (final n in nodes)
-        if (n is CoverageWarpNode &&
-            !identical(n, liveNode) &&
-            (maskTap == null
-                ? (n.local == liveNode?.local || !lrun.maskIsZeroOn(n.local, t.rectH))
-                : n.local == maskTap))
-          n,
-    ];
+    final run = base.run;
+    final layer = live.run._outputLayer;
+    final needWarped = _needsWarped(live);
+    final wanted = _wantedCoverage(live, liveNode, t);
     // 键按落笔前的文档算：这些东西与这一笔无关，两份文档的键相同
     if (run.checkpoints) {
+      t.keys = [
+        if (needWarped) (CacheKind.warped, run.keys.warpedKey(t.rectH)),
+        for (final n in wanted) (CacheKind.mask, run.keys.covOKey(n.component, t.rectH)),
+      ];
       if (needWarped) t.warped ??= run.fetch(CacheKind.warped, run.keys.warpedKey(t.rectH));
       for (final n in wanted) {
         final hit = t.covO[n] ?? run.fetch(CacheKind.mask, run.keys.covOKey(n.component, t.rectH));
@@ -390,7 +409,7 @@ final class LiveSession {
       final rr = _RectRun(run, t.rectH, whole: whole, needDeveloped: false);
       try {
         if (needWarped && t.warped == null) {
-          await run.prepareCanonRegion(base.nodes, [t.rect], layer);
+          if (!canonReady) await run.prepareCanonRegion(base.nodes, [t.rect], layer);
           final warp = base.nodes.whereType<GeometryWarpNode>().first;
           await run.step();
           await rr.exec(warp);
@@ -421,6 +440,58 @@ final class LiveSession {
   /// 了；这个执行状态留到会话结束，留在它里面的图不算在缓存的预算里（一个目标一份，手机上可见 9 个 tile、平板 16 个）。
   /// 整批备完才放，不是一个目标放一次：读整幅覆盖率的几个目标合用备忘里的那一份
   void _dropPrepLeftovers() => _base.run.endBatch();
+
+  /// 检查点还没备好的目标一起备（落笔前的备料、落笔后的备料、等着出一帧的 [_update] 共用）。先各自从缓存取；还缺
+  /// 的合成一批算：规范层里它们合起来要读的那一块只拼一次，每个局部调整的画笔覆盖率在它们合起来要读的区域上只
+  /// 光栅化一次（`_Run.groupCoverage`）。一个目标一块地备，一笔要在它碰到的每个目标的区域里各画一次——平板上
+  /// 16 个目标缺 8 个时落笔后现算 1.1 s，画的笔数是合起来画的三四倍。结果与一个一个备逐位相同：覆盖率的每一块
+  /// 只由与它相交的笔画决定，`warp` 按层的像素取样（按 tile 渲染靠的就是这两条）。
+  ///
+  /// 返回最后算出来的一张检查点（会话拿着的那一份；没有现算时为 null）
+  Future<ui.Image?> _pinMissing() async {
+    final missing = <_LiveTarget>[];
+    for (final t in _targets) {
+      if (t.pinned) continue;
+      await _pin(_base, _live, _liveNode, t, cacheOnly: true);
+      if (!t.pinned) missing.add(t);
+    }
+    if (missing.isEmpty || _closed) return null;
+    final run = _base.run;
+    var canonReady = false;
+    if (missing.length > 1 && run.checkpoints) {
+      final byLocal = <NodeId, List<TileRect>>{};
+      for (final t in missing) {
+        for (final n in _wantedCoverage(_live, _liveNode, t)) {
+          if (n.component is BrushComponent && !t.covO.containsKey(n)) (byLocal[n.local] ??= []).add(t.rectH);
+        }
+      }
+      byLocal.forEach(run.groupCoverage);
+      final warp = _needsWarped(_live) ? [for (final t in missing) if (t.warped == null) t.rect] : const <TileRect>[];
+      if (warp.length > 1) {
+        await run.step();
+        await run.prepareCanonRegion(_base.nodes, warp, _layer);
+        canonReady = true;
+      }
+    }
+    ui.Image? last;
+    try {
+      for (final t in missing) {
+        if (_closed) break;
+        if (await _pin(_base, _live, _liveNode, t, canonReady: canonReady)) last = t.warped ?? t.covO.values.lastOrNull ?? last;
+      }
+    } finally {
+      _dropPrepLeftovers();
+    }
+    return last;
+  }
+
+  /// 各个目标的检查点在缓存里的键（没有缓存、这一笔不影响这个截断点时是空的）：画笔工具指着时调用方让缓存留着
+  /// 它们（`TileCache.holdEntries`）——会话重开时只从缓存取
+  List<(CacheKind, int)> get checkpointKeys => [for (final t in _targets) ...t.keys];
+
+  /// 测试 / 性能脚本：检查点还没备好的目标有几个、一共几个目标
+  int get debugUnpinnedTargets => affects ? _targets.where((t) => !t.pinned).length : 0;
+  int get debugTargets => _targets.length;
 
   // ── 每一帧 ──
 
@@ -478,12 +549,16 @@ final class LiveSession {
       return LiveOverlay.notReady;
     }
     final run = _run;
-    var pinnedNow = false;
-    for (final t in _targets) {
+    // 走到这里还有目标没备好检查点（松手时补帧、测试里等着出一帧）：这里备。落笔前的备料正在做的话先等它——两边
+    // 用的是同一个执行状态
+    while (_preparing != null) {
+      await _preparing;
       if (_closed) return null;
-      if (!t.pinned && await _pin(_base, _live, _liveNode, t)) pinnedNow = true;
     }
-    if (pinnedNow) _dropPrepLeftovers();
+    if (_targets.any((t) => !t.pinned)) {
+      await _pinMissing();
+      if (_closed) return null;
+    }
     final fresh = [for (final t in _targets) if (t.underlay == null) t];
     // 这一帧规范层上要重画的那一块（整像素，规范层的像素网格）
     final dirty = _liveNode == null ? null : _tracker.advance(stroke, all: _resync);
@@ -657,6 +732,20 @@ final class LiveSession {
   /// 队列的话，那一帧要排在它们后面。返回备完的 future
   Future<void> prepare(Stroke stroke) {
     if (_closed || _realShown) return Future.value();
+    return _startPrepare(stroke);
+  }
+
+  /// **落笔之前**在后台把还缺的检查点备好（[DocRenderExecutor.beginLive] 只从缓存取：缓存挤的时候被淘汰了；平移到
+  /// 预加载过的 tile 上，那一圈只存了最终结果）。会话开出来之后、空闲时由调用方叫；都在手上、已经在备时什么都不做。
+  /// 备的时候 [readyToStart] 不成立；这期间落笔，那一笔先出笔迹，备完接着用（[prepare] 交出的就是这一次）。
+  /// 请求的 `pause` / `isCancelled` 照常起作用。现算了东西时等 GPU 把它们做完才算备完：Impeller 上 pass 返回时
+  /// 只是提交了，不等的话「备好」成立的那一刻它们还排在 GPU 上，落笔的第一帧排在后面
+  Future<void> prepareAhead() {
+    if (_closed || _realShown || !affects || !_targets.any((t) => !t.pinned)) return Future.value();
+    return _startPrepare(null);
+  }
+
+  Future<void> _startPrepare(Stroke? stroke) {
     final have = _preparing;
     if (have != null) return have;
     final mine = _whileOpen(() => _prepare(stroke));
@@ -674,17 +763,19 @@ final class LiveSession {
   bool get prepareFailed => _prepareFailed;
   bool _prepareFailed = false;
 
-  Future<void> _prepare(Stroke stroke) async {
+  /// [stroke] 为 null：落笔之前的备料（[prepareAhead]），只备检查点
+  Future<void> _prepare(Stroke? stroke) async {
     _prepareFailed = false;
     try {
       final gate = debugBeforePrepare;
       if (gate != null) await gate();
-      var pinnedNow = false;
-      for (final t in _targets) {
-        if (_closed) return;
-        if (!t.pinned && await _pin(_base, _live, _liveNode, t)) pinnedNow = true;
+      if (_closed) return;
+      final last = await _pinMissing();
+      if (_closed) return;
+      if (stroke == null) {
+        if (last != null) await GpuPacer.whenDone(last);
+        return;
       }
-      if (pinnedNow) _dropPrepLeftovers();
       final comp = _baseComp;
       if (_liveNode != null && comp != null && comp.strokes.isNotEmpty) {
         final pending = _storing[_ex];

@@ -1751,6 +1751,82 @@ void main() {
         expect(DocRenderExecutor.debugLiveSessions, 0);
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('落笔之前的备料（prepareAhead）：缺检查点的目标合成一批现算、放进缓存，备完算备好；之后每帧 ≡ 冷渲染，晋升照常', () async {
+      for (final (name, docName, lod) in [('全都有，tile L1', 'rich', 1), ('旋转 + 拉直 + 裁剪，tile L0', 'crop', 0)]) {
+        final base = docName == 'rich' ? rich() : withLocals(docName);
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+        final screen = _Screen({});
+        final tiles = await tilesOf(ex, base, lod, layer.tiles);
+        for (final e in tiles.entries) {
+          screen.targets[layer.rectOf(e.key)] = e.value.image;
+        }
+        final rects = screen.targets.keys.toList();
+        expect(rects.length, greaterThan(2), reason: '要有几个目标（$name）');
+        await ex.prewarmCoverage(req(base, lod), layer.tiles, _local);
+        // 缓存挤过：各个目标的检查点都不在了
+        cache.clearKind(CacheKind.warped);
+        cache.clearKind(CacheKind.mask);
+        final session = await ex.beginLive(
+          req(base, lod),
+          apply: _into(),
+          targets: [for (final r in rects) LiveTarget(r, image: screen.targets[r])],
+        );
+        final stroke = _walk(71, Vec2(cx - 80, cy - 20), points: 48);
+        try {
+          expect(session.debugUnpinnedTargets, rects.length, reason: name);
+          expect(session.readyToStart, isFalse, reason: name);
+          final keys = session.checkpointKeys;
+          expect(keys, isNotEmpty, reason: name);
+          expect(keys.any((k) => cache.contains(k.$1, k.$2)), isFalse, reason: '检查点都不在缓存里（$name）');
+          final warps = ex.debugNodeRuns[DocNodeKind.geometryWarp] ?? 0;
+          final p = session.prepareAhead();
+          expect(session.preparing, isTrue);
+          expect(session.readyToStart, isFalse, reason: '还在备（$name）');
+          expect(identical(session.prepareAhead(), p), isTrue, reason: '在备时不重复备');
+          expect(identical(session.prepare(_prefix(stroke, 1)), p), isTrue, reason: '这时落笔：等的就是这一次（$name）');
+          await p;
+          expect(session.debugUnpinnedTargets, 0, reason: name);
+          expect(session.readyToStart, isTrue, reason: '备完算备好（$name）');
+          expect((ex.debugNodeRuns[DocNodeKind.geometryWarp] ?? 0) - warps, rects.length, reason: '每个目标 warp 一次（$name）');
+          expect(keys.every((k) => cache.contains(k.$1, k.$2)), isTrue, reason: '现算的检查点都进了缓存（$name）');
+          expect(session.debugRunLeftovers, 0, reason: '备完之后执行状态里不留这一批的图（$name）');
+          await session.prepareAhead();
+          expect((ex.debugNodeRuns[DocNodeKind.geometryWarp] ?? 0) - warps, rects.length, reason: '都在手上：不再备（$name）');
+          // 备好 ⇒ 第一帧就是真实结果；检查点是合成一批算的，画面照样 ≡ 冷渲染
+          for (final n in [1, 9, 24, 48]) {
+            final o = await session.update(_prefix(stroke, n));
+            expect(o?.pending ?? false, isFalse, reason: '前 $n 个点（$name）');
+            screen.show(o);
+            expectSame(await screen.pixels(), await cold(_into()(base, _prefix(stroke, n)), lod, rects), '前 $n 个点（$name）');
+          }
+          expect(session.debugPendingFrames, 0, reason: name);
+          final fin = _committed(stroke);
+          final promo = await session.commit(fin);
+          await promo.coverageStored;
+          final want = await cold(_into()(base, fin), lod, rects);
+          for (final e in promo.finals.entries) {
+            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '晋升的 ${e.key}（$name）');
+          }
+          promo.dispose();
+          // 再开的会话：检查点从缓存取，不用备
+          final again = await ex.beginLive(
+            req(_into()(base, fin), lod),
+            apply: _into(),
+            targets: [for (final r in rects) LiveTarget(r)],
+          );
+          expect(again.debugUnpinnedTargets, 0, reason: '检查点在缓存里（$name）');
+          again.cancel();
+        } finally {
+          session.cancel();
+          screen.dispose();
+          cache.clear();
+        }
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
   });
 
   test('透视文档的 PerspectiveParams 在样例里（核对用到的几何确实不是恒等）', () {

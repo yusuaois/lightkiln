@@ -777,6 +777,57 @@ void main() {
     expect(c.bytes, 16 * _kb);
   });
 
+  test('画笔工具指着时留着的检查点（holdEntries）：最后淘汰，之后放进来的也算；换一组、撤掉之后回到普通条目', () {
+    // 16 个 tile 的预算（一个 1 KB）
+    final c = TileCache(budgetBytes: 16 * _kb, availableMemory: () => null);
+    const slot = #view, other = #mask;
+    for (var i = 0; i < 4; i++) {
+      c.put(CacheKind.warped, i, _tile());
+    }
+    // 0、1 在缓存里，9 还不在
+    c.holdEntries(slot, const [(CacheKind.warped, 0), (CacheKind.warped, 1), (CacheKind.mask, 9)]);
+    expect(c.priorityOf(CacheKind.warped, 0), CachePriority.pinned);
+    expect(c.priorityOf(CacheKind.warped, 2), CachePriority.normal);
+    expect(c.heldEntryBytes, 2 * _kb);
+    // 之后才放进来的（拖动途中算的也一样）：放进来就是留着的那一级
+    c.put(CacheKind.mask, 9, _tile(), priority: CachePriority.transient);
+    expect(c.priorityOf(CacheKind.mask, 9), CachePriority.pinned);
+    expect(c.heldEntryBytes, 3 * _kb);
+    // 缓存挤：放进两倍预算那么多的条目，留着的一个都不少（它们是最久没用的）
+    for (var i = 100; i < 132; i++) {
+      c.put(CacheKind.finalTile, i, _tile());
+    }
+    expect(c.bytes, lessThanOrEqualTo(16 * _kb));
+    for (final k in const [(CacheKind.warped, 0), (CacheKind.warped, 1), (CacheKind.mask, 9)]) {
+      expect(c.contains(k.$1, k.$2), isTrue, reason: '$k 应当留着');
+    }
+    expect(c.contains(CacheKind.warped, 2), isFalse, reason: '没有留着的照常淘汰');
+    // 另一个槽也留着 1：第一个槽换成别的一组之后，1 还留着，0 回到普通条目
+    c.holdEntries(other, const [(CacheKind.warped, 1)]);
+    c.holdEntries(slot, const [(CacheKind.mask, 9)]);
+    expect(c.priorityOf(CacheKind.warped, 0), CachePriority.normal);
+    expect(c.priorityOf(CacheKind.warped, 1), CachePriority.pinned);
+    expect(c.priorityOf(CacheKind.mask, 9), CachePriority.pinned);
+    // 撤掉：都回到普通条目，照常淘汰（它们最久没用，先走）
+    c.releaseEntryHold(slot);
+    c.releaseEntryHold(other);
+    expect(c.debugHeldEntries, isEmpty);
+    expect(c.priorityOf(CacheKind.warped, 1), CachePriority.normal);
+    expect(c.priorityOf(CacheKind.mask, 9), CachePriority.normal);
+    for (var i = 200; i < 216; i++) {
+      c.put(CacheKind.finalTile, i, _tile());
+    }
+    expect(c.contains(CacheKind.warped, 0), isFalse);
+    expect(c.contains(CacheKind.warped, 1), isFalse);
+    expect(c.contains(CacheKind.mask, 9), isFalse);
+    // 清空不撤掉登记：之后再放进来的还是留着的那一级
+    c.holdEntries(slot, const [(CacheKind.warped, 5)]);
+    c.clear();
+    c.put(CacheKind.warped, 5, _tile());
+    expect(c.priorityOf(CacheKind.warped, 5), CachePriority.pinned);
+    c.clear();
+  });
+
   test('Android 的预算按设备内存分档：标称 8 GB 及以上 384 MB，其余（和读不到时）192 MB', () {
     const gb = 1 << 30;
     expect(TileCache.androidBudgetFor(null), 192 << 20);

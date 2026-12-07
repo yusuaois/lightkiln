@@ -718,7 +718,7 @@ class DocRenderExecutor {
   Future<void> prewarmCoverage(DocRenderRequest req, Iterable<TileId> tiles, NodeId local, {Object? holdSlot}) async {
     if (cache == null || !req.purpose.spec.tiles) return;
     final p = await _prepare(req, cache: cache);
-    final run = p.run;
+    final run = p.run..settleStored = true;
     try {
       final brushes = [
         for (final n in p.nodes)
@@ -1506,6 +1506,20 @@ class _Run {
   /// （`TileCache.put` / `get` 的 `guest`）
   bool guest = false;
 
+  /// 光栅化出来的画笔覆盖率等 GPU 做完才放进缓存（`DocRenderExecutor.prewarmCoverage`：落笔之前的备料）。
+  /// Impeller 上 pass 返回时命令只是提交了；实时会话按「缓存里有没有」判断备没备好，不等的话「备好」成立的那一刻
+  /// 几百笔的光栅化还在 GPU 上，落笔的第一帧排在它后面（手机 N = 1000 适应窗口量到过 84.6 ms）。等的是备料自己，
+  /// 没有人在等它。
+  ///
+  /// **只在这一次自己画了不少笔（[kSettleMinStrokes]）时等**。等一次是一次读回，一帧上下、GPU 上还有别的活时更久；
+  /// 连着画时每一笔之后的备料只补画那一笔，每次都等的话下一笔落下之前它做不完（手机上间隔 150 ms 连着画：落笔时
+  /// 备好的笔 10 笔里 3 笔 → 0 笔）。按「GPU 上积压多不多」定也不行：刚松手时晋升、补齐的活本来就积着
+  bool settleStored = false;
+
+  /// [settleStored]：上一次等过之后这个执行状态光栅化了多少笔；达到这么多才等
+  int _drawnSinceSettle = 0;
+  static const int kSettleMinStrokes = 32;
+
   /// 输出空间的 pass 不等提交（`rasterizePass` 的 `deferred`）：实时会话每帧执行节点用的那个执行状态
   /// （[LiveSession]）。这样的执行状态不往缓存里放东西（[storeIntermediates] 关着）
   bool deferPasses = false;
@@ -2085,6 +2099,28 @@ class _Run {
       }
       _covGroup[local] = union;
     }
+  }
+
+  /// [rects]（输出层的矩形，已经外扩 halo）都还要局部调整 [local] 的画笔覆盖率：它们要读的区域合成一块
+  /// （[planRects] 对一批 tile 做的事，同样的上限），这个局部调整的每个画笔组件在这一块上只光栅化一次。
+  /// 实时会话一次备几个目标的检查点时用（`LiveSession._pinMissing`）：一个目标一块的话，一笔在它碰到的每个目标的
+  /// 区域里各画一次。有矩形读整幅、合起来太大时不合（各用各的区域）
+  void groupCoverage(NodeId local, Iterable<TileRect> rects) {
+    _covGroup.remove(local);
+    TileRect? union;
+    for (final rect in rects) {
+      if (rect == _outputLayer) return;
+      final r = keys.coverageInput(rect);
+      if (r == null) continue;
+      union = union == null ? r : union.expandToInclude(r);
+    }
+    if (union == null ||
+        union.area > kWarpInputMaxPixels ||
+        union.width > kWarpInputMaxEdge ||
+        union.height > kWarpInputMaxEdge) {
+      return;
+    }
+    _covGroup[local] = union;
   }
 
   /// [tiles] 里还需要规范层的那些（`warp` 之后的图没有命中的）
@@ -3340,6 +3376,7 @@ class _Run {
     if (strokes.isNotEmpty) {
       ex.debugCoverageRegionsDrawn++;
       ex.debugStrokesDrawn += strokes.length;
+      _drawnSinceSettle += strokes.length;
     }
     // 几百笔的覆盖率按帧限量切成几段提交：段与段之间可以让路、取消
     return ex._raster.rasterize(canonFrame, strokes, base: base, region: rect.toRect(), checkpoint: step);
@@ -3354,6 +3391,11 @@ class _Run {
   ) async {
     // 缓存的覆盖率要留到以后的渲染：另存成独立的图，否则每次「接着画」都把之前的图一张张串在后面
     final img = await detachImage(image);
+    // 落笔前的备料：这一次自己光栅化了不少笔时，等 GPU 做完才放进缓存（见 [settleStored]）
+    if (settleStored && _drawnSinceSettle >= kSettleMinStrokes) {
+      _drawnSinceSettle = 0;
+      await GpuPacer.whenDone(img);
+    }
     final frameKey = contentKey(['covFrame', ...TileKeyer.frameKeyOf(canonFrame)]);
     final key = contentKey([
       'coverage',

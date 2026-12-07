@@ -358,7 +358,9 @@ final class TileCache {
       image.dispose();
       return false;
     }
-    _map[k] = _Entry(kind, key, image, size, priority, at, ++_clock);
+    // 画笔工具指着时留着的检查点（[holdEntries]）：放进来就是最后淘汰的一级
+    final kept = _heldEntries.isNotEmpty && _entryHeld(k) ? CachePriority.pinned : priority;
+    _map[k] = _Entry(kind, key, image, size, kept, at, ++_clock);
     _bytes += size;
     puts[kind] = putsOf(kind) + 1;
     return true;
@@ -723,6 +725,74 @@ final class TileCache {
     }
     return out;
   }
+
+  // ── 画笔工具指着时：实时会话各个目标的检查点留着 ──
+
+  /// 留着的条目：槽（视口的效果、蒙版提示各一个）→ 键。记的是键，不是条目：之后才放进来的也算
+  final _heldEntries = <Object, Set<(CacheKind, int)>>{};
+
+  /// [keys]（实时会话各个目标的检查点：`warp` 之后的图、别的组件在输出空间的覆盖率）按 [CachePriority.pinned]
+  /// 留着，最后淘汰；现在不在缓存里的，放进来时就是这一级。[slot] 再给一次就换掉原来的一组（不再在里面的回到
+  /// 普通条目，照常按远近、新旧淘汰）；[releaseEntryHold] 撤掉。
+  ///
+  /// 为什么：这些条目只在画下一批 tile 时才算「刚用过」，缓存挤的时候排在最久没用的一头；会话重开（每一笔之后、
+  /// 视口停稳之后）又只从缓存取，取不到就要在落笔后现算——平板 1800×2880、384 MB：16 个可见 tile 里 8–15 个被淘汰，
+  /// 现算 0.5–1.1 s，这期间画面上只有笔迹。**让位的是其余所有条目**（照 [_evictFirst] 的顺序，这一级排在最后）：
+  /// 量到的是被 tile 盖住的基层的整层中间结果（整层的修饰结果、源图的层）。会话开着的时候它自己还拿着这些图，
+  /// 淘汰缓存里的条目并不省显存。内存硬下限照旧：清空时一起清掉
+  void holdEntries(Object slot, Iterable<(CacheKind, int)> keys) {
+    final next = keys.toSet();
+    final old = _heldEntries[slot];
+    if (next.isEmpty) {
+      _heldEntries.remove(slot);
+    } else {
+      _heldEntries[slot] = next;
+    }
+    for (final k in next) {
+      _map[k]?.priority = CachePriority.pinned;
+    }
+    if (old != null) _unhold(old.difference(next));
+  }
+
+  /// 撤掉 [slot] 的（null = 全部）[holdEntries]
+  void releaseEntryHold([Object? slot]) {
+    if (_heldEntries.isEmpty) return;
+    final gone = <(CacheKind, int)>{};
+    if (slot == null) {
+      for (final s in _heldEntries.values) {
+        gone.addAll(s);
+      }
+      _heldEntries.clear();
+    } else {
+      gone.addAll(_heldEntries.remove(slot) ?? const {});
+    }
+    _unhold(gone);
+  }
+
+  bool _entryHeld((CacheKind, int) k) => _heldEntries.values.any((s) => s.contains(k));
+
+  /// [keys] 不再由某个槽留着：没有别的槽留着的回到普通条目
+  void _unhold(Set<(CacheKind, int)> keys) {
+    for (final k in keys) {
+      final e = _map[k];
+      if (e != null && e.priority == CachePriority.pinned && !_entryHeld(k)) e.priority = CachePriority.normal;
+    }
+  }
+
+  /// [holdEntries] 留着的条目现在在缓存里的有多少字节（性能脚本报）、键（测试）
+  int get heldEntryBytes {
+    var n = 0;
+    final seen = <(CacheKind, int)>{};
+    for (final s in _heldEntries.values) {
+      for (final k in s) {
+        if (seen.add(k)) n += _map[k]?.bytes ?? 0;
+      }
+    }
+    return n;
+  }
+
+  @visibleForTesting
+  Set<(CacheKind, int)> get debugHeldEntries => {for (final s in _heldEntries.values) ...s};
 
   // ── 逐像素的层（降噪后的底图）：按区域存，按「包住」查 ──
 
