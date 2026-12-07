@@ -87,7 +87,7 @@ final class CoverageRegion {
 /// `toImageSync` 的图带着整条链的输入）。
 ///
 /// **预算**（§3.5.20 第 4 条）：标称字节（8 位 RGBA）。Windows 768 MB；Android 按设备内存 384 MB（标称 8 GB
-/// 及以上）或 192 MB（[androidBudgetFor]；离屏图实际占标称的 2 倍，S3）。Android 另有硬下限：系统可用内存低于 [stopBelowBytes] 时不再让缓存变大（放新的就要先淘汰同样多），
+/// 及以上）或 192 MB，标称 12 GB 及以上的大屏设备 768 MB（[androidBudgetFor]；离屏图实际占标称的 2 倍，S3）。Android 另有硬下限：系统可用内存低于 [stopBelowBytes] 时不再让缓存变大（放新的就要先淘汰同样多），
 /// 低于 [clearBelowBytes] 时清空。
 ///
 /// **淘汰顺序**：先按 [CachePriority]；同一级里先淘汰视口（[setFocus]）之外的 tile 的中间结果（`warp` 的结果、
@@ -110,22 +110,67 @@ final class TileCache {
   static int get defaultBudgetBytes =>
       debugDefaultBudgetBytes ?? (defaultTargetPlatform == TargetPlatform.android ? _androidBudget : 768 << 20);
 
-  /// Android 的预算按设备的物理内存分两档（2026-11-20 的决定，手机上量过）：标称 8 GB 及以上的设备 384 MB，
-  /// 其余 192 MB。离屏图在 Android 上实际占标称的 2 倍，384 MB 约多占 0.4 GB 显存；可用内存的硬下限
-  /// （[androidStopBelowBytes]、[androidClearBelowBytes]）两档都一样，内存紧的时候照样不再变大、清空
+  /// Android 的预算按设备分三档。离屏图在 Android 上实际占标称的 2 倍；可用内存的硬下限（[androidStopBelowBytes]、
+  /// [androidClearBelowBytes]）各档都一样，内存紧的时候照样不再变大、清空。
+  /// - 标称 8 GB 以下：192 MB；
+  /// - 标称 8 GB 及以上：384 MB（2026-11-20 的决定，手机上量过；约多占 0.4 GB 显存）；
+  /// - **标称 12 GB 及以上，而且屏幕的物理像素不少于 [androidWideScreenPixels]：768 MB**（2026-12-07，平板
+  ///   23046RP50C 上量的）。两个条件都要：屏幕大的设备上，适应窗口的基层细一层（输出 L1），文档要重采样时它读规范层
+  ///   L0，整层的修饰结果和源图的层各 92 MB，1:1 可见的 tile 是 16 个而不是 9 个——384 MB 时按住撤销每一步都要重画
+  ///   （p50 109–180 ms，10 步里画面只换 3–5 次），一份整幅的已提交覆盖率 114 MB 超过单个条目的上限，适应窗口时画笔
+  ///   永远备不好。768 MB 时按住撤销 35 ms、10 步换 10 次，适应窗口备得好；可用内存最少 2.6 GB。内存同样大、屏幕小的
+  ///   手机（2304FPN6DC，12 GB、1116×2480）不缺这些，留在 384 MB：它是基线和验收的设备，余量都是在 384 MB 下量的。
+  ///   再大一档（1536 MB）不行：平板上可用内存最少 1852 MB，贴着保护线
   static const int androidBudgetBytes = 192 << 20;
   static const int androidLargeBudgetBytes = 384 << 20;
+  static const int androidWideBudgetBytes = 768 << 20;
 
   /// 「标称 8 GB 及以上」的界线：`MemTotal` 比标称的少（8 GB 的报 7.2–7.7 GB，6 GB 的报 5.4–5.7 GB），按 7 GB 分
   static const int androidLargeMemoryBytes = 7 << 30;
 
-  /// 物理内存为 [totalBytes]（读不到时 null）的 Android 设备的预算
-  static int androidBudgetFor(int? totalBytes) =>
-      totalBytes != null && totalBytes >= androidLargeMemoryBytes ? androidLargeBudgetBytes : androidBudgetBytes;
+  /// 「标称 12 GB 及以上」的界线：12 GB 的报 10.9–11.3 GiB（平板 23046RP50C 11.24，手机 2304FPN6DC 11.02），按 10.5 分
+  static const int androidWideMemoryBytes = 21 << 29;
+
+  /// 大屏的界线：屏幕的物理像素数（平板 23046RP50C 1800×2880 = 5.2 MP，手机 2304FPN6DC 1116×2480 = 2.8 MP）
+  static const int androidWideScreenPixels = 4000000;
+
+  /// 物理内存为 [totalBytes]（读不到时 null）、屏幕的物理像素数为 [screenPixels]（不知道时 null：按小屏）的
+  /// Android 设备的预算
+  static int androidBudgetFor(int? totalBytes, {int? screenPixels}) {
+    if (totalBytes == null || totalBytes < androidLargeMemoryBytes) return androidBudgetBytes;
+    final wide =
+        totalBytes >= androidWideMemoryBytes && screenPixels != null && screenPixels >= androidWideScreenPixels;
+    return wide ? androidWideBudgetBytes : androidLargeBudgetBytes;
+  }
+
+  /// 这台设备最大的那块屏幕的物理像素数；引擎还没有报上屏幕时为 null。
+  ///
+  /// 读的是**屏幕**，不是窗口：分屏、小窗时窗口只占一部分，但随时可以拉满，那时基层和可见的 tile 就是整屏的量；
+  /// 多占的内存由可用内存的两条保护线管着。折叠屏读到的是这一刻用着的那一块：折着启动的按小屏的档
+  static int? screenPixels() {
+    var best = 0;
+    for (final d in ui.PlatformDispatcher.instance.displays) {
+      final n = (d.size.width * d.size.height).round();
+      if (n > best) best = n;
+    }
+    return best > 0 ? best : null;
+  }
 
   /// 只在真的 Android 上读设备内存（flutter_test 里 `defaultTargetPlatform` 也是 android：那里按小的一档）
-  static final int _androidBudget =
-      Platform.isAndroid ? androidBudgetFor(SystemMemory.totalBytes()) : androidBudgetBytes;
+  static final int? _androidTotal = Platform.isAndroid ? SystemMemory.totalBytes() : null;
+  static int? _androidBudgetMemo;
+
+  /// 这台设备的预算。**在建缓存的时候定**（渲染缓存整个进程一份，第一次渲染时建）：屏幕的信息那时已经有了；
+  /// 万一还没有，这一次按小屏算、不记下来，下一次建缓存再读
+  static int get _androidBudget {
+    if (!Platform.isAndroid) return androidBudgetBytes;
+    final memo = _androidBudgetMemo;
+    if (memo != null) return memo;
+    final screen = screenPixels();
+    final budget = androidBudgetFor(_androidTotal, screenPixels: screen);
+    if (screen != null) _androidBudgetMemo = budget;
+    return budget;
+  }
 
   /// 测试、性能脚本用：换掉默认的预算（null = 按平台）。只影响之后新建的缓存
   @visibleForTesting

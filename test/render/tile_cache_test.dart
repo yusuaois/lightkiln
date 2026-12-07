@@ -828,12 +828,34 @@ void main() {
     c.clear();
   });
 
-  test('Android 的预算按设备内存分档：标称 8 GB 及以上 384 MB，其余（和读不到时）192 MB', () {
+  test('Android 的预算按设备分档：标称 8 GB 及以上 384 MB，其余（和读不到时）192 MB；12 GB 及以上又是大屏的 768 MB', () {
     const gb = 1 << 30;
     expect(TileCache.androidBudgetFor(null), 192 << 20);
     expect(TileCache.androidBudgetFor((5.6 * gb).round()), 192 << 20, reason: '标称 6 GB');
     expect(TileCache.androidBudgetFor((7.3 * gb).round()), 384 << 20, reason: '标称 8 GB（MemTotal 比标称的少）');
-    expect(TileCache.androidBudgetFor(11554244 * 1024), 384 << 20, reason: '2304FPN6DC：标称 12 GB');
+    expect(TileCache.androidBudgetFor(11554244 * 1024), 384 << 20, reason: '2304FPN6DC：标称 12 GB，不知道屏幕');
+    // 两台测试设备（/proc/meminfo 的 MemTotal、wm size）
+    const phone = 11554244 * 1024, tablet = 11791384 * 1024;
+    expect(
+      TileCache.androidBudgetFor(phone, screenPixels: 1116 * 2480),
+      384 << 20,
+      reason: '手机 2304FPN6DC：12 GB，屏幕 2.8 MP——留在 384 MB',
+    );
+    expect(
+      TileCache.androidBudgetFor(tablet, screenPixels: 1800 * 2880),
+      768 << 20,
+      reason: '平板 23046RP50C：12 GB，屏幕 5.2 MP',
+    );
+    // 两个条件都要
+    expect(TileCache.androidBudgetFor((7.3 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: '8 GB 的大屏');
+    expect(TileCache.androidBudgetFor((9.4 * gb).round(), screenPixels: 1800 * 2880), 384 << 20, reason: '标称 10 GB 的大屏');
+    expect(TileCache.androidBudgetFor((5.6 * gb).round(), screenPixels: 1800 * 2880), 192 << 20, reason: '6 GB 的大屏');
+    expect(TileCache.androidBudgetFor(tablet), 384 << 20, reason: '屏幕不知道：按小屏');
+    expect(TileCache.androidBudgetFor(tablet, screenPixels: 3999999), 384 << 20);
+    expect(TileCache.androidBudgetFor(tablet, screenPixels: 4000000), 768 << 20);
+    expect(TileCache.androidBudgetFor((10.9 * gb).round(), screenPixels: 4000000), 768 << 20, reason: '12 GB 里读数偏低的');
+    // 768 MB 时一份 114 MB 的整幅覆盖率放得进（单个条目的上限、各版本合计的上限都是四分之一）
+    expect((768 << 20) * TileCache.maxEntryFraction, greaterThan(114 << 20));
     // 版本上限、正在画的组件的上限跟着预算走
     expect((384 << 20) ~/ TileCache.coverageVersionShare, 96 << 20);
     expect((192 << 20) ~/ TileCache.coverageVersionShare, 48 << 20);
