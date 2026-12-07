@@ -35,6 +35,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 // ignore: depend_on_referenced_packages
@@ -103,6 +104,11 @@ final _histAt = <(int, Object)>[];
 /// 分不清界面线程是真的在忙还是定时器来得晚；零延时的定时器不经过系统定时器。代价是界面线程一直在转，
 /// 所以平时不开
 final bool _uiProbe = (_cfg['uiProbe'] as bool?) ?? const bool.fromEnvironment('S8_UI_PROBE');
+
+/// `"orient": "landscape"` / `"portrait"`：这个 app 自己请求屏幕方向（只对它自己的窗口，不动设备的设置，进程结束就
+/// 没有了）。平板的轮次用它固定成横屏：不给的话量到的是设备当时怎么放的——竖放时预览区窄，1:1 可见的 tile 从 16 个
+/// 变成 12 个，适应窗口的基层从输出 L1 变成 L2，与横放时不是同一组数。开头的 `window` 记下实际的方向
+final String? _orient = _cfg['orient'] as String?;
 
 /// 界面线程被一个任务连续占住的时段（Timeline 微秒，超过 2 ms 的）
 final _uiBusy = <(int, int)>[];
@@ -1404,6 +1410,13 @@ Future<void> main() async {
   ViewportRenderNotifier.debugRecordSelEvents = true;
   raiseTimerResolution();
   applyPerfSwitches(_cfg);
+  if (_orient != null) {
+    await SystemChrome.setPreferredOrientations(
+      _orient == 'landscape'
+          ? const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+          : const [DeviceOrientation.portraitUp],
+    );
+  }
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
   await NotificationManager.instance.init();
