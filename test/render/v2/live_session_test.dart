@@ -521,6 +521,44 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
+    // 画笔最小是输出宽度的 0.1%（再除以缩放）：6000 px 宽的图放到最大时落进文档的半径约 0.75 个 C 像素，在粗的层上
+    // 是零点几个层像素；压力控制大小时还要小。每帧重画的范围、笔画的外包、覆盖率的区域在这种半径下照样要对
+    test('最小的画笔（半径 0.75 个 C 像素），L0，tile', () async {
+      final r = await scenario(
+        '最小的画笔 L0',
+        base: docs['locals']!,
+        stroke: _walk(31, Vec2(cx - 110, cy - 20), radius: 0.75, hardness: 0.7),
+        lod: 0,
+        afterFrames: (s) async {
+          expect(s.debugFullTargets, 0);
+          expect(s.debugFallbacks, 0);
+        },
+      );
+      expect(r.frames, greaterThan(20));
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('最小的画笔，L2，只有基层（层上 0.19 个像素）', () async {
+      await scenario(
+        '最小的画笔 基层 L2',
+        base: docs['locals']!,
+        stroke: _walk(32, Vec2(cx - 80, cy + 30), radius: 0.75, hardness: 0.7),
+        lod: 2,
+        whole: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('比最小还小（半径 0.3 个 C 像素、压力控制大小到 0.2 倍、擦），透视，L1，tile', () async {
+      await scenario(
+        '很细的擦 透视 L1',
+        base: withLocals('perspective'),
+        stroke: _walk(
+          33, Vec2(cx - 130, cy - 50), //
+          radius: 0.3, hardness: 1, mode: StrokeMode.erase, pressure: const PressureMapping(size: true, minSize: 0.2),
+        ),
+        lod: 1,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
     test('每 2 块补丁就把底图定一次，结果不变', () async {
       LiveSession.debugSettleAfter = 2;
       await scenario(
