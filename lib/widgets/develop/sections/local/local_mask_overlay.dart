@@ -882,6 +882,31 @@ void drawPointCrosshair(Canvas canvas, Offset c, Color dot, {double scale = 1}) 
   canvas.drawCircle(c, 3 * scale, Paint()..color = dot);
 }
 
+/// 画笔的光标圈在屏幕上的半径小于这么多逻辑像素时，圈外加四条短线（[drawBrushRingTicks]）：最小的画笔在屏幕上
+/// 只有一两个像素，圈被笔尖 / 手指挡住，悬停时也几乎看不见
+const double kBrushRingTickBelow = 4;
+
+/// 短线离圈的距离、长度（屏幕上的逻辑像素）
+const double kBrushRingTickGap = 3, kBrushRingTickLength = 5;
+
+/// 很小的光标圈外面的四条短线（上下左右各一条，黑边白线，与点选十字同样的线）：只标出光标在哪里。**圈本身照笔的
+/// 实际大小画**（[radius]，画布坐标），短线从圈外 [kBrushRingTickGap] 开始、不碰圈，所以看得出它们不是笔的大小。
+/// [scale] 与 [drawPointCrosshair] 相同
+void drawBrushRingTicks(Canvas canvas, Offset c, double radius, {double scale = 1}) {
+  final from = radius + kBrushRingTickGap * scale, to = from + kBrushRingTickLength * scale;
+  final outline = Paint()
+    ..color = Colors.black54
+    ..strokeWidth = 2.5 * scale;
+  final line = Paint()
+    ..color = Colors.white
+    ..strokeWidth = 1.2 * scale;
+  for (final p in [outline, line]) {
+    for (final d in const [Offset(1, 0), Offset(-1, 0), Offset(0, 1), Offset(0, -1)]) {
+      canvas.drawLine(c + d * from, c + d * to, p);
+    }
+  }
+}
+
 /// 局部调整 overlay 的画面：蒙版提示、渐变手柄、光标（字段公开给测试看）。涂抹中的笔迹不在这里（阶段 7b：
 /// 画面上是真实的效果，蒙版提示也是渲染出来的那一张）
 class LocalMaskOverlayPainter extends CustomPainter {
@@ -997,6 +1022,10 @@ class LocalMaskOverlayPainter extends CustomPainter {
         case LocalCursorStyle.brushRing:
           canvas.drawCircle(cur, paintRadius, ring);
           canvas.drawCircle(cur, paintRadius, ring..color = Colors.black54..strokeWidth = 0.6 * markScale);
+          // 圈太小（屏幕上不到 kBrushRingTickBelow 个逻辑像素）：圈照实际大小，外面加四条短线标出位置
+          if (paintRadius < kBrushRingTickBelow * markScale) {
+            drawBrushRingTicks(canvas, cur, paintRadius, scale: markScale);
+          }
         case LocalCursorStyle.crosshair:
           drawPointCrosshair(canvas, cur, negativePoint ? Colors.redAccent : primary, scale: markScale);
       }

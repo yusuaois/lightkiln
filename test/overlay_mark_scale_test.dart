@@ -251,4 +251,74 @@ void main() {
     double line(_Shot s) => s.colSum(_half, _half - 10, _half + 10);
     expectSame('渐变连线的线宽', line(a.line), line(b.line), 2);
   });
+
+  // 画笔最小可以到显示宽度的 0.1%（屏幕上一两个像素）：圈被笔尖 / 手指挡住。圈照实际大小画，外面加四条短线标出位置；
+  // 短线不碰圈、在屏幕上的大小不随缩放变；圈不小于 kBrushRingTickBelow 时没有短线
+  testWidgets('④ 局部画笔：很小的光标圈外面有四条短线，圈本身还是笔的实际大小', (tester) async {
+    const localId = NodeId('l_small');
+    await open(
+      tester,
+      EditDocument(
+        source: _grid,
+        locals: [
+          LocalAdjustment(
+            id: localId,
+            components: const [BrushComponent(id: NodeId('c_brush'))],
+            effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+          ),
+        ],
+      ),
+    );
+    c.read(selectedLocalIdProvider.notifier).set(localId);
+    c.read(maskOverlayVisibleProvider.notifier).set(false);
+    final brush = c.read(brushSettingsProvider.notifier)..setMode(BrushMode.paint);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _size)));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(10, 10));
+    addTearDown(mouse.removePointer);
+    const cursor = Offset(200, 220);
+
+    Future<_Shot> shot(double radius, double zoom) async {
+      c.read(zoomScaleProvider.notifier).set(zoom);
+      brush.setRadius(radius);
+      await mouse.moveTo(cursor + const Offset(1, 0));
+      await mouse.moveTo(cursor);
+      await tester.pump();
+      return _shoot(tester, painterOf(tester, LocalMaskOverlay), zoom, cursor);
+    }
+
+    // 屏幕上圈的半径 = 设置 × 显示宽度 400：0.005 → 2 px。短线从 2 + 3 = 5 px 到 10 px
+    const gap = kBrushRingTickGap, len = kBrushRingTickLength;
+    for (final (radius, r) in [(0.005, 2.0), (0.0025, 1.0)]) {
+      final a = await shot(radius, 1), b = await shot(radius, 8);
+      final from = (r + gap).round(), to = (r + gap + len).round();
+      for (final (name, s) in [('1 倍', a), ('8 倍', b)]) {
+        final why = '半径 $r px，缩放 $name';
+        // 四条短线都在：往右、往左、往下、往上各量一段（黑边 54% 上面白线：线上的不透明度 0.8 上下）
+        expect(s.rowSum(_half, _half + from, _half + to), closeTo(len * 0.82, 0.8), reason: '$why：右边的短线');
+        expect(s.rowSum(_half, _half - to, _half - from), closeTo(len * 0.82, 0.8), reason: '$why：左边的短线');
+        expect(s.colSum(_half, _half + from, _half + to), closeTo(len * 0.82, 0.8), reason: '$why：下边的短线');
+        expect(s.colSum(_half, _half - to, _half - from), closeTo(len * 0.82, 0.8), reason: '$why：上边的短线');
+        // 短线之外是空的；短线和圈之间留着空（看得出短线不是笔的大小）
+        expect(s.rowSum(_half, _half + to + 1, _half + to + 12), closeTo(0, 0.05), reason: '$why：短线外面');
+        expect(s.rowSum(_half, _half + from - 2, _half + from - 1), closeTo(0, 0.05), reason: '$why：短线和圈之间');
+        // 圈还在，照实际大小：线宽 1.2 的圈横着穿过去，只在半径 r 附近有东西
+        expect(s.rowSum(_half, _half, _half + from - 2), greaterThan(0.5), reason: '$why：圈');
+      }
+      // 短线的线宽（离中心 r + gap + 2 px 处竖着量：白 1.2 + 黑边 1.3 × 0.54 ≈ 1.9），两个缩放下相同
+      double width(_Shot s) => s.colSum(_half + from + 2, _half - 10, _half + 10);
+      expectSame('短线的线宽（半径 $r px）', width(a), width(b), 1.9, tol: 0.4);
+    }
+
+    // 圈在屏幕上 5 px（≥ kBrushRingTickBelow）：没有短线
+    expect(kBrushRingTickBelow, 4);
+    for (final zoom in [1.0, 8.0]) {
+      final s = await shot(0.0125, zoom);
+      expect(s.rowSum(_half, _half + 3, _half + 7), greaterThan(0.5), reason: '缩放 $zoom：圈在 5 px 处');
+      expect(s.rowSum(_half, _half + 7, _half + 20), closeTo(0, 0.05), reason: '缩放 $zoom：圈外面没有短线');
+      expect(s.colSum(_half, _half + 7, _half + 20), closeTo(0, 0.05), reason: '缩放 $zoom：圈外面没有短线');
+    }
+    // 画笔工具还指着这一项：缩放变了之后预览区隔 100 ms 重新备实时会话（没有图，什么都不做）。让那个定时器走完
+    await tester.pump(const Duration(milliseconds: 150));
+  });
 }

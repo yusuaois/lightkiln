@@ -527,13 +527,14 @@ class BrushStrokeSettings extends ConsumerWidget {
               ],
             ),
           ),
+        // 大小：滑块走的是位置 0..1，对数映射到半径（小的一端分得细）；显示的是半径本身，不是位置换回来的数
         MiniSlider(
           label: tr('localBrushSize'),
-          value: brush.radius,
-          min: 0.01,
-          max: 0.30,
-          formatter: (v) => (v * 100).toStringAsFixed(0),
-          onChanged: n.setRadius,
+          value: brushRadiusToSlider(brush.radius),
+          min: 0,
+          max: 1,
+          formatter: (_) => formatBrushSize(brush.radius),
+          onChanged: (t) => n.setRadius(brushRadiusFromSlider(t)),
         ),
         MiniSlider(
           label: tr('localBrushHardness'),

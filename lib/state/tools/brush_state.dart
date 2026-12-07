@@ -1,13 +1,41 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// 画笔模式：手绘 / 智能区域(颜色) / 主体(模型分割)
 enum BrushMode { paint, wand, subject }
 
+/// 局部画笔（和减淡 / 加深 / 海绵预设）大小的范围和默认值。这个数是**半径 ÷ 输出宽度**，落笔时再除以缩放
+/// （屏幕上的大小不随缩放变）；界面上显示成 ×100。
+const double kBrushRadiusMin = 0.001, kBrushRadiusMax = 0.30, kBrushRadiusDefault = 0.015;
+
+/// 大小滑块的位置 t ∈ [0, 1] → 半径：对数映射 `min · (max / min)^t`，小的一端分得细（前一半是 0.1–1.7，后一半是
+/// 1.7–30）。两端正好是 [kBrushRadiusMin] / [kBrushRadiusMax]
+double brushRadiusFromSlider(double t) {
+  if (!(t > 0)) return kBrushRadiusMin;
+  if (t >= 1) return kBrushRadiusMax;
+  return (kBrushRadiusMin * math.pow(kBrushRadiusMax / kBrushRadiusMin, t)).clamp(kBrushRadiusMin, kBrushRadiusMax);
+}
+
+/// [brushRadiusFromSlider] 的反函数；范围之外的半径落在两端
+double brushRadiusToSlider(double radius) {
+  if (!(radius > kBrushRadiusMin)) return 0;
+  if (radius >= kBrushRadiusMax) return 1;
+  return (math.log(radius / kBrushRadiusMin) / math.log(kBrushRadiusMax / kBrushRadiusMin)).clamp(0.0, 1.0);
+}
+
+/// 界面上显示的大小（半径 × 100）：小于 10 带一位小数，10 以上取整
+String formatBrushSize(double radius) {
+  final v = radius * 100;
+  final one = v.toStringAsFixed(1);
+  return double.parse(one) < 10 ? one : v.round().toString();
+}
+
 @immutable
 class BrushSettings {
   // ── 画笔参数 ──
-  final double radius; // 归一化半径，默认 0.03
+  final double radius; // 归一化半径（÷ 输出宽度），默认 [kBrushRadiusDefault]
   final double hardness; // 0..1，默认 0.7
   final double flow; // 0..1，默认 1.0
   final bool erase; // 加/擦
@@ -27,7 +55,7 @@ class BrushSettings {
   final bool samNegative; // 当前落点为排除点
 
   const BrushSettings({
-    this.radius = 0.03,
+    this.radius = kBrushRadiusDefault,
     this.hardness = 0.7,
     this.flow = 1.0,
     this.erase = false,
