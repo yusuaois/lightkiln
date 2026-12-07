@@ -1633,15 +1633,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   @visibleForTesting
   bool get debugLiveArmed => _strokeIntent == null && _liveGroup?.effect.ready != null;
 
-  /// 性能脚本：备好的会话全都备完了（效果的，和有蒙版提示时蒙版的那一个），还没有落笔。「稳定下来的笔」等的就是它
+  /// 性能脚本：备好的会话全都备完了（效果的，和有蒙版提示时蒙版的那一个），还没有落笔。「稳定下来的笔」等的就是它。
+  /// **成立 ⇒ 这时落笔，第一帧就是真实结果**（[_armedReady]）
   bool get debugLiveReady => _strokeIntent == null && _armedReady();
 
-  /// 备好的会话开好了，而且它们落笔要用的已提交覆盖率在手上（[debugLiveReady] 不看是不是在画）
+  /// 备好的会话开好了，而且落笔的第一帧不用等任何东西（`LiveSession.readyToStart`：各个目标的检查点、它们合起来
+  /// 要读的那一块已提交覆盖率都在手上；[debugLiveReady] 不看是不是在画）。不成立时落笔先出笔迹（[_traceFirst]）
   bool _armedReady() {
     final g = _liveGroup;
     if (_promoting != null || g == null) return false;
-    // 会话开好了，而且它落笔要用的已提交覆盖率在手上（7b 后半段 a 的后续：整块的由空闲时的备料画）
-    bool ok(_LiveSlot? s) => s == null || (s.ready != null && s.ready!.coverageAtHand);
+    bool ok(_LiveSlot? s) => s == null || (s.ready != null && s.ready!.readyToStart);
     return ok(g.effect) && (g.mask == null || ok(g.mask));
   }
 

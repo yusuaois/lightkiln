@@ -602,6 +602,8 @@ final class LiveSession {
   bool readyFor(Stroke stroke) {
     // 结束了的会话不再从缓存里取东西（取出来的克隆没有人释放）
     if (_closed) return false;
+    // 这一笔不影响这个截断点：[update] 什么都不出，没有要等的东西（它的目标不备检查点）
+    if (!affects) return true;
     // 备料还在做：它做完会换掉手头的覆盖率，这一帧不能用
     if (_preparing != null || _targets.any((t) => !t.pinned)) return false;
     final comp = _baseComp;
@@ -624,13 +626,30 @@ final class LiveSession {
   /// 备好之后要在手上的那一块已提交覆盖率（规范层像素网格）：这一笔到目前为止要读的那一块（备的时候外加
   /// [kTipMargin]，[_committedCoverageFor]）。不备各个目标合起来的整块：手机 N = 500 上备整块要 2.9 s，比一笔长，
   /// 连着画时真实结果一笔都出不来（7b 第四段）。null = 这一笔不读
+  ///
+  /// 只算落在目标里的那一部分——每帧画的就是它（[_piecesFor]），读的是它外扩 halo 之后的矩形。按整笔的外包算的话，
+  /// 落在目标边上、笔尖伸到目标外面的一笔要的区域比各个目标合起来读的那一块（[_covRegion]，空闲时备好的就是它）
+  /// 还大：会话明明备好了，第一帧却按没备好出笔迹
   TileRect? _prepareRegion(Stroke stroke) {
-    final b = LiveStrokeTracker(_run.canonFrame).advance(stroke);
+    final run = _run;
+    final b = LiveStrokeTracker(run.canonFrame).advance(stroke);
     if (b == null) return null;
+    final cb = run._covBounds;
+    final whole = TileRect(0, 0, cb.width, cb.height).shift(cb.left, cb.top);
     final out = _outRectOf(b);
-    final cb = _run._covBounds;
-    final cin = out == null ? null : _run.keys.coverageInput(out.value);
-    return (cin ?? TileRect(0, 0, cb.width, cb.height)).shift(cb.left, cb.top);
+    // 算不出保守的外包：那一帧把各个目标整块重画
+    if (out == null) return whole;
+    TileRect? box;
+    for (final t in _targets) {
+      box = box == null ? t.rect : box.expandToInclude(t.rect);
+    }
+    final p = box == null ? out.value : out.value.intersect(box);
+    if (p.isEmpty) return null;
+    final r = run.withHalo(_live.nodes, p, _layer);
+    final cin = run.keys.coverageInput(r);
+    // 这个矩形只问这一次：按矩形记着的东西不留（每帧的矩形都不同）
+    if (!_targets.any((t) => t.rectH == r)) run.keys.forgetRect(r);
+    return cin == null ? whole : cin.shift(cb.left, cb.top);
   }
 
   /// 在后台把这一笔落笔要用的东西备好（[update] 交出「没备好」之后由调用方叫；已经在备时什么都不做）。
@@ -988,8 +1007,23 @@ final class LiveSession {
     return TileRect(down(abs.left - m), down(abs.top - m), up(abs.right + m), up(abs.bottom + m)).intersect(cb);
   }
 
-  /// 测试：会话现在手头的已提交覆盖率够落笔用（没有已提交的笔画；或者整块的在手上 / 在缓存里——在缓存里的这里就
-  /// 取过来）
+  /// **备好了：这时落笔，第一次 [update] 就是真实结果**（不是「没备好」）——[readyFor] 对落在目标上的任何一笔都
+  /// 成立。要的是：各个目标的检查点都取到了（[DocRenderExecutor.beginLive] 只从缓存取，缓存挤的时候会缺），没有在
+  /// 备料，上一笔的覆盖率存完了，各个目标合起来要读的那一块已提交覆盖率在手上（[coverageAtHand]）。
+  ///
+  /// 原来只看最后一条（阶段 7b）：缓存挤的时候检查点被淘汰了，「备好」照样成立，第一帧却出不来（平板上量到的：
+  /// 16 个目标里 8–15 个缺检查点，落笔后现算 0.5–1.1 s）
+  bool get readyToStart {
+    if (_closed) return false;
+    if (!affects) return true;
+    if (_preparing != null || _targets.any((t) => !t.pinned)) return false;
+    final comp = _baseComp;
+    if (_liveNode == null || comp == null || comp.strokes.isEmpty) return true;
+    return _storing[_ex] == null && coverageAtHand;
+  }
+
+  /// 会话现在手头的已提交覆盖率够落笔用（没有已提交的笔画；或者各个目标合起来要读的那一整块在手上 / 在缓存里——
+  /// 在缓存里的这里就取过来）
   bool get coverageAtHand {
     final comp = _baseComp;
     if (_closed || _liveNode == null || comp == null || comp.strokes.isEmpty) return true;

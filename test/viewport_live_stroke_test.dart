@@ -26,6 +26,7 @@
 // ㉕ 蒙版提示隔帧更新、正好欠着一帧时松手：松手后留着的那一张 ≡ 提交后的蒙版的冷渲染。
 // ㉖ 一笔按着不动超过 `liveIdleYield`（指针可以一直不抬起也不取消）：让出调度器里实时那一档，等着它的渲染接着
 //    做完；来了新的点重新登记；会话和画面留着，松手照常晋升。
+// ㉙ 「备好」（`debugLiveReady`）⇒ 这时落笔，第一帧就是真实结果：目标的检查点被淘汰之后重开的会话不算备好。
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
@@ -44,6 +45,7 @@ import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/utils/monotonic.dart';
@@ -644,9 +646,10 @@ void main() {
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
       await h.quiet(what: '打开');
-      // 缓存里没有已提交的覆盖率（手机 N = 500 时缓存满了的情形）
+      // 缓存里没有已提交的覆盖率（手机 N = 500 时缓存满了的情形）。目标的检查点留着：这里看的是覆盖率
+      // （检查点不在手上时同样不算备好，见 ㉙）
       final cache = h.container.read(renderCacheProvider);
-      cache.clear();
+      cache.clearKind(CacheKind.coverage);
       final intent = LiveBrushIntent(placeInto(_local, _comp));
       h.notifier.liveArm(intent);
       await h.quiet(what: '备会话');
@@ -1590,6 +1593,55 @@ void main() {
       await paint(h, s2, const [8, 30], p2, on: committed, where: '㉘ 下一笔（fit=$fit）');
       h.notifier.liveCancel();
       await h.quiet(what: '收场');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
+
+  for (final fit in [false, true]) {
+    test('㉙ 「备好」⇒ 落笔的第一帧就是真实结果：目标的检查点不在手上的会话不算备好（fit=$fit）', () async {
+      addTearDown(() => LiveSession.debugBeforePrepare = null);
+      LiveSession.debugWaitForCoverage = false;
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      final cache = h.container.read(renderCacheProvider);
+      // 选中这个局部调整、画笔工具指着它：空闲时把已提交的覆盖率备好
+      h.container.read(selectedLocalIdProvider.notifier).set(_local);
+      h.notifier.liveArm(LiveBrushIntent(placeInto(_local, _comp)));
+      await h.quiet(what: '备会话');
+      expect(h.notifier.debugLiveReady, isTrue, reason: '检查点、已提交的覆盖率都在：备好了（fit=$fit）');
+      // 缓存挤的时候：目标的检查点（`warp` 之后的图）被淘汰了，之后会话重开（这里：画笔工具收起来再拿起来）。
+      // 检查点的备料停在开头：看的是它们还不在手上的这一段里的判定
+      h.notifier.liveArm(null);
+      await h.quiet(what: '收起画笔');
+      cache.clearKind(CacheKind.warped);
+      final gate = Completer<void>();
+      LiveSession.debugBeforePrepare = () => gate.future;
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      expect(await _until(() => h.notifier.debugLiveArmed && h.notifier.debugSelBusy == 0), isTrue);
+      await pumpFrame();
+      final ready = h.notifier.debugLiveReady;
+      final p = h.notifier.liveStart(intent);
+      final s = walk(95, fit ? 1.6 : zoom, id: 's_ck');
+      await paint(h, s, const [1], p, trace: true);
+      final real = h.state.liveTraces.isEmpty && h.notifier.debugLiveShownPoints > 0;
+      expect(!ready || real, isTrue, reason: '「备好」成立，落笔的第一帧却不是真实结果（fit=$fit）');
+      expect(ready, isFalse, reason: '目标的检查点不在手上：不算备好（fit=$fit）');
+      expect(h.state.liveTraces, hasLength(1), reason: '没备好：第一帧是笔迹（fit=$fit）');
+      // 备完之后照常：真实结果 ≡ 冷渲染，松手后 ≡ 提交后的文档
+      gate.complete();
+      LiveSession.debugBeforePrepare = null;
+      await h.notifier.debugLiveSession!.debugPrepared;
+      await paint(h, s, const [8, 30, 60], p, on: doc, where: '㉙ 备好之后（fit=$fit）', trace: true);
+      expect(h.state.liveTraces, isEmpty, reason: 'fit=$fit');
+      final fin = strokeCommitted(s);
+      final committed = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      h.setDoc(committed);
+      await h.quiet(what: '提交');
+      await h.expectShowsCurrent('㉙ 提交之后（fit=$fit）');
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 

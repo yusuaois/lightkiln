@@ -1626,6 +1626,131 @@ void main() {
         expect(DocRenderExecutor.debugLiveSessions, 0);
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('「备好」（readyToStart）⇒ 第一次 update 就是真实结果：检查点、已提交的覆盖率有一样不在手上都不算备好', () async {
+      for (final (name, docName, lod, whole) in [
+        ('tile L1', 'locals', 1, false),
+        ('基层 L2', 'locals', 2, true),
+        ('旋转 + 拉直 + 裁剪，tile L0', 'crop', 0, false),
+        // 这一笔所在的局部调整另有一个相减的画笔组件：它在输出空间的覆盖率也是检查点
+        ('全都有，tile L1', 'rich', 1, false),
+      ]) {
+        final base = switch (docName) {
+          'locals' => docs['locals']!,
+          'rich' => rich(),
+          _ => withLocals(docName),
+        };
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+        final screen = _Screen({});
+        if (whole) {
+          final r = await ex.render(req(base, lod));
+          screen.targets[layer.bounds] = r.image;
+        } else {
+          final tiles = await tilesOf(ex, base, lod, layer.tiles);
+          for (final e in tiles.entries) {
+            screen.targets[layer.rectOf(e.key)] = e.value.image;
+          }
+        }
+        final rects = screen.targets.keys.toList();
+        Future<LiveSession> open() =>
+            ex.beginLive(req(base, lod), apply: _into(), targets: [for (final r in rects) LiveTarget(r, image: screen.targets[r])]);
+        // 空闲时的备料：各个目标合起来要读的那一块已提交覆盖率
+        Future<void> prewarm() => ex.prewarmCoverage(req(base, lod), layer.tiles, _local);
+        // 落在目标边上、笔尖伸到层外面的一笔也算：备好说的是「落在目标上的任何一笔」
+        final strokes = [
+          _walk(61, Vec2(cx - 60, cy - 10), points: 30),
+          _walk(62, Vec2(6, cy), points: 12, radius: 30),
+        ];
+        try {
+          await prewarm();
+          // ① 都在手上：备好，第一帧就是真实结果
+          for (final stroke in strokes) {
+            final s = await open();
+            try {
+              expect(s.readyToStart, isTrue, reason: '检查点、已提交的覆盖率都在（$name）');
+              final o = await s.update(_prefix(stroke, 1));
+              expect(o?.pending ?? false, isFalse, reason: '备好了，第一帧却是「没备好」（$name）');
+              expect(s.realShown, isTrue, reason: name);
+              expect(s.debugTipBlocks, 0, reason: '备好了，第一帧却在笔尖周围现备覆盖率（$name）');
+              o?.dispose();
+            } finally {
+              s.cancel();
+            }
+          }
+          // ② 目标的检查点被淘汰了（`warp` 之后的图；别的组件在输出空间的覆盖率同理）
+          for (final kind in [CacheKind.warped, if (docName == 'rich') CacheKind.mask]) {
+            cache.clearKind(kind);
+            final s = await open();
+            try {
+              expect(s.readyToStart, isFalse, reason: '${kind.name} 不在缓存里：不算备好（$name）');
+              expect((await s.update(_prefix(strokes[0], 1)))?.pending, isTrue, reason: name);
+              await s.prepare(_prefix(strokes[0], 1));
+              final o = await s.update(_prefix(strokes[0], 6));
+              expect(o?.pending ?? false, isFalse, reason: '备完之后（$name）');
+              final shown = _Screen(Map.of(screen.targets))..show(o);
+              expectSame(
+                await shown.pixels(),
+                await cold(_into()(base, _prefix(strokes[0], 6)), lod, rects),
+                '${kind.name} 现备之后的第一帧（$name）',
+              );
+              shown.overlay?.dispose();
+            } finally {
+              s.cancel();
+            }
+            // 现备的检查点进了缓存：再开的会话又是备好的
+            final again = await open();
+            try {
+              expect(again.readyToStart, isTrue, reason: '${kind.name} 备过之后（$name）');
+            } finally {
+              again.cancel();
+            }
+          }
+          // ③ 已提交的覆盖率不在缓存里
+          cache.clearKind(CacheKind.coverage);
+          final s = await open();
+          try {
+            expect(s.readyToStart, isFalse, reason: '已提交的覆盖率不在缓存里：不算备好（$name）');
+            expect((await s.update(_prefix(strokes[0], 1)))?.pending, isTrue, reason: name);
+            await prewarm();
+            expect(s.readyToStart, isTrue, reason: '备料画好之后（$name）');
+            final o = await s.update(_prefix(strokes[0], 6));
+            expect(o?.pending ?? false, isFalse, reason: name);
+            o?.dispose();
+          } finally {
+            s.cancel();
+          }
+          // ④ 目标只是一部分 tile（视口里看得见的那些），备好的覆盖率也只有它们要读的那一块：落在目标边上、笔尖
+          //    伸到目标外面的一笔，第一帧照样是真实结果——每帧只画落在目标里的那一部分
+          if (docName == 'locals' && !whole) {
+            cache.clearKind(CacheKind.coverage);
+            final id = layer.tiles.first;
+            final r = layer.rectOf(id);
+            await ex.prewarmCoverage(req(base, lod), [id], _local);
+            final one = await ex.beginLive(req(base, lod), apply: _into(), targets: [LiveTarget(r, image: screen.targets[r])]);
+            try {
+              expect(one.readyToStart, isTrue, reason: '只有一个 tile 的目标（$name）');
+              // 样例文档没有几何：输出层的像素 × 2^lod 就是 C
+              final k = (1 << lod).toDouble();
+              final edge = strokeOf('s_edge', [Vec2((r.right - 2) * k, (r.top + r.height / 2) * k)], radius: 24);
+              final o = await one.update(edge);
+              expect(o?.pending ?? false, isFalse, reason: '笔尖伸到目标外面：备好了，第一帧却是「没备好」（$name）');
+              expect(one.debugTipBlocks, 0, reason: name);
+              final shown = _Screen({r: screen.targets[r]})..show(o);
+              expectSame(await shown.pixels(), await cold(_into()(base, edge), lod, [r]), '笔尖伸到目标外面（$name）');
+              shown.overlay?.dispose();
+            } finally {
+              one.cancel();
+            }
+          }
+        } finally {
+          screen.dispose();
+          cache.clear();
+        }
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
   });
 
   test('透视文档的 PerspectiveParams 在样例里（核对用到的几何确实不是恒等）', () {
