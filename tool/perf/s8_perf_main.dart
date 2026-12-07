@@ -110,6 +110,10 @@ final bool _uiProbe = (_cfg['uiProbe'] as bool?) ?? const bool.fromEnvironment('
 /// 变成 12 个，适应窗口的基层从输出 L1 变成 L2，与横放时不是同一组数。开头的 `window` 记下实际的方向
 final String? _orient = _cfg['orient'] as String?;
 
+/// `"brushRadius": 0.03`：局部画笔的大小（半径 ÷ 输出宽度）。默认钉在 0.03——阶段 7b 及之前的数都是在这个大小下量的
+/// （当时 app 的默认值）；app 的默认值之后改成了 0.015，性能脚本不跟着变。开头的 `brushRadius` 记下用的是多少
+final double _perfBrushRadius = (_cfg['brushRadius'] as num?)?.toDouble() ?? 0.03;
+
 /// 界面线程被一个任务连续占住的时段（Timeline 微秒，超过 2 ms 的）
 final _uiBusy = <(int, int)>[];
 bool _uiProbing = false;
@@ -1423,6 +1427,9 @@ Future<void> main() async {
   // sidecar 一律开着（与 app 默认值相同），不读、也不改用户保存的偏好：
   // 两个平台都走同样的读写路径（PLK110 上用户关掉了自动保存）
   c = ProviderContainer(overrides: [sidecarEnabledProvider.overrideWith(_SidecarOn.new)]);
+  // 局部画笔的大小钉在 0.03（`"brushRadius"` 可以改）：场景 3 和画笔场景（s7）的局部画笔都经 overlay 落笔，用的是 app 的
+  // 画笔设置。笔的宽度决定覆盖率的面积和一笔碰到几个 tile，默认值变了（0.03 → 0.015）之后的数要和之前的可比
+  c.read(brushSettingsProvider.notifier).setRadius(_perfBrushRadius);
   c.listen(renderedPreviewGenerationProvider, (_, _) => _previewAt.add(_now()));
   SchedulerBinding.instance.addTimingsCallback(_timings.addAll);
   watchUiThread();
@@ -1462,7 +1469,8 @@ Future<void> main() async {
   out({'event': 'start', 'platform': Platform.operatingSystem, 'impeller': ui.ImageFilter.isShaderFilterSupported,
     'refreshRate': _refreshRate, 'dpr': view.devicePixelRatio, 'window': '${view.physicalSize.width.round()}x${view.physicalSize.height.round()}',
     'source': p.basename(_source), 'clockOffsetUs': _clockOffset, 'clockMedianUs': _clockMedianUs,
-    'timerThrottlingOff': _timerThrottlingOff, 'timer1ms': await timerProbe()});
+    'timerThrottlingOff': _timerThrottlingOff, 'timer1ms': await timerProbe(),
+    'brushRadius': c.read(brushSettingsProvider).radius});
 
   // 先打开一次原图（不带 sidecar）拿到解码尺寸，合成文档按它生成
   await runFor('empty');

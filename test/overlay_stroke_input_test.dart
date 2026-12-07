@@ -57,6 +57,8 @@ void main() {
       ],
     );
     c.listen(documentProvider, (_, _) {});
+    // 这里的判据按画笔大小 0.03 写的（当时的默认值）：显式设上，不跟着默认值变
+    c.read(brushSettingsProvider.notifier).setRadius(0.03);
     addTearDown(() {
       SourceProbe.debugOverride = null;
       try {
