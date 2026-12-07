@@ -364,6 +364,99 @@ Future<Map<String, Object?>> s7Stroke(
 }) => scenario('s7_stroke_${tool.name}$suffix', () async {
   final arm = await _armTool(tool);
   if (arm == null) return {'error': 'overlay not found'};
+  final row = await _strokeOnce(tool, arm, seconds: seconds, span: span, waitReady: waitReady);
+  _disarmTool(arm.toolBefore);
+  return row;
+});
+
+typedef _Armed = ({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefore});
+
+/// `"s7ReadyStrokes": 8`：备好的笔（`s7_stroke_local_ready` / `_ready_fit`）每份画几笔
+final int _s7ReadyStrokes = (_cfg['s7ReadyStrokes'] as int?) ?? 8;
+
+/// 备好的笔，每份 [count] 笔（2026-12-07 起；之前每份一笔，一个样本定不了「第一帧 ≤ 50 ms」这一行）。
+///
+/// 每一笔都是：等「备好」成立并稳住两帧 → 落笔 → 画完 → 等最终画面上屏。**第 1 笔与原来的单笔完全一样**（同一条路径、
+/// 同样的等法），这一行原有的字段（`downToFirstHintFrameMs`、`during`、`ms`、`work`……）仍是它的数，旧的出表脚本照常读；
+/// 它留在文档里。**第 2 笔起走同一条路径、量完撤销**（撤之前先等这一笔之后的备料做完）：每一笔落笔时的文档都是
+/// 「原来的 + 第 1 笔」，画的地方、碰到的 tile、每帧重画的范围都相同，各笔之间只差先后；场景结束时文档与原来的单笔
+/// 之后相同（多一条可以重做的记录，下一个场景的第一次提交就没了），后面的场景看到的文档不变。
+///
+/// 合起来的数在 `readyStrokes` 里：各笔的第一帧（落笔 → 第一帧真实结果上屏）、头 6 个事件的延迟、落笔时备好了没有、
+/// 视口在忙什么（备料 / 预加载 / 晋升）、落笔前 100 ms 里交了多少 GPU 的活、落笔距各种空闲任务上一次开始 / 做完多久；
+/// 中位数、最大值、≤ 33 / ≤ 50 ms 的笔数、> 50 / > 66 ms 的笔数（判据：手机中位数 ≤ 50、> 66 的不多于 1 笔；
+/// Windows 33 / 50）
+Future<Map<String, Object?>> s7ReadyStrokes({required String suffix, int? count}) async {
+  final total = math.max(1, count ?? _s7ReadyStrokes);
+  _Armed? arm;
+  final first = await scenario('s7_stroke_local$suffix', () async {
+    arm = await _armTool(S7Tool.local);
+    if (arm == null) return {'error': 'overlay not found'};
+    return _strokeOnce(S7Tool.local, arm!, seconds: 2, span: 0.7, waitReady: true);
+  });
+  final a = arm;
+  if (a == null) return first;
+  final rows = [first];
+  try {
+    for (var k = 1; k < total; k++) {
+      rows.add(await _strokeOnce(S7Tool.local, a, seconds: 2, span: 0.7, waitReady: true, pointer: 70 + k, undoAfter: true));
+    }
+  } finally {
+    _disarmTool(a.toolBefore);
+  }
+  await sleep(1200);
+  return {...first, 'readyStrokes': _readySummary(rows)};
+}
+
+double? _median(Iterable<double> values) {
+  final s = values.toList()..sort();
+  if (s.isEmpty) return null;
+  return _r(s.length.isOdd ? s[s.length ~/ 2] : (s[s.length ~/ 2 - 1] + s[s.length ~/ 2]) / 2);
+}
+
+Map<String, Object?> _readySummary(List<Map<String, Object?>> rows) {
+  final first = [for (final r in rows) (r['downToFirstHintFrameMs'] as num?)?.toDouble()];
+  final got = [for (final v in first) ?v];
+  List<Object?> col(String k) => [for (final r in rows) r[k]];
+  return {
+    'count': rows.length,
+    // 落笔 → 第一帧真实结果上屏，各笔（null：整笔没有出真实结果，算进 > 66）
+    'firstFrameMs': first,
+    'median': _median(got), 'max': got.isEmpty ? null : _r(got.reduce(math.max)),
+    'le33': got.where((v) => v <= 33).length, 'le50': got.where((v) => v <= 50).length,
+    'gt50': first.where((v) => v == null || v > 50).length, 'gt66': first.where((v) => v == null || v > 66).length,
+    'missing': first.where((v) => v == null).length,
+    'firstFeedbackMs': col('downToFirstFeedbackMs'),
+    'firstEvents': col('firstEventsHintLatency'),
+    'latency_p50': col('hintLatency_p50'), 'latency_p90': col('hintLatency_p90'),
+    'frameTime_p90': [
+      for (final r in rows)
+        switch (r['during']) {
+          {'build_p90': final num b, 'raster_p90': final num ra} => math.max(b, ra),
+          _ => null,
+        },
+    ],
+    'traceFrames': col('traceFrames'),
+    'readyAtDown': col('liveReadyAtDown'), 'readyWaitMs': col('readyWaitMs'), 'unpinnedAtDown': col('unpinnedAtDown'),
+    // 落笔那一刻视口里还没完的工作（`debugBusy`：备料 = 选中的覆盖率 / 实时会话的准备；预加载（安排了还没结束的也算）；晋升）
+    'busyAtDown': col('busyAtDown'),
+    'workBeforeDown': col('workBeforeDown'), 'lastWorkBeforeDownMs': col('lastWorkBeforeDownMs'),
+    'sinceJobMs': col('sinceJobMs'),
+    'eventsAroundDown': col('eventsAroundDown'),
+    'upToFinalOnScreenMs': col('upToFinalOnScreenMs'), 'promotionMs': col('promotionMs'),
+    'undone': col('undone'),
+  };
+}
+
+Future<Map<String, Object?>> _strokeOnce(
+  S7Tool tool,
+  _Armed arm, {
+  required double seconds,
+  required double span,
+  required bool waitReady,
+  int pointer = 7,
+  bool undoAfter = false,
+}) async {
   int? readyWaitMs;
   if (waitReady) {
     final vpn0 = c.read(viewportRenderProvider.notifier);
@@ -418,7 +511,12 @@ Future<Map<String, Object?>> s7Stroke(
   final checks0 = LiveSession.debugKeptChecks, checkMs0 = LiveSession.debugKeptCheckMs;
   final marks0 = LiveSession.debugKeptMarks;
   vpn.debugLastPromotionMs = null;
-  final synth = await _synthStroke(pos, n);
+  // 落笔那一刻：视口里还没完的工作、调度器里登记着的渲染任务数
+  // ignore: invalid_use_of_visible_for_testing_member
+  final busyAtDown = vpn.debugBusy;
+  // ignore: invalid_use_of_visible_for_testing_member
+  final tasksAtDown = c.read(renderSchedulerProvider).debugActiveTasks;
+  final synth = await _synthStroke(pos, n, pointer: pointer);
   final up = synth.up;
   final g0 = _gen;
   await frames(2);
@@ -460,10 +558,30 @@ Future<Map<String, Object?>> s7Stroke(
     if (firstHintDone != null) break;
     hintFramesDropped++;
   }
-  _disarmTool(arm.toolBefore);
-  return {
+  // 落笔前 100 ms 里交给 GPU 的活、最后一次交活距落笔多久；预览区的时间线里各种空闲任务上一次开始 / 做完距落笔多久
+  // （`start` / `resume` / `done`：选中的覆盖率；`ckstart` / `ckdone`：检查点；`open`：会话开出来；`promoted` /
+  // `liveEnd`：上一笔的晋升），落笔前 3 s 到落笔后 0.3 s 的事件（毫秒，相对落笔）
+  final before100 = workBetween(synth.down - 100000, synth.down);
+  int? lastWork;
+  for (final e in _passes) {
+    if (e.$3 <= synth.down && (lastWork == null || e.$3 > lastWork)) lastWork = e.$3;
+  }
+  final off = _now() - monotonicNow().inMicroseconds;
+  double rel(Duration at) => (at.inMicroseconds + off - synth.down) / 1000;
+  final sinceJob = <String, int>{};
+  final around = <String>[];
+  for (final e in vpn.debugSelEvents) {
+    final ms = rel(e.$2);
+    if (ms <= 0) sinceJob[e.$1.split(' ').first] = (-ms).round();
+    if (ms >= -3000 && ms <= 300) around.add('${e.$1}@${ms.toStringAsFixed(1)}');
+  }
+  final row = <String, Object?>{
     'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed, 'armWaitMs': _s7ArmWaitMs,
     'waitReady': waitReady, 'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
+    'busyAtDown': busyAtDown, 'activeTasksAtDown': tasksAtDown,
+    'workBeforeDown': {for (final k in ['passes', 'passMP', 'strokeRasters', 'uploads']) k: before100[k]},
+    'lastWorkBeforeDownMs': lastWork == null ? null : _r((synth.down - lastWork) / 1000),
+    'sinceJobMs': sinceJob, 'eventsAroundDown': around,
     // 落笔时会话里检查点不全的目标：[缺的, 一共]。「备好」成立时缺的应当是 0
     'unpinnedAtDown': unpinnedAtDown,
     'cacheAtDown': cacheAtDown,
@@ -519,7 +637,21 @@ Future<Map<String, Object?>> s7Stroke(
     'workDuring': workBetween(synth.down, up),
     'maskSkips': vpn.debugMaskSkips - skips0,
   };
-});
+  if (undoAfter) {
+    // 量完撤掉：先等这一笔之后的备料做完（下一笔、后面的场景都从「原来的文档、备好」开始）
+    await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000);
+    var undone = false;
+    if (committed && tool == S7Tool.local) {
+      c.read(documentProvider.notifier).undo();
+      undone = _localStrokes(c.read(documentProvider).doc, local!) == before;
+      await _whenShown((d) => _localStrokes(d, local) == before, timeoutMs: 30000);
+      if (tileState(c).tiles.isNotEmpty) await waitFor(_hiResReady, timeoutMs: 30000);
+      await frames(2);
+    }
+    row['undone'] = undone;
+  }
+  return row;
+}
 
 // ── 松手的探针：松手 → 晋升换进画面这一段，逐帧记画面上有没有这一笔 ──
 
@@ -1944,9 +2076,9 @@ Future<void> runS7(String label) async {
     await sleep(1000);
   }
   if (_s7Has('ready')) {
-    // 稳定下来的笔（1:1）：选中之后等会话备好再落笔
+    // 稳定下来的笔（1:1）：选中之后等会话备好再落笔，每份 8 笔（s7ReadyStrokes）
     await recenter();
-    await run(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7, waitReady: true, suffix: '_ready'));
+    await run(() => s7ReadyStrokes(suffix: '_ready'));
     await sleep(1500);
   }
   if (_s7Has('prep')) {
@@ -1994,7 +2126,7 @@ Future<void> runS7(String label) async {
   if (_s7Has('ready')) {
     // 适应窗口：稳定下来的笔（等会话备好）、连着画的笔（只报：第 2–10 笔的落笔 → 第一帧）
     await sleep(1200);
-    await run(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7, waitReady: true, suffix: '_ready_fit'));
+    await run(() => s7ReadyStrokes(suffix: '_ready_fit'));
     await sleep(1500);
     await run(() => s7Multi(S7Tool.local, suffix: '_fit'));
     await sleep(1500);
