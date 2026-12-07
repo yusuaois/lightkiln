@@ -344,7 +344,15 @@ Map<String, Object?> _cacheStats() {
     'mb': mb(cache.bytes),
     'coverageMb': mb(cache.bytesOf(CacheKind.coverage)),
     'heldMb': mb(cache.heldCoverageBytes),
+    // 画笔工具指着时留着的检查点（实时会话各个目标的 `warp` 结果、别的组件在输出空间的覆盖率）
+    'heldCkMb': mb(cache.heldEntryBytes),
   };
+}
+
+/// 备好的 / 正在用的效果会话里，检查点还没备好的目标数和目标数（`[缺的, 一共]`；没有会话时 null）
+List<int>? _unpinned() {
+  final s = c.read(viewportRenderProvider.notifier).debugLiveSession;
+  return s == null ? null : [s.debugUnpinnedTargets, s.debugTargets];
 }
 
 Future<Map<String, Object?>> s7Stroke(
@@ -360,10 +368,14 @@ Future<Map<String, Object?>> s7Stroke(
   if (waitReady) {
     final vpn0 = c.read(viewportRenderProvider.notifier);
     final t0 = _now();
-    await waitFor(() => vpn0.debugLiveReady, timeoutMs: 30000);
-    readyWaitMs = ((_now() - t0) / 1000).round();
-    // 备好的那一刻可能正好有一帧在等它：再走两帧
-    await frames(2);
+    // 备好的那一刻可能正好有一帧在等它：再走两帧。这两帧里会话可以又重开一次（overlay 的蒙版提示换了一张图、重新报
+    // 上来）：那就接着等——要量的是落笔时备好的笔，落在重开的那几帧里的不是
+    for (var i = 0; i < 40; i++) {
+      await waitFor(() => vpn0.debugLiveReady, timeoutMs: 30000);
+      readyWaitMs = ((_now() - t0) / 1000).round();
+      await frames(2);
+      if (vpn0.debugLiveReady || readyWaitMs >= 30000) break;
+    }
   }
   final paint = arm.paint, area = arm.area, local = arm.local;
   final n = math.max(8, (seconds * 120).round());
@@ -397,6 +409,7 @@ Future<Map<String, Object?>> s7Stroke(
   final liveFrames0 = vpn.debugLiveFrames, liveLate0 = vpn.debugLiveLateFrames;
   final tip0 = vpn.debugTipBlockMs.length;
   final readyAtDown = vpn.debugLiveReady;
+  final unpinnedAtDown = _unpinned();
   final cacheAtDown = _cacheStats();
   final trace0 = vpn.debugTraceFrames;
   final work0 = {for (final e in vpn.debugLiveWork.entries) e.key: List.of(e.value)};
@@ -451,6 +464,8 @@ Future<Map<String, Object?>> s7Stroke(
   return {
     'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed, 'armWaitMs': _s7ArmWaitMs,
     'waitReady': waitReady, 'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
+    // 落笔时会话里检查点不全的目标：[缺的, 一共]。「备好」成立时缺的应当是 0
+    'unpinnedAtDown': unpinnedAtDown,
     'cacheAtDown': cacheAtDown,
     // 7b 第四段：落笔 → 第一帧反馈（真实结果或者笔迹）、反馈的延迟、这一笔出了几帧笔迹
     'downToFirstFeedbackMs': _firstFrameMs(fb, synth.down),
@@ -931,10 +946,12 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   final t0 = _now();
   final allAt = <List<int>>[];
   final readyAtDown = <bool>[];
+  final unpinnedAtDown = <int?>[];
   final downAt = <int>[];
   for (var k = 0; k < count; k++) {
     cur = k;
     readyAtDown.add(vpn.debugLiveReady);
+    unpinnedAtDown.add(_unpinned()?.first);
     downAt.add((monotonicNow() - armAt).inMilliseconds);
     final synth = await _synthStroke((i) => pos(k, i), n, pointer: 20 + k);
     ups.add(synth.up);
@@ -990,6 +1007,7 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
     'downAtMs': downAt, 'selDoneMs': doneAt, 'selEvents': [for (final e in ev) '${e.$1}@${ms(e.$2)}'],
     'upToLiveEndMs': upToLiveEnd, 'liveEndToResumeMs': liveEndToResume,
     'readyAtDown': readyAtDown, 'readyFromStroke': readyFrom < 0 ? null : readyFrom + 1,
+    'unpinnedAtDown': unpinnedAtDown,
     'upToOnScreenMs': perStroke,
     'upToOnScreen_p50': _r(_pct([for (final v in perStroke) if (v != null) v.toDouble()], .5)),
     'upToOnScreen_max': perStroke.whereType<int>().fold<int>(0, math.max),
@@ -1780,11 +1798,14 @@ Future<Map<String, Object?>> s7StepPanHold({int places = 14, int per = 3, int re
       const n = 24;
       final held = <double>[], coverage = <double>[], total = <double>[];
       final readyAt = <bool>[], traces = <int>[];
+      final readyWait = <int>[], readyAtStroke = <bool>[], unpinnedAtStroke = <int?>[];
       var pointer = 60;
       for (var k = 0; k < places; k++) {
         tc.value = _zoomAbout(vp, s, pan: Offset((-mx + step * k).clamp(-mx, mx), 0));
         await waitFor(_hiResReady, timeoutMs: 30000);
+        final w0 = _now();
         await waitFor(() => vpn.debugLiveReady, timeoutMs: readyMs);
+        readyWait.add(((_now() - w0) / 1000).round());
         readyAt.add(vpn.debugLiveReady);
         final area = _globalRectOf(paint).intersect(_viewerGlobalRect()!).deflate(40);
         final trace0 = vpn.debugTraceFrames;
@@ -1793,6 +1814,8 @@ Future<Map<String, Object?>> s7StepPanHold({int places = 14, int per = 3, int re
           bool has(EditDocument d) => _localStrokes(d, local) > before;
           final y = area.top + area.height * (0.3 + 0.2 * j);
           Offset pos(int i) => Offset(area.left + area.width * (0.3 + 0.4 * i / (n - 1)), y);
+          readyAtStroke.add(vpn.debugLiveReady);
+          unpinnedAtStroke.add(_unpinned()?.first);
           await _synthStroke(pos, n, pointer: pointer++);
           await _whenShown(has, timeoutMs: 30000);
           await frames(4);
@@ -1811,6 +1834,9 @@ Future<Map<String, Object?>> s7StepPanHold({int places = 14, int per = 3, int re
         'heldMb_last': held.isEmpty ? null : held.last,
         // 每一处落笔前会话备好了没有；那几笔一共出了几帧笔迹
         'readyBeforeStrokes': readyAt, 'traceFrames': traces,
+        // 每到一处等「备好」等了多久（ms）；每一笔落笔时备好了没有、会话里检查点不全的目标数（一处 [per] 笔，
+        // 第 2 笔起不等备好：上一笔上屏之后 4 帧就落）
+        'readyWaitMsAt': readyWait, 'readyAtStrokes': readyAtStroke, 'unpinnedAtStrokes': unpinnedAtStroke,
       };
     });
 
