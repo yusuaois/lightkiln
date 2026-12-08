@@ -1,5 +1,5 @@
 import 'dart:developer' show Timeline;
-import 'dart:isolate';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -1373,6 +1373,11 @@ class DocRenderExecutor {
   /// 关掉之后在调用的地方同步算，结果相同
   static bool spotScoreInIsolate = true;
 
+  /// 打分用几个 worker（[spotHealScoreInIsolates]；结果与几个无关）。null = 按核数（[spotScoreWorkersFor]）
+  static int? spotScoreWorkers;
+
+  static int get _spotWorkersNow => spotScoreWorkers ?? spotScoreWorkersFor(Platform.numberOfProcessors);
+
   /// 性能脚本、测试：最近几次搜索各段的时间（毫秒）和尺寸
   @visibleForTesting
   static final debugSpotSearches = <Map<String, Object?>>[];
@@ -1481,9 +1486,10 @@ class DocRenderExecutor {
     if (isCancelled?.call() ?? false) throw const DocRenderCancelled();
     final stroke = s.stroke;
     debugSpotInput?.call(rgba, frame, window);
-    final offset = spotScoreInIsolate
-        ? await _scoreInIsolate(rgba, frame, stroke, window)
-        : searchSpotHealOffset(rgba: rgba, frame: frame, stroke: stroke, window: window);
+    final scored = spotScoreInIsolate
+        ? await _scoreInIsolate(rgba, frame, stroke, window, _spotWorkersNow)
+        : spotHealScore(rgba: rgba, frame: frame, stroke: stroke, window: window);
+    final offset = scored.offset;
     debugSpotSearches.add({
       't0Us': t0,
       't1Us': Timeline.now,
@@ -1497,16 +1503,17 @@ class DocRenderExecutor {
       'renderMs': renderMs,
       'readbackMs': readMs - renderMs,
       'scoreMs': sw.elapsedMilliseconds - readMs,
+      for (final e in scored.stats.entries) 'score_${e.key}': e.value,
       'found': offset != null,
     });
     if (debugSpotSearches.length > 32) debugSpotSearches.removeAt(0);
     return offset;
   }
 
-  /// 在另一个 isolate 里打分。单独一个静态函数：闭包只带这四样东西过去（写在 [searchSpotHeal] 里的话，闭包的上下文
-  /// 可能连带那个方法里别的局部变量——图、执行状态——它们不能发给别的 isolate）
-  static Future<Vec2?> _scoreInIsolate(Uint8List rgba, RasterFrame frame, Stroke stroke, TileRect window) =>
-      Isolate.run(() => searchSpotHealOffset(rgba: rgba, frame: frame, stroke: stroke, window: window));
+  /// 在别的 isolate 里打分（[spotHealScoreInIsolates]：像素整块交给一个搜索用的 isolate，粗搜分给 [workers] 个
+  /// worker）。单独一个静态函数，理由同原来：调用的地方的局部变量（图、执行状态）不能连带发给别的 isolate
+  static Future<SpotHealScore> _scoreInIsolate(Uint8List rgba, RasterFrame frame, Stroke stroke, TileRect window, int workers) =>
+      spotHealScoreInIsolates(rgba: rgba, frame: frame, stroke: stroke, window: window, workers: workers);
 
   /// [doc] 里还没有源点（pending）的污点修复笔画（v1 迁移来的、搜索回来之前存盘的）按文档里的顺序逐笔搜出来
   /// （[searchSpotHeal]：后面的一笔在前面的结果之上搜）。返回填上了源点的文档，和搜不到合适源点的那些笔画的 id
