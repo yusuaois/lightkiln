@@ -846,7 +846,10 @@ final class LiveSession {
     }
     final fresh = [for (final t in _targets) if (t.underlay == null) t];
     // 这一帧规范层上要重画的那一块（整像素，规范层的像素网格）
-    final dirty = _liveNode == null && _retouch == null ? null : _tracker.advance(stroke, all: _resync);
+    final dirty = _withMixGrowth(
+      _liveNode == null && _retouch == null ? null : _tracker.advance(stroke, all: _resync),
+      stroke,
+    );
     _resync = false;
     _realShown = true;
     if (fresh.isEmpty && dirty == null) return null;
@@ -916,6 +919,31 @@ final class LiveSession {
     _stageFrameInputs();
     return _overlay();
   }
+
+  /// 修饰层的不透明度 < 1 时这一帧的脏矩形还要加上「这一笔的覆盖率矩形新圈进来的那一圈」。
+  ///
+  /// 层的混合作用在这一笔的**整个覆盖率矩形**上（`RetouchPlan` 的混合单元：层里每个单元的矩形一块），不只是覆盖率
+  /// 不为 0 的地方；而 mix(x, x) 在 Impeller 上不一定取整回 x（`_Run._retouch` 里说的同一件事）。覆盖率矩形随笔画
+  /// 变大，新圈进来的那些像素覆盖率是 0、不在 [LiveStrokeTracker] 的脏矩形里，冷渲染里却被混合过一次：不重画的话
+  /// 手机上差 1 级（主机、Windows 的 GPU 上取整回得去，测不到：设备套件的 `live` 组查到的）。新圈进来的是一圈 L 形，
+  /// 这里取它的外包——沿对角线画时就是整个覆盖率矩形，慢，但没有界面能把修饰层调成半透明
+  ui.Rect? _withMixGrowth(ui.Rect? dirty, Stroke stroke) {
+    final lr = _retouch;
+    if (lr == null || lr.opacity >= 1) return dirty;
+    final cov = retouchCoverageRect(stroke, _run.canonFrame, halo: lr.rt.coverageHalo(stroke));
+    final prev = _mixRect;
+    if (cov == null || cov == prev) return dirty;
+    _mixRect = cov;
+    var out = dirty;
+    for (final strip in prev == null ? [cov] : _Run._subtract(cov, prev)) {
+      final r = strip.toRect();
+      out = out == null ? r : out.expandToInclude(r);
+    }
+    return out;
+  }
+
+  /// [_withMixGrowth]：这个会话已经按它画过的覆盖率矩形（规范层的像素；还没有出过帧时为 null）
+  TileRect? _mixRect;
 
   LiveOverlay _overlay() => LiveOverlay({
     for (final t in _targets)
