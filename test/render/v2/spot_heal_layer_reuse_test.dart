@@ -141,9 +141,10 @@ void main() {
         final patches0 = ex.debugPatchesComputed;
         final (got, reused, segments) = await beforeThenAfter(ex, before, after, req);
         expect(reused, isTrue, reason: '$what：应当走合成');
+        expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isTrue, reason: '$what：直接在那一层上画这一笔');
         expect(segments, 0, reason: '$what：修饰段不该整层重画');
-        // 这一笔的补丁（和它读的段输入里碰到的单元）按区域算，其余笔画一笔不算
-        expect(ex.debugPatchesComputed - patches0, lessThanOrEqualTo(2), reason: '$what：只算这一笔的补丁');
+        // 只算这一笔的补丁，其余笔画一笔不算
+        expect(ex.debugPatchesComputed - patches0, 1, reason: '$what：只算这一笔的补丁');
         expect(_diff(got, await cold(req(after))), 0, reason: '$what：合成的 ≠ 冷渲染');
       }
     });
@@ -198,6 +199,20 @@ void main() {
       expect(reused, expectReuse, reason: name);
       expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '$name：≠ 冷渲染');
     }
+  });
+
+  test('⑥ 后面有一笔落在它读的那一块里（不压在它上面、不从它取样）：合成，补丁按区域现算，≡ 冷渲染', () async {
+    // 这一笔读的是目标和源（偏移 (-150, 40)）的外包；后面那一笔在源那一侧，矩形与它写的矩形不相交
+    // 源那一侧（目标 (1100, 760)–(1160, 790) 移 (-150, 40)）的正中：修复真的从这里取样
+    final late = _clone('late', const [Vec2(965, 812), Vec2(990, 818)], 9, const Vec2(-500, 300));
+    final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(), late])]);
+    final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset), late])]);
+    final ex = fresh();
+    final (got, reused, segments) = await beforeThenAfter(ex, before, after, snapshotReq);
+    expect(reused, isTrue, reason: '后面那一笔不依赖这一笔：应当合成');
+    expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isFalse, reason: '那一层在它读的那一块上有后面那一笔：按区域现算');
+    expect(segments, 0);
+    expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '≠ 冷渲染');
   });
 
   test('⑤ 之后撤销（回到没有源点 / 没有这一笔）、重做：各次都 ≡ 冷渲染', () async {

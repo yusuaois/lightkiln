@@ -410,6 +410,10 @@ class DocRenderExecutor {
   @visibleForTesting
   int debugSpotLayerReused = 0;
 
+  /// 性能脚本：最近几次那样合成的（所有执行器）：补丁是直接在那一层上画的还是按区域现算的、花了多久、算了几个补丁
+  @visibleForTesting
+  static final debugSpotLayerReuses = <Map<String, Object?>>[];
+
   /// 测试：实时会话画修饰笔画的一帧时现拼了几次规范层的内容（`_Run.liveRetouchRegion`：层不透明度 < 1、与上一段
   /// 同段而像素矩形相交——别的时候一次都不拼）
   int debugLiveComposes = 0;
@@ -1452,6 +1456,9 @@ class DocRenderExecutor {
     if (window == null) return null;
     final sw = Stopwatch()..start();
     final t0 = Timeline.now;
+    final levelKey = _levelKey(source, frame.width, frame.height);
+    final levelCachedBefore = cache?.contains(CacheKind.sourceLevel, levelKey);
+    final patches0 = debugPatchesComputed;
     final p = await _prepare(
       cache: cache,
       DocRenderRequest(
@@ -1464,7 +1471,7 @@ class DocRenderExecutor {
       ),
     );
     final Uint8List rgba;
-    int renderMs;
+    int renderMs, sourceMs = 0;
     try {
       final run = p.run;
       await run.step();
@@ -1478,6 +1485,7 @@ class DocRenderExecutor {
           img = cut;
         }
         renderMs = sw.elapsedMilliseconds;
+        sourceMs = run.debugSourceUs ~/ 1000;
         final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
         rgba = bd!.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
       } finally {
@@ -1505,6 +1513,14 @@ class DocRenderExecutor {
       'points': stroke.points.length,
       'strokesBelow': below.retouchStrokes.length,
       'renderMs': renderMs,
+      // 渲染里源图那一层（上传、缩小、缩放）的时间；其余是计划 / 键、修饰笔画的补丁、降噪
+      'sourceMs': sourceMs,
+      'patchesComputed': debugPatchesComputed - patches0,
+      // 源图那一层（不是金字塔一层的 frame 时整层留在缓存里）：单个条目放不放得下、搜之前 / 之后在不在缓存里
+      'levelFits': cache?.canHold(frame.width, frame.height),
+      'levelCachedBefore': levelCachedBefore,
+      'levelCachedAfter': cache?.contains(CacheKind.sourceLevel, levelKey),
+      'cacheBudgetMB': cache == null ? null : cache!.budgetBytes >> 20,
       'readbackMs': readMs - renderMs,
       'scoreMs': sw.elapsedMilliseconds - readMs,
       for (final e in scored.stats.entries) 'score_${e.key}': e.value,
@@ -2119,13 +2135,55 @@ class _Run {
         final beforePlan = _planFor(before, beforePrefix);
         if (beforePlan.baseKey != plan.baseKey || !listEquals(rest, [for (final v in beforePlan.units) v.key])) continue;
         await step();
-        final patch = await _canonRegionOf(doc, _prefixNodes, u.rect);
+        final sw = Stopwatch()..start();
+        final patches0 = ex.debugPatchesComputed;
+        // U 的补丁。后面的单元都不碰 U 写的和读的那一块、U 读到的更早的单元都在更早的段里时，那一层在这两块上就是
+        // U 的两样输入：画之前的内容（底图 + 下标更小、与 U 相交的单元）和段输入（底图 + 段更早、与它读的那一块
+        // 相交的单元）——直接拿它当底图画 U（只算 U 自己的膜和补丁）。否则按区域现算（要先算它下面那些单元的补丁）
+        final touched = u.read == null ? u.rect : u.rect.expandToInclude(u.read!);
+        final direct =
+            !plan.units.skip(i + 1).any((v) => v.rect.overlaps(touched)) &&
+            (u.read == null ||
+                setEquals({for (final w in plan.units.take(i)) if (w.rect.overlaps(u.read!)) w.index}, u.src.toSet()));
+        final ui.Image patch;
+        final TileRect patchRect;
+        if (direct) {
+          final solo = RetouchUnit(
+            index: u.index,
+            stage: u.stage,
+            layer: u.layer,
+            stroke: rs,
+            rect: u.rect,
+            piece: u.piece,
+            read: u.read,
+            mixOpacity: null,
+            dst: const [],
+            src: const [],
+            key: u.key,
+            membraneKey: u.membraneKey,
+          );
+          patch = await detachImage(await _strokePatch(doc, plan, solo, <int, ui.Image>{}, old, layer));
+          ex.debugPatchesComputed++;
+          store(CacheKind.patch, u.key, patch.clone(), priority: CachePriority.normal);
+          patchRect = u.rect;
+        } else {
+          final r = await _canonRegionOf(doc, _prefixNodes, u.rect);
+          patch = r.image;
+          patchRect = r.rect;
+        }
         try {
-          final img = await detachImage(await assembleRegion(layer, [(old, layer), (patch.image, patch.rect)]));
+          final img = await detachImage(await assembleRegion(layer, [(old, layer), (patch, patchRect)]));
           ex.debugSpotLayerReused++;
+          DocRenderExecutor.debugSpotLayerReuses.add({
+            'direct': direct,
+            'ms': sw.elapsedMilliseconds,
+            'patchesComputed': ex.debugPatchesComputed - patches0,
+            'layer': '${layer.width}x${layer.height}',
+          });
+          if (DocRenderExecutor.debugSpotLayerReuses.length > 16) DocRenderExecutor.debugSpotLayerReuses.removeAt(0);
           return img;
         } finally {
-          patch.image.dispose();
+          patch.dispose();
         }
       } finally {
         old.dispose();
@@ -2508,6 +2566,18 @@ class _Run {
   /// 按区域留在缓存里（平移一点、接着改几何、在这里加一笔修饰时不用再上传）。这一层整层已经在缓存里时
   /// （[DocRenderExecutor.prewarmFinerLevel]、整图预览算过）直接用整层
   Future<({ui.Image image, TileRect rect})> _sourceOn(TileRect need) async {
+    final sw = Stopwatch()..start();
+    try {
+      return await _sourceOnTimed(need);
+    } finally {
+      debugSourceUs += sw.elapsedMicroseconds;
+    }
+  }
+
+  /// 测试 / 性能脚本：这个执行状态在 [_sourceOn]（源图那一层：上传、逐级缩小、缩放）里花的时间
+  int debugSourceUs = 0;
+
+  Future<({ui.Image image, TileRect rect})> _sourceOnTimed(TileRect need) async {
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
     final px = pixels;
     final whole = source.image;
