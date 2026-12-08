@@ -18,6 +18,7 @@
 // 显示坐标 × 2 = C 坐标（没有几何时）。
 
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -34,6 +35,7 @@ import 'package:e4pix/retouch/retouch_overlay.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/preview/live_trace_layer.dart';
 
 import 'helpers/fake_viewport.dart';
 
@@ -131,6 +133,9 @@ void main() {
     final live = vp.strokes.single;
     expect(live.intent.placement.local, isNull, reason: '修饰的一笔不属于哪个局部调整');
     expect(live.intent.mask, isNull);
+    final primary = Theme.of(tester.element(find.byType(RetouchOverlay))).colorScheme.primary;
+    expect(live.intent.traceColor, primary.withValues(alpha: 0.25), reason: '笔迹用范围示意的颜色（主题色 25%），不是蒙版提示的红色');
+    expect(live.intent.traceColor, retouchTraceColor(primary));
     expect(live.updates, hasLength(9), reason: '落点 + 每个移动事件各交一次');
     expect(live.updates.first.points.length, 1, reason: '落下那一刻就交了落点（不等拖动阈值）');
     expect(live.displays.last, hasLength(9), reason: '连同显示坐标的点：真实结果出不来的帧里预览区画笔迹');
@@ -186,6 +191,9 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(vp.armed, isNotNull, reason: '对齐之后：把会话备好');
+    // 提前报的那一份也带着笔迹的颜色：落笔时预览区可能直接用它（会话是按它开的）
+    expect(vp.armed!.traceColor, vp.strokes.single.intent.traceColor);
+    expect(vp.armed!.traceColor, isNotNull);
     final key = vp.armed!.placement.key;
     expect(key, vp.strokes.single.intent.placement.key, reason: '备的就是刚才那一笔用的偏移');
     expect(vp.armOwner, isNotNull);
@@ -387,5 +395,31 @@ void main() {
     expect(vp.armed, isNull);
     expect(doc().retouchStrokes, isEmpty);
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  test('⑧ 笔迹层照给的颜色画：修饰的笔迹是主题色 25%，没有给颜色的（局部画笔）仍是蒙版提示的颜色', () async {
+    const w = 10.0;
+    final pts = [const Offset(20, 30), const Offset(60, 30), const Offset(60, 70)];
+    Future<List<int>> at(LiveTrace t, int x, int y) async {
+      final rec = ui.PictureRecorder();
+      LiveTracePainter([t]).paint(Canvas(rec), const Size(100, 100));
+      final img = await rec.endRecording().toImage(100, 100);
+      final bd = (await img.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!;
+      img.dispose();
+      return [for (var k = 0; k < 4; k++) bd.getUint8((y * 100 + x) * 4 + k)];
+    }
+
+    List<int> rgba(Color c) => [(c.r * 255).round(), (c.g * 255).round(), (c.b * 255).round(), (c.a * 255).round()];
+    void near(List<int> got, List<int> want, String why) {
+      for (var k = 0; k < 4; k++) {
+        expect(got[k], closeTo(want[k], 3), reason: '$why 通道 $k：$got 对 $want');
+      }
+    }
+
+    final tint = retouchTraceColor(const Color(0xFF2196F3));
+    expect(tint.a, closeTo(0.25, 1e-6));
+    near(await at(LiveTrace(pts, w, color: tint), 40, 30), rgba(tint), '修饰的笔迹');
+    near(await at(LiveTrace(pts, w), 40, 30), rgba(kTraceColor), '局部画笔的笔迹');
+    expect((await at(LiveTrace(pts, w, color: tint), 40, 40))[3], 0, reason: '离折线超过半个宽度的地方没有');
   });
 }

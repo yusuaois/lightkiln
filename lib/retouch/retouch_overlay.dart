@@ -258,6 +258,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     );
   }
 
+  /// 走实时会话的一笔没有真实结果时的笔迹的颜色
+  Color _traceColor() => retouchTraceColor(Theme.of(context).colorScheme.primary);
+
   ViewTransform _view(GeometryChain chain) => ViewTransform(
     outputSize: chain.sizeOf(GeoSpace.output),
     displaySize: widget.imageDisplaySize,
@@ -305,7 +308,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     // 点）、只读时不走这条路
     final intent = c == null || ref.read(documentProvider).readOnly
         ? null
-        : retouchLiveIntent(ref.read, widget.tool, first: c);
+        : retouchLiveIntent(ref.read, widget.tool, first: c, traceColor: _traceColor());
     _strokePlacement = intent == null ? null : _viewport.liveStart(intent);
     _cursor = pos;
     // 这一笔的源点：对齐之后是落点 + 对齐偏移，否则是取样点（第一笔由它定下对齐偏移）
@@ -525,7 +528,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _zoomSeen = zoom;
     // 修饰工具现在指着哪里（仿制：对齐之后；历史画笔：选了历史源）：预览区趁空闲把实时会话备好
     ref.watch(historyPanelProvider.select((s) => s.brushSource?.snapshotId));
-    _arm(readOnly ? null : retouchLiveIntent(ref.read, widget.tool));
+    _arm(readOnly ? null : retouchLiveIntent(ref.read, widget.tool, traceColor: _traceColor()));
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     final src = st.source;
     // 取样点：只有仿制 / 修复有（切到污点修复、历史画笔时不显示）；对齐之后跟着光标走（不按下时
@@ -599,7 +602,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
 /// 放法（`BrushStrokePlacement`，[local] 为 null）的 `apply` 把一笔包成修饰笔画追加到最后一个修饰层——取样偏移 /
 /// 快照、没有修饰层时新建的那一层的 id 都在这里定好，所以涂抹中每帧的画面与提交的是同一份文档。[first]：这一笔的
 /// 第一个点（C 坐标）
-LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {Vec2? first}) {
+///
+/// [traceColor]：真实结果出不来的帧里这一笔的笔迹的颜色（[retouchTraceColor]）
+LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {Vec2? first, Color? traceColor}) {
   final version = retouchToolById(tool.toolId)?.version;
   if (version == null) return null;
   final ToolData data;
@@ -640,8 +645,13 @@ LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {V
         );
       },
     ),
+    traceColor: traceColor,
   );
 }
+
+/// 修饰工具的笔迹（预览区的 `LiveTraceLayer` 画的）的颜色：主题色 [primary]、25% 不透明度——这个 overlay 的范围
+/// 示意一直用的那一种（[RetouchOverlayPainter] 没有内容可填时）。不用蒙版提示的红色：红色在这个应用里的意思是蒙版
+Color retouchTraceColor(Color primary) => primary.withValues(alpha: 0.25);
 
 /// 已经提交、还在等画面的一笔（`_RetouchOverlayState._waiting`）
 class _WaitingStroke {

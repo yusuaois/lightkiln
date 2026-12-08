@@ -1979,15 +1979,19 @@ void main() {
         var gate = Completer<void>();
         LiveSession.debugBeforePrepare = () => gate.future;
         h.container.read(renderCacheProvider).clear();
-        final intent = LiveBrushIntent(placeClone(const Vec2(38, -22)));
+        // 修饰工具的笔迹带着自己的颜色（overlay 给的：主题色 25%）；涂抹中和松手后留着的都是它
+        const tint = ui.Color(0x402196F3);
+        final intent = LiveBrushIntent(placeClone(const Vec2(38, -22)), traceColor: tint);
         var p = h.notifier.liveStart(intent);
         final s1 = walk(52, fit ? 1.6 : zoom, id: 's_kept');
         await paint(h, s1, const [1, 6, 14], p, trace: true);
         expect(h.state.liveTraces, hasLength(1), reason: '没备好：画面上是这一笔的笔迹（fit=$fit）');
+        expect(h.state.liveTraces.single.color, tint, reason: '笔迹的颜色是放法那一侧给的（fit=$fit）');
         final f1 = strokeCommitted(strokePrefix(s1, 14));
         final d1 = p.apply(docR, f1);
         h.notifier.liveCommit(f1);
         expect(h.state.liveTraces, hasLength(1), reason: '松手时没有真实结果：笔迹留着（fit=$fit）');
+        expect(h.state.liveTraces.single.color, tint);
         h.setDoc(d1);
         gate.complete();
         // 按笔画的 id 认（修饰层里的也算）：画面上的文档还没有这一笔时笔迹一直在，包含它的那一次状态更新里撤掉

@@ -32,7 +32,11 @@ class LiveBrushIntent {
   /// 涂抹中要逐帧更新的蒙版提示；不显示蒙版提示时为 null
   final LiveMaskTarget? mask;
 
-  const LiveBrushIntent(this.placement, {this.mask});
+  /// 这一笔的笔迹（[LiveTrace]）用的颜色；null 时是蒙版提示的颜色（局部画笔）。修饰工具给的是它原来范围示意的
+  /// 颜色：红色在这个应用里的意思是蒙版
+  final ui.Color? traceColor;
+
+  const LiveBrushIntent(this.placement, {this.mask, this.traceColor});
 }
 
 /// 蒙版提示的那一张整图（7d 之前它由局部调整的 overlay 自己渲染：`DocPurpose.maskView`，整图）
@@ -1777,7 +1781,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (debugRecordSelEvents && _liveDisplay == null) {
         _selEvent('lupd0 g=${_liveGroup == null ? 0 : 1} busy=${_liveBusy ? 1 : 0}');
       }
-      _liveDisplay = LiveTrace(display, displayWidth, erase: stroke.mode == StrokeMode.erase);
+      _liveDisplay = LiveTrace(
+        display,
+        displayWidth,
+        erase: stroke.mode == StrokeMode.erase,
+        color: _strokeIntent?.traceColor,
+      );
       _queueTrace();
     }
     _queueLiveFrame();
@@ -3015,7 +3024,10 @@ class LiveTrace {
   /// 擦除的笔（画面用另一种画法，能和画的区分开）
   final bool erase;
 
-  const LiveTrace(this.points, this.width, {this.erase = false});
+  /// 笔迹的颜色（已经带着不透明度）；null 时是蒙版提示的颜色（`kTraceColor`，局部画笔）
+  final ui.Color? color;
+
+  const LiveTrace(this.points, this.width, {this.erase = false, this.color});
 }
 
 /// 松手时还没有真实结果的一笔的笔迹（[ViewportRenderNotifier._keptTraces]）

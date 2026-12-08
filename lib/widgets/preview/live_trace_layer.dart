@@ -8,7 +8,8 @@ import '../develop/sections/local/mask_tint.dart';
 
 /// 笔迹层（阶段 7b 第四段）：涂抹中真实结果出不来的帧里这一笔的笔迹，和松手时还没有真实结果、画面上的文档还没有
 /// 包含它的那几笔的笔迹（[ViewportRenderState.liveTraces]）。画在基层、tile 之上，画笔 overlay 之下，**在这一层自己
-/// 的那一帧里直接用 Canvas 画**：显示坐标的折线，宽度是落笔处笔的直径，圆头圆角，蒙版提示的颜色、半透明、硬边。不做
+/// 的那一帧里直接用 Canvas 画**：显示坐标的折线，宽度是落笔处笔的直径，圆头圆角，半透明、硬边；局部画笔是蒙版提示的
+/// 颜色，修饰工具是它原来范围示意的颜色（[LiveTrace.color]：主题色、25% 不透明度，`retouchTraceColor`）。不做
 /// 离屏的 pass（手机上一个离屏 pass 连提交、GPU、往返约 5 ms：渲染出来的笔迹三个 pass，每帧 13–15 ms，还要排在备料
 /// 后面）
 class LiveTraceLayer extends ConsumerWidget {
@@ -60,7 +61,7 @@ class LiveTracePainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round
         ..strokeWidth = w
         ..isAntiAlias = true
-        ..color = kTraceColor;
+        ..color = t.color ?? kTraceColor;
       if (!t.erase) {
         // 一次 draw：自己和自己重叠的地方不会更深
         canvas.drawPath(path, stroke);
