@@ -67,6 +67,7 @@ import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 import 'package:e4pix/widgets/preview/viewport_base_layer.dart';
 
 import 's8_cache_stats.dart';
+import 'spot_probe.dart';
 import 'synthetic_doc.dart';
 
 part 's7_brush_scenarios.dart';

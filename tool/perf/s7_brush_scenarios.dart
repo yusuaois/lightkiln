@@ -19,8 +19,11 @@ part of 's8_perf_main.dart';
 final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 
 /// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / ready / prep / pan / fit / diff /
-/// afterpan / hold / clone / clonepan / heal / healpan）。diff、pan、afterpan、hold、clonepan、heal、healpan 要点名才跑
-/// （修复的那两组是 7c 第二个会话加的：不进默认的一套，原来各行的先后和落笔时的文档不变）
+/// afterpan / hold / clone / clonepan / heal / healpan / spot / spotmax）。diff、pan、afterpan、hold、clonepan、heal、healpan、
+/// spot、spotmax 要点名才跑（修复的那两组是 7c 第二个会话加的：不进默认的一套，原来各行的先后和落笔时的文档不变；
+/// 污点修复的四组是第三个会话加的：`spot` = 脚本原来的那一笔，1:1 和适应窗口各一笔；`spotmax` = 放到最大、半径
+/// ≤ 8 个 C 像素（搜索的 frame 是全尺寸），一笔短的、一笔脚本原来那样的；`spotdrag` = 1:1 松手之后马上拖曝光，
+/// 对照同一份里没有在途搜索的拖动；`spot5` = 1:1 连着画 5 笔。每一笔 / 每一组量完就撤销）
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) => _s7Only.isEmpty
     ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan'}.contains(k)
@@ -379,6 +382,281 @@ Future<Map<String, Object?>> s7Stroke(
 
 typedef _Armed = ({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefore});
 
+/// 污点修复的一笔（7c 第三个会话）：松手 → 最终画面各段花在哪里。量完就撤销：各笔都画在原来的文档上、后面的场景看到的
+/// 文档不变，而且同一处没有上一笔留在缓存里的补丁。
+///
+/// [shortRadii]：给了就是画面中间一条短直线，长 = 这么多个笔的半径（屏幕上）；不给是 `_strokeOnce` 原来的那条正弦线
+/// （横向占可画区域的 [span]）。[maxRadiusC]：落进文档的半径（C 像素）超过它时，把污点修复的笔刷调小到落在它以内
+/// （放到最大的那一种要半径 ≤ 8：搜索的 frame 才是全尺寸），量完改回去。
+///
+/// 多出来的字段：`zoom`、`brushRadius`（用的笔刷大小，相对输出宽度）、`strokeRadiusC`（落进文档的半径）、
+/// `searchToFinalOnScreenMs`（源点写回 → 最终画面上屏）、`spotSearches`（这一笔引出的每一次搜索：起止相对松手的毫秒、
+/// 搜索的 frame、渲染 / 读回 / 打分各多久——经垫片 `spot_probe.dart` 读，产品代码没有打点时是空的）、`undone`、
+/// `searchFrames`（松手 → 最终画面上屏这段时间里的帧：帧数、build / raster / 合计 p90、最长帧——「搜索期间的帧时间」）
+Future<Map<String, Object?>> s7SpotStroke(
+  String suffix, {
+  required double seconds,
+  double span = 0.15,
+  double? shortRadii,
+  double? maxRadiusC,
+}) => scenario('s7_stroke_spotHeal$suffix', () async {
+  final arm = await _armTool(S7Tool.spotHeal);
+  if (arm == null) return {'error': 'overlay not found'};
+  final tools = c.read(retouchToolProvider.notifier);
+  final brush0 = c.read(retouchToolProvider).brushOf(RetouchToolKind.spotHeal);
+  var brush = brush0;
+  final zoom = c.read(zoomScaleProvider);
+  final doc = c.read(documentProvider).doc!;
+  final chain = doc.chain;
+  // 落进文档的半径（overlay 的算法）：相对输出宽度 ÷ 缩放 → 输出像素 → C 像素（按画面中间的局部尺度估）
+  final mid = _globalToCanon(arm.paint, arm.area.center);
+  final scale = mid == null ? 1.0 : (chain.similarityAt(mid)?.scale ?? 1.0);
+  double radiusC(RetouchBrush b) => b.radius / zoom * chain.outputSize.width / math.max(scale, 1e-9);
+  final want = maxRadiusC;
+  if (want != null && radiusC(brush) > want) {
+    brush = brush.copyWith(radius: math.max(0.002, brush.radius * 0.94 * want / radiusC(brush)));
+    tools.setBrush(RetouchToolKind.spotHeal, brush);
+    await frames(2);
+  }
+  final box = c.read(hiResDisplaySizeProvider)!;
+  final probe0 = spotSearchProbe().length;
+  Map<String, Object?> row;
+  Map<String, Object?>? searchFrames;
+  bool? undone;
+  try {
+    row = await _strokeOnce(
+      S7Tool.spotHeal,
+      arm,
+      seconds: seconds,
+      span: span,
+      waitReady: false,
+      // 屏幕上笔的半径 = 相对大小 × 图在画面里的宽度（缩放之前）× 缩放 ÷ 缩放
+      shortPx: shortRadii == null ? null : shortRadii * brush.radius * box.width,
+    );
+    // 松手 → 最终画面上屏这段时间里的帧（搜索、写回、写回之后的渲染都在这里面）
+    final up0 = row['upUs'] as int?, fin0 = row['upToFinalOnScreenMs'] as int?;
+    if (up0 != null && fin0 != null) {
+      final fs = frameStats(up0, up0 + fin0 * 1000);
+      searchFrames = {
+        for (final k in ['frames', 'build_p90', 'raster_p90', 'total_p90', 'maxFrame', 'maxTotal', 'overBudget']) k: fs[k],
+      };
+    }
+    // 别的渲染循环（直方图、缩略图……）各自引出的搜索可能还没完：等到 1.5 s 里没有新的一条记下来（最多 20 s）
+    var seen = spotSearchProbe().length, quietSince = _now();
+    final limit = _now() + 20000000;
+    while (_now() < limit && _now() - quietSince < 1500000) {
+      await sleep(100);
+      final n = spotSearchProbe().length;
+      if (n != seen) {
+        seen = n;
+        quietSince = _now();
+      }
+    }
+    if (row['strokeCommitted'] == true) undone = await _undoStroke(S7Tool.spotHeal, null);
+  } finally {
+    if (!identical(brush, brush0)) tools.setBrush(RetouchToolKind.spotHeal, brush0);
+    _disarmTool(arm.toolBefore);
+  }
+  final up = row['upUs'] as int?;
+  final done = row['upToSearchDoneMs'] as int?, fin = row['upToFinalOnScreenMs'] as int?;
+  RetouchStroke? last;
+  for (final s in doc.retouchStrokes) {
+    last = s;
+  }
+  // 这一笔已经撤销了：半径从笔刷设置算（与 overlay 同一个式子，局部尺度按画面中间）
+  return {
+    ...row,
+    'zoom': _r(zoom),
+    'brushRadius': brush.radius,
+    'brushRadiusDefault': brush0.radius,
+    'strokeRadiusC': _r(radiusC(brush)),
+    'retouchStrokesBelow': doc.retouchStrokes.length,
+    'lastStrokeBelowTool': last?.toolId,
+    'searchToFinalOnScreenMs': done == null || fin == null ? null : fin - done,
+    'spotSearches': [
+      for (final e in spotSearchProbe().skip(probe0))
+        {
+          for (final k in e.keys)
+            if (k != 't0Us' && k != 't1Us') k: e[k],
+          if (up != null && e['t0Us'] is int) 'startMs': _r(((e['t0Us'] as int) - up) / 1000),
+          if (up != null && e['t1Us'] is int) 'endMs': _r(((e['t1Us'] as int) - up) / 1000),
+        },
+    ],
+    'undone': undone,
+    'searchFrames': searchFrames,
+  };
+});
+
+/// 拖曝光 1 s（与 [_dragAfter] 同一种拖法），马上开始，不等画面清晰：拖动开始 → 第一次画面更新（可见的 tile 换了）
+/// 要多久、1 s 里更新了几次、拖动中的帧
+Future<Map<String, Object?>> _dragNow(String what) async {
+  final docs = c.read(documentProvider.notifier);
+  var updates = 0;
+  int? first;
+  var lastTiles = tileState(c).tiles;
+  final tDrag = _now();
+  final close = listenTiles(c, (tiles) {
+    if (tiles.isNotEmpty && !identical(tiles, lastTiles)) {
+      updates++;
+      first ??= _now();
+    }
+    lastTiles = tiles;
+  });
+  c.read(isUserDraggingSliderProvider.notifier).set(true);
+  final dev = c.read(documentProvider).doc!.develop;
+  final sw = Stopwatch()..start();
+  while (sw.elapsedMilliseconds < 1000) {
+    final t = sw.elapsedMilliseconds / 1000;
+    docs.edit((d) => d.copyWith(develop: dev.copyWith(exposure: dev.exposure + 0.5 * math.sin(2 * math.pi * t))));
+    await SchedulerBinding.instance.endOfFrame;
+    SchedulerBinding.instance.scheduleFrame();
+  }
+  final tEnd = _now();
+  docs.edit((d) => d.copyWith(develop: dev));
+  c.read(isUserDraggingSliderProvider.notifier).set(false);
+  close();
+  final firstTime = first;
+  final fs = frameStats(tDrag, tEnd);
+  return {
+    'case': what,
+    'firstUpdateMs': _msFrom(tDrag, firstTime),
+    'firstUpdateOnScreenMs': firstTime == null ? null : _onScreenMs(tDrag, firstTime),
+    'updatesIn1s': updates,
+    'frames': fs['frames'], 'raster_p90': fs['raster_p90'], 'total_p90': fs['total_p90'],
+    'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'],
+    'work': workBetween(tDrag, tEnd),
+  };
+}
+
+/// 回到第 [index] 条历史（画这几笔之前），等画面上的文档回到 [count] 笔修饰、可见区域清晰
+Future<void> _backTo(int index, int count) async {
+  final docs = c.read(documentProvider.notifier);
+  if (c.read(documentProvider).index != index) docs.jumpTo(index);
+  await _whenShown((d) => _retouchCount(d) == count, timeoutMs: 30000);
+  if (tileState(c).tiles.isNotEmpty) await waitFor(_hiResReady, timeoutMs: 30000);
+  await frames(2);
+}
+
+/// [d] 里 id 为 [id] 的污点修复已经有源点了
+bool _spotResolvedIn(EditDocument d, NodeId id) {
+  for (final s in d.retouchStrokes) {
+    if (s.id == id) return !(s.data is SpotHealData && (s.data as SpotHealData).isPending);
+  }
+  return false;
+}
+
+/// 污点修复松手之后、源点写回之前马上拖曝光（7c 第三个会话；1:1）：拖动开始 → 第一次画面更新要多久。同一份里等这一笔
+/// 修好之后再拖一次作对照（没有在途的搜索）。判据：有搜索时不比没有时晚一帧以上。7c 之前的代码里每个渲染都先等这一笔
+/// 的搜索，拖动的第一次更新跟着它晚；拖动中写回被拒绝时源点就丢了（`resolvedAfterDrag`：15 s 里等没等到修好的画面）。
+/// 量完回到画之前
+Future<Map<String, Object?>> s7SpotDrag() => scenario('s7_spot_drag', () async {
+  final arm = await _armTool(S7Tool.spotHeal);
+  if (arm == null) return {'error': 'overlay not found'};
+  final i0 = c.read(documentProvider).index;
+  final before = _retouchCount(c.read(documentProvider).doc);
+  final brush = c.read(retouchToolProvider).brushOf(RetouchToolKind.spotHeal);
+  final box = c.read(hiResDisplaySizeProvider)!;
+  final len = 5 * brush.radius * box.width;
+  final area = arm.area;
+  Offset pos(int i) => Offset(area.center.dx - len / 2 + len * i / 19, area.center.dy);
+  Map<String, Object?>? withSearch, without;
+  bool? resolvedAfter;
+  int? upToResolvedOnScreenMs;
+  bool? committed;
+  try {
+    await waitFor(_hiResReady, timeoutMs: 30000);
+    await sleep(800);
+    final synth = await _synthStroke(pos, 20, pointer: 61);
+    committed = _retouchCount(c.read(documentProvider).doc) > before;
+    // 松手之后的下一帧开始拖
+    SchedulerBinding.instance.scheduleFrame();
+    await SchedulerBinding.instance.endOfFrame;
+    withSearch = await _dragNow('with pending search');
+    bool resolved(EditDocument d) => _retouchCount(d) > before && !_lastSpotPending(d);
+    final at = await _whenShown(resolved, timeoutMs: 15000);
+    resolvedAfter = at != 0;
+    upToResolvedOnScreenMs = at == 0 ? null : _onScreenMs(synth.up, at);
+    await waitFor(_hiResReady, timeoutMs: 30000);
+    await sleep(1300);
+    without = await _dragNow('no search');
+    await waitFor(_hiResReady, timeoutMs: 30000);
+    await sleep(800);
+  } finally {
+    await _backTo(i0, before);
+    _disarmTool(arm.toolBefore);
+  }
+  final a = withSearch['firstUpdateOnScreenMs'] as int?, b = without['firstUpdateOnScreenMs'] as int?;
+  return {
+    'strokeCommitted': committed,
+    'withSearch': withSearch,
+    'withoutSearch': without,
+    'firstUpdateDiffMs': a == null || b == null ? null : a - b,
+    'resolvedAfterDrag': resolvedAfter,
+    'upToResolvedOnScreenMs': upToResolvedOnScreenMs,
+  };
+});
+
+/// 连着画 5 笔污点修复（7c 第三个会话；1:1）：每笔 20 个事件（0.17 s）、笔与笔之间隔 200 ms、位置分开。记每一笔
+/// 「松手 → 那一笔修好的画面上屏」（`upToResolvedOnScreenMs`，按画的先后）、修好的先后（`order`：第几笔先出来）。
+/// 量完回到画之前
+Future<Map<String, Object?>> s7Spot5() => scenario('s7_spot5', () async {
+  final arm = await _armTool(S7Tool.spotHeal);
+  if (arm == null) return {'error': 'overlay not found'};
+  final i0 = c.read(documentProvider).index;
+  final before = _retouchCount(c.read(documentProvider).doc);
+  final brush = c.read(retouchToolProvider).brushOf(RetouchToolKind.spotHeal);
+  final box = c.read(hiResDisplaySizeProvider)!;
+  final len = 5 * brush.radius * box.width;
+  final area = arm.area;
+  final ids = <NodeId>[];
+  final ups = <int>[];
+  final shownAt = <NodeId, int>{};
+  final sub = c.listen(viewportRenderProvider.select((s) => s.shownDoc), (_, d) {
+    if (d == null) return;
+    for (final id in ids) {
+      if (!shownAt.containsKey(id) && _spotResolvedIn(d, id)) shownAt[id] = _now();
+    }
+  });
+  var allShown = false;
+  try {
+    await waitFor(_hiResReady, timeoutMs: 30000);
+    await sleep(800);
+    const centers = [Offset(0.22, 0.38), Offset(0.4, 0.62), Offset(0.56, 0.36), Offset(0.72, 0.64), Offset(0.86, 0.45)];
+    for (var k = 0; k < centers.length; k++) {
+      final o = Offset(area.left + area.width * centers[k].dx, area.top + area.height * centers[k].dy);
+      Offset pos(int i) => Offset(o.dx - len / 2 + len * i / 19, o.dy);
+      final n0 = _retouchCount(c.read(documentProvider).doc);
+      final synth = await _synthStroke(pos, 20, pointer: 81 + k);
+      ups.add(synth.up);
+      final d = c.read(documentProvider).doc!;
+      if (_retouchCount(d) > n0) ids.add(d.retouchStrokes.last.id);
+      if (k < centers.length - 1) await sleep(200);
+    }
+    allShown = await waitFor(() => ids.every(shownAt.containsKey), timeoutMs: 60000) != null;
+    if (tileState(c).tiles.isNotEmpty) await waitFor(_hiResReady, timeoutMs: 30000);
+    await sleep(1300);
+  } finally {
+    sub.close();
+    await _backTo(i0, before);
+    _disarmTool(arm.toolBefore);
+  }
+  final order = [...ids.where(shownAt.containsKey)]..sort((a, b) => shownAt[a]!.compareTo(shownAt[b]!));
+  final orderIdx = [for (final id in order) ids.indexOf(id) + 1];
+  return {
+    'strokes': ids.length,
+    'allShown': allShown,
+    'upToResolvedOnScreenMs': [
+      for (var k = 0; k < ids.length; k++) shownAt[ids[k]] == null ? null : _onScreenMs(ups[k], shownAt[ids[k]]!),
+    ],
+    'upToResolvedStateMs': [for (var k = 0; k < ids.length; k++) _msFrom(ups[k], shownAt[ids[k]])],
+    'order': orderIdx,
+    'inOrder': orderIdx.length == ids.length && [for (var k = 0; k < orderIdx.length; k++) orderIdx[k] == k + 1].every((e) => e),
+    'lastUpToAllShownMs': ups.isEmpty || !allShown
+        ? null
+        : _onScreenMs(ups.last, [for (final id in ids) shownAt[id]!].reduce(math.max)),
+  };
+});
+
 /// `"s7ReadyStrokes": 8`：备好的笔（`s7_stroke_local_ready` / `_ready_fit`）每份画几笔
 final int _s7ReadyStrokes = (_cfg['s7ReadyStrokes'] as int?) ?? 8;
 
@@ -552,6 +830,7 @@ Future<Map<String, Object?>> _strokeOnce(
   required bool waitReady,
   int pointer = 7,
   bool sample = true,
+  double? shortPx,
 }) async {
   int? readyWaitMs;
   if (waitReady) {
@@ -572,6 +851,8 @@ Future<Map<String, Object?>> _strokeOnce(
   final n = math.max(8, (seconds * 120).round());
   Offset pos(int i) {
     final t = i / (n - 1);
+    // [shortPx]：画面中间一条这么长（屏幕上的逻辑像素）的短直线（擦一个灰尘点那样的一笔）
+    if (shortPx != null) return Offset(area.center.dx - shortPx / 2 + shortPx * t, area.center.dy);
     return Offset(
       area.left + area.width * (0.15 + span * t),
       area.center.dy + area.height * 0.3 * (span / 0.7) * math.sin(2 * math.pi * t),
@@ -742,6 +1023,8 @@ Future<Map<String, Object?>> _strokeOnce(
     if (tool == S7Tool.spotHeal) ...{
       'upToSearchDoneMs': _msFrom(up, resolvedAt),
       'upToPendingOnScreenMs': _onScreenMs(up, shownPending),
+      // 松手的时刻（Timeline 微秒）：[s7SpotStroke] 把各次搜索的起止换成相对松手的毫秒
+      'upUs': up,
     },
     'workUpToFinal': work,
     // 7b 第六段 b：两个会话各自 update 了几次、提交了几个 pass、多少 MP（含拼整图）；拼整图的次数和 MP；涂抹期间的工作
@@ -2124,6 +2407,33 @@ Future<void> runS7(String label) async {
 
   if (_s7Has('pan')) await run(sPanNew);
   await recenter();
+  if (_s7Only.contains('spot')) {
+    // 污点修复，脚本原来的那一笔（1:1；默认的一套里它排在局部画笔、仿制、修复的三笔后面，这里单独跑）
+    await run(() => s7SpotStroke('_1to1', seconds: 0.5));
+    await sleep(1500);
+  }
+  if (_s7Only.contains('spotmax')) {
+    // 放到预览允许的最大缩放（`PreviewZoomView` 的上限 8 倍），半径 ≤ 8 个 C 像素（搜索的 frame 是全尺寸）：
+    // 一笔短的（4 个半径长，擦一个灰尘点那样）、一笔脚本原来那样的（0.5 s，横向占可画区域的 0.15）
+    tc.value = _zoomAbout(vp, 8.0);
+    await waitFor(_hiResReady, timeoutMs: 60000);
+    await sleep(800);
+    await run(() => s7SpotStroke('_max_short', seconds: 0.15, shortRadii: 4, maxRadiusC: 8));
+    await sleep(1500);
+    await run(() => s7SpotStroke('_max', seconds: 0.5, maxRadiusC: 8));
+    await sleep(1500);
+    await recenter();
+  }
+  if (_s7Only.contains('spotdrag')) {
+    // 污点修复松手之后马上拖曝光，对照没有在途搜索的拖动（1:1）
+    await run(s7SpotDrag);
+    await sleep(1500);
+  }
+  if (_s7Only.contains('spot5')) {
+    // 连着画 5 笔污点修复（1:1）
+    await run(s7Spot5);
+    await sleep(1500);
+  }
   if (_s7Only.contains('rel')) {
     // 松手的探针：松手时画面上有没有这一笔。先 1:1（和「晋升中落下一笔」），再适应窗口（蒙版提示关 / 开）。
     // 每一种 "s7RelReps" 次（默认 5）
@@ -2248,6 +2558,12 @@ Future<void> runS7(String label) async {
   // 回到适合窗口：拖渐变、撤销 / 重做（场景 6，与 S8 相同）
   tc.value = Matrix4.identity();
   await sleep(1200);
+  if (_s7Only.contains('spot')) {
+    // 污点修复，适应窗口
+    await sleep(1200);
+    await run(() => s7SpotStroke('_fit', seconds: 0.5));
+    await sleep(1500);
+  }
   if (_s7Has('fit')) {
     await run(() => s7Gradient('fit'));
     await sleep(800);
