@@ -1172,8 +1172,8 @@ void main() {
       debugFailDeferredPass = null;
     });
 
-    /// 栅格线程把已经交给它的任务都做完（失败要在任务执行过之后才查得出来），排在前面的读回也都回来了（会话不等的
-    /// 那些核对在 Impeller 上是一次读回，`verifyDeferredPasses`）
+    /// 栅格线程把已经交给它的任务都做完（失败要在任务执行过之后才查得出来）。**排在前面的读回不一定都回来了**：
+    /// 会话不等的那些核对在 Impeller 上是一次读回（`verifyDeferredPasses`），它可以比这里的读回晚回来
     Future<void> rasterIdle() async {
       final rec = ui.PictureRecorder();
       ui.Canvas(rec);
@@ -1211,7 +1211,8 @@ void main() {
     ///   并图录制时就报出来、那一次 `update` 抛：也算查到了；
     /// - `inner`：涂抹的最后一帧里画出补丁的一个中间 pass 失败（补丁之前的那一个），之后松手。用它画出来的补丁自己
     ///   并不失败；
-    /// - `settle`：涂抹中定底图的那一次留下来的图失败——那一帧不等（只排一个标记），标记完成之后的下一次 `update` 抛；
+    /// - `settle`：涂抹中定底图的那一次留下来的图失败——那一帧不等（只排一次核对），核对做完之后的 `update` 抛
+    ///   （用例等到它抛为止，不拿别的读回当作「核对做完了」）；
     /// - `commit`：松手时做出来的图失败——tile：这个组件在输出空间的覆盖率；[whole]（目标是整层的一张、按格子定）：
     ///   格子拼成的整张图和整张覆盖率。
     /// 后两种只在「另存原样返回」的那条路上：toImageSync 的路上图一做出来就另存，另存按图的标称尺寸重画一遍，而
@@ -1293,11 +1294,17 @@ void main() {
           armed = true;
           overlays.add(await session.update(_prefix(stroke, 8)));
           armed = false;
-          await rasterIdle();
-          try {
-            overlays.add(await session.update(stroke));
-          } catch (e) {
-            updateError = e;
+          // 等的是那一次核对本身。它是不等的（Impeller 上一次探针读回），做完的结果只从会话的调用看得到：一次一次问，
+          // 直到 update 抛出来（等够了还不抛 = 没有查到，下面的断言失败）。原来是等另一次读回（`rasterIdle`）就当作
+          // 核对做完了：两次读回谁先回来没有保证——手机上单独连跑这一条，30 遍里 15 遍核对比它晚 2–6 ms 回来，
+          // 那一次 update 不抛。头一次问的时候这一笔有新的点，照常出一帧；之后的不出帧，只看会话记没记下失败
+          for (var i = 0; i < 200 && updateError == null; i++) {
+            await rasterIdle();
+            try {
+              overlays.add(await session.update(stroke));
+            } catch (e) {
+              updateError = e;
+            }
           }
         } else {
           overlays.add(await session.update(stroke));
