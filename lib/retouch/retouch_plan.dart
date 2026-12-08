@@ -246,12 +246,17 @@ final class RetouchPlan {
 
   /// 要画出 [consumers]（规范层的像素矩形）上的修饰结果，需要哪些单元的补丁：与它们相交的单元，加上这些单元
   /// 传递依赖的单元（[RetouchUnit.dst]、[RetouchUnit.src]）。[have] 返回 true 的单元（缓存里已有）不再展开
-  /// 它的依赖。返回升序的下标
-  List<int> needed(Iterable<TileRect> consumers, {bool Function(RetouchUnit u)? have}) {
+  /// 它的依赖。返回升序的下标。[where]：只从它选中的单元出发（它们的依赖照常展开）——只拼一部分单元时用
+  /// （实时会话的检查点：这一笔之前的内容不含它所在的层末尾的混合补丁）
+  List<int> needed(
+    Iterable<TileRect> consumers, {
+    bool Function(RetouchUnit u)? have,
+    bool Function(RetouchUnit u)? where,
+  }) {
     final mark = List.filled(units.length, false);
     final work = <int>[];
     for (final u in units) {
-      if (consumers.any((c) => c.overlaps(u.rect))) {
+      if ((where == null || where(u)) && consumers.any((c) => c.overlaps(u.rect))) {
         mark[u.index] = true;
         work.add(u.index);
       }

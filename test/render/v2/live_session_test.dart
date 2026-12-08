@@ -24,8 +24,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
+import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
@@ -121,6 +124,22 @@ LiveStrokeApply _into([NodeId local = _local, NodeId comp = _comp]) =>
       local,
       (l) => l.updateComponent(comp, (c) => (c as BrushComponent).copyWith(strokes: [...c.strokes, s])),
     );
+
+/// 把一笔作为仿制笔画（取样偏移 [offset]，C 像素）追加到最后一个修饰层；没有修饰层时新建一层（id 是固定的：
+/// 放法要是纯函数）。与 overlay 提交一笔仿制同一种改法
+LiveStrokeApply _clone(Vec2 offset) => (d, s) => d.appendRetouchStroke(
+  RetouchStroke(stroke: s, toolId: 'clone', toolVersion: 1, data: OffsetToolData(offset)),
+  newLayerId: const NodeId('r_live'),
+);
+
+/// 把一笔作为历史画笔笔画追加进去，读快照 [id]；[snapshot] 不为 null 而文档里还没有这个快照时一起写进去
+LiveStrokeApply _history(NodeId id, HistorySnapshot? snapshot) => (d, s) {
+  final next = snapshot == null || d.snapshots.containsKey(id) ? d : d.withSnapshot(id, snapshot);
+  return next.appendRetouchStroke(
+    RetouchStroke(stroke: s, toolId: 'history', toolVersion: 1, data: HistoryToolData(snapshotId: id)),
+    newLayerId: const NodeId('r_live'),
+  );
+};
 
 /// 「画面」：各个目标落笔前的图 + 会话这一刻要显示的东西
 class _Screen {
@@ -259,6 +278,8 @@ void main() {
     Future<void> Function(LiveSession s)? afterFrames,
     bool dropCoverage = false,
     Future<void> Function(int frame, LiveSession s)? onFrame,
+    bool retouch = false,
+    bool canonPromoted = true,
   }) async {
     final put = apply ?? _into();
     final cache = newCache();
@@ -314,6 +335,7 @@ void main() {
       expectSame(await screen.pixels(), want, '$name，最后一帧');
 
       // ③ 晋升
+      final canonStoredBefore = LiveSession.debugCanonStored;
       final promo = await session.commit(fin);
       await promo.coverageStored;
       expect(DocRenderExecutor.debugLiveSessions, 0);
@@ -346,8 +368,58 @@ void main() {
       expectSame(after, want, '$name，晋升之后带缓存渲染');
       promo.dispose();
 
+      // 修饰笔画：规范空间那一侧也存回去了（[canonPromoted] 为 false：层不透明度 < 1 的不存，之后照常现算）
+      if (retouch && !canonPromoted) {
+        expect(LiveSession.debugCanonStored, canonStoredBefore, reason: name);
+        final tweaked = committed.copyWith(develop: committed.develop.copyWith(exposure: committed.develop.exposure + 0.2));
+        final got = <TileRect, Uint8List>{};
+        if (whole) {
+          final res = await ex.render(req(tweaked, lod));
+          got[layer.bounds] = await _pixels(res.image);
+          res.dispose();
+        } else {
+          final tiles = await tilesOf(ex, tweaked, lod, tileIds);
+          for (final id in tileIds) {
+            got[layer.rectOf(id)] = await _pixels(tiles[id]!.image);
+            tiles[id]!.image.dispose();
+          }
+        }
+        expectSame(got, await cold(tweaked, lod, rects), '$name，晋升之后改调色');
+      }
+      if (retouch && canonPromoted) {
+        expect(LiveSession.debugCanonStored, canonStoredBefore + 1, reason: '$name：规范空间那一侧没有存回去');
+        // 下一笔开会话：检查点（各个目标的、规范空间的）都直接在缓存里，不用备
+        final again = await ex.beginLive(req(committed, lod), apply: put, targets: [
+          for (final t in liveTargets) LiveTarget(t.rect),
+        ]);
+        expect(again.debugCanonPinned, isTrue, reason: '$name：下一笔的规范空间检查点应当直接在缓存里');
+        expect(again.readyToStart, isTrue, reason: '$name：下一笔应当不用备');
+        again.cancel();
+        // 之后改调色：这一笔（和别的修饰笔画）不重画——只有基层时修饰段一个都不执行，按 tile 时一个补丁都不算
+        final tweaked = committed.copyWith(develop: committed.develop.copyWith(exposure: committed.develop.exposure + 0.2));
+        final before = Map.of(ex.debugNodeRuns);
+        final patches = ex.debugPatchesComputed, drawn = ex.debugStrokesDrawn;
+        final got = <TileRect, Uint8List>{};
+        if (whole) {
+          final res = await ex.render(req(tweaked, lod));
+          got[layer.bounds] = await _pixels(res.image);
+          res.dispose();
+        } else {
+          final tiles = await tilesOf(ex, tweaked, lod, tileIds);
+          for (final id in tileIds) {
+            got[layer.rectOf(id)] = await _pixels(tiles[id]!.image);
+            tiles[id]!.image.dispose();
+          }
+        }
+        int delta(DocNodeKind k) => (ex.debugNodeRuns[k] ?? 0) - (before[k] ?? 0);
+        expect(delta(DocNodeKind.retouchSegment), 0, reason: '$name：改调色不该重跑修饰段');
+        expect(ex.debugPatchesComputed, patches, reason: '$name：改调色不该重算修饰的补丁');
+        expect(ex.debugStrokesDrawn, drawn, reason: '$name：改调色不该重画笔画');
+        expectSame(got, await cold(tweaked, lod, rects), '$name，晋升之后改调色');
+      }
+
       // 覆盖率也晋升了：改这个局部调整的数量，warp 的结果、组件的覆盖率都还在，只剩 local_apply（和锐化）
-      if (!whole && !dropCoverage && committed.localById(_local) != null) {
+      if (!retouch && !whole && !dropCoverage && committed.localById(_local) != null) {
         final tweaked = committed.updateLocal(_local, (l) => l.copyWith(amount: 0.6));
         final before = Map.of(ex.debugNodeRuns);
         final drawn = ex.debugStrokesDrawn;
@@ -1158,6 +1230,475 @@ void main() {
         screen.dispose();
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
+  // ── 修饰笔画（阶段 7c）：仿制、历史画笔与局部画笔走同一个会话 ──
+  //
+  // 判据同上（①②③⑤）：途中每一帧 ≡「文档 + 这一笔的前缀」的冷渲染，最后一帧 ≡ 提交后，晋升之后渲染提交后的文档
+  // 一个节点都不执行。另外：规范空间那一侧也存回去了（下一笔开会话时检查点直接在缓存里；只有基层时整层的修饰结果
+  // 也晋升了：之后改调色，修饰段一个都不执行）
+  group('修饰笔画：途中 ≡ 前缀的冷渲染，最后一帧 ≡ 提交后，晋升之后全部命中', () {
+    EditDocument sharpened(EditDocument d) =>
+        d.copyWith(develop: d.develop.copyWith(sharpenAmount: 60, sharpenRadius: 1.2));
+
+    test('仿制，没有别的修饰（新建一层），没有几何，L0，tile', () async {
+      final r = await scenario(
+        '仿制 L0',
+        base: docs['develop']!,
+        stroke: _walk(41, Vec2(cx - 120, cy - 30), radius: 14),
+        apply: _clone(const Vec2(90, -50)),
+        lod: 0,
+        retouch: true,
+        afterFrames: (s) async {
+          expect(s.debugFullTargets, 0);
+          expect(s.debugFallbacks, 0);
+          expect(s.debugPatchPixels / s.debugFrames, lessThan(kW * kH / 20));
+        },
+      );
+      expect(r.frames, greaterThan(20));
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('仿制，画在已有的修饰笔画上面、源也落在它们上面，L0，tile', () async {
+      await scenario(
+        '仿制，已有修饰 L0',
+        base: docs['retouch']!,
+        // 已有的仿制在 (cx − 120, cy + 10)–(cx − 60, cy + 30)，历史画笔在 (cx ± 30, cy − 120)
+        stroke: _walk(42, Vec2(cx - 140, cy + 20), radius: 16, step: 6),
+        apply: _clone(const Vec2(70, -110)),
+        lod: 0,
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('仿制，源很远（另备一块），L1，tile', () async {
+      await scenario(
+        '仿制，源很远 L1',
+        base: docs['retouch']!,
+        stroke: _walk(43, const Vec2(100, 100), radius: 12, within: const ui.Rect.fromLTWH(40, 40, 160, 160)),
+        apply: _clone(const Vec2(500, 300)),
+        lod: 1,
+        ids: (layer) => [layer.tiles.first],
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('仿制，L2，只有基层（整层一张）：整层的修饰结果也晋升', () async {
+      await scenario(
+        '仿制 L2 基层',
+        base: docs['retouch']!,
+        stroke: _walk(44, Vec2(cx - 100, cy + 40), radius: 18),
+        apply: _clone(const Vec2(-120, -80)),
+        lod: 2,
+        whole: true,
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('仿制，全都有（镜头 + 色差 + 透视 + 旋转 + 裁剪、局部调整、锐化），L0，tile', () async {
+      await scenario(
+        '仿制，全都有 L0',
+        base: sharpened(docs['everything']!),
+        stroke: _walk(45, Vec2(cx - 60, cy - 20), radius: 14),
+        apply: _clone(const Vec2(80, 60)),
+        lod: 0,
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('仿制，全都有，L1，只有基层', () async {
+      await scenario(
+        '仿制，全都有 L1 基层',
+        base: sharpened(docs['everything']!),
+        stroke: _walk(46, Vec2(cx + 40, cy + 30), radius: 20),
+        apply: _clone(const Vec2(-90, 40)),
+        lod: 1,
+        whole: true,
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('仿制，画到图的边上（取样位置钳边、旋转之后画面里有源图之外的地方），L0，tile', () async {
+      final d = docs['develop']!.copyWith(
+        geometry: const DocumentGeometry(orient: OrientGeometry(straighten: 8)),
+      );
+      await scenario(
+        '仿制，图的边上',
+        base: d,
+        stroke: _walk(47, Vec2(20, cy), radius: 16, within: const ui.Rect.fromLTWH(0, 40, 80, kH - 80.0)),
+        apply: _clone(const Vec2(200, 10)),
+        lod: 0,
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('仿制，带降噪，L1，tile', () async {
+      await scenario(
+        '仿制，降噪 L1',
+        base: docs['denoise']!,
+        stroke: _walk(48, Vec2(cx - 80, cy), radius: 14),
+        apply: _clone(const Vec2(100, 30)),
+        lod: 1,
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('历史画笔，快照已经在文档里，画在已有的仿制上面，L0，tile', () async {
+      await scenario(
+        '历史画笔 L0',
+        base: docs['retouch']!.copyWith(develop: docs['develop']!.develop),
+        stroke: _walk(51, Vec2(cx - 130, cy + 15), radius: 16, hardness: 0.6),
+        apply: _history(const NodeId('h_before'), null),
+        lod: 0,
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('历史画笔，第一次用这个快照（这一笔把它写进文档），快照里有修饰笔画，L1，只有基层', () async {
+      final base = docs['retouch']!;
+      final snap = HistorySnapshot(
+        label: '早先',
+        at: DateTime.utc(2026, 12, 1),
+        fromRevision: 2,
+        // 快照里只有那一笔仿制；现在的文档比它多了三笔
+        retouch: RetouchStack(
+          layers: [base.retouch.layers.first.copyWith(strokes: [base.retouch.layers.first.strokes.first])],
+        ),
+      );
+      await scenario(
+        '历史画笔，新快照 L1 基层',
+        base: base,
+        stroke: _walk(52, Vec2(cx + 60, cy - 60), radius: 22, hardness: 0.6),
+        apply: _history(const NodeId('h_new'), snap),
+        lod: 1,
+        whole: true,
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  });
+
+  group('修饰笔画：层、段、松手那一刻的几种情形', () {
+    EditDocument layerOpacity(EditDocument d, double opacity) => d.copyWith(
+      retouch: RetouchStack(layers: [for (final l in d.retouch.layers) l.copyWith(opacity: opacity)]),
+    );
+
+    test('层不透明度 0.6、这一层已有笔画（每帧多一个混合的 pass，层输入现拼），L0，tile', () async {
+      await scenario(
+        '仿制，层不透明度 0.6 L0',
+        base: layerOpacity(docs['retouch']!, 0.6),
+        stroke: _walk(81, Vec2(cx - 140, cy + 20), radius: 16, step: 6, points: 60),
+        apply: _clone(const Vec2(70, -110)),
+        lod: 0,
+        retouch: true,
+        canonPromoted: false,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('层不透明度 0.6、历史画笔，L1，只有基层', () async {
+      await scenario(
+        '历史画笔，层不透明度 0.6 L1 基层',
+        base: layerOpacity(docs['retouch']!, 0.6),
+        stroke: _walk(82, Vec2(cx - 130, cy + 15), radius: 18, hardness: 0.6, points: 60),
+        apply: _history(const NodeId('h_before'), null),
+        lod: 1,
+        whole: true,
+        retouch: true,
+        canonPromoted: false,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('层不透明度 0.5、这一层还没有笔画（前面另有一层），L0，tile', () async {
+      final d = docs['retouch']!;
+      final base = d.copyWith(
+        retouch: RetouchStack(layers: [...d.retouch.layers, const RetouchLayer(id: NodeId('r_top'), opacity: 0.5)]),
+      );
+      await scenario(
+        '仿制，空的半透明层 L0',
+        base: base,
+        stroke: _walk(83, Vec2(cx - 140, cy + 20), radius: 16, step: 6, points: 60),
+        apply: _clone(const Vec2(60, -100)),
+        lod: 0,
+        retouch: true,
+        canonPromoted: false,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('两层：画在后一层上（前一层的笔画在它下面、源也读到它们），L1，tile', () async {
+      final d = docs['retouch']!;
+      final base = d.copyWith(
+        retouch: RetouchStack(
+          layers: [
+            ...d.retouch.layers,
+            RetouchLayer(
+              id: const NodeId('r_top'),
+              strokes: [
+                RetouchStroke(
+                  stroke: strokeOf('s_top', [Vec2(cx - 20, cy + 60), Vec2(cx + 70, cy + 40)], radius: 16, hardness: 0.8),
+                  toolId: 'clone',
+                  toolVersion: 1,
+                  data: const OffsetToolData(Vec2(-150, -40)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      await scenario(
+        '仿制，两层 L1',
+        base: base,
+        stroke: _walk(84, Vec2(cx - 60, cy + 30), radius: 14),
+        apply: _clone(const Vec2(-80, -30)),
+        lod: 1,
+        retouch: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('与上一段同段、像素矩形却碰到上一段的笔画（粗的层上）：段输入现拼，每帧 ≡ 冷渲染', () async {
+      // 已有的一笔仿制 A 的外包右边是 x = cx − 38（半径 22）。新的一笔读的区域离它 14 个 C 像素：依赖分段在 C 里
+      // 判断（各留 4 + 2 个像素）不相交，同段；L2 上它读的像素矩形与 A 的单元的像素矩形（各外扩两三个像素 = 十来个
+      // C 像素）相交
+      final base = docs['retouch']!.copyWith(
+        retouch: RetouchStack(layers: [docs['retouch']!.retouch.layers.first.copyWith(strokes: [docs['retouch']!.retouch.layers.first.strokes.first])]),
+      );
+      final a = (base.retouch.layers.first.strokes.first as RetouchStroke).stroke.bounds!;
+      // 这一笔：竖着的一条线，半径 10，在 A 右边很远处；偏移让它读的区域的左边落在 A 的右边 + 20
+      final x = cx + 150.0;
+      final offset = Vec2(a.right + 20 + 10 - x, 0);
+      final stroke = Stroke(
+        id: const NodeId('s_live'),
+        radius: 10,
+        hardness: 0.8,
+        points: StrokePoints.fromVecs([for (var i = 0; i < 24; i++) Vec2(x, a.top - 10 + i * 3.0)]),
+      );
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 2);
+      final res = await ex.render(req(base, 2));
+      final screen = _Screen({layer.bounds: res.image});
+      final put = _clone(offset);
+      final session = await ex.beginLive(req(base, 2), apply: put, targets: [LiveTarget(layer.bounds, image: res.image)]);
+      try {
+        final composes = ex.debugLiveComposes;
+        for (final have in const [1, 4, 9, 16, 24]) {
+          screen.show(await session.update(_prefix(stroke, have)));
+          expectSame(await screen.pixels(), await cold(put(base, _prefix(stroke, have)), 2, [layer.bounds]), '同段、像素相交，前 $have 个点');
+        }
+        expect(ex.debugLiveComposes, greaterThan(composes), reason: '这个用例要走到「段输入现拼」的那条路');
+        final fin = _committed(stroke);
+        final promo = await session.commit(fin);
+        await promo.coverageStored;
+        expect(listEquals(await _pixels(promo.finals[layer.bounds]!.image), (await cold(put(base, fin), 2, [layer.bounds]))[layer.bounds]), isTrue);
+        promo.dispose();
+      } finally {
+        session.cancel();
+        screen.dispose();
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('最后一个修饰层关着：这一笔不影响画面，会话什么都不出，提交后的键不变', () async {
+      final d = docs['retouch']!;
+      final base = d.copyWith(
+        retouch: RetouchStack(layers: [...d.retouch.layers, const RetouchLayer(id: NodeId('r_off'), enabled: false)]),
+      );
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final tiles = await tilesOf(ex, base, 1, layer.tiles);
+      final put = _clone(const Vec2(60, 40));
+      final stroke = _walk(85, Vec2(cx, cy), points: 30);
+      final session = await ex.beginLive(req(base, 1), apply: put, targets: [
+        for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+      ]);
+      expect(session.affects, isFalse);
+      expect(session.readyToStart, isTrue, reason: '没有要等的东西');
+      expect(await session.update(_prefix(stroke, 12)), isNull);
+      final fin = _committed(stroke);
+      final promo = await session.commit(fin);
+      expect(promo.finals, isEmpty);
+      expect(promo.promoted, isTrue);
+      final committed = put(base, fin);
+      expect((committed.retouch.layers.last.strokes.single as RetouchStroke).id, stroke.id, reason: '这一笔照常进了那一层');
+      final again = await tilesOf(ex, committed, 1, layer.tiles);
+      for (final id in layer.tiles) {
+        expect(again[id]!.key, tiles[id]!.key, reason: '关着的层里加一笔，键不变');
+        again[id]!.image.dispose();
+        tiles[id]!.image.dispose();
+      }
+      cache.clear();
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('cancel：缓存里的条目数不变，没有活着的图句柄；修复类的工具不开这种会话', () async {
+      final base = docs['retouch']!.copyWith(develop: docs['develop']!.develop);
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final tiles = await tilesOf(ex, base, 1, layer.tiles);
+      List<LiveTarget> targets() => [
+        for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+      ];
+      final put = _clone(const Vec2(-70, 50));
+      final stroke = _walk(86, Vec2(cx - 60, cy), points: 60);
+      // 先开一次、备好、放弃：规范空间的检查点进了缓存，进程里共用的东西也都在了
+      final first = await ex.beginLive(req(base, 1), apply: put, targets: targets());
+      await first.prepareAhead();
+      expect(first.readyToStart, isTrue);
+      first.cancel();
+      final entries = cache.length, bytes = cache.bytes;
+      final live = LiveImages();
+      try {
+        final session = await ex.beginLive(req(base, 1), apply: put, targets: targets());
+        expect(session.readyToStart, isTrue, reason: '检查点都在缓存里');
+        expect(cache.length, entries, reason: '开会话不往缓存里放东西');
+        final overlays = <LiveOverlay>[];
+        var have = 0;
+        while (have < stroke.points.length) {
+          have = math.min(stroke.points.length, have + 4);
+          final o = await session.update(_prefix(stroke, have));
+          if (o != null) overlays.add(o);
+        }
+        expect(overlays, isNotEmpty);
+        session.cancel();
+        expect(await session.update(stroke), isNull, reason: '放弃之后不再出东西');
+        for (final o in overlays) {
+          o.dispose();
+        }
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+        expect(cache.length, entries, reason: '放弃之后缓存里的条目数与落笔前相同');
+        expect(cache.bytes, bytes);
+        await live.settle();
+        expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe()}');
+      } finally {
+        live.stop();
+      }
+      // 修复的结果依赖整笔的边界，不逐帧
+      EditDocument heal(EditDocument d, Stroke s) => d.appendRetouchStroke(
+        RetouchStroke(stroke: s, toolId: 'heal', toolVersion: 1, data: const OffsetToolData(Vec2(50, 0))),
+      );
+      await expectLater(ex.beginLive(req(base, 1), apply: heal, targets: targets()), throwsUnsupportedError);
+      expect(DocRenderExecutor.debugLiveSessions, 0);
+      for (final t in tiles.values) {
+        t.image.dispose();
+      }
+      cache.clear();
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('点一下就松手（没有 update 过）、会话还没有备好时松手：commit 里补一帧，晋升的 ≡ 提交后的冷渲染', () async {
+      final base = docs['retouch']!.copyWith(develop: docs['develop']!.develop);
+      for (final whole in [false, true]) {
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final lod = whole ? 2 : 0;
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+        final rects = whole ? [layer.bounds] : [for (final id in layer.tiles) layer.rectOf(id)];
+        final wholeRes = whole ? await ex.render(req(base, lod)) : null;
+        final tiles = whole ? const <TileId, ({ui.Image image, int key})>{} : await tilesOf(ex, base, lod, layer.tiles);
+        // 缓存清掉：检查点都不在（会话没备好）
+        cache.clear();
+        final put = _clone(const Vec2(55, -35));
+        final session = await ex.beginLive(req(base, lod), apply: put, targets: [
+          if (whole)
+            LiveTarget(layer.bounds, image: wholeRes!.image)
+          else
+            for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+        ]);
+        expect(session.readyToStart, isFalse, reason: '规范空间的检查点不在缓存里');
+        final tap = Stroke(id: const NodeId('s_tap'), radius: 14, hardness: 0.8, points: StrokePoints.fromVecs([Vec2(cx - 20, cy + 10)]));
+        final promo = await session.commit(tap);
+        await promo.coverageStored;
+        expect(promo.promoted, isTrue);
+        expect(promo.finals, isNotEmpty);
+        final want = await cold(put(base, tap), lod, rects);
+        for (final e in promo.finals.entries) {
+          expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '点一下（whole=$whole）：晋升的 ${e.key} ≠ 冷渲染');
+        }
+        promo.dispose();
+        wholeRes?.dispose();
+        for (final t in tiles.values) {
+          t.image.dispose();
+        }
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('涂抹中视口变了：放弃原来的会话，按新的层和目标另开一个接着出，结果仍 ≡ 冷渲染', () async {
+      final base = docs['retouch']!.copyWith(geometry: docs['crop']!.geometry, develop: docs['develop']!.develop);
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final put = _clone(const Vec2(45, 60));
+      final stroke = _walk(87, Vec2(cx - 90, cy - 30), points: 100);
+      Future<({LiveSession session, _Screen screen, List<TileRect> rects})> open(int lod, bool Function(TileId t) pick) async {
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+        final ids = [for (final t in layer.tiles) if (pick(t)) t];
+        final tiles = await tilesOf(ex, base, lod, ids);
+        final screen = _Screen({for (final id in ids) layer.rectOf(id): tiles[id]!.image});
+        final session = await ex.beginLive(req(base, lod), apply: put, targets: [
+          for (final id in ids) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+        ]);
+        return (session: session, screen: screen, rects: [for (final id in ids) layer.rectOf(id)]);
+      }
+
+      var v = await open(0, (t) => t.ix <= 3 && t.iy <= 2);
+      try {
+        for (var have = 3; have <= 40; have += 3) {
+          v.screen.show(await v.session.update(_prefix(stroke, have)));
+        }
+        expectSame(await v.screen.pixels(), await cold(put(base, _prefix(stroke, 39)), 0, v.rects), '换视口之前');
+        v.session.cancel();
+        v.screen.dispose();
+        v = await open(1, (_) => true);
+        v.screen.show(await v.session.update(_prefix(stroke, 42)));
+        expectSame(await v.screen.pixels(), await cold(put(base, _prefix(stroke, 42)), 1, v.rects), '换到 L1 的第一帧');
+        for (var have = 45; have <= 70; have += 3) {
+          v.screen.show(await v.session.update(_prefix(stroke, have)));
+        }
+        v.session.cancel();
+        v.screen.dispose();
+        v = await open(1, (t) => t.ix >= 1);
+        for (var have = 72; have <= 100; have += 4) {
+          v.screen.show(await v.session.update(_prefix(stroke, have)));
+        }
+        final fin = _committed(stroke);
+        expectSame(await v.screen.pixels(), await cold(put(base, fin), 1, v.rects), '最后一帧');
+        final promo = await v.session.commit(fin);
+        await promo.coverageStored;
+        promo.dispose();
+      } finally {
+        v.session.cancel();
+        v.screen.dispose();
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('松手时请求的属性与开会话时对不上：不晋升，规范空间那一侧也不存，缓存里什么都没有多', () async {
+      addTearDown(() => debugDisableDither = false);
+      final base = docs['retouch']!.copyWith(develop: docs['develop']!.develop, locals: docs['locals']!.locals);
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final tiles = await tilesOf(ex, base, 1, layer.tiles);
+      final put = _clone(const Vec2(60, -40));
+      final stroke = _walk(88, Vec2(cx - 40, cy), points: 40);
+      final session = await ex.beginLive(req(base, 1), apply: put, targets: [
+        for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+      ]);
+      (await session.update(_prefix(stroke, 20)))?.dispose();
+      (await session.update(stroke))?.dispose();
+      final entries = cache.length, stored = LiveSession.debugCanonStored, unpromoted = LiveSession.debugUnpromoted;
+      // 影响像素的调试开关在会话开着的时候变了（与「全尺寸的像素挂上了」同一类）
+      debugDisableDither = true;
+      final promo = await session.commit(_committed(stroke));
+      await promo.coverageStored;
+      expect(promo.promoted, isFalse);
+      expect(promo.finals, isEmpty);
+      expect(LiveSession.debugUnpromoted, unpromoted + 1);
+      expect(LiveSession.debugCanonStored, stored);
+      expect(cache.length, entries);
+      debugDisableDither = false;
+      for (final t in tiles.values) {
+        t.image.dispose();
+      }
+      cache.clear();
+    }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
   group('留下来的图栅格化失败（真的失败，debugFailDeferredPass）：会话的调用抛出来，什么都不进缓存', () {

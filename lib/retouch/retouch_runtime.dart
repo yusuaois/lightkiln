@@ -140,6 +140,10 @@ final class RetouchPaintContext {
     Future<List<ui.Image>> Function() compute,
   )? membranes;
 
+  /// 这一笔的覆盖率不等提交（`StrokeRasterizer.rasterize` 的 `deferred`）：实时会话每帧画这一笔时给——那一帧的 pass
+  /// 一个都不等（`LiveSession`）。画布自己的 pass 由调用方按同样的办法栅格化
+  final bool deferred;
+
   /// 录制进画布的 draw 引用的图：段栅格化之后由执行器释放
   final List<ui.Image> keepAlive = [];
 
@@ -154,6 +158,7 @@ final class RetouchPaintContext {
     required this.snapshot,
     this.clip,
     this.membranes,
+    this.deferred = false,
   });
 
   /// C 像素 → 画布像素的比例（frame 各向同性时两者相等）
@@ -182,7 +187,7 @@ final class RetouchPaintContext {
     var r = retouchCoverageRect(s, frame, halo: halo);
     if (r != null && clip != null) r = r.intersect(clip!);
     if (r == null || r.isEmpty) return null;
-    final img = await rasterizer.rasterize(frame, [s], region: r.toRect());
+    final img = await rasterizer.rasterize(frame, [s], region: r.toRect(), deferred: deferred);
     return (img, r.toRect());
   }
 }

@@ -516,8 +516,7 @@ List<List<RetouchStroke>> segmentRetouchStrokes(List<RetouchStroke> strokes) {
   var current = <RetouchStroke>[];
   final targets = <ui.Rect>[];
   for (final s in strokes) {
-    final read = retouchRuntimeFor(s.toolId)?.readFootprint(s);
-    if (read != null && targets.any((t) => t.overlaps(read))) {
+    if (retouchStartsNewSegment(targets, s)) {
       out.add(current);
       current = [];
       targets.clear();
@@ -527,4 +526,12 @@ List<List<RetouchStroke>> segmentRetouchStrokes(List<RetouchStroke> strokes) {
   }
   if (current.isNotEmpty) out.add(current);
   return out;
+}
+
+/// 依赖分段的那一条判断：当前段里已有笔画的目标是 [currentTargets]（各自的 [retouchTargetBounds]）时，[next] 接在
+/// 后面要不要另起一段——它的读取足迹与其中一个相交。[segmentRetouchStrokes] 用它；实时会话也用它定涂抹中的这一笔
+/// 这一帧落在哪一段（`LiveSession`：同样的判断，结果才与渲染图里的分段一致）
+bool retouchStartsNewSegment(Iterable<ui.Rect> currentTargets, RetouchStroke next) {
+  final read = retouchRuntimeFor(next.toolId)?.readFootprint(next);
+  return read != null && currentTargets.any((t) => t.overlaps(read));
 }

@@ -403,6 +403,10 @@ class DocRenderExecutor {
   /// 补丁 / 膜：算了几个、从缓存里取了几个（测试用，只增不减）
   @visibleForTesting
   int debugPatchesComputed = 0;
+
+  /// 测试：实时会话画修饰笔画的一帧时现拼了几次规范层的内容（`_Run.liveRetouchRegion`：层不透明度 < 1、与上一段
+  /// 同段而像素矩形相交——别的时候一次都不拼）
+  int debugLiveComposes = 0;
   @visibleForTesting
   int debugPatchHits = 0;
   @visibleForTesting
@@ -788,6 +792,7 @@ class DocRenderExecutor {
     _Prepared? live;
     final states = <_LiveTarget>[];
     _CovBase? baseCov;
+    _LiveRetouch? retouch;
     try {
       // 放进一笔探测用的笔画：看它落进哪个组件、渲染图的结构变不变。位置无所谓（每帧执行时这个组件的覆盖率是现算的）
       const probeId = NodeId('s_live_probe');
@@ -820,8 +825,32 @@ class DocRenderExecutor {
       final baseLocal = liveNode == null ? null : base.graph.doc.localById(liveNode.local);
       final baseAt = liveNode == null ? null : baseLocal?.componentById(liveNode.component.id);
       final baseComp = baseAt is BrushComponent ? baseAt : null;
-      final rebase = !_liveSameStructure(base, live, liveNode?.local, liveNode?.component.id);
-      final affects = liveNode != null || rebase;
+      // 修饰笔画（阶段 7c）：探测笔画落在哪个修饰段里——它所在的层开着、不透明度 > 0、这支工具能渲染时才在图里
+      RetouchSegmentNode? liveSeg;
+      RetouchStroke? liveRetouch;
+      if (liveNode == null) {
+        for (final n in live.nodes) {
+          if (n is! RetouchSegmentNode) continue;
+          for (final s in n.strokes) {
+            if (s.id == probeId) {
+              liveSeg = n;
+              liveRetouch = s;
+            }
+          }
+        }
+      }
+      // 蒙版显示又不读图像（没有明亮度范围）时修饰笔画不影响它
+      final retouches = liveSeg != null && LiveSession._needsWarped(live);
+      final runtime = retouches ? retouchRuntimeFor(liveRetouch!.toolId) : null;
+      if (runtime != null && runtime.hasMembranes) {
+        // 修复的结果依赖整笔的边界，不逐帧（S12）：不开这种会话
+        throw UnsupportedError('${runtime.toolId} 不走逐帧的实时会话');
+      }
+      // 修饰笔画只改规范空间：`warp` 及之后的节点原样（核对一下），目标上原来的内容照样能当底
+      final rebase = liveSeg != null
+          ? retouches && !_liveSameSuffix(base, live)
+          : !_liveSameStructure(base, live, liveNode?.local, liveNode?.component.id);
+      final affects = liveNode != null || rebase || retouches;
       final layer = lrun._outputLayer;
       final brun = base.run;
       for (final lt in targets) {
@@ -833,7 +862,7 @@ class DocRenderExecutor {
         final image = lt.image;
         if (!rebase && image != null && (lt.key == null || lt.key == key)) t.underlay = image.clone();
         // 检查点只从缓存取：缺的由会话在后台现算（7b 第四段，[LiveSession._prepare]）
-        await LiveSession._pin(base, live, liveNode, t, cacheOnly: true);
+        await LiveSession._pin(base, live, liveNode, t, cacheOnly: true, liveWarp: retouches);
         // 这一笔所在的组件落笔前在输出空间的覆盖率（松手时并上这一笔，按提交后的键放进缓存）
         if (liveNode != null) {
           if (baseComp == null || baseComp.strokes.isEmpty) {
@@ -853,10 +882,29 @@ class DocRenderExecutor {
         cache?.markPainting([coverageLineage(baseComp)]);
         baseCov = LiveSession._cachedCoverage(brun, baseComp, region);
       }
+      // 修饰笔画在规范空间的检查点：同样只从缓存取，缺的由会话在后台现算
+      if (retouches && runtime != null && states.isNotEmpty) {
+        retouch = _LiveRetouch.create(base, live, liveSeg.layer, liveRetouch!, runtime, states)..pinCached();
+      }
       brun.heldBySession();
       lrun.heldBySession();
-      return LiveSession._(this, req, apply, base, live, liveNode, baseComp, rebase, states, baseCov, region, props);
+      return LiveSession._(
+        this,
+        req,
+        apply,
+        base,
+        live,
+        liveNode,
+        baseComp,
+        rebase,
+        states,
+        baseCov,
+        region,
+        props,
+        retouch,
+      );
     } catch (_) {
+      retouch?.dispose();
       baseCov?.image.dispose();
       for (final t in states) {
         t.dispose();
@@ -2872,15 +2920,21 @@ class _Run {
   ///
   /// 与整层渲染逐位相同：补丁里一笔的画法、取样与整层时相同（shader 按层的像素下标取样，画布平移），读的段输入
   /// 由段号更小的补丁拼成、写在下标更小的补丁之上（[RetouchPlan]）
+  ///
+  /// [only]：只拼它选中的单元（别的当作不存在；选中的单元自己的依赖照常）。实时会话的检查点用（`LiveSession`）：
+  /// 一笔修饰落笔前的内容不含它所在的层末尾的混合补丁，等等。[knownPlan]：[doc] 的计划已经建好了时给
   Future<({ui.Image image, TileRect rect})> _canonRegionOf(
     EditDocument doc,
     List<DocNode> prefix,
-    TileRect r0,
-  ) async {
+    TileRect r0, {
+    bool Function(RetouchUnit u)? only,
+    RetouchPlan? knownPlan,
+  }) async {
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
     final denoise = prefix.whereType<DocDenoiseNode>().firstOrNull;
     // 主文档的计划一次渲染里只建一次；快照子文档各建各的
-    final plan = identical(doc, this.doc) ? (this.plan ?? _planFor(doc, prefix)) : _planFor(doc, prefix);
+    final plan =
+        knownPlan ?? (identical(doc, this.doc) ? (this.plan ?? _planFor(doc, prefix)) : _planFor(doc, prefix));
     final units = plan.units;
 
     // 要用的补丁：缓存里有的先取出来（这一批里钉住），其余的按下标顺序算
@@ -2890,6 +2944,7 @@ class _Run {
       final need = plan.needed(
         [r0],
         have: patchCache ? (u) => cache!.contains(CacheKind.patch, u.key) : null,
+        where: only,
       );
       for (final i in need) {
         final hit = patchCache ? fetch(CacheKind.patch, units[i].key) : null;
@@ -2984,7 +3039,9 @@ class _Run {
           }
           patches[i] = img;
         }
-        final over = plan.overlapping(r0);
+        final over = only == null
+            ? plan.overlapping(r0)
+            : [for (final i in plan.overlapping(r0)) if (only(units[i])) i];
         if (over.isEmpty && baseRect.contains(r0)) {
           // 没有补丁碰到 R0：就是底图
           baseOwned = false;
@@ -3114,6 +3171,16 @@ class _Run {
 
   /// H1（按区域）：快照在同一个 frame 上的 retouched 图里包住 [rect] 的一块，同样按区域算（快照子文档的补丁）
   Future<RetouchSnapshotImage?> _snapshotRegion(EditDocument doc, NodeId id, TileRect rect) async {
+    final s = _snapshotDoc(doc, id);
+    if (s == null) return null;
+    final r = await _canonRegionOf(s.doc, s.prefix, rect);
+    _regionKeep.add(r.image);
+    return (image: r.image, rect: r.rect);
+  }
+
+  /// 快照 [id] 的子文档（只有降噪和修饰层；它里面的历史画笔只能引用更早的快照）和它的规范空间节点；快照缺失、
+  /// 读不懂时为 null
+  ({EditDocument doc, List<DocNode> prefix})? _snapshotDoc(EditDocument doc, NodeId id) {
     final snap = doc.snapshots[id];
     if (snap is! HistorySnapshot) return null;
     final earlier = {
@@ -3128,10 +3195,246 @@ class _Run {
       retouch: snap.retouch,
       snapshots: earlier,
     );
-    final prefix = DocGraphBuilder.build(sub).nodesFor(DocTap.retouched);
-    final r = await _canonRegionOf(sub, prefix, rect);
-    _regionKeep.add(r.image);
-    return (image: r.image, rect: r.rect);
+    return (doc: sub, prefix: DocGraphBuilder.build(sub).nodesFor(DocTap.retouched));
+  }
+
+  // ── 实时会话：修饰笔画在规范空间的检查点和每帧的内容（阶段 7c，`LiveSession`）──
+
+  TileRect get _canonLayer => TileRect(0, 0, canonFrame.width, canonFrame.height);
+
+  /// 「[plan] 的底图 + [only] 选中的单元」在层里 [region] 上的合成图的内容键（底图的键、区域、选中的单元的键）。
+  /// 整层、全部单元时就是整图渲染存整层修饰结果的那个键（`TileKeyer.canonKey(null)`）：适应窗口时基层渲染放好的
+  /// 那一张直接能用，会话晋升时按它存回去的也就是下一次整图渲染要的
+  int canonImageKey(RetouchPlan plan, TileRect region, bool Function(RetouchUnit u)? only) {
+    final sel = [
+      for (final i in plan.overlapping(region))
+        if (only == null || only(plan.units[i])) plan.units[i].key,
+    ];
+    if (region == _canonLayer && sel.length == plan.units.length) return contentKey(['canon', plan.baseKey, sel]);
+    return contentKey(['canonImage', plan.baseKey, region.left, region.top, region.right, region.bottom, sel]);
+  }
+
+  /// 底图（源图的规范层，或它降噪之后）包住 [d] 的一块：**只从缓存取**（不碰 GPU）；没有时为 null。
+  /// 与 [_canonRegionOf] 取底图的那一段查的是同样的条目
+  _CanonImage? _baseRegionCached(DocDenoiseNode? denoise, int baseKey, TileRect d) {
+    if (!checkpoints) return null;
+    final layer = _canonLayer;
+    if (denoise != null) {
+      final found = cache!.findRegion(CacheKind.denoised, baseKey, d, guest: guest);
+      if (found == null) return null;
+      _canonUsed.add((CacheKind.denoised, found.key));
+      return _CanonImage(found.image, found.rect, (CacheKind.denoised, found.key));
+    }
+    final whole = source.image;
+    if (whole != null && whole.width == layer.width && whole.height == layer.height) {
+      return _CanonImage(whole.clone(), layer, null);
+    }
+    final levelKey = DocRenderExecutor._levelKey(source, layer.width, layer.height);
+    final level = fetch(CacheKind.sourceLevel, levelKey);
+    if (level != null) return _CanonImage(level, layer, (CacheKind.sourceLevel, levelKey));
+    final found = cache!.findRegion(CacheKind.sourceLevel, levelKey, d, guest: guest);
+    if (found == null) return null;
+    _canonUsed.add((CacheKind.sourceLevel, found.key));
+    return _CanonImage(found.image, found.rect, (CacheKind.sourceLevel, found.key));
+  }
+
+  /// [plan] 的「底图 + [only] 选中的单元」在层里包住 [region] 的一块：**只从缓存取**（不碰 GPU、不等）；没有时为
+  /// null。没有选中的单元碰到 [region] 时就是底图的一块（可以更大）
+  _CanonImage? canonImageCached(
+    RetouchPlan plan,
+    DocDenoiseNode? denoise,
+    TileRect region,
+    bool Function(RetouchUnit u)? only,
+  ) {
+    if (!checkpoints) return null;
+    final any = plan.overlapping(region).any((i) => only == null || only(plan.units[i]));
+    if (!any) return _baseRegionCached(denoise, plan.baseKey, region);
+    final key = canonImageKey(plan, region, only);
+    final hit = fetch(CacheKind.retouched, key);
+    return hit == null ? null : _CanonImage(hit, region, (CacheKind.retouched, key));
+  }
+
+  /// [canonImageCached] 的现算版：缺的补丁、底图照常算、照常进缓存；合成出来的图另存成独立的图，按内容键放进
+  /// 缓存（`CacheKind.retouched`）。[doc] / [prefix]：[plan] 是哪份文档的（主文档，或者快照的子文档）。
+  /// [wholeLayer]：[region] 是整层、选中的是全部单元时怎么算——整层那条路（每段一个整层 pass）比一个单元一个补丁
+  /// 便宜得多，它自己按同一个键进缓存；返回的图归调用方
+  Future<_CanonImage> canonImage(
+    EditDocument doc,
+    List<DocNode> prefix,
+    RetouchPlan plan,
+    TileRect region,
+    bool Function(RetouchUnit u)? only, {
+    Future<ui.Image> Function()? wholeLayer,
+  }) async {
+    final denoise = prefix.whereType<DocDenoiseNode>().firstOrNull;
+    final cached = canonImageCached(plan, denoise, region, only);
+    if (cached != null) return cached;
+    final selected = plan.overlapping(region).where((i) => only == null || only(plan.units[i])).length;
+    if (selected > 0 && wholeLayer != null && region == _canonLayer && selected == plan.units.length) {
+      final img = await wholeLayer();
+      return _CanonImage(img, region, checkpoints ? (CacheKind.retouched, canonImageKey(plan, region, only)) : null);
+    }
+    final r = await _canonRegionOf(doc, prefix, region, only: only, knownPlan: plan);
+    // 没有选中的单元碰到这一块：就是底图（它自己按区域在缓存里；这里不知道是哪一个条目）
+    if (selected == 0) return _CanonImage(r.image, r.rect, null);
+    assert(r.rect == region);
+    final img = await detachImage(r.image);
+    if (!checkpoints) return _CanonImage(img, region, null);
+    final key = canonImageKey(plan, region, only);
+    store(CacheKind.retouched, key, img.clone());
+    return _CanonImage(img, region, (CacheKind.retouched, key));
+  }
+
+  /// 整层的修饰结果（[prepareCanon]：照常查、照常进缓存），交给调用方（独立的图）
+  Future<ui.Image> wholeCanon() async {
+    await prepareCanon(nodes);
+    final img = _canon!;
+    _canon = null;
+    // 有检查点时 [prepareCanon] 已经另存过；只有源图一个节点时是源图那一层的一份（不用另存）
+    return checkpoints || _retouchPrefix(nodes) <= 1 ? img : await detachImage(img);
+  }
+
+  /// 整层渲染留在这个执行状态里的图（快照的整层结果、层的输入）放掉：实时会话在落笔前的文档的那个执行状态上
+  /// 备过整层的检查点之后调用（那个执行状态留到会话结束）
+  void dropWholeLayerLeftovers() {
+    for (final img in _snapshots.values) {
+      img?.dispose();
+    }
+    _snapshots.clear();
+    _layerInput?.dispose();
+    _layerInput = null;
+  }
+
+  /// [liveRetouchRegion] 能不能只靠 [lr] 里备好的图把 [q] 画出来：不用现拼（层不透明度 < 1 而这一层原来就有单元；
+  /// 与上一段同段而上一段的单元碰到它读的那一块），它读的那一块也在备好的范围里。松手之后在后台把规范空间那一侧
+  /// 存回去时先问（那时落笔前的文档的执行状态已经放掉，现拼不了）
+  bool liveRetouchReady(_LiveRetouch lr, TileRect q, RetouchStroke rs) {
+    final before = lr.before;
+    if (before == null || !before.rect.contains(q)) return false;
+    if (lr.opacity < 1 && (lr.hasMixUnits || lr.hasLayerUnits)) return false;
+    final cov = retouchCoverageRect(rs.stroke, canonFrame, halo: lr.rt.coverageHalo(rs.stroke));
+    final w = cov?.intersect(q);
+    if (w == null || w.isEmpty) return true;
+    final read = lr.rt.readPixels(rs, w, canonFrame);
+    if (read == null) return true;
+    if (!retouchStartsNewSegment(lr.lastSegTargets, rs) && lr.lastSegRects.any((r) => r.overlaps(read))) return false;
+    return (lr.src ?? before).rect.contains(read);
+  }
+
+  /// 层里 [q] 上「[lr] 记着的落笔前的内容 + [rs]（涂抹中的这一笔，到目前为止的整笔）」：把「落笔前的文档 + 这一笔」
+  /// 的规范空间节点在 [q] 上的结果，与整层渲染、按区域渲染在这一块上的像素逐位相同。图是 [q] 那么大，归调用方。
+  ///
+  /// 做法与 [_strokePatch] / [_mixPatch] 相同，只是画布是 [q]、这一笔裁到 [q]（等于它的一块，`RetouchUnit.piece`），
+  /// 这一笔之前的内容、它读的段输入都从 [lr] 里合成好的图取：
+  /// - 画布上先是这一笔之前的内容（[_LiveRetouch.before]：底图 + 除了这一层末尾的混合补丁之外的全部单元），再照
+  ///   工具自己的画法画这一笔；
+  /// - 它读的段输入：这一帧它与这一层的上一段同段（[retouchStartsNewSegment] 为 false）、而上一段的单元的像素矩形
+  ///   又碰到它读的那一块时，段输入不含上一段的单元，在它读的那一块上现拼（粗的层上才有：C 里不相交而像素矩形
+  ///   相交）；别的时候「全部单元」在它读的那一块上与段输入是同样的内容，直接用合成好的图；
+  /// - 这一层的不透明度 < 1：再按层的不透明度与层输入混合（只在这一笔的覆盖率矩形里；别处是落笔前的内容，含这一层
+  ///   原有的混合补丁）。这一层原来就有单元时，层输入和落笔前的最终内容每帧现拼（没有界面能把修饰层调成半透明，
+  ///   只会从文件里来）。
+  ///
+  /// [deferred]：pass 不等提交（涂抹中的帧）。现拼的那几种情形照常等
+  Future<ui.Image> liveRetouchRegion(_LiveRetouch lr, TileRect q, RetouchStroke rs, {required bool deferred}) async {
+    final rt = lr.rt;
+    final before = lr.before!;
+    if (!before.rect.contains(q)) {
+      throw StateError('实时会话：规范层的 $q 不在备好的 ${before.rect} 之内');
+    }
+    final brun = lr.base.run;
+    final cov = retouchCoverageRect(rs.stroke, canonFrame, halo: rt.coverageHalo(rs.stroke));
+    final w = cov?.intersect(q);
+    final mixed = lr.opacity < 1;
+    final copy = ui.Paint()..blendMode = ui.BlendMode.src;
+    ui.Offset at(TileRect r) => ui.Offset(r.left.toDouble(), r.top.toDouble());
+    // 这一笔之外的地方：落笔前的文档的内容
+    final ownFinal = mixed && lr.hasMixUnits ? await brun._canonRegionOf(brun.doc, brun._prefixNodes, q) : null;
+    if (ownFinal != null) ex.debugLiveComposes++;
+    final finalImage = ownFinal?.image ?? before.image;
+    final finalRect = ownFinal?.rect ?? before.rect;
+    ({ui.Image image, TileRect rect})? ownSrc, ownIn;
+    try {
+      if (w == null || w.isEmpty) return await cropRegion(finalImage, finalRect, q, deferred: deferred);
+      var input = before.image;
+      var inputRect = before.rect;
+      final read = rt.readPixels(rs, w, canonFrame);
+      if (read != null) {
+        if (!retouchStartsNewSegment(lr.lastSegTargets, rs) && lr.lastSegRects.any((r) => r.overlaps(read))) {
+          ownSrc = await brun._canonRegionOf(brun.doc, brun._prefixNodes, read, only: lr.srcJoin);
+          ex.debugLiveComposes++;
+          input = ownSrc.image;
+          inputRect = ownSrc.rect;
+        } else {
+          final s = lr.src ?? before;
+          input = s.image;
+          inputRect = s.rect;
+        }
+        if (!inputRect.contains(read)) {
+          throw StateError('实时会话：这一笔读的 $read 不在备好的 $inputRect 之内');
+        }
+      }
+      // 层里 [r] 上：这一笔之前的内容，再画这一笔（裁到 [r]）
+      Future<ui.Image> strokeOn(TileRect r) async {
+        final recorder = ui.PictureRecorder();
+        final canvas = ui.Canvas(recorder);
+        canvas.translate(-r.left.toDouble(), -r.top.toDouble());
+        canvas.drawImage(before.image, at(before.rect), copy);
+        final snap = lr.snap;
+        final ctx = RetouchPaintContext(
+          shaders: shaders,
+          rasterizer: ex._raster,
+          canvas: canvas,
+          input: input,
+          inputRect: inputRect,
+          frame: canonFrame,
+          sourcePixels: _sourcePixels,
+          clip: r,
+          snapshot: (id, rect) async => snap == null ? null : (image: snap.image, rect: snap.rect),
+          deferred: deferred,
+        );
+        try {
+          await rt.paint(ctx, rs);
+          final pic = recorder.endRecording();
+          try {
+            return await rasterizePass(pic, r.width, r.height, deferred: deferred);
+          } finally {
+            pic.dispose();
+          }
+        } finally {
+          for (final img in ctx.keepAlive) {
+            img.dispose();
+          }
+        }
+      }
+
+      if (!mixed) return await strokeOn(q);
+      // 层的不透明度：mix(层输入, 层结果, opacity)，只在这一笔的覆盖率矩形里（与 [_mixPatch] 同一种画法）
+      final result = await strokeOn(w);
+      try {
+        if (lr.hasLayerUnits) {
+          ownIn = await brun._canonRegionOf(brun.doc, brun._prefixNodes, w, only: lr.otherLayers);
+          ex.debugLiveComposes++;
+        }
+        final inImage = ownIn?.image ?? before.image;
+        final inRect = ownIn?.rect ?? before.rect;
+        return await drawToImage(q.width, q.height, deferred: deferred, (c) {
+          c.translate(-q.left.toDouble(), -q.top.toDouble());
+          c.drawImage(finalImage, at(finalRect), copy);
+          c.save();
+          c.clipRect(w.toRect(), doAntiAlias: false);
+          c.drawImage(inImage, at(inRect), copy);
+          c.drawImage(result, at(w), ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, lr.opacity.clamp(0.0, 1.0)));
+          c.restore();
+        });
+      } finally {
+        result.dispose();
+      }
+    } finally {
+      ownFinal?.image.dispose();
+      ownSrc?.image.dispose();
+      ownIn?.image.dispose();
+    }
   }
 
   // ── 输出空间 O（[rect]：输出层里要画的像素矩形）──
@@ -3150,7 +3453,12 @@ class _Run {
         lensColor: n.lens,
       );
       if (need != null) {
-        cropped = await cropRegion(canon, inRect ?? TileRect(0, 0, canon.width, canon.height), need);
+        cropped = await cropRegion(
+          canon,
+          inRect ?? TileRect(0, 0, canon.width, canon.height),
+          need,
+          deferred: deferPasses,
+        );
         inRect = need;
       }
     }
@@ -3166,6 +3474,7 @@ class _Run {
         lensColor: n.lens,
         supersample: supersample,
         debugOutOfBounds: DocRenderExecutor.debugWarpOutOfBounds,
+        deferred: deferPasses,
       );
     } finally {
       cropped?.dispose();
