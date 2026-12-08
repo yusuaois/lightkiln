@@ -74,7 +74,10 @@ ui.Rect retouchTargetBounds(RetouchStroke s) =>
     (s.stroke.bounds ?? ui.Rect.zero).inflate(4);
 
 /// 修复类工具在目标外读取的邻域宽度（C 像素）：边界差值从这一圈取
-double healHalo(Stroke s) => 0.5 * s.radius + 4;
+double healHalo(Stroke s) => healHaloForRadius(s.radius);
+
+/// 同上，按笔的半径（C 像素）算：落笔之前估检查点要备多大时用（那时还没有笔画）
+double healHaloForRadius(double radius) => 0.5 * radius + 4;
 
 /// 内置插件，按 [RetouchTool.toolId] 对应
 const retouchRuntimes = <RetouchToolRuntime>[

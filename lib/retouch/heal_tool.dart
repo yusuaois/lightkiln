@@ -108,6 +108,9 @@ final class HealToolRuntime extends RetouchToolRuntime {
     }
 
     final temps = <ui.Image>[];
+    // 实时会话量「每一帧都算」的那一种节奏时膜的 pass 也不等提交；平时（[RetouchPaintContext.deferred] 为 false）
+    // 照常一个 pass 等一次
+    final deferred = ctx.deferred;
     // 推到第几层就够了：笔画（含抗锯齿边）里最大的正方形边长 ≤ (R + 2)·√2，块边长 2^j 超过它时
     // 每个块都含有笔画外的像素（frame 里笔画外的像素都是已知的）
     final rCanvas = s.stroke.radius * math.max(ctx.scaleX, 1e-9);
@@ -117,7 +120,7 @@ final class HealToolRuntime extends RetouchToolRuntime {
     Future<ui.Image> membrane(double boundaryMode) async {
       // ① 边界：(X·w, w)
       final levels = <ui.Image>[
-        await passToImage(base(boundaryMode, covImg, covImg, 0, 0), w, h),
+        await passToImage(base(boundaryMode, covImg, covImg, 0, 0), w, h, deferred: deferred),
       ];
       temps.add(levels.first);
       // ② 推：逐级 2×2 盒式缩小并把权重饱和到 min(1, 4w)（一个 pass），到 ≤ 2×2，或者到块已经
@@ -125,7 +128,12 @@ final class HealToolRuntime extends RetouchToolRuntime {
       while ((levels.last.width > 2 || levels.last.height > 2) && levels.length <= topLevel) {
         final l = levels.last;
         final nw = math.max(1, (l.width + 1) ~/ 2), nh = math.max(1, (l.height + 1) ~/ 2);
-        final next = await passToImage(base(3, l, covImg, nw.toDouble(), nh.toDouble()), nw, nh);
+        final next = await passToImage(
+          base(3, l, covImg, nw.toDouble(), nh.toDouble()),
+          nw,
+          nh,
+          deferred: deferred,
+        );
         temps.add(next);
         levels.add(next);
       }
@@ -135,13 +143,14 @@ final class HealToolRuntime extends RetouchToolRuntime {
         base(1, top, covImg, top.width.toDouble(), top.height.toDouble()),
         top.width,
         top.height,
+        deferred: deferred,
       );
       // ④ 拉：上一层（不透明）正好放大 2 倍作底（与推的 2×2 块对齐；奇数边多出的一行 / 一列在画布
       //    外），再把本层的预乘值 srcOver 叠上去
       for (var i = levels.length - 2; i >= 0; i--) {
         final l = levels[i];
         final coarse = filled;
-        filled = await drawToImage(l.width, l.height, (c) {
+        filled = await drawToImage(l.width, l.height, deferred: deferred, (c) {
           c.drawImageRect(
             coarse,
             ui.Rect.fromLTWH(0, 0, coarse.width.toDouble(), coarse.height.toDouble()),

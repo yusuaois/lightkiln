@@ -407,6 +407,10 @@ class DocRenderExecutor {
   /// 测试：实时会话画修饰笔画的一帧时现拼了几次规范层的内容（`_Run.liveRetouchRegion`：层不透明度 < 1、与上一段
   /// 同段而像素矩形相交——别的时候一次都不拼）
   int debugLiveComposes = 0;
+
+  /// 测试 / 性能脚本：实时会话为修复的一笔求了几次膜（一次更新一次，两张；`_Run.liveHealPatch`）。不算在
+  /// [debugMembranesComputed] 里：那个数的是按键进缓存的那条路
+  int debugLiveMembranes = 0;
   @visibleForTesting
   int debugPatchHits = 0;
   @visibleForTesting
@@ -778,10 +782,15 @@ class DocRenderExecutor {
   /// 取消时抛 [DocRenderCancelled]，什么都不留。
   ///
   /// 返回的会话要以 [LiveSession.commit] 或 [LiveSession.cancel] 结束
+  ///
+  /// [retouchReach]（修复，阶段 7c 第二个会话）：这一笔的覆盖率矩形可以伸到它的点外面多远（C 像素：笔的半径 + 膜的
+  /// 外圈，`healHalo`）。规范空间的检查点备在「各个目标读的那一块」外扩这么多的范围上，画到目标边上的一笔才不用
+  /// 现扩。落笔前只能估（笔的大小到第一个点才定）：估小了不影响结果，那一次更新多等一次现扩
   Future<LiveSession> beginLive(
     DocRenderRequest req, {
     required LiveStrokeApply apply,
     required List<LiveTarget> targets,
+    double retouchReach = 0,
   }) async {
     if (!req.purpose.spec.tiles) {
       throw ArgumentError('${req.purpose} 不能开实时会话');
@@ -842,9 +851,10 @@ class DocRenderExecutor {
       // 蒙版显示又不读图像（没有明亮度范围）时修饰笔画不影响它
       final retouches = liveSeg != null && LiveSession._needsWarped(live);
       final runtime = retouches ? retouchRuntimeFor(liveRetouch!.toolId) : null;
-      if (runtime != null && runtime.hasMembranes) {
-        // 修复的结果依赖整笔的边界，不逐帧（S12）：不开这种会话
-        throw UnsupportedError('${runtime.toolId} 不走逐帧的实时会话');
+      if (runtime != null && runtime.hasMembranes && liveRetouch!.data is! OffsetToolData) {
+        // 污点修复的源点松手之后才搜（S12）：涂抹中没有结果可出，不开会话。修复（取样偏移落笔时就定了）开：它的结果
+        // 依赖整笔的边界，会话每次更新把到目前为止的整笔重算一遍（`LiveSession` 的说明）
+        throw UnsupportedError('${runtime.toolId} 不走实时会话');
       }
       // 修饰笔画只改规范空间：`warp` 及之后的节点原样（核对一下），目标上原来的内容照样能当底
       final rebase = liveSeg != null
@@ -884,7 +894,8 @@ class DocRenderExecutor {
       }
       // 修饰笔画在规范空间的检查点：同样只从缓存取，缺的由会话在后台现算
       if (retouches && runtime != null && states.isNotEmpty) {
-        retouch = _LiveRetouch.create(base, live, liveSeg.layer, liveRetouch!, runtime, states)..pinCached();
+        retouch = _LiveRetouch.create(base, live, liveSeg.layer, liveRetouch!, runtime, states, reach: retouchReach)
+          ..pinCached();
       }
       brun.heldBySession();
       lrun.heldBySession();
@@ -3313,6 +3324,8 @@ class _Run {
     if (before == null || !before.rect.contains(q)) return false;
     if (lr.opacity < 1 && (lr.hasMixUnits || lr.hasLayerUnits)) return false;
     final cov = retouchCoverageRect(rs.stroke, canonFrame, halo: lr.rt.coverageHalo(rs.stroke));
+    // 修复：整笔在它的整个覆盖率矩形上画（膜是整笔求的，不能裁）
+    if (lr.rt.hasMembranes && cov != null && !q.contains(cov)) return false;
     final w = cov?.intersect(q);
     if (w == null || w.isEmpty) return true;
     final read = lr.rt.readPixels(rs, w, canonFrame);
@@ -3336,7 +3349,17 @@ class _Run {
   ///   只会从文件里来）。
   ///
   /// [deferred]：pass 不等提交（涂抹中的帧）。现拼的那几种情形照常等
-  Future<ui.Image> liveRetouchRegion(_LiveRetouch lr, TileRect q, RetouchStroke rs, {required bool deferred}) async {
+  ///
+  /// **修复类的工具**（膜是整笔求的）：[q] 要包住这一笔的整个覆盖率矩形——这一笔不能裁。每次更新在覆盖率矩形上算
+  /// 一次（[liveHealPatch]），各块的内容从那一张拼（[liveHealRegion]）。[membranes]：交给工具的膜的回调
+  /// （`RetouchPaintContext.membranes`）
+  Future<ui.Image> liveRetouchRegion(
+    _LiveRetouch lr,
+    TileRect q,
+    RetouchStroke rs, {
+    required bool deferred,
+    Future<List<ui.Image>> Function(RetouchStroke s, Future<List<ui.Image>> Function() compute)? membranes,
+  }) async {
     final rt = lr.rt;
     final before = lr.before!;
     if (!before.rect.contains(q)) {
@@ -3344,6 +3367,9 @@ class _Run {
     }
     final brun = lr.base.run;
     final cov = retouchCoverageRect(rs.stroke, canonFrame, halo: rt.coverageHalo(rs.stroke));
+    if (rt.hasMembranes && cov != null && !q.contains(cov)) {
+      throw StateError('实时会话：修复的一笔要在它的整个覆盖率矩形 $cov 上画，$q 包不住');
+    }
     final w = cov?.intersect(q);
     final mixed = lr.opacity < 1;
     final copy = ui.Paint()..blendMode = ui.BlendMode.src;
@@ -3391,6 +3417,7 @@ class _Run {
           sourcePixels: _sourcePixels,
           clip: r,
           snapshot: (id, rect) async => snap == null ? null : (image: snap.image, rect: snap.rect),
+          membranes: membranes,
           deferred: deferred,
         );
         try {
@@ -3434,6 +3461,76 @@ class _Run {
       ownFinal?.image.dispose();
       ownSrc?.image.dispose();
       ownIn?.image.dispose();
+    }
+  }
+
+  /// 修复类的一笔 [rs]（到目前为止的整笔）在它的**整个覆盖率矩形**上的补丁：「[lr] 记着的落笔前的内容 + 这一笔」，
+  /// 连同求出来的两张膜。这一笔的覆盖率矩形与规范层不相交时为 null。图归调用方（[_HealPatch.dispose]）。
+  ///
+  /// 就是 [liveRetouchRegion] 在覆盖率矩形上的结果——与冷渲染里这一笔的补丁（[_strokePatch]）逐位相同：同一个矩形、
+  /// 同样的画法，它读的段输入与那里是同样的内容（[liveRetouchRegion] 的说明）。备好的范围要包住覆盖率矩形和它读的
+  /// 那一块（`_LiveRetouch.cover`）。
+  ///
+  /// [deferred]：膜和补丁的 pass 都不等提交（「每一帧都算」的那种节奏）；默认照常等——一次更新几十个 pass，等着做
+  /// 帧才插得进去（`rasterizePass`）
+  Future<_HealPatch?> liveHealPatch(_LiveRetouch lr, RetouchStroke rs, {bool deferred = false}) async {
+    final cov = retouchCoverageRect(rs.stroke, canonFrame, halo: lr.rt.coverageHalo(rs.stroke));
+    if (cov == null) return null;
+    final kept = <ui.Image>[];
+    final composes = ex.debugLiveComposes;
+    try {
+      final image = await liveRetouchRegion(
+        lr,
+        cov,
+        rs,
+        deferred: deferred,
+        membranes: (_, compute) async {
+          ex.debugLiveMembranes++;
+          final pair = await compute();
+          kept.addAll([for (final m in pair) m.clone()]);
+          return pair;
+        },
+      );
+      return _HealPatch(
+        rs.stroke,
+        cov,
+        image,
+        kept,
+        // 层不透明度 < 1（这一张是混合之后的内容）、现拼过段输入 / 层输入：不是这一笔的单元的补丁
+        asUnit: lr.opacity >= 1 && ex.debugLiveComposes == composes,
+      );
+    } catch (_) {
+      for (final m in kept) {
+        m.dispose();
+      }
+      rethrow;
+    }
+  }
+
+  /// 层里 [q] 上「[lr] 记着的落笔前的内容 + 修复的这一笔」：落笔前的内容盖上这一笔的补丁（[_LiveRetouch.heal]，
+  /// 这一次更新算好的；逐字节拷贝，与冷渲染把补丁拼进区域是同一种画法）。图是 [q] 那么大，归调用方
+  Future<ui.Image> liveHealRegion(_LiveRetouch lr, TileRect q, {required bool deferred}) async {
+    final before = lr.before!;
+    if (!before.rect.contains(q)) {
+      throw StateError('实时会话：规范层的 $q 不在备好的 ${before.rect} 之内');
+    }
+    final brun = lr.base.run;
+    final patch = lr.heal;
+    // 补丁之外的地方：落笔前的文档的内容（这一层原来就有混合补丁时现拼，见 [liveRetouchRegion]）
+    final ownFinal = lr.opacity < 1 && lr.hasMixUnits ? await brun._canonRegionOf(brun.doc, brun._prefixNodes, q) : null;
+    if (ownFinal != null) ex.debugLiveComposes++;
+    final finalImage = ownFinal?.image ?? before.image;
+    final finalRect = ownFinal?.rect ?? before.rect;
+    try {
+      if (patch == null || !patch.rect.overlaps(q)) return await cropRegion(finalImage, finalRect, q, deferred: deferred);
+      final copy = ui.Paint()..blendMode = ui.BlendMode.src;
+      return await drawToImage(q.width, q.height, deferred: deferred, (c) {
+        c.translate(-q.left.toDouble(), -q.top.toDouble());
+        c.drawImage(finalImage, ui.Offset(finalRect.left.toDouble(), finalRect.top.toDouble()), copy);
+        c.drawImage(patch.image, ui.Offset(patch.rect.left.toDouble(), patch.rect.top.toDouble()), copy);
+      });
+    } finally {
+      ownFinal?.image.dispose();
     }
   }
 

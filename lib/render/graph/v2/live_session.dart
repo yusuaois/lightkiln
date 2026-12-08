@@ -102,8 +102,33 @@ class _CanonImage {
   _CanonImage clone() => _CanonImage(image.clone(), rect, key);
 }
 
-/// 实时会话里一笔**修饰笔画**（仿制、历史画笔）用的东西（阶段 7c）：它落在哪一层、与这一层已有的笔画是什么关系，
-/// 和规范空间的检查点。
+/// 修复类的一笔（到目前为止的整笔）最近一次算出来的结果（`_Run.liveHealPatch`）：它的整个覆盖率矩形 [rect]
+/// （规范层的像素）上「这一笔之前的内容 + 这一笔」，和求出来的两张膜（目标的、源的；没有求过时是空的）
+class _HealPatch {
+  /// 算它时的那一笔
+  final Stroke stroke;
+  final TileRect rect;
+  final ui.Image image;
+  final List<ui.Image> membranes;
+
+  /// [image] 就是冷渲染里这一笔的单元的补丁（`RetouchUnit.key` 的内容），[membranes] 就是它的膜：可以按提交后的键
+  /// 放进缓存。false：层不透明度 < 1（[image] 是混合之后的内容）、现拼过段输入
+  final bool asUnit;
+
+  const _HealPatch(this.stroke, this.rect, this.image, this.membranes, {required this.asUnit});
+
+  _HealPatch clone() => _HealPatch(stroke, rect, image.clone(), [for (final m in membranes) m.clone()], asUnit: asUnit);
+
+  void dispose() {
+    image.dispose();
+    for (final m in membranes) {
+      m.dispose();
+    }
+  }
+}
+
+/// 实时会话里一笔**修饰笔画**（仿制、历史画笔、修复）用的东西（阶段 7c）：它落在哪一层、与这一层已有的笔画是什么
+/// 关系，和规范空间的检查点。
 ///
 /// 这一笔总是追加在最后一个渲染的修饰层的末尾（`EditDocument.appendRetouchStroke`），所以落笔前的计划里的单元都排在
 /// 它前面，只有这一层末尾的混合补丁（层不透明度 < 1）排在它后面。
@@ -148,8 +173,18 @@ class _LiveRetouch {
 
   /// 落笔前的文档的计划（没有修饰段时是空的）
   final RetouchPlan plan;
-  final TileRect region;
-  final TileRect? srcRegion;
+
+  /// 备好的那一块、源那一侧另备的一块。修复的一笔走出去时会扩（[cover]）；[region0] 是开会话时的那一块
+  TileRect region;
+  TileRect? srcRegion;
+  late TileRect region0;
+  TileRect? srcRegion0;
+
+  /// 修复类：到目前为止的整笔最近一次算出来的补丁和膜（`LiveSession` 每次更新换一次；归这里）
+  _HealPatch? heal;
+
+  /// [cover] 把备好的范围扩到包住这一笔时，在它要的范围外面各多留这么多像素（之后的几次更新不用再扩）
+  static const int kGrow = 128;
 
   /// 历史画笔：快照的 id、它的子文档（规范空间的节点）和计划
   final NodeId? snapshotId;
@@ -190,11 +225,16 @@ class _LiveRetouch {
     RetouchLayer layer,
     RetouchStroke probe,
     RetouchToolRuntime rt,
-    List<_LiveTarget> targets,
-  ) {
+    List<_LiveTarget> targets, {
+    double reach = 0,
+  }) {
     final brun = base.run, lrun = live.run;
     final frame = brun.canonFrame;
     final whole = brun._canonLayer;
+    // [reach]（C 像素，`DocRenderExecutor.beginLive` 的 `retouchReach`）：这一笔的覆盖率矩形伸到它的点外面的宽度
+    final reachPx = reach <= 0
+        ? 0
+        : (reach * math.max(frame.width / frame.extent.width, frame.height / frame.extent.height)).ceil();
     // 各个目标合起来读的那一块（与按 tile 渲染算规范层区域同一个办法；算不出来、太大时是整层）
     TileRect? x;
     for (final t in targets) {
@@ -211,19 +251,8 @@ class _LiveRetouch {
         x.height > kWarpInputMaxEdge) {
       x = whole;
     }
-    x = x.inflate(kMargin).intersect(whole);
-    // 仿制读的那一侧：离得近就并成一块（多出来不到一半），否则另备一块
-    var region = x;
-    TileRect? srcRegion;
-    final s = rt.readPixels(probe, x, frame);
-    if (s != null && !x.contains(s)) {
-      final both = x.expandToInclude(s);
-      if (both.area <= x.area + x.area ~/ 2) {
-        region = both;
-      } else {
-        srcRegion = s;
-      }
-    }
+    x = x.inflate(kMargin + reachPx).intersect(whole);
+    final (region, srcRegion) = _regionsFor(rt, probe, x, frame);
     final plan = brun.plan ?? brun._planFor(brun.doc, brun._prefixNodes);
     final strokeUnits = [for (final u in plan.units) if (u.layer == layer.id && !u.isMix) u];
     final lastStage = strokeUnits.isEmpty ? null : strokeUnits.last.stage;
@@ -253,7 +282,42 @@ class _LiveRetouch {
       lastStage,
       strokeUnits.isNotEmpty,
       plan.units.any((u) => u.isMix && u.layer == layer.id),
-    );
+    )
+      ..region0 = region
+      ..srcRegion0 = srcRegion;
+  }
+
+  /// 要备的那一块 [x] 和这一笔读的那一侧：离得近就并成一块（多出来不到一半），否则另备一块。修复读的是「目标和
+  /// 平移到源的同一形状」的外包（`HealToolRuntime.readPixels`），所以另备的那一块包着 [x]
+  static (TileRect, TileRect?) _regionsFor(RetouchToolRuntime rt, RetouchStroke s, TileRect x, RasterFrame frame) {
+    final read = rt.readPixels(s, x, frame);
+    if (read == null || x.contains(read)) return (x, null);
+    final both = x.expandToInclude(read);
+    return both.area <= x.area + x.area ~/ 2 ? (both, null) : (x, read);
+  }
+
+  /// 修复：备好的范围包不包得住这一笔 [rs] 的整个覆盖率矩形 [cov] 和它读的那一块
+  bool covers(TileRect cov, RetouchStroke rs) {
+    final b = before;
+    if (b == null || !b.rect.contains(cov)) return false;
+    final read = rt.readPixels(rs, cov, base.run.canonFrame);
+    return read == null || (src ?? b).rect.contains(read);
+  }
+
+  /// 修复：备好的范围包不住这一笔的覆盖率矩形 [cov] 或它读的那一块时（笔尖走到了目标的边上、落笔前估的笔的大小
+  /// 偏小）把它扩到包得住（外加 [kGrow]，裁到层内），检查点照常现算、照常进缓存。返回扩了没有
+  Future<bool> cover(TileRect cov, RetouchStroke rs) async {
+    if (covers(cov, rs)) return false;
+    final brun = base.run;
+    final x = region.expandToInclude(cov.inflate(kGrow)).intersect(brun._canonLayer);
+    final (r, s) = _regionsFor(rt, rs, x, brun.canonFrame);
+    region = r;
+    srcRegion = s;
+    before?.image.dispose();
+    src?.image.dispose();
+    before = src = null;
+    await pinCompute();
+    return true;
   }
 
   /// 检查点从缓存取（不碰 GPU）；返回是不是都在手上了
@@ -331,15 +395,20 @@ class _LiveRetouch {
       hasLayerUnits,
       hasMixUnits,
     )
+    ..region0 = region0
+    ..srcRegion0 = srcRegion0
     ..before = before?.clone()
     ..src = src?.clone()
-    ..snap = snap?.clone();
+    ..snap = snap?.clone()
+    ..heal = heal?.clone();
 
   void dispose() {
     before?.image.dispose();
     src?.image.dispose();
     snap?.image.dispose();
+    heal?.dispose();
     before = src = snap = null;
+    heal = null;
   }
 }
 
@@ -778,6 +847,9 @@ final class LiveSession {
   ];
   int get debugTargets => _targets.length;
 
+  /// 测试 / 性能脚本：修饰笔画的规范空间检查点要备的范围（各个目标读的那一块，和这一笔读的那一侧另备的一块）
+  List<TileRect> get debugCanonPlanned => [?_retouch?.region, ?_retouch?.srcRegion];
+
   // ── 每一帧 ──
 
   /// 这一笔现在是 [stroke]（上一次的那一笔接着往后加了点）。返回画面要显示的东西（归调用方，用完 `dispose`）；
@@ -846,10 +918,17 @@ final class LiveSession {
     }
     final fresh = [for (final t in _targets) if (t.underlay == null) t];
     // 这一帧规范层上要重画的那一块（整像素，规范层的像素网格）
-    final dirty = _withMixGrowth(
-      _liveNode == null && _retouch == null ? null : _tracker.advance(stroke, all: _resync),
-      stroke,
-    );
+    final ui.Rect? dirty;
+    if (lags) {
+      // 修复：到目前为止的整笔重算一次（膜跟着整条边界变），要重画的是它的整个覆盖率矩形——上一次的在它里面
+      dirty = await _healAdvance(_retouch!, stroke);
+      if (_closed) return null;
+    } else {
+      dirty = _withMixGrowth(
+        _liveNode == null && _retouch == null ? null : _tracker.advance(stroke, all: _resync),
+        stroke,
+      );
+    }
     _resync = false;
     _realShown = true;
     if (fresh.isEmpty && dirty == null) return null;
@@ -918,6 +997,45 @@ final class LiveSession {
     if (_closed) return null;
     _stageFrameInputs();
     return _overlay();
+  }
+
+  /// 这一笔是修复（膜是整笔求的）：结果不逐帧——[update] 每次把**到目前为止的整笔**重算一遍（两张膜、补丁，几十个
+  /// pass，照常等），调用方上一次返回之后才叫下一次、给它最新的点（`ViewportRenderNotifier._liveFrame` 本来就是
+  /// 这样），画面上是最近一次算完的结果，它之后新加的那一段由调用方画成笔迹。每一次交出来的 ≡「文档 + 那一次的
+  /// 前缀」的冷渲染；追上最后一个点的那一次 ≡ 提交后的文档
+  bool get lags => _retouch?.rt.hasMembranes ?? false;
+
+  /// 性能脚本（7c 第二个会话开头的测量）：修复的膜和补丁的 pass 也不等提交——「每一帧都算」的那种节奏。**只给
+  /// 测量用**：这些 pass 不在查栅格化失败的范围里
+  static bool debugHealDeferred = false;
+
+  /// 测试 / 性能脚本：修复的整笔重算了几次，其中几次把备好的范围现扩了
+  int debugHealUpdates = 0;
+  int debugHealExtends = 0;
+
+  /// 修复：按 [stroke]（到目前为止的整笔）重算补丁，放在 [_LiveRetouch.heal] 里（这一次更新里各块的规范层内容从它
+  /// 拼，`_Run.liveHealRegion`）。返回输出要跟着重画的那一块（规范层的像素：这一笔的整个覆盖率矩形；与上一次是
+  /// 同一笔、或者这一笔与规范层不相交时为 null）。备好的范围包不住它时先扩（[_LiveRetouch.cover]，照常等）
+  Future<ui.Rect?> _healAdvance(_LiveRetouch lr, Stroke stroke) async {
+    final have = lr.heal;
+    // 同一笔只会变长：点数相同就是同一笔
+    if (have != null && have.stroke.points.length == stroke.points.length && !_resync) return null;
+    final run = _run;
+    final rs = _retouchStroke(stroke);
+    final cov = retouchCoverageRect(stroke, run.canonFrame, halo: lr.rt.coverageHalo(stroke));
+    if (cov == null) return null;
+    if (await lr.cover(cov, rs)) debugHealExtends++;
+    if (_closed) return null;
+    final next = await run.liveHealPatch(lr, rs, deferred: debugHealDeferred);
+    if (_closed) {
+      next?.dispose();
+      return null;
+    }
+    debugHealUpdates++;
+    lr.heal = next;
+    // 换下来的那一张：这一帧之前的 pass 可能还引用着它（不等的那些）——绘制记录自己留着纹理，这里可以放
+    have?.dispose();
+    return next?.rect.toRect();
   }
 
   /// 修饰层的不透明度 < 1 时这一帧的脏矩形还要加上「这一笔的覆盖率矩形新圈进来的那一圈」。
@@ -1327,7 +1445,12 @@ final class LiveSession {
         // 修饰笔画：规范层上这个矩形读的那一块里「落笔前的内容 + 这一笔」，从 `warp` 节点跑起
         final whole = run._canonLayer;
         final cin = run.keys.canonInput(r) ?? whole;
-        run._setCanon(await run.liveRetouchRegion(lr, cin, _retouchStroke(stroke), deferred: true));
+        run._setCanon(
+          lr.rt.hasMembranes
+              // 修复：这一次更新算好的整笔的补丁盖在落笔前的内容上（[_healAdvance]）
+              ? await run.liveHealRegion(lr, cin, deferred: true)
+              : await run.liveRetouchRegion(lr, cin, _retouchStroke(stroke), deferred: true),
+        );
         run._canonRect = cin == whole ? null : cin;
         try {
           await rr.exec(nodes[start - 1]);
@@ -2137,6 +2260,10 @@ final class LiveSession {
       }
       final region = lr.region;
       if (rs == null || plan.overlapping(region).isEmpty) return;
+      if (lr.rt.hasMembranes) {
+        await _storeHeal(crun, plan, lr, mine, stroke);
+        return;
+      }
       final cache = crun.cache!;
       final key = crun.canonImageKey(plan, region, null);
       final patches = [
@@ -2167,6 +2294,64 @@ final class LiveSession {
       lr.dispose();
       crun.disposeAll();
     }
+  }
+
+  /// 修复的一笔松手之后规范空间那一侧（[_storeCanon]）：**不重算**——追上最后一个点的那一次更新算好的补丁和两张膜
+  /// （[_LiveRetouch.heal]）另存成独立的图，按提交后的计划里这一笔的单元的键放进缓存：膜（`RetouchUnit.membraneKey`，
+  /// `CacheKind.membrane`）、补丁（`RetouchUnit.key`）、开会话时备的那一块上的合成图（下一笔在同一处开的会话的检查点；
+  /// 整层的那一张就是整图渲染要的修饰结果）。不存的：层不透明度 < 1、现拼过段输入（[_HealPatch.asUnit]）、最后一次
+  /// 更新没有追上最后一个点（[commit] 里补的那一帧出了错）
+  Future<void> _storeHeal(_Run crun, RetouchPlan plan, _LiveRetouch lr, List<RetouchUnit> mine, Stroke stroke) async {
+    final hp = lr.heal, before = lr.before;
+    if (hp == null || before == null || !hp.asUnit || hp.stroke.points.length != stroke.points.length) return;
+    // 修复不切块：一笔一个单元，矩形就是它的覆盖率矩形
+    if (mine.length != 1 || mine.single.piece || mine.single.rect != hp.rect) return;
+    final u = mine.single;
+    final cache = crun.cache!;
+    final copy = ui.Paint()..blendMode = ui.BlendMode.src;
+    final mk = u.membraneKey;
+    if (mk != null && hp.membranes.length == 2) {
+      final keys = [contentKey(['membrane', mk, 0]), contentKey(['membrane', mk, 1])];
+      if (!keys.every((k) => cache.contains(CacheKind.membrane, k))) {
+        await crun.step();
+        final pair = <ui.Image>[];
+        try {
+          for (final m in hp.membranes) {
+            pair.add(await detachImage(m.clone()));
+          }
+        } catch (_) {
+          for (final m in pair) {
+            m.dispose();
+          }
+          rethrow;
+        }
+        for (var i = 0; i < 2; i++) {
+          crun.store(CacheKind.membrane, keys[i], pair[i], priority: CachePriority.normal);
+        }
+      }
+    }
+    if (!cache.contains(CacheKind.patch, u.key)) {
+      await crun.step();
+      crun.store(CacheKind.patch, u.key, await detachImage(hp.image.clone()), priority: CachePriority.normal);
+    }
+    // 合成图：开会话时备的那两块（下一笔在同一处开的会话要的就是它们；修复读的那一侧是「目标和源」的外包，这一笔
+    // 也落在里面）。涂抹中扩过的范围包着它们：从手头的图里裁
+    for (final region in [lr.region0, ?lr.srcRegion0]) {
+      final from = [before, ?lr.src].where((c) => c.rect.contains(region)).firstOrNull;
+      if (from == null || plan.overlapping(region).isEmpty) continue;
+      final key = crun.canonImageKey(plan, region, null);
+      if (cache.contains(CacheKind.retouched, key)) continue;
+      await crun.step();
+      final whole = await detachImage(
+        await drawToImage(region.width, region.height, (c) {
+          c.translate(-region.left.toDouble(), -region.top.toDouble());
+          c.drawImage(from.image, ui.Offset(from.rect.left.toDouble(), from.rect.top.toDouble()), copy);
+          c.drawImage(hp.image, ui.Offset(hp.rect.left.toDouble(), hp.rect.top.toDouble()), copy);
+        }),
+      );
+      crun.store(CacheKind.retouched, key, whole);
+    }
+    debugCanonStored++;
   }
 
   /// 测试：修饰笔画松手之后规范空间那一侧存回去了几次（所有会话合计）
