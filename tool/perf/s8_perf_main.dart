@@ -1252,7 +1252,8 @@ Future<void> runFor(String label) async {
       ? syntheticDocument(strokes: 0, cloneStrokes: 0, srcW: sw, srcH: sh)
       : realistic
       ? realisticDocument(strokes: n, srcW: sw, srcH: sh)
-      : syntheticDocument(strokes: n, srcW: sw, srcH: sh);
+      // `"cloneStrokes": 0`：修饰层里已有几笔仿制（默认 100；仿制的场景要「没有别的修饰」和「已有 100 笔」各一份）
+      : syntheticDocument(strokes: n, srcW: sw, srcH: sh, cloneStrokes: (_cfg['cloneStrokes'] as int?) ?? 100);
   sidecar.writeAsStringSync(jsonEncode({'version': kSidecarVersion, 'params': doc.toJson(), 'rating': 0, 'flag': 'none'}));
   final sidecarMB = sidecar.existsSync() ? sidecar.lengthSync() / (1 << 20) : 0.0;
 
