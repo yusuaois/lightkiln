@@ -101,6 +101,7 @@ import '../retouch/spot_heal_search_test.dart' as spot_search;
 import '../render/v2/spot_heal_region_search_test.dart' as spot_region;
 import '../spot_heal_resolve_test.dart' as spot_resolve;
 import '../retouch/spot_heal_parallel_test.dart' as spot_parallel;
+import '../render/v2/spot_heal_layer_reuse_test.dart' as spot_layer;
 import '../sr_service_test.dart' as sr_service;
 import '../utils/system_memory_test.dart' as system_memory;
 import '../viewport_live_stroke_test.dart' as viewport_live;
@@ -175,6 +176,8 @@ void _retouch() {
   group('spotResolve', spot_resolve.main);
   // 打分分给几个 worker（真的 isolate、原生内存）≡ 6da6d55 的实现，逐位；照片那一组在设备上跳过
   group('spotParallel', spot_parallel.main);
+  // 源点写回之后整层修饰结果 = 缓存里的一层 + 这一笔的补丁（合成 ≡ 冷渲染）；不满足条件时照常现算
+  group('spotLayer', spot_layer.main);
 }
 
 void _raster() {

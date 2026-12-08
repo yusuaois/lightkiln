@@ -1,0 +1,219 @@
+// 污点修复的源点写回之后，整图渲染（适应窗口的基层）不再把全部修饰段重画：缓存里「这一笔还没有源点时」的整层
+// 修饰结果 + 这一笔的补丁（`_Run._canonWithResolvedSpot`）。合成的那一层 ≡ 冷渲染，逐字节；条件不满足（后面有一笔
+// 压上来、从这里取样、层不透明度 < 1、之前的那一层不在缓存里）时照常整层现算，结果同样 ≡ 冷渲染。
+//
+// 用两种用途对照：`historySnapshot`（截断点就是规范层：比的是整层修饰结果本身）和 `viewport`（整图，比最终画面）
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/raster_frame.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/render_helpers.dart';
+
+const _w = 1600, _h = 1200;
+
+Future<Uint8List> _bytes(ui.Image img) async =>
+    (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+
+int _diff(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return -1;
+  var n = 0;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) n++;
+  }
+  return n;
+}
+
+RetouchStroke _clone(String id, List<Vec2> pts, double r, Vec2 offset) => RetouchStroke(
+  stroke: strokeOf(id, pts, radius: r, hardness: 0.7),
+  toolId: 'clone',
+  toolVersion: 1,
+  data: OffsetToolData(offset),
+);
+
+RetouchStroke _heal(String id, List<Vec2> pts, double r, Vec2 offset) => RetouchStroke(
+  stroke: strokeOf(id, pts, radius: r, hardness: 0.6),
+  toolId: 'heal',
+  toolVersion: 1,
+  data: OffsetToolData(offset),
+);
+
+/// 那一笔污点修复：没有源点（写回之前）或者有
+RetouchStroke _spot({Vec2? offset}) => RetouchStroke(
+  stroke: strokeOf('u', const [Vec2(1100, 760), Vec2(1160, 790)], radius: 22, hardness: 0.6),
+  toolId: 'spotHeal',
+  toolVersion: 1,
+  data: offset == null ? SpotHealData.pending : SpotHealData(offset: offset),
+);
+
+/// 已有的修饰：几笔仿制、修复，都离那一笔远（源也远）
+List<RetouchItem> _others() => [
+  _clone('c1', const [Vec2(300, 300), Vec2(420, 340)], 26, const Vec2(160, 120)),
+  _heal('h1', const [Vec2(500, 800), Vec2(560, 830)], 20, const Vec2(-180, 60)),
+  _clone('c2', const [Vec2(800, 200), Vec2(860, 260)], 18, const Vec2(-200, 300)),
+  _heal('h2', const [Vec2(200, 1000), Vec2(260, 1040)], 16, const Vec2(240, -120)),
+];
+
+EditDocument _doc(List<RetouchLayer> layers, {bool denoise = false}) => EditDocument(
+  source: sourceOf(_w, _h),
+  develop: DevelopParams(exposure: 0.2, denoiseLuma: denoise ? 30 : 0),
+  retouch: RetouchStack(layers: layers),
+);
+
+void main() {
+  late ShaderRegistry shaders;
+  late ui.Image image;
+
+  setUpAll(() async {
+    shaders = await loadShaderRegistry();
+    image = await photoLikeSource(_w, _h, seed: 17, sensorNoise: 2);
+  });
+
+  tearDownAll(() => image.dispose());
+
+  // 规范层取第 1 层的尺寸（像适应窗口时的基层），viewport 用输出 LOD 1
+  final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w ~/ 2, _h ~/ 2);
+
+  DocRenderRequest snapshotReq(EditDocument d) => DocRenderRequest(
+    document: d,
+    purpose: DocPurpose.historySnapshot,
+    source: CanonicalSource(image, d.source),
+    canonicalFrame: frame,
+  );
+
+  DocRenderRequest viewportReq(EditDocument d) =>
+      DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: CanonicalSource(image, d.source), outputLod: 1);
+
+  Future<Uint8List> cold(DocRenderRequest req) async {
+    final r = await DocRenderExecutor(shaders).render(req);
+    try {
+      return await _bytes(r.image);
+    } finally {
+      r.dispose();
+    }
+  }
+
+  /// [before]（这一笔没有源点）先在 [ex] 的缓存上渲染一次，再渲染 [after]（有源点）：返回 [after] 的结果、这一次
+  /// 有没有走合成、跑了几个修饰段
+  Future<(Uint8List, bool, int)> beforeThenAfter(
+    DocRenderExecutor ex,
+    EditDocument before,
+    EditDocument after,
+    DocRenderRequest Function(EditDocument) req,
+  ) async {
+    (await ex.render(req(before))).dispose();
+    final reused0 = ex.debugSpotLayerReused;
+    final seg0 = ex.debugNodeRuns[DocNodeKind.retouchSegment] ?? 0;
+    final r = await ex.render(req(after));
+    try {
+      return (
+        await _bytes(r.image),
+        ex.debugSpotLayerReused > reused0,
+        (ex.debugNodeRuns[DocNodeKind.retouchSegment] ?? 0) - seg0,
+      );
+    } finally {
+      r.dispose();
+    }
+  }
+
+  DocRenderExecutor fresh() => DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 512 << 20));
+
+  const offset = Vec2(-150, 40);
+
+  for (final denoise in [false, true]) {
+    final tag = denoise ? '（带降噪）' : '';
+    test('① 后面没有笔压上来：合成，≡ 冷渲染；其余笔画没有重算$tag', () async {
+      final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()])], denoise: denoise);
+      final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)])], denoise: denoise);
+      for (final (what, req) in [('规范层', snapshotReq), ('整图', viewportReq)]) {
+        final ex = fresh();
+        final patches0 = ex.debugPatchesComputed;
+        final (got, reused, segments) = await beforeThenAfter(ex, before, after, req);
+        expect(reused, isTrue, reason: '$what：应当走合成');
+        expect(segments, 0, reason: '$what：修饰段不该整层重画');
+        // 这一笔的补丁（和它读的段输入里碰到的单元）按区域算，其余笔画一笔不算
+        expect(ex.debugPatchesComputed - patches0, lessThanOrEqualTo(2), reason: '$what：只算这一笔的补丁');
+        expect(_diff(got, await cold(req(after))), 0, reason: '$what：合成的 ≠ 冷渲染');
+      }
+    });
+  }
+
+  test('② 后面有一笔压在它上面、或者从它那里取样：不合成，照常现算，≡ 冷渲染', () async {
+    final cases = <(String, RetouchStroke)>[
+      ('压在上面', _clone('late', const [Vec2(1120, 770), Vec2(1180, 800)], 20, const Vec2(-400, -300))),
+      ('从这里取样', _clone('late', const [Vec2(500, 500), Vec2(540, 520)], 18, const Vec2(620, 265))),
+      ('修复的膜那一圈碰到它', _heal('late', const [Vec2(1100, 840), Vec2(1150, 850)], 14, const Vec2(-300, 0))),
+    ];
+    for (final (name, late) in cases) {
+      final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(), late])]);
+      final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset), late])]);
+      final ex = fresh();
+      final (got, reused, _) = await beforeThenAfter(ex, before, after, snapshotReq);
+      expect(reused, isFalse, reason: '$name：不该合成');
+      expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '$name：≠ 冷渲染');
+    }
+  });
+
+  test('③ 层不透明度 < 1；之前的那一层不在缓存里：不合成，≡ 冷渲染', () async {
+    final before = _doc([RetouchLayer(id: const NodeId('r'), opacity: 0.7, strokes: [..._others(), _spot()])]);
+    final after = _doc([RetouchLayer(id: const NodeId('r'), opacity: 0.7, strokes: [..._others(), _spot(offset: offset)])]);
+    var ex = fresh();
+    var (got, reused, _) = await beforeThenAfter(ex, before, after, snapshotReq);
+    expect(reused, isFalse, reason: '层不透明度 0.7');
+    expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '层不透明度 0.7：≠ 冷渲染');
+
+    final b2 = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()])]);
+    final a2 = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)])]);
+    ex = fresh();
+    final r = await ex.render(snapshotReq(a2));
+    got = await _bytes(r.image);
+    r.dispose();
+    expect(ex.debugSpotLayerReused, 0, reason: '缓存是空的');
+    expect(_diff(got, await cold(snapshotReq(a2))), 0);
+    // 同一个缓存上：之前那一层不在、这一层已经在了——不合成，直接命中
+    (got, reused, _) = await beforeThenAfter(ex, b2, a2, snapshotReq);
+    expect(reused, isFalse, reason: '新的一层已经在缓存里：直接命中');
+  });
+
+  test('④ 两个修饰层：后一层的笔离它远时合成，压在它上面时不合成；都 ≡ 冷渲染', () async {
+    final far = RetouchLayer(id: const NodeId('r2'), strokes: [_clone('far', const [Vec2(200, 200), Vec2(240, 230)], 16, const Vec2(100, 400))]);
+    final over = RetouchLayer(id: const NodeId('r2'), strokes: [_heal('over', const [Vec2(1110, 770), Vec2(1150, 780)], 16, const Vec2(-500, -200))]);
+    for (final (name, second, expectReuse) in [('后一层离得远', far, true), ('后一层压在上面', over, false)]) {
+      // 那一笔在第一层（最后一笔），第二层在它之后
+      final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()]), second]);
+      final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)]), second]);
+      final ex = fresh();
+      final (got, reused, _) = await beforeThenAfter(ex, before, after, snapshotReq);
+      expect(reused, expectReuse, reason: name);
+      expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '$name：≠ 冷渲染');
+    }
+  });
+
+  test('⑤ 之后撤销（回到没有源点 / 没有这一笔）、重做：各次都 ≡ 冷渲染', () async {
+    final pending = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()])]);
+    final resolved = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)])]);
+    final without = _doc([RetouchLayer(id: const NodeId('r'), strokes: _others())]);
+    final ex = fresh();
+    final (_, reused, _) = await beforeThenAfter(ex, pending, resolved, snapshotReq);
+    expect(reused, isTrue);
+    for (final (name, d) in [('撤销到没有源点', pending), ('重做', resolved), ('撤销到没有这一笔', without), ('再重做', resolved)]) {
+      final seg0 = ex.debugNodeRuns[DocNodeKind.retouchSegment] ?? 0;
+      final r = await ex.render(snapshotReq(d));
+      final got = await _bytes(r.image);
+      r.dispose();
+      expect((ex.debugNodeRuns[DocNodeKind.retouchSegment] ?? 0) - seg0, 0, reason: '$name：两层都在缓存里');
+      expect(_diff(got, await cold(snapshotReq(d))), 0, reason: '$name：≠ 冷渲染');
+    }
+  });
+}

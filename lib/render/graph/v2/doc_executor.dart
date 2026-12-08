@@ -406,6 +406,10 @@ class DocRenderExecutor {
   @visibleForTesting
   int debugPatchesComputed = 0;
 
+  /// 测试：整层修饰结果由「缓存里的一层 + 一笔刚解析出源点的污点修复的补丁」得到的次数（`_Run._canonWithResolvedSpot`）
+  @visibleForTesting
+  int debugSpotLayerReused = 0;
+
   /// 测试：实时会话画修饰笔画的一帧时现拼了几次规范层的内容（`_Run.liveRetouchRegion`：层不透明度 < 1、与上一段
   /// 同段而像素矩形相交——别的时候一次都不拼）
   int debugLiveComposes = 0;
@@ -2041,6 +2045,12 @@ class _Run {
         _setCanon(hit);
         return;
       }
+      final reused = await _canonWithResolvedSpot();
+      if (reused != null) {
+        _setCanon(reused);
+        store(CacheKind.retouched, key, reused.clone());
+        return;
+      }
     }
     for (var i = 0; i < prefix; i++) {
       await step();
@@ -2067,6 +2077,61 @@ class _Run {
       _canon = await detachImage(_canon!);
       store(CacheKind.retouched, key, _canon!.clone());
     }
+  }
+
+  /// 整层修饰结果没有命中时：它是不是「缓存里的一层 + 一笔刚解析出源点的污点修复」。污点修复的一笔先以没有源点的
+  /// 样子进文档（渲染里等于不在），源点写回之后整层的键变了：整图渲染（适应窗口的基层）原来要把全部修饰段重画一遍。
+  /// 这里找计划里的一个单元 U（从后往前，最多看两个）：
+  /// - 是有源点的污点修复、整笔一个单元、所在层不透明度为 1，后面的单元不画在它上面、不从它那里读；
+  /// - 「底图 + 其余单元」的整层在缓存里（键用其余单元现在的键）；把 U 改回没有源点的文档（= 写回之前的文档）的
+  ///   计划，单元的键与它们逐个相同（键里有它们读的、画在下面的单元：后面有单元压在 U 上、从 U 那里取样、分段因为
+  ///   U 而变了的，键就不同，不做）。
+  /// 这时新的整层 = 那一层，U 的矩形里换成 U 的补丁：U 外面各单元的补丁键相同（像素相同）；U 的矩形里没有更后的
+  /// 单元，到 U 为止的合成结果就是 U 的补丁（按区域渲染 ≡ 整层渲染）。U 的补丁照常按区域算（[_canonRegionOf]，
+  /// 进缓存），贴是逐字节的拷贝。条件不满足时返回 null，照常整层现算
+  Future<ui.Image?> _canonWithResolvedSpot() async {
+    final plan = this.plan;
+    if (plan == null || !checkpoints) return null;
+    final layer = _canonLayer;
+    var tried = 0;
+    for (var i = plan.units.length - 1; i >= 0 && tried < 2; i--) {
+      final u = plan.units[i];
+      final rs = u.stroke;
+      if (rs == null || rs.data is! SpotHealData || (rs.data as SpotHealData).isPending) continue;
+      tried++;
+      if (u.piece || plan.units.any((v) => v.index != i && v.stroke?.id == rs.id)) continue;
+      final opacity = doc.retouch.layers.where((l) => l.id == u.layer).firstOrNull?.opacity;
+      if (opacity == null || opacity < 1) continue;
+      if (plan.units.skip(i + 1).any((v) => v.dst.contains(i) || v.src.contains(i))) continue;
+      // 「其余单元」的整层：键 = 底图 + 其余单元现在的键。命中就是一份计划恰好是这些单元的文档的整层（键相同像素
+      // 相同）；后面的单元压在 U 上、从 U 取样时它们的键里有 U，这样的一层不存在
+      final rest = [for (final v in plan.units) if (v.index != i) v.key];
+      final old = fetch(CacheKind.retouched, contentKey(['canon', plan.baseKey, rest]));
+      if (old == null) continue;
+      try {
+        // 再核对一遍：写回之前的文档（U 没有源点）的计划就是这些单元
+        final before = doc.replaceRetouchStroke(
+          rs.id,
+          RetouchStroke(stroke: rs.stroke, toolId: rs.toolId, toolVersion: rs.toolVersion, data: SpotHealData.pending),
+        );
+        final beforePrefix = DocGraphBuilder.build(before).nodesFor(DocTap.retouched);
+        if (!beforePrefix.any((n) => n is RetouchSegmentNode)) continue;
+        final beforePlan = _planFor(before, beforePrefix);
+        if (beforePlan.baseKey != plan.baseKey || !listEquals(rest, [for (final v in beforePlan.units) v.key])) continue;
+        await step();
+        final patch = await _canonRegionOf(doc, _prefixNodes, u.rect);
+        try {
+          final img = await detachImage(await assembleRegion(layer, [(old, layer), (patch.image, patch.rect)]));
+          ex.debugSpotLayerReused++;
+          return img;
+        } finally {
+          patch.image.dispose();
+        }
+      } finally {
+        old.dispose();
+      }
+    }
+    return null;
   }
 
   /// 整图渲染：输出空间的矩形 = 整层
