@@ -481,7 +481,42 @@ Map<String, Object?> _readySummary(List<Map<String, Object?>> rows) {
     'sinceJobMs': col('sinceJobMs'),
     'eventsAroundDown': col('eventsAroundDown'),
     'upToFinalOnScreenMs': col('upToFinalOnScreenMs'), 'promotionMs': col('promotionMs'),
+    'realAtUp': col('realAtUp'), 'upToNextReadyMs': col('upToNextReadyMs'),
   };
+}
+
+/// 「松手 → 下一笔能备好」：从建出来那一刻（抬笔事件刚派发完）起每 4 ms 看一次「备好」（`debugLiveReady`：同一工具
+/// 在同一处再开的会话 `readyToStart` 成立），[stableAt] 是第一段**稳住两帧**（34 ms）的「备好」开始的时刻。与「稳定
+/// 下来的笔」落笔前的等法是同一个判断（那里是等到成立、再走两帧、仍然成立）；这里不另外催帧，免得改变松手之后的帧
+class _ReadyWatch {
+  _ReadyWatch(this.vpn) {
+    _timer = Timer.periodic(const Duration(milliseconds: 4), (_) => _tick());
+    _tick();
+  }
+
+  final ViewportRenderNotifier vpn;
+  late final Timer _timer;
+  int? _runStart;
+
+  /// 第一段稳住的「备好」开始的时刻（Timeline 微秒）；还没有时为 null
+  int? stableAt;
+
+  /// 「备好」成立之后又不成立了几次（会话重开）
+  var flips = 0;
+
+  void _tick() {
+    if (stableAt != null) return;
+    final now = _now();
+    if (vpn.debugLiveReady) {
+      final start = _runStart ??= now;
+      if (now - start >= 34000) stableAt = start;
+    } else {
+      if (_runStart != null) flips++;
+      _runStart = null;
+    }
+  }
+
+  void stop() => _timer.cancel();
 }
 
 Future<Map<String, Object?>> _strokeOnce(
@@ -557,6 +592,13 @@ Future<Map<String, Object?>> _strokeOnce(
   final tasksAtDown = c.read(renderSchedulerProvider).debugActiveTasks;
   final synth = await _synthStroke(pos, n, pointer: pointer);
   final up = synth.up;
+  // 松手那一刻画面上是不是真实结果（2026-12-08 起的口径）：抬笔事件已经派发（overlay 调过 `liveCommit`）。是 = 这一笔
+  // 出过实时会话的帧，而且松手时没有留着的笔迹（留着笔迹的、修复的结果还差一截而末尾是笔迹的、不走会话的工具都不是）。
+  // 是的笔，松手时画面不变，「松手 → 最终画面」量到的只是状态包含这一笔之后碰巧构建的下一帧：出表时那一行只报，
+  // 另看「松手 → 下一笔能备好」
+  final tracesAtUp = c.read(viewportRenderProvider).liveTraces.length;
+  final realAtUp = tracesAtUp == 0 && vpn.debugLiveFrames - liveFrames0 > 0;
+  final nextReady = realAtUp ? _ReadyWatch(vpn) : null;
   final g0 = _gen;
   await frames(2);
   _frameHook = null;
@@ -581,6 +623,12 @@ Future<Map<String, Object?>> _strokeOnce(
   }
   final work = workBetween(up, _now());
   await sleep(1300);
+  // 松手 → 下一笔能备好：多数时候上面那 1.3 s 里已经有了；备料慢的（N 大、适应窗口）接着等
+  if (nextReady != null && committed && nextReady.stableAt == null) {
+    final left = _readyTimeoutMs(tool) - ((_now() - up) / 1000).round();
+    if (left > 0) await waitFor(() => nextReady.stableAt != null, timeoutMs: left);
+  }
+  nextReady?.stop();
   final hint = _hintLatency(synth.at, localX, recs);
   final next = _nextFrameLatency(synth.at);
   final during = frameStats(synth.down, up);
@@ -660,6 +708,11 @@ Future<Map<String, Object?>> _strokeOnce(
     // 这一笔在笔尖周围备了几块已提交的覆盖率、每块那一帧多等了多少毫秒
     'tipBlockMs': [for (final v in vpn.debugTipBlockMs.skip(tip0)) _r(v)],
     'upToFinalStateMs': _msFrom(up, shownFinal), 'upToFinalOnScreenMs': _onScreenMs(up, shownFinal),
+    // 松手那一刻画面上是不是真实结果、那一刻画面上的笔迹数；是的笔：松手 → 同一工具在同一处再开的会话备好并稳住两帧
+    // （null：没有等到，或者这一笔没有提交成），这期间「备好」成立又不成立了几次
+    'realAtUp': realAtUp, 'tracesAtUp': tracesAtUp,
+    'upToNextReadyMs': !committed || nextReady?.stableAt == null ? null : _r((nextReady!.stableAt! - up) / 1000),
+    'nextReadyFlips': nextReady?.flips,
     'upToPreviewMs': previewMs,
     if (tool == S7Tool.spotHeal) ...{
       'upToSearchDoneMs': _msFrom(up, resolvedAt),
@@ -1108,6 +1161,7 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   final t0 = _now();
   final allAt = <List<int>>[];
   final readyAtDown = <bool>[];
+  final realAtUp = <bool>[];
   final unpinnedAtDown = <int?>[];
   final downAt = <int>[];
   for (var k = 0; k < count; k++) {
@@ -1115,7 +1169,10 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
     readyAtDown.add(vpn.debugLiveReady);
     unpinnedAtDown.add(_unpinned()?.first);
     downAt.add((monotonicNow() - armAt).inMilliseconds);
+    final lf0 = vpn.debugLiveFrames;
     final synth = await _synthStroke((i) => pos(k, i), n, pointer: 20 + k);
+    // 松手那一刻画面上是不是真实结果（见 [_strokeOnce]）
+    realAtUp.add(c.read(viewportRenderProvider).liveTraces.isEmpty && vpn.debugLiveFrames - lf0 > 0);
     ups.add(synth.up);
     allAt.add(synth.at);
     await sleep(150);
@@ -1170,6 +1227,9 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
     'upToLiveEndMs': upToLiveEnd, 'liveEndToResumeMs': liveEndToResume,
     'readyAtDown': readyAtDown, 'readyFromStroke': readyFrom < 0 ? null : readyFrom + 1,
     'unpinnedAtDown': unpinnedAtDown,
+    // 各笔松手那一刻画面上是不是真实结果：是的笔，下面的「松手 → 上屏」不表示画面变化（只报）；连画时「下一笔能
+    // 备好」看的是 `readyAtDown`（下一笔 150 ms 后就落下）
+    'realAtUp': realAtUp,
     'upToOnScreenMs': perStroke,
     'upToOnScreen_p50': _r(_pct([for (final v in perStroke) if (v != null) v.toDouble()], .5)),
     'upToOnScreen_max': perStroke.whereType<int>().fold<int>(0, math.max),
