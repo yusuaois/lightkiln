@@ -128,7 +128,7 @@ void main() {
     var zoom = 1.0;
     var center = const Offset(0.5, 0.5);
     var interrupted = 0, checked = 0, maxTiles = 0, lives = 0;
-    var withDisplay = 0, withMask = 0, masksChecked = 0, keptTraces = 0;
+    var withDisplay = 0, withMask = 0, masksChecked = 0, keptTraces = 0, retouches = 0;
     // 像素挂上了没有、是不是在一笔的中途挂上的
     var attached = !raw, attachedInStroke = false;
     final unpromoted0 = LiveSession.debugUnpromoted;
@@ -169,14 +169,19 @@ void main() {
     Future<bool> liveStroke({bool attachNow = false}) async {
       final at = s.brushTarget();
       if (at == null) return false;
+      // 三笔里一笔是修饰笔画（仿制，阶段 7c）：同一套接口，放法不同（落在修饰层里），没有蒙版提示
+      final retouch = rnd2.nextInt(3) == 0;
+      if (retouch) retouches++;
       // 一半的笔带着蒙版提示的槽（overlay 开着蒙版提示）。overlay 自己的那一张这时已经是当前文档的
-      final masked = rnd2.nextBool();
+      final masked = !retouch && rnd2.nextBool();
       final maskLod = h.notifier.baseLodFor(s.doc, dragging: false);
       if (masked) {
         withMask++;
         h.notifier.liveMaskAdopted();
       }
-      final intent = LiveBrushIntent(placeInto(at.local, at.comp), mask: masked ? LiveMaskTarget(at.local, maskLod) : null);
+      final intent = retouch
+          ? LiveBrushIntent(placeClone(Vec2(20.0 + rnd2.nextInt(60), -40.0 + rnd2.nextInt(80))))
+          : LiveBrushIntent(placeInto(at.local, at.comp), mask: masked ? LiveMaskTarget(at.local, maskLod) : null);
       // 像 overlay 那样连同显示坐标交上去（偶尔不带：别的调用方）。这里不看笔迹画在哪里，坐标按没有几何的文档换算
       final display = rnd2.nextInt(6) != 0;
       if (display) withDisplay++;
@@ -340,7 +345,7 @@ void main() {
     expect(live.created, greaterThan(100));
     expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放（一共建过 ${live.created} 个）\n${live.describe()}');
     // ignore: avoid_print
-    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
+    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
         '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；没有晋升 ${LiveSession.debugUnpromoted - unpromoted0} 次'
         '${raw ? '；像素在一笔的中途挂上' : ''}），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
         '画面上最多 $maxTiles 个 tile；'
