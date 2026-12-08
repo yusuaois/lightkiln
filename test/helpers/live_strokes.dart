@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/state/providers.dart';
 
 /// 一笔的前 [n] 个点（同一个缓冲区上的视图，像采样器交出来的那样）
@@ -76,6 +77,32 @@ Stroke walkStroke(
     points: StrokePoints.fromVecs(pts, pressure01: pr),
   );
 }
+
+/// 把一笔作为仿制笔画（取样偏移 [offset]，C 像素）追加到最后一个修饰层，没有修饰层时新建一层（id 固定）——与
+/// `retouchLiveIntent` 给仿制的放法同一种改法
+BrushStrokePlacement placeClone(Vec2 offset) => BrushStrokePlacement(
+  local: null,
+  labelKeys: const ['spotRemoveTitle'],
+  key: ('retouch', 'clone', offset.x, offset.y),
+  apply: (d, s) => d.appendRetouchStroke(
+    RetouchStroke(stroke: s, toolId: 'clone', toolVersion: 1, data: OffsetToolData(offset)),
+    newLayerId: const NodeId('r_live'),
+  ),
+);
+
+/// 把一笔作为历史画笔笔画追加进去，读快照 [id]；[snapshot] 不为 null 而文档里还没有这个快照时一起写进去
+BrushStrokePlacement placeHistory(NodeId id, {HistorySnapshot? snapshot}) => BrushStrokePlacement(
+  local: null,
+  labelKeys: const ['historyBrushTitle'],
+  key: ('retouch', 'history', id),
+  apply: (d, s) {
+    final next = snapshot == null || d.snapshots.containsKey(id) ? d : d.withSnapshot(id, snapshot);
+    return next.appendRetouchStroke(
+      RetouchStroke(stroke: s, toolId: 'history', toolVersion: 1, data: HistoryToolData(snapshotId: id)),
+      newLayerId: const NodeId('r_live'),
+    );
+  },
+);
 
 /// 把一笔追加到局部调整 [local] 的画笔组件 [comp]（与 `LocalAdjustmentActions.placementFor` 同一种改法）
 BrushStrokePlacement placeInto(NodeId local, NodeId comp) => BrushStrokePlacement(

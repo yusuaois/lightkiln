@@ -339,11 +339,17 @@ void main() {
     RetouchOverlayPainter painterOf(WidgetTester tester) =>
         tester.widget<CustomPaint>(find.byType(CustomPaint).last).painter! as RetouchOverlayPainter;
 
+    // 仿制涂抹中的画面由预览区出（阶段 7c：实时会话；这里没有 shader，会话开不了，预览区画的是这一笔的笔迹——
+    // 显示坐标的折线，就是采样器的点）。overlay 自己不再画示意。排在最前面的是正在画的这一笔，后面是松手之后
+    // 留着的（这里没有渲染，画面上的文档一直不包含它们）
+    List<LiveTrace> traces() => c.read(viewportRenderProvider).liveTraces;
+
     testWidgets('① 第一个点是落点，点数等于事件数，dt 来自时间戳；偏移 = 源点 − 落点', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester);
-      expect(painterOf(tester).stroke, hasLength(11));
-      expect(painterOf(tester).stroke!.first, _down);
+      expect(painterOf(tester).stroke, isNull, reason: '涂抹中的画面交给预览区，overlay 不画示意');
+      expect(traces().single.points, hasLength(11));
+      expect(traces().single.points.first, _down);
       await g.up(timeStamp: const Duration(milliseconds: 1100));
       await tester.pump();
       final s = doc().retouchStrokes.single;
@@ -384,11 +390,13 @@ void main() {
       expect(log.starts, 0);
       await tester.pump(const Duration(seconds: 1));
 
+      final kept = traces().length;
       final h = await begin(tester, moves: 2, pointer: 5, t0Ms: 5000);
-      expect(painterOf(tester).stroke, hasLength(3));
+      expect(traces(), hasLength(kept + 1));
+      expect(traces().first.points, hasLength(3));
       final h2 = await tester.startGesture(const Offset(300, 150), kind: PointerDeviceKind.touch, pointer: 6);
       await tester.pump();
-      expect(painterOf(tester).stroke, isNull);
+      expect(traces(), hasLength(kept), reason: '放弃的一笔：预览区把它的笔迹撤掉');
       for (var i = 0; i < 15; i++) {
         await h.moveBy(const Offset(-4, 0));
         await h2.moveBy(const Offset(4, 0));
@@ -410,7 +418,7 @@ void main() {
       await g.cancel();
       await tester.pump();
       expect(doc().retouchStrokes, isEmpty);
-      expect(painterOf(tester).stroke, isNull);
+      expect(traces(), isEmpty);
 
       final h = await begin(tester, moves: 10, pointer: 5, t0Ms: 3000);
       show.value = false;

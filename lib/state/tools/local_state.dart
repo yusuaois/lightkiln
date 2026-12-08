@@ -70,11 +70,14 @@ final selectedLocalProvider = Provider<LocalAdjustment?>((ref) {
 typedef ProviderReader = T Function<T>(ProviderListenable<T> provider);
 
 /// 一笔画笔笔画放进文档的哪里（阶段 7b）。涂抹中每帧的画面（实时会话）和松手时的提交用同一个 [apply]，所以
-/// 提交前最后一帧就是提交后的文档。落笔之前就定好（选中的局部调整、选中的组件、要新建的东西的 id）
+/// 提交前最后一帧就是提交后的文档。落笔之前就定好（选中的局部调整、选中的组件、要新建的东西的 id）。
+///
+/// 修饰工具的一笔（仿制、历史画笔，阶段 7c）也是它：[apply] 把这一笔包成修饰笔画追加到修饰层（取样偏移、快照、
+/// 要新建的层的 id 都是落笔前定的），[local] 为 null
 @immutable
 class BrushStrokePlacement {
-  /// 这一笔所在的局部调整（预设画笔新建一个时是新建的那一个）
-  final NodeId local;
+  /// 这一笔所在的局部调整（预设画笔新建一个时是新建的那一个）；修饰工具的一笔为 null
+  final NodeId? local;
 
   /// 把这一笔放进文档。纯函数：同样的文档、同样的笔画给出内容相同的文档（要新建的组件 / 局部调整的 id 在建这个
   /// 对象时就取好了）

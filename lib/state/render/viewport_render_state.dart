@@ -794,12 +794,15 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     );
   }
 
-  /// [d] 里有没有 id 为 [id] 的画笔笔画
+  /// [d] 里有没有 id 为 [id] 的笔画：局部调整的画笔组件里的，或者修饰层里的（修饰笔画的 id 就是它那一笔的 id）
   static bool _docHasStroke(EditDocument d, NodeId id) {
     for (final l in d.locals) {
       for (final c in l.components) {
         if (c is BrushComponent && c.strokes.any((s) => s.id == id)) return true;
       }
+    }
+    for (final l in d.retouch.layers) {
+      if (l.strokes.any((s) => s.id == id)) return true;
     }
     return false;
   }
@@ -2666,7 +2669,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (_strokeIntent != null || _promoting != null || _selBusy > 0) return;
     final slots = [g.effect, ?g.mask];
     if (slots.any((s) => s.ready == null)) return;
-    if (!slots.any((s) => s.ready!.debugUnpinnedTargets > 0)) return;
+    if (!slots.any((s) => s.ready!.needsPrepare)) return;
     g.preparing = true;
     debugCheckpointJobs++;
     _liveWork++;

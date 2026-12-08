@@ -25,10 +25,16 @@ import 'retouch_tool_state.dart';
 /// 仿制 / 修复按 PS 默认的「对齐」取样：取样后的第一笔定下源与目标的偏移，之后每一笔都按这个偏移
 /// 取样，取样点跟着光标走；重新取样（Alt + 点击 / 「取样」按钮）后重新定偏移。
 ///
-/// 涂抹中的示意：笔迹范围；仿制 / 修复另外从当前显示的输出图按偏移取内容（硬边近似，几何是相似变换
+/// **仿制、历史画笔**（阶段 7c）涂抹中的画面就是真实结果：这一笔从落下起逐点交给预览区的实时会话
+/// （`ViewportRenderNotifier.liveStart` / `liveUpdate` / `liveCommit` / `liveCancel`，与局部画笔同一套），松手时
+/// 它把最后的画面晋升进缓存，画面不动；真实结果出不来的帧里预览区画这一笔的笔迹。这里只画光标和取样点。
+/// 这一笔放进文档的哪里（工具、取样偏移 / 快照、要新建的层的 id）落笔时就定（[retouchPlacement]），涂抹中每帧的
+/// 画面和提交用同一个；笔的大小按第一个点处的局部尺度（原来按整笔中点处的：那要等画完才知道）。
+///
+/// **修复、污点修复**仍是示意：笔迹范围；修复另外从当前显示的输出图按偏移取内容（硬边近似，几何是相似变换
 /// 时位置准确）。松手后等包含这一笔的画面出来再清掉——**每一笔各等各的**（[_waiting]）：快速连画几笔时，
 /// 前面几笔的示意一直留到渲染结果把它们换掉，笔画按画的顺序出现（原来只留最后一笔的示意，前面的要等全部
-/// 渲染完才再出现）。阶段 7 换成实时光栅化（「实时 = 最终」）
+/// 渲染完才再出现）
 class RetouchOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
   final RetouchToolKind tool;
@@ -51,6 +57,19 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   /// 这一笔开始时的几何、是哪张图：提交用（控件在一笔中途被卸载时也靠它们）
   GeometryChain? _strokeChain;
   String? _strokePath;
+
+  /// 仿制、历史画笔：这一笔的放法（[retouchPlacement]，预览区落笔时给的那一个）——不为 null 时涂抹中的画面由预览区
+  /// 的实时会话出，这里不画示意；这一笔的 id、落笔时的笔刷和缩放、按第一个点定下来的半径（C 像素）
+  BrushStrokePlacement? _strokePlacement;
+  NodeId? _strokeId;
+  RetouchBrush? _strokeBrush;
+  double _strokeZoom = 1.0;
+  double? _strokeRadius;
+
+  late final ViewportRenderNotifier _viewport = ref.read(viewportRenderProvider.notifier);
+
+  /// 上一次报给预览区的「修饰工具现在指着哪里」（放法的 key；没有可画的地方时为 null）
+  Object? _armed;
 
   /// 最近一次 build 看到的缩放（dispose 里不能 `ref.read`）
   double _zoomSeen = 1.0;
@@ -107,12 +126,13 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     super.initState();
     _scheduler; // dispose 里不能再 ref.read：先取好
     _container;
+    _viewport;
   }
 
   @override
   void dispose() {
     _setStroking(false);
-    _commitAfterUnmount(widget.tool);
+    _commitAfterUnmount(widget.tool, disarm: true);
     _penCursor.dispose();
     _live.dispose();
     _clearWaiting();
@@ -123,21 +143,82 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   /// 指针的抬起不会再来，这一笔画到这里为止，提交（与拖滑块途中被卸载同一条规则，§3.5.30 规则 3）。还没认定的不算。
   /// 这时控件树锁着、不能改 provider：延后一拍，经 [ProviderContainer] 提交。图已经换了就不提交。
   /// 污点修复的源点这里不写回（这一笔留着未选定，渲染时自己搜；写回的规则在 7c）
-  void _commitAfterUnmount(RetouchToolKind tool) {
+  ///
+  /// [disarm]：控件卸载了（不是换工具）：修饰工具收起来，预览区备好的实时会话放掉
+  void _commitAfterUnmount(RetouchToolKind tool, {bool disarm = false}) {
     final sampler = _stroke, chain = _strokeChain, confirmed = _strokeConfirmed;
+    final placement = _strokePlacement;
     _stroke = null;
     _strokeConfirmed = false;
-    if (sampler == null || !confirmed || sampler.isEmpty || chain == null) return;
-    final path = _strokePath, container = _container, zoom = _zoomSeen;
+    _strokePlacement = null;
+    final commit = sampler != null && confirmed && sampler.length > 0 && chain != null;
+    if (!commit && placement == null && !disarm) return;
+    // 走实时会话的一笔：现在就把提交用的那一笔做好（之后落笔时的笔刷、缩放可能被下一笔换掉）
+    final stroke = commit && placement != null ? _strokeOf(sampler, sampler.toStrokePoints()) : null;
+    final path = _strokePath, container = _container, zoom = _zoomSeen, viewport = _viewport;
     scheduleMicrotask(() {
       try {
-        if (container.read(documentProvider).path != path) return;
-        _commit(container.read, tool, chain, sampler, zoom);
+        final same = container.read(documentProvider).path == path;
+        if (placement != null) {
+          if (stroke != null && same) {
+            final before = container.read(documentProvider).doc;
+            viewport.liveCommit(stroke);
+            _commitPlaced(container.read, tool, placement, stroke);
+            if (identical(container.read(documentProvider).doc, before)) viewport.liveCancelCommitted();
+          } else {
+            viewport.liveCancel();
+          }
+        } else if (commit && same) {
+          _commit(container.read, tool, chain, sampler, zoom);
+        }
+        // 已经有另一个 overlay 接手时不动
+        if (disarm) viewport.liveDisarm(this);
       } catch (e) {
         // 容器已经销毁（整个应用在退出）：没有地方可以提交了
         debugPrint('[RetouchOverlay] stroke not committed after unmount: $e');
       }
     });
+  }
+
+  /// 把「修饰工具现在指着哪里」报给预览区（它趁空闲把实时会话备好）。build 里调用：变了才报，延后一拍
+  /// （build 途中不能改 provider）。仿制取样之后、第一笔之前偏移还没有定（落笔时才定）：报 null，那一笔落笔时现开
+  void _arm(LiveBrushIntent? intent) {
+    final sig = intent?.placement.key;
+    if (sig == _armed) return;
+    _armed = sig;
+    scheduleMicrotask(() {
+      if (mounted) _viewport.liveArm(intent, owner: this);
+    });
+  }
+
+  /// 采样器里的点 → 这一笔（[points]：涂抹中是采样器的视图，提交时是拷贝）。大小、硬度是落笔时的笔刷设置；
+  /// 半径相对输出宽度（÷ 缩放）→ 输出像素 → C 像素，按**第一个点**处的局部尺度
+  Stroke _strokeOf(StrokeInputSampler sampler, StrokePoints points) {
+    final brush = _strokeBrush!, chain = _strokeChain!;
+    final radius = _strokeRadius ??= () {
+      final rOut = brush.radius / _strokeZoom * chain.outputSize.width;
+      final s = chain.similarityAt(sampler[0])?.scale ?? 1.0;
+      return rOut / math.max(s, 1e-9);
+    }();
+    return Stroke(id: _strokeId!, radius: radius, hardness: brush.hardness, points: points);
+  }
+
+  /// 到目前为止的这一笔交给预览区（采样器的视图，不拷贝；它每帧只算一次）。显示坐标的点和落笔处笔的直径：
+  /// 真实结果出不来的帧里画面画这条折线
+  void _feedLive() {
+    final sampler = _stroke;
+    if (sampler == null || sampler.isEmpty || _strokePlacement == null) return;
+    final width = 2 * _strokeBrush!.radius / _strokeZoom * widget.imageDisplaySize.width;
+    _viewport.liveUpdate(_strokeOf(sampler, sampler.points), display: sampler.displayOffsets, displayWidth: width);
+  }
+
+  /// 走实时会话的一笔提交进文档（[placement] 的 `apply`：与涂抹中每帧的画面同一个）
+  static void _commitPlaced(ProviderReader read, RetouchToolKind tool, BrushStrokePlacement placement, Stroke stroke) {
+    final tools = read(retouchToolProvider.notifier);
+    // 对齐：取样后的第一笔定下偏移（放法里用的就是它）
+    if (tool.needsSource) tools.offsetForStroke(stroke.points[0]);
+    read(documentProvider.notifier).apply((d) => placement.apply(d, stroke), labelKeys: placement.labelKeys);
+    if (tool.needsSource) tools.strokeEnded(stroke.points[stroke.points.length - 1]);
   }
 
   @override
@@ -146,6 +227,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     // 换了工具（同一个 overlay 复用）：上一支工具的笔迹示意、取样状态都不带过来
     if (old.tool != widget.tool) {
       _commitAfterUnmount(old.tool);
+      // 上一支工具报的不作数了：这一次 build 按新的工具重新报
+      _armed = const Object();
       _clearWaiting();
       _previewOffset = null;
       _sampleThis = false;
@@ -214,6 +297,16 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _strokeChain = chain;
     _strokePath = ref.read(documentProvider).path;
     final c = sampler.isEmpty ? null : sampler.first;
+    _strokeId = NodeId.generate(NodeId.stroke);
+    _strokeBrush = st.brushOf(widget.tool);
+    _strokeZoom = ref.read(zoomScaleProvider);
+    _strokeRadius = null;
+    // 仿制、历史画笔：这一笔会落在哪里现在就定，预览区按它出涂抹中的真实结果。落点在几何的定义域之外（没有第一个
+    // 点）、只读时不走这条路
+    final intent = c == null || ref.read(documentProvider).readOnly
+        ? null
+        : retouchLiveIntent(ref.read, widget.tool, first: c);
+    _strokePlacement = intent == null ? null : _viewport.liveStart(intent);
     _cursor = pos;
     // 这一笔的源点：对齐之后是落点 + 对齐偏移，否则是取样点（第一笔由它定下对齐偏移）
     final src = c == null ? null : st.sourceFor(c);
@@ -225,7 +318,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     }
     _live.clear();
     _setStroking(true);
-    _updateLive();
+    _strokePlacement != null ? _feedLive() : _updateLive();
     setState(() {});
   }
 
@@ -236,7 +329,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     final sampler = _stroke;
     if (sampler != null && !_sampleThis) {
       sampler.add(e);
-      _updateLive();
+      _strokePlacement != null ? _feedLive() : _updateLive();
     }
     setState(() {});
   }
@@ -245,11 +338,15 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   void _giveUp() {
     _penCursor.touch();
     _sampleThis = false;
+    final live = _strokePlacement != null;
     _stroke = null;
     _strokeConfirmed = false;
+    _strokePlacement = null;
     _previewOffset = null;
     _setStroking(false);
     _live.clear();
+    // 涂抹中的实时画面撤掉，缓存里什么都没有放
+    if (live) _viewport.liveCancel();
     if (mounted) setState(() {});
   }
 
@@ -268,9 +365,27 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     }
     final sampler = _stroke;
     final strokeChain = _strokeChain;
+    final placement = _strokePlacement;
     _stroke = null;
     _strokeConfirmed = false;
+    _strokePlacement = null;
     _setStroking(false);
+    if (placement != null) {
+      // 仿制、历史画笔：先告诉预览区这一笔定了（它把涂抹中最后的画面按提交后的文档的键放进缓存、换进画面），
+      // 再提交进文档：提交后的渲染全部命中，画面不动
+      _previewOffset = null;
+      if (sampler == null || sampler.isEmpty) {
+        _viewport.liveCancel();
+      } else {
+        final stroke = _strokeOf(sampler, sampler.toStrokePoints());
+        final before = ref.read(documentProvider).doc;
+        _viewport.liveCommit(stroke);
+        _commitPlaced(ref.read, widget.tool, placement, stroke);
+        if (identical(ref.read(documentProvider).doc, before)) _viewport.liveCancelCommitted();
+      }
+      setState(() {});
+      return;
+    }
     if (sampler == null || sampler.isEmpty || strokeChain == null) {
       _live.clear();
       setState(() {});
@@ -408,6 +523,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       });
     }
     _zoomSeen = zoom;
+    // 修饰工具现在指着哪里（仿制：对齐之后；历史画笔：选了历史源）：预览区趁空闲把实时会话备好
+    ref.watch(historyPanelProvider.select((s) => s.brushSource?.snapshotId));
+    _arm(readOnly ? null : retouchLiveIntent(ref.read, widget.tool));
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     final src = st.source;
     // 取样点：只有仿制 / 修复有（切到污点修复、历史画笔时不显示）；对齐之后跟着光标走（不按下时
@@ -431,8 +549,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
               contentOffset: w.contentOffset,
             ),
         ],
-        // 采样器的视图（不拷贝）
-        stroke: _stroke?.displayOffsets,
+        // 采样器的视图（不拷贝）。走实时会话的一笔不画示意：画面上是真实结果（或者预览区画的笔迹）
+        stroke: _strokePlacement != null ? null : _stroke?.displayOffsets,
         coverage: _live.image,
         coverageRect: _live.rect,
         radius: radiusScreen,
@@ -472,6 +590,57 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       ),
     );
   }
+}
+
+/// 修饰工具 [tool] 现在画一笔会落在哪里（阶段 7c）：只有涂抹中出真实结果的工具有——仿制、历史画笔；修复、污点
+/// 修复为 null（它们的结果不逐帧）。也是 null 的：仿制还没有取样；取样之后的第一笔还没有落下（[first] 为 null，
+/// 偏移要到落笔时才定：源 − 落点）；历史画笔没有选历史源。
+///
+/// 放法（`BrushStrokePlacement`，[local] 为 null）的 `apply` 把一笔包成修饰笔画追加到最后一个修饰层——取样偏移 /
+/// 快照、没有修饰层时新建的那一层的 id 都在这里定好，所以涂抹中每帧的画面与提交的是同一份文档。[first]：这一笔的
+/// 第一个点（C 坐标）
+LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {Vec2? first}) {
+  final version = retouchToolById(tool.toolId)?.version;
+  if (version == null) return null;
+  final ToolData data;
+  final Object key;
+  HistoryBrushSource? snap;
+  switch (tool) {
+    case RetouchToolKind.clone:
+      final st = read(retouchToolProvider);
+      final src = st.source;
+      final o = st.alignedOffset ?? (src == null || first == null ? null : Vec2(src.x - first.x, src.y - first.y));
+      if (o == null) return null;
+      data = OffsetToolData(o);
+      key = ('retouch', tool.toolId, o.x, o.y);
+    case RetouchToolKind.history:
+      snap = read(historyPanelProvider).brushSource;
+      if (snap == null) return null;
+      data = HistoryToolData(snapshotId: snap.snapshotId);
+      key = ('retouch', tool.toolId, snap.snapshotId);
+    case RetouchToolKind.heal || RetouchToolKind.spotHeal:
+      return null;
+  }
+  final source = snap;
+  final layerId = NodeId.generate(NodeId.retouchLayer);
+  return LiveBrushIntent(
+    BrushStrokePlacement(
+      local: null,
+      labelKeys: [tool.titleKey],
+      key: key,
+      apply: (d, stroke) {
+        var next = d;
+        // 历史画笔：第一次用这个源时把快照写进文档（§3.5.2；与这一笔是同一次编辑）
+        if (source != null && !d.snapshots.containsKey(source.snapshotId)) {
+          next = next.withSnapshot(source.snapshotId, source.snapshot);
+        }
+        return next.appendRetouchStroke(
+          RetouchStroke(stroke: stroke, toolId: tool.toolId, toolVersion: version, data: data),
+          newLayerId: layerId,
+        );
+      },
+    ),
+  );
 }
 
 /// 已经提交、还在等画面的一笔（`_RetouchOverlayState._waiting`）

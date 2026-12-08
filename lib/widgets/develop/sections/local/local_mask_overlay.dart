@@ -232,7 +232,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
           : LocalAdjustmentActions.reading(read).placementFor(id, refine: _refineOf(read(brushSettingsProvider)));
     }
     if (p == null) return null;
-    final local = doc.localById(p.local);
+    final at = p.local;
+    final local = at == null ? null : doc.localById(at);
     NodeId? mask;
     if (local != null && !local.isPlaceholder) {
       mask =
