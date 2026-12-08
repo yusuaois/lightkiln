@@ -320,6 +320,10 @@ void throwIfAnyRasterizationFailed(Iterable<ui.Image> images) {
 /// 画进它的图这时可以直接查（[throwIfAnyRasterizationFailed]）
 bool get deferredResultsNeedMark => !_useSyncRaster;
 
+/// 另存（[detachImage]）不花钱：Impeller 上 `toImage` 的结果本来就是独立的图，另存原样返回；Skia 上另存要读回 CPU
+/// （约 6.7 ms / MP）
+bool get detachIsFree => !_useSyncRaster;
+
 /// 不等的 pass 的结果栅格化失败了：[verifyDeferredPasses] 在 Impeller 上查出来的（[count] 张没有纹理）。Skia 上是引擎
 /// 自己抛的 [ui.PictureRasterizationException]；两种一起认用 [isRasterizationFailure]
 class DeferredPassFailed implements Exception {

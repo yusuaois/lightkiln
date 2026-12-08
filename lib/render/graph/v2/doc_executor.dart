@@ -2401,9 +2401,10 @@ class _Run {
   }
 
   /// 全尺寸的像素 [px] 缩小到 [tw]×[th] 的整层图（[pyramidLevelFromPixels]：逐块上传、逐级减半、拼起来；
-  /// 整层画和分块画逐位相同）。[tw]×[th] 就是全尺寸时整张上传（超过最大纹理边长时抛 `TextureTooLarge`：整层的
-  /// 全尺寸只有整图渲染要，按 tile / 按批渲染走 [_sourceOn]）。不是金字塔某一层的尺寸时（规范空间的截断点按长边
-  /// 定 frame）最后一步双线性缩放，与从图逐级缩小相同
+  /// 整层画和分块画逐位相同）。要的是全尺寸那一层时也分块上传（Skia 上整张上传，见那里；超过最大纹理边长时抛
+  /// `TextureTooLarge`：整层的全尺寸只有整图渲染要，按 tile / 按批渲染走 [_sourceOn]）。不是金字塔某一层的尺寸时
+  /// （规范空间的截断点按长边定 frame，例如污点修复搜索用的 frame）最后一步双线性缩放，与从图逐级缩小相同。
+  /// 块之间、缩放之前都是检查点（[step]）：更高的一档在算时这里等，不和它抢界面线程和 GPU
   Future<ui.Image> _levelFromPixels(SourcePixels px, int tw, int th) async {
     var m = 0;
     var w = px.width, h = px.height;
@@ -2418,8 +2419,15 @@ class _Run {
       m,
       block: DocRenderExecutor.sourceBlock,
       checkCancelled: checkCancelled,
+      checkpoint: step,
     );
     if (w != tw || h != th) {
+      try {
+        await step();
+      } catch (_) {
+        level.dispose();
+        rethrow;
+      }
       final next = await resizeImage(level, tw, th);
       level.dispose();
       level = next;
@@ -2465,6 +2473,7 @@ class _Run {
       m,
       block: DocRenderExecutor.sourceBlock,
       checkCancelled: checkCancelled,
+      checkpoint: step,
       region: r,
     );
     if (checkpoints) {

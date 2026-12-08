@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
+
 import 'dither.dart';
 import 'graph/intermediate_format.dart';
 import 'graph/shader_registry.dart';
@@ -90,24 +92,35 @@ int pyramidLevelFor(int width, int height, int maxEdge) {
   return m;
 }
 
+/// 测试用：m = 0 时也分块上传再拼（null = 按后端：[detachIsFree] 时分块）
+@visibleForTesting
+bool? debugBlockLevel0;
+
 /// 全尺寸的像素 [px] 的第 [m] 层（调用方释放）：逐块（[block]）上传、逐级减半、拼起来。[region]：只要这一层里
 /// 的这一块（层的像素矩形；默认整层）——只上传它对应的那部分像素，结果与整层在那里的像素逐位相同。
 ///
-/// 结果另存成独立的图（不带着各块的纹理：否则上传过的全尺寸纹理跟着这张图一直留在显存里）。[m] = 0 时直接上传
-/// （超过最大纹理边长时抛 `TextureTooLarge`）。[checkCancelled] 在块之间调用（抛异常来取消）
+/// 结果另存成独立的图（不带着各块的纹理：否则上传过的全尺寸纹理跟着这张图一直留在显存里）。[m] = 0 时：不超过
+/// 一块、或者另存要读回 CPU（Skia，[detachIsFree] 为假）时整块直接上传；否则也分块上传再拼（拼是逐字节的拷贝，
+/// 结果相同）——整张 2400 万像素一次上传时，像素的那几份拷贝把界面线程连着占住 60–80 ms（手机上量到两次），分块
+/// 之后每次不到一块的量，块之间还能让路。超过最大纹理边长时抛 `TextureTooLarge`。
+///
+/// 块之间：[checkCancelled]（抛异常来取消）、[checkpoint]（渲染的检查点：更高的一档在算时在这里等）
 Future<ui.Image> pyramidLevelFromPixels(
   ShaderRegistry shaders,
   SourcePixels px,
   int m, {
   int block = kSourceBlock,
   void Function()? checkCancelled,
+  Future<void> Function()? checkpoint,
   TileRect? region,
 }) async {
   final size = pyramidLevelSize(px.width, px.height, m);
   final out = region ?? TileRect(0, 0, size.width, size.height);
   assert(TileRect(0, 0, size.width, size.height).contains(out), '$out 不在第 $m 层之内');
-  if (m <= 0) return px.upload(out);
-  assert(block % (1 << m) == 0, '块的边长要是 2^$m 的倍数（2×2 的格子不跨块）');
+  if (m <= 0 && (!(debugBlockLevel0 ?? detachIsFree) || (out.width <= block && out.height <= block))) {
+    return px.upload(out);
+  }
+  assert(block % (1 << math.max(0, m)) == 0, '块的边长要是 2^$m 的倍数（2×2 的格子不跨块）');
   // 全尺寸上对应的矩形：边是 2^m 的倍数（或者图的边），每一块逐级减半后正好是 [out] 里的一块整像素矩形
   final r0 = TileRect(
     out.left << m,
@@ -120,6 +133,10 @@ Future<ui.Image> pyramidLevelFromPixels(
     for (var by = r0.top - r0.top % block; by < r0.bottom; by += block) {
       for (var bx = r0.left - r0.left % block; bx < r0.right; bx += block) {
         checkCancelled?.call();
+        if (parts.isNotEmpty && checkpoint != null) {
+          await checkpoint();
+          checkCancelled?.call();
+        }
         var rect = TileRect(
           math.max(bx, r0.left),
           math.max(by, r0.top),

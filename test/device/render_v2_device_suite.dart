@@ -71,6 +71,7 @@ import '../render/v2/denoise_test.dart' as denoise;
 import '../render/v2/dither_test.dart' as dither;
 import '../render/v2/gpu_pacer_test.dart' as gpu_pacer;
 import '../render/v2/pyramid_down_test.dart' as downsample;
+import '../render/v2/source_level_yield_test.dart' as source_yield;
 import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
@@ -196,6 +197,8 @@ void _seam() {
   group('retouchRegion', retouch_region.main);
   // 源图金字塔（阶段 6 子步骤 g）：逐级 2×2 缩小、源图分块、降噪从全尺寸的结果缩小
   group('downsample', downsample.main);
+  // 源图那一层：块之间让路 ≡ 没让路，m = 0 分块上传再拼 ≡ 整张上传（Impeller 上默认就分块）
+  group('sourceYield', source_yield.main);
   group('sourceTiling', source_tiling.main);
   group('denoiseFromFull', denoise_from_full.main);
 }
