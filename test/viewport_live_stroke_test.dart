@@ -2114,6 +2114,375 @@ void main() {
       await h.expectShowsCurrent('R⑳ 没备好，提交后');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    // ── 修复（7c 第二个会话）：结果不逐帧。落笔先出笔迹；会话把到目前为止的整笔算完一次、画面换上一次（≡ 那个前缀的
+    //    冷渲染），笔迹只画那次结果之后新加的那一段；松手时会话算最后一次、晋升，这期间画面上是「上一次的结果 +
+    //    末尾的笔迹」 ──
+    const tint = ui.Color(0x402196F3);
+    LiveBrushIntent healIntent(Vec2 offset) =>
+        LiveBrushIntent(placeHeal(offset), lags: true, retouchReach: 24, traceColor: tint);
+
+    /// 每一次更新算完补丁之后、出图之前停在这里（[LiveSession.debugBeforeRender]）：返回各次的闸
+    List<Completer<void>> gateUpdates() {
+      final gates = <Completer<void>>[];
+      LiveSession.debugBeforeRender = () {
+        final c = Completer<void>();
+        gates.add(c);
+        return c.future;
+      };
+      addTearDown(() {
+        LiveSession.debugBeforeRender = null;
+        for (final c in gates) {
+          if (!c.isCompleted) c.complete();
+        }
+      });
+      return gates;
+    }
+
+    Future<void> pumpUntil(bool Function() ok, String what) async {
+      final sw = Stopwatch()..start();
+      while (!ok()) {
+        if (sw.elapsedMilliseconds > 30000) fail('30 s 内没有等到：$what');
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 2));
+      }
+    }
+
+    for (final fit in [false, true]) {
+      test('H① 修复：提前备好；落笔先出笔迹，结果算完一次换一次（≡ 那个前缀的冷渲染），笔迹只剩结果之后新加的那一段；'
+          '追上之后松手：一个节点都不执行，下一笔直接备好（fit=$fit）', () async {
+        final h = await harness(attach: fit);
+        h.setDoc(docR);
+        final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        final intent = healIntent(const Vec2(40, -25));
+        h.notifier.liveArm(intent);
+        await h.quiet(what: '备会话');
+        expect(h.notifier.debugLiveReady, isTrue, reason: '空闲时规范空间的检查点（算上膜的外圈）备好了');
+        final armed = h.notifier.debugLiveSession!;
+        expect(armed.lags, isTrue);
+        expect(armed.debugCanonPinned, isTrue);
+        final p = h.notifier.liveStart(intent);
+        expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: '落笔时不应该重开会话');
+        final s = walk(81, fit ? 1.6 : zoom);
+        bool real() => fit ? h.state.liveBase != null : h.state.liveTiles.isNotEmpty;
+
+        final gates = gateUpdates();
+        // 第一次结果出来之前：画面上是整笔的笔迹，备好的会话也一样（第一次结果要几十到上百毫秒）
+        feed(h, strokePrefix(s, 3));
+        await pumpUntil(() => gates.length == 1, '第一次更新开始');
+        expect(h.state.liveTraces, hasLength(1));
+        expect(h.state.liveTraces.single.from, 0);
+        expect(h.state.liveTraces.single.color, tint);
+        expect(real(), isFalse);
+        // 这一次还在算的时候来了新的点：笔迹跟着变长，不等它
+        feed(h, strokePrefix(s, 9));
+        await pumpFrame();
+        expect(h.state.liveTraces.single.points, hasLength(9));
+        expect(h.state.liveTraces.single.from, 0);
+        // 第一次算完：结果换上（3 个点的），同一次状态更新里笔迹只剩它之后的那一段（从结果的最后一个点画起）
+        gates[0].complete();
+        await pumpUntil(() => gates.length == 2, '第二次更新开始');
+        expect(real(), isTrue);
+        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 3)), 'H① 第一次结果（fit=$fit）');
+        expect(h.state.liveTraces.single.from, 2);
+        expect(h.state.liveTraces.single.points, hasLength(9));
+        // 第二次算的是最新的点（9 个），不是一个一个补
+        feed(h, strokePrefix(s, 14));
+        await pumpFrame();
+        expect(h.state.liveTraces.single.from, 2);
+        expect(h.state.liveTraces.single.points, hasLength(14));
+        gates[1].complete();
+        await pumpUntil(() => gates.length == 3, '第三次更新开始');
+        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 9)), 'H① 第二次结果（fit=$fit）');
+        expect(h.state.liveTraces.single.from, 8);
+        LiveSession.debugBeforeRender = null;
+        gates[2].complete();
+        await h.liveFrame();
+        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 14)), 'H① 第三次结果（fit=$fit）');
+        expect(h.state.liveTraces, isEmpty, reason: '结果追上了最后一个点：没有笔迹');
+        expect(armed.debugHealUpdates, 3, reason: '三次更新，各把整笔重算一次');
+
+        // 之后每次更新 ≡ 那个前缀的冷渲染
+        await paint(h, s, const [23, 37, 60], p, on: docR, where: 'H①（fit=$fit）', trace: true);
+        expect(h.state.liveTraces, isEmpty);
+        expect(armed.debugFullTargets, 0);
+
+        final ex = h.notifier.debugExecutor!;
+        final runs = Map.of(ex.debugNodeRuns);
+        final patches = ex.debugPatchesComputed, membranes = ex.debugMembranesComputed, live = ex.debugLiveMembranes;
+        final fin = strokeCommitted(s);
+        final committed = p.apply(docR, fin);
+        h.notifier.liveCommit(fin);
+        expect(h.state.liveTraces, isEmpty, reason: '松手时结果已经追上：画面上就是真实结果');
+        h.setDoc(committed);
+        await h.quiet(what: '提交');
+        expect(real(), isFalse);
+        fit ? await h.expectShowsCurrent('H① 提交后（fit）') : await h.expectLiveShows(committed, 'H① 提交后');
+        expect(ex.debugNodeRuns, runs, reason: '提交后的画面、接着备的会话都应该全部命中（fit=$fit）');
+        expect(ex.debugPatchesComputed, patches, reason: '补丁松手时按提交后的键存回去了');
+        expect(ex.debugMembranesComputed, membranes, reason: '膜也是');
+        expect(ex.debugLiveMembranes, live, reason: '松手时结果已经追上：不再算一次');
+        expect(h.notifier.debugLiveReady, isTrue, reason: '提交之后按新的文档又备好了');
+        // 之后改调色：这一笔的补丁和膜都在缓存里，不重算
+        h.setDoc(committed.copyWith(develop: committed.develop.copyWith(exposure: committed.develop.exposure + 0.2)));
+        await h.quiet(what: '改调色');
+        expect(ex.debugPatchesComputed, patches, reason: '改调色不该重算修复的补丁（fit=$fit）');
+        expect(ex.debugMembranesComputed, membranes);
+      }, timeout: const Timeout(Duration(minutes: 3)));
+
+      test('H② 修复，结果还差一截时松手：画面上留着「上一次的结果 + 末尾的笔迹」，会话算最后一次、晋升，'
+          '晋升换上的那一次状态更新里笔迹撤掉；提交进文档、下一笔落下都不撤它（fit=$fit）', () async {
+        final h = await harness(attach: fit);
+        h.setDoc(docR);
+        final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        final intent = healIntent(const Vec2(-30, 35));
+        h.notifier.liveArm(intent);
+        await h.quiet(what: '备会话');
+        final p = h.notifier.liveStart(intent);
+        final s = walk(82, fit ? 1.6 : zoom, id: 's_behind');
+        await paint(h, s, const [6], p, on: docR, where: 'H②（fit=$fit）', trace: true);
+        final gates = gateUpdates();
+        feed(h, strokePrefix(s, 30));
+        await pumpUntil(() => gates.length == 1, '第二次更新开始');
+        feed(h, strokePrefix(s, 60));
+        await pumpFrame();
+        expect(h.state.liveTraces.single.from, 5);
+        // 松手：第二次更新还在算
+        final promoted = h.notifier.debugLastPromotionMs;
+        final fin = strokeCommitted(s);
+        final committed = p.apply(docR, fin);
+        h.notifier.liveCommit(fin);
+        expect(h.state.liveTraces, hasLength(1), reason: '末尾的笔迹留着');
+        expect(h.state.liveTraces.single.from, 5);
+        expect(h.state.liveTraces.single.points, hasLength(60));
+        await h.expectLiveShows(p.apply(docR, strokePrefix(s, 6)), 'H② 松手那一刻（fit=$fit）');
+        h.setDoc(committed);
+        await pumpFrame();
+        expect(h.state.liveTraces, hasLength(1), reason: '提交进文档不撤它');
+        // 下一笔这时落下（上一笔还在晋升）：上一笔的笔迹还在，另有这一笔自己的
+        final p2 = h.notifier.liveStart(intent);
+        final s2 = walk(83, fit ? 1.6 : zoom, id: 's_next');
+        feed(h, strokePrefix(s2, 4));
+        await pumpFrame();
+        expect(h.state.liveTraces, hasLength(2));
+        // 放行：在算的那一次、松手时补的最后一次、之后下一笔的各次
+        LiveSession.debugBeforeRender = null;
+        var without = 0;
+        final sw = Stopwatch()..start();
+        bool has(EditDocument? d) => d != null && d.retouchStrokes.any((r) => r.id == fin.id);
+        while (h.notifier.debugLastPromotionMs == promoted && sw.elapsedMilliseconds < 30000) {
+          for (final c in gates) {
+            if (!c.isCompleted) c.complete();
+          }
+          // 晋升出来之前：上一笔在画面上一直有东西（结果 + 末尾的笔迹）
+          if (!h.state.liveTraces.any((t) => t.points.length == 60) && !has(h.state.shownDoc)) without++;
+          await pumpFrame();
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+        }
+        expect(h.notifier.debugLastPromotionMs, isNot(promoted), reason: '结果不逐帧的笔松手时照常晋升（fit=$fit）');
+        expect(without, 0, reason: '晋升出来之前上一笔的笔迹不能先没了（fit=$fit）');
+        expect(h.state.liveTraces.where((t) => t.points.length == 60), isEmpty, reason: '晋升换上的同一次更新里撤掉');
+        // 下一笔接着画完
+        await paint(h, s2, const [20, 60], p2, on: committed, where: 'H② 下一笔（fit=$fit）', trace: true);
+        final fin2 = strokeCommitted(s2);
+        final d2 = p2.apply(committed, fin2);
+        h.notifier.liveCommit(fin2);
+        h.setDoc(d2);
+        await h.quiet(what: '提交第二笔');
+        expect(h.state.liveTraces, isEmpty);
+        fit ? await h.expectShowsCurrent('H② 两笔之后（fit）') : await h.expectLiveShows(d2, 'H② 两笔之后');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+
+      test('H③ 修复，松手那一刻的几种情形：第一帧之前就松手（会话备好：晋升，笔迹留到晋升出来）、会话还在备料时松手'
+          '（留着笔迹、照常提交、不晋升）、只点一下（fit=$fit）', () async {
+        LiveSession.debugWaitForCoverage = false;
+        addTearDown(() => LiveSession.debugBeforePrepare = null);
+        final h = await harness(attach: fit);
+        h.setDoc(docR);
+        final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        final intent = healIntent(const Vec2(36, 22));
+        h.notifier.liveArm(intent);
+        await h.quiet(what: '备会话');
+        expect(h.notifier.debugLiveReady, isTrue);
+        // ① 第一帧之前就松手，会话备好了：走晋升；这期间整笔的笔迹在画面上
+        var p = h.notifier.liveStart(intent);
+        var part = strokePrefix(walk(84, fit ? 1.6 : zoom, id: 's_h_tap'), 1);
+        feed(h, part);
+        var fin = strokeCommitted(part);
+        var d1 = p.apply(docR, fin);
+        var promoted = h.notifier.debugLastPromotionMs;
+        h.notifier.liveCommit(fin);
+        expect(h.state.liveTraces, hasLength(1), reason: '松手那一刻起画面上就有这一笔的笔迹（fit=$fit）');
+        h.setDoc(d1);
+        await h.quiet(what: '点一下');
+        expect(h.notifier.debugLastPromotionMs, isNot(promoted), reason: '备好的会话：照常晋升（fit=$fit）');
+        expect(h.state.liveTraces, isEmpty);
+        fit ? await h.expectShowsCurrent('H③ 点一下（fit）') : await h.expectLiveShows(d1, 'H③ 点一下');
+
+        // ② 会话还在备料时松手：留着笔迹，照常提交，不在晋升里现备。备好的那个会话先收掉、缓存清掉：这一笔落笔时
+        //    现开，规范空间的检查点不在缓存里，备的那一步卡住
+        h.notifier.liveArm(null);
+        await h.quiet(what: '收起');
+        var gate = Completer<void>();
+        LiveSession.debugBeforePrepare = () => gate.future;
+        h.container.read(renderCacheProvider).clear();
+        p = h.notifier.liveStart(intent);
+        final s = walk(85, fit ? 1.6 : zoom, id: 's_h_prep');
+        await paint(h, s, const [1, 8, 20], p, trace: true);
+        expect(h.state.liveTraces, hasLength(1), reason: '没备好：整笔的笔迹（fit=$fit）');
+        expect(h.state.liveTraces.single.from, 0);
+        fin = strokeCommitted(strokePrefix(s, 20));
+        final d2 = p.apply(d1, fin);
+        promoted = h.notifier.debugLastPromotionMs;
+        h.notifier.liveCommit(fin);
+        expect(h.state.liveTraces, hasLength(1));
+        h.setDoc(d2);
+        gate.complete();
+        final sw = Stopwatch()..start();
+        while (!identical(h.state.shownDoc, d2) && sw.elapsedMilliseconds < 30000) {
+          expect(h.state.liveTraces, hasLength(1), reason: '画面上的文档还没有这一笔：笔迹还在（fit=$fit）');
+          await pumpFrame();
+          await Future<void>.delayed(const Duration(milliseconds: 4));
+        }
+        expect(h.state.liveTraces, isEmpty);
+        await h.quiet(what: '备料时松手');
+        expect(h.notifier.debugLastPromotionMs, promoted, reason: '没备好的笔不晋升（fit=$fit）');
+        fit ? await h.expectShowsCurrent('H③ 备料时松手（fit）') : await h.expectLiveShows(d2, 'H③ 备料时松手');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+
+      test('H④ 修复，一次计算还在途中时放弃 / 指针取消：画面回到落笔前，缓存里没有多出东西；提交后立刻撤销：没有残留'
+          '（fit=$fit）', () async {
+        final h = await harness(attach: fit);
+        h.setDoc(docR);
+        final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        final intent = healIntent(const Vec2(28, -40));
+        h.notifier.liveArm(intent);
+        await h.quiet(what: '备会话');
+        final cache = h.container.read(renderCacheProvider);
+        final entries = cache.length;
+        final gates = gateUpdates();
+        h.notifier.liveStart(intent);
+        final s = walk(86, fit ? 1.6 : zoom, id: 's_h_gone');
+        feed(h, strokePrefix(s, 12));
+        await pumpUntil(() => gates.length == 1, '第一次更新开始');
+        expect(h.state.liveTraces, hasLength(1));
+        // 膜和补丁已经算完、正要出图：放弃
+        h.notifier.liveCancel();
+        expect(h.state.liveTraces, isEmpty, reason: '放弃：笔迹马上撤掉（fit=$fit）');
+        gates[0].complete();
+        LiveSession.debugBeforeRender = null;
+        await h.quiet(what: '放弃');
+        expect(h.state.liveTiles, isEmpty);
+        expect(h.state.liveBase, isNull);
+        expect(cache.length, entries, reason: '放弃的一笔什么都不进缓存（fit=$fit）');
+        fit ? await h.expectShowsCurrent('H④ 放弃之后（fit）') : await h.expectLiveShows(docR, 'H④ 放弃之后');
+
+        // 提交后立刻撤销（预览区两次文档变化都看到了）
+        final p = h.notifier.liveStart(intent);
+        final s2 = walk(87, fit ? 1.6 : zoom, id: 's_h_undo');
+        await paint(h, s2, const [5, 30], p, on: docR, where: 'H④（fit=$fit）', trace: true);
+        final fin = strokeCommitted(strokePrefix(s2, 30));
+        h.notifier.liveCommit(fin);
+        h.setDoc(p.apply(docR, fin));
+        await pumpFrame();
+        h.setDoc(docR);
+        await h.quiet(what: '撤销');
+        expect(h.state.liveTraces, isEmpty);
+        expect(h.state.liveTiles, isEmpty);
+        fit ? await h.expectShowsCurrent('H④ 撤销之后（fit）') : await h.expectLiveShows(docR, 'H④ 撤销之后');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
+
+    test('H⑤ 修复，涂抹中视口变了：平移到别处、缩小到只剩基层，停稳之后按新的目标接着出（先是整笔的笔迹）', () async {
+      final h = await harness();
+      h.setDoc(docR);
+      final zoom = zoomFor(h, docR, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      final p = h.notifier.liveStart(healIntent(const Vec2(45, 30)));
+      const wide = ui.Rect.fromLTRB(_w * 0.3, _h * 0.3, _w * 0.8, _h * 0.7);
+      final s = walkStroke(88, const Vec2(_w * 0.5, _h * 0.5), within: wide, radius: 7, step: 5, points: 70);
+      await paint(h, s, const [1, 12, 30], p, on: docR, where: 'H⑤ 之前', trace: true);
+      final first = h.notifier.debugLiveSession;
+      h.view(zoom, const Offset(0.62, 0.55));
+      expect(await _until(() => !identical(h.notifier.debugLiveSession, first) && h.notifier.debugLiveSession != null), isTrue);
+      await h.quiet(what: '平移', stroking: true);
+      await h.liveFrame();
+      await h.expectLiveShows(p.apply(docR, strokePrefix(s, 30)), 'H⑤ 平移之后');
+      expect(h.state.liveTraces, isEmpty, reason: '新的会话的结果追上了：没有笔迹');
+      await paint(h, s, const [41, 52], p, on: docR, where: 'H⑤ 平移之后', trace: true);
+      h.view(1);
+      final second = h.notifier.debugLiveSession;
+      expect(await _until(() => !identical(h.notifier.debugLiveSession, second) && h.notifier.debugLiveSession != null), isTrue);
+      await h.liveFrame();
+      expect(await _until(() => h.state.liveBase != null), isTrue);
+      await paint(h, s, const [61, 70], p, trace: true);
+      final part = p.apply(docR, strokePrefix(s, 70));
+      final baseLod = h.notifier.baseLodFor(docR, dragging: false);
+      expect(
+        ViewportHarness.samePixels(await pixelsOf(h.state.liveBase!), await h.coldWhole(part, baseLod)),
+        isTrue,
+        reason: 'H⑤ 缩小之后实时的基层与冷渲染不同',
+      );
+      final fin = strokeCommitted(s);
+      h.notifier.liveCommit(fin);
+      h.setDoc(p.apply(docR, fin));
+      await h.quiet(what: '提交');
+      expect(h.state.liveTraces, isEmpty);
+      await h.expectShowsCurrent('H⑤ 提交后');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('H⑥ 修复，涂抹中全尺寸的像素才挂上：会话按有像素重开；之后每次更新 ≡ 冷渲染，松手照常晋升', () async {
+      final px = SourcePixels.copyOf(await pixelsOf(image), _w, _h);
+      final level = await pyramidLevelFromPixels(await loadShaderRegistry(), px, 1);
+      SourcePixels.attach(level, null);
+      final h = await ViewportHarness.create(
+        image: level,
+        display: _display,
+        idleEdge: 260,
+        draggingEdge: 70,
+        fullSource: false,
+      );
+      addTearDown(() async {
+        await h.dispose();
+        SourcePixels.attach(level, null);
+        level.dispose();
+        px.release();
+      });
+      final d0 = sampleDocs(_w, _h)['crop']!.copyWith(develop: docR.develop, locals: docR.locals, retouch: docR.retouch, snapshots: docR.snapshots);
+      h.setDoc(d0);
+      h.view(1);
+      await h.quiet(what: '打开');
+      final intent = healIntent(const Vec2(50, 35));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      final p = h.notifier.liveStart(intent);
+      final s = walk(89, 1.6);
+      await paint(h, s, const [3, 12, 25], p, on: d0, where: 'H⑥ 像素到之前', trace: true);
+      final first = h.notifier.debugLiveSession;
+      expect(first, isNotNull);
+      SourcePixels.attach(level, px);
+      h.setFullSource(true);
+      final unpromoted = LiveSession.debugUnpromoted;
+      await paint(h, s, const [40, 60], p, on: d0, where: 'H⑥ 像素到之后', trace: true);
+      expect(identical(h.notifier.debugLiveSession, first), isFalse, reason: '像素到了：原来的会话是按没有像素开的，要重开');
+      final fin = strokeCommitted(s);
+      final committed = p.apply(d0, fin);
+      h.notifier.liveCommit(fin);
+      h.setDoc(committed);
+      await h.quiet(what: '提交');
+      expect(LiveSession.debugUnpromoted, unpromoted, reason: '重开的会话是按有像素开的：照常晋升');
+      expect(h.state.liveTraces, isEmpty);
+      await h.expectShowsCurrent('H⑥ 提交后');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('R㉑ 修饰层关着：这一笔不影响画面，不出实时的图，提交后画面不变', () async {
       final hidden = docR.copyWith(
         retouch: RetouchStack(layers: [for (final l in docR.retouch.layers) l.copyWith(enabled: false)]),

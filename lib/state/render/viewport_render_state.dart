@@ -36,7 +36,16 @@ class LiveBrushIntent {
   /// 颜色：红色在这个应用里的意思是蒙版
   final ui.Color? traceColor;
 
-  const LiveBrushIntent(this.placement, {this.mask, this.traceColor});
+  /// 这一笔的结果不逐帧（修复：结果依赖整笔的边界，会话每次把到目前为止的整笔重算一遍，一次几十到上百毫秒）。
+  /// 这样的一笔落下就先出笔迹；结果算完一次换上一次，笔迹只画那次结果之后新加的那一段；松手时会话算最后一次、
+  /// 晋升，这期间画面上留着「上一次的结果 + 末尾的笔迹」
+  final bool lags;
+
+  /// 这一笔的覆盖率矩形可以伸到它的点外面多远（C 像素，落笔前估的；`DocRenderExecutor.beginLive` 的
+  /// `retouchReach`）：修复的膜要读笔画外面一圈，检查点备在外扩这么多的范围上。别的工具是 0
+  final double retouchReach;
+
+  const LiveBrushIntent(this.placement, {this.mask, this.traceColor, this.lags = false, this.retouchReach = 0});
 }
 
 /// 蒙版提示的那一张整图（7d 之前它由局部调整的 overlay 自己渲染：`DocPurpose.maskView`，整图）
@@ -794,7 +803,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       liveBase: _liveBaseImg ?? _keptBase?.image,
       liveMask: _liveMaskImg ?? _keptMask?.image,
       liveMaskLocal: _liveMaskImg != null ? _liveMaskLocal : _keptMask?.local,
-      liveTraces: [?_liveTrace, for (final k in _keptTraces) k.trace],
+      liveTraces: [
+        ?_liveTrace,
+        for (final p in _promoTraces.values) p.shown,
+        for (final k in _keptTraces) k.trace,
+      ],
     );
   }
 
@@ -1563,6 +1576,29 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   bool _traceFirst = false;
   bool _traceQueued = false;
 
+  /// 涂抹中的这一笔结果不逐帧（修复，[LiveBrushIntent.lags]）
+  bool get _lagging => _strokeIntent?.lags ?? false;
+
+  /// 结果不逐帧的一笔：画面上最近一次算完的结果里这一笔有几个点（0 = 还没有结果）。笔迹只画它之后新加的那一段
+  int _lagShown = 0;
+
+  /// 结果不逐帧的一笔松手之后、晋升出来之前留在画面上的笔迹（按那一笔的会话记）：`shown` 是松手时画面上的那一段
+  /// （结果之后新加的；还没有结果时是整笔），`whole` 是整笔——晋升没有交出东西时换成它，留到画面上的文档包含这一笔
+  final _promoTraces = Map<_LiveGroup, ({LiveTrace shown, LiveTrace whole})>.identity();
+
+  /// 这一刻要画的这一笔的笔迹：平时是整笔；结果不逐帧的一笔出过结果之后只是结果之后新加的那一段（从结果的最后
+  /// 一个点画起——整笔都画会把结果盖住）。结果已经追上最后一个点、还没有显示坐标的点时为 null
+  LiveTrace? _traceNow() {
+    final d = _liveDisplay;
+    if (d == null) return null;
+    if (!_lagging || _lagShown == 0) return d;
+    if (_lagShown >= d.points.length) return null;
+    return LiveTrace(d.points, d.width, erase: d.erase, color: d.color, from: _lagShown - 1);
+  }
+
+  static bool _sameTrace(LiveTrace? a, LiveTrace? b) =>
+      identical(a, b) || (a != null && b != null && identical(a.points, b.points) && a.from == b.from);
+
   /// 备料做完之后没有新的点、自己补帧（[_liveFrame]）连着补了几次；来了新的点归零
   int _idleReplays = 0;
   static const _kMaxIdleReplays = 8;
@@ -1743,6 +1779,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _tracePending = false;
     _liveDecided = false;
     _liveDisplay = null;
+    _lagShown = 0;
     _selEvent('lstart');
     _holdLiveLane();
     // 空闲时的覆盖率备料（[_armSelectedCoverage]）不和这一笔抢，但也不取消（7b 第四段，办法 1）：它在整图预览那一档，
@@ -1763,7 +1800,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     final g = _ensureLiveGroup(intent);
     if (g != null) _strokeIntent = g.intent;
-    _traceFirst = !_armedReady();
+    // 结果不逐帧的一笔：第一次结果要几十到上百毫秒，备好了也先出笔迹
+    _traceFirst = !_armedReady() || _lagging;
     return _strokeIntent!.placement;
   }
 
@@ -1796,13 +1834,25 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 时它不跑，它在等会话开好 / 等一帧真实结果时也不跑，笔迹不能跟着停（7b 第五段：连着画、刚平移完时第一帧笔迹
   /// 晚到 50–190 ms 的原因）。有会话、还不知道备没备好时由 [_liveFrame] 定（它在同一帧里接着跑）
   void _queueTrace() {
-    if (_traceQueued || _strokeReal) return;
+    if (_traceQueued || (_strokeReal && !_lagging)) return;
     _traceQueued = true;
     SchedulerBinding.instance.scheduleFrameCallback((_) {
       _traceQueued = false;
-      if (_disposed || _strokeIntent == null || _strokeReal) return;
+      if (_disposed || _strokeIntent == null || (_strokeReal && !_lagging)) return;
       final display = _liveDisplay, stroke = _lastLiveStroke;
       if (display == null || stroke == null) return;
+      if (_strokeReal) {
+        // 结果不逐帧的一笔，已经出过结果：结果之后新加的那一段每帧跟上笔尖
+        final tail = _traceNow();
+        if (_sameTrace(_liveTrace, tail)) return;
+        _liveTrace = tail;
+        if (tail != null) {
+          debugTraceFrames++;
+          debugFeedbackShownPoints = stroke.points.length;
+        }
+        _set();
+        return;
+      }
       // 有会话：上一帧判定为没备好；或者这一笔还没被判定过、而 [_liveFrame] 还在忙上一笔 / 上一个会话的那一帧（它这一帧
       // 不跑）。还没判定过、它又不忙：交给它（同一帧里接着跑）
       if (_liveGroup != null && !_tracePending && (_liveDecided || !_liveBusy)) return;
@@ -1852,14 +1902,21 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 之后文档没有变（提交被拒绝）的话调用方再调 [liveCancelCommitted]
   void liveCommit(Stroke stroke) {
     if (_disposed || _strokeIntent == null) return;
+    // 结果不逐帧的一笔（修复）：松手那一刻要留在画面上的那一段笔迹（结果之后新加的；还没有结果时是整笔）
+    final lag = _lagging;
+    final lagShown = lag ? _traceNow() : null;
+    final lagWhole = lag ? _liveDisplay : null;
     _strokeIntent = null;
     _liveStroke = null;
     _lastLiveStroke = null;
     _liveRetarget.cancel();
     final g = _liveGroup;
+    // 结果不逐帧的一笔：会话备好了（或者已经在出结果）就照常晋升——会话在 `commit` 里把整笔算最后一次，这期间画面上
+    // 留着「上一次的结果 + 末尾的笔迹」（[_promoTraces]）。会话还没开出来、没备好的走下面「留着笔迹」那条路
+    final lagPromote = lag && g != null && _lagPromotable(g, stroke);
     // 松手时这一笔在画面上还不是真实结果：走「留着笔迹」那条路。**还没有走到第一帧的笔也一样**（很快的一点；界面线程
     // 正忙、帧来得晚）——[_liveTrace] 要到这一笔的第一个帧回调才有，这里按第一帧会怎么判来判
-    final trace = _liveTrace ?? _traceBeforeFirstFrame(g, stroke);
+    final trace = lagPromote ? null : (_liveTrace ?? _traceBeforeFirstFrame(g, stroke));
     if (g == null && trace == null) {
       // 这一笔没有会话（开不了，或者还在等上一笔晋升），也没有可画的笔迹（调用方没有给显示坐标）：提交之后照常渲染
       _clearLiveDisplay();
@@ -1882,6 +1939,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     if (g == null) return; // 上面已经处理（g 为 null 时 trace 一定不为 null）
     _liveGroup = null;
+    if (lagPromote) {
+      // 末尾的笔迹从「涂抹中的」转成「等晋升的」：提交进文档、下一笔落下都不撤它，晋升出来的换进画面时才撤
+      _liveTrace = null;
+      if (lagShown != null && lagWhole != null) _promoTraces[g] = (shown: lagShown, whole: lagWhole);
+      _set();
+    }
     final before = _promoting;
     final done = Completer<void>();
     _promoting = done.future;
@@ -1925,7 +1988,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (_disposed || g.cancelled) {
           effect?.dispose();
           mask?.dispose();
-          if (!_disposed) _clearLiveDisplay(promoted: true);
+          if (!_disposed) {
+            _clearLiveDisplay(promoted: true, notify: false);
+            _promoTraces.remove(g);
+            _set();
+          }
         } else {
           // 画面换好就算晋升完（7b 后半段 a 的后续）：这个组件在规范层的覆盖率在后台存回去，不等它——下一笔要现备
           // 覆盖率之前由会话自己等（`LiveSession._storing`）
@@ -1942,7 +2009,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             effect?.dispose();
             mask?.dispose();
           }
-          if (!_disposed) _clearLiveDisplay(promoted: true);
+          if (!_disposed) {
+            _clearLiveDisplay(promoted: true, notify: false);
+            _promoTraces.remove(g);
+            _set();
+          }
         } else if (isRasterizationFailure(e)) {
           // 会话留下来的图栅格化失败（`LiveSession._verifyAll`）：没有交出东西的那个会话在画面上的最后一帧可能就是
           // 失败的那一张（画它会抛），不留。效果的会话没有交出东西时，这一笔换成笔迹，留到画面上的文档包含它
@@ -1984,6 +2055,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         }
       }
     }();
+  }
+
+  /// 结果不逐帧的一笔 [stroke] 松手时能不能走晋升：会话开出来了，而且已经在出结果、或者不用备料就能算
+  /// （`LiveSession.commit` 里把整笔算最后一次，几十到上百毫秒；这期间笔迹留在画面上）。会话还在开、要先备料的
+  /// 不走：那是几百毫秒，提交后的渲染都要等它
+  bool _lagPromotable(_LiveGroup g, Stroke stroke) {
+    final s = g.effect.ready;
+    return s != null && (s.realShown || s.readyFor(stroke));
   }
 
   /// 会话 [s] 现在出不出得来 [stroke] 的真实结果：还在开（刚选中就落笔）、或者落笔要用的东西没备好（7b 第四段）
@@ -2207,7 +2286,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (!_strokeReal) _selEvent('real');
         _strokeReal = true;
         _tracePending = false;
-        _liveTrace = null;
+        if (_lagging) {
+          // 结果不逐帧的一笔：这一次的结果换上的同一次状态更新里，把它包含的那一段笔迹收掉，留下它之后新加的
+          _lagShown = stroke.points.length;
+          _liveTrace = _traceNow();
+        } else {
+          _liveTrace = null;
+        }
       }
       if (anyShown) _set();
     } catch (e) {
@@ -2219,6 +2304,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _tracePending = false;
         _liveDecided = false;
         _traceFirst = true;
+        _lagShown = 0;
         _dropLiveGroup(keepDisplay: true);
         _clearLiveDisplay(notify: false);
         final display = _liveDisplay, last = _lastLiveStroke;
@@ -2300,6 +2386,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _liveTrace = null;
       changed = true;
     }
+    if (force && _promoTraces.isNotEmpty) {
+      _promoTraces.clear();
+      changed = true;
+    }
     if (_promoting != null && !promoted && !force) {
       if (changed && notify) _set();
       return;
@@ -2344,6 +2434,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   ///
   /// [keepLast] 为 false（晋升因为栅格化失败而不成）：没有晋升出东西的会话的最后一帧不留，撤掉
   void _adoptPromotion(_LiveGroup g, NodeId stroke, LivePromotion? effect, LivePromotion? mask, {bool keepLast = true}) {
+    // 结果不逐帧的一笔等晋升时留着的笔迹：晋升出来的在这同一次状态更新里换上，撤掉。没有晋升出东西（请求的属性
+    // 对不上、出了错）时画面上的结果不含这一笔末尾的那一段：整笔的笔迹留到画面上的文档包含它
+    final lagTrace = _promoTraces.remove(g);
+    if (lagTrace != null && (effect == null || !effect.promoted) && !_keptTraces.any((k) => k.stroke == stroke)) {
+      _keepTrace(lagTrace.whole, stroke);
+    }
     Map<TileId, ui.Image>? tiles;
     var unkeyed = false;
     if (keepLast && (effect == null || !effect.promoted)) {
@@ -2470,6 +2566,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _strokeReal = false;
     _liveDecided = false;
     _traceFirst = true;
+    _lagShown = 0;
     final intent = _strokeIntent;
     if (intent == null) {
       _armLive();
@@ -2619,6 +2716,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         ),
         apply: g.intent.placement.apply,
         targets: [for (final t in s.targets) LiveTarget(t.rect, image: t.image, key: t.key)],
+        retouchReach: g.intent.retouchReach,
       );
       if (g.cancelled || _disposed) {
         session.cancel();
@@ -3027,7 +3125,10 @@ class LiveTrace {
   /// 笔迹的颜色（已经带着不透明度）；null 时是蒙版提示的颜色（`kTraceColor`，局部画笔）
   final ui.Color? color;
 
-  const LiveTrace(this.points, this.width, {this.erase = false, this.color});
+  /// 从第几个点画起（它前面的那一段已经在画面上的真实结果里了：结果不逐帧的一笔，`LiveBrushIntent.lags`）
+  final int from;
+
+  const LiveTrace(this.points, this.width, {this.erase = false, this.color, this.from = 0});
 }
 
 /// 松手时还没有真实结果的一笔的笔迹（[ViewportRenderNotifier._keptTraces]）

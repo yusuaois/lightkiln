@@ -90,6 +90,18 @@ BrushStrokePlacement placeClone(Vec2 offset) => BrushStrokePlacement(
   ),
 );
 
+/// 把一笔作为修复笔画（取样偏移 [offset]，C 像素）追加到最后一个修饰层——与 `retouchLiveIntent` 给修复的放法同一种
+/// 改法（预览区那一侧另带 `LiveBrushIntent.lags`）
+BrushStrokePlacement placeHeal(Vec2 offset) => BrushStrokePlacement(
+  local: null,
+  labelKeys: const ['healBrushTitle'],
+  key: ('retouch', 'heal', offset.x, offset.y),
+  apply: (d, s) => d.appendRetouchStroke(
+    RetouchStroke(stroke: s, toolId: 'heal', toolVersion: 1, data: OffsetToolData(offset)),
+    newLayerId: const NodeId('r_live'),
+  ),
+);
+
 /// 把一笔作为历史画笔笔画追加进去，读快照 [id]；[snapshot] 不为 null 而文档里还没有这个快照时一起写进去
 BrushStrokePlacement placeHistory(NodeId id, {HistorySnapshot? snapshot}) => BrushStrokePlacement(
   local: null,

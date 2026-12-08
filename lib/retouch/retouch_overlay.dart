@@ -17,6 +17,7 @@ import '../input/stroke_input_sampler.dart';
 import '../render/graph/v2/doc_executor.dart';
 import '../render/raster/live_stroke_raster.dart';
 import '../state/providers.dart';
+import 'retouch_runtime.dart' show healHaloForRadius;
 import 'retouch_tool_state.dart';
 
 /// 修饰工具的 overlay（5c，从 `lib/brushes` 的各画笔 overlay 迁来）：取样、涂抹，一笔提交成文档里的
@@ -595,9 +596,10 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   }
 }
 
-/// 修饰工具 [tool] 现在画一笔会落在哪里（阶段 7c）：只有涂抹中出真实结果的工具有——仿制、历史画笔；修复、污点
-/// 修复为 null（它们的结果不逐帧）。也是 null 的：仿制还没有取样；取样之后的第一笔还没有落下（[first] 为 null，
-/// 偏移要到落笔时才定：源 − 落点）；历史画笔没有选历史源。
+/// 修饰工具 [tool] 现在画一笔会落在哪里（阶段 7c）：只有涂抹中出真实结果的工具有——仿制、历史画笔（逐帧）、修复
+/// （不逐帧：`LiveBrushIntent.lags`，先出笔迹，结果算完一次换一次）；污点修复为 null（源点松手之后才搜）。也是
+/// null 的：仿制 / 修复还没有取样；取样之后的第一笔还没有落下（[first] 为 null，偏移要到落笔时才定：源 − 落点）；
+/// 历史画笔没有选历史源。
 ///
 /// 放法（`BrushStrokePlacement`，[local] 为 null）的 `apply` 把一笔包成修饰笔画追加到最后一个修饰层——取样偏移 /
 /// 快照、没有修饰层时新建的那一层的 id 都在这里定好，所以涂抹中每帧的画面与提交的是同一份文档。[first]：这一笔的
@@ -610,20 +612,32 @@ LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {V
   final ToolData data;
   final Object key;
   HistoryBrushSource? snap;
+  var reach = 0.0;
   switch (tool) {
-    case RetouchToolKind.clone:
+    case RetouchToolKind.clone || RetouchToolKind.heal:
       final st = read(retouchToolProvider);
       final src = st.source;
       final o = st.alignedOffset ?? (src == null || first == null ? null : Vec2(src.x - first.x, src.y - first.y));
       if (o == null) return null;
       data = OffsetToolData(o);
-      key = ('retouch', tool.toolId, o.x, o.y);
+      if (tool == RetouchToolKind.heal) {
+        // 修复的膜要读笔画外面一圈：检查点备在各个目标读的那一块外扩「笔的半径 + 外圈」的范围上。笔的大小到第一个
+        // 点才定（那里的局部尺度）：这里按画面中心的尺度估，向上取到 16 的整倍数（缩放、笔的大小变一点不用重备）
+        final doc = read(documentProvider).doc;
+        if (doc == null) return null;
+        final chain = doc.chain;
+        final at = first ?? Vec2(doc.source.width / 2, doc.source.height / 2);
+        final scale = chain.similarityAt(at)?.scale ?? 1.0;
+        final r = st.brushOf(tool).radius / read(zoomScaleProvider) * chain.outputSize.width / math.max(scale, 1e-9);
+        reach = ((r + healHaloForRadius(r)) / 16).ceil() * 16.0;
+      }
+      key = ('retouch', tool.toolId, o.x, o.y, reach);
     case RetouchToolKind.history:
       snap = read(historyPanelProvider).brushSource;
       if (snap == null) return null;
       data = HistoryToolData(snapshotId: snap.snapshotId);
       key = ('retouch', tool.toolId, snap.snapshotId);
-    case RetouchToolKind.heal || RetouchToolKind.spotHeal:
+    case RetouchToolKind.spotHeal:
       return null;
   }
   final source = snap;
@@ -646,6 +660,9 @@ LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {V
       },
     ),
     traceColor: traceColor,
+    // 修复：结果依赖整笔的边界，不逐帧——先出笔迹，结果算完一次换一次
+    lags: tool == RetouchToolKind.heal,
+    retouchReach: reach,
   );
 }
 

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -37,12 +38,14 @@ class LiveTracePainter extends CustomPainter {
   static ui.Path pathOf(LiveTrace t) {
     final path = ui.Path();
     final pts = t.points;
+    // 从 [LiveTrace.from] 画起：它前面的那一段已经在真实结果里了
+    final first = math.min(math.max(0, t.from), math.max(0, pts.length - 1));
     if (pts.isEmpty) return path;
-    path.moveTo(pts[0].dx, pts[0].dy);
-    if (pts.length == 1) {
-      path.lineTo(pts[0].dx, pts[0].dy);
+    path.moveTo(pts[first].dx, pts[first].dy);
+    if (pts.length - first == 1) {
+      path.lineTo(pts[first].dx, pts[first].dy);
     } else {
-      for (var i = 1; i < pts.length; i++) {
+      for (var i = first + 1; i < pts.length; i++) {
         path.lineTo(pts[i].dx, pts[i].dy);
       }
     }

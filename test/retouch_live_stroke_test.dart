@@ -6,9 +6,10 @@
 //    提交的那一笔的前缀）；抬起 → 先 liveCommit、再提交进文档（那一刻文档里还没有这一笔）；提交的修饰笔画就是
 //    liveStart 返回的放法放进去的那一条（取样偏移 = 源 − 落点）；overlay 自己不画示意；
 // ② 提前备：取样之后、第一笔之前偏移还没有定，不报（那一笔落笔时现开）；对齐之后报，之后每一笔用的是同一个偏移；
-//    重新取样又不报；历史画笔选了历史源就报；修复、污点修复不报；overlay 卸载时收回；
+//    重新取样又不报（修复与仿制共用取样：同样不报）；历史画笔选了历史源就报；overlay 卸载时收回；
 // ③ 历史画笔：第一次用这个源时放法把快照一起写进文档（与涂抹中每帧的画面同一份文档）；
-// ④ 修复、污点修复不走实时会话（liveStart 不调）：照旧画示意、照旧提交；
+// ④ 修复（7c 第二个会话）也走实时会话，只是结果不逐帧（放法之外带着 `lags` 和估的外圈 `retouchReach`）；
+//    对齐之后提前报。污点修复不走（liveStart 不调）：照旧画示意、照旧提交；
 // ⑤ 放弃（认定之前第二根手指、指针取消）→ liveCancel，不提交；画到一半被卸载 / 换了工具 → 认定了的照样
 //    liveCommit + 提交；
 // ⑥ 半径按第一个点处的局部尺度（透视下各处尺度不同：涂抹中每帧的宽度不能跟着变）；
@@ -213,7 +214,7 @@ void main() {
     await tester.pump();
     expect(vp.armed, isNull);
 
-    // 修复：不走实时会话，不报
+    // 修复：与仿制共用取样，刚重新取样、偏移还没有定——同样不报（对齐之后报，见 ④）
     tool.value = RetouchToolKind.heal;
     await tester.pump();
     await tester.pump();
@@ -265,27 +266,60 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('④ 修复、污点修复不走实时会话：照旧画示意、照旧提交', (tester) async {
+  testWidgets('④ 修复走实时会话（结果不逐帧：lags，带着估的外圈），对齐之后提前报；污点修复不走：照旧画示意、照旧提交', (tester) async {
     await open(tester);
-    c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
+    c.read(retouchToolProvider.notifier)
+      ..setBrush(RetouchToolKind.heal, const RetouchBrush(radius: 0.02, hardness: 0.8))
+      ..setSource(const Vec2(600, 120));
     final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.heal);
     await tester.pumpWidget(_host(c, tool));
     await tester.pump();
+    expect(vp.armed, isNull, reason: '取样之后、第一笔之前偏移还没有定：没有可备的');
     var g = await begin(tester);
-    expect(vp.strokes, isEmpty);
-    expect(painter(tester).stroke, hasLength(9), reason: '修复仍由 overlay 画示意');
+    final live = vp.strokes.single;
+    expect(live.intent.placement.local, isNull);
+    expect(live.intent.lags, isTrue, reason: '修复的结果不逐帧：预览区先出笔迹，结果算完一次换一次');
+    // 笔的半径 0.02 × 800 = 16 个 C 像素，膜的外圈 0.5 × 16 + 4 = 12：28，向上取到 16 的整倍数
+    expect(live.intent.retouchReach, 32);
+    expect(live.intent.traceColor, isNotNull);
+    expect(live.updates, hasLength(9), reason: '落点 + 每个移动事件各交一次');
+    expect(live.displays.last, hasLength(9));
+    expect(painter(tester).stroke, isNull, reason: 'overlay 自己不画这一笔的示意');
+    expect(doc().retouchStrokes, isEmpty);
     await g.up();
     await tester.pump();
-    expect(doc().retouchStrokes.single.toolId, 'heal');
-    expect(vp.log.where((e) => e == 'start' || e == 'commit'), isEmpty);
+    final rs = doc().retouchStrokes.single;
+    expect(rs.toolId, 'heal');
+    expect((rs.data as OffsetToolData).offset, const Vec2(600 - 200, 120 - 300), reason: '偏移 = 源点 − 落点');
+    expect(vp.log.where((e) => e == 'commit'), hasLength(1));
+    expect(identical(live.committed, rs.stroke), isTrue, reason: '交给预览区的和进文档的是同一个对象');
+    expect(live.docAtCommit!.retouchStrokes, isEmpty, reason: 'liveCommit 的时候文档里还没有这一笔');
+    expect(live.intent.placement.apply(live.docAtCommit!, rs.stroke).retouchStrokes.single, rs);
+    expect(painter(tester).waiting, isEmpty, reason: '松手之后没有等着画面的示意：由预览区留着结果和笔迹');
+    for (final (i, u) in live.updates.indexed) {
+      expect(u.id, rs.stroke.id);
+      expect(u.radius, rs.stroke.radius);
+      expect(u.points.length, i + 1);
+    }
+    await tester.pump();
+    // 对齐之后：提前报，同一个偏移、同样的外圈
+    expect(vp.armed, isNotNull, reason: '对齐之后：把会话备好');
+    expect(vp.armed!.lags, isTrue);
+    expect(vp.armed!.retouchReach, 32);
+    expect(vp.armed!.placement.key, live.intent.placement.key);
 
     tool.value = RetouchToolKind.spotHeal;
     await tester.pump();
+    await tester.pump();
+    expect(vp.armed, isNull, reason: '污点修复不报');
+    final n = vp.strokes.length;
     g = await begin(tester, pointer: 2, at: const Offset(80, 60));
-    expect(vp.strokes, isEmpty);
+    expect(vp.strokes, hasLength(n), reason: '污点修复不走实时会话');
+    expect(painter(tester).stroke, hasLength(9), reason: '污点修复仍由 overlay 画示意');
     await g.up();
     await tester.pump();
     expect(doc().retouchStrokes.last.toolId, 'spotHeal');
+    expect(vp.log.where((e) => e == 'commit'), hasLength(1), reason: '污点修复的提交不经过预览区');
     await tester.pump(const Duration(seconds: 1));
   });
 
