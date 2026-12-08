@@ -131,8 +131,16 @@ void main() {
       ),
     );
     final shaders = await loadShaderRegistry();
+    // 没有源点的一笔在渲染里是跳过的（阶段 7c）：先搜出源点（界面上由 SpotHealResolver 做、写回文档）
+    final res = await DocRenderExecutor(shaders).resolvePendingSpotHeals(doc, CanonicalSource(image, src));
+    expect(res.notFound, isEmpty);
     final r = await DocRenderExecutor(shaders).render(
-      DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: CanonicalSource(image, src), outputLod: 0),
+      DocRenderRequest(
+        document: res.document,
+        purpose: DocPurpose.viewport,
+        source: CanonicalSource(image, src),
+        outputLod: 0,
+      ),
     );
     final bd = await r.image.toByteData(format: ui.ImageByteFormat.rawRgba);
     r.dispose();

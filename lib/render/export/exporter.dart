@@ -230,6 +230,10 @@ class Exporter {
   ///
   /// [isCancelled] 命中时抛 [ExportCancelledException]；任何一块失败时异常原样抛出。两种情况下缓冲和显存里的
   /// 中间结果都已释放。[onBlock]：每渲染完一块调用一次
+  /// 测试：上一次 [renderPixels] 里搜不到源点、因此没有画的污点修复笔画数
+  @visibleForTesting
+  static int debugLastUnresolvedSpotHeals = 0;
+
   static Future<({ExportPixels pixels, DocManifest manifest})> renderPixels({
     required ShaderRegistry shaders,
     required EditDocument document,
@@ -244,10 +248,18 @@ class Exporter {
     final executor = DocRenderExecutor(shaders);
     final pixels = ExportPixels.allocate(layer.bounds.width, layer.bounds.height);
     try {
+      // 还没有源点的污点修复（搜索回来之前存盘的文档、v1 迁移来的）：先在导出自己的源图上搜出来再渲染。渲染图里
+      // 它们是跳过的；导出不经过界面，不能指望那一侧已经把源点写回文档。搜不到合适源点的笔画没有可画的东西
+      // （界面那一侧会提示并把它撤掉）：记下来，不当作画过了
+      final resolved = await executor.resolvePendingSpotHeals(document, source, isCancelled: isCancelled);
+      debugLastUnresolvedSpotHeals = resolved.notFound.length;
+      if (resolved.notFound.isNotEmpty) {
+        dev.log('${resolved.notFound.length} spot-heal stroke(s) without a suitable source: not rendered', name: 'Exporter');
+      }
       var done = 0;
       final manifest = await executor.renderRegions(
         DocRenderRequest(
-          document: document,
+          document: resolved.document,
           purpose: DocPurpose.export,
           source: source,
           isCancelled: isCancelled,

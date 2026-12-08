@@ -2094,8 +2094,8 @@ final class LiveSession {
         isCancelled: _req.isCancelled,
         transient: _req.transient,
       );
-      final doc = await _ex.resolvePendingSpotHeals(spec.document(committed), _req.source);
-      if (gone()) return LivePromotion(const {}, Future.value());
+      // 还没有源点的污点修复不在渲染图里（提交后的渲染同样跳过它们）
+      final doc = spec.document(committed);
       final pc = _ex._plan(creq, doc, cache: _ex.cache);
       // 这个执行状态只用来算提交后的键，像素是会话开着的时候算的。请求里影响像素的属性在这期间变了（全尺寸的像素
       // 挂到了源图上：比那张图细的规范层、降噪的做法跟着变；调试开关变了）：键是「现在」的，像素是「那时」的，

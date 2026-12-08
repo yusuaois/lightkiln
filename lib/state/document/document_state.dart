@@ -315,23 +315,44 @@ class DocumentNotifier extends Notifier<DocumentState> {
     if (readOnly != state.readOnly) state = state.copyWith(readOnly: readOnly);
   }
 
-  /// 不进历史地替换当前版本（例如污点修复提交后写回自动选定的源点：同一次编辑的一部分）。
-  /// 当前条目一起换掉；写回并安排保存
-  void amend(EditDocument Function(EditDocument doc) f) {
+  /// 不进历史地改写文档（污点修复搜到的源点写回、搜不到源点的那一笔撤掉：都是加那一笔的那一次编辑的一部分）：
+  /// 当前版本和**每一条历史**里的文档都过一遍 [f]（没有要改的时它返回原来的对象）。
+  ///
+  /// - 改过的条目换新的 id（历史缩略图按 id 认：原来那张是改之前的内容）；标签、时间不变；revision 不变。
+  /// - 改过之后与前一条内容相同的条目去掉——[f] 把那一条历史做的事整个撤掉了（搜不到源点的那一笔）：那一步不再
+  ///   存在，不留一条什么都不做的历史。它之后的编辑照旧，撤销 / 重做在剩下的条目之间走；当前正好在被去掉的
+  ///   那一条上时退到它前面的一条（内容相同）。
+  /// - 当前版本变了就写回并安排保存。
+  ///
+  /// 事务开着、只读、没有文档时什么都不改，返回 false：**调用方要留着结果，等能改的时候再来**（事务结束、
+  /// 只读解除时这里的状态会变）。以前的 `amend` 在这两种情况下静默地什么都不做，污点修复的源点就丢了。
+  /// 能改时返回 true（哪一条都没有变也是 true）
+  bool rewriteHistory(EditDocument Function(EditDocument doc) f) {
     final path = state.path, cur = state.doc;
-    if (path == null || cur == null || state.readOnly || state.inTransaction) return;
-    final next = f(cur);
-    if (identical(next, cur)) return;
-    final history = [...state.history];
-    final e = history[state.index];
-    history[state.index] = DocHistoryEntry(
-      id: e.id,
-      doc: next,
-      labelKeys: e.labelKeys,
-      time: e.time,
-    );
-    state = state.copyWith(doc: next, history: history);
-    _writeBack(path, next, save: true);
+    if (path == null || cur == null || state.readOnly || state.inTransaction) return false;
+    final old = state.history;
+    final next = <DocHistoryEntry>[];
+    var index = state.index;
+    var changed = false;
+    for (var i = 0; i < old.length; i++) {
+      final e = old[i];
+      final d = f(e.doc);
+      if (identical(d, e.doc)) {
+        next.add(e);
+      } else {
+        changed = true;
+        // 这一条做的事被撤掉了（内容回到前一条）：去掉；当前就是它时退到前一条
+        if (next.isEmpty || !_sameContent(next.last.doc, d)) {
+          next.add(DocHistoryEntry(id: _entryCounter++, doc: d, labelKeys: e.labelKeys, time: e.time));
+        }
+      }
+      if (i == state.index) index = next.length - 1;
+    }
+    if (!changed) return true;
+    final doc = next[index].doc;
+    state = state.copyWith(doc: doc, history: next, index: index);
+    if (!identical(doc, cur)) _writeBack(path, doc, save: true);
+    return true;
   }
 
   EditDocument? _originalFor(String path) {

@@ -148,7 +148,47 @@ void main() {
     h.setDoc(s.doc);
     h.view(zoom, center);
 
+    // 污点修复（阶段 7c 第三段）：提交的是没有源点的一笔（渲染里跳过），源点过后才「搜回来」——这里在两步之后
+    // （这期间照常做别的：搜索还没回来就接着做下一步），最迟在核对之前。搜回来时这一笔已经不在当前文档里
+    // （撤销了）：结果丢掉。两笔里一笔搜不到（偶数的种子从第一笔起）：从每一条历史里去掉（`DocumentNotifier.rewriteHistory` 的做法）
+    final spotsPending = <(NodeId, int)>[];
+    var stepNow = 0, spots = 0, spotsGone = 0, spotsResolved = 0;
+    void resolveSpots({bool all = false}) {
+      for (final e in [...spotsPending]) {
+        if (!all && e.$2 > stepNow) continue;
+        spotsPending.remove(e);
+        final id = e.$1;
+        bool pending(RetouchStroke r) => r.id == id && r.data is SpotHealData && (r.data as SpotHealData).isPending;
+        if (!s.doc.retouchStrokes.any(pending)) continue;
+        final gone = (seed + spotsGone + spotsResolved).isEven;
+        EditDocument f(EditDocument d) {
+          final r = d.retouchStrokes.where(pending).firstOrNull;
+          if (r == null) return d;
+          if (gone) return d.removeRetouchStrokesWhere(pending);
+          return d.replaceRetouchStroke(
+            id,
+            RetouchStroke(
+              stroke: r.stroke,
+              toolId: r.toolId,
+              toolVersion: r.toolVersion,
+              data: SpotHealData(offset: Vec2(34.0 + 9 * (spotsResolved % 5), -28.0 + 11 * (spotsResolved % 4))),
+            ),
+          );
+        }
+
+        for (var k = 0; k < s.history.length; k++) {
+          s.history[k] = f(s.history[k]);
+        }
+        s.doc = s.history[s.at];
+        gone ? spotsGone++ : spotsResolved++;
+        s.log.add(gone ? '污点修复搜不到：撤掉' : '污点修复的源点写回');
+        h.setDoc(s.doc);
+      }
+    }
+
     Future<void> check(int i) async {
+      // 静止之后画面上不该有笔迹：还没有源点的污点修复的笔迹是留着的，先让它们的搜索回来
+      resolveSpots(all: true);
       await h.quiet(what: where(i));
       expect(violation, isNull, reason: where(i));
       await h.expectShowsCurrent(where(i));
@@ -181,10 +221,16 @@ void main() {
       }
       // 修饰笔画里每两笔有一笔是修复（7c 第二个会话；不另取随机数：别的步骤的序列不变）：结果不逐帧，先出笔迹，
       // 结果算完一次换一次；落笔前估的外圈有时是 0（走到「现扩」）
-      final heal = retouch && retouches.isEven;
+      // 修饰笔画里每三笔有一笔是污点修复（7c 第三个会话；同样不另取随机数）：不开会话，只出笔迹，提交的是没有
+      // 源点的一笔
+      final spot = retouch && retouches % 3 == 0;
+      if (spot) spots++;
+      final heal = retouch && !spot && retouches.isEven;
       if (heal) heals++;
       final offset = retouch ? Vec2(20.0 + rnd2.nextInt(60), -40.0 + rnd2.nextInt(80)) : Vec2.zero;
-      final intent = heal
+      final intent = spot
+          ? LiveBrushIntent(placeSpot(), traceOnly: true)
+          : heal
           ? LiveBrushIntent(placeHeal(offset), lags: true, retouchReach: heals.isEven ? 0 : 24)
           : retouch
           ? LiveBrushIntent(placeClone(offset))
@@ -252,6 +298,7 @@ void main() {
         s.commit('实时的一笔（$points 点）', p.apply(s.doc, fin));
         h.setDoc(s.doc);
         lives++;
+        if (spot) spotsPending.add((fin.id, stepNow + 2));
         if (end == 2) {
           // 提交之后马上撤销
           s.at -= 1;
@@ -283,6 +330,8 @@ void main() {
     }
 
     for (var i = 1; i <= _steps; i++) {
+      stepNow = i;
+      resolveSpots();
       final n = rnd.nextInt(100);
       // 像素还没有挂上：走过三分之一之后的第一笔，在它的中途挂上（这份文档没有画笔组件时等下一步）
       final attachNow = !attached && i > _steps ~/ 3;
@@ -352,7 +401,7 @@ void main() {
     expect(live.created, greaterThan(100));
     expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放（一共建过 ${live.created} 个）\n${live.describe()}');
     // ignore: avoid_print
-    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（修复 $heals 笔）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
+    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（修复 $heals 笔，污点修复 $spots 笔：源点写回 $spotsResolved、搜不到 $spotsGone）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
         '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；没有晋升 ${LiveSession.debugUnpromoted - unpromoted0} 次'
         '${raw ? '；像素在一笔的中途挂上' : ''}），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
         '画面上最多 $maxTiles 个 tile；'

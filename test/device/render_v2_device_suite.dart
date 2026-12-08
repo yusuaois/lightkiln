@@ -97,6 +97,8 @@ import '../render/v2/tile_seam_test.dart' as seam;
 import '../render/v2/tone_render_test.dart' as tone;
 import '../render/v2/vignette_linear_test.dart' as vignette;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
+import '../render/v2/spot_heal_region_search_test.dart' as spot_region;
+import '../spot_heal_resolve_test.dart' as spot_resolve;
 import '../sr_service_test.dart' as sr_service;
 import '../utils/system_memory_test.dart' as system_memory;
 import '../viewport_live_stroke_test.dart' as viewport_live;
@@ -166,6 +168,9 @@ void _retouch() {
   group('healMembrane', heal_membrane.main);
   group('healColor', heal_color.main);
   group('spotSearch', spot_search.main);
+  // 阶段 7c：搜索只渲染笔画周围（读回的那一块 ≡ 整层渲染的同一块，选到的源点 ≡ 原来那条路）；源点的搜索和写回
+  group('spotRegion', spot_region.main);
+  group('spotResolve', spot_resolve.main);
 }
 
 void _raster() {

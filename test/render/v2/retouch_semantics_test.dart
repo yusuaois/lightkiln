@@ -209,14 +209,22 @@ void main() {
       toolVersion: 1,
       data: SpotHealData.pending,
     );
-    final doc = EditDocument(source: src, retouch: layers([[spot]]));
+    final pending = EditDocument(source: src, retouch: layers([[spot]]));
+    final orig = await retouched(EditDocument(source: src));
+    // 没解析之前渲染图里没有它（阶段 7c 起渲染不再现搜）：画出来与没有这一笔相同
+    final graphDoc = DocGraphBuilder.build(pending);
+    expect(graphDoc.nodes.whereType<RetouchSegmentNode>(), isEmpty, reason: '没解析之前图里不会有它');
+    expect(maxDiff(await retouched(pending), orig), 0, reason: '没有源点的一笔等于不在');
+    // 搜出源点（界面上由 SpotHealResolver 做、写回文档；导出自己先解析）：两次搜到同一个，之后各用途画的是同一笔
+    final source = CanonicalSource(image, src);
+    final res = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pending, source);
+    final again = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pending, source);
+    expect(res.notFound, isEmpty);
+    expect(res.document, again.document, reason: '选源确定');
+    final doc = res.document;
     final a = await retouched(doc);
     final b = await retouched(doc, p: DocPurpose.export);
     expect(maxDiff(a, b), lessThanOrEqualTo(1));
-    final orig = await retouched(EditDocument(source: src));
     expect(maxDiff(at(a, 600, 300), at(orig, 600, 300)), greaterThan(0), reason: '应当生效');
-    // 待定的笔画渲染图里显示为已解析（偏移非零）
-    final graphDoc = DocGraphBuilder.build(doc);
-    expect(graphDoc.nodes.whereType<RetouchSegmentNode>(), isEmpty, reason: '没解析之前图里不会有它');
   });
 }

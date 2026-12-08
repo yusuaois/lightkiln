@@ -12,6 +12,7 @@ export 'lut/lut_library_state.dart';
 
 // 文档 / 历史
 export 'document/document_state.dart';
+export 'document/spot_heal_resolver.dart';
 export 'params/history_panel_state.dart';
 export 'params/preset_state.dart';
 export 'params/sidecar_writer.dart';

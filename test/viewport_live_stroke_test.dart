@@ -38,6 +38,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
@@ -1965,6 +1966,111 @@ void main() {
       await h.quiet(what: '提交');
       await h.expectShowsCurrent('R⑦ 提交后');
     });
+
+    test('S① 污点修复只出笔迹：从落笔留到源点写回之后的画面上屏；搜不到（这一笔离开文档）/ 撤销 / 放弃时马上撤掉', () async {
+      const tint = ui.Color(0x402196F3);
+      for (final fit in [false, true]) {
+        final h = await harness();
+        h.setDoc(docR);
+        final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        final intent = LiveBrushIntent(placeSpot(), traceColor: tint, traceOnly: true);
+        EditDocument withOffset(EditDocument d, NodeId id) => d.replaceRetouchStroke(
+          id,
+          RetouchStroke(
+            stroke: d.retouchStrokes.firstWhere((s) => s.id == id).stroke,
+            toolId: 'spotHeal',
+            toolVersion: 1,
+            data: const SpotHealData(offset: Vec2(46, -31)),
+          ),
+        );
+
+        // 第一笔：涂抹中是笔迹，不开会话；松手、提交（没有源点的一笔）之后笔迹留着
+        var p = h.notifier.liveStart(intent);
+        expect(h.notifier.debugLiveSession, isNull, reason: '污点修复不开实时会话（fit=$fit）');
+        final s1 = walk(61, fit ? 1.6 : zoom, id: 's_spot1');
+        await paint(h, s1, const [1, 6, 14], p, trace: true);
+        expect(h.state.liveTraces, hasLength(1), reason: '涂抹中画面上是这一笔的笔迹（fit=$fit）');
+        expect(h.state.liveTraces.single.color, tint);
+        expect(h.notifier.debugLiveSession, isNull);
+        final f1 = strokeCommitted(strokePrefix(s1, 14));
+        final pending = p.apply(docR, f1);
+        h.notifier.liveCommit(f1);
+        h.setDoc(pending);
+        await h.quiet(what: '提交（没有源点）');
+        // 文档里从松手起就有这一笔，画面上的文档也已经是它——但渲染里跳过了它：笔迹不能收
+        expect(identical(h.state.shownDoc, pending), isTrue);
+        expect(h.state.liveTraces, hasLength(1), reason: '源点还没有搜到：笔迹留着（fit=$fit）');
+        await h.expectShowsCurrent('S① 没有源点的一笔等于不在（fit=$fit）');
+        // 搜索期间别的编辑照常出画面，笔迹还在
+        final graded = pending.copyWith(develop: pending.develop.copyWith(exposure: pending.develop.exposure + 0.3));
+        h.setDoc(graded);
+        await h.quiet(what: '搜索期间改曝光');
+        expect(identical(h.state.shownDoc, graded), isTrue);
+        expect(h.state.liveTraces, hasLength(1), reason: '改了曝光：笔迹还在（fit=$fit）');
+        await h.expectShowsCurrent('S① 搜索期间改曝光（fit=$fit）');
+        // 源点写回：解析之后的结果上屏的那一次状态更新里收掉
+        final resolved = withOffset(graded, f1.id);
+        h.setDoc(resolved);
+        final sw = Stopwatch()..start();
+        while (!identical(h.state.shownDoc, resolved) && sw.elapsedMilliseconds < 30000) {
+          expect(h.state.liveTraces, hasLength(1), reason: '解析之后的结果还没上屏：笔迹还在（fit=$fit）');
+          await pumpFrame();
+          await Future<void>.delayed(const Duration(milliseconds: 4));
+        }
+        expect(h.state.liveTraces, isEmpty, reason: '解析之后的结果上屏：同一次更新里收掉（fit=$fit）');
+        await h.quiet(what: '源点写回');
+        await h.expectShowsCurrent('S① 源点写回之后（fit=$fit）');
+
+        // 第二、三笔连着画：各留各的笔迹；第二笔搜不到（从文档里去掉）→ 它的马上收，第三笔的还在
+        p = h.notifier.liveStart(intent);
+        final s2 = walk(62, fit ? 1.6 : zoom, id: 's_spot2');
+        await paint(h, s2, const [1, 5, 11], p, trace: true);
+        final f2 = strokeCommitted(strokePrefix(s2, 11));
+        final d2 = p.apply(resolved, f2);
+        h.notifier.liveCommit(f2);
+        h.setDoc(d2);
+        p = h.notifier.liveStart(intent);
+        final s3 = walk(63, fit ? 1.6 : zoom, center: const Offset(0.4, 0.6), id: 's_spot3');
+        await paint(h, s3, const [1, 5, 11], p, trace: true);
+        final f3 = strokeCommitted(strokePrefix(s3, 11));
+        final d3 = p.apply(d2, f3);
+        h.notifier.liveCommit(f3);
+        h.setDoc(d3);
+        await h.quiet(what: '两笔都提交了');
+        expect(h.state.liveTraces, hasLength(2), reason: '两笔各留各的笔迹（fit=$fit）');
+        final d3b = d3.removeRetouchStrokesWhere((s) => s.id == f2.id);
+        h.setDoc(d3b);
+        await pumpFrame();
+        expect(h.state.liveTraces, hasLength(1), reason: '搜不到的那一笔离开了文档：它的笔迹马上收掉（fit=$fit）');
+        // 第三笔被撤销：马上收掉
+        h.setDoc(resolved);
+        await pumpFrame();
+        expect(h.state.liveTraces, isEmpty, reason: '撤销：马上收掉（fit=$fit）');
+        await h.quiet(what: '撤销');
+        await h.expectShowsCurrent('S① 撤销之后（fit=$fit）');
+
+        // 放弃（待定的一笔、指针被取消）
+        p = h.notifier.liveStart(intent);
+        await paint(h, walk(64, fit ? 1.6 : zoom, id: 's_spot4'), const [1, 6], p, trace: true);
+        expect(h.state.liveTraces, hasLength(1));
+        h.notifier.liveCancel();
+        expect(h.state.liveTraces, isEmpty, reason: '放弃：马上撤掉（fit=$fit）');
+        // 搜索出错放弃的那一笔：由解析的那一侧叫着收掉
+        p = h.notifier.liveStart(intent);
+        final s5 = walk(65, fit ? 1.6 : zoom, id: 's_spot5');
+        await paint(h, s5, const [1, 6], p, trace: true);
+        final f5 = strokeCommitted(strokePrefix(s5, 6));
+        h.notifier.liveCommit(f5);
+        h.setDoc(p.apply(resolved, f5));
+        await h.quiet(what: '提交第五笔');
+        expect(h.state.liveTraces, hasLength(1));
+        h.notifier.dropKeptTrace(f5.id);
+        expect(h.state.liveTraces, isEmpty);
+        await h.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('R⑯ 松手时还没有真实结果：照常提交，笔迹留到画面上的文档包含这一笔修饰笔画；放弃马上撤掉', () async {
       addTearDown(() => LiveSession.debugBeforePrepare = null);

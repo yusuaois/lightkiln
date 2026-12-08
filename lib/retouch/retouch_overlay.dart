@@ -14,7 +14,6 @@ import '../core/registry/registry.dart';
 import '../input/pen_cursor_expiry.dart';
 import '../input/stroke_gestures.dart';
 import '../input/stroke_input_sampler.dart';
-import '../render/graph/v2/doc_executor.dart';
 import '../render/raster/live_stroke_raster.dart';
 import '../state/providers.dart';
 import 'retouch_runtime.dart' show healHaloForRadius;
@@ -407,8 +406,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     }
     final screen = sampler.displayOffsets;
     final before = ref.read(documentProvider).doc;
-    final committed = _commit(ref.read, widget.tool, strokeChain, sampler, ref.read(zoomScaleProvider));
-    if (committed != null && widget.tool == RetouchToolKind.spotHeal) _resolveSpotHeal(committed);
+    _commit(ref.read, widget.tool, strokeChain, sampler, ref.read(zoomScaleProvider));
     final after = ref.read(documentProvider).doc;
     if (after == null || identical(after, before)) {
       // 没有提交成（没有源、没有历史快照）：没有要等的画面
@@ -491,32 +489,6 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     return identical(read(documentProvider).doc, before) ? null : rs.id;
   }
 
-  /// 污点修复：提交后在这一笔下面的内容上选定源点，写回同一条历史（§3.1.8 resolveOnCommit，
-  /// §3.5.12「5c 提交时写回」）。以后渲染不再搜索，结果与去马赛克质量无关
-  Future<void> _resolveSpotHeal(NodeId strokeId) async {
-    final doc = ref.read(documentProvider).doc;
-    final shaders = ref.read(shaderRegistryProvider).value;
-    final image = ref.read(imageNotifierProvider).value;
-    if (doc == null || shaders == null || image == null) return;
-    try {
-      final resolved = await DocRenderExecutor(shaders).resolvePendingSpotHeals(
-        doc,
-        CanonicalSource(image.uiImage, doc.source),
-      );
-      RetouchStroke? found;
-      for (final s in resolved.retouchStrokes) {
-        if (s.id == strokeId) found = s;
-      }
-      final f = found;
-      if (f == null || !mounted) return;
-      ref.read(documentProvider.notifier).amend(
-        (d) => d.replaceRetouchStroke(strokeId, f),
-      );
-    } catch (e) {
-      debugPrint('[RetouchOverlay] spot heal resolve failed: $e');
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final doc = ref.watch(debouncedDocumentProvider);
@@ -539,7 +511,12 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _zoomSeen = zoom;
     // 修饰工具现在指着哪里（仿制：对齐之后；历史画笔：选了历史源）：预览区趁空闲把实时会话备好
     ref.watch(historyPanelProvider.select((s) => s.brushSource?.snapshotId));
-    _arm(readOnly ? null : retouchLiveIntent(ref.read, widget.tool, traceColor: _traceColor()));
+    // 污点修复没有可备的（不开会话，涂抹中只有笔迹）
+    _arm(
+      readOnly || widget.tool == RetouchToolKind.spotHeal
+          ? null
+          : retouchLiveIntent(ref.read, widget.tool, traceColor: _traceColor()),
+    );
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     final src = st.source;
     // 取样点：只有仿制 / 修复有（切到污点修复、历史画笔时不显示）；对齐之后跟着光标走（不按下时
@@ -609,10 +586,10 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   }
 }
 
-/// 修饰工具 [tool] 现在画一笔会落在哪里（阶段 7c）：只有涂抹中出真实结果的工具有——仿制、历史画笔（逐帧）、修复
-/// （不逐帧：`LiveBrushIntent.lags`，先出笔迹，结果算完一次换一次）；污点修复为 null（源点松手之后才搜）。也是
-/// null 的：仿制 / 修复还没有取样；取样之后的第一笔还没有落下（[first] 为 null，偏移要到落笔时才定：源 − 落点）；
-/// 历史画笔没有选历史源。
+/// 修饰工具 [tool] 现在画一笔会落在哪里（阶段 7c）：仿制、历史画笔（涂抹中逐帧出真实结果）、修复（不逐帧：
+/// `LiveBrushIntent.lags`，先出笔迹，结果算完一次换一次）、污点修复（`LiveBrushIntent.traceOnly`：不开会话，涂抹中
+/// 和源点搜到之前只有笔迹；提交的是没有源点的一笔）。为 null 的：仿制 / 修复还没有取样；取样之后的第一笔还没有
+/// 落下（[first] 为 null，偏移要到落笔时才定：源 − 落点）；历史画笔没有选历史源。
 ///
 /// 放法（`BrushStrokePlacement`，[local] 为 null）的 `apply` 把一笔包成修饰笔画追加到最后一个修饰层——取样偏移 /
 /// 快照、没有修饰层时新建的那一层的 id 都在这里定好，所以涂抹中每帧的画面与提交的是同一份文档。[first]：这一笔的
@@ -651,7 +628,9 @@ LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {V
       data = HistoryToolData(snapshotId: snap.snapshotId);
       key = ('retouch', tool.toolId, snap.snapshotId);
     case RetouchToolKind.spotHeal:
-      return null;
+      // 源点松手之后才搜（`SpotHealResolver`）：提交的是没有源点的一笔，涂抹中、搜到之前画面上是它的笔迹
+      data = SpotHealData.pending;
+      key = ('retouch', tool.toolId);
   }
   final source = snap;
   final layerId = NodeId.generate(NodeId.retouchLayer);
@@ -676,6 +655,7 @@ LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {V
     // 修复：结果依赖整笔的边界，不逐帧——先出笔迹，结果算完一次换一次
     lags: tool == RetouchToolKind.heal,
     retouchReach: reach,
+    traceOnly: tool == RetouchToolKind.spotHeal,
   );
 }
 

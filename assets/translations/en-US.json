@@ -570,6 +570,8 @@
   "healingHardness": "Hardness",
   "spotHealTitle": "Spot Heal",
   "spotHealHint": "Paint over defects; the tool auto-fills from surrounding area",
+  "spotHealNoSource": "Spot Heal found no suitable source nearby; the stroke was removed",
+  "spotHealFailed": "Spot Heal could not finish this stroke; it will be tried again when the photo is reopened",
   "spotHealRadius": "Radius",
   "spotHealHardness": "Hardness",
   "dodgeBurnTitle": "Dodge & Burn",

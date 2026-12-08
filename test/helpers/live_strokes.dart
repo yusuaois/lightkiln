@@ -102,6 +102,18 @@ BrushStrokePlacement placeHeal(Vec2 offset) => BrushStrokePlacement(
   ),
 );
 
+/// 把一笔作为还没有源点的污点修复追加到最后一个修饰层——与 `retouchLiveIntent` 给污点修复的放法同一种改法
+/// （预览区那一侧另带 `LiveBrushIntent.traceOnly`：不开会话，只出笔迹）
+BrushStrokePlacement placeSpot() => BrushStrokePlacement(
+  local: null,
+  labelKeys: const ['spotHealTitle'],
+  key: ('retouch', 'spotHeal'),
+  apply: (d, s) => d.appendRetouchStroke(
+    RetouchStroke(stroke: s, toolId: 'spotHeal', toolVersion: 1, data: SpotHealData.pending),
+    newLayerId: const NodeId('r_live'),
+  ),
+);
+
 /// 把一笔作为历史画笔笔画追加进去，读快照 [id]；[snapshot] 不为 null 而文档里还没有这个快照时一起写进去
 BrushStrokePlacement placeHistory(NodeId id, {HistorySnapshot? snapshot}) => BrushStrokePlacement(
   local: null,

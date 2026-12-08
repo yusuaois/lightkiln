@@ -437,6 +437,18 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
   }
 
   void _setupListeners(WidgetRef ref) {
+    // 污点修复的源点（搜索、写回）：这个页面在的时候一直开着；它要告诉用户的事走提示条
+    ref.listen(spotHealResolverProvider, (_, _) {});
+    ref.listen(editNoticesProvider, (prev, next) {
+      final notice = next.value;
+      if (notice == null || !mounted) return;
+      _snack(
+        tr(switch (notice.kind) {
+          EditNoticeKind.spotHealNoSource => 'spotHealNoSource',
+          EditNoticeKind.spotHealFailed => 'spotHealFailed',
+        }),
+      );
+    });
     ref.listen(sidecarNoticesProvider, (prev, next) {
       final notice = next.value;
       if (notice == null || !mounted) return;

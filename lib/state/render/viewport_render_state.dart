@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
 import '../../core/geometry/view_transform.dart';
+import '../../core/registry/retouch_tools.dart';
 import '../../render/gpu_warmup.dart';
 import '../../render/graph/intermediate_format.dart' show isRasterizationFailure;
 import '../../render/graph/shader_registry.dart';
@@ -45,7 +46,19 @@ class LiveBrushIntent {
   /// `retouchReach`）：修复的膜要读笔画外面一圈，检查点备在外扩这么多的范围上。别的工具是 0
   final double retouchReach;
 
-  const LiveBrushIntent(this.placement, {this.mask, this.traceColor, this.lags = false, this.retouchReach = 0});
+  /// 这一笔涂抹中没有真实结果可出（污点修复：源点松手之后才搜）：不开实时会话，从落笔到松手画面上是它的笔迹；
+  /// 松手之后笔迹留着，到画面上的文档**画出**这一笔（源点搜到、写回之后的那一次渲染上屏），或者这一笔离开文档
+  /// （搜不到源点被撤掉、撤销）
+  final bool traceOnly;
+
+  const LiveBrushIntent(
+    this.placement, {
+    this.mask,
+    this.traceColor,
+    this.lags = false,
+    this.retouchReach = 0,
+    this.traceOnly = false,
+  });
 }
 
 /// 蒙版提示的那一张整图（7d 之前它由局部调整的 overlay 自己渲染：`DocPurpose.maskView`，整图）
@@ -785,10 +798,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final t = tiles ?? state.tiles;
     final c = complete ?? state.complete;
     final shown = _shown(bd, t);
-    // 松手时留着的笔迹：画面上的文档包含了那一笔就撤掉（同一次状态更新里）
+    // 松手时留着的笔迹：画面上的文档画出了那一笔就撤掉（同一次状态更新里）。还没有源点的污点修复在文档里、
+    // 但不在画面里（渲染跳过它）：它的笔迹留到源点写回之后的那一次渲染上屏
     if (_keptTraces.isNotEmpty && shown != null) {
       for (final k in [..._keptTraces]) {
-        if (_docHasStroke(shown, k.stroke)) {
+        if (_docRendersStroke(shown, k.stroke)) {
           _keptTraces.remove(k);
         }
       }
@@ -822,6 +836,26 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (l.strokes.any((s) => s.id == id)) return true;
     }
     return false;
+  }
+
+  /// [d] 的渲染里有没有 id 为 [id] 的笔画：在文档里（[_docHasStroke]），而且不是还没有源点的污点修复
+  /// （`SpotHealData.pending`：渲染图里跳过，等搜到源点写回）
+  static bool _docRendersStroke(EditDocument d, NodeId id) {
+    for (final l in d.retouch.layers) {
+      for (final s in l.strokes) {
+        if (s.id != id) continue;
+        return !(s is RetouchStroke && s.data is SpotHealData && (s.data as SpotHealData).isPending);
+      }
+    }
+    return _docHasStroke(d, id);
+  }
+
+  /// 笔画 [stroke] 留着的笔迹撤掉（它不会画出来了：污点修复的搜索出错、放弃了）
+  void dropKeptTrace(NodeId stroke) {
+    if (_disposed) return;
+    final n = _keptTraces.length;
+    _keptTraces.removeWhere((k) => k.stroke == stroke);
+    if (_keptTraces.length != n) _set();
   }
 
   /// 留着的笔迹都撤掉
@@ -1812,7 +1846,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   void liveUpdate(Stroke stroke, {List<ui.Offset>? display, double? displayWidth}) {
     if (_disposed || _strokeIntent == null) return;
     _holdLiveLane();
-    _liveStroke = stroke;
+    // 只出笔迹的一笔（污点修复）没有会话要更新：不排会话的那一帧，笔迹照常每帧跟上（[_queueTrace]）
+    final traceOnly = _strokeIntent!.traceOnly;
+    if (!traceOnly) _liveStroke = stroke;
     _lastLiveStroke = stroke;
     _idleReplays = 0;
     if (display != null && displayWidth != null) {
@@ -1827,7 +1863,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       );
       _queueTrace();
     }
-    _queueLiveFrame();
+    if (!traceOnly) _queueLiveFrame();
   }
 
   /// 这一笔的笔迹按最新的点更新（每帧一次，帧开始时）。不经过 [_liveFrame]：没有会话（上一笔还在晋升、会话开不了）
@@ -2184,7 +2220,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 到目前为止的整笔再算一次（另开了会话之后）
   void _replayLive() {
     final last = _lastLiveStroke;
-    if (last == null) return;
+    // 只出笔迹的一笔没有会话可重算
+    if (last == null || (_strokeIntent?.traceOnly ?? false)) return;
     _liveStroke = last;
     _queueLiveFrame();
   }
@@ -2601,7 +2638,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   _LiveSpec? _liveSpec(LiveBrushIntent intent, {required bool settledOnly}) {
     final doc = ref.read(debouncedDocumentProvider);
     final shaders = ref.read(shaderRegistryProvider).value;
-    if (doc == null || shaders == null || _comparing()) return null;
+    // 只出笔迹的一笔（污点修复）不开会话
+    if (doc == null || shaders == null || _comparing() || intent.traceOnly) return null;
     if (settledOnly && ref.read(isUserDraggingSliderProvider)) return null;
     final key = <Object?>[doc, intent.placement.key];
     // 源图有没有全尺寸的像素：像素挂在同一张图上（句柄、源图身份都不变），而会话的检查点、每帧的补丁是按开它时的

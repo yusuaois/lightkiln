@@ -1,0 +1,542 @@
+// 污点修复的源点：搜索和写回（阶段 7c）。经真的 `DocumentNotifier`、真的 `SpotHealResolver`、真的执行器和搜索。
+//
+// 没有源点的污点修复在渲染里是跳过的，所以写回丢了就是一条永远看不见的笔画。这里逐条钉「写回不能丢」：
+// ① 搜索回来时事务开着 → 事务提交后源点写进文档；事务放弃时同样；只读时留着、解除之后写进去；
+// ② 搜索途中这一笔被撤销 → 结果丢掉，文档不变；重做之后重新解析；
+// ③ 带着没有源点的笔画的文档写成 sidecar 再读回来（搜索途中应用被关掉）→ 打开后自动解析、写回、存盘；
+// ④ 导出带着没有源点的笔画的文档 ≡ 解析之后的文档的导出，逐位；
+// ⑤ 搜不到合适的源点 → 提示一次；文档里没有这一笔；历史里没有任何一条带着它；搜索期间做的另一次编辑还在、
+//    能撤销 / 重做；
+// ⑥ 连着画三笔：各自解析，按画的顺序，后面的一笔在前面的结果之上搜；
+// ⑦ 搜索途中切到别的照片再切回来：不丢；
+// ⑧ 渲染：带着没有源点的一笔的文档 ≡ 去掉那一笔的文档（键也相同）；解析之后的文档带着搜索留下的缓存渲染 ≡
+//    不带缓存从头渲染，逐位（基层和 tile）；写回之后历史里加这一笔的那一条也有源点（撤销回去不用再搜）；
+// ⑨ 搜索在途（停在检查点上让路）时，同一个执行器、同一个缓存上另一次渲染（改了曝光的、带着这一笔的文档）照常
+//    做完；放开之后搜索接着做完，选到的与不被打断时相同。原来每个渲染的开头都要先等搜索。
+//    （overlay 卸载之后照样写回：`retouch_live_stroke_test` ⑧。）
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/render/export/exporter.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+
+import 'helpers/doc_v2_samples.dart';
+import 'helpers/render_helpers.dart';
+
+const _w = 480, _h = 360;
+
+class _Grid extends Notifier<SourceInfo> {
+  @override
+  SourceInfo build() => sourceOf(_w, _h);
+  void set(SourceInfo v) => state = v;
+}
+
+final _gridProvider = NotifierProvider<_Grid, SourceInfo>(_Grid.new);
+
+class _Image extends Notifier<ui.Image?> {
+  @override
+  ui.Image? build() => null;
+  void set(ui.Image? v) => state = v;
+}
+
+final _imageProvider = NotifierProvider<_Image, ui.Image?>(_Image.new);
+
+Future<Uint8List> _bytes(ui.Image img) async =>
+    (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+
+RetouchStroke _spot(String id, List<Vec2> pts, {double radius = 6}) => RetouchStroke(
+  stroke: strokeOf(id, pts, radius: radius, hardness: 0.6),
+  toolId: 'spotHeal',
+  toolVersion: 1,
+  data: SpotHealData.pending,
+);
+
+EditDocument Function(EditDocument) _exposure(double v) =>
+    (d) => d.copyWith(develop: d.develop.copyWith(exposure: v));
+
+void main() {
+  late ShaderRegistry shaders;
+  late ui.Image image, small;
+  late ProviderContainer c;
+  late Directory dir;
+  late StreamSubscription<EditNotice> noticeSub;
+  final notices = <EditNoticeKind>[];
+  final searched = <(NodeId, Vec2?)>[];
+  Completer<void>? gate;
+
+  setUpAll(() async {
+    shaders = await loadShaderRegistry();
+    image = await photoLikeSource(_w, _h, seed: 5, sensorNoise: 3);
+    small = await photoLikeSource(64, 48, seed: 7, sensorNoise: 3);
+  });
+
+  tearDownAll(() {
+    image.dispose();
+    small.dispose();
+  });
+
+  ProviderContainer container({bool sidecar = false}) {
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': sidecar});
+    final container = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith(
+          (ref) => ref.watch(activeShotPathProvider) == null ? null : ref.watch(_gridProvider),
+        ),
+        previewSourceProvider.overrideWith((ref) => ref.watch(_imageProvider)),
+        shaderRegistryProvider.overrideWith((ref) => shaders),
+      ],
+    );
+    container.listen(documentProvider, (_, _) {});
+    container.listen(spotHealResolverProvider, (_, _) {});
+    final r = container.read(spotHealResolverProvider.notifier);
+    r.debugOnSearched = (id, o) => searched.add((id, o));
+    r.debugBeforeSearch = (_) => gate?.future ?? Future.value();
+    return container;
+  }
+
+  setUp(() async {
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => sourceOf(_w, _h);
+    dir = Directory.systemTemp.createTempSync('e4pix_spot_');
+    notices.clear();
+    searched.clear();
+    gate = null;
+    noticeSub = EditNotices.stream.listen((n) => notices.add(n.kind));
+    c = container();
+    await c.read(shaderRegistryProvider.future);
+  });
+
+  tearDown(() async {
+    if (gate != null && !gate!.isCompleted) gate!.complete();
+    await noticeSub.cancel();
+    c.dispose();
+    SourceProbe.debugOverride = null;
+    // 产品里不等的后台工作（换图时预读 LUT）可能还在建目录：等一下再删
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException catch (_) {}
+  });
+
+  DocumentNotifier docs() => c.read(documentProvider.notifier);
+  DocumentState st() => c.read(documentProvider);
+  EditDocument doc() => st().doc!;
+  SpotHealResolveState rs() => c.read(spotHealResolverProvider);
+
+  Future<String> open(String name, {ui.Image? img}) async {
+    final path = p.join(dir.path, name);
+    File(path).writeAsBytesSync([0, 1, 2, 3]);
+    await c.read(shotsNotifierProvider.notifier).addFiles([path]);
+    c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(path)!);
+    c.read(_imageProvider.notifier).set(img ?? image);
+    await Future<void>.delayed(Duration.zero);
+    expect(st().path, path);
+    if (st().doc == null) docs().applyLoaded(EditDocument(source: c.read(_gridProvider)));
+    return path;
+  }
+
+  Future<void> until(bool Function() done, {int seconds = 30, String? what}) async {
+    final sw = Stopwatch()..start();
+    while (!done()) {
+      if (sw.elapsed.inSeconds >= seconds) fail('等了 $seconds 秒：${what ?? '条件没有成立'}');
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
+  /// 微任务和零延时的事件走完（搜索的结果到写回之间隔着一拍）
+  Future<void> settle() async {
+    for (var i = 0; i < 4; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
+
+  SpotHealData dataOf(EditDocument d, String id) =>
+      d.retouchStrokes.firstWhere((s) => s.id == NodeId(id)).data as SpotHealData;
+  bool has(EditDocument d, String id) => d.retouchStrokes.any((s) => s.id == NodeId(id));
+  bool resolved(String id) => has(doc(), id) && !dataOf(doc(), id).isPending;
+
+  void draw(RetouchStroke s) => docs().apply((d) => d.appendRetouchStroke(s), labelKeys: const ['spotHealTitle']);
+
+  test('画一笔 → 搜到源点、写进当前文档和加它的那一条历史；不多一条历史', () async {
+    await open('a.jpg');
+    draw(_spot('s_1', const [Vec2(240, 180), Vec2(250, 186)]));
+    expect(dataOf(doc(), 's_1').isPending, isTrue);
+    final entries = st().history.length;
+    await until(() => resolved('s_1'), what: '源点写回');
+    expect(searched, hasLength(1));
+    expect(dataOf(doc(), 's_1').offset, searched.single.$2);
+    expect(st().history.length, entries);
+    expect(identical(st().history[st().index].doc, doc()), isTrue);
+    expect(notices, isEmpty);
+    await settle();
+    expect(rs().idle, isTrue);
+    // 撤销、重做：重做回来的就是有源点的那一份，不再搜
+    docs().undo();
+    expect(has(doc(), 's_1'), isFalse);
+    docs().redo();
+    expect(resolved('s_1'), isTrue);
+    await settle();
+    expect(searched, hasLength(1));
+  });
+
+  group('① 搜索回来时不能写', () {
+    for (final end in ['提交', '放弃']) {
+      test('事务开着（拖着滑块）→ 事务$end之后源点写进文档', () async {
+        await open('a.jpg');
+        gate = Completer<void>();
+        draw(_spot('s_1', const [Vec2(240, 180)]));
+        await settle();
+        docs().begin(labelKeys: const ['exposure']);
+        docs().preview(_exposure(0.7));
+        gate!.complete();
+        await until(() => searched.isNotEmpty, what: '搜索回来');
+        await settle();
+        expect(searched.single.$2, isNotNull);
+        expect(st().inTransaction, isTrue);
+        expect(dataOf(doc(), 's_1').isPending, isTrue, reason: '事务开着：还不能写');
+        expect(rs().waiting, 1, reason: '结果留着');
+        end == '提交' ? docs().commit() : docs().cancel();
+        await settle();
+        expect(resolved('s_1'), isTrue, reason: '事务结束之后写进去');
+        expect(dataOf(doc(), 's_1').offset, searched.single.$2);
+        expect(doc().develop.exposure, end == '提交' ? 0.7 : 0.0);
+        expect(rs().idle, isTrue);
+        // 每一条带着这一笔的历史都有源点
+        for (final e in st().history) {
+          if (has(e.doc, 's_1')) expect(dataOf(e.doc, 's_1').isPending, isFalse);
+        }
+        expect(searched, hasLength(1), reason: '只搜了一次');
+      });
+    }
+
+    test('只读（记的网格与这张图对不上）→ 解除之后写进去', () async {
+      await open('a.jpg');
+      gate = Completer<void>();
+      draw(_spot('s_1', const [Vec2(240, 180)]));
+      await settle();
+      c.read(_gridProvider.notifier).set(sourceOf(_w * 2, _h * 2));
+      await settle();
+      expect(st().readOnly, isTrue);
+      gate!.complete();
+      await until(() => searched.isNotEmpty, what: '搜索回来');
+      await settle();
+      expect(dataOf(doc(), 's_1').isPending, isTrue, reason: '只读：还不能写');
+      expect(rs().waiting, 1);
+      c.read(_gridProvider.notifier).set(sourceOf(_w, _h));
+      await settle();
+      expect(st().readOnly, isFalse);
+      expect(resolved('s_1'), isTrue);
+      expect(dataOf(doc(), 's_1').offset, searched.single.$2);
+    });
+  });
+
+  test('② 搜索途中这一笔被撤销 → 结果丢掉，文档不变；重做之后重新解析', () async {
+    await open('a.jpg');
+    gate = Completer<void>();
+    draw(_spot('s_1', const [Vec2(240, 180)]));
+    await settle();
+    docs().undo();
+    final undone = doc();
+    expect(has(undone, 's_1'), isFalse);
+    gate!.complete();
+    await until(() => searched.isNotEmpty, what: '搜索回来');
+    await settle();
+    expect(identical(doc(), undone), isTrue, reason: '撤销之后文档不变');
+    expect(rs().idle, isTrue, reason: '结果丢掉了');
+    expect(dataOf(st().history.last.doc, 's_1').isPending, isTrue);
+    docs().redo();
+    await until(() => resolved('s_1'), what: '重做之后重新解析');
+    expect(searched, hasLength(2));
+    expect(searched[1].$2, searched[0].$2);
+  });
+
+  test('③ 带着没有源点的笔画的文档存盘、再打开 → 自动解析、写回、存盘', () async {
+    c.dispose();
+    c = container(sidecar: true);
+    await c.read(shaderRegistryProvider.future);
+    final path = await open('a.jpg');
+    // 搜索一直不回来（应用在搜索途中被关掉）
+    gate = Completer<void>();
+    draw(_spot('s_1', const [Vec2(240, 180), Vec2(246, 188)]));
+    await c.read(sidecarSyncProvider.notifier).settle();
+    final sidecar = File(SidecarService.sidecarPath(path));
+    expect(sidecar.existsSync(), isTrue);
+    expect(sidecar.readAsStringSync(), contains('"pending"'));
+    c.dispose();
+    gate = null;
+    searched.clear();
+
+    c = container(sidecar: true);
+    await c.read(shaderRegistryProvider.future);
+    await c.read(shotsNotifierProvider.notifier).addFiles([path]);
+    c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(path)!);
+    c.read(_imageProvider.notifier).set(image);
+    await until(() => st().doc != null && has(doc(), 's_1'), what: '读回 sidecar');
+    await until(() => resolved('s_1'), what: '打开之后自动解析');
+    expect(searched, hasLength(1));
+    await c.read(sidecarSyncProvider.notifier).settle();
+    expect(sidecar.readAsStringSync(), isNot(contains('"pending"')));
+    expect(sidecar.readAsStringSync(), contains('"resolved"'));
+  });
+
+  test('④ 导出带着没有源点的笔画的文档 ≡ 解析之后的文档的导出，逐位', () async {
+    final src = sourceOf(_w, _h);
+    final pendingDoc = EditDocument(
+      source: src,
+      develop: const DevelopParams(exposure: 0.3),
+      retouch: RetouchStack(
+        layers: [
+          RetouchLayer(
+            id: const NodeId('r'),
+            strokes: [
+              _spot('s_1', const [Vec2(200, 150), Vec2(212, 160)]),
+              _spot('s_2', const [Vec2(206, 156)], radius: 9),
+              _spot('s_3', const [Vec2(330, 240)], radius: 4),
+            ],
+          ),
+        ],
+      ),
+    );
+    final source = CanonicalSource(image, src);
+    final res = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pendingDoc, source);
+    expect(res.notFound, isEmpty);
+    expect(res.document.retouchStrokes.every((s) => !(s.data as SpotHealData).isPending), isTrue);
+    final a = await Exporter.renderPixels(shaders: shaders, document: pendingDoc, source: source);
+    final b = await Exporter.renderPixels(shaders: shaders, document: res.document, source: source);
+    final none = await Exporter.renderPixels(
+      shaders: shaders,
+      document: pendingDoc.copyWith(retouch: const RetouchStack()),
+      source: source,
+    );
+    try {
+      // ignore: invalid_use_of_visible_for_testing_member
+      expect(Exporter.debugLastUnresolvedSpotHeals, 0);
+      final pa = a.pixels.bytes, pb = b.pixels.bytes, pn = none.pixels.bytes;
+      var diff = 0, effect = 0;
+      for (var i = 0; i < pa.length; i++) {
+        if (pa[i] != pb[i]) diff++;
+        if (pa[i] != pn[i]) effect++;
+      }
+      expect(diff, 0, reason: '导出带着没有源点的笔画的文档，与解析之后的文档的导出有 $diff 个字节不同');
+      expect(effect, greaterThan(100), reason: '这几笔没有被跳过');
+    } finally {
+      a.pixels.dispose();
+      b.pixels.dispose();
+      none.pixels.dispose();
+    }
+  });
+
+  test('⑤ 搜不到合适的源点 → 提示一次，这一笔从文档和每一条历史里去掉，期间的另一次编辑还在', () async {
+    // 一张很小的图上一笔几乎占满的污点修复：没有一个候选位置放得下
+    SourceProbe.debugOverride = (_) async => sourceOf(64, 48);
+    c.read(_gridProvider.notifier).set(sourceOf(64, 48));
+    await open('tiny.jpg', img: small);
+    expect(doc().source.width, 64);
+    docs().apply(_exposure(0.2), labelKeys: const ['exposure']);
+    gate = Completer<void>();
+    draw(_spot('s_1', const [Vec2(10, 24), Vec2(54, 24)], radius: 14));
+    expect(doc().retouch.layers, hasLength(1));
+    await settle();
+    // 搜索期间：改一次曝光、画一笔仿制
+    docs().apply(_exposure(0.9), labelKeys: const ['exposure']);
+    docs().apply(
+      (d) => d.appendRetouchStroke(
+        RetouchStroke(
+          stroke: strokeOf('s_c1', const [Vec2(20, 20)], radius: 3),
+          toolId: 'clone',
+          toolVersion: 1,
+          data: const OffsetToolData(Vec2(8, 4)),
+        ),
+      ),
+      labelKeys: const ['cloneTitle'],
+    );
+    final before = st().history.length;
+    gate!.complete();
+    await until(() => searched.isNotEmpty, what: '搜索回来');
+    expect(searched.single.$2, isNull);
+    await settle();
+    expect(notices, [EditNoticeKind.spotHealNoSource]);
+    expect(has(doc(), 's_1'), isFalse);
+    expect(has(doc(), 's_c1'), isTrue);
+    expect(doc().develop.exposure, 0.9);
+    for (final e in st().history) {
+      expect(has(e.doc, 's_1'), isFalse, reason: '历史里不留这条无效的笔画');
+    }
+    expect(st().history.length, before - 1, reason: '加这一笔的那一条历史没有了');
+    expect(st().index, st().history.length - 1);
+    // 其余的编辑能撤销 / 重做：仿制 ← 曝光 0.9 ← 曝光 0.2 ← 打开
+    docs().undo();
+    expect(has(doc(), 's_c1'), isFalse);
+    expect(doc().develop.exposure, 0.9);
+    docs().undo();
+    expect(doc().develop.exposure, 0.2);
+    expect(doc().retouch.layers, isEmpty, reason: '连同这一笔一起建的那一层也回去了');
+    docs().undo();
+    expect(doc().develop.exposure, 0.0);
+    docs().redo();
+    docs().redo();
+    docs().redo();
+    expect(has(doc(), 's_c1'), isTrue);
+    expect(doc().develop.exposure, 0.9);
+    await settle();
+    expect(notices, hasLength(1), reason: '只提示一次');
+    expect(rs().idle, isTrue);
+  });
+
+  test('⑥ 连着画三笔：各自解析，按画的顺序；后面的一笔在前面的结果之上搜', () async {
+    await open('a.jpg');
+    gate = Completer<void>();
+    draw(_spot('s_1', const [Vec2(200, 150), Vec2(212, 160)]));
+    draw(_spot('s_2', const [Vec2(206, 156)], radius: 9));
+    draw(_spot('s_3', const [Vec2(330, 240)], radius: 4));
+    gate!.complete();
+    await until(() => resolved('s_1') && resolved('s_2') && resolved('s_3'), what: '三笔都解析');
+    expect([for (final s in searched) s.$1.value], ['s_1', 's_2', 's_3']);
+    // 与一次按文档顺序逐笔解析的结果相同
+    final pendingDoc = doc().copyWith(
+      retouch: RetouchStack(
+        layers: [
+          for (final l in doc().retouch.layers)
+            l.copyWith(
+              strokes: [
+                for (final s in l.strokes)
+                  if (s is RetouchStroke)
+                    RetouchStroke(stroke: s.stroke, toolId: s.toolId, toolVersion: s.toolVersion, data: SpotHealData.pending)
+                  else
+                    s,
+              ],
+            ),
+        ],
+      ),
+    );
+    final want = await DocRenderExecutor(shaders).resolvePendingSpotHeals(pendingDoc, CanonicalSource(image, doc().source));
+    for (final id in ['s_1', 's_2', 's_3']) {
+      expect(dataOf(doc(), id).offset, dataOf(want.document, id).offset, reason: id);
+    }
+    // 三笔各自那一条历史：到那一步为止的笔画都有源点
+    for (final e in st().history) {
+      for (final s in e.doc.retouchStrokes) {
+        expect((s.data as SpotHealData).isPending, isFalse);
+      }
+    }
+  });
+
+  test('⑦ 搜索途中切到别的照片再切回来：不丢', () async {
+    final a = await open('a.jpg');
+    gate = Completer<void>();
+    draw(_spot('s_1', const [Vec2(240, 180)]));
+    await settle();
+    await open('b.jpg');
+    expect(st().path, isNot(a));
+    gate!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await settle();
+    // 另一张图的文档没有被写进别人的源点
+    expect(doc().retouchStrokes, isEmpty);
+    c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(a)!);
+    await settle();
+    expect(st().path, a);
+    expect(has(doc(), 's_1'), isTrue);
+    await until(() => resolved('s_1'), what: '切回来之后解析');
+  });
+
+  test('⑨ 搜索停在检查点上时，同一个缓存上改了曝光的渲染照常做完；放开之后搜索做完，选到的相同', () async {
+    final src = sourceOf(_w, _h);
+    final spot = _spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]);
+    final d = EditDocument(
+      source: src,
+      retouch: RetouchStack(layers: [RetouchLayer(id: const NodeId('r'), strokes: [spot])]),
+    );
+    final source = CanonicalSource(image, src);
+    final want = await DocRenderExecutor(shaders).searchSpotHeal(d, spot.id, source);
+    expect(want, isNotNull);
+    final ex = DocRenderExecutor(shaders, cache: c.read(renderCacheProvider));
+    final gate = Completer<void>();
+    var paused = 0;
+    var searchDone = false;
+    final search = ex.searchSpotHeal(
+      d,
+      spot.id,
+      source,
+      pause: () {
+        if (gate.isCompleted) return null;
+        paused++;
+        return gate.future;
+      },
+    )..then((_) => searchDone = true);
+    await until(() => paused > 0, what: '搜索停在检查点上');
+    final graded = d.copyWith(develop: d.develop.copyWith(exposure: 0.6));
+    final r = await ex.render(
+      DocRenderRequest(document: graded, purpose: DocPurpose.viewport, source: source, outputLod: 0),
+    );
+    r.dispose();
+    expect(searchDone, isFalse, reason: '渲染做完时搜索还停在检查点上');
+    gate.complete();
+    expect(await search, want, reason: '被打断过的搜索选到的不同');
+  });
+
+  test('⑧ 渲染：没有源点的一笔等于不在；解析之后带缓存 ≡ 从头渲染（基层和 tile）', () async {
+    await open('a.jpg');
+    gate = Completer<void>();
+    docs().apply(_exposure(0.4), labelKeys: const ['exposure']);
+    final without = doc();
+    draw(_spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]));
+    final pendingDoc = doc();
+    final source = CanonicalSource(image, pendingDoc.source);
+    DocRenderRequest req(EditDocument d) =>
+        DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: source, outputLod: 0);
+    Future<Uint8List> render(DocRenderExecutor ex, EditDocument d) async {
+      final r = await ex.render(req(d));
+      try {
+        return await _bytes(r.image);
+      } finally {
+        r.dispose();
+      }
+    }
+
+    Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor ex, EditDocument d) async {
+      final layer = TileLayer.output(d.chain.outputSize, 0);
+      final out = <TileId, Future<Uint8List>>{};
+      await ex.renderTiles(req(d), layer.tiles, (id, img) {
+        out[id] = _bytes(img).whenComplete(img.dispose);
+      });
+      return {for (final e in out.entries) e.key: await e.value};
+    }
+
+    // 没有源点的一笔：键和像素都与去掉它的文档相同
+    final cold = DocRenderExecutor(shaders);
+    // ignore: invalid_use_of_visible_for_testing_member
+    expect(cold.debugKeys(req(pendingDoc)), cold.debugKeys(req(without)));
+    expect(await render(cold, pendingDoc), await render(cold, without));
+
+    gate!.complete();
+    await until(() => resolved('s_1'), what: '源点写回');
+    final resolvedDoc = doc();
+    final cached = DocRenderExecutor(shaders, cache: c.read(renderCacheProvider));
+    final base = await render(cached, resolvedDoc);
+    final ref = await render(DocRenderExecutor(shaders), resolvedDoc);
+    expect(base, ref, reason: '解析之后带着搜索留下的缓存渲染，与从头渲染不同');
+    expect(base, isNot(await render(cold, without)), reason: '这一笔画出来了');
+    final tc = await tiles(cached, resolvedDoc), tr = await tiles(DocRenderExecutor(shaders), resolvedDoc);
+    expect(tc.keys.toSet(), tr.keys.toSet());
+    for (final id in tr.keys) {
+      expect(tc[id], tr[id], reason: 'tile $id');
+    }
+  });
+}

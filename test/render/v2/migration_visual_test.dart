@@ -143,9 +143,16 @@ void main() {
   });
 
   Future<Rgba8> renderV2(EditDocument doc, {ui.Image? src}) async {
+    // v1 迁移来的污点修复没有源点，渲染里是跳过的（阶段 7c 起渲染不再现搜）：先搜出来（界面上由 SpotHealResolver
+    // 做、写回文档；导出自己先解析），画的是解析之后的文档
+    final resolved = await DocRenderExecutor(shaders).resolvePendingSpotHeals(
+      doc,
+      CanonicalSource(src ?? source, kFixtureSource),
+    );
+    expect(resolved.notFound, isEmpty);
     final r = await DocRenderExecutor(shaders).render(
       DocRenderRequest(
-        document: doc,
+        document: resolved.document,
         purpose: DocPurpose.viewport,
         source: CanonicalSource(src ?? source, kFixtureSource),
         outputLod: 0,

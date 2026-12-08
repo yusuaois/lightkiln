@@ -1,3 +1,5 @@
+import 'dart:developer' show Timeline;
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -808,9 +810,19 @@ class DocRenderExecutor {
       final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
       // 影响像素的请求属性照传（`DocRenderRequest` 的说明：要么进键，要么由父请求传给子请求）。源图用上面那个
       // 执行状态定下来的那一份：两个执行状态对「有没有全尺寸的像素」是同一个答案
+      final probed = apply(req.document, probe);
+      // 污点修复的源点松手之后才搜（S12）：涂抹中没有结果可出，不开会话。这样的一笔没有源点、不在渲染图里
+      // （`RetouchToolRuntime.canRender`），所以在文档里认，不在图里认
+      for (final s in probed.retouchStrokes) {
+        if (s.id != probeId) continue;
+        final rt = retouchRuntimeFor(s.toolId);
+        if (rt != null && rt.hasMembranes && s.data is! OffsetToolData) {
+          throw UnsupportedError('${rt.toolId} 不走实时会话');
+        }
+      }
       live = await _prepare(
         DocRenderRequest(
-          document: apply(req.document, probe),
+          document: probed,
           purpose: req.purpose,
           source: base.run.source,
           outputLod: req.outputLod,
@@ -1198,7 +1210,9 @@ class DocRenderExecutor {
     final EditDocument doc;
     final _Prepared p;
     try {
-      doc = await resolvePendingSpotHeals(spec.document(req.document), source);
+      // 还没有源点的污点修复不在这里搜（阶段 7c）：它不进渲染图（`RetouchToolRuntime.canRender`），画面上等于没有这一笔，
+      // 搜到之后写回文档才画出来。以前每个渲染都先等搜索
+      doc = spec.document(req.document);
       p = _plan(req, doc, source: source, cache: cache, batched: batched, priority: priority);
     } finally {
       early?.release();
@@ -1222,7 +1236,7 @@ class DocRenderExecutor {
   }
 
   /// [_prepare] 里不碰 GPU 的那一部分：建图、定 LOD 和规范层、建这次渲染的执行状态。[doc] 是这个用途实际
-  /// 渲染的文档（污点修复的源点已经解析）。[source]：[_prepare] 定下来的那一份源图（不给时在这里定）
+  /// 渲染的文档。[source]：[_prepare] 定下来的那一份源图（不给时在这里定）
   _Prepared _plan(
     DocRenderRequest req,
     EditDocument doc, {
@@ -1355,104 +1369,187 @@ class DocRenderExecutor {
 
   // ── 污点修复的自动选源（resolveOnCommit）──
 
-  /// 已解析的污点修复：按笔画对象 + 源图身份 + 手里有没有全尺寸记忆（同一个进程里同一笔只搜索一次）。
-  ///
-  /// 「有没有全尺寸」要在里面（阶段 6 审查的收尾，第 4 项）：源图身份不随全尺寸的像素到没到而变
-  /// （[CanonicalSource.identity]），而搜索用的规范层可以比 [CanonicalSource.image] 细（半径 8 px 以内的笔画在
-  /// 全尺寸上搜）——没有像素时只能把那张图放大，带降噪时做法也不同。像素到了之后要按真的像素重新搜，
-  /// 不然这一笔的源点停在「放大的预览」选出来的那个，与一开始就有像素的渲染不同
-  static final _resolved = Expando<Map<int, SpotHealData>>('spotHealResolved');
+  /// 打分（[searchSpotHealOffset]）放进 isolate（默认）。测试里假时钟的区域（`testWidgets`）等不到真的 isolate：
+  /// 关掉之后在调用的地方同步算，结果相同
+  static bool spotScoreInIsolate = true;
 
-  static int _spotMemoKey(CanonicalSource source) {
-    final img = source.image;
-    final full =
-        source.pixels != null || (img != null && img.width == source.info.width && img.height == source.info.height);
-    return contentKey(['spotHealSource', source.identity, full]);
-  }
+  /// 性能脚本、测试：最近几次搜索各段的时间（毫秒）和尺寸
+  @visibleForTesting
+  static final debugSpotSearches = <Map<String, Object?>>[];
 
-  /// 还没有源点（pending）的污点修复笔画（v1 迁移来的、刚画的）：在这一笔下面的 retouched 图上
-  /// 搜索（§3.1.8 resolveOnCommit）。渲染时调用一次（结果只用于这次渲染）；5c 起修饰工具在提交后
-  /// 也调用它，把选定的源点写回文档（之后的渲染不再搜索）。搜索分辨率只由笔画半径和源图尺寸决定，
-  /// 所以各用途、各 LOD 选到同一个偏移
-  Future<EditDocument> resolvePendingSpotHeals(EditDocument doc, CanonicalSource source) async {
-    var out = doc;
-    final layers = doc.retouch.layers;
-    for (var li = 0; li < layers.length; li++) {
-      final layer = layers[li];
-      if (layer.isPlaceholder) continue;
-      for (var si = 0; si < layer.strokes.length; si++) {
-        final s = out.retouch.layers[li].strokes[si];
-        if (s is! RetouchStroke || s.data is! SpotHealData) continue;
-        if (!(s.data as SpotHealData).isPending) continue;
-        final memo = _resolved[s] ??= {};
-        final resolved = memo[_spotMemoKey(source)] ??= await _searchSpotHeal(out, li, si, s, source);
-        final cur = out.retouch.layers[li];
-        final strokes = [...cur.strokes];
-        strokes[si] = RetouchStroke(
-          stroke: s.stroke,
-          toolId: s.toolId,
-          toolVersion: s.toolVersion,
-          data: resolved,
-        );
-        final newLayers = [...out.retouch.layers];
-        newLayers[li] = cur.copyWith(strokes: strokes);
-        out = out.copyWith(
-          retouch: RetouchStack(layers: newLayers, extras: out.retouch.extras),
-        );
-      }
-    }
-    return out;
-  }
-
-  Future<SpotHealData> _searchSpotHeal(
-    EditDocument doc,
-    int layerIndex,
-    int strokeIndex,
-    RetouchStroke s,
-    CanonicalSource source,
-  ) async {
-    // 这一笔下面的内容：之前的层 + 本层之前的笔画（本层按不透明处理），不含局部调整
-    final layer = doc.retouch.layers[layerIndex];
-    final below = doc.copyWith(
-      retouch: RetouchStack(
-        layers: [
-          ...doc.retouch.layers.take(layerIndex),
-          layer.copyWith(strokes: layer.strokes.take(strokeIndex).toList(), opacity: 1),
-        ],
-      ),
-      locals: const [],
-    );
-    final src = doc.source;
-    final r = math.max(s.stroke.radius, 1.0);
+  /// 搜索 [s] 的源点用的 frame：只由笔画半径和源图尺寸决定（各用途、各 LOD 选到同一个偏移）。半径不到 8 个 C 像素
+  /// 时是全尺寸；更大时按「半径缩到 8 个像素」缩小，最小到长边 640
+  static RasterFrame spotSearchFrame(SourceInfo src, Stroke s) {
+    final r = math.max(s.radius, 1.0);
     final scale = math.min(1.0, math.max(8 / r, 640 / math.max(src.width, src.height)));
-    final frame = RasterFrame.covering(
+    return RasterFrame.covering(
       src.width.toDouble(),
       src.height.toDouble(),
       math.max(1, (src.width * scale).round()),
       math.max(1, (src.height * scale).round()),
     );
-    final res = await _render(
-      cache: null,
+  }
+
+  /// 搜 [doc] 里 id 为 [strokeId] 的那一笔的源点时渲染的文档——这一笔下面的内容：之前的层 + 本层之前的笔画（本层
+  /// 按不透明处理），不含局部调整——和那一笔。文档里没有这一笔时为 null
+  static ({EditDocument below, RetouchStroke stroke})? spotSearchInput(EditDocument doc, NodeId strokeId) {
+    final layers = doc.retouch.layers;
+    for (var li = 0; li < layers.length; li++) {
+      final layer = layers[li];
+      if (layer.isPlaceholder) continue;
+      for (var si = 0; si < layer.strokes.length; si++) {
+        final item = layer.strokes[si];
+        if (item is! RetouchStroke || item.id != strokeId) continue;
+        final below = doc.copyWith(
+          retouch: RetouchStack(
+            layers: [
+              ...layers.take(li),
+              layer.copyWith(strokes: layer.strokes.take(si).toList(), opacity: 1),
+            ],
+          ),
+          locals: const [],
+        );
+        return (below: below, stroke: item);
+      }
+    }
+    return null;
+  }
+
+  /// 测试：每次搜索读回来的那一块像素、frame、那一块在 frame 里的矩形（打分之前）
+  @visibleForTesting
+  static void Function(Uint8List rgba, RasterFrame frame, TileRect window)? debugSpotInput;
+
+  /// [doc] 里 id 为 [strokeId] 的那一笔污点修复的源点（§3.1.8 resolveOnCommit）：在这一笔下面的 retouched 图上搜
+  /// （之前的层 + 本层之前的笔画，本层按不透明处理，不含局部调整；它前面还没有源点的污点修复不在图里）。返回取样
+  /// 偏移（C 像素）；找不到合适的候选、文档里没有这一笔时为 null。被取消时抛 [DocRenderCancelled]。
+  ///
+  /// **只渲染搜索读的那一块**（[spotHealSearchWindow]：笔画周围「搜索半径」那么大的范围），不渲染整层：规范空间
+  /// 按区域算的结果与整层逐位相同（[_Run._canonRegionOf]；不是金字塔某一层的 frame 上源图仍是整层缩放出来的那一张，
+  /// 它按 frame 的尺寸留在缓存里），所以选到的源点与整层渲染、整幅打分时相同。走这个执行器的缓存（已有修饰笔画的
+  /// 补丁、降噪过的底图、源图的那一块，与预览和 tile 共用），在检查点上让路 / 取消（[pause]、[isCancelled]）。
+  /// 读回之后的打分在 isolate 里（[spotScoreInIsolate]）
+  Future<Vec2?> searchSpotHeal(
+    EditDocument doc,
+    NodeId strokeId,
+    CanonicalSource source, {
+    bool Function()? isCancelled,
+    Future<void>? Function()? pause,
+  }) async {
+    final input = spotSearchInput(doc, strokeId);
+    if (input == null) return null;
+    final (:below, stroke: s) = input;
+    final frame = spotSearchFrame(doc.source, s.stroke);
+    final window = spotHealSearchWindow(frame, s.stroke);
+    if (window == null) return null;
+    final sw = Stopwatch()..start();
+    final t0 = Timeline.now;
+    final p = await _prepare(
+      cache: cache,
       DocRenderRequest(
         document: below,
         purpose: DocPurpose.historySnapshot,
         source: source,
         canonicalFrame: frame,
+        isCancelled: isCancelled,
+        pause: pause,
       ),
     );
+    final Uint8List rgba;
+    int renderMs;
     try {
-      final bd = await res.image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      final offset = searchSpotHealOffset(
-        rgba: bd!.buffer.asUint8List(),
-        frame: frame,
-        stroke: s.stroke,
-      );
-      // 找不到候选时退回「原地」（不改像素），数据仍是 pending
-      return SpotHealData(offset: offset ?? Vec2.zero);
+      final run = p.run;
+      await run.step();
+      _ran(DocNodeKind.source);
+      final region = await run._canonRegionOf(run.doc, p.nodes, window);
+      ui.Image img = region.image;
+      try {
+        if (region.rect != window) {
+          final cut = await cropRegion(img, region.rect, window);
+          img.dispose();
+          img = cut;
+        }
+        renderMs = sw.elapsedMilliseconds;
+        final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+        rgba = bd!.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
+      } finally {
+        img.dispose();
+      }
     } finally {
-      res.dispose();
+      p.run.disposeAll();
     }
+    final readMs = sw.elapsedMilliseconds;
+    if (isCancelled?.call() ?? false) throw const DocRenderCancelled();
+    final stroke = s.stroke;
+    debugSpotInput?.call(rgba, frame, window);
+    final offset = spotScoreInIsolate
+        ? await _scoreInIsolate(rgba, frame, stroke, window)
+        : searchSpotHealOffset(rgba: rgba, frame: frame, stroke: stroke, window: window);
+    debugSpotSearches.add({
+      't0Us': t0,
+      't1Us': Timeline.now,
+      'frameW': frame.width,
+      'frameH': frame.height,
+      'windowW': window.width,
+      'windowH': window.height,
+      'radius': double.parse(stroke.radius.toStringAsFixed(2)),
+      'points': stroke.points.length,
+      'strokesBelow': below.retouchStrokes.length,
+      'renderMs': renderMs,
+      'readbackMs': readMs - renderMs,
+      'scoreMs': sw.elapsedMilliseconds - readMs,
+      'found': offset != null,
+    });
+    if (debugSpotSearches.length > 32) debugSpotSearches.removeAt(0);
+    return offset;
   }
+
+  /// 在另一个 isolate 里打分。单独一个静态函数：闭包只带这四样东西过去（写在 [searchSpotHeal] 里的话，闭包的上下文
+  /// 可能连带那个方法里别的局部变量——图、执行状态——它们不能发给别的 isolate）
+  static Future<Vec2?> _scoreInIsolate(Uint8List rgba, RasterFrame frame, Stroke stroke, TileRect window) =>
+      Isolate.run(() => searchSpotHealOffset(rgba: rgba, frame: frame, stroke: stroke, window: window));
+
+  /// [doc] 里还没有源点（pending）的污点修复笔画（v1 迁移来的、搜索回来之前存盘的）按文档里的顺序逐笔搜出来
+  /// （[searchSpotHeal]：后面的一笔在前面的结果之上搜）。返回填上了源点的文档，和搜不到合适源点的那些笔画的 id
+  /// ——它们在返回的文档里仍是 pending（渲染时跳过）。
+  ///
+  /// 渲染不调用它（没有源点的笔画在渲染图里是跳过的）：界面那一侧由 `SpotHealResolver` 一笔一笔地搜、写回文档；
+  /// 导出在渲染之前调用（导出不经过界面，不能指望那一侧已经写回）；测试里要「解析之后的文档」时调用
+  Future<SpotHealResolution> resolvePendingSpotHeals(
+    EditDocument doc,
+    CanonicalSource source, {
+    bool Function()? isCancelled,
+    Future<void>? Function()? pause,
+  }) async {
+    var out = doc;
+    final notFound = <NodeId>[];
+    final pending = [
+      for (final s in doc.retouchStrokes)
+        if (s.data case SpotHealData(isPending: true)) s,
+    ];
+    for (final s in pending) {
+      final offset = await searchSpotHeal(out, s.id, source, isCancelled: isCancelled, pause: pause);
+      if (offset == null) {
+        notFound.add(s.id);
+        continue;
+      }
+      out = out.replaceRetouchStroke(
+        s.id,
+        RetouchStroke(stroke: s.stroke, toolId: s.toolId, toolVersion: s.toolVersion, data: SpotHealData(offset: offset)),
+      );
+    }
+    return SpotHealResolution(out, notFound);
+  }
+}
+
+/// [DocRenderExecutor.resolvePendingSpotHeals] 的结果
+class SpotHealResolution {
+  /// 搜到源点的笔画都填上了；搜不到的仍是 pending
+  final EditDocument document;
+
+  /// 搜不到合适源点的笔画
+  final List<NodeId> notFound;
+
+  const SpotHealResolution(this.document, this.notFound);
 }
 
 /// [DocRenderExecutor._prepare] 的结果
