@@ -86,8 +86,13 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   /// 这次交互的落点（拖动时在落点取样，S8 B1）
   Offset? _downPos;
 
-  /// 涂抹开始时源点相对落点的偏移（显示坐标，示意用）
+  /// 涂抹开始时源点相对落点的偏移（显示坐标）：只有旧的内容示意还在用。取样点的十字不按它画（见 [_strokeOffset]）
   Offset? _previewOffset;
+
+  /// 正在画的这一笔的取样偏移（源 − 目标，C 像素）：对齐之后的那一个；取样后的第一笔是「取样点 − 落点」。涂抹中
+  /// 取样点的十字画在「光标的 C 坐标 + 它」映回屏幕的位置——偏移是存在 C 里的，有透视 / 镜头校正时屏幕上的
+  /// 偏移随位置变，按落笔时的屏幕偏移画的话十字指的不是真正取样的地方，松手时会跳一下
+  Vec2? _strokeOffset;
 
   /// 已提交、还在等管线出图的笔画示意（按画的顺序）
   final _waiting = <_WaitingStroke>[];
@@ -232,6 +237,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       _armed = const Object();
       _clearWaiting();
       _previewOffset = null;
+      _strokeOffset = null;
       _sampleThis = false;
       _live.clear();
       _setStroking(false);
@@ -314,11 +320,13 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _cursor = pos;
     // 这一笔的源点：对齐之后是落点 + 对齐偏移，否则是取样点（第一笔由它定下对齐偏移）
     final src = c == null ? null : st.sourceFor(c);
-    if (widget.tool.needsSource && src != null) {
+    if (widget.tool.needsSource && c != null && src != null) {
       final s = _toScreen(chain, src);
       _previewOffset = s == null ? null : s - pos;
+      _strokeOffset = Vec2(src.x - c.x, src.y - c.y);
     } else {
       _previewOffset = null;
+      _strokeOffset = null;
     }
     _live.clear();
     _setStroking(true);
@@ -347,6 +355,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _strokeConfirmed = false;
     _strokePlacement = null;
     _previewOffset = null;
+    _strokeOffset = null;
     _setStroking(false);
     _live.clear();
     // 涂抹中的实时画面撤掉，缓存里什么都没有放
@@ -373,6 +382,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _stroke = null;
     _strokeConfirmed = false;
     _strokePlacement = null;
+    _strokeOffset = null;
     _setStroking(false);
     if (placement != null) {
       // 仿制、历史画笔：先告诉预览区这一笔定了（它把涂抹中最后的画面按提交后的文档的键放进缓存、换进画面），
@@ -533,11 +543,16 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     final src = st.source;
     // 取样点：只有仿制 / 修复有（切到污点修复、历史画笔时不显示）；对齐之后跟着光标走（不按下时
-    // 也显示），否则停在取样处
+    // 也显示），否则停在取样处。涂抹中是「光标的 C 坐标 + 这一笔的偏移」（取样后的第一笔对齐偏移还没有写进状态）：
+    // 都在 C 里加、再映回屏幕
     final cursor = _cursor;
-    final srcMark = widget.tool.needsSource
-        ? st.sourceFor(cursor == null ? null : _toC(chain, cursor))
-        : null;
+    final cursorC = cursor == null ? null : _toC(chain, cursor);
+    final strokeOffset = _stroke != null ? _strokeOffset : null;
+    final srcMark = !widget.tool.needsSource
+        ? null
+        : strokeOffset != null
+        ? (cursorC == null ? null : Vec2(cursorC.x + strokeOffset.x, cursorC.y + strokeOffset.y))
+        : st.sourceFor(cursorC);
     final srcScreen = srcMark == null ? null : _toScreen(chain, srcMark);
 
     final painter = CustomPaint(
@@ -559,9 +574,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         coverageRect: _live.rect,
         radius: radiusScreen,
         cursor: _cursor,
-        source: widget.tool.needsSource && _stroke != null && _previewOffset != null && _cursor != null
-            ? _cursor! + _previewOffset!
-            : srcScreen,
+        source: srcScreen,
         sampling: widget.tool.needsSource && (st.sampling || src == null),
         content: widget.tool.needsSource ? preview : null,
         contentOffset: _previewOffset,

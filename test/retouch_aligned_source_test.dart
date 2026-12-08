@@ -18,7 +18,10 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/geometry/view_transform.dart';
+import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/retouch/retouch_overlay.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
@@ -145,6 +148,58 @@ void main() {
       const down4 = Offset(200, 100);
       await _stroke(tester, down4);
       expect(offsets().last, _c(sample2) - _c(down4));
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  // 对齐偏移存在 C 里：画面上的取样点 = 「光标的 C 坐标 + 偏移」映回屏幕。有透视校正时屏幕上的偏移随位置变，
+  // 涂抹中按「光标 + 落笔时的屏幕偏移」画的话，十字指的不是真正取样的地方，松手时跳一下（7c 手测时看到的）
+  for (final tool in [RetouchToolKind.clone, RetouchToolKind.heal]) {
+    testWidgets('${tool.name}：带透视的文档上，涂抹中取样十字 = 光标的 C 坐标 + 偏移映回屏幕，松手时不跳', (tester) async {
+      await open(tester);
+      const doc = EditDocument(
+        source: _grid,
+        geometry: DocumentGeometry(
+          perspective: PerspectiveParams(topLeftX: 0.12, topRightX: -0.12, bottomLeftY: 0.03),
+        ),
+      );
+      c.read(documentProvider.notifier).applyLoaded(doc);
+      await tester.pumpWidget(_host(c, RetouchOverlay(imageDisplaySize: _size, tool: tool)));
+      final chain = c.read(documentProvider).doc!.chain;
+      final view = ViewTransform(outputSize: chain.sizeOf(GeoSpace.output), displaySize: _size);
+      Vec2 toC(Offset d) => chain.toCanonical(view.displayToOutput(d))!;
+      Offset toScreen(Vec2 p) => view.outputToDisplay(chain.toOutput(p)!);
+
+      const sample = Offset(300, 60);
+      await _tap(tester, sample);
+      expect(c.read(retouchToolProvider).source, toC(sample));
+
+      // 两笔：取样后的第一笔（偏移到提交时才写进状态）、对齐之后的一笔
+      Vec2? aligned;
+      for (final down in const [Offset(80, 230), Offset(150, 120)]) {
+        final o = aligned ??= toC(sample) - toC(down);
+        final g = await tester.startGesture(down, kind: PointerDeviceKind.touch);
+        await tester.pump();
+        var cursor = down;
+        var maxOld = 0.0;
+        final screenOffset = toScreen(toC(down) + o) - down;
+        for (var i = 0; i < 8; i++) {
+          cursor += const Offset(14, -9);
+          await g.moveTo(cursor);
+          await tester.pump(const Duration(milliseconds: 8));
+          final mark = painter(tester).source!;
+          final want = toScreen(toC(cursor) + o);
+          expect((mark - want).distance, lessThan(1e-3), reason: '第 $i 步：十字应当在「光标的 C 坐标 + 偏移」映回屏幕的位置');
+          maxOld = (cursor + screenOffset - want).distance > maxOld ? (cursor + screenOffset - want).distance : maxOld;
+        }
+        // 这份文档上两种画法确实不同（不然这条用例什么都没查）
+        expect(maxOld, greaterThan(1.0), reason: '「光标 + 落笔时的屏幕偏移」与按 C 映射的位置应当差出一个像素以上');
+        final before = painter(tester).source!;
+        await g.up();
+        await tester.pump();
+        expect((painter(tester).source! - before).distance, lessThan(1e-3), reason: '松手时十字不跳');
+        expect((offsets().last - o).length, lessThan(1e-3), reason: '写进文档的偏移就是十字用的那一个');
+      }
       await tester.pump(const Duration(seconds: 1));
     });
   }
