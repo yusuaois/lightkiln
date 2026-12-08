@@ -19,10 +19,12 @@ part of 's8_perf_main.dart';
 final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 
 /// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / ready / prep / pan / fit / diff /
-/// afterpan / hold / clone / clonepan）。diff、pan、afterpan、hold、clonepan 要点名才跑
+/// afterpan / hold / clone / clonepan / heal / healpan）。diff、pan、afterpan、hold、clonepan、heal、healpan 要点名才跑
+/// （修复的那两组是 7c 第二个会话加的：不进默认的一套，原来各行的先后和落笔时的文档不变）
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
-bool _s7Has(String k) =>
-    _s7Only.isEmpty ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan'}.contains(k) : _s7Only.contains(k);
+bool _s7Has(String k) => _s7Only.isEmpty
+    ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan'}.contains(k)
+    : _s7Only.contains(k);
 
 /// `"s7Geom": "none"`：不先旋转 90° + 拉直（默认与 S8 相同：先跑场景 5）
 final String _s7Geom = (_cfg['s7Geom'] as String?) ?? 's8';
@@ -482,6 +484,29 @@ Map<String, Object?> _readySummary(List<Map<String, Object?>> rows) {
     'eventsAroundDown': col('eventsAroundDown'),
     'upToFinalOnScreenMs': col('upToFinalOnScreenMs'), 'promotionMs': col('promotionMs'),
     'realAtUp': col('realAtUp'), 'upToNextReadyMs': col('upToNextReadyMs'),
+    'realUpdates': col('realUpdates'),
+    'realUpdateGap_p50': col('realUpdateGap_p50'), 'realUpdateGap_p90': col('realUpdateGap_p90'),
+    'feedbackLatency_p50': col('feedbackLatency_p50'), 'feedbackLatency_p90': col('feedbackLatency_p90'),
+  };
+}
+
+/// 画面上的真实结果换了几次（结果里这一笔的点数变多的帧，[recs] 是帧回调记的）、相邻两次上屏的间隔。逐帧出结果的
+/// 笔这就是帧间隔；结果不逐帧的修复（7c 第二个会话：上一次算完再算下一次）是**两次更新的间隔**
+Map<String, Object?> _realUpdateStats(List<(int, double?)> recs) {
+  final at = <int>[];
+  double? last;
+  for (final r in recs) {
+    final x = r.$2;
+    if (x == null || (last != null && x <= last)) continue;
+    last = x;
+    final done = _rasterDoneOfFrameAt(r.$1);
+    if (done != null) at.add(done);
+  }
+  final gaps = [for (var i = 1; i < at.length; i++) (at[i] - at[i - 1]) / 1000];
+  return {
+    'realUpdates': at.length,
+    'realUpdateGap_p50': _r(_pct(gaps, .5)), 'realUpdateGap_p90': _r(_pct(gaps, .9)),
+    'realUpdateGap_max': gaps.isEmpty ? null : _r(gaps.reduce(math.max)),
   };
 }
 
@@ -727,6 +752,7 @@ Future<Map<String, Object?>> _strokeOnce(
     'assembles': LiveSession.debugAssembles - asm0,
     'assembleMP': _r((LiveSession.debugAssemblePixels - asmPx0) / 1e6),
     'workDuring': workBetween(synth.down, up),
+    ..._realUpdateStats(recs),
     'maskSkips': vpn.debugMaskSkips - skips0,
   };
 }
@@ -2189,6 +2215,25 @@ Future<void> runS7(String label) async {
     await run(() => s7StrokeAfterPan(tool: S7Tool.clone));
     await recenter();
   }
+  if (_s7Has('heal')) {
+    // 修复（7c 第二个会话，1:1）：与仿制同样的几种——取样之后的第一笔（偏移落笔时才定，会话落笔时现开）；偏移
+    // 定下来之后备好的笔每份 8 笔；连画。结果不逐帧：先出笔迹，结果算完一次换一次（`realUpdateGap_*` 是两次更新的
+    // 间隔）。基线（496ff47）里修复没有实时会话：那几行量的是 overlay 的示意
+    await recenter();
+    await run(() => s7Stroke(S7Tool.heal, seconds: 2, span: 0.7, suffix: '_sampled'));
+    await sleep(1500);
+    await run(() => s7ReadyStrokes(suffix: '_ready', tool: S7Tool.heal));
+    await sleep(1500);
+    await run(() => s7Multi(S7Tool.heal, suffix: '_aligned', sample: false));
+    await sleep(1500);
+  }
+  if (_s7Has('healpan')) {
+    await recenter();
+    await run(() => s7Stroke(S7Tool.heal, seconds: 1, span: 0.35, suffix: '_sampled_pan'));
+    await sleep(1500);
+    await run(() => s7StrokeAfterPan(tool: S7Tool.heal));
+    await recenter();
+  }
   if (_s7Has('prep')) {
     // 界面线程的时间花在哪里：开着采样把连画、按住撤销、连续平移各再跑一遍（这几遍的延迟数字不作基线）
     await _setProfiler(true);
@@ -2247,6 +2292,16 @@ Future<void> runS7(String label) async {
     await run(() => s7ReadyStrokes(suffix: '_ready_fit', tool: S7Tool.clone));
     await sleep(1500);
     await run(() => s7Multi(S7Tool.clone, suffix: '_aligned_fit', sample: false));
+    await sleep(1500);
+  }
+  if (_s7Has('heal')) {
+    // 修复，适应窗口
+    await sleep(1200);
+    await run(() => s7Stroke(S7Tool.heal, seconds: 2, span: 0.7, suffix: '_sampled_fit'));
+    await sleep(1500);
+    await run(() => s7ReadyStrokes(suffix: '_ready_fit', tool: S7Tool.heal));
+    await sleep(1500);
+    await run(() => s7Multi(S7Tool.heal, suffix: '_aligned_fit', sample: false));
     await sleep(1500);
   }
 }
