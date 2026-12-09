@@ -9,6 +9,9 @@
 //   提交之后马上撤销。像 overlay 那样连同显示坐标交上去（会话没备好的帧画面上是笔迹，松手时还是笔迹的留到文档
 //   里有这一笔），一半的笔带着蒙版提示的槽（松手后留着的那一张 ≡ 蒙版的冷渲染）。
 //   第四个种子的源图像 RAW：界面上拿着金字塔的第 1 层，全尺寸的像素在某一笔的中途才挂上（之前只有基层）。
+//   第五、六个种子是修饰笔画的（第四个会话上半）：三步里两步是一笔实时的修饰笔画，仿制、历史画笔、修复、污点修复
+//   轮着（每个种子每种不少于 5 笔；历史画笔有时用文档里已有的快照，有时随这一笔写进一个取自更早的历史的快照；
+//   污点修复的源点两步之后才「搜回来」，这期间接着画下一笔）；第六个的源图像 RAW，像素在一笔修饰的中途挂上。
 // 每一步之后随机地：不等（上一步还没渲染完就做下一步）、等一小会儿（渲染到一半）、或者等到全部静止。
 // 断言：
 //   ① 静止之后的画面（基层 + 视口里的 tile）与不带缓存的冷渲染**逐位相同**——被打断、过时的结果没有上屏，
@@ -17,7 +20,7 @@
 //   ③ 收场之后没有泄漏的图句柄、没有没结束的渲染、调度器里没有任务、节流器没有悬着的标记。
 // 前三个种子各用一种配置（阶段 6 子步骤 h 的收尾）：拖滑块途中 tile 粗一层（Android 上默认开）开 / 关，
 // 预加载「tile 太贵就不画视口外那一圈」按默认的上限 / 不设上限。
-// 种子固定（失败时报种子、第几步、做了什么，能原样重放）。步数：SCHEDULE_STEPS（默认 45）× 4 个种子；
+// 种子固定（失败时报种子、第几步、做了什么，能原样重放）。步数：SCHEDULE_STEPS（默认 45）× 6 个种子；
 // 主机、Windows GPU、手机（设备套件的 sched 组）都跑。真机上按帧限量默认开着，这里也就连它一起测了。
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -91,7 +94,8 @@ void main() {
 
   /// [raw]：源图像 RAW——界面上拿着的是金字塔的第 1 层，全尺寸的像素到某一笔的中途才挂上（之前不能渲染全尺寸：
   /// 放大了也只有基层）
-  Future<void> session(int seed, {bool raw = false}) async {
+  /// [retouchSeed]：修饰笔画的种子（三步里两步是一笔实时的修饰笔画，四种工具轮着）
+  Future<void> session(int seed, {bool raw = false, bool retouchSeed = false}) async {
     // 先跑一遍：进程里共用、不释放的东西（占位的 sampler 图……）不算泄漏
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
     warm.setDoc(start());
@@ -129,6 +133,7 @@ void main() {
     var center = const Offset(0.5, 0.5);
     var interrupted = 0, checked = 0, maxTiles = 0, lives = 0;
     var withDisplay = 0, withMask = 0, masksChecked = 0, keptTraces = 0, retouches = 0, heals = 0;
+    var clones = 0, histories = 0, spotsThenNext = 0;
     // 像素挂上了没有、是不是在一笔的中途挂上的
     var attached = !raw, attachedInStroke = false;
     final unpromoted0 = LiveSession.debugUnpromoted;
@@ -205,12 +210,30 @@ void main() {
       checked++;
     }
 
+    /// 历史画笔的放法：有时用文档里已有的快照，有时新建一个取自更早一条历史的快照、随这一笔写进文档（overlay
+    /// 第一次用一个历史源时也是这样）
+    BrushStrokePlacement historyPlacement() {
+      final snaps = [for (final e in s.doc.snapshots.entries) if (e.value is HistorySnapshot) e.key];
+      if (snaps.isNotEmpty && rnd2.nextBool()) return placeHistory(snaps[rnd2.nextInt(snaps.length)]);
+      final from = s.history[rnd2.nextInt(s.at + 1)];
+      return placeHistory(
+        NodeId('h_live_$histories'),
+        snapshot: HistorySnapshot(
+          label: 'live',
+          at: DateTime.utc(2026, 12, 1).add(Duration(minutes: histories)),
+          fromRevision: from.revision,
+          develop: from.develop,
+          retouch: from.retouch,
+        ),
+      );
+    }
+
     /// 实时的一笔：返回 false = 这份文档没有画笔组件，没有做。[attachNow]：这一笔的中途把全尺寸的像素挂上
     Future<bool> liveStroke({bool attachNow = false}) async {
-      final at = s.brushTarget();
-      if (at == null) return false;
-      // 三笔里一笔是修饰笔画（仿制，阶段 7c）：同一套接口，放法不同（落在修饰层里），没有蒙版提示
-      final retouch = rnd2.nextInt(3) == 0;
+      final at = retouchSeed ? null : s.brushTarget();
+      if (!retouchSeed && at == null) return false;
+      // 三笔里一笔是修饰笔画（仿制，阶段 7c）：同一套接口，放法不同（落在修饰层里），没有蒙版提示。修饰的种子里每一笔都是
+      final retouch = retouchSeed || rnd2.nextInt(3) == 0;
       if (retouch) retouches++;
       // 一半的笔带着蒙版提示的槽（overlay 开着蒙版提示）。overlay 自己的那一张这时已经是当前文档的
       final masked = !retouch && rnd2.nextBool();
@@ -223,18 +246,33 @@ void main() {
       // 结果算完一次换一次；落笔前估的外圈有时是 0（走到「现扩」）
       // 修饰笔画里每三笔有一笔是污点修复（7c 第三个会话；同样不另取随机数）：不开会话，只出笔迹，提交的是没有
       // 源点的一笔
-      final spot = retouch && retouches % 3 == 0;
+      // 修饰的种子：仿制、历史画笔、修复、污点修复轮着
+      final kind = !retouch
+          ? null
+          : retouchSeed
+          ? const ['clone', 'history', 'heal', 'spot'][(retouches - 1) % 4]
+          : retouches % 3 == 0
+          ? 'spot'
+          : retouches.isEven
+          ? 'heal'
+          : 'clone';
+      final spot = kind == 'spot';
       if (spot) spots++;
-      final heal = retouch && !spot && retouches.isEven;
+      final heal = kind == 'heal';
       if (heal) heals++;
+      final history = kind == 'history';
+      if (history) histories++;
+      if (kind == 'clone') clones++;
       final offset = retouch ? Vec2(20.0 + rnd2.nextInt(60), -40.0 + rnd2.nextInt(80)) : Vec2.zero;
       final intent = spot
           ? LiveBrushIntent(placeSpot(), traceOnly: true)
           : heal
           ? LiveBrushIntent(placeHeal(offset), lags: true, retouchReach: heals.isEven ? 0 : 24)
+          : history
+          ? LiveBrushIntent(historyPlacement())
           : retouch
           ? LiveBrushIntent(placeClone(offset))
-          : LiveBrushIntent(placeInto(at.local, at.comp), mask: masked ? LiveMaskTarget(at.local, maskLod) : null);
+          : LiveBrushIntent(placeInto(at!.local, at.comp), mask: masked ? LiveMaskTarget(at.local, maskLod) : null);
       // 像 overlay 那样连同显示坐标交上去（偶尔不带：别的调用方）。这里不看笔迹画在哪里，坐标按没有几何的文档换算
       final display = rnd2.nextInt(6) != 0;
       if (display) withDisplay++;
@@ -317,7 +355,7 @@ void main() {
         // 请求的属性对不上）留着的是最后一帧或者没有，不比
         await h.quiet(what: '${where(s.log.length)}：实时的一笔之后');
         final m = h.state.liveMask;
-        if (m != null && h.state.liveMaskLocal == at.local && LiveSession.debugUnpromoted == unpromoted) {
+        if (m != null && h.state.liveMaskLocal == at!.local && LiveSession.debugUnpromoted == unpromoted) {
           if (!ViewportHarness.samePixels(await pixelsOf(m), await h.coldMask(s.doc, at.local, maskLod))) {
             fail('${where(s.log.length)}：松手后留着的蒙版提示与提交后的冷渲染不同');
           }
@@ -335,7 +373,11 @@ void main() {
       final n = rnd.nextInt(100);
       // 像素还没有挂上：走过三分之一之后的第一笔，在它的中途挂上（这份文档没有画笔组件时等下一步）
       final attachNow = !attached && i > _steps ~/ 3;
-      if ((n < 12 || attachNow) && await liveStroke(attachNow: attachNow)) {
+      // 修饰的种子：三步里两步是一笔（其余的步照原来的比例）
+      final liveNow = retouchSeed ? n % 3 != 0 : n < 12;
+      // 上一步是污点修复、源点还没有搜回来：这一步照常做（搜索还没回来就接着做下一步）
+      if (spotsPending.isNotEmpty) spotsThenNext++;
+      if ((liveNow || attachNow) && await liveStroke(attachNow: attachNow)) {
         // 实时的一笔
       } else if (n < 52) {
         final before = s.doc;
@@ -387,6 +429,12 @@ void main() {
     }
     await check(_steps);
     if (raw) expect(attachedInStroke, isTrue, reason: '种子 $seed：全尺寸的像素没有在一笔的中途挂上（这份文档一直没有画笔组件？）');
+    if (retouchSeed) {
+      for (final (name, n) in [('仿制', clones), ('历史画笔', histories), ('修复', heals), ('污点修复', spots)]) {
+        expect(n, greaterThanOrEqualTo(5), reason: '种子 $seed：$name只画了 $n 笔');
+      }
+      expect(spotsThenNext, greaterThan(0), reason: '种子 $seed：没有在污点修复的源点搜回来之前接着做下一步');
+    }
     final traceFrames = h.notifier.debugTraceFrames;
 
     // ③ 收场：没有泄漏
@@ -401,7 +449,8 @@ void main() {
     expect(live.created, greaterThan(100));
     expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放（一共建过 ${live.created} 个）\n${live.describe()}');
     // ignore: avoid_print
-    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（修复 $heals 笔，污点修复 $spots 笔：源点写回 $spotsResolved、搜不到 $spotsGone）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
+    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（仿制 $clones 笔，历史画笔 $histories 笔，修复 $heals 笔，污点修复 $spots 笔：源点写回 $spotsResolved、搜不到 $spotsGone，'
+        '源点搜回来之前接着做了 $spotsThenNext 步）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
         '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；没有晋升 ${LiveSession.debugUnpromoted - unpromoted0} 次'
         '${raw ? '；像素在一笔的中途挂上' : ''}），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
         '画面上最多 $maxTiles 个 tile；'
@@ -422,5 +471,19 @@ void main() {
     ViewportRenderNotifier.dragCoarserTiles = true;
     ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
     await session(4, raw: true);
+  }, timeout: const Timeout(Duration(minutes: 30)));
+
+  test('随机的编辑 / 缩放 / 平移，中途打断（种子 5，修饰笔画：仿制、历史画笔、修复、污点修复轮着）：'
+      '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+    ViewportRenderNotifier.dragCoarserTiles = true;
+    ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
+    await session(5, retouchSeed: true);
+  }, timeout: const Timeout(Duration(minutes: 30)));
+
+  test('随机的编辑 / 缩放 / 平移，中途打断（种子 6，修饰笔画，源图像 RAW：全尺寸的像素在一笔修饰的中途才挂上）：'
+      '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+    ViewportRenderNotifier.dragCoarserTiles = false;
+    ViewportRenderNotifier.prefetchMaxTileMs = double.infinity;
+    await session(6, raw: true, retouchSeed: true);
   }, timeout: const Timeout(Duration(minutes: 30)));
 }
