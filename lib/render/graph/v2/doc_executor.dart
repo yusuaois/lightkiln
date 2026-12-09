@@ -11,6 +11,7 @@ import '../../../core/geometry/raster_frame.dart';
 import '../../../core/geometry/vec.dart';
 import '../../../core/registry/local_params.dart';
 import '../../../core/registry/retouch_tools.dart';
+import '../../../core/registry/spot_heal_edits.dart';
 import '../../../persistence/codec_v2/codec_v2.dart';
 import '../../../retouch/retouch_plan.dart';
 import '../../../retouch/retouch_runtime.dart';
@@ -1554,9 +1555,11 @@ class DocRenderExecutor {
   static Future<SpotHealScore> _scoreInIsolate(Uint8List rgba, RasterFrame frame, Stroke stroke, TileRect window, int workers) =>
       spotHealScoreInIsolates(rgba: rgba, frame: frame, stroke: stroke, window: window, workers: workers);
 
-  /// [doc] 里还没有源点（pending）的污点修复笔画（v1 迁移来的、搜索回来之前存盘的）按文档里的顺序逐笔搜出来
-  /// （[searchSpotHeal]：后面的一笔在前面的结果之上搜）。返回填上了源点的文档，和搜不到合适源点的那些笔画的 id
-  /// ——它们在返回的文档里仍是 pending（渲染时跳过）。
+  /// [doc] 里还没有源点（pending）的污点修复笔画（v1 迁移来的、搜索回来之前存盘的）逐笔搜出来：先是当前修饰层里的
+  /// （文档顺序），再是只在历史快照里的（[SpotHealEdits.pendingSpotHeals]；在那个快照那一刻的内容上搜）；后面的一笔
+  /// 在前面的结果之上搜（[searchSpotHeal]）。同一笔（同一个 id）的结果写进它出现的每一处（当前修饰层和每个快照）；
+  /// 别处已经有源点的直接用它。返回填上了源点的文档，和搜不到合适源点的那些笔画的 id——它们在返回的文档里仍是
+  /// pending（渲染时跳过）。
   ///
   /// 渲染不调用它（没有源点的笔画在渲染图里是跳过的）：界面那一侧由 `SpotHealResolver` 一笔一笔地搜、写回文档；
   /// 导出在渲染之前调用（导出不经过界面，不能指望那一侧已经写回）；测试里要「解析之后的文档」时调用
@@ -1568,20 +1571,20 @@ class DocRenderExecutor {
   }) async {
     var out = doc;
     final notFound = <NodeId>[];
-    final pending = [
-      for (final s in doc.retouchStrokes)
-        if (s.data case SpotHealData(isPending: true)) s,
-    ];
-    for (final s in pending) {
-      final offset = await searchSpotHeal(out, s.id, source, isCancelled: isCancelled, pause: pause);
-      if (offset == null) {
-        notFound.add(s.id);
+    for (final id in doc.pendingSpotHeals) {
+      final known = out.spotHealOffsetOf(id);
+      if (known != null) {
+        out = out.withSpotHealOffset(id, known);
         continue;
       }
-      out = out.replaceRetouchStroke(
-        s.id,
-        RetouchStroke(stroke: s.stroke, toolId: s.toolId, toolVersion: s.toolVersion, data: SpotHealData(offset: offset)),
-      );
+      final target = out.spotHealSearchDocument(id);
+      if (target == null) continue;
+      final offset = await searchSpotHeal(target, id, source, isCancelled: isCancelled, pause: pause);
+      if (offset == null) {
+        notFound.add(id);
+        continue;
+      }
+      out = out.withSpotHealOffset(id, offset);
     }
     return SpotHealResolution(out, notFound);
   }
@@ -3075,21 +3078,9 @@ class _Run {
   /// - 走缓存：快照的 retouched 层、它在全尺寸上降噪的各块都留着，不再每次整层渲染各算一遍，也能被取消
   Future<ui.Image?> _snapshot(NodeId id) async {
     if (_snapshots.containsKey(id)) return _snapshots[id];
-    final snap = doc.snapshots[id];
+    final sub = doc.snapshotDocument(id);
     ui.Image? img;
-    if (snap is HistorySnapshot) {
-      final earlier = {
-        for (final e in doc.snapshots.entries)
-          if (e.value is HistorySnapshot && (e.value as HistorySnapshot).at.isBefore(snap.at))
-            e.key: e.value,
-      };
-      final sub = EditDocument(
-        source: doc.source,
-        develop: snap.develop,
-        geometry: doc.geometry,
-        retouch: snap.retouch,
-        snapshots: earlier,
-      );
+    if (sub != null) {
       final r = await ex._render(
         // 分批画（导出）时不会到这里（按区域走 [_snapshotRegion]）；那里的 cache 只放补丁和膜
         cache: batched ? null : cache,
@@ -3484,20 +3475,8 @@ class _Run {
   /// 快照 [id] 的子文档（只有降噪和修饰层；它里面的历史画笔只能引用更早的快照）和它的规范空间节点；快照缺失、
   /// 读不懂时为 null
   ({EditDocument doc, List<DocNode> prefix})? _snapshotDoc(EditDocument doc, NodeId id) {
-    final snap = doc.snapshots[id];
-    if (snap is! HistorySnapshot) return null;
-    final earlier = {
-      for (final e in doc.snapshots.entries)
-        if (e.value is HistorySnapshot && (e.value as HistorySnapshot).at.isBefore(snap.at))
-          e.key: e.value,
-    };
-    final sub = EditDocument(
-      source: doc.source,
-      develop: snap.develop,
-      geometry: doc.geometry,
-      retouch: snap.retouch,
-      snapshots: earlier,
-    );
+    final sub = doc.snapshotDocument(id);
+    if (sub == null) return null;
     return (doc: sub, prefix: DocGraphBuilder.build(sub).nodesFor(DocTap.retouched));
   }
 

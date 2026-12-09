@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
 import '../../core/geometry/vec.dart';
-import '../../core/registry/retouch_tools.dart';
+import '../../core/registry/spot_heal_edits.dart';
 import '../../render/graph/shader_registry.dart';
 import '../../render/graph/v2/doc_executor.dart';
 import '../providers.dart';
@@ -68,8 +68,12 @@ class SpotHealResolveState {
 ///   （[EditNoticeKind.spotHealFailed]），这一笔留在文档里（没有画出来），画面上它的笔迹撤掉，这一次会话里不再试，
 ///   下次打开这张图时再搜。
 /// - **换图**：在搜的那一次取消，没写进去的结果丢掉（文档里那一笔仍是没有源点的：切回来时重新搜）。
+/// - **历史快照**（`doc.snapshots`，历史画笔和「恢复历史画面」共用）：同一笔（同一个 id）到处只有一个结果——写回、
+///   撤掉都连同每一条历史里每个快照中的这一笔（[SpotHealEdits]；快照记的是那一刻的文档，那一刻这一笔已经画下了）。
+///   只剩在快照里的一笔（它所在的层删了、快照是更早的版本存下的）照样搜：在那个快照那一刻的内容上搜；别处已经有
+///   源点的一笔直接用那个源点，不再搜。
 ///
-/// 导出不靠这里（它不经过界面）：`Exporter` 自己在导出的源图上先解析完再渲染
+/// 导出不靠这里（它不经过界面）：`Exporter` 自己在导出的源图上先解析完再渲染（快照里的同样）
 class SpotHealResolver extends Notifier<SpotHealResolveState> {
   static const _retryDelay = Duration(milliseconds: 500);
   static const _maxTries = 3;
@@ -142,9 +146,17 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       _tries.clear();
       _retry?.cancel();
     }
-    if (st.doc == null) {
+    final current = st.doc;
+    if (current == null) {
       _publish();
       return;
+    }
+    // 同一笔在别处（当前修饰层、另一个快照）已经有源点：不用再搜，那就是它的结果（快照在源点回来之前拍下、回来之后
+    // 才进文档；更早的版本只写回了当前修饰层）
+    for (final id in current.pendingSpotHeals) {
+      if (_results.containsKey(id)) continue;
+      final known = current.spotHealOffsetOf(id);
+      if (known != null) _results[id] = _Found(known);
     }
     if (_results.isNotEmpty && !st.readOnly && !st.inTransaction) _flush();
     _publish();
@@ -165,24 +177,22 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     unawaited(_search(next, _withKnown(doc), CanonicalSource(source, doc.source), _gen));
   }
 
-  /// [doc] 里按顺序第一笔没有源点、这里也还没有结果的污点修复
+  /// [doc] 里按顺序第一笔没有源点、这里也还没有结果的污点修复：先看当前修饰层，再看只在快照里的
+  /// （[SpotHealEdits.pendingSpotHeals]）
   NodeId? _firstUnresolved(EditDocument doc) {
-    for (final s in doc.retouchStrokes) {
-      if (!_pending(s)) continue;
-      if (_results.containsKey(s.id) || _gaveUp.contains(s.id)) continue;
-      return s.id;
+    for (final id in doc.pendingSpotHeals) {
+      if (_results.containsKey(id) || _gaveUp.contains(id)) continue;
+      return id;
     }
     return null;
   }
 
-  static bool _pending(RetouchStroke s) => s.data is SpotHealData && (s.data as SpotHealData).isPending;
-
-  /// [doc] 里已经搜到、还没写进去的源点先填上：后面的一笔在它们的结果之上搜
+  /// [doc] 里已经搜到、还没写进去的源点先填上（当前修饰层和快照）：后面的一笔在它们的结果之上搜
   EditDocument _withKnown(EditDocument doc) {
     var out = doc;
     for (final e in _results.entries) {
       final o = e.value.offset;
-      if (o != null) out = _withOffset(out, e.key, o);
+      if (o != null) out = out.withSpotHealOffset(e.key, o);
     }
     return out;
   }
@@ -196,8 +206,10 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       if (before != null) await before(id);
       await ticket.turn();
       if (gen != _gen) return;
+      // 这一笔在当前修饰层里：在文档上搜；只在快照里：在那个快照那一刻的内容上搜
+      final target = doc.spotHealSearchDocument(id) ?? doc;
       final offset = await _executor!.searchSpotHeal(
-        doc,
+        target,
         id,
         source,
         isCancelled: () => gen != _gen,
@@ -243,52 +255,25 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       final st = ref.read(documentProvider);
       final doc = st.doc;
       if (doc == null) return;
-      RetouchStroke? stroke;
-      for (final s in doc.retouchStrokes) {
-        if (s.id == id) stroke = s;
-      }
-      if (stroke == null || !_pending(stroke)) {
-        // 那一笔已经不在当前文档里（撤销、删除了），或者已经有了源点：结果丢掉
+      if (!doc.hasPendingSpotHeal(id)) {
+        // 那一笔已经不在当前文档里（撤销、删除了，快照里也没有），或者已经有了源点：结果丢掉
         _results.remove(id);
         continue;
       }
-      final offset = found.offset;
+      // 同一笔到处一个结果：别处已经有源点时用它（搜的结果回来之前别处已经填上了的少见情形），否则用搜到的
+      final offset = doc.spotHealOffsetOf(id) ?? found.offset;
       final bool ok;
       if (offset != null) {
-        ok = docs.rewriteHistory((d) => _withOffset(d, id, offset));
+        // 写进当前修饰层、每一条历史，和它们的每个快照
+        ok = docs.rewriteHistory((d) => d.withSpotHealOffset(id, offset));
       } else {
         final layer = _layerAddedWith(st.history, id);
-        ok = docs.rewriteHistory((d) => _without(d, id, layer));
+        ok = docs.rewriteHistory((d) => d.withoutPendingSpotHeal(id, layer: layer));
         if (ok) EditNotices.add(EditNoticeKind.spotHealNoSource);
       }
       if (!ok) return;
       _results.remove(id);
     }
-  }
-
-  /// [d] 里 id 为 [id]、还没有源点的那一笔填上 [offset]；没有这样的一笔时返回 [d] 本身
-  static EditDocument _withOffset(EditDocument d, NodeId id, Vec2 offset) {
-    for (final s in d.retouchStrokes) {
-      if (s.id != id) continue;
-      if (!_pending(s)) return d;
-      return d.replaceRetouchStroke(
-        id,
-        RetouchStroke(stroke: s.stroke, toolId: s.toolId, toolVersion: s.toolVersion, data: SpotHealData(offset: offset)),
-      );
-    }
-    return d;
-  }
-
-  /// [d] 去掉 id 为 [id]、还没有源点的那一笔。[layer]：那一笔是连同这个修饰层一起加进文档的——去掉它之后这一层
-  /// 空了的话层也去掉（这样加它的那一条历史正好回到前一条的内容）
-  static EditDocument _without(EditDocument d, NodeId id, NodeId? layer) {
-    final next = d.removeRetouchStrokesWhere((s) => s.id == id && _pending(s));
-    if (identical(next, d) || layer == null) return next;
-    final layers = next.retouch.layers;
-    if (!layers.any((l) => l.id == layer && !l.isPlaceholder && l.strokes.isEmpty)) return next;
-    return next.copyWith(
-      retouch: RetouchStack(layers: [for (final l in layers) if (l.id != layer) l], extras: next.retouch.extras),
-    );
   }
 
   /// 笔画 [id] 是不是连同它所在的修饰层一起加进文档的（画它的时候文档里还没有可以放的层）：是的话给出那一层的

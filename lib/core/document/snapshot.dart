@@ -39,6 +39,17 @@ final class HistorySnapshot extends Snapshot {
     JsonExtras? extras,
   }) : _extras = extras;
 
+  /// 同一个快照，修饰层换成 [retouch]（污点修复的源点写回：同一笔到处一个结果）
+  HistorySnapshot withRetouch(RetouchStack retouch) => HistorySnapshot(
+    label: label,
+    at: at,
+    fromRevision: fromRevision,
+    develop: develop,
+    retouch: retouch,
+    locals: locals,
+    extras: _extras,
+  );
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||

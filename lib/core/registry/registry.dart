@@ -9,3 +9,4 @@ export 'local_effect_types.dart';
 export 'local_params.dart';
 export 'mask_component_types.dart';
 export 'retouch_tools.dart';
+export 'spot_heal_edits.dart';

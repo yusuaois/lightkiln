@@ -68,9 +68,66 @@ extension EditDocumentEdits on EditDocument {
 
   /// 替换 id 为 [id] 的修饰笔画（例如污点修复提交后写回选定的源点）
   EditDocument replaceRetouchStroke(NodeId id, RetouchItem replacement) {
+    final next = retouch.replaceStroke(id, replacement);
+    return identical(next, retouch) ? this : copyWith(retouch: next);
+  }
+
+  /// 删掉满足 [test] 的修饰笔画（读不懂的笔画不动）。删空的层保留
+  EditDocument removeRetouchStrokesWhere(bool Function(RetouchStroke s) test) {
+    final next = retouch.removeStrokesWhere(test);
+    return identical(next, retouch) ? this : copyWith(retouch: next);
+  }
+
+  /// 所有能读懂的修饰笔画（按文档顺序）
+  Iterable<RetouchStroke> get retouchStrokes => retouch.readableStrokes;
+
+  EditDocument withSnapshot(NodeId id, HistorySnapshot s) =>
+      copyWith(snapshots: {...snapshots, id: s});
+
+  /// 修饰层的内容都过一遍 [f]：当前的（[retouch]）和每个历史快照（[HistorySnapshot]）里的——快照记的是那一刻的
+  /// 完整内容（§3.5.2），同一笔（同一个 id）在快照里的那一份与文档里的是同一笔。[f] 没有要改的时返回原来的对象；
+  /// 哪里都没变时返回 this（读不懂的快照不动）
+  EditDocument mapRetouchStacks(RetouchStack Function(RetouchStack s) f) {
+    final r = f(retouch);
+    Map<NodeId, Snapshot>? snaps;
+    for (final e in snapshots.entries) {
+      final s = e.value;
+      if (s is! HistorySnapshot) continue;
+      final sr = f(s.retouch);
+      if (identical(sr, s.retouch)) continue;
+      (snaps ??= {...snapshots})[e.key] = s.withRetouch(sr);
+    }
+    if (identical(r, retouch) && snaps == null) return this;
+    return copyWith(retouch: r, snapshots: snaps ?? snapshots);
+  }
+
+  /// 快照 [id] 的子文档：源图、当前几何、快照的 develop 和修饰层，加上比它早的快照（它里面的历史画笔只能引用
+  /// 更早的快照）；不含局部调整。快照缺失、读不懂时为 null。渲染快照（历史画笔、恢复历史画面）和在快照那一刻的
+  /// 内容上搜污点修复的源点都用它
+  EditDocument? snapshotDocument(NodeId id) {
+    final snap = snapshots[id];
+    if (snap is! HistorySnapshot) return null;
+    final earlier = {
+      for (final e in snapshots.entries)
+        if (e.value is HistorySnapshot && (e.value as HistorySnapshot).at.isBefore(snap.at)) e.key: e.value,
+    };
+    return EditDocument(
+      source: source,
+      develop: snap.develop,
+      geometry: geometry,
+      retouch: snap.retouch,
+      snapshots: earlier,
+    );
+  }
+}
+
+/// 修饰层的常用修改（[EditDocumentEdits] 里文档的那几样，和快照里的修饰层共用）。没有要改的时返回原来的对象
+extension RetouchStackEdits on RetouchStack {
+  /// 替换 id 为 [id] 的修饰笔画
+  RetouchStack replaceStroke(NodeId id, RetouchItem replacement) {
     var changed = false;
-    final layers = [
-      for (final l in retouch.layers)
+    final next = [
+      for (final l in layers)
         if (l.isPlaceholder)
           l
         else
@@ -82,14 +139,14 @@ extension EditDocumentEdits on EditDocument {
           ),
     ];
     if (!changed) return this;
-    return copyWith(retouch: RetouchStack(layers: layers, extras: retouch.extras));
+    return RetouchStack(layers: next, extras: extras);
   }
 
   /// 删掉满足 [test] 的修饰笔画（读不懂的笔画不动）。删空的层保留
-  EditDocument removeRetouchStrokesWhere(bool Function(RetouchStroke s) test) {
+  RetouchStack removeStrokesWhere(bool Function(RetouchStroke s) test) {
     var changed = false;
-    final layers = [
-      for (final l in retouch.layers)
+    final next = [
+      for (final l in layers)
         if (l.isPlaceholder)
           l
         else
@@ -104,21 +161,18 @@ extension EditDocumentEdits on EditDocument {
           })(),
     ];
     if (!changed) return this;
-    return copyWith(retouch: RetouchStack(layers: layers, extras: retouch.extras));
+    return RetouchStack(layers: next, extras: extras);
   }
 
-  /// 所有能读懂的修饰笔画（按文档顺序）
-  Iterable<RetouchStroke> get retouchStrokes sync* {
-    for (final l in retouch.layers) {
+  /// 所有能读懂的修饰笔画（按顺序，占位层跳过）
+  Iterable<RetouchStroke> get readableStrokes sync* {
+    for (final l in layers) {
       if (l.isPlaceholder) continue;
       for (final s in l.strokes) {
         if (s is RetouchStroke) yield s;
       }
     }
   }
-
-  EditDocument withSnapshot(NodeId id, HistorySnapshot s) =>
-      copyWith(snapshots: {...snapshots, id: s});
 }
 
 extension LocalAdjustmentEdits on LocalAdjustment {

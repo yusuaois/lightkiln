@@ -99,6 +99,7 @@ import '../render/v2/vignette_linear_test.dart' as vignette;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
 import '../render/v2/spot_heal_region_search_test.dart' as spot_region;
 import '../spot_heal_resolve_test.dart' as spot_resolve;
+import '../spot_heal_snapshot_test.dart' as spot_snapshot;
 import '../retouch/spot_heal_parallel_test.dart' as spot_parallel;
 import '../retouch/spot_heal_worker_failure_test.dart' as spot_worker_failure;
 import '../render/v2/spot_heal_layer_reuse_test.dart' as spot_layer;
@@ -175,6 +176,8 @@ void _retouch() {
   // 阶段 7c：搜索只渲染笔画周围（读回的那一块 ≡ 整层渲染的同一块，选到的源点 ≡ 原来那条路）；源点的搜索和写回
   group('spotRegion', spot_region.main);
   group('spotResolve', spot_resolve.main);
+  // 历史快照里还没有源点的污点修复：同一笔到处一个结果（写回、撤掉、只剩在快照里的照样搜）；导出 ≡ 预览
+  group('spotSnapshot', spot_snapshot.main);
   // 打分分给几个 worker（真的 isolate、原生内存）≡ 6da6d55 的实现，逐位；照片那一组在设备上跳过
   group('spotParallel', spot_parallel.main);
   // 打分的一个 worker 出错退出：搜索带着错结束，不卡住

@@ -31,6 +31,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/retouch_tools.dart';
+import 'package:e4pix/core/registry/spot_heal_edits.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/source_pixels.dart';
@@ -155,31 +156,32 @@ void main() {
 
     // 污点修复（阶段 7c 第三段）：提交的是没有源点的一笔（渲染里跳过），源点过后才「搜回来」——这里在两步之后
     // （这期间照常做别的：搜索还没回来就接着做下一步），最迟在核对之前。搜回来时这一笔已经不在当前文档里
-    // （撤销了）：结果丢掉。两笔里一笔搜不到（偶数的种子从第一笔起）：从每一条历史里去掉（`DocumentNotifier.rewriteHistory` 的做法）
+    // （撤销了）：结果丢掉。两笔里一笔搜不到（偶数的种子从第一笔起）：从每一条历史里去掉（`DocumentNotifier.rewriteHistory` 的做法）。
+    // 写回与 `SpotHealResolver` 相同：同一笔到处一个结果——当前修饰层和每个历史快照（历史画笔从一条更早的历史新建快照时，
+    // 那里的这一笔可能还没有源点）；只剩在快照里的一笔照样「搜回来」
     final spotsPending = <(NodeId, int)>[];
-    var stepNow = 0, spots = 0, spotsGone = 0, spotsResolved = 0;
+    var stepNow = 0, spots = 0, spotsGone = 0, spotsResolved = 0, spotsInSnapshots = 0;
     void resolveSpots({bool all = false}) {
+      // 修饰的种子：核对之前，当前文档里（修饰层和快照）还没有源点的每一笔都搜回来——解析器看的是当前文档（撤销之后又
+      // 重做回来的、随机编辑里加的、快照里的都会搜）
+      if (all && retouchSeed) {
+        for (final id in s.doc.pendingSpotHeals) {
+          if (!spotsPending.any((e) => e.$1 == id)) spotsPending.add((id, stepNow));
+        }
+      }
       for (final e in [...spotsPending]) {
         if (!all && e.$2 > stepNow) continue;
         spotsPending.remove(e);
         final id = e.$1;
-        bool pending(RetouchStroke r) => r.id == id && r.data is SpotHealData && (r.data as SpotHealData).isPending;
-        if (!s.doc.retouchStrokes.any(pending)) continue;
-        final gone = (seed + spotsGone + spotsResolved).isEven;
-        EditDocument f(EditDocument d) {
-          final r = d.retouchStrokes.where(pending).firstOrNull;
-          if (r == null) return d;
-          if (gone) return d.removeRetouchStrokesWhere(pending);
-          return d.replaceRetouchStroke(
-            id,
-            RetouchStroke(
-              stroke: r.stroke,
-              toolId: r.toolId,
-              toolVersion: r.toolVersion,
-              data: SpotHealData(offset: Vec2(34.0 + 9 * (spotsResolved % 5), -28.0 + 11 * (spotsResolved % 4))),
-            ),
-          );
+        if (!s.doc.hasPendingSpotHeal(id)) continue;
+        // 历史里有快照带着还没有源点的这一笔（快照是在它搜回来之前拍的）：写回要连快照一起改
+        if (s.history.any((d) => d.snapshots.values.any((v) => v is HistorySnapshot && v.retouch.readableStrokes.any(
+            (r) => r.id == id && r.data is SpotHealData && (r.data as SpotHealData).isPending)))) {
+          spotsInSnapshots++;
         }
+        final gone = (seed + spotsGone + spotsResolved).isEven;
+        final offset = Vec2(34.0 + 9 * (spotsResolved % 5), -28.0 + 11 * (spotsResolved % 4));
+        EditDocument f(EditDocument d) => gone ? d.withoutPendingSpotHeal(id) : d.withSpotHealOffset(id, offset);
 
         for (var k = 0; k < s.history.length; k++) {
           s.history[k] = f(s.history[k]);
@@ -194,6 +196,9 @@ void main() {
     Future<void> check(int i) async {
       // 静止之后画面上不该有笔迹：还没有源点的污点修复的笔迹是留着的，先让它们的搜索回来
       resolveSpots(all: true);
+      if (retouchSeed) {
+        expect(s.doc.pendingSpotHeals, isEmpty, reason: '${where(i)}：还有没有源点的污点修复（修饰层或历史快照里）');
+      }
       await h.quiet(what: where(i));
       expect(violation, isNull, reason: where(i));
       await h.expectShowsCurrent(where(i));
@@ -215,7 +220,8 @@ void main() {
     BrushStrokePlacement historyPlacement() {
       final snaps = [for (final e in s.doc.snapshots.entries) if (e.value is HistorySnapshot) e.key];
       if (snaps.isNotEmpty && rnd2.nextBool()) return placeHistory(snaps[rnd2.nextInt(snaps.length)]);
-      final from = s.history[rnd2.nextInt(s.at + 1)];
+      // 修饰的种子里有污点修复还没搜回来时：从当前这一条新建（快照里那一笔还没有源点，写回时要连快照一起改）
+      final from = retouchSeed && spotsPending.isNotEmpty ? s.history[s.at] : s.history[rnd2.nextInt(s.at + 1)];
       return placeHistory(
         NodeId('h_live_$histories'),
         snapshot: HistorySnapshot(
@@ -336,7 +342,8 @@ void main() {
         s.commit('实时的一笔（$points 点）', p.apply(s.doc, fin));
         h.setDoc(s.doc);
         lives++;
-        if (spot) spotsPending.add((fin.id, stepNow + 2));
+        // 修饰的种子：五步之后才搜回来，这期间的历史画笔从一条带着它的历史新建快照（快照里的这一笔还没有源点）
+        if (spot) spotsPending.add((fin.id, stepNow + (retouchSeed ? 5 : 2)));
         if (end == 2) {
           // 提交之后马上撤销
           s.at -= 1;
@@ -434,6 +441,8 @@ void main() {
         expect(n, greaterThanOrEqualTo(5), reason: '种子 $seed：$name只画了 $n 笔');
       }
       expect(spotsThenNext, greaterThan(0), reason: '种子 $seed：没有在污点修复的源点搜回来之前接着做下一步');
+      expect(spotsInSnapshots, greaterThan(0), reason: '种子 $seed：没有一笔污点修复在写回时历史快照里也有（快照里的 pending 笔没有测到）');
+      expect(s.doc.pendingSpotHeals, isEmpty, reason: '种子 $seed：结束时还有没有源点的污点修复（修饰层或历史快照里）');
     }
     final traceFrames = h.notifier.debugTraceFrames;
 
@@ -450,7 +459,7 @@ void main() {
     expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放（一共建过 ${live.created} 个）\n${live.describe()}');
     // ignore: avoid_print
     print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（仿制 $clones 笔，历史画笔 $histories 笔，修复 $heals 笔，污点修复 $spots 笔：源点写回 $spotsResolved、搜不到 $spotsGone，'
-        '源点搜回来之前接着做了 $spotsThenNext 步）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
+        '源点搜回来之前接着做了 $spotsThenNext 步，写回时历史快照里也有它 $spotsInSnapshots 笔）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
         '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；没有晋升 ${LiveSession.debugUnpromoted - unpromoted0} 次'
         '${raw ? '；像素在一笔的中途挂上' : ''}），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
         '画面上最多 $maxTiles 个 tile；'
