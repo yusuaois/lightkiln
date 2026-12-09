@@ -115,8 +115,6 @@ final _slowCompositing = RegExp(
 const _slowCompositingAllowed = <String, int>{
   // 导出阶段的水印背景模糊：不属于渲染图，每次导出一次
   'lib/render/export/watermark_exporter.dart': 1,
-  // 修饰工具 overlay 的笔迹示意（界面绘制，每帧一个图层；阶段 7 的实时光栅化取代）
-  'lib/retouch/retouch_overlay.dart': 1,
 };
 
 /// 几何逆：只有 geometry_warp.frag 可以有镜头多项式 / 单应逆的 uniform

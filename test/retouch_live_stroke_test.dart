@@ -16,10 +16,16 @@
 // ⑦ 只读：不走实时会话，什么都不提交；
 // ⑧ 污点修复：松手之后 overlay 马上卸载，源点照样搜到、写回——写回由 `SpotHealResolver` 做，与 overlay 的生命周期
 //    无关（真的解析器、真的执行器和搜索）。
+// ⑨ 落点在几何定义域之外（强桶形校正下空的角）、再走进来的一笔：在第一个落进来的点上开会话 / 出笔迹，与从那个点
+//    落笔的一笔相同；四种工具提交进文档的这一笔与改之前（a2bba7e，旧的 `_commit`）逐项相同（点、压力、时间差、硬度、
+//    偏移 / 快照 / pending、历史的标签、层），只有半径改按第一个落进来的点处的局部尺度（那时按整笔中间那个点）。
+//    参照是在改之前的代码上记下的（fixtures/retouch_outside_start/head_a2bba7e.json；记录的开关
+//    E4PIX_RECORD_OUTSIDE=1 只在那份代码上用过，之后不要重录：半径的规则变了）。整笔都在定义域之外：什么都不提交。
 //
 // 真实控件、真实手势、真实 DocumentNotifier；预览区的调度换成只记调用的替身（helpers/fake_viewport.dart）。
 // 显示坐标 × 2 = C 坐标（没有几何时）。
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -31,7 +37,10 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/geometry/view_transform.dart';
+import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
@@ -110,9 +119,6 @@ void main() {
   }
 
   EditDocument doc() => c.read(documentProvider).doc!;
-
-  RetouchOverlayPainter painter(WidgetTester tester) =>
-      tester.widget<CustomPaint>(find.byType(CustomPaint).last).painter! as RetouchOverlayPainter;
 
   /// 落下、移动 [moves] 次（每次 12 px：三次就过了拖动阈值）。不抬起
   Future<TestGesture> begin(WidgetTester tester, {int moves = 8, int pointer = 1, Offset at = _down}) async {
@@ -198,8 +204,6 @@ void main() {
     expect(live.displays.last!.first, _down);
     expect(live.displayWidths.last, closeTo(2 * 0.02 * 400, 1e-9));
     expect(doc().retouchStrokes, isEmpty);
-    expect(painter(tester).stroke, isNull, reason: 'overlay 自己不画这一笔的示意');
-    expect(painter(tester).waiting, isEmpty);
 
     await g.up();
     await tester.pump();
@@ -209,7 +213,6 @@ void main() {
     expect(identical(live.committed, s), isTrue, reason: '交给预览区的和进文档的是同一个对象');
     expect(live.docAtCommit!.retouchStrokes, isEmpty, reason: 'liveCommit 的时候文档里还没有这一笔');
     expect(live.rejected, isFalse);
-    expect(painter(tester).waiting, isEmpty, reason: '松手之后没有等着画面的示意：画面上已经是真实结果');
     expect(rs.toolId, 'clone');
     expect((rs.data as OffsetToolData).offset, const Vec2(600 - 200, 120 - 300), reason: '偏移 = 源点 − 落点');
     // 放法放进去的就是这一条：把同一笔交给 liveStart 返回的放法，得到内容相同的文档
@@ -339,7 +342,6 @@ void main() {
     expect(live.intent.traceColor, isNotNull);
     expect(live.updates, hasLength(9), reason: '落点 + 每个移动事件各交一次');
     expect(live.displays.last, hasLength(9));
-    expect(painter(tester).stroke, isNull, reason: 'overlay 自己不画这一笔的示意');
     expect(doc().retouchStrokes, isEmpty);
     await g.up();
     await tester.pump();
@@ -350,7 +352,6 @@ void main() {
     expect(identical(live.committed, rs.stroke), isTrue, reason: '交给预览区的和进文档的是同一个对象');
     expect(live.docAtCommit!.retouchStrokes, isEmpty, reason: 'liveCommit 的时候文档里还没有这一笔');
     expect(live.intent.placement.apply(live.docAtCommit!, rs.stroke).retouchStrokes.single, rs);
-    expect(painter(tester).waiting, isEmpty, reason: '松手之后没有等着画面的示意：由预览区留着结果和笔迹');
     for (final (i, u) in live.updates.indexed) {
       expect(u.id, rs.stroke.id);
       expect(u.radius, rs.stroke.radius);
@@ -374,13 +375,11 @@ void main() {
     expect(vp.strokes.last.intent.traceOnly, isTrue);
     expect(vp.strokes.last.intent.lags, isFalse);
     expect(vp.strokes.last.intent.traceColor, isNotNull);
-    expect(painter(tester).stroke, isNull, reason: 'overlay 自己不画这一笔的示意');
     await g.up();
     await tester.pump();
     expect(doc().retouchStrokes.last.toolId, 'spotHeal');
     expect((doc().retouchStrokes.last.data as SpotHealData).isPending, isTrue, reason: '提交的是没有源点的一笔');
     expect(vp.log.where((e) => e == 'commit'), hasLength(2), reason: '先告诉预览区这一笔定了（它留着笔迹），再提交');
-    expect(painter(tester).waiting, isEmpty);
     await tester.pump(const Duration(seconds: 1));
   });
 
@@ -490,6 +489,177 @@ void main() {
     expect(vp.armed, isNull);
     expect(doc().retouchStrokes, isEmpty);
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  group('⑨ 从几何定义域之外落笔、再走进来', () {
+    // 强桶形校正（k1 = −0.3）：输出的四个角没有原像。从左上角沿对角线往里走，前面一段的点被采样器丢掉
+    const lens = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
+    const start = Offset(2, 2), step = Offset(6, 4.5);
+    const moves = 24;
+    final refFile = File(p.join('test', 'fixtures', 'retouch_outside_start', 'head_a2bba7e.json'));
+    final record = Platform.environment['E4PIX_RECORD_OUTSIDE'] == '1';
+
+    /// 落点、各个移动事件的显示坐标里第一个有原像的（采样器留下的第一个点）
+    Offset firstInside(EditDocument d) {
+      final chain = d.chain;
+      final view = ViewTransform(outputSize: chain.sizeOf(GeoSpace.output), displaySize: _size);
+      for (var i = 0; i <= moves; i++) {
+        final pos = start + step * i.toDouble();
+        if (chain.toCanonical(view.displayToOutput(pos)) != null) {
+          expect(i, greaterThan(3), reason: '落点和头几个点应当在定义域之外');
+          return pos;
+        }
+      }
+      fail('这一笔没有走进定义域');
+    }
+
+    Map<String, Object?> strokeJson(RetouchStroke rs) {
+      final s = rs.stroke, pts = s.points;
+      return {
+        'toolId': rs.toolId,
+        'toolVersion': rs.toolVersion,
+        'data': switch (rs.data) {
+          OffsetToolData(:final offset) => {'offset': [offset.x, offset.y]},
+          SpotHealData(:final isPending) => {'spotPending': isPending},
+          // 快照的 id 每次运行都不同：记「是不是选的那个历史源」（meta 的 snapshotIsSource）
+          HistoryToolData(:final snapshotId) => {'snapshot': snapshotId != null},
+          _ => {'other': '${rs.data}'},
+        },
+        'radius': s.radius,
+        'hardness': s.hardness,
+        'flow': s.flow,
+        'opacity': s.opacity,
+        'mode': s.mode.name,
+        'x': [for (var k = 0; k < pts.length; k++) pts.x(k)],
+        'y': [for (var k = 0; k < pts.length; k++) pts.y(k)],
+        'pressure': [...pts.pressure],
+        'dt': [...pts.dt],
+      };
+    }
+
+    for (final tool in RetouchToolKind.values) {
+      testWidgets(tool.name, (tester) async {
+        await open(tester, geometry: lens);
+        final notifier = c.read(retouchToolProvider.notifier);
+        notifier.setBrush(tool, const RetouchBrush(radius: 0.02, hardness: 0.75));
+        String? snapId;
+        switch (tool) {
+          case RetouchToolKind.clone || RetouchToolKind.heal:
+            notifier.setSource(const Vec2(560, 380));
+          case RetouchToolKind.history:
+            c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.5)));
+            c.read(historyPanelProvider.notifier).selectBrushSource(0);
+            snapId = c.read(historyPanelProvider).brushSource!.snapshotId.value;
+          case RetouchToolKind.spotHeal:
+            break;
+        }
+        final toolN = ValueNotifier<RetouchToolKind?>(tool);
+        await tester.pumpWidget(_host(c, toolN));
+        await tester.pump();
+        final before = doc();
+        final inside = firstInside(before);
+        final g = await tester.startGesture(start, kind: PointerDeviceKind.touch);
+        await tester.pump();
+        for (var i = 0; i < moves; i++) {
+          await g.moveBy(step);
+          await tester.pump(const Duration(milliseconds: 8));
+        }
+        await g.up();
+        await tester.pump();
+        final rs = doc().retouchStrokes.single;
+        final got = strokeJson(rs);
+        final h = c.read(documentProvider).history.last;
+        final meta = {
+          'labelKeys': h.labelKeys,
+          'layers': doc().retouch.layers.length,
+          'snapshotWritten': snapId != null && doc().snapshots.containsKey(NodeId(snapId)),
+          'snapshotIsSource': snapId != null && rs.data == HistoryToolData(snapshotId: NodeId(snapId)),
+        };
+        if (record) {
+          // 改之前（a2bba7e）按那时的行为记下参照：E4PIX_RECORD_OUTSIDE=1 时跑一遍，写进 fixtures（只在那份代码上用过）
+          final all = refFile.existsSync()
+              ? (jsonDecode(refFile.readAsStringSync()) as Map<String, Object?>)
+              : <String, Object?>{};
+          all[tool.name] = {...got, ...meta};
+          refFile.parent.createSync(recursive: true);
+          refFile.writeAsStringSync(const JsonEncoder.withIndent(' ').convert(all));
+          await tester.pump(const Duration(seconds: 1));
+          return;
+        }
+        final want = (jsonDecode(refFile.readAsStringSync()) as Map<String, Object?>)[tool.name]! as Map<String, Object?>;
+        // 与改之前提交的逐项相同，半径除外
+        for (final k in got.keys) {
+          if (k == 'radius') continue;
+          expect(got[k], want[k], reason: '$k 与改之前不同');
+        }
+        for (final k in meta.keys) {
+          expect(meta[k], want[k], reason: '$k 与改之前不同');
+        }
+        // 半径：现在按第一个落进来的点处的局部尺度（§3.5.34 规则 8，与从那个点落笔的一笔相同）；改之前按整笔中间那个点
+        final chain = doc().chain;
+        final s = rs.stroke;
+        final rOut = 0.02 * chain.outputSize.width;
+        final atFirst = rOut / chain.similarityAt(Vec2(s.points.x(0), s.points.y(0)))!.scale;
+        final mid = s.points.length ~/ 2;
+        final atMid = rOut / chain.similarityAt(Vec2(s.points.x(mid), s.points.y(mid)))!.scale;
+        expect(s.radius, closeTo(atFirst, 1e-6));
+        expect(want['radius']! as double, closeTo(atMid, 1e-6), reason: '改之前按中间那个点');
+        expect(atFirst / atMid, greaterThan(1.5), reason: '这份几何下两处的尺度确实不同');
+
+        // 预览区：在第一个落进来的点上开（与从那个点落笔的一笔相同），交出去的每个版本是提交的那一笔的前缀；
+        // 笔迹（显示坐标的点）从那个点开始；松手时 liveCommit 一次、交的就是提交的那一笔，没有放弃、没有被拒
+        final live = vp.strokes.single;
+        expect(vp.log.where((e) => e == 'start'), hasLength(1));
+        expect(vp.log.where((e) => e == 'commit'), hasLength(1));
+        expect(vp.log.where((e) => e == 'cancel' || e == 'rejected'), isEmpty);
+        expect(identical(live.committed, s), isTrue, reason: '交给预览区的和进文档的是同一个对象');
+        expect(live.docAtCommit!.retouchStrokes, isEmpty);
+        expect(live.updates.first.points.length, 1, reason: '第一个落进来的点就交了（不等下一个）');
+        expect(live.updates, hasLength(s.points.length), reason: '落进来之后每个点交一次');
+        for (final u in live.updates) {
+          expect(u.id, s.id);
+          expect(u.radius, s.radius);
+        }
+        expect(live.displays.first!.first, inside, reason: '笔迹从第一个落进来的点开始');
+        expect(live.displays.last, hasLength(s.points.length));
+        expect(live.intent.placement.apply(live.docAtCommit!, s).retouchStrokes.single, rs);
+        expect(live.intent.traceOnly, tool == RetouchToolKind.spotHeal);
+        expect(live.intent.lags, tool == RetouchToolKind.heal);
+        await tester.pump(const Duration(seconds: 1));
+      });
+    }
+
+    testWidgets('整笔都在定义域之外：不开、不提交；走进来之后放弃：liveCancel、不提交', (tester) async {
+      await open(tester, geometry: lens);
+      c.read(retouchToolProvider.notifier).setSource(const Vec2(560, 380));
+      final toolN = ValueNotifier<RetouchToolKind?>(RetouchToolKind.clone);
+      await tester.pumpWidget(_host(c, toolN));
+      await tester.pump();
+      // 只在空的角里来回
+      var g = await tester.startGesture(start, kind: PointerDeviceKind.touch);
+      await tester.pump();
+      for (var i = 0; i < 8; i++) {
+        await g.moveBy(Offset(i.isEven ? 5 : -5, 1));
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      await g.up();
+      await tester.pump();
+      expect(vp.strokes, isEmpty);
+      expect(doc().retouchStrokes, isEmpty);
+      // 走进来之后（认定之后）指针被取消
+      g = await tester.startGesture(start, kind: PointerDeviceKind.touch, pointer: 2);
+      await tester.pump();
+      for (var i = 0; i < moves; i++) {
+        await g.moveBy(step);
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      expect(vp.strokes, hasLength(1));
+      await g.cancel();
+      await tester.pump();
+      expect(vp.strokes.single.cancelled, isTrue);
+      expect(doc().retouchStrokes, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+    });
   });
 
   test('⑧ 笔迹层照给的颜色画：修饰的笔迹是主题色 25%，没有给颜色的（局部画笔）仍是蒙版提示的颜色', () async {

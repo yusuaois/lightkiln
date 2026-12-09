@@ -149,12 +149,7 @@ double? _hintMaxX(CustomPainter? painter, List<double> localX) {
     final n = c.read(viewportRenderProvider.notifier).debugLiveShownPoints;
     return n <= 0 || localX.isEmpty ? null : localX[math.min(n, localX.length) - 1];
   }
-  if (painter is RetouchOverlayPainter) {
-    final r = painter.coverageRect;
-    if (painter.coverage != null && r != null) return r.right - painter.radius - 2;
-    final pts = painter.stroke;
-    return pts == null || pts.isEmpty ? null : pts.last.dx;
-  }
+  // 修饰工具的 overlay 自己不画这一笔（阶段 7c 起由预览区画）：没有交给预览区时没有示意
   return null;
 }
 
@@ -2243,9 +2238,9 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
   // 示意清掉（修饰：等的那一笔换成了结果；局部画笔：包含这一笔的蒙版出来了）
   await waitFor(() {
     final p = paint.painter;
-    if (p is RetouchOverlayPainter) return p.waiting.isEmpty && p.stroke == null;
-    // 局部画笔：涂抹中的画面都换成了正常渲染的（实时的 tile、松手后留着的基层和蒙版提示都放掉了）
-    if (p is LocalMaskOverlayPainter) {
+    // 涂抹中的画面都换成了正常渲染的（实时的 tile、松手后留着的基层和蒙版提示都放掉了）：局部画笔和修饰工具
+    // （阶段 7c 起修饰笔画也走预览区的实时会话，overlay 不再自己画示意）
+    if (p is LocalMaskOverlayPainter || p is RetouchOverlayPainter) {
       final s = c.read(viewportRenderProvider);
       return s.liveTiles.isEmpty && s.liveBase == null && s.liveMask == null;
     }

@@ -13,9 +13,8 @@
 //
 // SUITE（逗号分隔，不给时全跑）：
 //   sampler      sampler 绑定（坐标图，看 shader 读的是哪张图、哪个纹素）
-//   raster       统一光栅化器（笔尖横截面、flow < 1 累积与 Dart 参考、笔画合成）；涂抹中的示意；
+//   raster       统一光栅化器（笔尖横截面、flow < 1 累积与 Dart 参考、笔画合成）；点很稀的笔画是连续的折线；
 //                涂抹中每帧只重画脏矩形 ≡ 从头画（阶段 7 的能力回归，S11：片元的浮点、8 位的往返要在真机上确认）
-//                （LiveStrokeRaster：连续折线、横截面）
 //                很小的半径（0.1–4 个层像素）的斜线：面积、连续、粗的层上直接画与 L0 缩小的差
 //   retouch      修饰层语义（仿制链、依赖分段、历史画笔、层不透明度、污点修复选源）；修复的膜插值、
 //                颜色模型（PS 式 + 色度限幅）、污点修复选源（就近、不压在瑕疵上）
@@ -78,7 +77,6 @@ import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_accum_capability_test.dart' as live_accum;
 import '../render/v2/live_cancel_test.dart' as live_cancel;
 import '../render/v2/live_session_test.dart' as live_session;
-import '../render/v2/live_stroke_raster_test.dart' as live_stroke;
 import '../render/v2/mask_fold_test.dart' as mask_fold;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
 import '../render/v2/mask_view_tint_test.dart' as mask_tint;
@@ -92,6 +90,7 @@ import '../render/v2/sharpen_reference_test.dart' as sharpen_reference;
 import '../render/v2/sharpen_test.dart' as sharpen;
 import '../render/v2/small_radius_stroke_test.dart' as small_radius;
 import '../render/v2/source_tiling_test.dart' as source_tiling;
+import '../render/v2/sparse_stroke_continuity_test.dart' as sparse_stroke;
 import '../render/v2/stroke_rasterizer_test.dart' as raster;
 import '../render/v2/tile_invalidation_test.dart' as tile_invalidation;
 import '../render/v2/tile_seam_test.dart' as seam;
@@ -185,7 +184,7 @@ void _retouch() {
 
 void _raster() {
   group('rasterizer', raster.main);
-  group('live', live_stroke.main);
+  group('sparse', sparse_stroke.main);
   group('liveAccum', live_accum.main);
   // 零点几到几个层像素的细线：面积、连续（笔尖曲线内边钳在 0 的那一段要在真机的片元精度下确认）
   group('smallRadius', small_radius.main);

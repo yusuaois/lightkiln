@@ -8,6 +8,8 @@
 //   ④ 指针被系统取消：不提交；
 //   ⑤ 画到一半控件被卸载：已经认定的一笔提交（画到卸载那一刻为止），没认定的不提交；
 //   ⑥ 手写笔落下即画（不等阈值）；修饰工具的取样也走同一套（点一下取样、认定前第二指 → 不取样）。
+//   ⑦（仿制）落点在几何定义域之外：这一笔从第一个落进来的点开始，预览区的笔迹也从那里开始；松手后留着的笔迹跟着
+//      这一笔（撤销就撤掉）。
 // 局部画笔涂抹中的画面（阶段 7b 起由预览区的实时会话出，overlay 只把点交过去）在 local_mask_live_stroke_test.dart。
 
 import 'dart:io';
@@ -20,7 +22,10 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/geometry/view_transform.dart';
+import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/retouch/retouch_overlay.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
@@ -336,9 +341,6 @@ void main() {
       return log;
     }
 
-    RetouchOverlayPainter painterOf(WidgetTester tester) =>
-        tester.widget<CustomPaint>(find.byType(CustomPaint).last).painter! as RetouchOverlayPainter;
-
     // 仿制涂抹中的画面由预览区出（阶段 7c：实时会话；这里没有 shader，会话开不了，预览区画的是这一笔的笔迹——
     // 显示坐标的折线，就是采样器的点）。overlay 自己不再画示意。排在最前面的是正在画的这一笔，后面是松手之后
     // 留着的（这里没有渲染，画面上的文档一直不包含它们）
@@ -347,7 +349,6 @@ void main() {
     testWidgets('① 第一个点是落点，点数等于事件数，dt 来自时间戳；偏移 = 源点 − 落点', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester);
-      expect(painterOf(tester).stroke, isNull, reason: '涂抹中的画面交给预览区，overlay 不画示意');
       expect(traces().single.points, hasLength(11));
       expect(traces().single.points.first, _down);
       await g.up(timeStamp: const Duration(milliseconds: 1100));
@@ -453,6 +454,53 @@ void main() {
       await tester.pump();
       expect(c.read(retouchToolProvider).source, const Vec2(600, 120));
       expect(doc().retouchStrokes, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('⑦ 从几何定义域之外落笔（强桶形校正下空的角）：笔迹从第一个落进来的点开始；松手后留着的笔迹跟着这一笔走', (tester) async {
+      // 强桶形校正：输出的四个角没有原像，从左上角沿对角线往里走
+      const geometry = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
+      await open(tester, const EditDocument(source: _grid, geometry: geometry));
+      c.read(retouchToolProvider.notifier).setSource(const Vec2(560, 380));
+      await tester.pumpWidget(
+        host(const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone), _ViewerLog()),
+      );
+      final chain = doc().chain;
+      final view = ViewTransform(outputSize: chain.sizeOf(GeoSpace.output), displaySize: _size);
+      bool inside(Offset d) => chain.toCanonical(view.displayToOutput(d)) != null;
+      const start = Offset(2, 2), step = Offset(6, 4.5);
+      expect(inside(start), isFalse);
+      final g = await tester.createGesture(kind: PointerDeviceKind.touch);
+      await g.down(start, timeStamp: const Duration(milliseconds: 1000));
+      await tester.pump();
+      expect(traces(), isEmpty, reason: '还没有落进定义域的点：没有笔迹');
+      Offset? first;
+      var kept = 0;
+      for (var i = 1; i <= 24; i++) {
+        final at = start + step * i.toDouble();
+        await g.moveBy(step, timeStamp: Duration(milliseconds: 1000 + 8 * i));
+        await tester.pump(const Duration(milliseconds: 8));
+        if (inside(at)) {
+          first ??= at;
+          kept++;
+          expect(traces().single.points, hasLength(kept));
+          expect(traces().single.points.first, first, reason: '笔迹从第一个落进来的点开始');
+        } else {
+          expect(traces(), isEmpty);
+        }
+      }
+      expect(first, isNotNull);
+      await g.up(timeStamp: const Duration(milliseconds: 1300));
+      await tester.pump();
+      final s = doc().retouchStrokes.single;
+      expect(s.stroke.points.length, kept);
+      // 这里没有渲染：画面上的文档一直不包含这一笔，它的笔迹留着；这一笔离开文档（撤销）时撤掉——留着的笔迹按这一笔
+      // 的 id 认，与从那个点落笔的一笔相同（有渲染时画面上的文档包含它就撤，viewport_live_stroke_test ⑯）
+      expect(traces().single.points.first, first);
+      c.read(documentProvider.notifier).undo();
+      await tester.pump();
+      expect(doc().retouchStrokes, isEmpty);
+      expect(traces(), isEmpty, reason: '这一笔不在文档里了：笔迹不留');
       await tester.pump(const Duration(seconds: 1));
     });
   });
