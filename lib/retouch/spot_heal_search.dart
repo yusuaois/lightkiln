@@ -105,14 +105,17 @@ SpotHealScore spotHealScore({
 /// 在别的 isolate 里打分（界面线程不算）：[rgba] 整块交给一个搜索用的 isolate（发送时复制一次），亮度、积分图、细节
 /// 在那边算。[workers] > 1 时粗搜由那么多个 worker isolate 算：细节图和目标笔画的位图放在原生内存里，worker 按地址
 /// 读、不复制，都结束之后才释放；搜索用的 isolate 只管发活：行按全局的先后一块一块地发给先来要的 worker（动态分，
-/// 落在小核上的 worker 少做一些），每个 worker 收到的块是递增的，所以与 [spotHealScore] 的规则相同、结果逐位相同
+/// 落在小核上的 worker 少做一些），每个 worker 收到的块是递增的，所以与 [spotHealScore] 的规则相同、结果逐位相同。
+/// 一个 worker 出错时搜索带着那个错结束（别的 worker 放走、原生内存照样等它们都结束才放）。[debugFailBand]：测试用，
+/// 算到这一带的 worker 抛异常
 Future<SpotHealScore> spotHealScoreInIsolates({
   required Uint8List rgba,
   required RasterFrame frame,
   required Stroke stroke,
   TileRect? window,
   int workers = 1,
-}) => Isolate.run(() => _scoreCoordinated(rgba, frame, stroke, window, workers));
+  @visibleForTesting int? debugFailBand,
+}) => Isolate.run(() => _scoreCoordinated(rgba, frame, stroke, window, workers, debugFailBand));
 
 /// 默认的 worker 数：给界面线程、栅格线程、IO 和 GPU 驱动留出 4 个核，最多 3 个。手机（8 核，大小核）上量过：
 /// 1 个 worker 打分 294–343 ms 的那一块，3 个 161–168 ms、4 个 160–285 ms（新起的线程先落在小核上，准备那一段
@@ -124,8 +127,9 @@ Future<SpotHealScore> _scoreCoordinated(
   RasterFrame frame,
   Stroke stroke,
   TileRect? window,
-  int workers,
-) async {
+  int workers, [
+  int? failBand,
+]) async {
   if (workers <= 1) return spotHealScore(rgba: rgba, frame: frame, stroke: stroke, window: window);
   final sw = Stopwatch()..start();
   final g = _SpotGeometry.of(frame, stroke);
@@ -152,8 +156,11 @@ Future<SpotHealScore> _scoreCoordinated(
     var nextBand = 0, bandsDone = 0, nextChunk = 0, prepUs = 0;
     final onBand = <SendPort>{};
     final waiting = <SendPort>[];
+    var failed = false;
     void serve(SendPort p) {
-      if (nextBand < bands) {
+      if (failed) {
+        p.send(-1);
+      } else if (nextBand < bands) {
         onBand.add(p);
         p.send(nextBand++);
       } else if (bandsDone < bands) {
@@ -174,9 +181,25 @@ Future<SpotHealScore> _scoreCoordinated(
       }
       serve(p);
     });
-    final job = _PartJob(fp, rgbaPtr.address, rgba.length, detailPtr.address, corePtr.address, g.k, bandRows, bands, chunkRows, requests.sendPort);
+    final job = _PartJob(fp, rgbaPtr.address, rgba.length, detailPtr.address, corePtr.address, g.k, bandRows, bands, chunkRows, requests.sendPort, failBand);
+    // 一个 worker 出错退出：它手上的那一带永远算不完，排队等粗搜的 worker 都放走（回 −1），之后来要活的也回 −1——
+    // 搜索带着这个错结束，不一直等
+    Future<List<SpotCandidate>> watched(Future<List<SpotCandidate>> part) async {
+      try {
+        return await part;
+      } catch (_) {
+        failed = true;
+        final queued = [...waiting];
+        waiting.clear();
+        for (final q in queued) {
+          q.send(-1);
+        }
+        rethrow;
+      }
+    }
+
     for (var p = 0; p < workers; p++) {
-      helpers.add(_runPart(job));
+      helpers.add(watched(_runPart(job)));
     }
     final tops = await Future.wait(helpers);
     final coarseUs = sw.elapsedMicroseconds;
@@ -468,6 +491,9 @@ final class _PartJob {
   final int k, bandRows, bands, chunkRows;
   final SendPort dispatch;
 
+  /// 测试：算到这一带时抛异常（一个 worker 出错退出）
+  final int? failBand;
+
   _PartJob(
     this.fp,
     this.rgbaAddress,
@@ -479,6 +505,7 @@ final class _PartJob {
     this.bands,
     this.chunkRows,
     this.dispatch,
+    this.failBand,
   );
 
   Future<List<SpotCandidate>> run() async {
@@ -497,6 +524,7 @@ final class _PartJob {
         final t = it.current! as int;
         if (t < 0) break;
         if (t < bands) {
+          if (t == failBand) throw StateError('debugFailBand $t');
           _detailBand(rgba, detail, fp.ww, fp.wh, k, t * bandRows, math.min((t + 1) * bandRows, fp.wh));
         } else {
           // 细节图全部算完才会发到这里

@@ -100,6 +100,7 @@ import '../retouch/spot_heal_search_test.dart' as spot_search;
 import '../render/v2/spot_heal_region_search_test.dart' as spot_region;
 import '../spot_heal_resolve_test.dart' as spot_resolve;
 import '../retouch/spot_heal_parallel_test.dart' as spot_parallel;
+import '../retouch/spot_heal_worker_failure_test.dart' as spot_worker_failure;
 import '../render/v2/spot_heal_layer_reuse_test.dart' as spot_layer;
 import '../render/v2/spot_heal_whole_search_test.dart' as spot_whole;
 import '../sr_service_test.dart' as sr_service;
@@ -176,6 +177,8 @@ void _retouch() {
   group('spotResolve', spot_resolve.main);
   // 打分分给几个 worker（真的 isolate、原生内存）≡ 6da6d55 的实现，逐位；照片那一组在设备上跳过
   group('spotParallel', spot_parallel.main);
+  // 打分的一个 worker 出错退出：搜索带着错结束，不卡住
+  group('spotWorkerFailure', spot_worker_failure.main);
   // 源点写回之后整层修饰结果 = 缓存里的一层 + 这一笔的补丁（合成 ≡ 冷渲染）；不满足条件时照常现算
   group('spotLayer', spot_layer.main);
   // 搜索要的那一块上按区域要现算大半的单元时走整层那条路：读回的字节 ≡ 按区域（层不透明度、两层、膜、历史画笔、降噪）
