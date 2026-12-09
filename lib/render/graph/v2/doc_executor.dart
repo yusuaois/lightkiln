@@ -1473,7 +1473,7 @@ class DocRenderExecutor {
     final Uint8List rgba;
     int renderMs, sourceMs = 0;
     try {
-      final run = p.run;
+      final run = p.run..yieldSourceBlocks = true;
       await run.step();
       _ran(DocNodeKind.source);
       final region = await run._canonRegionOf(run.doc, p.nodes, window);
@@ -2527,7 +2527,9 @@ class _Run {
   /// 整层画和分块画逐位相同）。要的是全尺寸那一层时也分块上传（Skia 上整张上传，见那里；超过最大纹理边长时抛
   /// `TextureTooLarge`：整层的全尺寸只有整图渲染要，按 tile / 按批渲染走 [_sourceOn]）。不是金字塔某一层的尺寸时
   /// （规范空间的截断点按长边定 frame，例如污点修复搜索用的 frame）最后一步双线性缩放，与从图逐级缩小相同。
-  /// 块之间、缩放之前都是检查点（[step]）：更高的一档在算时这里等，不和它抢界面线程和 GPU
+  /// [yieldSourceBlocks]（污点修复的搜索）时块之间、缩放之前都是检查点（[step]：更高的一档在算时这里等，不和它抢
+  /// 界面线程和 GPU），全尺寸那一层也分块上传（见 [pyramidLevelFromPixels] 的 `blockLevel0`）。别的渲染照原来的样子：
+  /// 视口、局部画笔的会话在块之间多停几次、源图区域多拼一次，量到「松手 → 下一笔能备好」和连画的帧时间都变差了
   Future<ui.Image> _levelFromPixels(SourcePixels px, int tw, int th) async {
     var m = 0;
     var w = px.width, h = px.height;
@@ -2542,11 +2544,12 @@ class _Run {
       m,
       block: DocRenderExecutor.sourceBlock,
       checkCancelled: checkCancelled,
-      checkpoint: step,
+      checkpoint: yieldSourceBlocks ? step : null,
+      blockLevel0: yieldSourceBlocks,
     );
     if (w != tw || h != th) {
       try {
-        await step();
+        if (yieldSourceBlocks) await step();
       } catch (_) {
         level.dispose();
         rethrow;
@@ -2576,6 +2579,10 @@ class _Run {
 
   /// 测试 / 性能脚本：这个执行状态在 [_sourceOn]（源图那一层：上传、逐级缩小、缩放）里花的时间
   int debugSourceUs = 0;
+
+  /// 从全尺寸的像素建源图那一层时块之间让路、全尺寸那一层分块上传（[_levelFromPixels]）。只有污点修复的搜索打开：
+  /// 它在整图预览那一档，与可见的 tile、实时会话同时跑
+  bool yieldSourceBlocks = false;
 
   Future<({ui.Image image, TileRect rect})> _sourceOnTimed(TileRect need) async {
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
@@ -2608,7 +2615,6 @@ class _Run {
       m,
       block: DocRenderExecutor.sourceBlock,
       checkCancelled: checkCancelled,
-      checkpoint: step,
       region: r,
     );
     if (checkpoints) {

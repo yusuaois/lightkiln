@@ -1,5 +1,5 @@
-// 源图那一层的让路（从全尺寸的像素算规范层：块之间、缩放之前是渲染的检查点；m = 0 时分块上传再拼）：
-// 让过路 ≡ 没让路 ≡ 整张上传，逐字节。
+// 源图那一层的让路（污点修复的搜索从全尺寸的像素算规范层：块之间、缩放之前是渲染的检查点；m = 0 时分块上传
+// 再拼）：让过路 ≡ 没让路 ≡ 整张上传，逐字节。别的渲染不让路、不分块（`_Run.yieldSourceBlocks` 只有搜索打开）。
 //
 // 主机是 Skia（另存要读回），m = 0 默认整张上传：分块那条路用 `debugBlockLevel0` 打开，块的边长用
 // `DocRenderExecutor.debugSourceBlock` 调小（设备上 Impeller 默认就分块）
@@ -109,6 +109,7 @@ void main() {
           m,
           block: 256,
           region: m == 0 ? r : null,
+          blockLevel0: true,
           checkpoint: () async {
             paused++;
             await Future<void>.delayed(const Duration(milliseconds: 2));
@@ -124,25 +125,79 @@ void main() {
     }
   });
 
-  test('② 执行器：非金字塔 frame 上的整层渲染，每个检查点都暂停 ≡ 不暂停（源图那一层分块、块之间让路）', () async {
+  test('② 污点修复的搜索：源图那一层（非金字塔 frame，比手里的图细）每个检查点都暂停 ≡ 不暂停 ≡ 整张上传', () async {
     final doc = _doc();
-    // 不是金字塔某一层的 frame（像污点修复搜索用的）：源图那一层从全尺寸的像素算（比手里的第 1 层细）
-    final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), 1061, 735);
+    // 半径 10 C px：搜索的 frame 按「半径缩到 8 个像素」缩小，不是金字塔的某一层，比手里的第 1 层细
+    final spot = RetouchStroke(
+      stroke: strokeOf('s', const [Vec2(640, 300), Vec2(680, 310)], radius: 10, hardness: 0.6),
+      toolId: 'spotHeal',
+      toolVersion: 1,
+      data: SpotHealData.pending,
+    );
+    final d = doc.copyWith(
+      retouch: RetouchStack(
+        layers: [doc.retouch.layers.single.copyWith(strokes: [...doc.retouch.layers.single.strokes, spot])],
+      ),
+    );
+    final frame = DocRenderExecutor.spotSearchFrame(d.source, spot.stroke);
+    expect(frame.width > level.width && frame.width < _w, isTrue, reason: '$frame 要比手里的图细、比全尺寸粗');
     var pauses = 0;
-    Future<Uint8List> run({required bool yieldEverywhere}) async {
+    Future<(Uint8List, Vec2?)> search({required bool yieldEverywhere}) async {
       pauses = 0;
-      final r = await DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 256 << 20)).render(
-        DocRenderRequest(
-          document: doc,
-          purpose: DocPurpose.historySnapshot,
-          source: CanonicalSource(level, doc.source),
-          canonicalFrame: frame,
+      Uint8List? got;
+      DocRenderExecutor.debugSpotInput = (rgba, f, w) => got = Uint8List.fromList(rgba);
+      try {
+        final offset = await DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 256 << 20)).searchSpotHeal(
+          d,
+          spot.id,
+          CanonicalSource(level, d.source),
           pause: yieldEverywhere
               ? () {
                   pauses++;
                   return Future<void>.delayed(const Duration(milliseconds: 1));
                 }
               : null,
+        );
+        return (got!, offset);
+      } finally {
+        DocRenderExecutor.debugSpotInput = null;
+      }
+    }
+
+    DocRenderExecutor.spotScoreInIsolate = false;
+    try {
+      debugBlockLevel0 = false;
+      final (whole, wholeOffset) = await search(yieldEverywhere: false);
+      final wholePauses = (await search(yieldEverywhere: true), pauses).$2;
+      debugBlockLevel0 = true;
+      DocRenderExecutor.debugSourceBlock = 256;
+      final (plain, plainOffset) = await search(yieldEverywhere: false);
+      final (yielded, yieldedOffset) = await search(yieldEverywhere: true);
+      expect(_diff(plain, whole), 0, reason: '分块上传 ≠ 整张上传（读回的那一块）');
+      expect(_diff(yielded, plain), 0, reason: '暂停过的 ≠ 没暂停的（读回的那一块）');
+      expect([plainOffset, yieldedOffset], [wholeOffset, wholeOffset]);
+      // 1300×900 按 256 分成 6 × 4 块：块之间多出 23 个检查点，缩放之前一个
+      expect(pauses, greaterThanOrEqualTo(wholePauses + 23), reason: '块之间要停过（整张上传时 $wholePauses 次）');
+    } finally {
+      DocRenderExecutor.spotScoreInIsolate = true;
+    }
+  });
+
+  test('③ 别的渲染不让路、不分块：非金字塔 frame 的整层渲染里暂停的次数与原来相同', () async {
+    final doc = _doc();
+    final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), 1061, 735);
+    var pauses = 0;
+    Future<Uint8List> run() async {
+      final r = await DocRenderExecutor(shaders, cache: TileCache(budgetBytes: 256 << 20)).render(
+        DocRenderRequest(
+          document: doc,
+          purpose: DocPurpose.historySnapshot,
+          source: CanonicalSource(level, doc.source),
+          canonicalFrame: frame,
+          pause: () {
+            pauses++;
+            return null;
+          },
         ),
       );
       final b = await _bytes(r.image);
@@ -150,26 +205,14 @@ void main() {
       return b;
     }
 
-    var wholePauses = 0;
-    for (final blocks in [false, true]) {
-      debugBlockLevel0 = blocks;
-      DocRenderExecutor.debugSourceBlock = blocks ? 256 : null;
-      final plain = await run(yieldEverywhere: false);
-      final yielded = await run(yieldEverywhere: true);
-      expect(_diff(yielded, plain), 0, reason: '${blocks ? '分块' : '整张'}上传：暂停过的 ≠ 没暂停的');
-      if (!blocks) {
-        wholePauses = pauses;
-        expect(pauses, greaterThan(1), reason: '检查点要停过');
-      } else {
-        // 1300×900 按 256 分成 6 × 4 块：块之间多出 23 个检查点
-        expect(pauses, greaterThanOrEqualTo(wholePauses + 23), reason: '块之间要停过（整张上传时 $wholePauses 次）');
-      }
-      if (blocks) {
-        // 分块 ≡ 整张上传（上一轮的）
-        debugBlockLevel0 = false;
-        DocRenderExecutor.debugSourceBlock = null;
-        expect(_diff(yielded, await run(yieldEverywhere: false)), 0, reason: '分块上传 ≠ 整张上传');
-      }
-    }
+    debugBlockLevel0 = false;
+    final whole = await run();
+    final wholePauses = pauses;
+    pauses = 0;
+    debugBlockLevel0 = true;
+    DocRenderExecutor.debugSourceBlock = 256;
+    final again = await run();
+    expect(pauses, wholePauses, reason: '整层渲染不该在源图的块之间多停');
+    expect(_diff(again, whole), 0);
   });
 }
