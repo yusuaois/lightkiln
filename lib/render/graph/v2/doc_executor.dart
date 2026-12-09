@@ -2180,7 +2180,12 @@ class _Run {
         final patches0 = ex.debugPatchesComputed;
         // U 的补丁。后面的单元都不碰 U 写的和读的那一块、U 读到的更早的单元都在更早的段里时，那一层在这两块上就是
         // U 的两样输入：画之前的内容（底图 + 下标更小、与 U 相交的单元）和段输入（底图 + 段更早、与它读的那一块
-        // 相交的单元）——直接拿它当底图画 U（只算 U 自己的膜和补丁）。否则按区域现算（要先算它下面那些单元的补丁）
+        // 相交的单元）——直接拿它当底图画 U（只算 U 自己的膜和补丁）。否则按区域现算（要先算它下面那些单元的补丁）。
+        // 第二个条件靠的是修复（污点修复用同一个运行时）的 `readPixels` 包住自己写的矩形（目标那一块也在读的范围里）：
+        // 「没有同段、更早的单元碰 `read`」才推得出也不碰 `rect`，那一层在 `rect` 上才是 U 画之前的内容。放宽到别的
+        // 工具时要改：仿制的 `readPixels` 只有平移到源的那一块。同段的单元的矩形碰到 `read` 只在比全尺寸粗的 frame 上
+        // （分段按 C 里的足迹判断，像素矩形向外取整、各加几个像素），它画的像素真被 U 读到要更粗的 frame（用例在第 3 层：
+        // `spot_heal_layer_reuse_test` ⑦）
         final touched = u.read == null ? u.rect : u.rect.expandToInclude(u.read!);
         final direct =
             !plan.units.skip(i + 1).any((v) => v.rect.overlaps(touched)) &&

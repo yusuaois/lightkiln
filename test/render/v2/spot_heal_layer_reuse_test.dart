@@ -17,6 +17,7 @@ import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
+import 'package:e4pix/retouch/retouch_runtime.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -213,6 +214,56 @@ void main() {
     expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isFalse, reason: '那一层在它读的那一块上有后面那一笔：按区域现算');
     expect(segments, 0);
     expect(_diff(got, await cold(snapshotReq(after))), 0, reason: '≠ 冷渲染');
+  });
+
+  test('⑦ 粗的 frame 上，同一段里更早的一笔在 C 里不碰它读的那一块、在像素上碰到：合成，补丁按区域现算，规范层和整图都 ≡ 冷渲染',
+      () async {
+    // 「直接画」拿缓存里那一层（有 W）同时当 U 的段输入；W 与 U 同段时 U 的段输入里没有 W。分段按 C 里的足迹判断
+    // （W 的目标 ⊕ 4 不碰 U 的读取足迹），而第 3 层上一个像素是 8 个 C 像素：W 的软边落进 U 外面那一圈（修复的膜
+    // 把这一圈当作已知的边界值）里的像素。落不落进去看对齐：U 再往下 0.5 个 C 像素（764.5）时这里一个也没有
+    const lod = 3;
+    final coarse = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w >> lod, _h >> lod);
+    RetouchStroke spot({Vec2? offset}) => RetouchStroke(
+      stroke: strokeOf('u', const [Vec2(1100, 770), Vec2(1160, 800)], radius: 22, hardness: 0.6),
+      toolId: 'spotHeal',
+      toolVersion: 1,
+      data: offset == null ? SpotHealData.pending : SpotHealData(offset: offset),
+    );
+    final resolved = spot(offset: offset);
+    final rt = retouchRuntimeFor('spotHeal')!;
+    // W 在 U 的正上方，C 里离 U 的读取足迹最近（W 的目标 ⊕ 4 与足迹差 0.25 个 C 像素），源在远处
+    final wy = rt.readFootprint(resolved)!.top - 4.25 - 17;
+    final w = _clone('w', [Vec2(1080, wy), Vec2(1180, wy)], 17, const Vec2(-700, -550));
+
+    // 前提：W 与 U 同段（C 里不相交），而第 3 层上 W 的矩形碰到 U 读的那一块
+    expect(retouchStartsNewSegment([retouchTargetBounds(w)], resolved), isFalse, reason: 'C 里 W 的目标碰到了 U 的读取足迹');
+    final uRect = retouchCoverageRect(resolved.stroke, coarse, halo: rt.coverageHalo(resolved.stroke))!;
+    final uRead = rt.readPixels(resolved, uRect, coarse)!;
+    expect(retouchCoverageRect(w.stroke, coarse)!.overlaps(uRead), isTrue, reason: '第 3 层上 W 的矩形应当碰到 U 读的那一块');
+
+    final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), w, spot()])]);
+    final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), w, resolved])]);
+    DocRenderRequest layerReq(EditDocument d) => DocRenderRequest(
+      document: d,
+      purpose: DocPurpose.historySnapshot,
+      source: CanonicalSource(image, d.source),
+      canonicalFrame: coarse,
+    );
+    DocRenderRequest wholeReq(EditDocument d) => DocRenderRequest(
+      document: d,
+      purpose: DocPurpose.viewport,
+      source: CanonicalSource(image, d.source),
+      outputLod: lod,
+    );
+    for (final (what, req) in [('规范层', layerReq), ('整图', wholeReq)]) {
+      final ex = fresh();
+      final (got, reused, segments) = await beforeThenAfter(ex, before, after, req);
+      // 先比像素：条件放松成「直接画」时在这里失败（W 进了 U 的段输入）
+      expect(_diff(got, await cold(req(after))), 0, reason: '$what：合成的 ≠ 冷渲染');
+      expect(reused, isTrue, reason: '$what：后面没有笔依赖它，应当合成');
+      expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], isFalse, reason: '$what：同段的 W 碰到它读的那一块：按区域现算');
+      expect(segments, 0, reason: '$what：修饰段不该整层重画');
+    }
   });
 
   test('⑤ 之后撤销（回到没有源点 / 没有这一笔）、重做：各次都 ≡ 冷渲染', () async {
