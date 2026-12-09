@@ -137,12 +137,16 @@ Future<SpotHealScore> _scoreCoordinated(
   final win = window ?? TileRect(0, 0, frame.width, frame.height);
   _checkInput(rgba, win, g);
   final ww = win.width, wh = win.height, len = ww * wh;
-  final rgbaPtr = malloc<Uint8>(rgba.length);
-  final detailPtr = malloc<Double>(len);
-  final corePtr = calloc<Uint8>(len);
+  // 三块原生内存在 try 里分配：后一块分配失败时，finally 放掉已经分到的
+  Pointer<Uint8>? rgbaPtr;
+  Pointer<Double>? detailPtr;
+  Pointer<Uint8>? corePtr;
   final helpers = <Future<List<SpotCandidate>>>[];
   final requests = ReceivePort();
   try {
+    rgbaPtr = malloc<Uint8>(rgba.length);
+    detailPtr = malloc<Double>(len);
+    corePtr = calloc<Uint8>(len);
     final fp = _Footprint.of(frame, g, win, corePtr.asTypedList(len));
     if (fp == null) return const SpotHealScore(null, [], {});
     rgbaPtr.asTypedList(rgba.length).setAll(0, rgba);
@@ -215,9 +219,9 @@ Future<SpotHealScore> _scoreCoordinated(
       } catch (_) {}
     }
     requests.close();
-    malloc.free(rgbaPtr);
-    malloc.free(detailPtr);
-    calloc.free(corePtr);
+    if (rgbaPtr != null) malloc.free(rgbaPtr);
+    if (detailPtr != null) malloc.free(detailPtr);
+    if (corePtr != null) calloc.free(corePtr);
   }
 }
 
