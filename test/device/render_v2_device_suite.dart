@@ -102,6 +102,7 @@ import '../render/v2/spot_heal_region_search_test.dart' as spot_region;
 import '../spot_heal_resolve_test.dart' as spot_resolve;
 import '../retouch/spot_heal_parallel_test.dart' as spot_parallel;
 import '../render/v2/spot_heal_layer_reuse_test.dart' as spot_layer;
+import '../render/v2/spot_heal_whole_search_test.dart' as spot_whole;
 import '../sr_service_test.dart' as sr_service;
 import '../utils/system_memory_test.dart' as system_memory;
 import '../viewport_live_stroke_test.dart' as viewport_live;
@@ -178,6 +179,8 @@ void _retouch() {
   group('spotParallel', spot_parallel.main);
   // 源点写回之后整层修饰结果 = 缓存里的一层 + 这一笔的补丁（合成 ≡ 冷渲染）；不满足条件时照常现算
   group('spotLayer', spot_layer.main);
+  // 搜索要的那一块上按区域要现算大半的单元时走整层那条路：读回的字节 ≡ 按区域（层不透明度、两层、膜、历史画笔、降噪）
+  group('spotWhole', spot_whole.main);
 }
 
 void _raster() {

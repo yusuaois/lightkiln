@@ -1432,6 +1432,11 @@ class DocRenderExecutor {
   @visibleForTesting
   static void Function(Uint8List rgba, RasterFrame frame, TileRect window)? debugSpotInput;
 
+  /// 测试、探针：搜索渲染「这一笔下面的内容」走哪条路。null = 按 [_Run.spotSearchWholeLayer] 定；true = 整层；
+  /// false = 按区域
+  @visibleForTesting
+  static bool? debugSpotWholeLayer;
+
   /// [doc] 里 id 为 [strokeId] 的那一笔污点修复的源点（§3.1.8 resolveOnCommit）：在这一笔下面的 retouched 图上搜
   /// （之前的层 + 本层之前的笔画，本层按不透明处理，不含局部调整；它前面还没有源点的污点修复不在图里）。返回取样
   /// 偏移（C 像素）；找不到合适的候选、文档里没有这一笔时为 null。被取消时抛 [DocRenderCancelled]。
@@ -1440,6 +1445,8 @@ class DocRenderExecutor {
   /// 按区域算的结果与整层逐位相同（[_Run._canonRegionOf]；不是金字塔某一层的 frame 上源图仍是整层缩放出来的那一张，
   /// 它按 frame 的尺寸留在缓存里），所以选到的源点与整层渲染、整幅打分时相同。走这个执行器的缓存（已有修饰笔画的
   /// 补丁、降噪过的底图、源图的那一块，与预览和 tile 共用），在检查点上让路 / 取消（[pause]、[isCancelled]）。
+  /// 按区域要把 frame 上大部分修饰单元都画成补丁时（[_Run.spotSearchWholeLayer]）走整层那条路：每段一个整层 pass，
+  /// 像素同样逐位相同。
   /// 读回之后的打分在 isolate 里（[spotScoreInIsolate]）
   Future<Vec2?> searchSpotHeal(
     EditDocument doc,
@@ -1472,11 +1479,21 @@ class DocRenderExecutor {
     );
     final Uint8List rgba;
     int renderMs, sourceMs = 0;
+    var whole = false;
     try {
       final run = p.run..yieldSourceBlocks = true;
       await run.step();
-      _ran(DocNodeKind.source);
-      final region = await run._canonRegionOf(run.doc, p.nodes, window);
+      whole = debugSpotWholeLayer ?? run.spotSearchWholeLayer(window);
+      final ({ui.Image image, TileRect rect}) region;
+      if (whole) {
+        // 那一块就是整个 frame：每段一个整层 pass（整层修饰结果照常查 / 进缓存），不一个单元一个补丁
+        await run.prepareCanon(p.nodes);
+        region = (image: run._canon!, rect: TileRect(0, 0, frame.width, frame.height));
+        run._canon = null;
+      } else {
+        _ran(DocNodeKind.source);
+        region = await run._canonRegionOf(run.doc, p.nodes, window);
+      }
       ui.Image img = region.image;
       try {
         if (region.rect != window) {
@@ -1512,6 +1529,8 @@ class DocRenderExecutor {
       'radius': double.parse(stroke.radius.toStringAsFixed(2)),
       'points': stroke.points.length,
       'strokesBelow': below.retouchStrokes.length,
+      // 渲染走的是整层那条路（[_Run.spotSearchWholeLayer]），还是按区域
+      'wholeLayer': whole,
       'renderMs': renderMs,
       // 渲染里源图那一层（上传、缩小、缩放）的时间；其余是计划 / 键、修饰笔画的补丁、降噪
       'sourceMs': sourceMs,
@@ -2046,6 +2065,25 @@ class _Run {
       i++;
     }
     return i;
+  }
+
+  /// 污点修复的搜索（`DocRenderExecutor.searchSpotHeal`）渲染「这一笔下面的内容」时，读的那一块 [window] 走不走整层
+  /// 那条路（[prepareCanon]：每一笔一次覆盖率、每个修饰段一个整层 pass，再裁出那一块），而不是按区域（[_canonRegionOf]：
+  /// 那一块要用的单元一个一个画成补丁、存进缓存）。两条路读回的像素逐位相同，只差快慢。手机上量的（适应窗口，24 MP，
+  /// 下面 100 笔仿制）：一个补丁约 3.5 ms，整层约每笔 1.5 ms 加上 frame 那么大的每段一个 pass——那一块就是整个 frame 时
+  /// 整层 156–185 ms、按区域 336–354 ms；点一下只盖住 frame 的 35%，按区域却要现算 70–82 个单元（笔画大、散在整张图上），
+  /// 整层 203 ms、按区域 241–294 ms；盖住 8% 时按区域只算 32–34 个，126–136 ms，整层 237–239 ms。所以：
+  /// - 这一 frame 的整层修饰结果已经在缓存里：整层（直接取）；
+  /// - 那一块至少占 frame 的四分之一（1:1 时 frame 是全尺寸的八成、那一块只占一成：整层画的大部分用不上），而且按区域要
+  ///   现算的单元（缓存里没有补丁的）不少于全部单元的一半：整层；
+  /// - 别的（没有修饰段：两条路一样，只有源图和降噪）：按区域
+  bool spotSearchWholeLayer(TileRect window) {
+    final plan = this.plan;
+    if (plan == null || plan.units.isEmpty || !checkpoints) return false;
+    if (cache!.contains(CacheKind.retouched, keys.canonKey(null))) return true;
+    if (window.area * 4 < canonFrame.width * canonFrame.height) return false;
+    final need = plan.needed([window], have: (u) => cache!.contains(CacheKind.patch, u.key));
+    return need.length * 2 >= plan.units.length;
   }
 
   /// 规范空间的节点（[nodes] 开头的源图、降噪、修饰段）：整层执行，结果在 [_canon]。
