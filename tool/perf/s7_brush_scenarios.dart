@@ -2548,6 +2548,8 @@ Future<void> runS7(String label) async {
   LiveSession.debugSkipFrameInputs = (_cfg['s7SkipFrameInputs'] as bool?) ?? false;
   // `"spotOneLevel": false`：污点修复搜索用的源图层（不是金字塔一层的 frame）照普通条目存、不只留最近的一个（对照）
   setSpotKeepOneSearchLevel((_cfg['spotOneLevel'] as bool?) ?? true);
+  // `"spotWholeLayer": false`：污点修复的搜索强制按区域（true：强制整层；不给：按规则）——在 app 里对照两条路
+  setSpotWholeLayer(_cfg['spotWholeLayer'] as bool?);
   Future<void> run(Future<Map<String, Object?>> Function() s) async {
     try {
       out({'n': label, ...await s(), ...?cacheStats(c)});
