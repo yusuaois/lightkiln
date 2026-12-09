@@ -2589,14 +2589,13 @@ class _Run {
       blockLevel0: yieldSourceBlocks,
     );
     if (w != tw || h != th) {
+      final ui.Image next;
       try {
         if (yieldSourceBlocks) await step();
-      } catch (_) {
+        next = await resizeImage(level, tw, th);
+      } finally {
         level.dispose();
-        rethrow;
       }
-      final next = await resizeImage(level, tw, th);
-      level.dispose();
       level = next;
     }
     return level;
