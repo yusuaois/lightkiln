@@ -33,3 +33,7 @@ List<Map<String, Object?>> spotLayerProbe() =>
 
 /// 污点修复打分用几个 worker（`"spotWorkers"`）。基线没有这个开关，桩
 void setSpotWorkers(int n) => DocRenderExecutor.spotScoreWorkers = n;
+
+/// `"spotOneLevel"`：污点修复搜索用的源图层只留最近的一个（`DocRenderExecutor.spotKeepOneSearchLevel`，默认开）。
+/// 基线里是空函数
+void setSpotKeepOneSearchLevel(bool on) => DocRenderExecutor.spotKeepOneSearchLevel = on;

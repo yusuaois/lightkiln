@@ -19,17 +19,21 @@ part of 's8_perf_main.dart';
 final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 
 /// `"s7Only": "stroke,gradient"`：只跑这些子项（stroke / gradient / coarse / multi / undo / ready / prep / pan / fit / diff /
-/// afterpan / hold / clone / clonepan / heal / healpan / spot / spotmax）。diff、pan、afterpan、hold、clonepan、heal、healpan、
-/// spot、spotmax 要点名才跑（修复的那两组是 7c 第二个会话加的：不进默认的一套，原来各行的先后和落笔时的文档不变；
+/// afterpan / hold / clone / clonepan / heal / healpan / spot / spotmax / spotgeom / history）。diff、pan、afterpan、hold、
+/// clonepan、heal、healpan、spot、spotmax、spotgeom、history 要点名才跑（修复的那两组是 7c 第二个会话加的：不进默认的一套，原来各行的先后和落笔时的文档不变；
 /// 污点修复的四组是第三个会话加的：`spot` = 脚本原来的那一笔，1:1 和适应窗口各一笔；`spotmax` = 放到最大、半径
 /// ≤ 8 个 C 像素（搜索的 frame 是全尺寸），一笔短的、一笔脚本原来那样的；`spotdrag` = 1:1 松手之后马上拖曝光，
-/// 对照同一份里没有在途搜索的拖动；`spot5` = 1:1 连着画 5 笔。每一笔 / 每一组量完就撤销）
+/// 对照同一份里没有在途搜索的拖动；`spot5` = 1:1 连着画 5 笔。每一笔 / 每一组量完就撤销；`history` 是第四个会话上半加的
+/// 历史画笔，照仿制那几组：1:1 和适应窗口各有选中后的第一笔、备好的笔每份 8 笔、连画 10 笔——源是「改曝光之前」那一条
+/// 历史，开始时改一次曝光、之后不改回；`spotgeom` 是同一次加的带几何校正的污点修复（几何由 `"s7Geom"` 选：`persp` /
+/// `lens` / 默认的旋转 + 拉直），1:1 和 4 倍各点一下 ×5、0.5 s 一笔 ×5）
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) => _s7Only.isEmpty
-    ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan'}.contains(k)
+    ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan', 'history'}.contains(k)
     : _s7Only.contains(k);
 
-/// `"s7Geom": "none"`：不先旋转 90° + 拉直（默认与 S8 相同：先跑场景 5）
+/// `"s7Geom": "none"`：不先旋转 90° + 拉直（默认与 S8 相同：先跑场景 5）；`"persp"` / `"lens"`：换成透视（垂直、水平各 25）/
+/// 镜头的畸变校正（k1 = −0.08）
 final String _s7Geom = (_cfg['s7Geom'] as String?) ?? 's8';
 
 /// `"s7ArmWaitMs": 1000`：画一笔的场景（`s7_stroke_*`）里，选中 / 切换到工具之后多等这么久再落笔。默认 0：选中后 4 帧
@@ -241,12 +245,13 @@ List<double> _nextFrameLatency(List<int> eventAt) {
 
 // ── 文档里有没有这一笔 ──
 
-enum S7Tool { local, clone, heal, spotHeal }
+enum S7Tool { local, clone, heal, spotHeal, history }
 
 RetouchToolKind _kindOf(S7Tool t) => switch (t) {
   S7Tool.clone => RetouchToolKind.clone,
   S7Tool.heal => RetouchToolKind.heal,
   S7Tool.spotHeal => RetouchToolKind.spotHeal,
+  S7Tool.history => RetouchToolKind.history,
   S7Tool.local => throw StateError('local'),
 };
 
@@ -309,6 +314,7 @@ Future<({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefo
     c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(local);
   } else {
+    if (tool == S7Tool.history) _ensureHistorySource();
     c.read(developToolProvider.notifier).set(_kindOf(tool).tool);
   }
   await frames(4);
@@ -319,6 +325,16 @@ Future<({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefo
     return null;
   }
   return (paint: paint, area: _globalRectOf(paint).intersect(vr).deflate(40), local: local, toolBefore: toolBefore);
+}
+
+/// 历史画笔的源：还没有选时，先改一次曝光（+0.5，进历史），把改之前的那一条设为源——画上去的是没改曝光的样子，
+/// 与当前的画面不同。这一次改动之后不改回（`history` 只在点名时跑，排在 1:1 和适应窗口各自的最后）
+void _ensureHistorySource() {
+  if (c.read(historyPanelProvider).brushSource != null) return;
+  final docs = c.read(documentProvider.notifier);
+  docs.apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: d.develop.exposure + 0.5)));
+  final n = c.read(documentProvider).history.length;
+  c.read(historyPanelProvider.notifier).selectBrushSource(n - 2);
 }
 
 void _disarmTool(DevelopTool before) {
@@ -680,6 +696,128 @@ Future<Map<String, Object?>> s7Spot5() => scenario('s7_spot5', () async {
         },
     ],
   };
+});
+
+/// 带几何校正时的污点修复（第四个会话上半的测量，只量）：同一缩放下在不同位置连着 5 笔，每一笔等它修好上屏、
+/// 再停 0.8 s 才画下一笔（各笔的各段分得开）；量完撤回到画之前。[seconds] 0.1 = 点一下（4 个半径长的短线）、
+/// 0.5 = 脚本原来那样的一笔（5 个半径长）。几何由 `"s7Geom"` 定（`persp` 透视、`lens` 镜头校正、默认旋转 + 拉直）。
+///
+/// 每一笔：落进文档的半径和搜索的 frame、搜之前那一层在不在缓存里、各段（渲染 / 其中源图那一层 / 补丁数、读回、
+/// 打分）、松手 → 修好上屏；之后缓存里「搜索用的源图层」（尺寸不是金字塔某一层的源图条目）的个数和字节数、这一笔
+/// 期间的淘汰数；松手 → 修好上屏这段里各类条目的未命中 / 存入（视口重画的 tile 有没有因为被挤掉而重算）；可用内存
+Future<Map<String, Object?>> s7SpotGeom(String tag, {required double seconds}) => scenario('s7_spotgeom_$tag', () async {
+  final arm = await _armTool(S7Tool.spotHeal);
+  if (arm == null) return {'error': 'overlay not found'};
+  final i0 = c.read(documentProvider).index;
+  final before = _retouchCount(c.read(documentProvider).doc);
+  final brush = c.read(retouchToolProvider).brushOf(RetouchToolKind.spotHeal);
+  final box = c.read(hiResDisplaySizeProvider)!;
+  final len = (seconds < 0.3 ? 4 : 5) * brush.radius * box.width;
+  final n = seconds < 0.3 ? 6 : 20;
+  final area = arm.area;
+  final cache = c.read(renderCacheProvider);
+  final src = c.read(documentProvider).doc!.source;
+  // 金字塔各层的尺寸：不在里面的源图条目是搜索用的（frame 由半径定）
+  final levels = <(int, int)>{
+    for (var m = 0, w = src.width, h = src.height; m < 12; m++, w = (w + 1) ~/ 2, h = (h + 1) ~/ 2) (w, h),
+  };
+  Map<String, Object?> searchLevels() {
+    final l = [
+      // ignore: invalid_use_of_visible_for_testing_member
+      for (final e in cache.sizesOf(CacheKind.sourceLevel))
+        if (!e.region && !levels.contains((e.width, e.height))) e,
+    ];
+    return {
+      'count': l.length,
+      'MB': _r(l.fold(0, (a, e) => a + e.bytes) / (1 << 20)),
+      'sizes': [for (final e in l) '${e.width}x${e.height} ${e.priority.name}'],
+    };
+  }
+
+  int? memMB() {
+    try {
+      final m = RegExp(r'MemAvailable:\s+(\d+)').firstMatch(File('/proc/meminfo').readAsStringSync());
+      return m == null ? null : int.parse(m.group(1)!) ~/ 1024;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, int> diff(Map<CacheKind, int> a, Map<CacheKind, int> b) => {
+    for (final k in CacheKind.values)
+      if ((a[k] ?? 0) != (b[k] ?? 0)) k.name: (a[k] ?? 0) - (b[k] ?? 0),
+  };
+  final rows = <Map<String, Object?>>[];
+  // 各笔松手的时刻、修好的画面进状态的时刻：上屏的帧要等帧时间送到才算得出，最后一起算
+  final shownAt = <(int, int)>[];
+  try {
+    await waitFor(_hiResReady, timeoutMs: 30000);
+    await sleep(800);
+    const centers = [Offset(0.22, 0.32), Offset(0.4, 0.66), Offset(0.58, 0.34), Offset(0.74, 0.68), Offset(0.86, 0.42)];
+    for (var k = 0; k < centers.length; k++) {
+      final o = Offset(area.left + area.width * centers[k].dx, area.top + area.height * centers[k].dy);
+      Offset pos(int i) => Offset(o.dx - len / 2 + len * i / (n - 1), o.dy);
+      final n0 = _retouchCount(c.read(documentProvider).doc);
+      final probe0 = spotSearchProbe().length;
+      final ev0 = cache.evictions;
+      final synth = await _synthStroke(pos, n, pointer: 91 + k);
+      final d = c.read(documentProvider).doc!;
+      if (_retouchCount(d) <= n0) {
+        rows.add({'k': k, 'error': 'not committed'});
+        continue;
+      }
+      final rs = d.retouchStrokes.last;
+      final id = rs.id;
+      // 搜索做完（源点写回文档）的那一刻起，到修好的画面上屏：这一段里视口重画的未命中 / 存入
+      var resolvedAt = 0;
+      Map<CacheKind, int>? miss0, put0;
+      final sub = c.listen(documentProvider.select((s) => s.doc), (_, doc) {
+        if (resolvedAt == 0 && doc != null && _spotResolvedIn(doc, id)) {
+          resolvedAt = _now();
+          miss0 = Map.of(cache.misses);
+          put0 = Map.of(cache.puts);
+        }
+      });
+      final shown = await _whenShown((doc) => _spotResolvedIn(doc, id), timeoutMs: 30000);
+      shownAt.add((synth.up, shown));
+      sub.close();
+      final miss1 = Map.of(cache.misses), put1 = Map.of(cache.puts);
+      if (tileState(c).tiles.isNotEmpty) await waitFor(_hiResReady, timeoutMs: 30000);
+      final searches = [
+        for (final e in spotSearchProbe().skip(probe0))
+          {
+            for (final key in ['radius', 'frameW', 'frameH', 'windowW', 'windowH', 'wholeLayer', 'levelFits',
+                'levelCachedBefore', 'levelCachedAfter', 'renderMs', 'sourceMs', 'patchesComputed', 'readbackMs',
+                'scoreMs', 'found'])
+              key: e[key],
+          },
+      ];
+      rows.add({
+        'k': k,
+        'radiusC': _r(rs.stroke.radius),
+        'searches': searches,
+        'upToFinalStateMs': _msFrom(synth.up, shown),
+        'searchLevels': searchLevels(),
+        'evictions': cache.evictions - ev0,
+        'cacheMB': _r(cache.bytes / (1 << 20)),
+        'missesAfterWriteBack': miss0 == null ? null : diff(miss1, miss0!),
+        'putsAfterWriteBack': put0 == null ? null : diff(put1, put0!),
+        'memAvailMB': memMB(),
+      });
+      await sleep(800);
+    }
+  } finally {
+    await _backTo(i0, before);
+    _disarmTool(arm.toolBefore);
+  }
+  await sleep(1200);
+  var j = 0;
+  for (final r in rows) {
+    if (r.containsKey('error') || j >= shownAt.length) continue;
+    final (up, shown) = shownAt[j++];
+    r['upToFinalOnScreenMs'] = shown == 0 ? null : _onScreenMs(up, shown);
+  }
+  return {'zoom': _r(c.read(zoomScaleProvider)), 'seconds': seconds, 'strokes': rows, 'geom': _s7Geom};
 });
 
 /// `"s7ReadyStrokes": 8`：备好的笔（`s7_stroke_local_ready` / `_ready_fit`）每份画几笔
@@ -2408,6 +2546,8 @@ Future<void> runS7(String label) async {
   LiveSession.debugSkipKeptCheck = (_cfg['s7SkipKeptCheck'] as bool?) ?? false;
   // `"s7SkipFrameInputs": true`：只是不留画补丁时的中间图（留下来的图和补丁照常查）
   LiveSession.debugSkipFrameInputs = (_cfg['s7SkipFrameInputs'] as bool?) ?? false;
+  // `"spotOneLevel": false`：污点修复搜索用的源图层（不是金字塔一层的 frame）照普通条目存、不只留最近的一个（对照）
+  setSpotKeepOneSearchLevel((_cfg['spotOneLevel'] as bool?) ?? true);
   Future<void> run(Future<Map<String, Object?>> Function() s) async {
     try {
       out({'n': label, ...await s(), ...?cacheStats(c)});
@@ -2420,7 +2560,22 @@ Future<void> runS7(String label) async {
     await s7Diff(label);
     return;
   }
-  if (_s7Geom != 'none') await run(s5RotateStraighten);
+  if (_s7Geom == 'persp' || _s7Geom == 'lens') {
+    // 带几何校正的污点修复（`spotgeom`）：透视（垂直、水平各 25）/ 镜头的畸变校正（k1 = −0.08），代替旋转 + 拉直
+    await run(() => scenario('5_geometry_$_s7Geom', () async {
+      final g0 = _gen;
+      c.read(documentProvider.notifier).apply(
+        (d) => d.copyWith(
+          geometry: _s7Geom == 'persp'
+              ? d.geometry.copyWith(perspective: PerspectiveParams.fromKeystone(vertical: 25, horizontal: 25))
+              : d.geometry.copyWith(lens: const LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08)),
+        ),
+      );
+      return {'commitToPreviewMs': await nextPreview(g0)};
+    }));
+  } else if (_s7Geom != 'none') {
+    await run(s5RotateStraighten);
+  }
   await run(s2ZoomPan);
   final (tc, vp) = _viewer()!;
   final s = _oneToOne();
@@ -2458,6 +2613,19 @@ Future<void> runS7(String label) async {
     // 连着画 5 笔污点修复（1:1）
     await run(s7Spot5);
     await sleep(1500);
+  }
+  if (_s7Only.contains('spotgeom')) {
+    // 带几何校正时的污点修复：1:1 和 4 倍（frame 在手里的缩小图和全尺寸之间），各点一下 ×5、0.5 s 一笔 ×5
+    for (final (tag, zoom) in [('1to1', 0.0), ('x4', 4.0)]) {
+      tc.value = _zoomAbout(vp, zoom == 0 ? s : zoom);
+      await waitFor(_hiResReady, timeoutMs: 60000);
+      await sleep(800);
+      await run(() => s7SpotGeom('${tag}_tap', seconds: 0.1));
+      await sleep(1500);
+      await run(() => s7SpotGeom('${tag}_05s', seconds: 0.5));
+      await sleep(1500);
+    }
+    await recenter();
   }
   if (_s7Only.contains('rel')) {
     // 松手的探针：松手时画面上有没有这一笔。先 1:1（和「晋升中落下一笔」），再适应窗口（蒙版提示关 / 开）。
@@ -2569,6 +2737,16 @@ Future<void> runS7(String label) async {
     await run(() => s7StrokeAfterPan(tool: S7Tool.heal));
     await recenter();
   }
+  if (_s7Has('history')) {
+    // 历史画笔（1:1）：选中后的第一笔（选了源就提前备：这一笔落下时会话可能还在备）；备好的笔每份 8 笔；连画 10 笔
+    await recenter();
+    await run(() => s7Stroke(S7Tool.history, seconds: 2, span: 0.7, suffix: '_first'));
+    await sleep(1500);
+    await run(() => s7ReadyStrokes(suffix: '_ready', tool: S7Tool.history));
+    await sleep(1500);
+    await run(() => s7Multi(S7Tool.history, suffix: '_x', sample: false));
+    await sleep(1500);
+  }
   if (_s7Has('prep')) {
     // 界面线程的时间花在哪里：开着采样把连画、按住撤销、连续平移各再跑一遍（这几遍的延迟数字不作基线）
     await _setProfiler(true);
@@ -2643,6 +2821,16 @@ Future<void> runS7(String label) async {
     await run(() => s7ReadyStrokes(suffix: '_ready_fit', tool: S7Tool.heal));
     await sleep(1500);
     await run(() => s7Multi(S7Tool.heal, suffix: '_aligned_fit', sample: false));
+    await sleep(1500);
+  }
+  if (_s7Has('history')) {
+    // 历史画笔，适应窗口
+    await sleep(1200);
+    await run(() => s7Stroke(S7Tool.history, seconds: 2, span: 0.7, suffix: '_first_fit'));
+    await sleep(1500);
+    await run(() => s7ReadyStrokes(suffix: '_ready_fit', tool: S7Tool.history));
+    await sleep(1500);
+    await run(() => s7Multi(S7Tool.history, suffix: '_x_fit', sample: false));
     await sleep(1500);
   }
 }
