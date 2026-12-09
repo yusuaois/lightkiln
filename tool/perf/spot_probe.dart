@@ -24,3 +24,12 @@ import 'package:e4pix/render/graph/v2/doc_executor.dart';
 List<Map<String, Object?>> spotSearchProbe() =>
     // ignore: invalid_use_of_visible_for_testing_member
     List.of(DocRenderExecutor.debugSpotSearches);
+
+/// 源点写回之后整层修饰结果是不是「缓存里的一层 + 这一笔的补丁」（`DocRenderExecutor.debugSpotLayerReuses`：
+/// `direct` 补丁直接画在那一层上 / 按区域现算，`ms`，`patchesComputed`，`layer`）。基线里是返回空列表的桩
+List<Map<String, Object?>> spotLayerProbe() =>
+    // ignore: invalid_use_of_visible_for_testing_member
+    List.of(DocRenderExecutor.debugSpotLayerReuses);
+
+/// 污点修复打分用几个 worker（`"spotWorkers"`）。基线没有这个开关，桩
+void setSpotWorkers(int n) => DocRenderExecutor.spotScoreWorkers = n;

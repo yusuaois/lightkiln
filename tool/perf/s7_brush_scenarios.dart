@@ -420,6 +420,7 @@ Future<Map<String, Object?>> s7SpotStroke(
   }
   final box = c.read(hiResDisplaySizeProvider)!;
   final probe0 = spotSearchProbe().length;
+  final layer0 = spotLayerProbe().length;
   Map<String, Object?> row;
   Map<String, Object?>? searchFrames;
   bool? undone;
@@ -438,7 +439,10 @@ Future<Map<String, Object?>> s7SpotStroke(
     if (up0 != null && fin0 != null) {
       final fs = frameStats(up0, up0 + fin0 * 1000);
       searchFrames = {
-        for (final k in ['frames', 'build_p90', 'raster_p90', 'total_p90', 'maxFrame', 'maxTotal', 'overBudget']) k: fs[k],
+        for (final k in ['frames', 'build_p90', 'raster_p90', 'total_p90', 'maxFrame', 'maxTotal', 'overBudget', 'longFrames'])
+          k: fs[k],
+        // 这一段里的帧、大的 pass、上传、界面线程被占住的时段（时间从松手算）：看最长的那几帧在做什么
+        'timeline': timelineBetween(up0, up0 + fin0 * 1000, up0),
       };
     }
     // 别的渲染循环（直方图、缩略图……）各自引出的搜索可能还没完：等到 1.5 s 里没有新的一条记下来（最多 20 s）
@@ -484,12 +488,14 @@ Future<Map<String, Object?>> s7SpotStroke(
     ],
     'undone': undone,
     'searchFrames': searchFrames,
+    // 写回之后整层修饰结果的合成（适应窗口的基层、直方图……各自一条）
+    'layerReuses': spotLayerProbe().skip(layer0).toList(),
   };
 });
 
 /// 拖曝光 1 s（与 [_dragAfter] 同一种拖法），马上开始，不等画面清晰：拖动开始 → 第一次画面更新（可见的 tile 换了）
 /// 要多久、1 s 里更新了几次、拖动中的帧
-Future<Map<String, Object?>> _dragNow(String what) async {
+Future<Map<String, Object?>> _dragNow(String what, {int? since}) async {
   final docs = c.read(documentProvider.notifier);
   var updates = 0;
   int? first;
@@ -525,6 +531,8 @@ Future<Map<String, Object?>> _dragNow(String what) async {
     'frames': fs['frames'], 'raster_p90': fs['raster_p90'], 'total_p90': fs['total_p90'],
     'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'],
     'work': workBetween(tDrag, tEnd),
+    // 从 [since]（松手）到第一次更新之后 100 ms 的时间线，时间从拖动开始算
+    if (since != null) 'timeline': timelineBetween(since, (firstTime ?? tEnd) + 100000, tDrag),
   };
 }
 
@@ -571,14 +579,25 @@ Future<Map<String, Object?>> s7SpotDrag() => scenario('s7_spot_drag', () async {
     // 松手之后的下一帧开始拖
     SchedulerBinding.instance.scheduleFrame();
     await SchedulerBinding.instance.endOfFrame;
-    withSearch = await _dragNow('with pending search');
+    final probe0 = spotSearchProbe().length;
+    withSearch = await _dragNow('with pending search', since: synth.up - 50000);
     bool resolved(EditDocument d) => _retouchCount(d) > before && !_lastSpotPending(d);
     final at = await _whenShown(resolved, timeoutMs: 15000);
     resolvedAfter = at != 0;
     upToResolvedOnScreenMs = at == 0 ? null : _onScreenMs(synth.up, at);
+    // 这一笔的搜索各段（时间从松手算）
+    withSearch['spotSearches'] = [
+      for (final e in spotSearchProbe().skip(probe0))
+        {
+          for (final k in e.keys)
+            if (k != 't0Us' && k != 't1Us') k: e[k],
+          if (e['t0Us'] is int) 'startFromUpMs': _r(((e['t0Us'] as int) - synth.up) / 1000),
+          if (e['t1Us'] is int) 'endFromUpMs': _r(((e['t1Us'] as int) - synth.up) / 1000),
+        },
+    ];
     await waitFor(_hiResReady, timeoutMs: 30000);
     await sleep(1300);
-    without = await _dragNow('no search');
+    without = await _dragNow('no search', since: _now() - 50000);
     await waitFor(_hiResReady, timeoutMs: 30000);
     await sleep(800);
   } finally {
@@ -611,6 +630,7 @@ Future<Map<String, Object?>> s7Spot5() => scenario('s7_spot5', () async {
   final ids = <NodeId>[];
   final ups = <int>[];
   final shownAt = <NodeId, int>{};
+  final probe0 = spotSearchProbe().length;
   final sub = c.listen(viewportRenderProvider.select((s) => s.shownDoc), (_, d) {
     if (d == null) return;
     for (final id in ids) {
@@ -654,6 +674,16 @@ Future<Map<String, Object?>> s7Spot5() => scenario('s7_spot5', () async {
     'lastUpToAllShownMs': ups.isEmpty || !allShown
         ? null
         : _onScreenMs(ups.last, [for (final id in ids) shownAt[id]!].reduce(math.max)),
+    // 各笔的搜索（按搜的先后；时间从第一笔松手算）：同一缩放下第 2 笔起源图那一层在不在缓存里、各段多久
+    'spotSearches': [
+      for (final e in spotSearchProbe().skip(probe0))
+        {
+          for (final k in e.keys)
+            if (k != 't0Us' && k != 't1Us') k: e[k],
+          if (ups.isNotEmpty && e['t0Us'] is int) 'startMs': _r(((e['t0Us'] as int) - ups.first) / 1000),
+          if (ups.isNotEmpty && e['t1Us'] is int) 'endMs': _r(((e['t1Us'] as int) - ups.first) / 1000),
+        },
+    ],
   };
 });
 

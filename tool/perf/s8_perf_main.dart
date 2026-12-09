@@ -115,6 +115,10 @@ final String? _orient = _cfg['orient'] as String?;
 /// （当时 app 的默认值）；app 的默认值之后改成了 0.015，性能脚本不跟着变。开头的 `brushRadius` 记下用的是多少
 final double _perfBrushRadius = (_cfg['brushRadius'] as num?)?.toDouble() ?? 0.03;
 
+/// `"spotWorkers": n`：污点修复打分用几个 worker（`DocRenderExecutor.spotScoreWorkers`；不给时按核数）。调查用：
+/// 比较搜索期间的帧
+final int? _spotWorkers = _cfg['spotWorkers'] as int?;
+
 /// 界面线程被一个任务连续占住的时段（Timeline 微秒，超过 2 ms 的）
 final _uiBusy = <(int, int)>[];
 bool _uiProbing = false;
@@ -556,6 +560,40 @@ double _pct(List<double> v, double q) {
 double _r(double v) => v.isNaN ? v : double.parse(v.toStringAsFixed(2));
 
 /// [t0, t1]（Timeline 微秒）内开始的帧的统计
+/// [t0]–[t1] 之间（与这一段有重叠的）上传、等待和 0.25 MP 以上的 pass，以及这一段里的每一帧，时间都从 [origin] 算
+/// （ms）：看一件事落在另一件事的哪一段（例如拖动的第一次更新在等什么）
+Map<String, Object?> timelineBetween(int t0, int t1, int origin) {
+  double ms(int t) => _r((t - origin) / 1000);
+  final events = [
+    for (final e in _passes)
+      if (e.$2 < t1 && e.$3 > t0 && (e.$1 == 'upload' || e.$1 == 'wait' || e.$1 == 'drain' || e.$4 * e.$5 >= 250000))
+        [e.$1, ms(e.$2), _r((e.$3 - e.$2) / 1000), _r(e.$4 * e.$5 / 1e6)],
+  ];
+  final frames = [
+    for (final f in _timings)
+      if (f.timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset >= t0 &&
+          f.timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset <= t1)
+        [
+          ms(f.timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset),
+          _r(f.buildDuration.inMicroseconds / 1000),
+          _r(f.rasterDuration.inMicroseconds / 1000),
+          _r(f.vsyncOverhead.inMicroseconds / 1000),
+          _r((f.timestampInMicroseconds(ui.FramePhase.rasterStart) - f.timestampInMicroseconds(ui.FramePhase.buildFinish)) / 1000),
+        ],
+  ];
+  // 界面线程被占住 12 ms 以上的时段（[watchUiThread] 的 2 ms 定时器没有按时跑）
+  final gaps = [
+    for (final (a, b) in _uiGaps)
+      if (b > t0 && a < t1) [ms(a), _r((b - a) / 1000)],
+  ];
+  return {
+    'events[name,startMs,durMs,MP]': events.length > 80 ? events.sublist(0, 80) : events,
+    'eventsTotal': events.length,
+    'frames[vsyncMs,build,raster,vsyncLag,rasterWait]': frames,
+    'uiGaps[startMs,durMs]': gaps,
+  };
+}
+
 Map<String, Object?> frameStats(int t0, int t1) {
   final fs = _timings.where((f) {
     final v = f.timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset;
@@ -1432,6 +1470,8 @@ Future<void> main() async {
   // 局部画笔的大小钉在 0.03（`"brushRadius"` 可以改）：场景 3 和画笔场景（s7）的局部画笔都经 overlay 落笔，用的是 app 的
   // 画笔设置。笔的宽度决定覆盖率的面积和一笔碰到几个 tile，默认值变了（0.03 → 0.015）之后的数要和之前的可比
   c.read(brushSettingsProvider.notifier).setRadius(_perfBrushRadius);
+  final spotWorkers = _spotWorkers;
+  if (spotWorkers != null) setSpotWorkers(spotWorkers);
   c.listen(renderedPreviewGenerationProvider, (_, _) => _previewAt.add(_now()));
   SchedulerBinding.instance.addTimingsCallback(_timings.addAll);
   watchUiThread();
