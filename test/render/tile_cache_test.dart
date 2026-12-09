@@ -676,33 +676,6 @@ void main() {
     expect(c.contains(CacheKind.finalTile, 6), isTrue);
   });
 
-  test('污点修复搜索用的源图层只留最近的一个：键不同时先去掉上一个；同一个键照常留着；别的源图条目不动', () async {
-    final c = cache(budget: 16 * _kb);
-    // 视口用的源图层（金字塔的一层）和一块源图区域：照常的条目
-    c.put(CacheKind.sourceLevel, 1, _tile(1));
-    expect(c.putSearchLevel(10, _tile(10)), isTrue);
-    final n = c.length;
-    // 同一个键（同一个 frame）再放一次：不去掉它（键相同像素相同，留着的照常用）
-    c.putSearchLevel(10, _tile(10));
-    expect(c.contains(CacheKind.sourceLevel, 10), isTrue);
-    expect(c.length, n);
-    final hit = c.get(CacheKind.sourceLevel, 10)!;
-    expect(await _red(hit), 10);
-    hit.dispose();
-    expect(c.putSearchLevel(20, _tile(20)), isTrue);
-    expect(c.contains(CacheKind.sourceLevel, 10), isFalse, reason: '上一个搜索用的层去掉了');
-    expect(c.contains(CacheKind.sourceLevel, 20), isTrue);
-    expect(c.contains(CacheKind.sourceLevel, 1), isTrue, reason: '别的源图条目不动');
-    expect(c.evictions, 0, reason: '不是为了腾地方淘汰的');
-    // 清空之后不记得上一个
-    c.clear();
-    expect(c.putSearchLevel(30, _tile(30)), isTrue);
-    c.put(CacheKind.sourceLevel, 20, _tile(21));
-    expect(c.putSearchLevel(40, _tile(40)), isTrue);
-    expect(c.contains(CacheKind.sourceLevel, 20), isTrue, reason: '清空之前那一个的键后来按普通条目放进来：不动它');
-    expect(c.contains(CacheKind.sourceLevel, 30), isFalse);
-  });
-
   test('太大的条目不存（超过预算的四分之一）', () {
     final c = cache(budget: 8 * _kb);
     expect(c.put(CacheKind.finalTile, 1, _image(32, 32)), isFalse); // 4 KB > 2 KB

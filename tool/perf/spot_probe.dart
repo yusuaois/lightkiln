@@ -34,10 +34,6 @@ List<Map<String, Object?>> spotLayerProbe() =>
 /// 污点修复打分用几个 worker（`"spotWorkers"`）。基线没有这个开关，桩
 void setSpotWorkers(int n) => DocRenderExecutor.spotScoreWorkers = n;
 
-/// `"spotOneLevel"`：污点修复搜索用的源图层只留最近的一个（`DocRenderExecutor.spotKeepOneSearchLevel`，默认开）。
-/// 基线里是空函数
-void setSpotKeepOneSearchLevel(bool on) => DocRenderExecutor.spotKeepOneSearchLevel = on;
-
 /// `"spotWholeLayer": false / true`：污点修复的搜索强制按区域 / 整层（`DocRenderExecutor.debugSpotWholeLayer`；不给 = 按规则）。
 /// 基线里是空函数
 void setSpotWholeLayer(bool? whole) =>

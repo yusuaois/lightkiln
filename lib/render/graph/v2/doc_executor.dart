@@ -1437,10 +1437,6 @@ class DocRenderExecutor {
   @visibleForTesting
   static bool? debugSpotWholeLayer;
 
-  /// 搜索在不是金字塔一层的 frame 上建的源图层，缓存里只留最近的一个（`TileCache.putSearchLevel`）。性能脚本关掉它
-  /// 量对照（关着时照普通的条目存，原来的样子）；像素、选到的源点两样都一样
-  static bool spotKeepOneSearchLevel = true;
-
   /// [doc] 里 id 为 [strokeId] 的那一笔污点修复的源点（§3.1.8 resolveOnCommit）：在这一笔下面的 retouched 图上搜
   /// （之前的层 + 本层之前的笔画，本层按不透明处理，不含局部调整；它前面还没有源点的污点修复不在图里）。返回取样
   /// 偏移（C 像素）；找不到合适的候选、文档里没有这一笔时为 null。被取消时抛 [DocRenderCancelled]。
@@ -2541,7 +2537,7 @@ class _Run {
     if (px != null && (whole == null || whole.width < tw || whole.height < th)) {
       // 要的层比手里的图细：从全尺寸的像素算
       final level = await _levelFromPixels(px, tw, th);
-      if (checkpoints) _storeLevel(key, level.clone());
+      if (checkpoints) store(CacheKind.sourceLevel, key, level.clone(), priority: CachePriority.normal);
       return level;
     }
     if (whole == null) throw StateError('源图既没有图也没有像素');
@@ -2561,19 +2557,8 @@ class _Run {
       img = next;
       owned = true;
     }
-    if (checkpoints) _storeLevel(key, img.clone());
+    if (checkpoints) store(CacheKind.sourceLevel, key, img.clone(), priority: CachePriority.normal);
     return img;
-  }
-
-  /// 源图那一层进缓存（[image] 归缓存）。污点修复的搜索（[yieldSourceBlocks]）在不是金字塔一层的 frame 上建的层只留
-  /// 最近的一个（`TileCache.putSearchLevel`）：frame 由这一笔的半径定，有透视、镜头校正时每一笔都不同
-  void _storeLevel(int key, ui.Image image) {
-    if (yieldSourceBlocks && _canonLevel == null && DocRenderExecutor.spotKeepOneSearchLevel && !guest) {
-      _canonUsed.add((CacheKind.sourceLevel, key));
-      cache!.putSearchLevel(key, image);
-    } else {
-      store(CacheKind.sourceLevel, key, image, priority: CachePriority.normal);
-    }
   }
 
   /// 全尺寸的像素 [px] 缩小到 [tw]×[th] 的整层图（[pyramidLevelFromPixels]：逐块上传、逐级减半、拼起来；

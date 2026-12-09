@@ -8,8 +8,7 @@
 //    图、或者像 RAW 那样全尺寸的像素 + 缩小的一层；
 // ② 自动选路：那一块覆盖整个 frame 时走整层（搜索的记录里 `wholeLayer`），只盖住一部分时按区域；
 // ③ 整层那条路与「这一笔下面的文档整层渲染、不带缓存」（原来那条路，spot_heal_region_search_test ②）逐字节相同；
-// ④ 搜索用的源图层（不是金字塔一层的 frame）在缓存里只留最近的一个（`TileCache.putSearchLevel`）：两个 frame 搜过之后
-//    只剩后一个；同一 frame 再搜照常命中；选到的源点与不留时（`DocRenderExecutor.spotKeepOneSearchLevel` 关）相同。
+// ④ 搜索用的源图层（不是金字塔一层的 frame）照普通条目存：两个 frame 搜过之后两层都在；同一 frame 再搜照常命中。
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -320,12 +319,9 @@ void main() {
     expect(forced.offset, regionPick.offset);
   });
 
-  test('④ 搜索用的源图层（不是金字塔一层的 frame）只留最近的一个；同一 frame 的下一次照常命中；选到的源点与不留时相同', () async {
+  test('④ 搜索用的源图层（不是金字塔一层的 frame）照普通条目存；同一 frame 的下一次照常命中', () async {
     DocRenderExecutor.spotScoreInIsolate = false;
-    addTearDown(() {
-      DocRenderExecutor.spotScoreInIsolate = true;
-      DocRenderExecutor.spotKeepOneSearchLevel = true;
-    });
+    addTearDown(() => DocRenderExecutor.spotScoreInIsolate = true);
     // 半径 12：frame 1067×800；半径 20：640×480——都不是 1600×1200 的金字塔的某一层（800×600、400×300……）
     final a = _spot(const [Vec2(780, 600), Vec2(840, 630)], 12);
     final b = _rs('spot_b', 'spotHeal', const [Vec2(500, 400)], 20, SpotHealData.pending, hardness: 0.6);
@@ -335,33 +331,23 @@ void main() {
       for (final e in c.sizesOf(CacheKind.sourceLevel))
         if (!e.region && !levels.contains((e.width, e.height))) '${e.width}x${e.height}',
     ];
-    final results = <bool, List<Vec2?>>{};
-    for (final keepOne in [false, true]) {
-      DocRenderExecutor.spotKeepOneSearchLevel = keepOne;
-      final cache = TileCache(budgetBytes: 512 << 20);
-      final ex = DocRenderExecutor(shaders, cache: cache);
-      final source = CanonicalSource(image, sourceOf(_w, _h));
-      final got = <Vec2?>[];
-      got.add(await ex.searchSpotHeal(docOf(a), a.id, source));
-      expect(searchLevels(cache), ['1067x800']);
-      got.add(await ex.searchSpotHeal(docOf(b), b.id, source));
-      expect(
-        searchLevels(cache)..sort(),
-        keepOne ? ['640x480'] : ['1067x800', '640x480'],
-        reason: keepOne ? '上一个 frame 的层去掉了' : '关着时两层都留着（原来的样子）',
-      );
-      // 同一个 frame 再搜一次：命中
-      got.add(await ex.searchSpotHeal(docOf(b), b.id, source));
-      expect(DocRenderExecutor.debugSpotSearches.last['levelCachedBefore'], isTrue);
-      // 回到第一个 frame：只留一个时要重建（照样同一个源点）
-      got.add(await ex.searchSpotHeal(docOf(a), a.id, source));
-      expect(DocRenderExecutor.debugSpotSearches.last['levelCachedBefore'], keepOne ? isFalse : isTrue);
-      results[keepOne] = got;
-      cache.clear();
-    }
-    expect(results[true], results[false], reason: '只留一个与不留时选到的源点相同');
-    expect(results[true]!.every((o) => o != null), isTrue);
-    expect(results[true]![0], results[true]![3]);
+    final cache = TileCache(budgetBytes: 512 << 20);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    final source = CanonicalSource(image, sourceOf(_w, _h));
+    final got = <Vec2?>[];
+    got.add(await ex.searchSpotHeal(docOf(a), a.id, source));
+    expect(searchLevels(cache), ['1067x800']);
+    got.add(await ex.searchSpotHeal(docOf(b), b.id, source));
+    expect(searchLevels(cache)..sort(), ['1067x800', '640x480']);
+    // 同一个 frame 再搜一次：命中
+    got.add(await ex.searchSpotHeal(docOf(b), b.id, source));
+    expect(DocRenderExecutor.debugSpotSearches.last['levelCachedBefore'], isTrue);
+    // 回到第一个 frame：也命中，选到同一个源点
+    got.add(await ex.searchSpotHeal(docOf(a), a.id, source));
+    expect(DocRenderExecutor.debugSpotSearches.last['levelCachedBefore'], isTrue);
+    cache.clear();
+    expect(got.every((o) => o != null), isTrue);
+    expect(got[0], got[3]);
   });
 
   test('③ 整层那条路 ≡ 这一笔下面的文档整层渲染（不带缓存）的同一块', () async {

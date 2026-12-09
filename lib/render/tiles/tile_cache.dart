@@ -539,28 +539,7 @@ final class TileCache {
   /// 把总量降到 [bytes] 以下（内存紧张时由持有者调用）
   void trimTo(int bytes) => _makeRoom(0, bytes, CachePriority.normal);
 
-  /// 污点修复搜索用的源图层（`DocRenderExecutor.searchSpotHeal`：frame 由这一笔的半径定，不是金字塔的某一层）：
-  /// 缓存里只留最近的一个。放进 [key] 之前，上一个这样的层（键不同时）先去掉，再照常 [put]（普通的一档）。
-  ///
-  /// 同一个 frame 的下一笔（没有透视 / 镜头校正时同一缩放下的笔，半径相同）照常命中；frame 不同的层留着也用不上——
-  /// 有透视、镜头校正时半径随落笔的位置变，每一笔的 frame 都不同（手机 1:1 一层约 30 MB）。原来两层在缓存里同时
-  /// 待一阵：新的一层进来时旧的那一层刚用过，按最久没用先淘汰的是视口的补丁、tile（满了的缓存里一次 27–37 个），
-  /// 在别处写回之后视口重画时要现算 20–25 个补丁。返回放进去了没有（同 [put]）
-  bool putSearchLevel(int key, ui.Image image) {
-    final old = _searchLevel;
-    if (old != null && old != key) {
-      final e = _map[(CacheKind.sourceLevel, old)];
-      if (e != null) _remove(e);
-    }
-    _searchLevel = key;
-    return put(CacheKind.sourceLevel, key, image, priority: CachePriority.normal);
-  }
-
-  /// [putSearchLevel] 最近放进去的那一层的键
-  int? _searchLevel;
-
   void clear() {
-    _searchLevel = null;
     for (final e in _map.values) {
       e.image.dispose();
     }
