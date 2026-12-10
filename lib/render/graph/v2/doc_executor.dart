@@ -806,7 +806,11 @@ class DocRenderExecutor {
     if (!req.purpose.spec.tiles) {
       throw ArgumentError('${req.purpose} 不能开实时会话');
     }
-    final base = await _prepare(req, cache: cache);
+    // 放进一笔探测用的笔画：看它落进哪个组件、渲染图的结构变不变。位置无所谓（每帧执行时这个组件的覆盖率是现算的）
+    const probeId = NodeId('s_live_probe');
+    final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
+    final probed = apply(req.document, probe);
+    final base = await _prepare(_liveBaseRequest(req, probed, probeId), cache: cache);
     // 会话的像素（检查点、每帧的补丁）都按这一刻的请求属性算：松手时核对（[LiveSession.commit]）
     final props = base.run.pixelProps;
     _Prepared? live;
@@ -814,12 +818,8 @@ class DocRenderExecutor {
     _CovBase? baseCov;
     _LiveRetouch? retouch;
     try {
-      // 放进一笔探测用的笔画：看它落进哪个组件、渲染图的结构变不变。位置无所谓（每帧执行时这个组件的覆盖率是现算的）
-      const probeId = NodeId('s_live_probe');
-      final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
       // 影响像素的请求属性照传（`DocRenderRequest` 的说明：要么进键，要么由父请求传给子请求）。源图用上面那个
       // 执行状态定下来的那一份：两个执行状态对「有没有全尺寸的像素」是同一个答案
-      final probed = apply(req.document, probe);
       // 污点修复的源点松手之后才搜（S12）：涂抹中没有结果可出，不开会话。这样的一笔没有源点、不在渲染图里
       // （`RetouchToolRuntime.canRender`），所以在文档里认，不在图里认
       for (final s in probed.retouchStrokes) {
@@ -945,6 +945,42 @@ class DocRenderExecutor {
       live?.run.disposeAll();
       rethrow;
     }
+  }
+
+  /// 实时会话「落笔前」的那份请求。一般就是 [req]。蒙版显示（`Tap.mask`）的会话，截断点按放进探测笔画之后的文档
+  /// [probed] 定（7d：与效果的会话同一个办法）：落笔前的文档里这个局部调整还没有蒙版——预设画笔这一笔新建的局部
+  /// 调整、还没有组件的局部调整——时，落笔前的内容是「放进这一笔、但这一笔是空的」那一份文档：[probed] 去掉探测
+  /// 笔画。这样建出来的蒙版处处为 0（空的画笔组件），截断点、各个节点与有了这一笔之后的图一一对应；提交时的键仍按
+  /// 真的「落笔前的文档 + 这一笔」算（[LiveSession] 留着的是 [req]）
+  static DocRenderRequest _liveBaseRequest(DocRenderRequest req, EditDocument probed, NodeId probeId) {
+    final local = req.maskLocal;
+    if (req.purpose.spec.tap != DocTapKind.mask || local == null) return req;
+    final doc = req.purpose.spec.document(req.document);
+    if (DocGraphBuilder.build(doc, maskLocal: local).maskEnd.containsKey(local)) return req;
+    final empty = probed.updateLocal(
+      local,
+      (l) => l.copyWith(
+        components: [
+          for (final c in l.components)
+            if (c is BrushComponent && c.strokes.any((s) => s.id == probeId))
+              c.copyWith(strokes: [for (final s in c.strokes) if (s.id != probeId) s])
+            else
+              c,
+        ],
+      ),
+    );
+    return DocRenderRequest(
+      document: empty,
+      purpose: req.purpose,
+      source: req.source,
+      outputLod: req.outputLod,
+      maskLocal: local,
+      canonicalFrame: req.canonicalFrame,
+      debugOutputLod: req.debugOutputLod,
+      isCancelled: req.isCancelled,
+      transient: req.transient,
+      pause: req.pause,
+    );
   }
 
   Future<DocManifest> _renderTiles(

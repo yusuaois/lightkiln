@@ -1,0 +1,149 @@
+// 蒙版提示的实时会话（7d）：目标按 tile；这一笔新建的局部调整（预设画笔的第一笔）也有会话——截断点按「放进探测笔画
+// 之后的文档」定，落笔前的内容是「放进这一笔、但这一笔是空的」那一份文档（`DocRenderExecutor._liveBaseRequest`）。
+//
+// 每一次 update 交出来的各个 tile ≡「文档 + 这一笔的前缀」的 maskView 冷渲染（逐位）；晋升之后，提交后的文档按 tile
+// 渲染蒙版提示一个节点都不执行。
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:e4pix/state/providers.dart' show BrushStrokePlacement;
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/live_strokes.dart';
+import '../../helpers/render_helpers.dart';
+
+const int _w = 640, _h = 448;
+
+Future<Uint8List> _rgba(ui.Image image) async {
+  final bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  return bd!.buffer.asUint8List();
+}
+
+bool _same(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+void main() {
+  late ShaderRegistry shaders;
+  late ui.Image image;
+  late CanonicalSource source;
+  final src = sourceOf(_w, _h);
+
+  setUpAll(() async {
+    shaders = await loadShaderRegistry();
+    image = await photoLikeSource(_w, _h, seed: 9);
+    source = CanonicalSource(image, src);
+  });
+  tearDownAll(() => image.dispose());
+  setUp(() {
+    TileLayer.debugTileEdge = 128;
+    TileLayer.debugSingleTileMaxEdge = 128;
+  });
+  tearDown(() {
+    TileLayer.debugTileEdge = null;
+    TileLayer.debugSingleTileMaxEdge = null;
+  });
+
+  // 落笔前的文档：已经有一个局部调整（别的），没有这一笔要新建的那一个
+  final base = EditDocument(
+    source: src,
+    locals: [
+      localOf('l_other', const [LinearGradientComponent(id: NodeId('c_lin'), start: Vec2(0, 0), end: Vec2(600, 400))], const {'exposure': -0.5}),
+    ],
+  );
+  const created = NodeId('l_new'), comp = NodeId('c_new');
+  final stroke = strokeOf(
+    's_first',
+    const [Vec2(60, 80), Vec2(180, 140), Vec2(300, 120), Vec2(420, 260), Vec2(560, 330)],
+    radius: 34,
+    hardness: 0.5,
+  );
+
+  Future<Map<TileId, Uint8List>> coldMask(EditDocument d, Iterable<TileId> ids) async {
+    final got = <TileId, ui.Image>{};
+    await DocRenderExecutor(shaders).renderTiles(
+      DocRenderRequest(document: d, purpose: DocPurpose.maskView, maskLocal: created, source: source, outputLod: 0),
+      ids,
+      (id, img) => got[id] = img,
+    );
+    final out = <TileId, Uint8List>{};
+    for (final e in got.entries) {
+      out[e.key] = await _rgba(e.value);
+      e.value.dispose();
+    }
+    return out;
+  }
+
+  for (final neutral in [false, true]) {
+    test('这一笔新建局部调整（${neutral ? '效果中性' : '减淡'}）：蒙版的会话按 tile，每次 update ≡ 冷渲染；晋升之后一个节点都不执行', () async {
+      final BrushStrokePlacement p = placeNew(created, comp, neutral ? const {} : const {'exposure': 0.7});
+      final cache = TileCache(budgetBytes: 256 << 20);
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.maskView, 0);
+      final ids = layer.tiles.toList();
+      expect(ids.length, greaterThan(6));
+      // 落笔前这个局部调整不存在：画面上没有它的蒙版提示，目标都没有图（会话自己整块画第一帧）
+      final session = await ex.beginLive(
+        DocRenderRequest(document: base, purpose: DocPurpose.maskView, maskLocal: created, source: source, outputLod: 0),
+        apply: p.apply,
+        targets: [for (final id in ids) LiveTarget(layer.rectOf(id))],
+      );
+      expect(session.affects, isTrue, reason: '新建的局部调整的蒙版：这一笔改变它');
+      final shown = <TileRect, Uint8List>{};
+      for (final n in const [1, 2, 4, 5]) {
+        final part = strokePrefix(stroke, n);
+        final o = await session.update(part);
+        expect(o, isNotNull);
+        expect(o!.pending, isFalse);
+        for (final e in o.images.entries) {
+          shown[e.key] = await _rgba(e.value);
+        }
+        o.dispose();
+        expect(shown.length, ids.length, reason: '第一帧把各个目标整块画过一次');
+        final cold = await coldMask(p.apply(base, part), ids);
+        var nonZero = false;
+        for (final id in ids) {
+          final px = shown[layer.rectOf(id)]!;
+          if (!_same(px, cold[id]!)) fail('前 $n 个点：tile $id 的蒙版提示与冷渲染不同');
+          for (var i = 3; i < px.length && !nonZero; i += 4) {
+            nonZero = px[i] != 0;
+          }
+        }
+        if (n > 1) expect(nonZero, isTrue, reason: '前 $n 个点：蒙版处处为 0，这个用例什么都没测');
+      }
+      final fin = strokePrefix(stroke, 5);
+      final promo = await session.commit(fin);
+      expect(promo.promoted, isTrue);
+      await promo.coverageStored;
+      promo.dispose();
+      final committed = p.apply(base, fin);
+      final runs = Map.of(ex.debugNodeRuns);
+      final got = <TileId, ui.Image>{};
+      await ex.renderTiles(
+        DocRenderRequest(document: committed, purpose: DocPurpose.maskView, maskLocal: created, source: source, outputLod: 0),
+        ids,
+        (id, img) => got[id] = img,
+      );
+      expect(ex.debugNodeRuns, runs, reason: '晋升之后提交后的蒙版提示全部命中缓存');
+      final cold = await coldMask(committed, ids);
+      for (final e in got.entries) {
+        if (!_same(await _rgba(e.value), cold[e.key]!)) fail('提交后 tile ${e.key} 与冷渲染不同');
+        e.value.dispose();
+      }
+    });
+  }
+}

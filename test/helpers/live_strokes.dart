@@ -138,3 +138,24 @@ BrushStrokePlacement placeInto(NodeId local, NodeId comp) => BrushStrokePlacemen
     (l) => l.updateComponent(comp, (c) => (c as BrushComponent).copyWith(strokes: [...c.strokes, s])),
   ),
 );
+
+/// 预设画笔第一笔那样的放法（7d）：局部调整 [local] 还不存在时新建它（一个画笔组件 [comp]、效果 [params]，空的 = 中性），
+/// 带着这一笔；已经有了就加到那个组件里
+BrushStrokePlacement placeNew(NodeId local, NodeId comp, Map<String, double> params) => BrushStrokePlacement(
+  local: local,
+  labelKeys: const ['brush'],
+  key: ('new', local, comp),
+  selectsLocal: true,
+  apply: (d, s) => d.localById(local) == null
+      ? d.addLocal(
+          LocalAdjustment(
+            id: local,
+            components: [BrushComponent(id: comp, strokes: [s])],
+            effect: ParamsEffect(LocalParamValues(params)),
+          ),
+        )
+      : d.updateLocal(
+          local,
+          (l) => l.updateComponent(comp, (c) => (c as BrushComponent).copyWith(strokes: [...c.strokes, s])),
+        ),
+);
