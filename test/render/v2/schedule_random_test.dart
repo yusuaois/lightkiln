@@ -34,6 +34,7 @@ import 'package:e4pix/core/registry/retouch_tools.dart';
 import 'package:e4pix/core/registry/spot_heal_edits.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
@@ -96,7 +97,7 @@ void main() {
   /// [raw]：源图像 RAW——界面上拿着的是金字塔的第 1 层，全尺寸的像素到某一笔的中途才挂上（之前不能渲染全尺寸：
   /// 放大了也只有基层）
   /// [retouchSeed]：修饰笔画的种子（三步里两步是一笔实时的修饰笔画，四种工具轮着）
-  Future<void> session(int seed, {bool raw = false, bool retouchSeed = false}) async {
+  Future<void> session(int seed, {bool raw = false, bool retouchSeed = false, bool maskSeed = false}) async {
     // 先跑一遍：进程里共用、不释放的东西（占位的 sampler 图……）不算泄漏
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
     warm.setDoc(start());
@@ -130,6 +131,9 @@ void main() {
     final rnd = math.Random(seed * 7919 + 1);
     // 实时的一笔后来加的几样（带不带显示坐标、蒙版提示的槽、松手后等不等）另用一个随机序列：原来那一串操作不变
     final rnd2 = math.Random(seed * 104729 + 7);
+    // 蒙版提示的种子（7d）：随机地开关蒙版提示、换显示哪个局部调整的——再另用一个随机序列（别的种子不取它）
+    final rnd3 = math.Random(seed * 15485863 + 11);
+    var maskToggles = 0, maskViewsChecked = 0;
     var zoom = 1.0;
     var center = const Offset(0.5, 0.5);
     var interrupted = 0, checked = 0, maxTiles = 0, lives = 0;
@@ -202,6 +206,16 @@ void main() {
       await h.quiet(what: where(i));
       expect(violation, isNull, reason: where(i));
       await h.expectShowsCurrent(where(i));
+      // 蒙版提示的种子：显示着的蒙版提示 ≡ 当前文档的冷渲染；那个局部调整没有可显示的蒙版（删了、组件全关）时一张都没有
+      final ml = h.state.maskLocal;
+      if (maskSeed && ml != null) {
+        if (DocGraphBuilder.build(s.doc, maskLocal: ml).maskEnd.containsKey(ml)) {
+          await h.expectMaskShows(s.doc, ml, '${where(i)}：蒙版提示');
+          maskViewsChecked++;
+        } else {
+          expect(h.state.maskTiles.isEmpty && h.state.maskBase == null, isTrue, reason: '${where(i)}：没有可显示的蒙版，却有图');
+        }
+      }
       // 提交之后马上撤销的一笔：两次改动落在同一轮里，预览区没有见过带着这一笔的文档，松手时留着的笔迹由它自己
       // 松手后 1 秒的那一次核对撤掉（这期间文档又变了的话当场撤）。静止只等 200 ms，核对可能还没有到：等过它再看。
       // 松手时会话没备好才有这样的笔迹（平板上撞到过：种子 2 第 9 步）
@@ -241,13 +255,10 @@ void main() {
       // 三笔里一笔是修饰笔画（仿制，阶段 7c）：同一套接口，放法不同（落在修饰层里），没有蒙版提示。修饰的种子里每一笔都是
       final retouch = retouchSeed || rnd2.nextInt(3) == 0;
       if (retouch) retouches++;
-      // 一半的笔带着蒙版提示的槽（overlay 开着蒙版提示）。overlay 自己的那一张这时已经是当前文档的
+      // 一半的笔带着蒙版提示的槽（overlay 开着蒙版提示：报给预览区，蒙版提示由视口出，7d）。别的笔落笔前蒙版提示关着
       final masked = !retouch && rnd2.nextBool();
-      final maskLod = h.notifier.baseLodFor(s.doc, dragging: false);
-      if (masked) {
-        withMask++;
-        h.notifier.liveMaskAdopted();
-      }
+      if (masked) withMask++;
+      h.notifier.showMask(masked ? at!.local : null);
       // 修饰笔画里每两笔有一笔是修复（7c 第二个会话；不另取随机数：别的步骤的序列不变）：结果不逐帧，先出笔迹，
       // 结果算完一次换一次；落笔前估的外圈有时是 0（走到「现扩」）
       // 修饰笔画里每三笔有一笔是污点修复（7c 第三个会话；同样不另取随机数）：不开会话，只出笔迹，提交的是没有
@@ -278,7 +289,7 @@ void main() {
           ? LiveBrushIntent(historyPlacement())
           : retouch
           ? LiveBrushIntent(placeClone(offset))
-          : LiveBrushIntent(placeInto(at!.local, at.comp), mask: masked ? LiveMaskTarget(at.local, maskLod) : null);
+          : LiveBrushIntent(placeInto(at!.local, at.comp), mask: masked ? LiveMaskTarget(at.local) : null);
       // 像 overlay 那样连同显示坐标交上去（偶尔不带：别的调用方）。这里不看笔迹画在哪里，坐标按没有几何的文档换算
       final display = rnd2.nextInt(6) != 0;
       if (display) withDisplay++;
@@ -358,17 +369,13 @@ void main() {
       h.scheduler.interactionEnded();
       if (h.state.liveTraces.isNotEmpty) keptTraces++;
       if (masked && end > 2 && rnd2.nextBool()) {
-        // 蒙版提示：松手后留着的那一张（晋升出来的）≡ 提交后的文档的蒙版的冷渲染。没有晋升的笔（松手时还是笔迹、
-        // 请求的属性对不上）留着的是最后一帧或者没有，不比
+        // 蒙版提示：松手后显示的（晋升出来的连同键换进视口的那几张，7d）≡ 提交后的文档的蒙版的冷渲染。没有晋升的笔
+        // （松手时还是笔迹、请求的属性对不上）留着的是最后一帧、到正常的渲染换掉为止，不比
         await h.quiet(what: '${where(s.log.length)}：实时的一笔之后');
-        final m = h.state.liveMask;
-        if (m != null && h.state.liveMaskLocal == at!.local && LiveSession.debugUnpromoted == unpromoted) {
-          if (!ViewportHarness.samePixels(await pixelsOf(m), await h.coldMask(s.doc, at.local, maskLod))) {
-            fail('${where(s.log.length)}：松手后留着的蒙版提示与提交后的冷渲染不同');
-          }
+        if (h.state.maskLocal == at!.local && LiveSession.debugUnpromoted == unpromoted) {
+          await h.expectMaskShows(s.doc, at.local, '${where(s.log.length)}：松手后的蒙版提示');
           masksChecked++;
         }
-        h.notifier.liveMaskAdopted();
       }
       if (rnd.nextInt(4) == 0) h.notifier.liveArm(null);
       return true;
@@ -384,6 +391,14 @@ void main() {
       final liveNow = retouchSeed ? n % 3 != 0 : n < 12;
       // 上一步是污点修复、源点还没有搜回来：这一步照常做（搜索还没回来就接着做下一步）
       if (spotsPending.isNotEmpty) spotsThenNext++;
+      // 蒙版提示的种子：四步里约一步开关一次蒙版提示、换显示哪个局部调整的（overlay 在选中项、开关变了时就是这样报的）
+      if (maskSeed && rnd3.nextInt(4) == 0) {
+        final ids = [for (final l in s.doc.locals) if (!l.isPlaceholder) l.id];
+        final pick = ids.isEmpty || rnd3.nextInt(3) == 0 ? null : ids[rnd3.nextInt(ids.length)];
+        h.notifier.showMask(pick);
+        s.log.add('蒙版提示 → ${pick?.value}');
+        maskToggles++;
+      }
       if ((liveNow || attachNow) && await liveStroke(attachNow: attachNow)) {
         // 实时的一笔
       } else if (n < 52) {
@@ -436,6 +451,10 @@ void main() {
     }
     await check(_steps);
     if (raw) expect(attachedInStroke, isTrue, reason: '种子 $seed：全尺寸的像素没有在一笔的中途挂上（这份文档一直没有画笔组件？）');
+    if (maskSeed) {
+      expect(maskToggles, greaterThanOrEqualTo(8), reason: '种子 $seed：只开关了 $maskToggles 次蒙版提示');
+      expect(maskViewsChecked, greaterThanOrEqualTo(3), reason: '种子 $seed：静止时只核对了 $maskViewsChecked 次蒙版提示');
+    }
     if (retouchSeed) {
       for (final (name, n) in [('仿制', clones), ('历史画笔', histories), ('修复', heals), ('污点修复', spots)]) {
         expect(n, greaterThanOrEqualTo(5), reason: '种子 $seed：$name只画了 $n 笔');
@@ -460,7 +479,8 @@ void main() {
     // ignore: avoid_print
     print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（仿制 $clones 笔，历史画笔 $histories 笔，修复 $heals 笔，污点修复 $spots 笔：源点写回 $spotsResolved、搜不到 $spotsGone，'
         '源点搜回来之前接着做了 $spotsThenNext 步，写回时历史快照里也有它 $spotsInSnapshots 笔）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
-        '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；没有晋升 ${LiveSession.debugUnpromoted - unpromoted0} 次'
+        '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；开关蒙版提示 $maskToggles 次、静止时核对蒙版提示 $maskViewsChecked 次；'
+        '没有晋升 ${LiveSession.debugUnpromoted - unpromoted0} 次'
         '${raw ? '；像素在一笔的中途挂上' : ''}），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
         '画面上最多 $maxTiles 个 tile；'
         '建过 ${live.created} 个图句柄');
@@ -488,6 +508,15 @@ void main() {
     ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
     await session(5, retouchSeed: true);
   }, timeout: const Timeout(Duration(minutes: 30)));
+
+  for (final (seed, coarse) in [(7, true), (8, false)]) {
+    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，蒙版提示：随机地开关、换显示哪个局部调整的，拖动降层 ${coarse ? '开' : '关'}）：'
+        '静止后的画面和蒙版提示 ≡ 冷渲染，没有泄漏', () async {
+      ViewportRenderNotifier.dragCoarserTiles = coarse;
+      ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
+      await session(seed, maskSeed: true);
+    }, timeout: const Timeout(Duration(minutes: 30)));
+  }
 
   test('随机的编辑 / 缩放 / 平移，中途打断（种子 6，修饰笔画，源图像 RAW：全尺寸的像素在一笔修饰的中途才挂上）：'
       '静止后的画面 ≡ 冷渲染，没有泄漏', () async {

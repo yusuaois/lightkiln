@@ -29,6 +29,7 @@ import '../../retouch/retouch_tool_state.dart';
 import 'multi_pass_preview.dart';
 import 'hi_res_tile_grid_layer.dart';
 import 'live_trace_layer.dart';
+import 'mask_hint_layer.dart';
 import 'viewport_base_layer.dart';
 import 'split_compare_view.dart';
 import 'sr_preview_overlay.dart';
@@ -452,6 +453,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           children: [
             content,
             HiResTileGridLayer(displaySize: displaySize),
+            // 蒙版提示（7d：由视口渲染）
+            MaskHintLayer(displaySize: displaySize),
             // 涂抹中真实结果出不来时的笔迹（7b 第四段）
             const LiveTraceLayer(),
           ],

@@ -127,14 +127,6 @@ void main() {
     if (select) c.read(selectedLocalIdProvider.notifier).set(_localId);
   }
 
-  LocalMaskOverlayPainter painter(WidgetTester tester) =>
-      tester
-              .widget<CustomPaint>(
-                find.descendant(of: find.byType(LocalMaskOverlay), matching: find.byType(CustomPaint)),
-              )
-              .painter!
-          as LocalMaskOverlayPainter;
-
   List<Stroke> strokes([NodeId id = _localId]) =>
       c.read(documentProvider).doc!.localById(id)!.components.whereType<BrushComponent>().expand((b) => b.strokes).toList();
 
@@ -148,13 +140,6 @@ void main() {
     }
     return g;
   }
-
-  Future<ui.Image> blank(WidgetTester tester) async =>
-      (await tester.runAsync(() {
-        final rec = ui.PictureRecorder();
-        ui.Canvas(rec).drawRect(const Rect.fromLTWH(0, 0, 8, 6), Paint()..color = const Color(0x80FFFFFF));
-        return rec.endRecording().toImage(8, 6);
-      }))!;
 
   testWidgets('① 涂抹中交给预览区的每个版本与提交的是同一笔；先 liveCommit、再提交进文档', (tester) async {
     await open(tester);
@@ -170,7 +155,6 @@ void main() {
     expect(live.updates, hasLength(9), reason: '落点 + 每个移动事件各交一次');
     expect(live.updates.first.points.length, 1, reason: '落下那一刻就交了落点（不等拖动阈值）');
     expect(strokes(), isEmpty);
-    expect(painter(tester).maskViz, isNull, reason: 'overlay 自己不画笔迹');
 
     await g.up();
     await tester.pump();
@@ -232,25 +216,19 @@ void main() {
   });
 
   group('③ 蒙版提示', () {
-    testWidgets('开着：实时的蒙版提示逐帧显示；松手后留到重新渲染的那一张出来', (tester) async {
+    // 7d 起蒙版提示的图由视口出：overlay 只报「显示哪个局部调整的」（`showMask`），涂抹中这一笔要不要（临时）显示
+    // 写在它交给预览区的放法里（`intent.mask`），预览区按它显示。这里看 overlay 报的这两样
+    testWidgets('开着：实时的蒙版提示逐帧显示；松手后照常显示', (tester) async {
       await open(tester);
       await tester.pumpWidget(_host(c));
       await tester.pump();
+      expect(vp.maskShown, _localId, reason: '蒙版提示开着：显示选中的那一个');
       final g = await begin(tester);
       final live = vp.strokes.single;
       expect(live.intent.mask?.local, _localId, reason: '蒙版提示开着：涂抹中逐帧更新它');
-      final img = await blank(tester);
-      addTearDown(img.dispose);
-      vp.showMask(img, _localId);
-      await tester.pump();
-      expect(identical(painter(tester).maskViz, img), isTrue, reason: '画的是实时会话交出来的那一张');
       await g.up();
       await tester.pump();
-      expect(identical(painter(tester).maskViz, img), isTrue, reason: '松手后还是它（预览区留着的），不闪');
-      // 别的局部调整的不显示
-      vp.showMask(img, const NodeId('l_other'));
-      await tester.pump();
-      expect(painter(tester).maskViz, isNull);
+      expect(vp.maskShown, _localId, reason: '松手后还是它（预览区接着显示晋升出来的那几张），不闪');
       await tester.pump(const Duration(seconds: 1));
     });
 
@@ -259,16 +237,13 @@ void main() {
       c.read(maskOverlayVisibleProvider.notifier).set(false);
       await tester.pumpWidget(_host(c));
       await tester.pump();
+      expect(vp.maskShown, isNull);
       final g = await begin(tester);
       expect(vp.strokes.single.intent.mask, isNull, reason: '不要蒙版的实时会话');
-      final img = await blank(tester);
-      addTearDown(img.dispose);
-      vp.showMask(img, _localId);
-      await tester.pump();
-      expect(painter(tester).maskViz, isNull);
+      expect(vp.maskShown, isNull);
       await g.up();
       await tester.pump(const Duration(seconds: 1));
-      expect(painter(tester).maskViz, isNull);
+      expect(vp.maskShown, isNull);
     });
 
     testWidgets('关着、效果是中性的：涂抹期间临时显示，松手后收起', (tester) async {
@@ -276,17 +251,12 @@ void main() {
       c.read(maskOverlayVisibleProvider.notifier).set(false);
       await tester.pumpWidget(_host(c));
       await tester.pump();
-      expect(painter(tester).maskViz, isNull);
+      expect(vp.maskShown, isNull);
       final g = await begin(tester);
       expect(vp.strokes.single.intent.mask?.local, _localId, reason: '画上去看不出来：涂抹期间临时显示蒙版提示');
-      final img = await blank(tester);
-      addTearDown(img.dispose);
-      vp.showMask(img, _localId);
-      await tester.pump();
-      expect(identical(painter(tester).maskViz, img), isTrue);
       await g.up();
       await tester.pump();
-      expect(painter(tester).maskViz, isNull, reason: '松手后按开关恢复成不显示');
+      expect(vp.maskShown, isNull, reason: '松手后按开关恢复成不显示（开关关着，overlay 一直没有报要显示它）');
       // 效果调到不是中性的之后：不再临时显示
       c.read(documentProvider.notifier).apply(
         (d) => d.updateLocal(_localId, (l) => l.copyWith(effect: ParamsEffect(LocalParamValues(const {'exposure': 0.5})))),
@@ -297,6 +267,23 @@ void main() {
       expect(vp.strokes.last.intent.mask, isNull);
       await g2.up();
       await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('别的局部调整、收起来：报的跟着变', (tester) async {
+      await open(tester);
+      await tester.pumpWidget(_host(c));
+      await tester.pump();
+      expect(vp.maskShown, _localId);
+      c.read(maskOverlayVisibleProvider.notifier).set(false);
+      await tester.pump();
+      expect(vp.maskShown, isNull, reason: '开关关掉');
+      c.read(maskOverlayVisibleProvider.notifier).set(true);
+      await tester.pump();
+      expect(vp.maskShown, _localId);
+      await tester.pumpWidget(_host(c, overlay: const SizedBox.shrink()));
+      await tester.pump();
+      expect(vp.maskShown, isNull, reason: 'overlay 卸载：它报的收回');
+      expect(vp.maskLog, contains('hideMask'));
     });
   });
 
@@ -398,7 +385,7 @@ void main() {
     final steps = c.read(documentProvider).history.length;
     final g = await begin(tester);
     final live = vp.strokes.single;
-    expect(live.intent.mask, isNull, reason: '这一笔新建局部调整：还没有蒙版可显示');
+    expect(live.intent.mask?.local, live.intent.placement.local, reason: '这一笔新建局部调整：它的蒙版提示涂抹中就有（7d）');
     await g.up();
     await tester.pump();
     final doc = c.read(documentProvider).doc!;
@@ -418,6 +405,47 @@ void main() {
     expect(strokes(created.id), hasLength(2));
     await tester.pump(const Duration(seconds: 1));
   });
+
+  for (final visible in [false, true]) {
+    testWidgets('⑥′ 预设画笔的强度拖到 0（新建的局部调整效果是中性的）：开关${visible ? '开着' : '关着'}，这一笔都有蒙版提示；松手后按开关', (tester) async {
+      await open(tester, select: false);
+      c.read(maskOverlayVisibleProvider.notifier).set(visible);
+      final st = c.read(presetBrushProvider);
+      c.read(presetBrushProvider.notifier).set(st.copyWith(ev: 0));
+      await tester.pumpWidget(
+        _host(
+          c,
+          overlay: LocalMaskOverlay(
+            imageDisplaySize: _size,
+            presetPlacement: (read) => presetStrokePlacement(read, PresetBrush.dodge),
+            isPresetItem: (l) => isPresetLocal(l, PresetBrush.dodge),
+          ),
+        ),
+      );
+      await tester.pump();
+      final g = await begin(tester);
+      final live = vp.strokes.last;
+      expect(live.intent.mask?.local, live.intent.placement.local, reason: '强度 0（开关 $visible）：涂抹期间有蒙版提示');
+      await g.up();
+      await tester.pump();
+      final created = c.read(documentProvider).doc!.locals.last;
+      expect(created.id, live.intent.placement.local);
+      expect(c.read(selectedLocalIdProvider), created.id);
+      expect(vp.maskShown, visible ? created.id : null, reason: '松手后按开关（$visible）');
+      // 强度不是 0：开关关着时这一笔没有蒙版提示（只看真实效果）
+      if (!visible) {
+        c.read(presetBrushProvider.notifier).set(st.copyWith(ev: 0.5));
+        c.read(selectedLocalIdProvider.notifier).set(null);
+        await tester.pump();
+        final g2 = await begin(tester, pointer: 2);
+        expect(vp.strokes.last.intent.mask, isNull, reason: '强度不是 0、开关关着：不显示');
+        await g2.up();
+        await tester.pump();
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
 
   testWidgets('⑦ 提交被拒绝（文档没有变）：liveCancelCommitted', (tester) async {
     await open(tester);

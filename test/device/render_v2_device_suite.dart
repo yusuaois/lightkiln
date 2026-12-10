@@ -39,7 +39,7 @@
 //   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
 //                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率；局部调整的蒙版在 local_apply
 //                里当场折叠（阶段 6 子步骤 i：折叠 ≡ 逐个组件的定义、组件多时分组、处处为 0 的 tile 不执行并与
-//                整层渲染逐位相同、改蒙版参数不重新 warp）
+//                整层渲染逐位相同、改蒙版参数不重新 warp）；蒙版提示的 tile ≡ 整图的蒙版在那里的像素（7d）
 //   export       导出逐块渲染（阶段 6 子步骤 f）：逐块 ≡ 整图、导出 ≡ 预览（同一 LOD）逐位相同；分批不重复计算；
 //                取消 / 失败后缓冲和图都已释放；输出超过最大纹理边长也能导出；水印 / 边框按块合成（块怎么分
 //                结果都一样、画布超过最大纹理边长；原图对齐整像素：缩放 1.0 时照片区域与不带水印的导出逐位相同）
@@ -76,8 +76,10 @@ import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_accum_capability_test.dart' as live_accum;
 import '../render/v2/live_cancel_test.dart' as live_cancel;
+import '../render/v2/live_mask_session_test.dart' as live_mask_session;
 import '../render/v2/live_session_test.dart' as live_session;
 import '../render/v2/mask_fold_test.dart' as mask_fold;
+import '../render/v2/mask_hint_tiles_test.dart' as mask_hint_tiles;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
 import '../render/v2/mask_view_tint_test.dart' as mask_tint;
 import '../render/v2/raster_api_equivalence_test.dart' as raster_api;
@@ -133,6 +135,8 @@ const _groups = <String, void Function()>{
 
 void _live() {
   group('session', live_session.main);
+  // 蒙版提示的会话按 tile；这一笔新建的局部调整也有会话（7d）
+  group('maskSession', live_mask_session.main);
   // 任何时刻放弃：备料途中、晋升途中、update 停在另存上（Skia 的 GPU 后端上才是真的等待：`-d windows` 必须过）
   group('cancel', live_cancel.main);
   // 接进预览区调度之后：提前备、每帧、晋升换进画面、取消、撤销、途中改文档 / 视口、连着两笔、蒙版提示
@@ -219,6 +223,7 @@ void _mask() {
   group('effect', mask_effect.main);
   // 局部调整的 pass 合并（阶段 6 子步骤 i）：折叠 ≡ 定义、分组、处处为 0 的 tile 不执行
   group('fold', mask_fold.main);
+  group('hintTiles', mask_hint_tiles.main);
 }
 
 void main() {

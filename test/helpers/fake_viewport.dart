@@ -1,9 +1,11 @@
 // 假的预览区调度（阶段 7b）：局部调整的 overlay 把涂抹中的一笔交给 `ViewportRenderNotifier` 的 live* 接口，
-// 控件测试里没有真的渲染——这个替身只把调用记下来，并让测试自己摆「实时的蒙版提示」。
+// 控件测试里没有真的渲染——这个替身只把调用记下来。7d 起蒙版提示由视口渲染：overlay 报「显示哪个局部调整的蒙版
+// 提示」（[showMask]），这里同样记下来。
 // 用法：`viewportRenderProvider.overrideWith(FakeViewport.new)`，再 `FakeViewport.of(container)`。
 
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:e4pix/core/document/document.dart';
@@ -12,7 +14,7 @@ import 'package:e4pix/state/providers.dart';
 class FakeViewport extends ViewportRenderNotifier {
   static FakeViewport of(ProviderContainer c) => c.read(viewportRenderProvider.notifier) as FakeViewport;
 
-  /// 按顺序记下的调用：arm / disarm / start / update / commit / cancel / rejected / maskAdopted
+  /// 按顺序记下的调用：arm / disarm / start / update / commit / cancel / rejected
   final log = <String>[];
 
   /// 最近一次 [liveArm] 报的（null = 画笔工具收起来了）和报了几次
@@ -27,7 +29,11 @@ class FakeViewport extends ViewportRenderNotifier {
   /// [liveCommit] 被调用时文档是什么（应该还没有这一笔：先告诉预览区，再提交）
   EditDocument? Function()? docNow;
 
-  int maskAdopted = 0;
+  /// overlay 现在报的蒙版提示（[showMask]）和报它的那个 overlay；按顺序记下的这两种调用（mask:<局部调整或 null> /
+  /// hideMask，不进 [log]）
+  NodeId? maskShown;
+  final maskLog = <String>[];
+  Object? maskOwner;
 
   @override
   ViewportRenderState build() => const ViewportRenderState();
@@ -87,14 +93,25 @@ class FakeViewport extends ViewportRenderNotifier {
   }
 
   @override
-  void liveMaskAdopted() {
-    log.add('maskAdopted');
-    maskAdopted++;
+  void showMask(NodeId? local, {Object? owner}) {
+    maskLog.add('mask:${local?.value}');
+    maskShown = local;
+    maskOwner = local == null ? null : owner;
   }
 
-  /// 摆上实时的蒙版提示（实时会话交出来的那一张）；null = 没有
-  void showMask(ui.Image? image, NodeId? local) =>
-      state = ViewportRenderState(liveMask: image, liveMaskLocal: image == null ? null : local);
+  @override
+  void hideMask(Object owner) {
+    maskLog.add('hideMask');
+    if (identical(maskOwner, owner)) {
+      maskShown = null;
+      maskOwner = null;
+    }
+  }
+
+  /// 测试摆一张「视口出的蒙版提示」（整图）；null = 没有
+  @visibleForTesting
+  void putMask(ui.Image? image, NodeId? local) =>
+      state = ViewportRenderState(maskLocal: image == null ? null : local, maskBase: image);
 }
 
 class FakeLiveStroke {

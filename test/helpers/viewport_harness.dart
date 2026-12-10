@@ -297,6 +297,51 @@ class ViewportHarness {
     }
   }
 
+  /// 不带缓存的冷渲染：局部调整 [local] 的蒙版的若干 tile（输出 LOD [lod]）
+  Future<Map<TileId, Uint8List>> coldMaskTiles(EditDocument d, NodeId local, int lod, Iterable<TileId> ids) async {
+    final images = <TileId, ui.Image>{};
+    await DocRenderExecutor(shaders).renderTiles(
+      DocRenderRequest(
+        document: d,
+        purpose: DocPurpose.maskView,
+        maskLocal: local,
+        source: CanonicalSource(image, d.source),
+        outputLod: lod,
+      ),
+      ids,
+      (id, img) => images[id] = img,
+    );
+    final out = <TileId, Uint8List>{};
+    for (final e in images.entries) {
+      out[e.key] = await pixelsOf(e.value);
+      e.value.dispose();
+    }
+    return out;
+  }
+
+  /// 画面上的蒙版提示（7d：视口出的）是不是 [d] 里局部调整 [local] 的蒙版，逐位与冷渲染比较：要 tile 时是视口里
+  /// 各个 tile 现在显示的那一张（涂抹中的盖住原来的），否则是整图那一张（`maskBaseLodFor`，涂抹中的代替它）
+  Future<void> expectMaskShows(EditDocument d, NodeId local, String where) async {
+    final st = state;
+    expect(st.maskLocal, local, reason: '$where：显示的不是 ${local.value} 的蒙版提示');
+    final baseLod = notifier.baseLodFor(d, dragging: false);
+    final lod = displayLod(d, container.read(zoomScaleProvider));
+    if (lod >= baseLod) {
+      final img = st.liveMask ?? st.maskBase;
+      expect(img, isNotNull, reason: '$where：没有整图的蒙版提示');
+      final cold = await coldMask(d, local, ViewportRenderNotifier.maskBaseLodFor(d));
+      if (!_same(await pixelsOf(img!), cold)) fail('$where：整图的蒙版提示与冷渲染不同');
+      return;
+    }
+    final want = visible(d, lod);
+    final cold = await coldMaskTiles(d, local, lod, want);
+    for (final id in want) {
+      final img = st.liveMaskTiles[id] ?? st.maskTiles[id];
+      expect(img, isNotNull, reason: '$where：蒙版提示的 tile $id 没有图');
+      if (!_same(await pixelsOf(img!), cold[id]!)) fail('$where：蒙版提示的 tile $id（LOD $lod）与冷渲染不同');
+    }
+  }
+
   /// 不带缓存的冷渲染：若干 tile。[transient]：按拖滑块途中的请求（带降噪时像素不同）
   Future<Map<TileId, Uint8List>> coldTiles(
     EditDocument d,

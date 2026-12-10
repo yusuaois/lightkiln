@@ -30,7 +30,6 @@
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -43,7 +42,6 @@ import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
@@ -165,23 +163,6 @@ void main() {
       }
       await h.liveFrame();
       if (on != null) await h.expectLiveShows(p.apply(on, part), '$where 前 $n 个点');
-    }
-  }
-
-  Future<Uint8List> coldMask(ViewportHarness h, EditDocument d, NodeId local, int lod) async {
-    final r = await DocRenderExecutor(h.shaders).render(
-      DocRenderRequest(
-        document: d,
-        purpose: DocPurpose.maskView,
-        maskLocal: local,
-        source: CanonicalSource(h.image, d.source),
-        outputLod: lod,
-      ),
-    );
-    try {
-      return await pixelsOf(r.image);
-    } finally {
-      r.dispose();
     }
   }
 
@@ -493,14 +474,14 @@ void main() {
     }
   });
 
-  test('⑩ 蒙版提示：实时的那一张 ≡ 蒙版的冷渲染；松手后留着到 overlay 说换好了', () async {
+  test('⑩ 蒙版提示：实时的那几张 ≡ 蒙版的冷渲染；松手后晋升出来的接着显示', () async {
     final h = await harness();
     h.setDoc(doc);
     final zoom = zoomFor(h, doc, 0);
     h.view(zoom);
     await h.quiet(what: '打开');
-    final maskLod = h.notifier.baseLodFor(doc, dragging: false);
-    final intent = LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod));
+    h.notifier.showMask(_local);
+    final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
     h.notifier.liveArm(intent);
     await h.quiet(what: '备会话');
     final p = h.notifier.liveStart(intent);
@@ -513,13 +494,7 @@ void main() {
       h.notifier.liveUpdate(part);
       await h.liveFrame();
       await h.expectLiveShows(p.apply(doc, part), '⑩ 前 $n 个点');
-      expect(h.state.liveMask, isNotNull);
-      expect(h.state.liveMaskLocal, _local);
-      expect(
-        ViewportHarness.samePixels(await pixelsOf(h.state.liveMask!), await coldMask(h, p.apply(doc, part), _local, maskLod)),
-        isTrue,
-        reason: '⑩ 前 $n 个点：实时的蒙版与冷渲染不同',
-      );
+      await h.expectMaskShows(p.apply(doc, part), _local, '⑩ 前 $n 个点：实时的蒙版提示');
     }
     expect(h.notifier.debugMaskSkips - skips0, greaterThan(0), reason: '⑩ 蒙版提示应当隔帧更新');
     final fin = strokeCommitted(s);
@@ -528,29 +503,17 @@ void main() {
     h.setDoc(committed);
     await h.quiet(what: '提交');
     await h.expectShowsCurrent('⑩ 提交后');
-    expect(h.state.liveMask, isNotNull, reason: '松手后留着，到 overlay 换上自己的那一张');
-    expect(
-      ViewportHarness.samePixels(await pixelsOf(h.state.liveMask!), await coldMask(h, committed, _local, maskLod)),
-      isTrue,
-      reason: '⑩ 提交后留着的蒙版与冷渲染不同',
-    );
+    await h.expectMaskShows(committed, _local, '⑩ 提交后（晋升出来的接着显示）');
     // 接着画第二笔：留着的那一张当底
     final p2 = h.notifier.liveStart(intent);
     final s2 = walk(22, zoom, id: 's_two');
     h.notifier.liveUpdate(strokePrefix(s2, 40));
     await h.liveFrame();
-    expect(
-      ViewportHarness.samePixels(
-        await pixelsOf(h.state.liveMask!),
-        await coldMask(h, p2.apply(committed, strokePrefix(s2, 40)), _local, maskLod),
-      ),
-      isTrue,
-      reason: '⑩ 第二笔：实时的蒙版与冷渲染不同',
-    );
+    await h.expectMaskShows(p2.apply(committed, strokePrefix(s2, 40)), _local, '⑩ 第二笔：实时的蒙版提示');
     h.notifier.liveCancel();
-    expect(h.state.liveMask, isNotNull, reason: '取消第二笔：回到第一笔之后留着的那一张');
-    h.notifier.liveMaskAdopted();
-    expect(h.state.liveMask, isNull);
+    await h.expectMaskShows(committed, _local, '⑩ 取消第二笔：回到第一笔之后的那几张');
+    h.notifier.showMask(null);
+    expect(h.state.maskLocal, isNull, reason: '蒙版提示关掉');
     await h.quiet(what: '收尾');
   });
 
@@ -562,8 +525,7 @@ void main() {
     final zoom = zoomFor(h, neutral, 0);
     h.view(zoom);
     await h.quiet(what: '打开');
-    final maskLod = h.notifier.baseLodFor(neutral, dragging: false);
-    final intent = LiveBrushIntent(placeInto(local, comp), mask: LiveMaskTarget(local, maskLod));
+        final intent = LiveBrushIntent(placeInto(local, comp), mask: const LiveMaskTarget(local));
     final p = h.notifier.liveStart(intent);
     final s = walk(23, zoom);
     for (final n in const [1, 20, 60]) {
@@ -571,20 +533,16 @@ void main() {
       h.notifier.liveUpdate(part);
       await h.liveFrame();
       expect(h.state.liveTiles, isEmpty, reason: '效果是中性的：画面不动');
-      expect(h.state.liveMask, isNotNull);
-      expect(
-        ViewportHarness.samePixels(await pixelsOf(h.state.liveMask!), await coldMask(h, p.apply(neutral, part), local, maskLod)),
-        isTrue,
-        reason: '⑪ 前 $n 个点：实时的蒙版与冷渲染不同',
-      );
+      await h.expectMaskShows(p.apply(neutral, part), local, '⑪ 前 $n 个点：涂抹期间临时显示的蒙版提示');
     }
     final fin = strokeCommitted(s);
     h.notifier.liveCommit(fin);
     h.setDoc(p.apply(neutral, fin));
     await h.quiet(what: '提交');
     await h.expectShowsCurrent('⑪ 提交后');
+    expect(h.state.maskLocal, isNull, reason: '松手后按开关收起（临时显示的）');
     h.notifier.liveArm(null);
-    expect(h.state.liveMask, isNull, reason: '画笔工具收起来：留着的蒙版放掉');
+    expect(h.state.maskLocal, isNull);
   });
 
   test('⑫ 涂抹中销毁、晋升中销毁：没有泄漏的图句柄、没有没结束的渲染', () async {
@@ -605,8 +563,8 @@ void main() {
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
         h.view(zoom);
         await h.quiet(what: '打开');
-        final maskLod = h.notifier.baseLodFor(doc, dragging: false);
-        final intent = LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod));
+        h.notifier.showMask(_local);
+        final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
         h.notifier.liveArm(intent);
         await h.quiet(what: '备会话');
         if (ending != '备好了没有用') {
@@ -1016,8 +974,8 @@ void main() {
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
       await h.quiet(what: '打开');
-      final maskLod = h.notifier.baseLodFor(doc, dragging: false);
-      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod));
+      h.notifier.showMask(_local);
+      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
       await h.quiet(what: '备会话');
       final p1 = h.notifier.liveStart(intent);
@@ -1025,13 +983,10 @@ void main() {
       await paint(h, s1, const [1, 20, 60], p1);
       final f1 = strokeCommitted(s1);
       final d1 = p1.apply(doc, f1);
-      final wantMask = await coldMask(h, d1, _local, maskLod);
 
       Future<void> showsStroke(String where) async {
         await h.expectLiveShows(d1, '⑲ $where（fit=$fit）');
-        final m = h.state.liveMask;
-        expect(m, isNotNull, reason: '⑲ $where（fit=$fit）：蒙版提示被撤掉了');
-        expect(ViewportHarness.samePixels(await pixelsOf(m!), wantMask), isTrue, reason: '⑲ $where（fit=$fit）：蒙版提示');
+        await h.expectMaskShows(d1, _local, '⑲ $where（fit=$fit）：蒙版提示');
       }
 
       await showsStroke('松手之前');
@@ -1044,7 +999,7 @@ void main() {
       await pumpFrame();
       await showsStroke('提交进文档之后、晋升之中');
       // 下一笔落下（还没有点）
-      h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod)));
+      h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local)));
       await pumpFrame();
       await showsStroke('下一笔落下之后、上一笔还在晋升');
       // 下一笔被放弃（第二根手指）
@@ -1329,8 +1284,8 @@ void main() {
     final zoom = zoomFor(h, doc, 0);
     h.view(zoom);
     await h.quiet(what: '打开');
-    final maskLod = h.notifier.baseLodFor(doc, dragging: false);
-    final intent = LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod));
+    h.notifier.showMask(_local);
+    final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
     h.notifier.liveArm(intent);
     await h.quiet(what: '备会话');
     final p = h.notifier.liveStart(intent);
@@ -1354,13 +1309,7 @@ void main() {
     h.setDoc(committed);
     await h.quiet(what: '提交');
     await h.expectShowsCurrent('㉕ 提交后');
-    expect(h.state.liveMask, isNotNull);
-    expect(
-      ViewportHarness.samePixels(await pixelsOf(h.state.liveMask!), await coldMask(h, committed, _local, maskLod)),
-      isTrue,
-      reason: '欠着一帧时松手：留着的蒙版与提交后的冷渲染不同',
-    );
-    h.notifier.liveMaskAdopted();
+    await h.expectMaskShows(committed, _local, '㉕ 欠着一帧时松手：松手后的蒙版提示');
   }, timeout: const Timeout(Duration(minutes: 3)));
 
   for (final fit in [false, true]) {
@@ -1450,21 +1399,24 @@ void main() {
         final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
         h.view(zoom);
         await h.quiet(what: '打开');
-        final maskLod = h.notifier.baseLodFor(doc, dragging: false);
-        final intent = LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod));
+        h.notifier.showMask(_local);
+        final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
         h.notifier.liveArm(intent);
         await h.quiet(what: '备会话');
         final before = Map.of(h.state.tiles);
+        final beforeMask = Map.of(h.state.maskTiles);
+        final beforeMaskBase = h.state.maskBase;
         final p = h.notifier.liveStart(intent);
         final s = walk(91, fit ? 1.6 : zoom, id: 's_unpromoted');
         await paint(h, s, const [1, 20, 40], p, on: doc, where: '㉗ 松手之前（$why，fit=$fit）');
         // 这一笔改到的 tile（各自最后一帧的那一张）
         final touched = h.state.liveTiles.keys.toList();
         expect(fit ? h.state.liveBase != null : touched.isNotEmpty, isTrue);
-        expect(h.state.liveMask, isNotNull);
+        final touchedMask = h.state.liveMaskTiles.keys.toList();
+        expect(fit ? h.state.liveMask != null : touchedMask.isNotEmpty, isTrue);
 
         // 从松手起每一次状态更新：这一笔都在画面上（基层：实时 / 留着的那一张，或者基层的文档里已经有它；tile：它改到
-        // 的每个 tile 显示的都不是落笔前的那一张）；蒙版提示一直在（这里没有 overlay 来说「换好了」）
+        // 的每个 tile 显示的都不是落笔前的那一张）；蒙版提示同样（7d：它也由视口出）
         var without = 0, withoutMask = 0, updates = 0;
         bool has(EditDocument? d) =>
             d != null && d.locals.any((l) => l.components.any((c) => c is BrushComponent && c.strokes.any((x) => x.id == s.id)));
@@ -1475,7 +1427,13 @@ void main() {
           } else if (touched.any((id) => st.liveTiles[id] == null && (st.tiles[id] == null || identical(st.tiles[id], before[id])))) {
             without++;
           }
-          if (st.liveMask == null) withoutMask++;
+          if (fit
+              ? st.liveMask == null && (st.maskBase == null || identical(st.maskBase, beforeMaskBase))
+              : touchedMask.any(
+                  (id) => st.liveMaskTiles[id] == null && (st.maskTiles[id] == null || identical(st.maskTiles[id], beforeMask[id])),
+                )) {
+            withoutMask++;
+          }
         });
         addTearDown(sub.close);
 
@@ -1510,8 +1468,7 @@ void main() {
         if (fit) expect(h.state.liveBase, isNull, reason: '基层换成提交后的文档的之后，留着的那一张放掉');
         await h.expectShowsCurrent('㉗ 提交后（$why，fit=$fit）');
         // 留着的那几张没有内容键：下一笔不拿它们当底，照样每帧 ≡ 冷渲染
-        h.notifier.liveMaskAdopted();
-        final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod)));
+        final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local)));
         final s2 = walk(92, fit ? 1.6 : zoom, id: 's_next');
         await paint(h, s2, const [8, 30], p2, on: committed, where: '㉗ 下一笔（$why，fit=$fit）');
         h.notifier.liveCancel();
@@ -1536,8 +1493,8 @@ void main() {
       final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
       h.view(zoom);
       await h.quiet(what: '打开');
-      final maskLod = h.notifier.baseLodFor(doc, dragging: false);
-      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod));
+      h.notifier.showMask(_local);
+      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
       h.notifier.liveArm(intent);
       await h.quiet(what: '备会话');
       final p = h.notifier.liveStart(intent);
@@ -1588,8 +1545,7 @@ void main() {
       // 失败的图没有进缓存、没有留在画面上：画面 ≡ 提交后的文档的冷渲染
       await h.expectShowsCurrent('㉘ 提交后（fit=$fit）');
       // 下一笔照常
-      h.notifier.liveMaskAdopted();
-      final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: LiveMaskTarget(_local, maskLod)));
+      final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local)));
       final s2 = walk(94, fit ? 1.6 : zoom, id: 's_next');
       await paint(h, s2, const [8, 30], p2, on: committed, where: '㉘ 下一笔（fit=$fit）');
       h.notifier.liveCancel();
@@ -2705,4 +2661,183 @@ void main() {
       }
     }
   }, timeout: const Timeout(Duration(minutes: 5)));
+
+  // ── 蒙版提示（7d：由视口渲染；涂抹中蒙版那一侧的会话按可见的 tile 做目标，适应窗口时是整图）──
+  group('蒙版提示（7d）', () {
+    for (final fit in [false, true]) {
+      test('M① 每帧 ≡「文档 + 前缀」的 maskView 冷渲染；松手晋升，提交后一个节点都不执行（fit=$fit）', () async {
+        // 放大时不挂基层：被 tile 盖住的基层、整图的蒙版提示会在空闲之后重画（那是另一层的渲染），这里只数 tile 的
+        final h = await harness(attach: fit);
+        h.setDoc(doc);
+        final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+        h.view(zoom);
+        h.notifier.showMask(_local);
+        await h.quiet(what: '打开');
+        await h.expectMaskShows(doc, _local, 'M① 落笔前（fit=$fit）');
+        if (!fit) expect(h.state.maskTiles, isNotEmpty, reason: '放大时蒙版提示按 tile 出');
+        final p = placeInto(_local, _comp);
+        final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
+        h.notifier.liveArm(intent);
+        await h.quiet(what: '备会话');
+        h.notifier.liveStart(intent);
+        final s = walk(41, fit ? 1.6 : zoom, id: 's_mask1');
+        for (final n in frames) {
+          final part = strokePrefix(s, n);
+          h.notifier.liveUpdate(part);
+          await h.liveFrame();
+          await h.expectMaskShows(p.apply(doc, part), _local, 'M① 前 $n 个点（fit=$fit）');
+        }
+        final ex = h.notifier.debugExecutor!;
+        final runs = Map.of(ex.debugNodeRuns);
+        final fin = strokeCommitted(s);
+        final committed = p.apply(doc, fin);
+        h.notifier.liveCommit(fin);
+        h.setDoc(committed);
+        await h.quiet(what: '提交');
+        fit ? await h.expectShowsCurrent('M① 提交后（fit=$fit）') : await h.expectLiveShows(committed, 'M① 提交后');
+        await h.expectMaskShows(committed, _local, 'M① 提交后（fit=$fit）');
+        expect(h.state.liveMaskTiles, isEmpty);
+        expect(h.state.liveMask, isNull);
+        expect(ex.debugNodeRuns, runs, reason: '提交后的效果、蒙版提示都应该全部命中（fit=$fit）');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+
+      test('M② 点一下就松手、放弃（指针被取消也是这一条）：蒙版提示 ≡ 冷渲染（fit=$fit）', () async {
+        final h = await harness();
+        h.setDoc(doc);
+        final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+        h.view(zoom);
+        h.notifier.showMask(_local);
+        final p = placeInto(_local, _comp);
+        final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
+        h.notifier.liveArm(intent);
+        await h.quiet(what: '备会话');
+        // 点一下：一个点
+        h.notifier.liveStart(intent);
+        final dot = strokePrefix(walk(42, fit ? 1.6 : zoom, id: 's_dot'), 1);
+        h.notifier.liveUpdate(dot);
+        await h.liveFrame();
+        await h.expectMaskShows(p.apply(doc, dot), _local, 'M② 点一下（fit=$fit）');
+        final fin = strokeCommitted(dot);
+        final committed = p.apply(doc, fin);
+        h.notifier.liveCommit(fin);
+        h.setDoc(committed);
+        await h.quiet(what: '提交');
+        await h.expectMaskShows(committed, _local, 'M② 点一下松手（fit=$fit）');
+        // 放弃：回到落笔前的那几张
+        h.notifier.liveStart(intent);
+        final s = walk(43, fit ? 1.6 : zoom, id: 's_gone');
+        for (final n in const [3, 20]) {
+          h.notifier.liveUpdate(strokePrefix(s, n));
+          await h.liveFrame();
+        }
+        await h.expectMaskShows(p.apply(committed, strokePrefix(s, 20)), _local, 'M② 放弃之前（fit=$fit）');
+        h.notifier.liveCancel();
+        await pumpFrame();
+        await h.expectMaskShows(committed, _local, 'M② 放弃之后马上（fit=$fit）');
+        await h.quiet(what: '放弃');
+        await h.expectMaskShows(committed, _local, 'M② 放弃之后（fit=$fit）');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
+
+    test('M③ 涂抹中视口变了（平移、缩放）：会话按新的目标另开，之后每帧 ≡ 冷渲染，松手照常', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      h.notifier.showMask(_local);
+      final p = placeInto(_local, _comp);
+      final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      h.notifier.liveStart(intent);
+      final s = walk(44, zoom, id: 's_move');
+      for (final n in const [5, 20]) {
+        h.notifier.liveUpdate(strokePrefix(s, n));
+        await h.liveFrame();
+      }
+      // 平移一点、再缩放到粗一层：视口停稳之后会话按新的目标重开、把到目前为止的整笔补上
+      for (final (z, c) in [(zoom, const Offset(0.55, 0.52)), (zoomFor(h, doc, 1), const Offset(0.5, 0.5))]) {
+        h.view(z, c);
+        await h.quiet(what: '视口变了', stroking: true);
+        for (final n in const [30, 45]) {
+          final part = strokePrefix(s, n);
+          h.notifier.liveUpdate(part);
+          await h.liveFrame();
+          await h.expectMaskShows(p.apply(doc, part), _local, 'M③ 视口变了之后前 $n 个点（缩放 $z）');
+        }
+      }
+      final fin = strokeCommitted(strokePrefix(s, 45));
+      final committed = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      h.setDoc(committed);
+      await h.quiet(what: '提交');
+      await h.expectMaskShows(committed, _local, 'M③ 提交后');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    for (final fit in [false, true]) {
+      for (final neutral in [false, true]) {
+        test('M④ 预设画笔新建局部调整的那一笔（${neutral ? '强度 0：效果中性' : '减淡'}，fit=$fit）：涂抹中有实时的蒙版提示', () async {
+          final h = await harness();
+          h.setDoc(doc);
+          final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+          h.view(zoom);
+          await h.quiet(what: '打开');
+          const created = NodeId('l_new'), comp = NodeId('c_new');
+          final p = placeNew(created, comp, neutral ? const {} : const {'exposure': 0.6});
+          // overlay：蒙版提示开着时这一笔带着它（没有选中项：落笔前不显示）；强度 0 时不管开关都带着（临时显示）
+          final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(created));
+          h.notifier.liveArm(intent);
+          await h.quiet(what: '备会话');
+          expect(h.state.maskLocal, isNull, reason: '落笔前这个局部调整还不存在');
+          h.notifier.liveStart(intent);
+          final s = walk(45, fit ? 1.6 : zoom, id: 's_first');
+          for (final n in const [1, 12, 40]) {
+            final part = strokePrefix(s, n);
+            h.notifier.liveUpdate(part);
+            await h.liveFrame();
+            await h.expectMaskShows(p.apply(doc, part), created, 'M④ 前 $n 个点（中性=$neutral，fit=$fit）');
+            if (!neutral) await h.expectLiveShows(p.apply(doc, part), 'M④ 前 $n 个点的效果（fit=$fit）');
+          }
+          final fin = strokeCommitted(strokePrefix(s, 40));
+          final committed = p.apply(doc, fin);
+          h.notifier.liveCommit(fin);
+          h.setDoc(committed);
+          // 开关关着（强度 0 的那一笔）：松手后 overlay 不报它，按开关收起
+          expect(h.state.maskLocal, isNull, reason: '松手后按开关（overlay 还没有报要显示它）');
+          await h.quiet(what: '提交');
+          await h.expectShowsCurrent('M④ 提交后（中性=$neutral，fit=$fit）');
+          // 开关开着：提交后选中了它，overlay 报要显示它——晋升出来的接着显示
+          h.notifier.showMask(created);
+          await h.quiet(what: '显示');
+          await h.expectMaskShows(committed, created, 'M④ 提交后显示（中性=$neutral，fit=$fit）');
+        }, timeout: const Timeout(Duration(minutes: 3)));
+      }
+    }
+
+    test('M⑤ 开关蒙版提示、换选中的局部调整：显示的跟着换，换回来时从缓存取', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      h.view(zoomFor(h, doc, 0));
+      await h.quiet(what: '打开');
+      expect(h.state.maskLocal, isNull);
+      h.notifier.showMask(_local);
+      await h.quiet(what: '开');
+      await h.expectMaskShows(doc, _local, 'M⑤ 开');
+      final keys = Map.of(h.notifier.debugMaskKeys);
+      final other = doc.locals.firstWhere((l) => l.id != _local).id;
+      h.notifier.showMask(other);
+      await h.quiet(what: '换一个');
+      await h.expectMaskShows(doc, other, 'M⑤ 换一个');
+      h.notifier.showMask(null);
+      expect(h.state.maskLocal, isNull);
+      expect(h.state.maskTiles, isEmpty);
+      final ex = h.notifier.debugExecutor!;
+      final runs = Map.of(ex.debugNodeRuns);
+      h.notifier.showMask(_local);
+      await h.quiet(what: '换回来');
+      await h.expectMaskShows(doc, _local, 'M⑤ 换回来');
+      expect(h.notifier.debugMaskKeys, keys);
+      expect(ex.debugNodeRuns, runs, reason: '换回来的蒙版提示 tile 都在缓存里');
+    });
+  });
 }

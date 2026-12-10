@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -13,16 +12,11 @@ import '../../../../core/geometry/view_transform.dart';
 import '../../../../input/pen_cursor_expiry.dart';
 import '../../../../input/stroke_gestures.dart';
 import '../../../../input/stroke_input_sampler.dart';
-import '../../../../render/graph/shader_registry.dart';
-import '../../../../render/graph/v2/doc_executor.dart';
 import '../../../../render/graph/v2/doc_graph.dart';
-import '../../../../render/graph/v2/doc_lod.dart';
-import '../../../../render/graph/v2/doc_purposes.dart';
 import '../../../../services/local/segmentation_service.dart';
 import '../../../../services/local/smart_region_service.dart';
 import '../../../../state/providers.dart';
 import '../../../../utils/single_pointer_gesture_detector.dart';
-import 'mask_tint.dart';
 
 enum _Handle {
   none,
@@ -38,8 +32,10 @@ enum _Handle {
 ///
 /// 所有数据在规范空间 C（§3.1.2）：屏幕 → 显示框 → 输出 L0（[ViewTransform]）→ C
 /// （`GeometryChain.toCanonical`）。手柄、椭圆按 `toOutput` / `similarityAt` 画回输出（D2：
-/// 渐变在输出空间求值，屏幕上是直线 / 正椭圆）。蒙版的样子来自渲染图（`DocPurpose.maskView`），
-/// 不在这里另画一套。
+/// 渐变在输出空间求值，屏幕上是直线 / 正椭圆）。
+///
+/// **蒙版提示不在这里画**（7d）：这里只把「显示哪个局部调整的」报给预览区（`ViewportRenderNotifier.showMask`），图由
+/// 视口按可见的 tile 渲染（与效果同一批、同一套键），画在预览的 `MaskHintLayer` 里。这里只画手柄和光标。
 ///
 /// **涂抹中的画面不在这里画**（阶段 7b）：这里只把点攒起来、每来一个点把「到目前为止的这一笔」交给预览区的调度
 /// （`ViewportRenderNotifier.liveStart` / `liveUpdate` / `liveCommit` / `liveCancel`），画面上看到的是真实的效果
@@ -106,9 +102,6 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   double _strokeZoom = 1.0;
   double? _strokeRadius;
 
-  /// 这一笔期间显示哪个局部调整的实时蒙版（蒙版提示关着、效果是中性的时候也有：临时显示）
-  NodeId? _strokeMask;
-
   /// 预览区的调度：涂抹中的画面由它出（实时会话，阶段 7b）
   late final ViewportRenderNotifier _viewport = ref.read(viewportRenderProvider.notifier);
 
@@ -124,21 +117,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   bool _interactionWasWand = false;
   bool _interactionWasSubject = false;
 
-  /// 选中局部调整的蒙版（DocPurpose.maskView，输出空间、预览 LOD）
-  ui.Image? _maskViz;
-
-  /// [_maskViz] 是哪个局部调整的、它的内容键（`DocRenderResult.contentKey`：实时会话拿它核对这一张是不是
-  /// 落笔前的文档的内容）
-  NodeId? _maskVizLocal;
-  int? _maskVizKey;
-
-  /// 最近一次请求渲染蒙版时的文档和局部调整（渲染不了时也记下，免得反复重试）
-  EditDocument? _maskReqDoc;
-  NodeId? _maskReqLocal;
-  bool _maskRendering = false;
-
-  /// 蒙版显示的执行器：跨次缓存修饰层和画笔覆盖率，画一笔、撤销后只补画变了的笔画
-  DocRenderExecutor? _maskExecutor;
+  /// 上一次报给预览区的蒙版提示（[_reportMask]）
+  NodeId? _reportedMask;
+  bool _maskReported = false;
 
   static const double _hitRadius = 14;
 
@@ -177,8 +158,6 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     if (_holdingDragFlag) _dragFlag.releaseAfterUnmount();
     _commitAfterUnmount();
     _penCursor.dispose();
-    _maskViz?.dispose();
-    _maskViz = null;
     super.dispose();
   }
 
@@ -203,8 +182,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
         } else if (sampler != null) {
           viewport.liveCancel();
         }
-        // 画笔工具收起来了：备好的实时会话、留着的蒙版放掉（已经有另一个 overlay 接手时不动）
+        // 画笔工具收起来了：备好的实时会话放掉、蒙版提示不再显示（已经有另一个 overlay 接手时不动）
         viewport.liveDisarm(this);
+        viewport.hideMask(this);
       } catch (e) {
         // 容器已经销毁（整个应用在退出）：没有地方可以提交了
         debugPrint('[LocalMaskOverlay] stroke not committed after unmount: $e');
@@ -217,7 +197,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   ///
   /// 蒙版提示（你 2026-11-25 定的三种情况）：① 开着——显示的那一个逐帧更新；② 关着、效果不是中性的——没有，
   /// 只看真实效果；③ 关着、效果是中性的（画上去逐位不变，`DocGraphBuilder.localApplies`：渲染里的同一个判断）
-  /// ——涂抹期间临时显示。放法新建局部调整时（预设画笔的第一笔）没有蒙版可显示
+  /// ——涂抹期间临时显示。放法新建局部调整时（预设画笔的第一笔，7d）按「放进一笔之后的文档」里的那个局部调整判断：
+  /// 这一笔也有实时的蒙版提示；预设画笔的强度拖到 0 时它的效果是中性的，按 ③ 临时显示
   LiveBrushIntent? _intent(ProviderReader read) {
     final doc = read(debouncedDocumentProvider);
     if (doc == null) return null;
@@ -233,7 +214,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     }
     if (p == null) return null;
     final at = p.local;
-    final local = at == null ? null : doc.localById(at);
+    final local = at == null ? null : (doc.localById(at) ?? _probedLocal(p, doc, at));
     NodeId? mask;
     if (local != null && !local.isPlaceholder) {
       mask =
@@ -244,26 +225,20 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
           ) ??
           (DocGraphBuilder.localApplies(local) ? null : local.id);
     }
-    return LiveBrushIntent(
-      p,
-      mask: mask == null
-          ? null
-          : LiveMaskTarget(
-              mask,
-              wholeImageLod(doc, DocPurpose.maskView, 1024),
-              // 手里的那一张（要用的时候再取：它会被换掉、释放）
-              current: () => mounted && _maskViz != null && _maskVizLocal == mask && _maskVizKey != null
-                  ? (image: _maskViz!, key: _maskVizKey!)
-                  : null,
-            ),
-    );
+    return LiveBrushIntent(p, mask: mask == null ? null : LiveMaskTarget(mask));
+  }
+
+  /// 放法 [p] 这一笔才新建的局部调整 [id]（预设画笔的第一笔）：把一笔探测用的笔画放进 [doc] 之后的那一个（与实时会话
+  /// 定截断点的办法相同，`DocRenderExecutor.beginLive`）
+  static LocalAdjustment? _probedLocal(BrushStrokePlacement p, EditDocument doc, NodeId id) {
+    final probe = Stroke(id: const NodeId('s_overlay_probe'), radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
+    return p.apply(doc, probe).localById(id);
   }
 
   /// 把「画笔工具现在指着哪里」报给预览区（它趁空闲把实时会话备好）。build 里调用：变了才报，延后一拍
   /// （build 途中不能改 provider）
   void _arm(LiveBrushIntent? intent) {
-    final m = intent?.mask;
-    final sig = intent == null ? null : (intent.placement.key, m?.local, m?.lod, m == null ? null : _maskVizKey);
+    final sig = intent == null ? null : (intent.placement.key, intent.mask?.local);
     if (sig == _armed) return;
     _armed = sig;
     scheduleMicrotask(() {
@@ -304,13 +279,14 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     _viewport.liveUpdate(_strokeOf(sampler, sampler.points), display: sampler.displayOffsets, displayWidth: width);
   }
 
-  DocRenderExecutor _maskExecutorFor(ShaderRegistry shaders) {
-    var e = _maskExecutor;
-    if (e == null || !identical(e.shaders, shaders)) {
-      // 用这张图的渲染缓存（与预览共用）：拖渐变手柄、改这一项的组件时只重算它自己的蒙版节点
-      e = _maskExecutor = DocRenderExecutor(shaders, cache: ref.read(renderCacheProvider));
-    }
-    return e;
+  /// 把「蒙版提示显示哪个局部调整的」报给预览区（变了才报；build 里调用，延后一拍）
+  void _reportMask(NodeId? local) {
+    if (_maskReported && local == _reportedMask) return;
+    _maskReported = true;
+    _reportedMask = local;
+    scheduleMicrotask(() {
+      if (mounted) _viewport.showMask(local, owner: this);
+    });
   }
 
   // ── 坐标 ──
@@ -521,7 +497,6 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     // 这一笔会落在哪里现在就定；预览区按它出涂抹中的画面
     final intent = _intent(ref.read);
     _strokePlacement = intent == null ? null : _viewport.liveStart(intent);
-    _strokeMask = intent?.mask?.local;
     _feedLive();
     setState(() {});
   }
@@ -543,7 +518,6 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final had = _stroke != null;
     _stroke = null;
     _strokePlacement = null;
-    _strokeMask = null;
     _strokeConfirmed = false;
     _cursorScreen = null;
     if (had) _viewport.liveCancel();
@@ -558,7 +532,6 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final sampler = _stroke, placement = _strokePlacement;
     _stroke = null;
     _strokePlacement = null;
-    _strokeMask = null;
     _strokeConfirmed = false;
     _cursorScreen = null;
     setState(() {});
@@ -611,95 +584,6 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     }
   }
 
-  // ── 蒙版显示（渲染图的 maskView）──
-
-  void _ensureMaskViz(EditDocument doc, NodeId? localId) {
-    if (localId == null || doc.localById(localId) == null) {
-      _maskReqDoc = null;
-      _maskReqLocal = null;
-      if (_maskViz != null) {
-        _maskViz?.dispose();
-        _maskViz = null;
-        _maskVizLocal = null;
-        _maskVizKey = null;
-      }
-      return;
-    }
-    if (identical(doc, _maskReqDoc) && localId == _maskReqLocal) return;
-    if (_maskRendering) return;
-    _maskRendering = true;
-    _maskReqDoc = doc;
-    _maskReqLocal = localId;
-    scheduleMicrotask(() => _renderMask(doc, localId));
-  }
-
-  Future<void> _renderMask(EditDocument doc, NodeId localId) async {
-    // 整图预览那一档：可见的 tile 在画的时候等它们画完（阶段 6 子步骤 h）
-    final ticket = _scheduler.begin(RenderLane.preview);
-    try {
-      await ticket.turn();
-      if (!mounted) return;
-      final shaders = ref.read(shaderRegistryProvider).value;
-      if (shaders == null) return;
-      final image = ref.read(imageNotifierProvider).value;
-      if (image == null) return;
-      // 没有可显示的蒙版（占位、组件全关）：清掉上一次的提示，不留旧的形状
-      if (!DocGraphBuilder.build(doc, maskLocal: localId).maskEnd.containsKey(localId)) {
-        final old = _maskViz;
-        if (old != null && mounted) {
-          setState(() {
-            _maskViz = null;
-            _maskVizLocal = null;
-            _maskVizKey = null;
-          });
-          old.dispose();
-        }
-        return;
-      }
-      final r = await _maskExecutorFor(shaders).render(
-        DocRenderRequest(
-          document: doc,
-          purpose: DocPurpose.maskView,
-          maskLocal: localId,
-          source: CanonicalSource(image.uiImage, doc.source),
-          outputLod: wholeImageLod(doc, DocPurpose.maskView, 1024),
-          pause: ticket.pause,
-        ),
-      );
-      if (!mounted) {
-        r.dispose();
-        return;
-      }
-      final old = _maskViz;
-      setState(() {
-        _maskViz = r.image;
-        _maskVizLocal = localId;
-        _maskVizKey = r.contentKey;
-      });
-      old?.dispose();
-      // 这一张已经是当前文档的了：松手之后预览区替我们留着显示的那一张（实时会话晋升出来的）可以放掉
-      if (identical(doc, ref.read(debouncedDocumentProvider))) _viewport.liveMaskAdopted();
-    } catch (e) {
-      debugPrint('[LocalMaskOverlay] mask view failed: $e');
-    } finally {
-      ticket.end();
-      _maskRendering = false;
-      // 渲染期间文档又变了：用最新的再来一次（只在与这次请求不同时）
-      if (mounted) {
-        final latest = ref.read(debouncedDocumentProvider);
-        final selId = ref.read(selectedLocalIdProvider);
-        final sel = LocalMaskOverlay.maskLocalToShow(
-          selected: selId == null ? null : latest?.localById(selId),
-          visible: ref.read(maskOverlayVisibleProvider),
-          isPresetItem: widget.isPresetItem,
-        );
-        if (latest != null && (!identical(latest, _maskReqDoc) || sel != _maskReqLocal)) {
-          _ensureMaskViz(latest, sel);
-        }
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final doc = ref.watch(debouncedDocumentProvider);
@@ -725,17 +609,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     // 画笔：整个 overlay 是画布（一笔还在画的时候不换成别的，等它结束）
     final strokeMode = (isBrush && !isWand && !isSubject) || _stroke != null;
 
-    final hint = LocalMaskOverlay.maskLocalToShow(
-      selected: selected,
-      visible: maskVisible,
-      isPresetItem: widget.isPresetItem,
+    // 蒙版提示显示哪个局部调整的：报给预览区，图由视口出（7d）。涂抹中这一笔的蒙版提示（关着、效果是中性时临时
+    // 显示）由预览区按这一笔的放法自己定
+    _reportMask(
+      LocalMaskOverlay.maskLocalToShow(selected: selected, visible: maskVisible, isPresetItem: widget.isPresetItem),
     );
-    _ensureMaskViz(doc, hint);
-    // 涂抹中的蒙版提示由预览区的实时会话出（松手之后它替我们留着，到这里重新渲染的那一张出来为止）。蒙版提示
-    // 关着时只在这一笔期间显示（[_strokeMask]：效果是中性的局部调整）
-    final live = ref.watch(viewportRenderProvider.select((s) => (s.liveMask, s.liveMaskLocal)));
-    final liveFor = hint ?? (_stroke != null ? _strokeMask : null);
-    final shownMask = live.$1 != null && live.$2 != null && live.$2 == liveFor ? live.$1 : _maskViz;
     // 画笔工具指着哪里：报给预览区备好实时会话。涂抹中不报（这一笔的放法落笔时已经定了）
     if (_stroke == null) _arm(strokeMode ? _intent(ref.read) : null);
 
@@ -758,7 +636,6 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
         locals: locals,
         selectedId: selectedId,
         primary: Theme.of(context).colorScheme.primary,
-        maskViz: shownMask,
         paintRadius: radiusScreen,
         cursor: isBrush || isWand || isSubject ? _cursorScreen : null,
         cursorStyle: isWand || isSubject
@@ -908,17 +785,14 @@ void drawBrushRingTicks(Canvas canvas, Offset c, double radius, {double scale = 
   }
 }
 
-/// 局部调整 overlay 的画面：蒙版提示、渐变手柄、光标（字段公开给测试看）。涂抹中的笔迹不在这里（阶段 7b：
-/// 画面上是真实的效果，蒙版提示也是渲染出来的那一张）
+/// 局部调整 overlay 的画面：渐变手柄、光标（字段公开给测试看）。涂抹中的笔迹不在这里（阶段 7b：画面上是真实的
+/// 效果）；蒙版提示也不在这里（7d：预览的 `MaskHintLayer` 画视口渲染的那几张）
 class LocalMaskOverlayPainter extends CustomPainter {
   final GeometryChain chain;
   final ViewTransform view;
   final List<LocalAdjustment> locals;
   final NodeId? selectedId;
   final Color primary;
-
-  /// 蒙版提示的那一张（渲染图的 maskView；涂抹中是实时会话逐帧出的）
-  final ui.Image? maskViz;
   final double paintRadius;
   final Offset? cursor;
 
@@ -939,7 +813,6 @@ class LocalMaskOverlayPainter extends CustomPainter {
     required this.locals,
     required this.selectedId,
     required this.primary,
-    required this.maskViz,
     required this.paintRadius,
     required this.cursor,
     required this.cursorStyle,
@@ -954,20 +827,6 @@ class LocalMaskOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // 选中局部调整的蒙版：红色半透明，透明度跟覆盖率连续变化（渲染图的 maskView，覆盖整个输出）。只有这一张图，
-    // 着色放在这一次 draw 上，不用另开一层（原来涂抹中的笔迹要先合成进覆盖率再着色，才开的层）
-    final viz = maskViz;
-    if (viz != null) {
-      canvas.drawImageRect(
-        viz,
-        Rect.fromLTWH(0, 0, viz.width.toDouble(), viz.height.toDouble()),
-        Offset.zero & size,
-        Paint()
-          ..filterQuality = FilterQuality.low
-          ..colorFilter = kMaskTintFilter,
-      );
-    }
-
     for (final l in locals) {
       if (l.isPlaceholder) continue;
       final selected = l.id == selectedId;
