@@ -134,6 +134,7 @@ void main() {
 
   for (final denoise in [false, true]) {
     final tag = denoise ? '（带降噪）' : '';
+    // 带降噪的那一条单跑约 17 s，全量主机测试并发 6 时超过默认的 30 s：给它 2 分钟（只是超时）
     test('① 后面没有笔压上来：合成，≡ 冷渲染；其余笔画没有重算$tag', () async {
       final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot()])], denoise: denoise);
       final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset)])], denoise: denoise);
@@ -148,7 +149,7 @@ void main() {
         expect(ex.debugPatchesComputed - patches0, 1, reason: '$what：只算这一笔的补丁');
         expect(_diff(got, await cold(req(after))), 0, reason: '$what：合成的 ≠ 冷渲染');
       }
-    });
+    }, timeout: denoise ? const Timeout(Duration(minutes: 2)) : null);
   }
 
   test('② 后面有一笔压在它上面、或者从它那里取样：不合成，照常现算，≡ 冷渲染', () async {
