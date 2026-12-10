@@ -2134,6 +2134,31 @@ Future<Map<String, Object?>> s7CoarseFirstStep() => scenario('s7_coarse_first_st
   return {'cases': cases, 'dragCoarse': ViewportRenderNotifier.dragCoarserTiles};
 });
 
+// ── 蒙版提示的截屏（7d 的新旧对比图，`"s7Only": "maskshot"`）──
+
+/// 画笔工具指着第一个带画笔的局部调整、蒙版提示开着，等画面和蒙版提示都安静下来，把预览区截一张屏存成
+/// `S8_WORK/maskshot_<name>.png`（两边用同一份脚本：基线上蒙版提示是 overlay 画的，新的是视口画的）
+Future<Map<String, Object?>> s7MaskShot(String name) => scenario('s7_maskshot_$name', () async {
+  final arm = await _armTool(S7Tool.local);
+  if (arm == null) return {'error': 'no brush local'};
+  c.read(maskOverlayVisibleProvider.notifier).set(true);
+  await waitFor(() => _maskParts(_overlayPaint(retouch: false)) != null, timeoutMs: 20000);
+  await waitFor(_hiResReady, timeoutMs: 60000);
+  // 整图的蒙版提示被 tile 盖住时推迟 500 ms 才画；再等它和别的收尾
+  await sleep(2500);
+  final rect = _viewerGlobalRect();
+  final shot = rect == null ? null : await _grab(rect);
+  String? file;
+  if (shot != null) {
+    final png = img.encodePng(img.Image.fromBytes(width: shot.w, height: shot.h, bytes: shot.px.buffer, numChannels: 4));
+    file = '$_work/maskshot_$name.png';
+    File(file).writeAsBytesSync(png);
+  }
+  _disarmTool(arm.toolBefore);
+  await sleep(500);
+  return {'shot': file, 'w': shot?.w, 'h': shot?.h, 'maskParts': _maskParts(arm.paint)?.length};
+});
+
 // ── 5：拖渐变手柄 ──
 
 /// 加一个横向的线性渐变（曝光 +1），拖着它的中段横向平移 1.5 s。每帧记：手柄画在哪里（painter 手里的文档）、
@@ -2816,6 +2841,15 @@ Future<void> runS7(String label) async {
 
   if (_s7Has('pan')) await run(sPanNew);
   await recenter();
+  if (_s7Only.contains('maskshot')) {
+    // 蒙版提示的新旧对比图（7d）：1:1 和放到最大各截一张屏
+    await run(() => s7MaskShot('1to1'));
+    tc.value = _zoomAbout(vp, 8.0);
+    await waitFor(_hiResReady, timeoutMs: 60000);
+    await sleep(800);
+    await run(() => s7MaskShot('max'));
+    await recenter();
+  }
   if (_s7Only.contains('spot')) {
     // 污点修复，脚本原来的那一笔（1:1；默认的一套里它排在局部画笔、仿制、修复的三笔后面，这里单独跑）
     await run(() => s7SpotStroke('_1to1', seconds: 0.5));
