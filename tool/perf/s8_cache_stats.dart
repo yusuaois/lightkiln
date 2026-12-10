@@ -102,6 +102,11 @@ Map<String, Object?>? cacheStats(ProviderContainer c) {
     'cacheCoveragePrio': _histogram(cache.prioritiesOf(CacheKind.coverage)),
     // ignore: invalid_use_of_visible_for_testing_member
     'cacheSourcePrio': _histogram(cache.prioritiesOf(CacheKind.sourceLevel)),
+    // 7d 开头的 b：各档（优先级）的条目数和字节数（全部种类合起来）、预加载被拒的次数、蒙版（输出空间的覆盖率和
+    // 蒙版提示的 tile）的条目数
+    ..._byPriority(cache),
+    'cacheRefusedPrefetch': cache.refusedPrefetch,
+    'cacheMaskEntries': cache.countOf(CacheKind.mask),
     // 按帧限量：标记数、等了几次、一共 / 最长等了多久、最长的一段从提交到做完用了多久（毫秒）
     'paceMarks': GpuPacer.debugMarks,
     'paceWaits': GpuPacer.debugWaits,
@@ -114,6 +119,21 @@ Map<String, Object?>? cacheStats(ProviderContainer c) {
     // 源图现在是哪种去马赛克、有没有全尺寸的像素（PPG 先到，AHD 在后台解完替换）
     'sourceDemosaic': c.read(imageNotifierProvider).value?.demosaic,
     'sourceHasPixels': c.read(imageNotifierProvider).value?.pixels != null,
+  };
+}
+
+Map<String, Object?> _byPriority(TileCache cache) {
+  final n = <String, int>{}, bytes = <String, int>{};
+  for (final k in CacheKind.values) {
+    // ignore: invalid_use_of_visible_for_testing_member
+    for (final e in cache.sizesOf(k)) {
+      n[e.priority.name] = (n[e.priority.name] ?? 0) + 1;
+      bytes[e.priority.name] = (bytes[e.priority.name] ?? 0) + e.bytes;
+    }
+  }
+  return {
+    'cachePrioEntries': n,
+    'cachePrioMB': {for (final e in bytes.entries) e.key: double.parse((e.value / (1 << 20)).toStringAsFixed(1))},
   };
 }
 

@@ -284,6 +284,9 @@ final _timings = <ui.FrameTiming>[];
 /// 渲染提交的 pass（`debugPassTrace`）：名字、提交、返回（Timeline 微秒）、宽、高
 final _passes = <(String, int, int, int, int)>[];
 
+/// 实时会话（`effect` / `mask`）在界面线程上提交 pass 一共用了多少微秒（累计；7d 开头的 a）
+final _liveSlotUs = <String, int>{};
+
 /// 一帧之前的 600 ms 里提交了哪些渲染工作、出过哪些帧（时间线）。Impeller 上 pass 返回时命令只是提交了，
 /// GPU 还没有执行，之后的帧要等它们做完：长帧里是什么，看这里。时间相对这一帧开始栅格化（负 = 之前），毫秒。
 /// `F a..b` 别的帧的栅格化；`S 笔画数/draw 数/中间 pass/中途栅格化次数 面积 a..b` 一次笔画光栅化（从开始录制到
@@ -1484,6 +1487,8 @@ Future<void> main() async {
       work[1]++;
       work[2] += w * h;
     }
+    // 7d 开头的 a：实时会话在界面线程上提交它的 pass（含笔画光栅化）一共用了多久，按会话记
+    if (slot != null && what != 'wait') _liveSlotUs[slot] = (_liveSlotUs[slot] ?? 0) + (t1 - t0);
   };
   hookHistogram((doc) => _histAt.add((_now(), doc)));
   Timer.periodic(const Duration(milliseconds: 100), (_) {

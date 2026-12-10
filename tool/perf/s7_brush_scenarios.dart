@@ -943,6 +943,8 @@ Map<String, Object?> _readySummary(List<Map<String, Object?>> rows) {
     'realUpdates': col('realUpdates'),
     'realUpdateGap_p50': col('realUpdateGap_p50'), 'realUpdateGap_p90': col('realUpdateGap_p90'),
     'feedbackLatency_p50': col('feedbackLatency_p50'), 'feedbackLatency_p90': col('feedbackLatency_p90'),
+    // 7d 开头的 a：各笔每帧两个会话的工作（[_frameWorkSummary]）
+    'perFrame': col('perFrame'), 'maskShown': col('maskShown'), 'liveWork': col('liveWork'),
   };
 }
 
@@ -1053,9 +1055,20 @@ Future<Map<String, Object?>> _strokeOnce(
   final recs = <(int, double?)>[];
   _installFrameHook();
   final fb = <(int, double?)>[];
+  final vpnF = c.read(viewportRenderProvider.notifier);
+  final frameWork = <_FrameWork>[];
+  var workPrev = _liveWorkNow(vpnF);
+  Object? rectsPrev = vpnF.debugLiveSession?.debugLastRects;
   _frameHook = (t) {
     recs.add((t, _hintMaxX(paint.painter, localX)));
     fb.add((t, _feedbackMaxX(paint.painter, localX)));
+    // 7d 开头的 a：这一帧两个会话各自的工作，效果那一侧这一次画了几块补丁（脏矩形碰到几个目标）
+    final now = _liveWorkNow(vpnF);
+    final rects = vpnF.debugLiveSession?.debugLastRects;
+    final pieces = rects != null && !identical(rects, rectsPrev) ? rects.length : null;
+    rectsPrev = rects;
+    frameWork.add(_FrameWork(t, _minus(now.effect, workPrev.effect), _minus(now.mask, workPrev.mask), pieces));
+    workPrev = now;
   };
   final hiAtDown = tileState(c);
   final vpn = c.read(viewportRenderProvider.notifier);
@@ -1239,6 +1252,79 @@ Future<Map<String, Object?>> _strokeOnce(
     'workDuring': workBetween(synth.down, up),
     ..._realUpdateStats(recs),
     'maskSkips': vpn.debugMaskSkips - skips0,
+    'maskShown': c.read(maskOverlayVisibleProvider),
+    'perFrame': _frameWorkSummary(frameWork, synth.down, up),
+  };
+}
+
+/// 一帧里实时会话的工作（帧回调时与上一帧的差）：`effect` / `mask` 各是 [update 次数, pass 数, 像素, 界面线程上提交
+/// pass 的微秒]；[pieces]：效果的会话这一帧画了几块（`LiveSession.debugLastRects`；没有新的一次 update 时为 null）
+class _FrameWork {
+  final int t;
+  final List<int> effect, mask;
+  final int? pieces;
+  const _FrameWork(this.t, this.effect, this.mask, this.pieces);
+}
+
+({List<int> effect, List<int> mask}) _liveWorkNow(ViewportRenderNotifier vpn) {
+  List<int> of(String slot) => [...vpn.debugLiveWork[slot]!, _liveSlotUs[slot] ?? 0];
+  return (effect: of('effect'), mask: of('mask'));
+}
+
+List<int> _minus(List<int> a, List<int> b) => [for (var i = 0; i < a.length; i++) a[i] - b[i]];
+
+/// 帧回调时刻 [t] 所在的那一帧的 `FrameTiming`（与 [_rasterDoneOfFrameAt] 同一个找法）；没有报上来时为 null
+ui.FrameTiming? _frameTimingAt(int t) {
+  ui.FrameTiming? best;
+  var bestStart = -1 << 62;
+  for (final f in _timings) {
+    final b = f.timestampInMicroseconds(ui.FramePhase.buildStart) + _clockOffset;
+    if (b <= t + 300 && b > bestStart) {
+      best = f;
+      bestStart = b;
+    }
+  }
+  if (best == null) return null;
+  final tail = t - (best.timestampInMicroseconds(ui.FramePhase.buildFinish) + _clockOffset);
+  return tail > _frameTailMaxUs ? null : best;
+}
+
+/// 7d 开头的 a：落笔到松手之间每帧两个会话的 pass（每次 update 几个、多少 MP、界面线程上提交用了多久）、效果那一侧每帧
+/// 画了几块补丁（脏矩形碰到几个目标），以及「这一帧蒙版那一侧也更新了 / 没有更新」两类帧的栅格化时间
+Map<String, Object?> _frameWorkSummary(List<_FrameWork> fw, int t0, int t1) {
+  final frames = [for (final f in fw) if (f.t >= t0 && f.t <= t1) f];
+  Map<String, Object?> side(List<int> Function(_FrameWork f) of) {
+    final up = [for (final f in frames) if (of(f)[0] > 0) of(f)];
+    final passes = [for (final w in up) w[1].toDouble()];
+    final mp = [for (final w in up) w[2] / 1e6];
+    final ms = [for (final w in up) w[3] / 1000];
+    return {
+      'frames': up.length,
+      'passes_p50': _r(_pct(passes, .5)), 'passes_p90': _r(_pct(passes, .9)),
+      'passes_max': passes.isEmpty ? null : _r(passes.reduce(math.max)),
+      'mp_p50': _r(_pct(mp, .5)), 'submitMs_p50': _r(_pct(ms, .5)), 'submitMs_p90': _r(_pct(ms, .9)),
+    };
+  }
+
+  final pieces = [for (final f in frames) if (f.pieces != null && f.effect[0] > 0) f.pieces!.toDouble()];
+  final hist = <String, int>{};
+  for (final p in pieces) {
+    final k = p >= 4 ? '4+' : '${p.round()}';
+    hist[k] = (hist[k] ?? 0) + 1;
+  }
+  List<double> raster(bool maskUpdated) => [
+    for (final f in frames)
+      if (f.effect[0] > 0 && (f.mask[0] > 0) == maskUpdated)
+        if (_frameTimingAt(f.t) case final ft?) ft.rasterDuration.inMicroseconds / 1000,
+  ];
+  final rm = raster(true), re = raster(false);
+  return {
+    'effect': side((f) => f.effect),
+    'mask': side((f) => f.mask),
+    'pieces_p50': _r(_pct(pieces, .5)), 'pieces_max': pieces.isEmpty ? null : _r(pieces.reduce(math.max)),
+    'piecesHist': hist,
+    'rasterWithMask_p50': _r(_pct(rm, .5)), 'rasterWithMask_p90': _r(_pct(rm, .9)), 'framesWithMask': rm.length,
+    'rasterEffectOnly_p50': _r(_pct(re, .5)), 'rasterEffectOnly_p90': _r(_pct(re, .9)), 'framesEffectOnly': re.length,
   };
 }
 
@@ -2106,6 +2192,9 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
 
   // 每帧：时刻、手柄中点的 u、蒙版图的序号
   final frameLog = <(int, double?, int)>[];
+  // 7d 开头的 c：蒙版图换了的时刻（帧回调）、它的尺寸（整图的蒙版提示：认它的 pass）；tile 换了的时刻
+  (int, int)? maskSize;
+  final maskTimes = <int>[], tileTimes = <int>[];
   final strips = <ui.Image>[];
   ui.Image? lastViz;
   _installFrameHook();
@@ -2122,6 +2211,8 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     final viz = p.maskViz;
     if (viz != null && !identical(viz, lastViz)) {
       lastViz = viz;
+      maskSize ??= (viz.width, viz.height);
+      maskTimes.add(t);
       // 中间那一行缩成 512×1 留着，拖完再读回
       final rec = ui.PictureRecorder();
       final row = (rowV * viz.height).clamp(0.0, viz.height - 1.0).floorToDouble();
@@ -2138,7 +2229,10 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     frameLog.add((t, uHandle, strips.length - 1));
   };
   var hiUpdates = 0;
-  final closeTiles = listenTiles(c, (_) => hiUpdates++);
+  final closeTiles = listenTiles(c, (_) {
+    hiUpdates++;
+    tileTimes.add(_now());
+  });
   final gPrev = _gen;
   final synth = await _synthStroke(pos, n, pointer: 9);
   final previews = _gen - gPrev;
@@ -2197,6 +2291,7 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     'maskBehindHandle_p50': _r(_pct(behind, .5)), 'maskBehindHandle_p90': _r(_pct(behind, .9)),
     'maskBehindHandle_max': behind.isEmpty ? null : _r(behind.reduce(math.max)), 'samples': behind.length,
     'tileUpdates': hiUpdates, 'previewRenders': previews,
+    ..._dragTimeline(synth.down, synth.up, maskSize, maskTimes, tileTimes),
     'build_p90': fs['build_p90'], 'raster_p90': fs['raster_p90'], 'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'],
     'frames': fs['frames'],
   };
@@ -2205,6 +2300,35 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
 // ── 4：松手前最后一帧示意 对 提交后的最终画面（截屏比较） ──
 
 /// 预览区的截屏（物理像素，RGBA）
+/// 7d 开头的 c：拖手柄期间（落下 → 抬起后 300 ms）tile 换了的时刻、蒙版提示换了的时刻（相对落下，ms），相邻两次 tile 更新
+/// 之间隔多久（拖动中一批接一批：约等于每一批用了多久），以及尺寸等于整图蒙版提示的 pass 提交的时刻（它的渲染排在哪里）
+Map<String, Object?> _dragTimeline(int down, int up, (int, int)? maskSize, List<int> maskTimes, List<int> tileTimes) {
+  final end = up + 300000;
+  double rel(int t) => _r((t - down) / 1000);
+  final tiles = [for (final t in tileTimes) if (t >= down && t <= end) t];
+  final gaps = [for (var i = 1; i < tiles.length; i++) (tiles[i] - tiles[i - 1]) / 1000];
+  final maskPasses = maskSize == null
+      ? const <double>[]
+      : [
+          for (final e in _passes)
+            if (e.$2 >= down && e.$2 <= end && e.$4 == maskSize.$1 && e.$5 == maskSize.$2 && e.$1 != 'wait') rel(e.$2),
+        ];
+  final other = [
+    for (final e in _passes)
+      if (e.$2 >= down && e.$2 <= end && e.$1 != 'wait' && !e.$1.startsWith('strokes') &&
+          !(maskSize != null && e.$4 == maskSize.$1 && e.$5 == maskSize.$2))
+        e,
+  ];
+  return {
+    'tileShownMs': [for (final t in tiles) rel(t)],
+    'tileGap_p50': _r(_pct(gaps, .5)), 'tileGap_p90': _r(_pct(gaps, .9)),
+    'maskShownMs': [for (final t in maskTimes) if (t >= down && t <= end) rel(t)],
+    'maskSize': maskSize == null ? null : [maskSize.$1, maskSize.$2],
+    'maskPassMs': maskPasses,
+    'otherPasses': other.length, 'otherPassMP': _r(other.fold<int>(0, (a, e) => a + e.$4 * e.$5) / 1e6),
+  };
+}
+
 Future<({Uint8List px, int w, int h})?> _grab(Rect global) async {
   final view = WidgetsBinding.instance.renderViews.first;
   final dpr = view.flutterView.devicePixelRatio;
@@ -2587,6 +2711,9 @@ Future<void> runS7(String label) async {
   LiveSession.debugSkipFrameInputs = (_cfg['s7SkipFrameInputs'] as bool?) ?? false;
   // `"spotWholeLayer": false`：污点修复的搜索强制按区域（true：强制整层；不给：按规则）——在 app 里对照两条路
   setSpotWholeLayer(_cfg['spotWholeLayer'] as bool?);
+  // `"s7Mask": false`：画笔场景里蒙版提示关着（不给：app 的默认值，开着）。同一笔蒙版提示开 / 关的对照（7d 开头的 a）
+  final mask = _cfg['s7Mask'] as bool?;
+  if (mask != null) c.read(maskOverlayVisibleProvider.notifier).set(mask);
   Future<void> run(Future<Map<String, Object?>> Function() s) async {
     try {
       out({'n': label, ...await s(), ...?cacheStats(c)});
