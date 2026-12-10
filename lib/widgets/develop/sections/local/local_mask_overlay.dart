@@ -54,6 +54,10 @@ class LocalMaskOverlay extends ConsumerStatefulWidget {
   /// 预设画笔：哪些局部调整是这支画笔的项（只显示它们的蒙版）
   final bool Function(LocalAdjustment l)? isPresetItem;
 
+  /// 渐变手柄的命中半径（屏幕上的逻辑像素，不随缩放变，7d）：手指 [kHandleHitTouch]，鼠标 / 笔 [kHandleHitPointer]。
+  /// 原来是 overlay 本地坐标的 14，放大 8 倍时在屏幕上是 112 px
+  static const double kHandleHitTouch = 22, kHandleHitPointer = 10;
+
   const LocalMaskOverlay({
     super.key = const ValueKey('localMaskOverlay'),
     required this.imageDisplaySize,
@@ -121,7 +125,16 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   NodeId? _reportedMask;
   bool _maskReported = false;
 
-  static const double _hitRadius = 14;
+  /// 拖手柄时画在指针那里的那个组件（7d）：文档经 33 ms 的节流才到，手柄不等它。拖完留到节流后的文档里是同一个组件
+  /// 为止（[build] 里核对）
+  MaskComponent? _dragShown;
+  NodeId? _dragShownLocal;
+  Timer? _dragShownExpiry;
+
+  /// 这一次按下用哪个命中半径（overlay 本地坐标：屏幕上的大小 ÷ 缩放）
+  double _hitRadiusFor(PointerDeviceKind? kind) =>
+      (kind == PointerDeviceKind.touch ? LocalMaskOverlay.kHandleHitTouch : LocalMaskOverlay.kHandleHitPointer) /
+      ref.read(zoomScaleProvider);
 
   /// 正在画一笔（告诉调度器：预加载让路、重的渲染积在 GPU 上的工作更少）
   bool _stroking = false;
@@ -158,6 +171,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     if (_holdingDragFlag) _dragFlag.releaseAfterUnmount();
     _commitAfterUnmount();
     _penCursor.dispose();
+    _dragShownExpiry?.cancel();
     super.dispose();
   }
 
@@ -329,14 +343,14 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     );
   }
 
-  bool _near(Offset a, Offset b) => (a - b).distance < _hitRadius;
-
   (NodeId, NodeId, _Handle)? _hitTest(
     GeometryChain chain,
     Offset pos,
     List<LocalAdjustment> locals,
     NodeId? selectedId,
+    double hitRadius,
   ) {
+    bool near(Offset a, Offset b) => (a - b).distance < hitRadius;
     final ordered = [
       if (selectedId != null) ...locals.where((l) => l.id == selectedId),
       ...locals.where((l) => l.id != selectedId),
@@ -349,24 +363,24 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
             final s = _toScreen(chain, comp.start);
             final e = _toScreen(chain, comp.end);
             if (s == null || e == null) continue;
-            if (_near(pos, s)) return (local.id, comp.id, _Handle.linearStart);
-            if (_near(pos, e)) return (local.id, comp.id, _Handle.linearEnd);
+            if (near(pos, s)) return (local.id, comp.id, _Handle.linearStart);
+            if (near(pos, e)) return (local.id, comp.id, _Handle.linearEnd);
             final dir = e - s;
             final lenSq = dir.dx * dir.dx + dir.dy * dir.dy;
             if (lenSq > 1) {
               final t = ((pos - s).dx * dir.dx + (pos - s).dy * dir.dy) / lenSq;
-              if (t > 0 && t < 1 && (pos - (s + dir * t)).distance < _hitRadius) {
+              if (t > 0 && t < 1 && (pos - (s + dir * t)).distance < hitRadius) {
                 return (local.id, comp.id, _Handle.linearBody);
               }
             }
           case RadialGradientComponent():
             final r = _radialScreen(chain, comp);
             if (r == null) continue;
-            if (_near(pos, r.c)) return (local.id, comp.id, _Handle.radialCenter);
+            if (near(pos, r.c)) return (local.id, comp.id, _Handle.radialCenter);
             final right = r.c + Offset(math.cos(r.theta), math.sin(r.theta)) * r.rx;
             final bottom = r.c + Offset(-math.sin(r.theta), math.cos(r.theta)) * r.ry;
-            if (_near(pos, right)) return (local.id, comp.id, _Handle.radialRight);
-            if (_near(pos, bottom)) return (local.id, comp.id, _Handle.radialBottom);
+            if (near(pos, right)) return (local.id, comp.id, _Handle.radialRight);
+            if (near(pos, bottom)) return (local.id, comp.id, _Handle.radialBottom);
           default:
             continue;
         }
@@ -382,6 +396,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   void _beginInteraction(
     GeometryChain chain,
     Offset pos, {
+    required PointerDeviceKind? kind,
     required List<LocalAdjustment> locals,
     required NodeId? selectedId,
     required bool isWand,
@@ -395,7 +410,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       setState(() => _cursorScreen = pos);
       return;
     }
-    final hit = _hitTest(chain, pos, locals, selectedId);
+    final hit = _hitTest(chain, pos, locals, selectedId, _hitRadiusFor(kind));
     if (hit == null) return;
     _dragLocal = hit.$1;
     _dragComponent = hit.$2;
@@ -462,6 +477,12 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
         return;
     }
     final comp = next;
+    // 手柄马上画在指针那里（7d）：文档照旧经节流（拖动途中 33 ms 一次）
+    _dragShownExpiry?.cancel();
+    setState(() {
+      _dragShown = comp;
+      _dragShownLocal = local;
+    });
     ref.read(documentProvider.notifier).edit(
       (d) => d.updateLocal(local, (l) => l.updateComponent(compId, (_) => comp)),
       labelKeys: const ['local'],
@@ -476,6 +497,13 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     _drag = _Handle.none;
     _dragLocal = null;
     _componentAtDragStart = null;
+    // 画在指针那里的手柄留到节流后的文档跟上（[build] 里核对）；文档一直没有它（只读、提交被拒绝）时过一会儿撤掉
+    if (_dragShown != null) {
+      _dragShownExpiry?.cancel();
+      _dragShownExpiry = Timer(const Duration(milliseconds: 300), () {
+        if (mounted && _drag == _Handle.none) setState(() => _dragShown = null);
+      });
+    }
   }
 
   // ── 画笔的一笔（StrokeInputRegion 的回调）──
@@ -617,9 +645,25 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     // 画笔工具指着哪里：报给预览区备好实时会话。涂抹中不报（这一笔的放法落笔时已经定了）
     if (_stroke == null) _arm(strokeMode ? _intent(ref.read) : null);
 
-    void begin(Offset pos) => _beginInteraction(
+    // 拖手柄：画在指针那里的那个组件代替文档里的（节流后的文档跟上了就不再需要）
+    final shown = _dragShown, shownLocal = _dragShownLocal;
+    var drawLocals = locals;
+    if (shown != null && shownLocal != null) {
+      final inDoc = doc.localById(shownLocal)?.componentById(shown.id);
+      if (_drag == _Handle.none && (inDoc == null || identical(inDoc, shown))) {
+        _dragShown = null;
+      } else {
+        drawLocals = [
+          for (final l in locals)
+            if (l.id == shownLocal) l.updateComponent(shown.id, (_) => shown) else l,
+        ];
+      }
+    }
+
+    void begin(Offset pos, PointerDeviceKind? kind) => _beginInteraction(
       chain,
       pos,
+      kind: kind,
       locals: locals,
       selectedId: selectedId,
       isWand: isWand,
@@ -633,7 +677,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       painter: LocalMaskOverlayPainter(
         chain: chain,
         view: _view(chain),
-        locals: locals,
+        locals: drawLocals,
         selectedId: selectedId,
         primary: Theme.of(context).colorScheme.primary,
         paintRadius: radiusScreen,
@@ -662,9 +706,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
         : SinglePointerGestureDetector(
             behavior: HitTestBehavior.translucent,
             dragStartBehavior: DragStartBehavior.down,
-            onTapDown: (d) => begin(d.localPosition),
+            onTapDown: (d) => begin(d.localPosition, d.kind),
             onPanStart: (d) {
-              begin(d.localPosition);
+              begin(d.localPosition, d.kind);
               if (_drag != _Handle.none) {
                 _holdingDragFlag = true;
                 _dragFlag.set(true);
@@ -696,7 +740,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
                 return;
               }
               if (presetMode) return;
-              final hit = _hitTest(chain, d.localPosition, locals, selectedId);
+              final hit = _hitTest(chain, d.localPosition, locals, selectedId, _hitRadiusFor(d.kind));
               if (hit == null) {
                 ref.read(selectedLocalIdProvider.notifier).set(null);
               } else if (hit.$1 != selectedId) {
@@ -804,7 +848,7 @@ class LocalMaskOverlayPainter extends CustomPainter {
 
   /// 屏幕上 1 个逻辑像素在 overlay 本地坐标里有多长（= 1 / 缩放）。overlay 在 `InteractiveViewer` 里面：光标圈和
   /// 十字的线宽、十字的臂长、渐变手柄的圆点和连线乘上它，在屏幕上才是固定的大小。[paintRadius] 代表笔的大小，不乘。
-  /// 手柄的命中半径不在这里（7d）
+  /// 手柄的命中半径不在这里（[LocalMaskOverlay.kHandleHitTouch] / [LocalMaskOverlay.kHandleHitPointer]，同样是屏幕上的大小）
   final double markScale;
 
   LocalMaskOverlayPainter({

@@ -1,0 +1,194 @@
+// 渐变手柄（7d）：命中半径是屏幕上的固定大小（手指 22、鼠标 / 笔 10 逻辑像素），不随缩放变；拖动时手柄画在指针那里，
+// 不等节流后的文档（文档照旧经 33 ms 的节流）。
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+
+import 'helpers/fake_viewport.dart';
+
+const _size = Size(400, 300);
+const _grid = SourceInfo(800, 600);
+const _localId = NodeId('l_grad');
+const _compId = NodeId('c_grad');
+
+/// 渐变的两端在 C 里的位置。显示坐标（overlay 本地）是它的一半（800×600 的源图显示成 400×300，没有几何）：
+/// 起点在 (100, 100)
+const _start = Vec2(200, 200), _end = Vec2(600, 200);
+
+/// 视口（400×300）的中心：起点手柄在屏幕上总是在这里（缩放时平移得让它留在中心）
+const _center = Offset(200, 150);
+
+Widget _host(ProviderContainer c, TransformationController tc) => UncontrolledProviderScope(
+  container: c,
+  child: MaterialApp(
+    home: Scaffold(
+      body: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 400,
+          height: 300,
+          child: InteractiveViewer(
+            transformationController: tc,
+            maxScale: 8,
+            panEnabled: false,
+            scaleEnabled: false,
+            child: const LocalMaskOverlay(imageDisplaySize: _size),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+void main() {
+  late ProviderContainer c;
+  late Directory dir;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    dir = Directory.systemTemp.createTempSync('e4pix_handle_');
+    c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
+        viewportRenderProvider.overrideWith(FakeViewport.new),
+      ],
+    );
+    c.listen(documentProvider, (_, _) {});
+    c.listen(debouncedDocumentProvider, (_, _) {});
+    addTearDown(() {
+      SourceProbe.debugOverride = null;
+      try {
+        dir.deleteSync(recursive: true);
+      } on FileSystemException catch (_) {}
+    });
+  });
+
+  Future<void> open(WidgetTester tester, double zoom) async {
+    await tester.runAsync(() async {
+      final path = p.join(dir.path, 'a.jpg');
+      File(path).writeAsBytesSync([0, 1, 2, 3]);
+      await c.read(shotsNotifierProvider.notifier).addFiles([path]);
+    });
+    c.read(documentProvider.notifier).applyLoaded(
+      EditDocument(
+        source: _grid,
+        locals: [
+          LocalAdjustment(
+            id: _localId,
+            components: const [LinearGradientComponent(id: _compId, start: _start, end: _end)],
+            effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+          ),
+        ],
+      ),
+    );
+    c.read(selectedLocalIdProvider.notifier).set(_localId);
+    c.read(zoomScaleProvider.notifier).set(zoom);
+    c.read(debouncedDocumentProvider);
+    // 起点手柄（overlay 本地 (100, 100)）缩放后落在视口中心
+    final tc = TransformationController(
+      Matrix4.diagonal3Values(zoom, zoom, 1)..setTranslationRaw(_center.dx - 100 * zoom, _center.dy - 100 * zoom, 0),
+    );
+    addTearDown(tc.dispose);
+    await tester.pumpWidget(_host(c, tc));
+    await tester.pump();
+  }
+
+  Offset viewOrigin(WidgetTester tester) => tester.getTopLeft(find.byType(InteractiveViewer));
+
+  LinearGradientComponent docComponent() =>
+      c.read(documentProvider).doc!.localById(_localId)!.componentById(_compId)! as LinearGradientComponent;
+
+  LocalMaskOverlayPainter painter(WidgetTester tester) =>
+      tester
+              .widget<CustomPaint>(find.descendant(of: find.byType(LocalMaskOverlay), matching: find.byType(CustomPaint)))
+              .painter!
+          as LocalMaskOverlayPainter;
+
+  /// 在起点手柄左边 [d]（屏幕上的逻辑像素，沿渐变的延长线、不在线段上）按下、往下拖：起点动了没有。之后放回原处
+  Future<bool> hits(WidgetTester tester, double d, PointerDeviceKind kind) async {
+    final g = await tester.startGesture(viewOrigin(tester) + _center - Offset(d, 0), kind: kind);
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await g.moveBy(const Offset(0, 10));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await g.up();
+    await tester.pump(const Duration(milliseconds: 100));
+    final moved = docComponent().start != _start;
+    c.read(documentProvider.notifier).apply(
+      (doc) => doc.updateLocal(
+        _localId,
+        (l) => l.updateComponent(_compId, (_) => const LinearGradientComponent(id: _compId, start: _start, end: _end)),
+      ),
+      labelKeys: const ['local'],
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    return moved;
+  }
+
+  for (final (kind, r) in [
+    (PointerDeviceKind.touch, LocalMaskOverlay.kHandleHitTouch),
+    (PointerDeviceKind.mouse, LocalMaskOverlay.kHandleHitPointer),
+  ]) {
+    for (final zoom in const [1.0, 8.0]) {
+      testWidgets('命中半径在屏幕上是 $r 逻辑像素（${kind.name}，缩放 $zoom 倍）', (tester) async {
+        await open(tester, zoom);
+        expect(await hits(tester, r - 2, kind), isTrue, reason: '屏幕上离手柄 ${r - 2} px：应当点中');
+        expect(await hits(tester, r + 2, kind), isFalse, reason: '屏幕上离手柄 ${r + 2} px：不该点中');
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 400));
+      });
+    }
+  }
+
+  for (final zoom in const [1.0, 8.0]) {
+    testWidgets('拖动中手柄画在指针那里，不等节流后的文档（缩放 $zoom 倍）', (tester) async {
+      await open(tester, zoom);
+      final o = viewOrigin(tester);
+      var pos = o + _center;
+      final g = await tester.startGesture(pos, kind: PointerDeviceKind.touch);
+      await tester.pump();
+      // 先过拖动阈值（开始拖）
+      pos += const Offset(0, 30);
+      await g.moveTo(pos);
+      await tester.pump(const Duration(milliseconds: 50));
+      var stale = 0;
+      for (var i = 0; i < 5; i++) {
+        pos += const Offset(3, 7);
+        await g.moveTo(pos);
+        // 不让时间走：节流后的文档多半还没有到，画面上的手柄已经在指针那里
+        await tester.pump();
+        final shown = painter(tester).locals.single.componentById(_compId)! as LinearGradientComponent;
+        // 屏幕 → overlay 本地：减去视口的平移、除以缩放；本地 → C：乘 2
+        final local = Offset(
+          (pos.dx - o.dx - (_center.dx - 100 * zoom)) / zoom,
+          (pos.dy - o.dy - (_center.dy - 100 * zoom)) / zoom,
+        );
+        expect(shown.start.x, closeTo(local.dx * 2, 1e-6), reason: '第 ${i + 1} 次移动：手柄不在指针那里');
+        expect(shown.start.y, closeTo(local.dy * 2, 1e-6), reason: '第 ${i + 1} 次移动：手柄不在指针那里');
+        final throttled = c.read(debouncedDocumentProvider)!.localById(_localId)!.componentById(_compId)!;
+        if (!identical(throttled, shown)) stale++;
+      }
+      expect(stale, greaterThan(0), reason: '这个用例要量的是「节流后的文档还没到」的那几刻');
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 200));
+      final fin = painter(tester).locals.single.componentById(_compId)! as LinearGradientComponent;
+      expect(fin.start, docComponent().start, reason: '松手后画的就是文档里的');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 400));
+    });
+  }
+}
