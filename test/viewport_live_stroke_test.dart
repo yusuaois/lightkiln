@@ -2814,6 +2814,44 @@ void main() {
       }
     }
 
+    test('M⑥ 拖动途中 tile 粗一层、文档一直在变：粗的一层盖满之后画面上不再留着细的那一层旧的蒙版提示 tile；松手后 ≡ 冷渲染', () async {
+      ViewportRenderNotifier.dragCoarserTiles = true;
+      final h = await harness(attach: false);
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      h.notifier.showMask(_local);
+      await h.quiet(what: '打开');
+      await h.expectMaskShows(doc, _local, 'M⑥ 拖之前');
+      final fine = h.state.maskTiles.keys.first.lod;
+      // 拖一个「滑块」：一直改这个局部调整的蒙版（画笔组件的不透明度），每次改完不等渲染。渲染拖长（每个检查点多等
+      // 6 ms）：像手机上那样，每一批画完时文档都已经又变了（主机上一批太快，有的批次画完时文档没变，走的是「到齐」那条路）
+      addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 6));
+      h.setDragging(true);
+      var d = doc;
+      var covered = false, both = 0;
+      final sw = Stopwatch()..start();
+      for (var k = 1; sw.elapsedMilliseconds < 2500 || (!covered && sw.elapsedMilliseconds < 20000); k++) {
+        d = d.updateLocal(_local, (l) => l.updateComponent(_comp, (c) => (c as BrushComponent).copyWith(opacity: 0.35 + 0.06 * (k % 10))));
+        h.setDoc(d);
+        await Future<void>.delayed(const Duration(milliseconds: 8));
+        // 同步的状态更新都做完之后看（一帧画的是那时最新的状态）
+        final st = h.state;
+        final lods = st.maskTiles.keys.map((id) => id.lod).toSet();
+        final coarse = lods.where((l) => l != fine).toList();
+        if (coarse.isNotEmpty && h.visible(d, coarse.first).every(st.maskTiles.containsKey)) covered = true;
+        if (covered && lods.length > 1) both++;
+      }
+      expect(covered, isTrue, reason: '这个用例要走到「拖动途中粗一层的蒙版提示盖满可见区域」');
+      expect(both, 0, reason: 'M⑥ 粗的一层盖满之后还有 $both 次画面上同时有两层（细的旧的盖在新的上面）');
+      DocRenderExecutor.debugStepDelay = null;
+      h.setDragging(false);
+      await h.quiet(what: 'M⑥ 松手');
+      await h.expectMaskShows(d, _local, 'M⑥ 松手后');
+      expect(h.state.maskTiles.keys.map((id) => id.lod).toSet(), {fine}, reason: '松手后回到原来那一层');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('M⑤ 开关蒙版提示、换选中的局部调整：显示的跟着换，换回来时从缓存取', () async {
       final h = await harness();
       h.setDoc(doc);

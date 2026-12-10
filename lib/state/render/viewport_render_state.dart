@@ -1781,15 +1781,31 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (notify) _set();
   }
 
-  /// 把 [images]（局部调整 [local] 的蒙版提示 tile）换到画面上
-  void _showMaskTiles(NodeId local, Map<TileId, ui.Image> images, Map<TileId, int> keys) {
+  /// 把 [images]（局部调整 [local] 的蒙版提示 tile）换到画面上。[visible]：给了的话，换上之后可见的都是这一批的
+  /// （[keys]）时，别的层的放掉——在同一次状态更新里，画面上不会有一帧细的旧 tile 盖在粗的新 tile 上
+  void _showMaskTiles(NodeId local, Map<TileId, ui.Image> images, Map<TileId, int> keys, {List<TileId>? visible}) {
     if (_maskTilesFor != local) _dropMaskTiles(notify: false);
-    final tiles = Map<TileId, ui.Image>.from(_maskTiles);
+    var tiles = Map<TileId, ui.Image>.from(_maskTiles);
     for (final e in images.entries) {
       final old = tiles[e.key];
       tiles[e.key] = e.value;
       _maskKeys[e.key] = keys[e.key]!;
       if (old != null) _disposeLater(old);
+    }
+    if (visible != null &&
+        visible.isNotEmpty &&
+        visible.every((v) => tiles.containsKey(v) && _maskKeys[v] == keys[v])) {
+      final lod = visible.first.lod;
+      tiles = {
+        for (final e in tiles.entries)
+          if (e.key.lod == lod) e.key: e.value,
+      };
+      for (final e in _maskTiles.entries) {
+        if (e.key.lod != lod) {
+          _maskKeys.remove(e.key);
+          _disposeLater(e.value);
+        }
+      }
     }
     _maskTiles = tiles;
     _maskTilesFor = local;
@@ -1956,7 +1972,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           } else if (stale()) {
             image.dispose();
           } else {
-            _showMaskTiles(local, {id: image}, keys);
+            _showMaskTiles(local, {id: image}, keys, visible: t.visible);
           }
         },
         want: (id, key) {
@@ -1974,9 +1990,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _disposeTiles(fresh.values);
       return;
     }
-    if (fresh.isNotEmpty) _showMaskTiles(local, fresh, keys);
+    if (fresh.isNotEmpty) _showMaskTiles(local, fresh, keys, visible: t.visible);
     if (!stale()) _settleMaskOn(t.doc, local, t.visible, keys);
   }
+
 
   // ── 实时会话：涂抹中的画面（阶段 7b）──
   //
