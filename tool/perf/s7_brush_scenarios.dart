@@ -827,10 +827,16 @@ final int _s7ReadyStrokes = (_cfg['s7ReadyStrokes'] as int?) ?? 8;
 ///
 /// 每一笔都是：等「备好」成立并稳住两帧 → 落笔 → 画完 → 等最终画面上屏。**第 1 笔与原来的单笔完全一样**（同样的等法、
 /// 同一条路径），这一行原有的字段（`downToFirstHintFrameMs`、`during`、`ms`、`work`、帧的统计……）仍是它的数，旧的出表
-/// 脚本照常读。**每一笔量完就撤销、再画下一笔，只有最后一笔留在文档里**（撤之前先等这一笔之后的备料做完）：各笔走同一条
-/// 路径，落笔时的文档都是原来的那一份，画的地方、碰到的 tile、每帧重画的范围都相同；第 2 笔起前面都是「撤销 → 重新备好」，
-/// 各笔之间只差先后。场景结束时文档是「原来的 + 这一笔」、历史里多一条——与原来的单笔之后相同，后面的场景看到的不变。
+/// 脚本照常读。**每一笔量完就撤销、再画下一笔，只有最后一笔留在文档里**（撤之前先等这一笔之后的备料做完）：落笔时的
+/// 文档都是原来的那一份；第 2 笔起前面都是「撤销 → 重新备好」，各笔之间只差先后和 [_readyShift] 那几个像素。场景结束时文档是
+/// 「原来的 + 最后一笔」、历史里多一条——与原来的单笔之后相同，后面的场景看到的不变。
 /// （留第 1 笔、撤后面的也试过：第 2 笔前面没有撤销，它落下时已经空闲了两秒、预加载正在交活，与另外几笔不是一种情形。）
+///
+/// **第 2–8 笔各自错开几个像素**（[_readyShift]，2026-12-10 起）：之前各笔走同一条路径，撤销之后重画的一笔与上一笔只差
+/// 每个点的 dt（整毫秒），常常完全相同——指纹相同，松手之后补存覆盖率（`LivePromotion.coverageStored`）就整块命中上一笔
+/// 存下的那一块、不用画，「松手 → 下一笔能备好」量到的是命中的比例。真实的使用里下一笔从来不会与上一笔指纹相同。每一笔记下
+/// 「补存那一段」（`storeMs`：松手之后第一个 `promoted` 到它之后的 `liveEnd`）和那一段里提交的渲染工作（`storeWork`）：
+/// 命中时那一段约为 0、里面什么也没交
 ///
 /// 合起来的数在 `readyStrokes` 里：各笔的第一帧（落笔 → 第一帧真实结果上屏）、头 6 个事件的延迟、落笔时备好了没有、
 /// 视口在忙什么（备料 / 预加载 / 晋升）、落笔前 100 ms 里交了多少 GPU 的活、落笔距各种空闲任务上一次开始 / 做完多久；
@@ -856,7 +862,8 @@ Future<Map<String, Object?>> s7ReadyStrokes({required String suffix, int? count,
   try {
     for (var k = 1; k < total; k++) {
       undone.add(rows.last['strokeCommitted'] == true && await _undoStroke(tool, a.local));
-      rows.add(await _strokeOnce(tool, a, seconds: 2, span: 0.7, waitReady: true, sample: false, pointer: 70 + k));
+      rows.add(await _strokeOnce(
+          tool, a, seconds: 2, span: 0.7, waitReady: true, sample: false, pointer: 70 + k, shift: _readyShift(k)));
     }
     undone.add(null);
   } finally {
@@ -865,6 +872,11 @@ Future<Map<String, Object?>> s7ReadyStrokes({required String suffix, int? count,
   await sleep(1200);
   return {...first, 'readyStrokes': {..._readySummary(rows), 'undoneAfter': undone}};
 }
+
+/// 备好的笔的第 [k] 笔（从 0 起）相对第 1 笔错开多少（全局逻辑像素）：第 1 笔不动，之后每笔向右下多错开 3 / 2 px（第 8 笔
+/// 21 / 14 px）。各笔的点在 C 里因此都不同，指纹互不相同。可画的区域（[_armTool]：画面与预览区的交集再缩 40 px）里笔左右
+/// 各留 15 %、上下各留 20 %，错开的量远小于它：笔仍在可见的区域里，仍在落笔前备好的那一块里
+Offset _readyShift(int k) => Offset(3.0 * k, 2.0 * k);
 
 /// 等「备好」最多等多久：局部画笔 30 s（N 大的时候备已提交的覆盖率要几秒）；修饰工具 3 s——备的只是一张合成图，
 /// 而 7c 之前的代码里它没有实时会话、永远等不到。等不到过一次之后只等 300 ms（基线的轮次里每一笔都要等）
@@ -925,6 +937,9 @@ Map<String, Object?> _readySummary(List<Map<String, Object?>> rows) {
     'eventsAroundDown': col('eventsAroundDown'),
     'upToFinalOnScreenMs': col('upToFinalOnScreenMs'), 'promotionMs': col('promotionMs'),
     'realAtUp': col('realAtUp'), 'upToNextReadyMs': col('upToNextReadyMs'),
+    // 2026-12-10 起：各笔错开多少（[_readyShift]）、松手之后「补存那一段」（ms）和那一段里的渲染工作、松手之后的事件
+    'shiftPx': col('shiftPx'), 'storeMs': col('storeMs'), 'storeWork': col('storeWork'),
+    'eventsAfterUp': col('eventsAfterUp'),
     'realUpdates': col('realUpdates'),
     'realUpdateGap_p50': col('realUpdateGap_p50'), 'realUpdateGap_p90': col('realUpdateGap_p90'),
     'feedbackLatency_p50': col('feedbackLatency_p50'), 'feedbackLatency_p90': col('feedbackLatency_p90'),
@@ -994,6 +1009,7 @@ Future<Map<String, Object?>> _strokeOnce(
   int pointer = 7,
   bool sample = true,
   double? shortPx,
+  Offset shift = Offset.zero,
 }) async {
   int? readyWaitMs;
   if (waitReady) {
@@ -1012,14 +1028,15 @@ Future<Map<String, Object?>> _strokeOnce(
   }
   final paint = arm.paint, area = arm.area, local = arm.local;
   final n = math.max(8, (seconds * 120).round());
+  // [shift]：整笔错开（[_readyShift]）
   Offset pos(int i) {
     final t = i / (n - 1);
     // [shortPx]：画面中间一条这么长（屏幕上的逻辑像素）的短直线（擦一个灰尘点那样的一笔）
-    if (shortPx != null) return Offset(area.center.dx - shortPx / 2 + shortPx * t, area.center.dy);
+    if (shortPx != null) return Offset(area.center.dx - shortPx / 2 + shortPx * t, area.center.dy) + shift;
     return Offset(
       area.left + area.width * (0.15 + span * t),
       area.center.dy + area.height * 0.3 * (span / 0.7) * math.sin(2 * math.pi * t),
-    );
+    ) + shift;
   }
 
   // [sample] 为 false：仿制的取样偏移已经定下来（对齐），不重新取样
@@ -1131,7 +1148,29 @@ Future<Map<String, Object?>> _strokeOnce(
     if (ms <= 0) sinceJob[e.$1.split(' ').first] = (-ms).round();
     if (ms >= -3000 && ms <= 300) around.add('${e.$1}@${ms.toStringAsFixed(1)}');
   }
+  // 松手之后的事件（毫秒，相对松手；头 24 个）。「补存那一段」= 松手之后第一个 `promoted`（晋升换进画面）到它之后第一个
+  // `liveEnd`（实时那一档放开）：局部画笔在规范层上补画这一笔、存回覆盖率，修饰工具存规范空间那一侧（都是
+  // `LivePromotion.coverageStored`）。要存的在缓存里整块命中时这一段约为 0，`storeWork` 里没有笔画光栅化、没有 pass
+  final afterUp = <String>[];
+  double? promotedAt, liveEndAt;
+  for (final e in vpn.debugSelEvents) {
+    final ms = (e.$2.inMicroseconds + off - up) / 1000;
+    if (ms < 0) continue;
+    if (afterUp.length < 24) afterUp.add('${e.$1}@${ms.toStringAsFixed(1)}');
+    final name = e.$1.split(' ').first;
+    if (name == 'promoted') promotedAt ??= ms;
+    if (name == 'liveEnd' && promotedAt != null) liveEndAt ??= ms;
+  }
+  final storeWork = promotedAt == null || liveEndAt == null
+      ? null
+      : workBetween(up + (promotedAt * 1000).round(), up + (liveEndAt * 1000).round());
   return {
+    'shiftPx': [_r(shift.dx), _r(shift.dy)],
+    'eventsAfterUp': afterUp,
+    'storeMs': promotedAt == null || liveEndAt == null ? null : _r(liveEndAt - promotedAt),
+    'storeWork': storeWork == null
+        ? null
+        : {for (final k in ['passes', 'passMP', 'strokeRasters', 'strokesDrawn', 'uploads']) k: storeWork[k]},
     'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed, 'armWaitMs': _s7ArmWaitMs,
     'waitReady': waitReady, 'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
     'busyAtDown': busyAtDown, 'activeTasksAtDown': tasksAtDown,
