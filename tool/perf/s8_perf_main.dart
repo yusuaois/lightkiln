@@ -57,6 +57,7 @@ import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart' show debugPassTrace;
 import 'package:e4pix/render/graph/v2/doc_executor.dart' show LiveSession;
 import 'package:e4pix/render/tiles/tile_cache.dart' show CacheKind;
+import 'package:e4pix/render/tiles/tile_id.dart' show TileId, TileLayer;
 import 'package:e4pix/utils/monotonic.dart';
 import 'package:e4pix/retouch/retouch_overlay.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';

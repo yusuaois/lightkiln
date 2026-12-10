@@ -2174,7 +2174,7 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
   c.read(maskOverlayVisibleProvider.notifier).set(true);
   c.read(selectedLocalIdProvider.notifier).set(id);
   await frames(4);
-  await waitFor(() => (_overlayPaint(retouch: false)?.painter as LocalMaskOverlayPainter?)?.maskViz != null, timeoutMs: 20000);
+  await waitFor(() => _maskParts(_overlayPaint(retouch: false)) != null, timeoutMs: 20000);
   await _whenShown((d) => d.localById(id) != null, timeoutMs: 30000);
   await sleep(600);
   paint = _overlayPaint(retouch: false)!;
@@ -2196,7 +2196,7 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
   (int, int)? maskSize;
   final maskTimes = <int>[], tileTimes = <int>[];
   final strips = <ui.Image>[];
-  ui.Image? lastViz;
+  List<ui.Image>? lastViz;
   _installFrameHook();
   _frameHook = (t) {
     final p = paint!.painter;
@@ -2208,22 +2208,30 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
       final a = p.chain.toOutput(g.start), b = p.chain.toOutput(g.end);
       if (a != null && b != null) uHandle = (a.x + b.x) / 2 / p.view.outputSize.width;
     }
-    final viz = p.maskViz;
-    if (viz != null && !identical(viz, lastViz)) {
+    final parts = _maskParts(paint);
+    final viz = parts == null ? null : [for (final q in parts) q.$1];
+    if (parts != null && !_sameImages(viz!, lastViz)) {
       lastViz = viz;
-      maskSize ??= (viz.width, viz.height);
+      final whole = parts.length == 1 && parts.single.$2 == _unitRect;
+      if (whole) maskSize ??= (parts.single.$1.width, parts.single.$1.height);
       maskTimes.add(t);
-      // 中间那一行缩成 512×1 留着，拖完再读回
+      // 中间那一行留着（整图一张时缩成 512×1，与 7d 之前相同；有 tile 时 2048×1：1:1 时一个 tile 只占输出宽度的一小段），
+      // 拖完再读回。粗的先画、细的盖在上面，与画面上一样
+      final sw = whole ? 512.0 : 2048.0;
       final rec = ui.PictureRecorder();
-      final row = (rowV * viz.height).clamp(0.0, viz.height - 1.0).floorToDouble();
-      Canvas(rec).drawImageRect(
-        viz,
-        Rect.fromLTWH(0, row, viz.width.toDouble(), 1),
-        const Rect.fromLTWH(0, 0, 512, 1),
-        Paint()..filterQuality = FilterQuality.low,
-      );
+      final canvas = Canvas(rec);
+      for (final (img, r) in parts) {
+        if (rowV < r.top || rowV >= r.bottom) continue;
+        final row = ((rowV - r.top) / r.height * img.height).clamp(0.0, img.height - 1.0).floorToDouble();
+        canvas.drawImageRect(
+          img,
+          Rect.fromLTWH(0, row, img.width.toDouble(), 1),
+          Rect.fromLTWH(r.left * sw, 0, r.width * sw, 1),
+          Paint()..filterQuality = FilterQuality.low,
+        );
+      }
       final pic = rec.endRecording();
-      strips.add(pic.toImageSync(512, 1));
+      strips.add(pic.toImageSync(sw.round(), 1));
       pic.dispose();
     }
     frameLog.add((t, uHandle, strips.length - 1));
@@ -2250,13 +2258,14 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
       uMask.add(null);
       continue;
     }
+    final sw = bd.lengthInBytes ~/ 4;
     double a(int i) => bd.getUint8(i * 4 + 3) / 255;
     double? cross;
-    final rising = a(511) > a(0);
-    for (var i = 1; i < 512; i++) {
+    final rising = a(sw - 1) > a(0);
+    for (var i = 1; i < sw; i++) {
       final lo = a(i - 1), hi = a(i);
       if ((lo - 0.5) * (hi - 0.5) <= 0 && lo != hi) {
-        cross = (i - 1 + (0.5 - lo) / (hi - lo) + 0.5) / 512;
+        cross = (i - 1 + (0.5 - lo) / (hi - lo) + 0.5) / sw;
         if (rising) break;
       }
     }
@@ -2300,6 +2309,60 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
 // ── 4：松手前最后一帧示意 对 提交后的最终画面（截屏比较） ──
 
 /// 预览区的截屏（物理像素，RGBA）
+const _unitRect = Rect.fromLTWH(0, 0, 1, 1);
+
+bool _sameImages(List<ui.Image> a, List<ui.Image>? b) {
+  if (b == null || a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (!identical(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+/// 蒙版提示现在显示的那几张图和各自在输出空间里盖住的范围（归一化到 0..1；粗的在前、细的在后，整图那一张最前）。
+/// 7d 起蒙版提示由视口出，在视口的状态里（整图 `maskBase`，涂抹中 `liveMask`；tile `maskTiles`，涂抹中这一笔改到的
+/// `liveMaskTiles`）；7d 之前是局部调整 overlay 的 painter 手里的那一张（`maskViz`）。两边用同一份脚本：动态地读（两边
+/// 都能编译），读不到新的结构时走原来的读法。没有显示蒙版提示时为 null
+List<(ui.Image, Rect)>? _maskParts(RenderCustomPaint? paint) {
+  final dynamic st = c.read(viewportRenderProvider);
+  try {
+    if (st.maskLocal == null) return null;
+    final base = (st.liveMask ?? st.maskBase) as ui.Image?;
+    final tiles = <TileId, ui.Image>{
+      ...(st.maskTiles as Map<TileId, ui.Image>),
+      ...(st.liveMaskTiles as Map<TileId, ui.Image>),
+    };
+    final doc = c.read(debouncedDocumentProvider);
+    if (doc == null) return null;
+    final out = doc.chain.outputSize;
+    final parts = <(ui.Image, Rect)>[if (base != null) (base, _unitRect)];
+    final ids = tiles.keys.toList()..sort((a, b) => b.lod.compareTo(a.lod));
+    for (final id in ids) {
+      final r = TileLayer.output(out, id.lod).rectOf(id);
+      final k = (1 << id.lod).toDouble();
+      parts.add((
+        tiles[id]!,
+        Rect.fromLTWH(r.left * k / out.width, r.top * k / out.height, r.width * k / out.width, r.height * k / out.height),
+      ));
+    }
+    return parts.isEmpty ? null : parts;
+  } on NoSuchMethodError {
+    final dynamic p = paint?.painter;
+    final viz = p == null ? null : p.maskViz as ui.Image?;
+    return viz == null ? null : [(viz, _unitRect)];
+  }
+}
+
+/// 涂抹中蒙版提示的 tile 都放掉了（7d 之前没有这一项：算放掉了）
+bool _noLiveMaskTiles(ViewportRenderState s) {
+  final dynamic d = s;
+  try {
+    return (d.liveMaskTiles as Map).isEmpty;
+  } on NoSuchMethodError {
+    return true;
+  }
+}
+
 /// 7d 开头的 c：拖手柄期间（落下 → 抬起后 300 ms）tile 换了的时刻、蒙版提示换了的时刻（相对落下，ms），相邻两次 tile 更新
 /// 之间隔多久（拖动中一批接一批：约等于每一批用了多久），以及尺寸等于整图蒙版提示的 pass 提交的时刻（它的渲染排在哪里）
 Map<String, Object?> _dragTimeline(int down, int up, (int, int)? maskSize, List<int> maskTimes, List<int> tileTimes) {
@@ -2543,7 +2606,7 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
     // （阶段 7c 起修饰笔画也走预览区的实时会话，overlay 不再自己画示意）
     if (p is LocalMaskOverlayPainter || p is RetouchOverlayPainter) {
       final s = c.read(viewportRenderProvider);
-      return s.liveTiles.isEmpty && s.liveBase == null && s.liveMask == null;
+      return s.liveTiles.isEmpty && s.liveBase == null && s.liveMask == null && _noLiveMaskTiles(s);
     }
     return true;
   }, timeoutMs: 30000);
