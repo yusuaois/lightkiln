@@ -26,6 +26,10 @@ class LiveTraceLayer extends ConsumerWidget {
   }
 }
 
+/// 修饰工具的笔迹的边：宽度上限（屏幕上的逻辑像素）、不透明度
+const double kRetouchTraceEdge = 1.5;
+const double kRetouchTraceEdgeAlpha = 0.8;
+
 /// 蒙版提示的颜色（[kMaskTintFilter] 在覆盖率 1 处给出的颜色）
 const Color kTraceColor = Color.fromARGB(89, 230, 40, 40); // 0.35 × 255 ≈ 89
 
@@ -68,6 +72,10 @@ class LiveTracePainter extends CustomPainter {
       if (!t.erase) {
         // 一次 draw：自己和自己重叠的地方不会更深
         canvas.drawPath(path, stroke);
+        // 修饰工具的笔迹另描一圈边（同一个颜色、不透明）：填充很淡，盖在亮的内容上看不清这一笔的范围；
+        // 边只在外缘，下面要修的内容照样看得见
+        final c = t.color;
+        if (c != null) _edge(canvas, path, w, c.withValues(alpha: kRetouchTraceEdgeAlpha));
         continue;
       }
       // 擦除：只描出这一笔的轮廓（空心），和画的区分开。轮廓线宽在屏幕上约 2 个像素以内，取直径的 1/6 封顶
@@ -87,6 +95,32 @@ class LiveTracePainter extends CustomPainter {
       }
       canvas.restore();
     }
+  }
+
+  /// [path]（宽 [w] 的折线）的外缘描一圈 [color]：宽 [w] 的画上去、中间宽 w − 2·边 的清掉
+  static void _edge(Canvas canvas, ui.Path path, double w, Color color) {
+    final edge = (w / 6).clamp(0.5, kRetouchTraceEdge);
+    if (w <= 2 * edge) return;
+    canvas.saveLayer(null, Paint());
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = w
+        ..color = color,
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = w - 2 * edge
+        ..blendMode = BlendMode.clear,
+    );
+    canvas.restore();
   }
 
   @override
