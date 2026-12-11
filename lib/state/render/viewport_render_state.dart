@@ -1763,6 +1763,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   ({ui.Image image, int? key, NodeId local, EditDocument? doc, bool transient})? _maskBase;
   bool _maskBaseRendering = false;
   bool _maskBasePending = false;
+
+  /// 整图从涂抹那一边换进来的次数（[_adoptPromotion]：晋升出来的，没晋升出东西的那一笔留着的最后一帧）。它们比正在画的
+  /// 那一次新：那一次的文档是开始时读的，涂抹中不起新的（选中后马上落笔时，选中时排上的那一次停在检查点上，晋升完才接着
+  /// 画完）。开始之后换过的话，画出来的不上屏（不然松手之后蒙版提示闪回落笔之前的样子一次），按最新的文档再来一次
+  int _maskBaseAdopted = 0;
   final _maskBaseLater = Debouncer();
 
   /// 测试：整图的蒙版提示是按哪份文档画的（晋升出来的、留着的最后一帧为 null）
@@ -1978,6 +1983,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _maskBaseRendering = true;
     _maskBasePending = false;
     final gen = _maskGen;
+    final adopted = _maskBaseAdopted;
     RenderTicket? ticket;
     try {
       if (dragging && !_maskWhole) {
@@ -2035,7 +2041,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           pause: ticket.pause,
         ),
       );
-      if (_disposed || gen != _maskGen) {
+      // 画的期间晋升换过整图（[_maskBaseAdopted]）：画面上的比这一次新，这一次的不要（下面按最新的文档再来）
+      if (_disposed || gen != _maskGen || adopted != _maskBaseAdopted) {
         r.dispose();
         return;
       }
@@ -2054,7 +2061,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       ticket?.end();
       _maskBaseRendering = false;
       if (!_disposed &&
-          (_maskBasePending || gen != _maskGen || !identical(ref.read(debouncedDocumentProvider), doc))) {
+          (_maskBasePending ||
+              gen != _maskGen ||
+              adopted != _maskBaseAdopted ||
+              !identical(ref.read(debouncedDocumentProvider), doc))) {
         _maskBasePending = false;
         _runMaskBase();
       }
@@ -3168,6 +3178,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _liveMaskImg = null;
         final old = _maskBase;
         _maskBase = (image: m, key: null, local: local, doc: null, transient: false);
+        _maskBaseAdopted++;
         if (old != null) _disposeLater(old.image);
       }
       if (local != null && _liveMaskTiles.isNotEmpty) {
@@ -3221,6 +3232,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (f != null) {
           final old = _maskBase;
           _maskBase = (image: f.image, key: f.key, local: local, doc: null, transient: false);
+          _maskBaseAdopted++;
           if (old != null) _disposeLater(old.image);
         }
       } else {
