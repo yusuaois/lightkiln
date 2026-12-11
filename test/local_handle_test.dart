@@ -142,6 +142,7 @@ void main() {
   for (final (kind, r) in [
     (PointerDeviceKind.touch, LocalMaskOverlay.kHandleHitTouch),
     (PointerDeviceKind.mouse, LocalMaskOverlay.kHandleHitPointer),
+    (PointerDeviceKind.stylus, LocalMaskOverlay.kHandleHitPointer),
   ]) {
     for (final zoom in const [1.0, 8.0]) {
       testWidgets('命中半径在屏幕上是 $r 逻辑像素（${kind.name}，缩放 $zoom 倍）', (tester) async {
@@ -153,6 +154,22 @@ void main() {
       });
     }
   }
+
+  testWidgets('点在空白处（离手柄比命中半径远）：取消选中', (tester) async {
+    await open(tester, 1.0);
+    expect(c.read(selectedLocalIdProvider), _localId);
+    final g = await tester.startGesture(
+      viewOrigin(tester) + _center - const Offset(LocalMaskOverlay.kHandleHitTouch + 20, 0),
+      kind: PointerDeviceKind.touch,
+    );
+    await tester.pump();
+    await g.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.read(selectedLocalIdProvider), isNull, reason: '点在空白处应当取消选中');
+    expect(docComponent().start, _start, reason: '手柄没有动');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 400));
+  });
 
   for (final zoom in const [1.0, 8.0]) {
     testWidgets('拖动中手柄画在指针那里，不等节流后的文档（缩放 $zoom 倍）', (tester) async {

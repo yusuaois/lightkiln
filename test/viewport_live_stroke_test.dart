@@ -3149,6 +3149,72 @@ void main() {
       }
     }
 
+    test('M⑫ 1:1 平移：每一次状态更新都有整图垫在下面（新露出来的地方不空白）；停下之后蒙版 tile ≡ 冷渲染', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      h.notifier.showMask(_local);
+      await h.quiet(what: '打开');
+      await h.expectMaskShows(doc, _local, 'M⑫ 平移之前', via: 'tiles');
+      var updates = 0, blank = 0;
+      final sub = h.container.listen(viewportRenderProvider, (_, st) {
+        updates++;
+        if (st.maskBase == null) blank++;
+      });
+      addTearDown(sub.close);
+      for (final c in const [Offset(0.56, 0.5), Offset(0.56, 0.58), Offset(0.47, 0.54)]) {
+        h.view(zoom, c);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      await h.quiet(what: 'M⑫ 平移之后');
+      sub.close();
+      expect(updates, greaterThan(0));
+      expect(blank, 0, reason: 'M⑫ 平移中有 $blank 次状态更新没有整图垫着（可见区域里没有蒙版 tile 的地方是空白）');
+      await h.expectMaskShows(doc, _local, 'M⑫ 平移之后', via: 'tiles');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('M⑬ 1:1 换显示的局部调整、再换回来：换了之后的每一次状态更新都不出现上一个的提示；静下来之后 ≡ 冷渲染', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      h.view(zoomFor(h, doc, 0));
+      h.notifier.showMask(_local);
+      await h.quiet(what: '打开');
+      final other = doc.locals.firstWhere((l) => l.id != _local).id;
+      for (final (from, to) in [(_local, other), (other, _local)]) {
+        final seen = Set<ui.Image>.identity();
+        final wholes = <ui.Image>[];
+        final tiles = <(TileId, ui.Image)>[];
+        addTearDown(() {
+          for (final i in [...wholes, for (final (_, i) in tiles) i]) {
+            i.dispose();
+          }
+        });
+        var wrongLocal = 0;
+        final sub = h.container.listen(viewportRenderProvider, (_, st) {
+          if (st.maskLocal != to) wrongLocal++;
+          final w = st.maskBase;
+          if (w != null && seen.add(w)) wholes.add(w.clone());
+          for (final e in st.maskTiles.entries) {
+            if (seen.add(e.value)) tiles.add((e.key, e.value.clone()));
+          }
+        });
+        h.notifier.showMask(to);
+        await h.quiet(what: 'M⑬ $from → $to');
+        sub.close();
+        expect(wrongLocal, 0, reason: 'M⑬ 换到 $to 之后有 $wrongLocal 次状态更新显示的还是别的局部调整');
+        final cold = await h.coldMask(doc, to, ViewportRenderNotifier.maskBaseLodFor(doc));
+        for (final w in wholes) {
+          expect(ViewportHarness.samePixels(await pixelsOf(w), cold), isTrue, reason: 'M⑬ 换到 $to 之后的整图不是它的');
+        }
+        for (final (id, t) in tiles) {
+          final c = await h.coldMaskTiles(doc, to, id.lod, [id]);
+          expect(ViewportHarness.samePixels(await pixelsOf(t), c[id]!), isTrue, reason: 'M⑬ 换到 $to 之后的蒙版 tile $id 不是它的');
+        }
+        await h.expectMaskShows(doc, to, 'M⑬ $from → $to', via: 'tiles');
+      }
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('M⑤ 开关蒙版提示、换选中的局部调整：显示的跟着换，换回来时从缓存取', () async {
       final h = await harness();
       h.setDoc(doc);
