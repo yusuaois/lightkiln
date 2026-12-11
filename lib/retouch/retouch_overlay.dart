@@ -14,6 +14,7 @@ import '../input/pen_cursor_expiry.dart';
 import '../input/stroke_gestures.dart';
 import '../input/stroke_input_sampler.dart';
 import '../state/providers.dart';
+import '../widgets/preview/brush_cursor.dart';
 import 'retouch_runtime.dart' show healHaloForRadius;
 import 'retouch_tool_state.dart';
 
@@ -213,6 +214,12 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     displaySize: widget.imageDisplaySize,
   );
 
+  /// 笔在 C 里的半径：涂抹中是这一笔的（第一个点处定的，[_strokeOf]），否则按 [at] 处的局部尺度
+  double _radiusC(GeometryChain chain, Vec2 at, RetouchBrush brush, double zoom) {
+    final r = _stroke != null ? _strokeRadius : null;
+    return r ?? brush.radius / zoom * chain.outputSize.width / math.max(chain.similarityAt(at)?.scale ?? 1.0, 1e-9);
+  }
+
   Vec2? _toC(GeometryChain chain, Offset d) =>
       chain.toCanonical(_view(chain).displayToOutput(d));
 
@@ -369,12 +376,21 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         ? (cursorC == null ? null : Vec2(cursorC.x + strokeOffset.x, cursorC.y + strokeOffset.y))
         : st.sourceFor(cursorC);
     final srcScreen = srcMark == null ? null : _toScreen(chain, srcMark);
+    // 光标、取样处的笔尖（透视、镜头校正下是真实的形状）：取样处与落笔处在 C 里一样大
+    final brush = _stroke != null ? _strokeBrush! : st.brushOf(widget.tool);
+    final rC = cursorC == null ? null : _radiusC(chain, cursorC, brush, zoom);
+    final tip = cursor == null || cursorC == null || rC == null
+        ? null
+        : BrushTip.of(chain, _view(chain), cursorC, rC, brush.hardness, display: cursor);
+    final srcTip = srcMark == null || rC == null ? null : BrushTip.of(chain, _view(chain), srcMark, rC, 1.0);
 
     final painter = CustomPaint(
       size: widget.imageDisplaySize,
       // 涂抹中的这一笔由预览区画（真实结果，或者笔迹）：这里只有光标和取样点
       painter: RetouchOverlayPainter(
         radius: radiusScreen,
+        tip: tip,
+        sourceTip: srcTip,
         cursor: _cursor,
         source: srcScreen,
         sampling: widget.tool.needsSource && (st.sampling || src == null),
@@ -489,6 +505,10 @@ Color retouchTraceColor(Color primary) => primary.withValues(alpha: 0.25);
 /// 修饰工具 overlay 的画面：光标、取样点（字段公开给测试看）。涂抹中的这一笔由预览区画（`LiveTraceLayer` 和实时会话）
 class RetouchOverlayPainter extends CustomPainter {
   final double radius;
+
+  /// 光标处、取样处的笔尖（[BrushTip]）；在定义域外时为 null，光标不画圈、取样处按 [radius] 画圆
+  final BrushTip? tip;
+  final BrushTip? sourceTip;
   final Offset? cursor;
   final Offset? source;
   final bool sampling;
@@ -501,6 +521,8 @@ class RetouchOverlayPainter extends CustomPainter {
 
   RetouchOverlayPainter({
     required this.radius,
+    this.tip,
+    this.sourceTip,
     required this.cursor,
     required this.source,
     required this.sampling,
@@ -513,30 +535,28 @@ class RetouchOverlayPainter extends CustomPainter {
 
   void _paintCursor(Canvas canvas) {
     final k = markScale;
-    final ring = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2 * k
-      ..color = Colors.white;
     final cur = cursor;
     if (cur != null) {
       if (sampling) {
         _crosshair(canvas, cur, primary);
       } else {
-        canvas.drawCircle(cur, radius, ring);
-        canvas.drawCircle(cur, radius, ring..color = Colors.black54..strokeWidth = 0.6 * k);
+        tip?.paint(canvas, markScale: k);
       }
     }
     final s = source;
     if (s != null) {
       _crosshair(canvas, s, Colors.white);
-      canvas.drawCircle(
-        s,
-        radius,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1 * k
-          ..color = Colors.white70,
-      );
+      final edge = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1 * k
+        ..color = Colors.white70;
+      final st = sourceTip;
+      final outer = st?.outer;
+      if (outer != null) {
+        canvas.drawPath(outer, edge);
+      } else {
+        canvas.drawCircle(s, st?.circle ?? radius, edge);
+      }
     }
   }
 

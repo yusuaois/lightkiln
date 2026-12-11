@@ -17,6 +17,7 @@ import '../../../../services/local/segmentation_service.dart';
 import '../../../../services/local/smart_region_service.dart';
 import '../../../../state/providers.dart';
 import '../../../../utils/single_pointer_gesture_detector.dart';
+import '../../../preview/brush_cursor.dart';
 
 enum _Handle {
   none,
@@ -311,6 +312,18 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   );
 
   /// 显示坐标 → C；落在几何定义域外（强桶形折叠区、地平线以外）时为 null
+  /// 光标处的笔尖：落笔前按光标处的局部尺度定 C 里的半径；涂抹中用这一笔的（第一个点处定的，[_strokeOf]）。
+  /// 光标在定义域外时为 null（不画）
+  BrushTip? _tipAt(GeometryChain chain, Offset display, BrushSettings brush, double zoom) {
+    final c = _toC(chain, display);
+    if (c == null) return null;
+    final stroking = _stroke != null && _strokeRadius != null;
+    final rC = stroking
+        ? _strokeRadius!
+        : brush.radius / zoom * chain.outputSize.width / math.max(chain.similarityAt(c)?.scale ?? 1.0, 1e-9);
+    return BrushTip.of(chain, _view(chain), c, rC, stroking ? _strokeBrush!.hardness : brush.hardness, display: display);
+  }
+
   Vec2? _toC(GeometryChain chain, Offset display) =>
       chain.toCanonical(_view(chain).displayToOutput(display));
 
@@ -671,6 +684,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     );
 
     final radiusScreen = brush.radius / zoomScale * widget.imageDisplaySize.width;
+    final cursorAt = isBrush || isWand || isSubject ? _cursorScreen : null;
+    final tip = isBrush && cursorAt != null ? _tipAt(chain, cursorAt, brush, zoomScale) : null;
 
     final paint = CustomPaint(
       size: widget.imageDisplaySize,
@@ -681,7 +696,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
         selectedId: selectedId,
         primary: Theme.of(context).colorScheme.primary,
         paintRadius: radiusScreen,
-        cursor: isBrush || isWand || isSubject ? _cursorScreen : null,
+        tip: tip,
+        cursor: cursorAt,
         cursorStyle: isWand || isSubject
             ? LocalCursorStyle.crosshair
             : LocalCursorStyle.brushRing,
@@ -838,6 +854,9 @@ class LocalMaskOverlayPainter extends CustomPainter {
   final NodeId? selectedId;
   final Color primary;
   final double paintRadius;
+
+  /// 画笔光标的笔尖（[BrushTip]：透视、镜头校正下是真实的形状，带硬度的内圈）；光标在定义域外时为 null，不画
+  final BrushTip? tip;
   final Offset? cursor;
 
   /// 画笔：笔刷大小的圆圈；智能选区 / 主体：十字准星（点选用，v1 的样子）
@@ -858,6 +877,7 @@ class LocalMaskOverlayPainter extends CustomPainter {
     required this.selectedId,
     required this.primary,
     required this.paintRadius,
+    this.tip,
     required this.cursor,
     required this.cursorStyle,
     this.negativePoint = false,
@@ -918,17 +938,14 @@ class LocalMaskOverlayPainter extends CustomPainter {
 
     final cur = cursor;
     if (cur != null) {
-      final ring = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2 * markScale
-        ..color = Colors.white;
       switch (cursorStyle) {
         case LocalCursorStyle.brushRing:
-          canvas.drawCircle(cur, paintRadius, ring);
-          canvas.drawCircle(cur, paintRadius, ring..color = Colors.black54..strokeWidth = 0.6 * markScale);
+          final t = tip;
+          if (t == null) break;
+          t.paint(canvas, markScale: markScale);
           // 圈太小（屏幕上不到 kBrushRingTickBelow 个逻辑像素）：圈照实际大小，外面加四条短线标出位置
-          if (paintRadius < kBrushRingTickBelow * markScale) {
-            drawBrushRingTicks(canvas, cur, paintRadius, scale: markScale);
+          if (t.screenRadius(markScale) < kBrushRingTickBelow) {
+            drawBrushRingTicks(canvas, t.at, t.circle ?? math.max(t.bounds.width, t.bounds.height) / 2, scale: markScale);
           }
         case LocalCursorStyle.crosshair:
           drawPointCrosshair(canvas, cur, negativePoint ? Colors.redAccent : primary, scale: markScale);
