@@ -5,7 +5,6 @@
 
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:e4pix/core/document/document.dart';
@@ -107,11 +106,6 @@ class FakeViewport extends ViewportRenderNotifier {
       maskOwner = null;
     }
   }
-
-  /// 测试摆一张「视口出的蒙版提示」（整图）；null = 没有
-  @visibleForTesting
-  void putMask(ui.Image? image, NodeId? local) =>
-      state = ViewportRenderState(maskLocal: image == null ? null : local, maskBase: image);
 }
 
 class FakeLiveStroke {

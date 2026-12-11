@@ -525,7 +525,7 @@ void main() {
     final zoom = zoomFor(h, neutral, 0);
     h.view(zoom);
     await h.quiet(what: '打开');
-        final intent = LiveBrushIntent(placeInto(local, comp), mask: const LiveMaskTarget(local));
+    final intent = LiveBrushIntent(placeInto(local, comp), mask: const LiveMaskTarget(local));
     final p = h.notifier.liveStart(intent);
     final s = walk(23, zoom);
     for (final n in const [1, 20, 60]) {
