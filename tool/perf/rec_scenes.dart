@@ -374,13 +374,31 @@ Future<void> _recPan(TransformationController tc, Offset delta, int steps) async
 Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Future<void> Function() recenter) async {
   _recPointer = (phase, pos) => _rec?.pointer(phase, pos);
   final docs = c.read(documentProvider.notifier);
-  Future<void> undoRedo() async {
+  // 撤销 / 重做之后多久效果、蒙版提示换成这一步的文档上屏（M4：只量、只报）。后面 1.1 s 不再有输入
+  final vpn = c.read(viewportRenderProvider.notifier);
+  Future<void> undoRedo(String where) async {
     for (final what in const ['undo', 'undo', 'redo', 'redo']) {
       _rec?.begin(what);
+      final t0 = _now();
       what == 'undo' ? docs.undo() : docs.redo();
+      final target = c.read(debouncedDocumentProvider);
+      int? te, tm;
+      void check(ViewportRenderState s) {
+        if (te == null && identical(s.shownDoc, target)) te = _now();
+        if (tm == null && identical(_maskShownDoc(vpn, s), target)) tm = _now();
+      }
+
+      check(c.read(viewportRenderProvider));
+      final sub = c.listen(viewportRenderProvider, (_, s) => check(s));
       await frames(1);
       _rec?.end(what);
       await sleep(1100);
+      sub.close();
+      out({
+        'scenario': 'rec_undo_redo', 'where': where, 'what': what,
+        'effectOnScreenMs': te == null ? null : _onScreenMs(t0, te!),
+        'maskOnScreenMs': tm == null ? null : _onScreenMs(t0, tm!),
+      });
     }
   }
 
@@ -409,11 +427,14 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
         await recenter();
         await _recScene(name, () async {
           await s7Multi(S7Tool.local, count: 2, suffix: '_rec12');
+          // 连画结束时收起了画笔工具（蒙版提示只在局部调整页显示）：撤销 / 重做时再拿起来
+          final arm = await _armTool(S7Tool.local, localIndex: 1);
           await sleep(1500);
-          await undoRedo();
+          await undoRedo('1to1');
           tc.value = Matrix4.identity();
           await sleep(1500);
-          await undoRedo();
+          await undoRedo('fit');
+          if (arm != null) _disarmTool(arm.toolBefore);
         }, everyMs: 100);
         await recenter();
       // 第 13 条：刚选中马上画（选中后 4 帧落笔）
