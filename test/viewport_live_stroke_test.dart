@@ -58,6 +58,9 @@ const int _w = 480, _h = 320;
 const _display = Size(40, 80 / 3);
 const _local = NodeId('l_brush'), _comp = NodeId('c_brush');
 
+/// 画面上的蒙版提示是哪一种（不算涂抹中的那一层）：`'none'`、`'whole'`（整图）、`'tiles'`（蒙版 tile 盖在整图上面，更清晰的那一种）
+String _maskKind(ViewportRenderState st) => st.maskTiles.isNotEmpty ? 'tiles' : (st.maskBase != null ? 'whole' : 'none');
+
 Future<bool> _until(bool Function() ok, {int timeoutMs = 30000}) async {
   final sw = Stopwatch()..start();
   while (!ok()) {
@@ -2982,78 +2985,168 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 3)));
 
     // 7d 第二个会话：刚选中就落笔，蒙版提示的 tile 还没画出来。效果那一侧在选中之前就备好了；蒙版那一侧按整图（会话第一帧不为
-    // 蒙版整块画 tile），画面上的蒙版提示这一笔期间只按整图显示；点一下就松手、放弃、涂抹中平移这几种照常
-    for (final how in const ['涂抹', '点一下', '放弃', '涂抹中平移']) {
-      test('M⑨ 刚选中马上落笔、蒙版 tile 还不是当前的（$how）：效果那一侧备好了，蒙版那一侧按整图、第一帧不整块画蒙版 tile；每帧 ≡ 冷渲染；'
-          '松手晋升，之后蒙版 tile 到齐换上，中间每一次状态更新都有提示', () async {
-        final h = await harness();
-        h.setDoc(doc);
-        final zoom = zoomFor(h, doc, 0);
-        h.view(zoom);
-        // 画笔工具先指着这个局部调整（蒙版提示关着）：效果那一侧的会话备好
-        final p = placeInto(_local, _comp);
-        h.notifier.liveArm(LiveBrushIntent(p));
-        await h.quiet(what: '备效果的会话');
-        expect(h.notifier.debugLiveReady, isTrue, reason: '效果那一侧的会话应当已经备好');
-        // 选中（蒙版提示开）马上落笔：蒙版 tile 还没画（它在 background 档，排在开会话后面）
-        final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
-        h.notifier.showMask(_local);
-        h.notifier.liveArm(intent);
-        expect(h.notifier.debugLiveSession?.readyToStart, isTrue, reason: '落笔时效果那一侧备好了（$how）');
-        expect(h.state.maskTiles, isEmpty, reason: '落笔时蒙版 tile 还没有');
-        final placed = h.notifier.liveStart(intent);
-        final s = walk(46, zoom, id: 's_m9');
-        final pts = how == '点一下' ? const [1] : const [1, 12, 30];
-        for (final n in pts) {
-          final part = strokePrefix(s, n);
-          h.notifier.liveUpdate(part);
-          await h.liveFrame();
-          await h.expectLiveShows(placed.apply(doc, part), 'M⑨ 前 $n 个点的效果（$how）');
-          await h.expectMaskShows(placed.apply(doc, part), _local, 'M⑨ 前 $n 个点的蒙版提示（$how）', via: 'whole');
-          final ms = h.notifier.debugLiveMaskSession!;
-          expect(ms.baseKeys.length, 1, reason: 'M⑨ 蒙版那一侧的会话按整图（一个目标）');
-          expect(ms.debugFullTargets, lessThanOrEqualTo(1), reason: 'M⑨ 蒙版那一侧整块画了 ${ms.debugFullTargets} 个目标');
-        }
-        if (how == '涂抹中平移') {
-          h.view(zoom, const Offset(0.56, 0.52));
-          // 视口停稳（kViewSettle）之后会话按新的目标重开。不等「涂抹中静止」：选中时排上的蒙版 tile 那个任务在 background
-          // 档，涂抹期间停在检查点上等到松手
-          await Future<void>.delayed(ViewportRenderNotifier.kViewSettle * 3);
-          for (final n in const [40, 52]) {
+    // 蒙版整块画 tile），画面上的蒙版提示这一笔期间只按整图显示；点一下就松手、放弃、涂抹中平移这几种照常。
+    // 两种次序（2026-12-11 定的），都是确定的：
+    // ① 选中时排上的那一次整图画完、上屏之后马上落笔：落笔时画面上有整图的提示。等的是整图上屏的那一次状态更新，落笔在紧接着
+    //    的微任务里——蒙版 tile 那个任务这时还在等（整图那一档刚结束，比它低的几档在 kPresentGrace 里等着），蒙版 tile 一定还没有；
+    // ② 选中和落笔之间不让出事件循环：整图那一次渲染还没开始画，落笔之后被实时那一档挡在检查点上，落笔时画面上没有提示（主机、
+    //    设备上都是这样）。
+    // 放弃 = 回到落笔前：落笔时有提示（①）的，放弃之后每一次状态更新都有；落笔时没有（②）的，放弃之后可以暂时没有，但不再有
+    // 任何输入也要出来（选中时排上的那一次整图不能丢）：先整图、再换成 tile。不在涂抹中为放弃补画落笔前的整图：每一笔「选中后
+    // 马上画」的开头要多 1–3 个 pass，好处只在这种笔恰好被放弃时才有
+    for (final order in const ['①', '②']) {
+      for (final how in const ['涂抹', '点一下', '放弃', '涂抹中平移']) {
+        test('M⑨ 刚选中马上落笔、蒙版 tile 还不是当前的（$how，次序 $order）：效果那一侧备好了，蒙版那一侧按整图、第一帧不整块画'
+            '蒙版 tile；每帧 ≡ 冷渲染；放弃 = 回到落笔前；松手晋升，之后蒙版 tile 到齐换上，中间每一次状态更新都有这一笔的提示', () async {
+          final h = await harness();
+          h.setDoc(doc);
+          final zoom = zoomFor(h, doc, 0);
+          h.view(zoom);
+          // 画笔工具先指着这个局部调整（蒙版提示关着）：效果那一侧的会话备好
+          final p = placeInto(_local, _comp);
+          h.notifier.liveArm(LiveBrushIntent(p));
+          await h.quiet(what: '备效果的会话');
+          expect(h.notifier.debugLiveReady, isTrue, reason: '效果那一侧的会话应当已经备好');
+          // 选中（蒙版提示开）马上落笔：蒙版 tile 还没画（它在 background 档，排在开会话后面）
+          final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
+          h.notifier.showMask(_local);
+          h.notifier.liveArm(intent);
+          if (order == '①') {
+            final shown = Completer<void>();
+            final sub = h.container.listen(viewportRenderProvider, (_, st) {
+              if (st.maskBase != null && !shown.isCompleted) shown.complete();
+            });
+            await shown.future.timeout(const Duration(seconds: 60));
+            sub.close();
+          }
+          final atDown = _maskKind(h.state);
+          expect(atDown, order == '①' ? 'whole' : 'none', reason: 'M⑨ 落笔时画面上的蒙版提示（次序 $order）');
+          expect(h.notifier.debugLiveSession?.readyToStart, isTrue, reason: '落笔时效果那一侧备好了（$how，次序 $order）');
+          expect(h.state.maskTiles, isEmpty, reason: '落笔时蒙版 tile 还没有');
+          final placed = h.notifier.liveStart(intent);
+          final s = walk(46, zoom, id: 's_m9');
+          final pts = how == '点一下' ? const [1] : const [1, 12, 30];
+          for (final n in pts) {
             final part = strokePrefix(s, n);
             h.notifier.liveUpdate(part);
             await h.liveFrame();
-            await h.expectMaskShows(placed.apply(doc, part), _local, 'M⑨ 平移之后前 $n 个点（$how）', via: 'whole');
+            await h.expectLiveShows(placed.apply(doc, part), 'M⑨ 前 $n 个点的效果（$how，次序 $order）');
+            await h.expectMaskShows(placed.apply(doc, part), _local, 'M⑨ 前 $n 个点的蒙版提示（$how，次序 $order）', via: 'whole');
+            final ms = h.notifier.debugLiveMaskSession!;
+            expect(ms.baseKeys.length, 1, reason: 'M⑨ 蒙版那一侧的会话按整图（一个目标）');
+            expect(ms.debugFullTargets, lessThanOrEqualTo(1), reason: 'M⑨ 蒙版那一侧整块画了 ${ms.debugFullTargets} 个目标');
           }
-        }
-        if (how == '放弃') {
-          h.notifier.liveCancel();
-          await pumpFrame();
-          await h.expectMaskShows(doc, _local, 'M⑨ 放弃之后马上');
-          await h.quiet(what: 'M⑨ 放弃');
-          expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑨ 放弃之后蒙版 tile 画回来、不再只按整图');
-          await h.expectMaskShows(doc, _local, 'M⑨ 放弃之后', via: 'tiles');
-          return;
-        }
-        // 从松手起每一次状态更新：蒙版提示都在、而且不是落笔前的那一张（到蒙版 tile 整批到齐为止都是这一笔的整图）
-        final beforeWhole = h.state.maskBase;
-        var without = 0;
-        final sub = h.container.listen(viewportRenderProvider, (_, st) {
-          if (st.maskTiles.isNotEmpty) return;
-          if (st.liveMask == null && (st.maskBase == null || identical(st.maskBase, beforeWhole))) without++;
-        });
-        addTearDown(sub.close);
-        final fin = strokeCommitted(strokePrefix(s, pts.last == 1 ? 1 : (how == '涂抹中平移' ? 52 : 30)));
-        final committed = placed.apply(doc, fin);
-        h.notifier.liveCommit(fin);
-        h.setDoc(committed);
-        await h.quiet(what: 'M⑨ 提交（$how）');
-        sub.close();
-        expect(without, 0, reason: 'M⑨ 松手之后有 $without 次状态更新没有这一笔的蒙版提示（$how）');
-        expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑨ 松手之后蒙版 tile 到齐，不再只按整图（$how）');
-        await h.expectShowsCurrent('M⑨ 提交后（$how）');
-        await h.expectMaskShows(committed, _local, 'M⑨ 提交后（$how）', via: 'tiles');
-      }, timeout: const Timeout(Duration(minutes: 3)));
+          if (how == '涂抹中平移') {
+            h.view(zoom, const Offset(0.56, 0.52));
+            // 视口停稳（kViewSettle）之后会话按新的目标重开。不等「涂抹中静止」：选中时排上的蒙版 tile 那个任务在 background
+            // 档，涂抹期间停在检查点上等到松手
+            await Future<void>.delayed(ViewportRenderNotifier.kViewSettle * 3);
+            for (final n in const [40, 52]) {
+              final part = strokePrefix(s, n);
+              h.notifier.liveUpdate(part);
+              await h.liveFrame();
+              await h.expectMaskShows(placed.apply(doc, part), _local, 'M⑨ 平移之后前 $n 个点（次序 $order）', via: 'whole');
+            }
+          }
+          // 记下每一次状态更新里没见过的蒙版提示的图（整图：只在没有蒙版 tile 的时候记，有 tile 时它被盖住；tile：都记），
+          // 静下来之后逐张与冷渲染比
+          final kinds = <String>[];
+          var live = 0;
+          final seen = Set<ui.Image>.identity();
+          final wholes = <ui.Image>[];
+          final tiles = <(TileId, ui.Image)>[];
+          addTearDown(() {
+            for (final i in [...wholes, for (final (_, i) in tiles) i]) {
+              i.dispose();
+            }
+          });
+          void record(ViewportRenderState st) {
+            final w = st.maskTiles.isEmpty ? st.liveMask ?? st.maskBase : null;
+            if (w != null && seen.add(w)) wholes.add(w.clone());
+            for (final e in st.maskTiles.entries) {
+              if (seen.add(e.value)) tiles.add((e.key, e.value.clone()));
+            }
+          }
+
+          Future<void> expectRecorded(EditDocument d, String where) async {
+            final cold = await h.coldMask(d, _local, ViewportRenderNotifier.maskBaseLodFor(d));
+            for (final (i, w) in wholes.indexed) {
+              if (!ViewportHarness.samePixels(await pixelsOf(w), cold)) fail('$where：第 ${i + 1} 张整图的蒙版提示与冷渲染不同');
+            }
+            for (final (id, t) in tiles) {
+              final c = await h.coldMaskTiles(d, _local, id.lod, [id]);
+              if (!ViewportHarness.samePixels(await pixelsOf(t), c[id]!)) fail('$where：蒙版提示的 tile $id 与冷渲染不同');
+            }
+          }
+
+          if (how == '放弃') {
+            // 放弃 = 回到落笔前：之后的每一次状态更新，直到静下来，实时那一层都撤掉了；显示的蒙版提示（整图、tile）≡ 落笔前那份
+            // 文档的冷渲染
+            final sub = h.container.listen(viewportRenderProvider, (_, st) {
+              kinds.add(_maskKind(st));
+              if (st.liveMask != null || st.liveMaskTiles.isNotEmpty || st.liveTiles.isNotEmpty || st.liveBase != null) live++;
+              record(st);
+            });
+            addTearDown(sub.close);
+            h.notifier.liveCancel();
+            // 之后不再有任何输入：一帧一帧地走（16 ms 一帧），记下整图、蒙版 tile 在第几帧出来
+            var frame = 0;
+            int? wholeFrame, tilesFrame;
+            final sw = Stopwatch()..start();
+            while (tilesFrame == null && sw.elapsedMilliseconds < 60000) {
+              await pumpFrame();
+              frame++;
+              if (wholeFrame == null && h.state.maskBase != null) wholeFrame = frame;
+              if (tilesFrame == null && h.state.maskTiles.isNotEmpty) tilesFrame = frame;
+              await Future<void>.delayed(const Duration(milliseconds: 16));
+            }
+            await h.quiet(what: 'M⑨ 放弃（次序 $order）');
+            sub.close();
+            debugPrint('M⑨ 放弃（次序 $order）：整图第 $wholeFrame 帧、蒙版 tile 第 $tilesFrame 帧；状态更新 $kinds');
+            expect(live, 0, reason: 'M⑨ 放弃之后有 $live 次状态更新还有实时的画面（次序 $order）');
+            expect(kinds, isNotEmpty, reason: 'M⑨ 放弃之后没有状态更新（次序 $order）');
+            if (atDown == 'none') {
+              // 落笔时没有提示：放弃之后可以暂时没有，但第一次出来的是整图（选中时排上的那一次没有丢），之后才换成 tile
+              expect(kinds.firstWhere((k) => k != 'none', orElse: () => 'none'), 'whole', reason: 'M⑨ 放弃之后先出整图（次序 $order）');
+            } else {
+              // 落笔时有提示：放弃之后第一次状态更新就有（同一种或更清晰的那一种），中间一次也不能没有
+              expect(kinds.where((k) => k == 'none'), isEmpty, reason: 'M⑨ 放弃之后有状态更新没有蒙版提示：$kinds（次序 $order）');
+            }
+            expect(wholeFrame, isNotNull, reason: 'M⑨ 放弃之后整图没有出来（次序 $order）');
+            expect(tilesFrame, isNotNull, reason: 'M⑨ 放弃之后蒙版 tile 没有出来（次序 $order）');
+            // 主机上的上限（设备上只要求出来）：整图在放弃时停在检查点上，实时那一档撤掉（不留宽限）就接着画——主机上第 1 帧，
+            // 上限 6 帧；蒙版 tile 在整图那一档结束、kPresentGrace（40 ms，约 3 帧）之后才画——主机上第 4 帧，上限 20 帧
+            if (WidgetsBinding.instance is! LiveTestWidgetsFlutterBinding) {
+              expect(wholeFrame, lessThanOrEqualTo(6), reason: 'M⑨ 放弃之后整图第 $wholeFrame 帧才出来（次序 $order）');
+              expect(tilesFrame, lessThanOrEqualTo(20), reason: 'M⑨ 放弃之后蒙版 tile 第 $tilesFrame 帧才出来（次序 $order）');
+            }
+            await expectRecorded(doc, 'M⑨ 放弃之后（次序 $order）');
+            expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑨ 放弃之后蒙版 tile 画回来、不再只按整图');
+            await h.expectMaskShows(doc, _local, 'M⑨ 放弃之后（次序 $order）', via: 'tiles');
+            await h.expectShowsCurrent('M⑨ 放弃之后（次序 $order）');
+            return;
+          }
+          // 从松手起每一次状态更新：蒙版提示都在，而且是这一笔的（到蒙版 tile 整批到齐为止都是整图：涂抹中最后一帧、晋升出来的、
+          // 提交后的文档的；静下来之后逐张 ≡ 提交后的文档的冷渲染——落笔前的内容一次也不能出现）
+          var without = 0;
+          final sub = h.container.listen(viewportRenderProvider, (_, st) {
+            record(st);
+            if (st.maskTiles.isEmpty && st.liveMask == null && st.maskBase == null) without++;
+          });
+          addTearDown(sub.close);
+          final fin = strokeCommitted(strokePrefix(s, pts.last == 1 ? 1 : (how == '涂抹中平移' ? 52 : 30)));
+          final committed = placed.apply(doc, fin);
+          h.notifier.liveCommit(fin);
+          h.setDoc(committed);
+          await h.quiet(what: 'M⑨ 提交（$how，次序 $order）');
+          sub.close();
+          expect(without, 0, reason: 'M⑨ 松手之后有 $without 次状态更新没有蒙版提示（$how，次序 $order）');
+          await expectRecorded(committed, 'M⑨ 松手之后（$how，次序 $order）');
+          expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑨ 松手之后蒙版 tile 到齐，不再只按整图（$how）');
+          await h.expectShowsCurrent('M⑨ 提交后（$how，次序 $order）');
+          await h.expectMaskShows(committed, _local, 'M⑨ 提交后（$how，次序 $order）', via: 'tiles');
+        }, timeout: const Timeout(Duration(minutes: 3)));
+      }
     }
 
     test('M⑤ 开关蒙版提示、换选中的局部调整：显示的跟着换，换回来时从缓存取', () async {
