@@ -170,6 +170,7 @@ Future<_Synth> _synthStroke(
   Future<void> Function()? beforeUp,
 }) async {
   final at = <int>[], lag = <double>[];
+  _recPointer?.call('down', pos(0));
   final down = _now();
   GestureBinding.instance.handlePointerEvent(PointerDownEvent(
       pointer: pointer, position: pos(0), kind: PointerDeviceKind.touch, pressure: 1.0, pressureMax: 1,
@@ -183,6 +184,7 @@ Future<_Synth> _synthStroke(
     while (sent < n && start + (sent * 1e6 / 120).round() <= now) {
       final want = start + (sent * 1e6 / 120).round();
       final prev = pos(sent - 1), cur = pos(sent);
+      _recPointer?.call('move', cur);
       GestureBinding.instance.handlePointerEvent(PointerMoveEvent(
           pointer: pointer, position: cur, delta: cur - prev, kind: PointerDeviceKind.touch,
           pressure: 1.0, pressureMax: 1, timeStamp: Duration(microseconds: want)));
@@ -197,6 +199,7 @@ Future<_Synth> _synthStroke(
   });
   await done.future;
   if (beforeUp != null) await beforeUp();
+  _recPointer?.call('up', pos(n - 1));
   final up = _now();
   GestureBinding.instance.handlePointerEvent(PointerUpEvent(
       pointer: pointer, position: pos(n - 1), kind: PointerDeviceKind.touch, timeStamp: Duration(microseconds: up)));
@@ -859,19 +862,66 @@ Future<Map<String, Object?>> s7ReadyStrokes({required String suffix, int? count,
   final rows = [first];
   // 每一笔之后撤掉了没有（最后一笔留着：null）
   final undone = <bool?>[];
+  // 撤销之后画面上的效果、蒙版提示各是第几笔的文档（每次状态更新记一条）：撤销 → 效果换上、撤销 → 蒙版提示换上
+  final undoAt = <(int, int)>[];
+  final shownLog = <(int, int?, int?)>[];
+  final vpn = c.read(viewportRenderProvider.notifier);
+  final sub = c.listen(viewportRenderProvider, (_, s) {
+    if (tool != S7Tool.local) return;
+    shownLog.add((_now(), _strokesOrNull(tool, s.shownDoc, a.local), _strokesOrNull(tool, _maskShownDoc(vpn, s), a.local)));
+  });
   try {
     for (var k = 1; k < total; k++) {
-      undone.add(rows.last['strokeCommitted'] == true && await _undoStroke(tool, a.local));
+      undone.add(rows.last['strokeCommitted'] == true && await _undoStroke(tool, a.local, log: undoAt));
       rows.add(await _strokeOnce(
           tool, a, seconds: 2, span: 0.7, waitReady: true, sample: false, pointer: 70 + k, shift: _readyShift(k)));
     }
     undone.add(null);
   } finally {
+    sub.close();
     _disarmTool(a.toolBefore);
   }
   await sleep(1200);
-  return {...first, 'readyStrokes': {..._readySummary(rows), 'undoneAfter': undone}};
+  // 每次撤销：到效果 / 蒙版提示换成撤销之后的文档上屏多久（ms；下一笔落笔之前没有换上的为 null）
+  final undoEffect = <int?>[], undoMask = <int?>[];
+  for (final (tU, want) in undoAt) {
+    final next = rows.map((r) => r['tDownUs'] as int?).whereType<int>().where((t) => t > tU).firstOrNull;
+    final win = [for (final e in shownLog) if (e.$1 >= tU && (next == null || e.$1 < next)) e];
+    final te = win.where((e) => e.$2 == want).map((e) => e.$1).firstOrNull;
+    final tm = win.where((e) => e.$3 == want).map((e) => e.$1).firstOrNull;
+    undoEffect.add(te == null ? null : _onScreenMs(tU, te));
+    undoMask.add(tm == null ? null : _onScreenMs(tU, tm));
+  }
+  return {
+    ...first,
+    'readyStrokes': {
+      ..._readySummary(rows),
+      'undoneAfter': undone,
+      if (tool == S7Tool.local) 'undoToEffectOnScreenMs': undoEffect,
+      if (tool == S7Tool.local) 'undoToMaskOnScreenMs': undoMask,
+    },
+  };
 }
+
+int? _strokesOrNull(S7Tool tool, EditDocument? d, NodeId? local) => d == null ? null : _strokesOf(tool, d, local);
+
+/// 画面上的蒙版提示是哪份文档的：放大着、显示蒙版 tile（不是只按整图）时是 tile 上一次全是当前内容时的那一份，否则是
+/// 整图的那一份（晋升出来的、涂抹中的为 null）。之前的产品代码读不到：null
+EditDocument? _maskShownDoc(ViewportRenderNotifier vpn, ViewportRenderState s) {
+  if (_noMaskApi) return null;
+  try {
+    final dynamic d = vpn, st = s;
+    if (st.maskLocal == null) return null;
+    final tiles = (st.maskTiles as Map).isNotEmpty;
+    return (tiles && d.debugMaskWhole != true ? d.debugMaskTilesDoc : d.debugMaskBaseDoc) as EditDocument?;
+  } on NoSuchMethodError {
+    _noMaskApi = true;
+    return null;
+  }
+}
+
+/// 这份产品代码读不到 7d 的蒙版提示的结构（基线）：第一次读不到之后不再试（每次状态更新都抛一次异常，落在量的笔里）
+bool _noMaskApi = false;
 
 /// 备好的笔的第 [k] 笔（从 0 起）相对第 1 笔错开多少（全局逻辑像素）：第 1 笔不动，之后每笔向右下多错开 3 / 2 px（第 8 笔
 /// 21 / 14 px）。各笔的点在 C 里因此都不同，指纹互不相同。可画的区域（[_armTool]：画面与预览区的交集再缩 40 px）里笔左右
@@ -886,12 +936,14 @@ bool _retouchNeverReady = false;
 int _strokesOf(S7Tool tool, EditDocument? d, NodeId? local) =>
     tool == S7Tool.local ? _localStrokes(d, local!) : _retouchCount(d);
 
-/// 撤掉刚画的那一笔：先等它之后的备料做完，撤销，等画面回到没有它的文档。返回文档里是不是少了这一笔
-Future<bool> _undoStroke(S7Tool tool, NodeId? local) async {
+/// 撤掉刚画的那一笔：先等它之后的备料做完，撤销，等画面回到没有它的文档。返回文档里是不是少了这一笔。
+/// [log]：记下撤销的时刻和撤销之后的笔数
+Future<bool> _undoStroke(S7Tool tool, NodeId? local, {List<(int, int)>? log}) async {
   final vpn = c.read(viewportRenderProvider.notifier);
   final ready = await waitFor(() => vpn.debugLiveReady, timeoutMs: _readyTimeoutMs(tool));
   if (tool != S7Tool.local && ready == null) _retouchNeverReady = true;
   final n = _strokesOf(tool, c.read(documentProvider).doc, local);
+  log?.add((_now(), n - 1));
   c.read(documentProvider.notifier).undo();
   final ok = _strokesOf(tool, c.read(documentProvider).doc, local) == n - 1;
   await _whenShown((d) => _strokesOf(tool, d, local) == n - 1, timeoutMs: 30000);
@@ -1214,6 +1266,8 @@ Future<Map<String, Object?>> _strokeOnce(
       : workBetween(up + (promotedAt * 1000).round(), up + (liveEndAt * 1000).round());
   return {
     'shiftPx': [_r(shift.dx), _r(shift.dy)],
+    // 落笔的时刻（Timeline 微秒；[s7ReadyStrokes] 用它给撤销之后的「换上」划界）
+    'tDownUs': synth.down,
     'eventsAfterUp': afterUp,
     'storeMs': promotedAt == null || liveEndAt == null ? null : _r(liveEndAt - promotedAt),
     'storeWork': storeWork == null
@@ -1790,10 +1844,23 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   var cur = 0;
   _installFrameHook();
   final fbRecs = <(int, double?)>[];
+  // 晚一帧的实时帧（`debugLiveLateFrames` 在这一帧之前加了）：这一帧的时刻、第几笔
+  var late0 = vpn0.debugLiveLateFrames;
+  final lateAt = <(int, int)>[];
   _frameHook = (t) {
     recs.add((t, _hintMaxX(paint.painter, allX[cur])));
     fbRecs.add((t, _feedbackMaxX(paint.painter, allX[cur])));
+    final l = vpn0.debugLiveLateFrames;
+    if (l != late0) {
+      late0 = l;
+      lateAt.add((t, cur));
+    }
   };
+  // 画面上的蒙版提示是清晰的蒙版 tile（不是只按整图）、画面上是全部笔画的文档的时刻：停笔 → 清晰的蒙版 tile 上屏
+  final sharpLog = <int>[];
+  final subSharp = c.listen(viewportRenderProvider, (_, s) {
+    if (_maskTilesShown(s) && !_maskWholeOf(vpn0) && countOf(s.shownDoc) >= base + count) sharpLog.add(_now());
+  });
   final trace0 = vpn0.debugTraceFrames;
   final firstFeedback = <double?>[];
   final ups = <int>[];
@@ -1828,6 +1895,27 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
   _frameHook = null;
   sub.close();
   await sleep(1300);
+  subSharp.close();
+  final sharpAt = sharpLog.where((t) => t >= tLastUp).firstOrNull;
+  // 晚一帧的那几帧：第几笔、离这一笔落笔多久、那一帧前 50 ms 到后 20 ms 视口的时间线和提交的 pass
+  final offLate = _now() - monotonicNow().inMicroseconds;
+  final lateFrames = [
+    for (final (t, k) in lateAt)
+      {
+        'stroke': k + 1,
+        'sinceDownMs': allAt[k].isEmpty ? null : ((t - allAt[k].first) / 1000).round(),
+        'events': [
+          for (final e in vpn.debugSelEvents)
+            if (e.$2.inMicroseconds + offLate >= t - 50000 && e.$2.inMicroseconds + offLate <= t + 20000)
+              '${e.$1}@${((e.$2.inMicroseconds + offLate - t) / 1000).toStringAsFixed(1)}',
+        ],
+        'passes': [
+          for (final p in _passes)
+            if (p.$2 >= t - 50000 && p.$2 <= t + 20000 && p.$1 != 'wait')
+              '${p.$1}@${((p.$2 - t) / 1000).toStringAsFixed(1)}',
+        ],
+      },
+  ];
   for (var k = 0; k < count; k++) {
     // 每一笔只看它自己那一段时间里的帧（下一笔落下之前）
     final until = k + 1 < count ? allAt[k + 1].first : tAll;
@@ -1893,6 +1981,9 @@ Future<Map<String, Object?>> s7Multi(S7Tool tool, {int count = 10, String suffix
     'steadyFirstHint_max': firstHint.skip(1).whereType<double>().fold<double>(0, math.max),
     'latency_p50': _r(_pct(next, .5)), 'latency_p90': _r(_pct(next, .9)),
     'liveFrames': vpn.debugLiveFrames - liveFrames0, 'liveLateFrames': vpn.debugLiveLateFrames - liveLate0,
+    'lateFrames': lateFrames,
+    // 最后一笔松手 → 清晰的蒙版 tile（全部笔画的文档）上屏；松手后 1.3 s 里没有的为 null（适应窗口没有 tile）
+    'lastUpToSharpMaskMs': sharpAt == null ? null : _onScreenMs(tLastUp, sharpAt),
     'tipBlockMs': [for (final v in vpn.debugTipBlockMs.skip(tip0)) _r(v)],
     'build_p50': fs['build_p50'], 'build_p90': fs['build_p90'], 'raster_p50': fs['raster_p50'], 'raster_p90': fs['raster_p90'],
     'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'], 'frames': fs['frames'],
@@ -2454,6 +2545,30 @@ List<(ui.Image, Rect)>? _maskParts(RenderCustomPaint? paint) {
     final dynamic p = paint?.painter;
     final viz = p == null ? null : p.maskViz as ui.Image?;
     return viz == null ? null : [(viz, _unitRect)];
+  }
+}
+
+/// 画面上有蒙版提示的 tile（7d 起；之前没有这一项：false）
+bool _maskTilesShown(ViewportRenderState s) {
+  if (_noMaskApi) return false;
+  try {
+    final dynamic d = s;
+    return (d.maskTiles as Map).isNotEmpty;
+  } on NoSuchMethodError {
+    _noMaskApi = true;
+    return false;
+  }
+}
+
+/// 蒙版提示现在只按整图显示（7d 第二个会话起；之前没有这一项：false）
+bool _maskWholeOf(ViewportRenderNotifier vpn) {
+  if (_noMaskApi) return false;
+  try {
+    final dynamic d = vpn;
+    return d.debugMaskWhole == true;
+  } on NoSuchMethodError {
+    _noMaskApi = true;
+    return false;
   }
 }
 
@@ -3062,6 +3177,10 @@ Future<void> runS7(String label) async {
 
   if (_s7Has('pan')) await run(sPanNew);
   await recenter();
+  if (_recScenes.isNotEmpty) {
+    await runRec(tc, vp, s, recenter);
+    return;
+  }
   if (_s7Only.contains('maskshot')) {
     // 蒙版提示的新旧对比图（7d）：1:1 和放到最大各截一张屏
     await run(() => s7MaskShot('1to1'));

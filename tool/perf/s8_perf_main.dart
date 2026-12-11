@@ -76,6 +76,7 @@ import 'spot_probe.dart';
 import 'synthetic_doc.dart';
 
 part 's7_brush_scenarios.dart';
+part 'rec_scenes.dart';
 
 const _work = String.fromEnvironment('S8_WORK');
 
