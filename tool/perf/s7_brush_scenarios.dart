@@ -2318,12 +2318,35 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     tileTimes.add(_now());
   });
   final gPrev = _gen;
+  // `"s7DragShot": true`（7d 第二个会话）：拖到一半截一张预览区的屏、松手之后再截一张（拖动中蒙版提示是整图、松手后变清晰的
+  // 对比图）。拖动中的那一张在帧回调里排上（不等它），文件名 maskshot_drag_<缩放>_mid / _after
+  final dragShot = _cfg['s7DragShot'] == true;
+  Future<({Uint8List px, int w, int h})?>? midShot;
+  final shotRect = _viewerGlobalRect();
+  final hook = _frameHook;
+  final t0 = _now();
+  if (dragShot && shotRect != null) {
+    _frameHook = (t) {
+      hook?.call(t);
+      if (midShot == null && t - t0 > 900000) midShot = _grab(shotRect);
+    };
+  }
   final synth = await _synthStroke(pos, n, pointer: 9);
   final previews = _gen - gPrev;
   await frames(3);
   _frameHook = null;
   closeTiles();
   await sleep(1300);
+  if (dragShot && shotRect != null) {
+    void save(({Uint8List px, int w, int h})? shot, String tag) {
+      if (shot == null) return;
+      final png = img.encodePng(img.Image.fromBytes(width: shot.w, height: shot.h, bytes: shot.px.buffer, numChannels: 4));
+      File('$_work/maskshot_drag_${name}_$tag.png').writeAsBytesSync(png);
+    }
+
+    save(await midShot, 'mid');
+    save(await _grab(shotRect), 'after');
+  }
 
   // 每张蒙版图的 50% 位置
   final uMask = <double?>[];
