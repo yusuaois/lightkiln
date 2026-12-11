@@ -1747,6 +1747,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 可见的蒙版提示 tile 上一次全是当前内容时的那份文档（[_settleMaskOn]）
   EditDocument? _maskTilesDoc;
 
+  /// 测试、性能脚本：可见的蒙版提示 tile 上一次全是当前内容时的那份文档
+  @visibleForTesting
+  EditDocument? get debugMaskTilesDoc => _maskTilesDoc;
+
   /// **蒙版提示只按整图显示**（7d 第二个会话）：要 tile 的缩放下，可见的蒙版 tile 现在不是当前的内容、而一时又不会补上——
   /// 拖动中改到了蒙版（[_runMaskBase] 按键核对），或者这一笔蒙版那一侧的会话按整图（[_beginLiveSlot]）。这期间画面上的
   /// 蒙版提示只有整图那一张（每个像素只由一张图画），蒙版 tile 都放掉；一批可见的蒙版 tile 整批到齐（当前的内容；不在拖动、
