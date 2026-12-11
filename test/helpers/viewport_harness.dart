@@ -279,8 +279,9 @@ class ViewportHarness {
     }
   }
 
-  /// 不带缓存的冷渲染：局部调整 [local] 的蒙版（蒙版提示的那一张），输出 LOD [lod]
-  Future<Uint8List> coldMask(EditDocument d, NodeId local, int lod) async {
+  /// 不带缓存的冷渲染：局部调整 [local] 的蒙版（蒙版提示的那一张），输出 LOD [lod]。[transient]：按拖动中的请求
+  /// （整图的蒙版提示拖动中这样画；带降噪、明亮度范围时像素不同）
+  Future<Uint8List> coldMask(EditDocument d, NodeId local, int lod, {bool transient = false}) async {
     final r = await DocRenderExecutor(shaders).render(
       DocRenderRequest(
         document: d,
@@ -288,6 +289,7 @@ class ViewportHarness {
         maskLocal: local,
         source: CanonicalSource(image, d.source),
         outputLod: lod,
+        transient: transient,
       ),
     );
     try {
@@ -319,14 +321,21 @@ class ViewportHarness {
     return out;
   }
 
-  /// 画面上的蒙版提示（7d：视口出的）是不是 [d] 里局部调整 [local] 的蒙版，逐位与冷渲染比较：要 tile 时是视口里
-  /// 各个 tile 现在显示的那一张（涂抹中的盖住原来的），否则是整图那一张（`maskBaseLodFor`，涂抹中的代替它）
-  Future<void> expectMaskShows(EditDocument d, NodeId local, String where) async {
+  /// 画面上的蒙版提示（7d：视口出的）是不是 [d] 里局部调整 [local] 的蒙版，逐位与冷渲染比较：要 tile、画面上显示的又是
+  /// 蒙版 tile 时，比视口里各个 tile 现在显示的那一张（涂抹中的盖住原来的）；否则比整图那一张（`maskBaseLodFor`，涂抹中的
+  /// 代替它）——适应窗口时，和放大着而蒙版提示只按整图显示时（7d 第二个会话：拖动中改到了蒙版、这一笔蒙版那一侧的会话按
+  /// 整图），后一种还核对这时没有蒙版 tile 在显示。[via]：要求是哪一种（`'tiles'` / `'whole'`；不给时按画面上的）
+  Future<void> expectMaskShows(EditDocument d, NodeId local, String where, {String? via}) async {
     final st = state;
     expect(st.maskLocal, local, reason: '$where：显示的不是 ${local.value} 的蒙版提示');
     final baseLod = notifier.baseLodFor(d, dragging: false);
     final lod = displayLod(d, container.read(zoomScaleProvider));
-    if (lod >= baseLod) {
+    final byTiles = lod < baseLod && (st.maskTiles.isNotEmpty || st.liveMaskTiles.isNotEmpty);
+    if (via != null) expect(byTiles ? 'tiles' : 'whole', via, reason: '$where：蒙版提示应当按 $via 显示');
+    if (!byTiles) {
+      if (lod < baseLod) {
+        expect(notifier.debugMaskWhole || st.liveMask != null, isTrue, reason: '$where：放大着、没有蒙版 tile，却不是只按整图显示');
+      }
       final img = st.liveMask ?? st.maskBase;
       expect(img, isNotNull, reason: '$where：没有整图的蒙版提示');
       final cold = await coldMask(d, local, ViewportRenderNotifier.maskBaseLodFor(d));

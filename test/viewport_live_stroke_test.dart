@@ -2814,43 +2814,247 @@ void main() {
       }
     }
 
-    test('M⑥ 拖动途中 tile 粗一层、文档一直在变：粗的一层盖满之后画面上不再留着细的那一层旧的蒙版提示 tile；松手后 ≡ 冷渲染', () async {
+    // 7d 第二个会话：拖动中改到了蒙版（拖渐变手柄、拖蒙版的不透明度）时蒙版提示只按整图显示（整图有自己的节奏），松手之后
+    // 蒙版 tile 整批到齐再换上。手柄 / 滑块 × 拖动中 tile 粗一层（Android 默认开）开 / 关。渲染拖长（每个检查点多等 6 ms）：
+    // 像手机上那样，每一批画完时文档都已经又变了
+    for (final (what, coarse) in const [('手柄', true), ('滑块', false), ('手柄', false), ('滑块', true)]) {
+      test('M⑥ 拖动中改到蒙版（$what，粗一层${coarse ? '开' : '关'}）：每一次状态更新蒙版提示只有整图、≡ 它那份文档的冷渲染，旧的蒙版 tile '
+          '不显示；效果的 tile 照常换；松手后蒙版 tile ≡ 冷渲染，到齐之前整图一直在', () async {
+        ViewportRenderNotifier.dragCoarserTiles = coarse;
+        final h = await harness();
+        h.setDoc(doc);
+        final zoom = zoomFor(h, doc, 0);
+        h.view(zoom);
+        final local = what == '手柄' ? const NodeId('l_grad') : _local;
+        h.notifier.showMask(local);
+        await h.quiet(what: '打开');
+        await h.expectMaskShows(doc, local, 'M⑥ 拖之前（$what）', via: 'tiles');
+        final fine = h.state.maskTiles.keys.first.lod;
+        final old = h.state.maskTiles.values.toSet();
+        final g0 = doc.localById(const NodeId('l_grad'))!.componentById(const NodeId('c_lin'))! as LinearGradientComponent;
+        EditDocument step(int k) => what == '手柄'
+            ? doc.updateLocal(
+                local,
+                (l) => l.updateComponent(
+                  const NodeId('c_lin'),
+                  (_) => g0.copyWith(start: g0.start + Vec2(1.5 * k, 0), end: g0.end + Vec2(1.5 * k, 0)),
+                ),
+              )
+            : doc.updateLocal(
+                local,
+                (l) => l.updateComponent(_comp, (c) => (c as BrushComponent).copyWith(opacity: 0.35 + 0.06 * (k % 10))),
+              );
+        var dragging = true, sawWhole = false;
+        var effectUpdates = 0, wholeUpdates = 0, tilesWhileWhole = 0, blank = 0, oldBack = 0;
+        Map<TileId, ui.Image>? lastTiles = h.state.tiles;
+        ui.Image? lastWhole;
+        final wholes = <(ui.Image, EditDocument)>[];
+        final sub = h.container.listen(viewportRenderProvider, (_, st) {
+          if (!identical(st.tiles, lastTiles)) {
+            lastTiles = st.tiles;
+            if (dragging) effectUpdates++;
+          }
+          if (h.notifier.debugMaskWhole) sawWhole = true;
+          if (!sawWhole) return;
+          // 切到整图之后：拖动中只有整图（没有蒙版 tile），松手之后到齐之前整图一直在；拖动之前的旧 tile 再也不出现
+          if (st.maskTiles.values.any(old.contains)) oldBack++;
+          if (st.maskTiles.isEmpty && st.maskBase == null && st.liveMask == null) blank++;
+          if (dragging && st.maskTiles.isNotEmpty) tilesWhileWhole++;
+          final b = st.maskBase;
+          if (dragging && b != null && !identical(b, lastWhole)) {
+            lastWhole = b;
+            wholeUpdates++;
+            final d = h.notifier.debugMaskBaseDoc;
+            if (d != null && wholes.length < 6) wholes.add((b.clone(), d));
+          }
+        });
+        addTearDown(sub.close);
+        addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+        DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 6));
+        h.setDragging(true);
+        var d = doc;
+        final sw = Stopwatch()..start();
+        // 拖到效果的 tile 至少换上两批（主机上一批要一秒上下：渲染拖长了，整图的那个任务又在同一档并行）
+        for (var k = 1; sw.elapsedMilliseconds < 2500 || (effectUpdates < 2 && sw.elapsedMilliseconds < 20000); k++) {
+          d = step(k);
+          h.setDoc(d);
+          await Future<void>.delayed(const Duration(milliseconds: 8));
+        }
+        dragging = false;
+        DocRenderExecutor.debugStepDelay = null;
+        h.setDragging(false);
+        await h.quiet(what: 'M⑥ 松手（$what）');
+        sub.close();
+        expect(sawWhole, isTrue, reason: 'M⑥ 拖动中改到了蒙版：应当切到只按整图显示（$what）');
+        expect(tilesWhileWhole, 0, reason: 'M⑥ 切到整图之后拖动中还有 $tilesWhileWhole 次状态更新有蒙版 tile（$what）');
+        expect(oldBack, 0, reason: 'M⑥ 拖动之前的蒙版 tile 又出现了 $oldBack 次（$what）');
+        expect(blank, 0, reason: 'M⑥ 有 $blank 次状态更新没有蒙版提示（$what）');
+        expect(effectUpdates, greaterThanOrEqualTo(2), reason: 'M⑥ 拖动中效果的 tile 只换了 $effectUpdates 次（$what）');
+        expect(wholeUpdates, greaterThanOrEqualTo(2), reason: 'M⑥ 拖动中整图只换了 $wholeUpdates 次（$what）');
+        expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑥ 松手之后蒙版 tile 到齐，不再只按整图（$what）');
+        await h.expectMaskShows(d, local, 'M⑥ 松手后（$what）', via: 'tiles');
+        expect(h.state.maskTiles.keys.map((id) => id.lod).toSet(), {fine}, reason: '松手后是原来那一层');
+        // 拖动中显示过的整图（头几张）：≡ 它那份文档按拖动中的请求的冷渲染
+        for (final (img, dd) in wholes) {
+          final cold = await h.coldMask(dd, local, ViewportRenderNotifier.maskBaseLodFor(dd), transient: true);
+          final same = ViewportHarness.samePixels(await pixelsOf(img), cold);
+          img.dispose();
+          expect(same, isTrue, reason: 'M⑥ 拖动中的整图与它那份文档的冷渲染不同（$what）');
+        }
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
+
+    test('M⑦ 不改蒙版的拖动（拖这个局部调整的曝光）：蒙版 tile 一直是原来那几张、不切到整图；效果的 tile 照常换', () async {
       ViewportRenderNotifier.dragCoarserTiles = true;
-      final h = await harness(attach: false);
+      final h = await harness();
       h.setDoc(doc);
-      final zoom = zoomFor(h, doc, 0);
-      h.view(zoom);
+      h.view(zoomFor(h, doc, 0));
       h.notifier.showMask(_local);
       await h.quiet(what: '打开');
-      await h.expectMaskShows(doc, _local, 'M⑥ 拖之前');
-      final fine = h.state.maskTiles.keys.first.lod;
-      // 拖一个「滑块」：一直改这个局部调整的蒙版（画笔组件的不透明度），每次改完不等渲染。渲染拖长（每个检查点多等
-      // 6 ms）：像手机上那样，每一批画完时文档都已经又变了（主机上一批太快，有的批次画完时文档没变，走的是「到齐」那条路）
+      await h.expectMaskShows(doc, _local, 'M⑦ 拖之前', via: 'tiles');
+      final before = Map.of(h.state.maskTiles);
+      var effectUpdates = 0, whole = 0, changed = 0;
+      Map<TileId, ui.Image>? lastTiles = h.state.tiles;
+      final sub = h.container.listen(viewportRenderProvider, (_, st) {
+        if (!identical(st.tiles, lastTiles)) {
+          lastTiles = st.tiles;
+          effectUpdates++;
+        }
+        if (h.notifier.debugMaskWhole) whole++;
+        if (st.maskTiles.length != before.length || st.maskTiles.entries.any((e) => !identical(before[e.key], e.value))) {
+          changed++;
+        }
+      });
+      addTearDown(sub.close);
       addTearDown(() => DocRenderExecutor.debugStepDelay = null);
       DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 6));
       h.setDragging(true);
       var d = doc;
-      var covered = false, both = 0;
       final sw = Stopwatch()..start();
-      for (var k = 1; sw.elapsedMilliseconds < 2500 || (!covered && sw.elapsedMilliseconds < 20000); k++) {
-        d = d.updateLocal(_local, (l) => l.updateComponent(_comp, (c) => (c as BrushComponent).copyWith(opacity: 0.35 + 0.06 * (k % 10))));
+      for (var k = 1; sw.elapsedMilliseconds < 1500; k++) {
+        d = doc.updateLocal(
+          _local,
+          (l) => l.copyWith(effect: ParamsEffect(LocalParamValues({'exposure': 0.8 + 0.05 * (k % 12), 'saturation': -20}))),
+        );
         h.setDoc(d);
         await Future<void>.delayed(const Duration(milliseconds: 8));
-        // 同步的状态更新都做完之后看（一帧画的是那时最新的状态）
-        final st = h.state;
-        final lods = st.maskTiles.keys.map((id) => id.lod).toSet();
-        final coarse = lods.where((l) => l != fine).toList();
-        if (coarse.isNotEmpty && h.visible(d, coarse.first).every(st.maskTiles.containsKey)) covered = true;
-        if (covered && lods.length > 1) both++;
       }
-      expect(covered, isTrue, reason: '这个用例要走到「拖动途中粗一层的蒙版提示盖满可见区域」');
-      expect(both, 0, reason: 'M⑥ 粗的一层盖满之后还有 $both 次画面上同时有两层（细的旧的盖在新的上面）');
       DocRenderExecutor.debugStepDelay = null;
       h.setDragging(false);
-      await h.quiet(what: 'M⑥ 松手');
-      await h.expectMaskShows(d, _local, 'M⑥ 松手后');
-      expect(h.state.maskTiles.keys.map((id) => id.lod).toSet(), {fine}, reason: '松手后回到原来那一层');
+      await h.quiet(what: 'M⑦ 松手');
+      sub.close();
+      expect(whole, 0, reason: 'M⑦ 蒙版没变，不该切到整图');
+      expect(changed, 0, reason: 'M⑦ 蒙版 tile 换了 $changed 次（蒙版没变）');
+      expect(effectUpdates, greaterThanOrEqualTo(2), reason: 'M⑦ 拖动中效果的 tile 只换了 $effectUpdates 次');
+      await h.expectShowsCurrent('M⑦ 松手后');
+      await h.expectMaskShows(d, _local, 'M⑦ 松手后', via: 'tiles');
     }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('M⑧ 平常的一批：效果的 tile 先于蒙版的 tile 换上（按换上的次序）', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      h.view(zoomFor(h, doc, 0));
+      h.notifier.showMask(_local);
+      await h.quiet(what: '打开');
+      final effectBefore = Map.of(h.state.tiles), maskBefore = Map.of(h.state.maskTiles);
+      var updates = 0;
+      int? effectAt, maskAt;
+      final sub = h.container.listen(viewportRenderProvider, (_, st) {
+        updates++;
+        if (effectAt == null && st.tiles.entries.any((e) => effectBefore[e.key] != null && !identical(effectBefore[e.key], e.value))) {
+          effectAt = updates;
+        }
+        if (maskAt == null && st.maskTiles.entries.any((e) => maskBefore[e.key] != null && !identical(maskBefore[e.key], e.value))) {
+          maskAt = updates;
+        }
+      });
+      addTearDown(sub.close);
+      // 改这个局部调整的蒙版（画笔组件的不透明度，不是拖动）：效果的 tile 和蒙版的 tile 都要换
+      final d = doc.updateLocal(_local, (l) => l.updateComponent(_comp, (c) => (c as BrushComponent).copyWith(opacity: 0.5)));
+      h.setDoc(d);
+      await h.quiet(what: 'M⑧ 改了蒙版');
+      sub.close();
+      expect(effectAt, isNotNull, reason: 'M⑧ 效果的 tile 没有换');
+      expect(maskAt, isNotNull, reason: 'M⑧ 蒙版的 tile 没有换');
+      expect(effectAt! < maskAt!, isTrue, reason: 'M⑧ 效果的 tile 在第 $effectAt 次、蒙版的在第 $maskAt 次状态更新换上：应当效果在前');
+      await h.expectShowsCurrent('M⑧');
+      await h.expectMaskShows(d, _local, 'M⑧', via: 'tiles');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    // 7d 第二个会话：刚选中就落笔，蒙版提示的 tile 还没画出来。效果那一侧在选中之前就备好了；蒙版那一侧按整图（会话第一帧不为
+    // 蒙版整块画 tile），画面上的蒙版提示这一笔期间只按整图显示；点一下就松手、放弃、涂抹中平移这几种照常
+    for (final how in const ['涂抹', '点一下', '放弃', '涂抹中平移']) {
+      test('M⑨ 刚选中马上落笔、蒙版 tile 还不是当前的（$how）：效果那一侧备好了，蒙版那一侧按整图、第一帧不整块画蒙版 tile；每帧 ≡ 冷渲染；'
+          '松手晋升，之后蒙版 tile 到齐换上，中间每一次状态更新都有提示', () async {
+        final h = await harness();
+        h.setDoc(doc);
+        final zoom = zoomFor(h, doc, 0);
+        h.view(zoom);
+        // 画笔工具先指着这个局部调整（蒙版提示关着）：效果那一侧的会话备好
+        final p = placeInto(_local, _comp);
+        h.notifier.liveArm(LiveBrushIntent(p));
+        await h.quiet(what: '备效果的会话');
+        expect(h.notifier.debugLiveReady, isTrue, reason: '效果那一侧的会话应当已经备好');
+        // 选中（蒙版提示开）马上落笔：蒙版 tile 还没画（它在 background 档，排在开会话后面）
+        final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
+        h.notifier.showMask(_local);
+        h.notifier.liveArm(intent);
+        expect(h.notifier.debugLiveSession?.readyToStart, isTrue, reason: '落笔时效果那一侧备好了（$how）');
+        expect(h.state.maskTiles, isEmpty, reason: '落笔时蒙版 tile 还没有');
+        final placed = h.notifier.liveStart(intent);
+        final s = walk(46, zoom, id: 's_m9');
+        final pts = how == '点一下' ? const [1] : const [1, 12, 30];
+        for (final n in pts) {
+          final part = strokePrefix(s, n);
+          h.notifier.liveUpdate(part);
+          await h.liveFrame();
+          await h.expectLiveShows(placed.apply(doc, part), 'M⑨ 前 $n 个点的效果（$how）');
+          await h.expectMaskShows(placed.apply(doc, part), _local, 'M⑨ 前 $n 个点的蒙版提示（$how）', via: 'whole');
+          final ms = h.notifier.debugLiveMaskSession!;
+          expect(ms.baseKeys.length, 1, reason: 'M⑨ 蒙版那一侧的会话按整图（一个目标）');
+          expect(ms.debugFullTargets, lessThanOrEqualTo(1), reason: 'M⑨ 蒙版那一侧整块画了 ${ms.debugFullTargets} 个目标');
+        }
+        if (how == '涂抹中平移') {
+          h.view(zoom, const Offset(0.56, 0.52));
+          // 视口停稳（kViewSettle）之后会话按新的目标重开。不等「涂抹中静止」：选中时排上的蒙版 tile 那个任务在 background
+          // 档，涂抹期间停在检查点上等到松手
+          await Future<void>.delayed(ViewportRenderNotifier.kViewSettle * 3);
+          for (final n in const [40, 52]) {
+            final part = strokePrefix(s, n);
+            h.notifier.liveUpdate(part);
+            await h.liveFrame();
+            await h.expectMaskShows(placed.apply(doc, part), _local, 'M⑨ 平移之后前 $n 个点（$how）', via: 'whole');
+          }
+        }
+        if (how == '放弃') {
+          h.notifier.liveCancel();
+          await pumpFrame();
+          await h.expectMaskShows(doc, _local, 'M⑨ 放弃之后马上');
+          await h.quiet(what: 'M⑨ 放弃');
+          expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑨ 放弃之后蒙版 tile 画回来、不再只按整图');
+          await h.expectMaskShows(doc, _local, 'M⑨ 放弃之后', via: 'tiles');
+          return;
+        }
+        // 从松手起每一次状态更新：蒙版提示都在、而且不是落笔前的那一张（到蒙版 tile 整批到齐为止都是这一笔的整图）
+        final beforeWhole = h.state.maskBase;
+        var without = 0;
+        final sub = h.container.listen(viewportRenderProvider, (_, st) {
+          if (st.maskTiles.isNotEmpty) return;
+          if (st.liveMask == null && (st.maskBase == null || identical(st.maskBase, beforeWhole))) without++;
+        });
+        addTearDown(sub.close);
+        final fin = strokeCommitted(strokePrefix(s, pts.last == 1 ? 1 : (how == '涂抹中平移' ? 52 : 30)));
+        final committed = placed.apply(doc, fin);
+        h.notifier.liveCommit(fin);
+        h.setDoc(committed);
+        await h.quiet(what: 'M⑨ 提交（$how）');
+        sub.close();
+        expect(without, 0, reason: 'M⑨ 松手之后有 $without 次状态更新没有这一笔的蒙版提示（$how）');
+        expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑨ 松手之后蒙版 tile 到齐，不再只按整图（$how）');
+        await h.expectShowsCurrent('M⑨ 提交后（$how）');
+        await h.expectMaskShows(committed, _local, 'M⑨ 提交后（$how）', via: 'tiles');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
 
     test('M⑤ 开关蒙版提示、换选中的局部调整：显示的跟着换，换回来时从缓存取', () async {
       final h = await harness();

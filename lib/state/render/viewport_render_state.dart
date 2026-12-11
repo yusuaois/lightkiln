@@ -60,6 +60,17 @@ class LiveBrushIntent {
     this.retouchReach = 0,
     this.traceOnly = false,
   });
+
+  /// 同一个放法，蒙版提示的目标换成 [mask]（只换蒙版那一侧的会话时：放法要留着开会话时的那一个，它新建的东西的 id 与
+  /// 涂抹中的画面一致）
+  LiveBrushIntent withMask(LiveMaskTarget? mask) => LiveBrushIntent(
+    placement,
+    mask: mask,
+    traceColor: traceColor,
+    lags: lags,
+    retouchReach: retouchReach,
+    traceOnly: traceOnly,
+  );
 }
 
 /// 涂抹中要逐帧更新哪个局部调整的蒙版提示（7d：蒙版提示的图由视口出，目标与视口显示的蒙版提示相同——有 tile 时是
@@ -90,7 +101,11 @@ class _LiveSlotSpec {
   final bool whole;
   final List<_LiveTargetSpec> targets;
   final NodeId? maskLocal;
-  _LiveSlotSpec(this.src, this.lod, this.whole, this.targets, {this.maskLocal});
+
+  /// 蒙版提示的 tile 目标的备选（7d 第二个会话）：开会话时核对这些 tile 的键是不是这份文档的（[ViewportRenderNotifier.
+  /// _beginLiveSlot]），有一个不是就改按这一张整图开——会话不为蒙版整块画没有底图的 tile
+  final _LiveSlotSpec? wholeAlt;
+  _LiveSlotSpec(this.src, this.lod, this.whole, this.targets, {this.maskLocal, this.wholeAlt});
 
   bool _disposed = false;
 
@@ -101,16 +116,20 @@ class _LiveSlotSpec {
     for (final t in targets) {
       t.image?.dispose();
     }
+    wholeAlt?.dispose();
   }
 }
 
 class _LiveSpec {
   final EditDocument doc;
+
+  /// 效果那一侧（连同文档、放法）的键；蒙版提示那一侧的另记（[maskKey]）：只有它变了的时候只重开蒙版的会话
   final List<Object?> key;
+  final List<Object?> maskKey;
   final ShaderRegistry shaders;
   final _LiveSlotSpec effect;
   final _LiveSlotSpec? mask;
-  const _LiveSpec(this.doc, this.key, this.shaders, this.effect, this.mask);
+  const _LiveSpec(this.doc, this.key, this.maskKey, this.shaders, this.effect, this.mask);
 
   void dispose() {
     effect.dispose();
@@ -120,23 +139,29 @@ class _LiveSpec {
 
 /// 一个截断点的会话（效果，或者蒙版提示）
 class _LiveSlot {
-  final bool onBase;
+  /// 目标是整层的一张。蒙版提示的会话开出来之前可以变（按 tile 的键对不上这份文档时改按整图，[_LiveSlotSpec.wholeAlt]）
+  bool onBase;
   final NodeId? maskLocal;
 
   /// tile 目标：矩形 → tile
-  final Map<TileRect, TileId> ids;
+  Map<TileRect, TileId> ids;
   _LiveSlot(this.onBase, this.maskLocal, this.ids);
 
-  factory _LiveSlot.of(_LiveSlotSpec s) => _LiveSlot(s.whole, s.maskLocal, {
+  factory _LiveSlot.of(_LiveSlotSpec s) => _LiveSlot(s.whole, s.maskLocal, _idsOf(s));
+
+  static Map<TileRect, TileId> _idsOf(_LiveSlotSpec s) => {
     for (final t in s.targets)
       if (t.id != null) t.rect: t.id!,
-  });
+  };
 
   bool get isMask => maskLocal != null;
 
   /// 开会话（开不了时结果是 null）；开好了的那一个
   late Future<LiveSession?> session;
   LiveSession? ready;
+
+  /// 这一侧换掉了（只换蒙版提示那一侧的会话时，[ViewportRenderNotifier._replaceMaskSlot]）：还在开的开完就关
+  bool dropped = false;
 
   /// 会话在检查点上给谁让路（它的请求的 `pause` 问的就是这个）：开会话、落笔前备检查点时是那一次在调度器里的登记，
   /// 别的时候为 null（落笔之后会话在最上面一档，不让）
@@ -145,13 +170,17 @@ class _LiveSlot {
 
 /// 一笔的会话们：同一个放法、同一份文档
 class _LiveGroup {
-  final LiveBrushIntent intent;
+  /// 开会话时的放法；蒙版提示的目标跟着最近一次报的（只换蒙版那一侧的会话时换，[ViewportRenderNotifier._keepOrReplaceMask]）
+  LiveBrushIntent intent;
   final List<Object?> key;
   final EditDocument doc;
-  _LiveGroup(this.intent, this.key, this.doc);
+  _LiveGroup(this.intent, this.key, this.maskKey, this.doc);
 
   late _LiveSlot effect;
   _LiveSlot? mask;
+
+  /// 蒙版提示那一侧现在的会话是按什么开的（[_LiveSpec.maskKey]）：变了只换蒙版的会话（[ViewportRenderNotifier._replaceMaskSlot]）
+  List<Object?> maskKey;
 
   /// 已经落笔了：备会话不再给别的渲染让路
   bool urgent = false;
@@ -522,7 +551,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _liveWork == 0 &&
       !_maskBaseRendering &&
       !_maskBasePending &&
-      !_maskBaseScheduled;
+      !_maskBaseScheduled &&
+      !_maskTilesRendering &&
+      !_maskTilesPending;
 
   /// 测试：[debugIdle] 为假时是哪几样还没完（静止不下来时打出来看）
   @visibleForTesting
@@ -539,6 +570,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (_liveWork != 0) '实时会话的准备 / 晋升 ×$_liveWork',
     if (_maskBaseRendering || _maskBasePending) '整图的蒙版提示',
     if (_maskBaseScheduled) '整图的蒙版提示（被盖住，推迟）',
+    if (_maskTilesRendering || _maskTilesPending) '蒙版提示的 tile',
     if (_keptTraces.isNotEmpty) '松手时留着的笔迹 ×${_keptTraces.length}',
   ].join('、');
 
@@ -683,6 +715,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         // 画面上是粗一层的 tile：还不算清晰，等原来那一层整批到齐
         if (_coarseLod != null) _markStale();
         _runBase();
+        // 整图的蒙版提示按正式的请求再画一次（拖动中画的是 transient）；只按整图显示的时候，蒙版的 tile 跟在这一批
+        // 效果的 tile 后面画，整批到齐再换上
+        _runMaskBase();
         if (_fineNow()) _schedule();
       }
     });
@@ -843,7 +878,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       liveBase: _liveBaseImg ?? _keptBase?.image,
       maskLocal: maskLocal,
       maskBase: maskLocal != null && _maskBase?.local == maskLocal ? _maskBase!.image : null,
-      maskTiles: maskLocal != null && _maskTilesFor == maskLocal ? _maskTiles : const {},
+      // 只按整图显示的时候（[_maskWhole]）蒙版 tile 不显示（它们这时已经放掉了；每个像素只由一张图画）
+      maskTiles: maskLocal != null && _maskTilesFor == maskLocal && !_maskWhole ? _maskTiles : const {},
       liveMaskTiles: liveMask ? _liveMaskTiles : const {},
       liveMask: liveMask ? _liveMaskImg : null,
       liveTraces: [
@@ -1028,7 +1064,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final shaders = ref.read(shaderRegistryProvider).value;
     if (t == null || shaders == null) return;
     final mask = _maskRenderLocal;
-    final maskFill = mask != null && _hasMask(t.doc, mask) && !_maskCurrent(t, mask);
+    // 蒙版提示的 tile 只在静止时要显示的那一层上补；拖动中不补（蒙版没变时 tile 照旧，改到了时显示整图）
+    final maskFill =
+        mask != null &&
+        !ref.read(isUserDraggingSliderProvider) &&
+        !_isCoarse(t) &&
+        _hasMask(t.doc, mask) &&
+        !_maskCurrent(t, mask);
     // 都已经在画面上、而且没有等着被替换的：没有可补的
     if (state.complete && t.visible.every(state.tiles.containsKey) && !maskFill) return;
     _filling = true;
@@ -1089,7 +1131,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             (id, image) => mfresh[id] = image,
             want: (id, key) {
               mkeys[id] = key;
-              return _maskTilesFor != mask || _maskKeys[id] != key || !_maskTiles.containsKey(id);
+              return _maskWhole || _maskTilesFor != mask || _maskKeys[id] != key || !_maskTiles.containsKey(id);
             },
             cacheOnly: true,
           );
@@ -1099,6 +1141,21 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         }
         if (_disposed || viewGen != _viewGen || docGen != _docGen || _staleCoarse(coarse) || mask != _maskRenderLocal) {
           _disposeTiles(mfresh.values);
+          return;
+        }
+        if (_maskWhole) {
+          // 只按整图显示的时候：缓存里正好有整批当前的才换上、退出（[_runMaskTiles] 同一条规矩）
+          if (_strokeIntent == null &&
+              _promoting == null &&
+              !ref.read(isUserDraggingSliderProvider) &&
+              t.visible.every(mfresh.containsKey)) {
+            _maskWhole = false;
+            _selEvent('maskTiles');
+            _showMaskTiles(m, mfresh, mkeys, visible: t.visible);
+            _settleMaskOn(t.doc, m, t.visible, mkeys);
+          } else {
+            _disposeTiles(mfresh.values);
+          }
           return;
         }
         final madd = <TileId, ui.Image>{};
@@ -1184,7 +1241,6 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     var rendered = 0;
     var cancelledByDoc = false;
     final stats = TileBatchStats();
-    final maskStats = TileBatchStats();
     bool isCancelled() {
       if (_disposed) return true;
       // 松手了：粗一层的这一批不用画完，马上按原来的层画
@@ -1192,7 +1248,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       // 视口、源图变了：画过至少一个 tile 之后让位（画好的已经在缓存里，重排后直接取）。画过几个看执行器
       // 自己记的（stats.rendered）：整批一起交的一批（要替换过时的 tile、按帧限量开着）里，onTile 要到最后
       // 才被调用，只数它的话这样的一批永远不让，视口变了也要把旧视口的 tile 全部画完
-      if (viewGen != _viewGen) return rendered > 0 || stats.rendered > 0 || maskStats.rendered > 0;
+      if (viewGen != _viewGen) return rendered > 0 || stats.rendered > 0;
       // 文档变了：拖滑块途中的一批、上一批刚被打断过的这一批画完（否则每一步都被下一步打断，永远换不
       // 上去）；别的修改（画了一笔、撤销……）马上让位，没受影响的 tile 重排后从缓存取
       if (docGen != _docGen && !dragging && !protected) {
@@ -1203,26 +1259,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
 
     try {
-      // 蒙版提示的 tile（7d）：与效果同一批、同一层，先画——拖渐变手柄时看的是它（7d 开头量的 c：排在效果的 tile
-      // 后面时，1:1 拖动期间一张都换不上）。它们画完就换上，不等这一批效果的 tile
-      final mask = _maskRenderLocal;
-      if (mask != null && _hasMask(t.doc, mask)) {
-        await _renderMaskTiles(
-          _executorFor(shaders),
-          t,
-          mask,
-          dragging: dragging,
-          swapsLevel: swapsLevel,
-          isCancelled: isCancelled,
-          stale: () => _disposed || viewGen != _viewGen || docGen != _docGen || _staleCoarse(coarse),
-          shownAnyway: () => !_disposed && viewGen == _viewGen && !_staleCoarse(coarse) && (dragging || protected),
-          stats: maskStats,
-        );
-        if (debugRecordSelEvents) _selEvent('vbm r=${maskStats.rendered} h=${maskStats.hits}');
-      } else if (mask != null && _maskTilesFor == mask) {
-        // 没有可显示的蒙版了（组件全关……）：不留旧的形状
-        _dropMaskTiles();
-      }
+      // 蒙版提示的 tile（7d）不在这一批里：跟在后面单独画（[_runMaskTiles]，`background` 档，下面 finally 里叫起来）。
+      // 拖动中改到了蒙版时显示整图（[_runMaskBase]）
       // 与基层同一张渲染图，输出 LOD = 显示的层；只画看得见、内容不是当前文档的 tile
       await _executorFor(shaders).renderTiles(
         DocRenderRequest(
@@ -1305,6 +1343,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _pending = false;
         _schedule();
       }
+      // 蒙版提示的 tile 跟在效果的这一批后面（它在 `background` 档：上面马上又起的一批、整图预览、会话的备料都先走）
+      if (!_disposed && _maskRenderLocal != null) _runMaskTiles();
     }
   }
 
@@ -1378,8 +1418,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   void _evictNow() {
     _disposeTiles(state.tiles.values);
     _keys.clear();
-    // 蒙版提示的 tile 跟着走（同一层、同样的位置）
+    // 蒙版提示的 tile 跟着走（同一层、同样的位置）；不要 tile 了，「只按整图显示」也就不作数了
     _dropMaskTiles(notify: false);
+    _maskWhole = false;
     _placedDoc = null;
     _tilesDoc = null;
     _contentStale = false;
@@ -1678,11 +1719,17 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   //
   // 原来由局部调整的 overlay 自己画：整图一张（长边 ≤ 1024 px），放大时是糊的；拖渐变手柄时它排在可见的 tile 后面，
   // 1:1 时整个拖动期间一张都换不上。现在由这里出，overlay 只报「显示哪个局部调整的」（[showMask]）：
-  // - 放大（有 tile）时，可见的 tile 按 `Tap.mask` 画：与效果的 tile 同一批（[_schedule]，先画蒙版的：拖手柄时看的是
-  //   它）、同一层、同一套键（结果按蒙版的键存成 `CacheKind.mask`），换上的规矩与效果的 tile 一样；
+  // - 放大（有 tile）时，可见的 tile 按 `Tap.mask` 画（[_runMaskTiles]）：与效果的 tile 同一层、同一套键（结果按蒙版的键
+  //   存成 `CacheKind.mask`），**跟在效果的那一批后面、单独一个任务，`background` 档**（7d 第二个会话：原来与效果同一批、
+  //   先画，放大到 1:1 时效果的 tile 要等它——N = 500 那一段 808 ms，两边共用的覆盖率先在这一段光栅化）。换上的规矩与
+  //   效果的 tile 一样；
   // - 整图一张（[maskBaseLodFor]）垫在下面：适应窗口时只有它；放大时新露出来的地方还没有 tile 时不出现空白。被蒙版的
   //   tile 完全盖住时推迟，[kHiddenBaseDelay] 里没有新的修改才画，排在最低的一档（与基层一样）；
-  // - 涂抹中蒙版那一侧的实时会话的目标就是这些（[_liveSpec]），松手晋升出来的连同键直接换进来；
+  // - **蒙版 tile 只在画面稳定、它们是当前的时候用；拖动中、还没画好的时候用整图**（[_maskWhole]）：拖动中改到了蒙版
+  //   （可见的蒙版 tile 的键对不上，[_runMaskBase] 核对）时画面上只有整图，整图有自己的节奏（每次文档变了按最新的画，
+  //   单飞，与可见的 tile 同一档）；涂抹中蒙版那一侧的会话按整图时同样。之后一批可见的蒙版 tile 整批到齐再换上；
+  // - 涂抹中蒙版那一侧的实时会话的目标就是这些（[_liveSpec]）：可见的蒙版 tile 都是当前的时候按 tile，否则按整图；
+  //   松手晋升出来的连同键直接换进来；
   // - 画笔工具指着效果是中性、蒙版提示关着的局部调整时（涂抹期间临时显示它的蒙版提示，§3.5.33 规则 9），照样画它的
   //   蒙版、只是不显示：会话要拿它们当底（[_maskRenderLocal]）。
   // 关掉提示、换选中的局部调整时，旧的不主动从缓存里清：按最久没用淘汰（视口外的蒙版 tile 是「视口外 tile 的中间
@@ -1700,12 +1747,31 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 可见的蒙版提示 tile 上一次全是当前内容时的那份文档（[_settleMaskOn]）
   EditDocument? _maskTilesDoc;
 
+  /// **蒙版提示只按整图显示**（7d 第二个会话）：要 tile 的缩放下，可见的蒙版 tile 现在不是当前的内容、而一时又不会补上——
+  /// 拖动中改到了蒙版（[_runMaskBase] 按键核对），或者这一笔蒙版那一侧的会话按整图（[_beginLiveSlot]）。这期间画面上的
+  /// 蒙版提示只有整图那一张（每个像素只由一张图画），蒙版 tile 都放掉；一批可见的蒙版 tile 整批到齐（当前的内容；不在拖动、
+  /// 涂抹、晋升）时换上，在同一次状态更新里退出（[_runMaskTiles]、[_fillFromCache]）。之前不会闪回拖动 / 落笔之前的旧 tile
+  bool _maskWhole = false;
+
+  /// 测试：蒙版提示现在只按整图显示
+  @visibleForTesting
+  bool get debugMaskWhole => _maskWhole;
+
   /// 整图的那一张：图、内容键（null：没有晋升出东西的那一笔在画面上的最后一帧，只留着显示）、哪个局部调整的、哪份
-  /// 文档的（晋升出来的为 null：它的键是提交后的文档的，下一次照常核对一遍，命中缓存）
-  ({ui.Image image, int? key, NodeId local, EditDocument? doc})? _maskBase;
+  /// 文档的（晋升出来的为 null：它的键是提交后的文档的，下一次照常核对一遍，命中缓存）、是不是拖动中按 `transient` 画的
+  /// （拖动中每一步都画一张，按 transient 存进缓存：最先淘汰；松手后按正式的请求再画一次）
+  ({ui.Image image, int? key, NodeId local, EditDocument? doc, bool transient})? _maskBase;
   bool _maskBaseRendering = false;
   bool _maskBasePending = false;
   final _maskBaseLater = Debouncer();
+
+  /// 测试：整图的蒙版提示是按哪份文档画的（晋升出来的、留着的最后一帧为 null）
+  @visibleForTesting
+  EditDocument? get debugMaskBaseDoc => _maskBase?.doc;
+
+  /// 蒙版提示的 tile 那个任务（[_runMaskTiles]）在画；画的期间又有人叫过
+  bool _maskTilesRendering = false;
+  bool _maskTilesPending = false;
 
   /// 整图的蒙版提示被 tile 盖住、推迟到点了才画：已经排上了（[debugIdle] 把它算作还没完）
   bool _maskBaseScheduled = false;
@@ -1759,6 +1825,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (local != _maskRenderedFor) {
       _maskRenderedFor = local;
       _maskGen++;
+      // 换了局部调整：上一个的「只按整图」不作数（新的那一个的 tile 本来就是整批到齐才换上）。涂抹中不动：这一笔
+      // 显示的是它自己的
+      if (_strokeIntent == null) _maskWhole = false;
       if (_maskTilesFor != local && _maskTilesFor != _maskShown) _dropMaskTiles(notify: false);
       final b = _maskBase;
       if (b != null && b.local != local && b.local != _maskShown) {
@@ -1768,10 +1837,20 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _runMaskBase();
       if (local != null && _fineNow()) {
         _fillFromCache();
-        _schedule();
+        _runMaskTiles();
       }
     }
     _set();
+  }
+
+  /// 蒙版提示切到只按整图显示（[_maskWhole]）：画面上的蒙版 tile 放掉。整图要是当前的：按现在的文档核对一遍
+  void _enterMaskWhole() {
+    if (_maskWhole) return;
+    _maskWhole = true;
+    _selEvent('maskWhole');
+    _dropMaskTiles(notify: false);
+    _set();
+    _runMaskBase();
   }
 
   /// 画面上的蒙版提示 tile 都放掉
@@ -1846,11 +1925,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       t.visible.isNotEmpty &&
       t.visible.every((v) => _maskTiles.containsKey(v) && _maskKeys.containsKey(v));
 
-  /// 整图的蒙版提示被 tile 完全盖住（看不见）
+  /// 整图的蒙版提示被 tile 完全盖住（看不见）。只按整图显示的时候（[_maskWhole]）它就是画面上的蒙版提示
   bool _maskHidden() {
     final t = _fineNow() ? _target() : null;
     final local = _maskRenderLocal;
-    return t != null &&
+    return !_maskWhole &&
+        t != null &&
         local != null &&
         _maskTilesFor == local &&
         t.visible.isNotEmpty &&
@@ -1858,10 +1938,18 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   }
 
   /// 整图的蒙版提示（[_maskRenderLocal] 的）按现在的文档画一张。只有一个在画；画的期间又变了，画完按最新的再来一次。
-  /// 被 tile 完全盖住时推迟（[late]：推迟到点了）
+  /// 被 tile 完全盖住时推迟（[late]：推迟到点了）。
+  ///
+  /// **拖动中**（7d 第二个会话）：放大着、蒙版提示按 tile 显示时，先核对可见的蒙版 tile 的键是不是这份文档的（`tileKeys`，
+  /// 不渲染；手机上 2–4 ms）——是（拖的是曝光之类，蒙版没变）就照旧显示 tile、整图照旧推迟；不是（拖手柄、拖蒙版的不透明度，
+  /// 或者可见的 tile 还不全）就切到只按整图显示（[_enterMaskWhole]）。只按整图显示时整图有自己的节奏：每次文档变了就按最新的
+  /// 画（单飞），**与可见的 tile 同一档**（不排在效果那一批后面、不在它的检查点上等），按拖动中的请求画（`transient`：拖动中
+  /// 每一步一张，在缓存里最先淘汰；松手之后按正式的请求再画一次）。一张是 1 个 pass 上下（渐变；画笔组件多一个覆盖率的
+  /// `warp`），手机 10–30 ms：放在效果那一批的开头的话它跟着批的节奏（每一批 70–170 ms）
   Future<void> _runMaskBase({bool late = false}) async {
-    // 与基层一样：主预览不在画面上时不画（显示它的 `MaskHintLayer` 在主预览里）
-    if (_disposed || _promoting != null || _baseUsers == 0) return;
+    // 与基层一样：主预览不在画面上时不画（显示它的 `MaskHintLayer` 在主预览里）。涂抹中、晋升中不画：这一笔的蒙版提示是
+    // 会话出的（按整图时是它的那一张），这一档在实时那一档下面，起了也是停在检查点上等到松手；松手之后再来
+    if (_disposed || _promoting != null || _baseUsers == 0 || _strokeIntent != null) return;
     if (_maskBaseRendering) {
       _maskBasePending = true;
       return;
@@ -1882,26 +1970,60 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (_maskTilesFor == local) _dropMaskTiles();
       return;
     }
-    if (cur != null && cur.local == local && identical(cur.doc, doc) && cur.key != null) return;
-    final hidden = cur != null && cur.local == local && _maskHidden();
-    if (hidden && !late) {
-      _maskBaseScheduled = true;
-      _maskBaseLater.run(kHiddenBaseDelay, () {
-        _maskBaseScheduled = false;
-        _runMaskBase(late: true);
-      });
+    final dragging = ref.read(isUserDraggingSliderProvider);
+    // 已经是这份文档的。拖动中画的那一张（transient）松手之后按正式的请求再画一次
+    if (cur != null && cur.local == local && identical(cur.doc, doc) && cur.key != null && (dragging || !cur.transient)) {
       return;
     }
-    _maskBaseLater.cancel();
-    _maskBaseScheduled = false;
     _maskBaseRendering = true;
     _maskBasePending = false;
     final gen = _maskGen;
-    final ticket = _scheduler.begin(hidden ? RenderLane.prefetch : RenderLane.preview);
+    RenderTicket? ticket;
     try {
+      if (dragging && !_maskWhole) {
+        final t = _fineNow() ? _target(coarse: false) : null;
+        if (t != null) {
+          final shown =
+              _maskTilesFor == local &&
+              t.visible.isNotEmpty &&
+              t.visible.every((v) => _maskTiles.containsKey(v) && _maskKeys.containsKey(v));
+          var same = false;
+          if (shown) {
+            final keys = await _executorFor(shaders).tileKeys(
+              DocRenderRequest(
+                document: doc,
+                purpose: DocPurpose.maskView,
+                maskLocal: local,
+                source: CanonicalSource(t.src, doc.source),
+                outputLod: t.lod,
+              ),
+              t.visible,
+            );
+            if (_disposed || gen != _maskGen) return;
+            same = _maskTilesFor == local && t.visible.every((v) => _maskKeys[v] == keys[v]);
+            // 拖的不是蒙版：画面上的 tile 就是这份文档的内容
+            if (same) _maskTilesDoc = doc;
+          }
+          if (!same && ref.read(isUserDraggingSliderProvider)) _enterMaskWhole();
+        }
+      }
+      final hidden = !_maskWhole && cur != null && cur.local == local && _maskHidden();
+      if (hidden && !late) {
+        _maskBaseScheduled = true;
+        _maskBaseLater.run(kHiddenBaseDelay, () {
+          _maskBaseScheduled = false;
+          _runMaskBase(late: true);
+        });
+        return;
+      }
+      _maskBaseLater.cancel();
+      _maskBaseScheduled = false;
+      // 拖动中只按整图显示：它是这时唯一的蒙版提示
+      final lane = dragging && _maskWhole ? RenderLane.visible : (hidden ? RenderLane.prefetch : RenderLane.preview);
+      ticket = _scheduler.begin(lane);
       await ticket.turn();
       if (_disposed || gen != _maskGen) return;
-      if (debugRecordSelEvents) _selEvent('mb0 hidden=${hidden ? 1 : 0}');
+      if (debugRecordSelEvents) _selEvent('mb0 hidden=${hidden ? 1 : 0} drag=${dragging ? 1 : 0}');
       final r = await _executorFor(shaders).render(
         DocRenderRequest(
           document: doc,
@@ -1909,6 +2031,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           maskLocal: local,
           source: CanonicalSource(src, doc.source),
           outputLod: maskBaseLodFor(doc),
+          transient: dragging,
           pause: ticket.pause,
         ),
       );
@@ -1917,18 +2040,18 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         return;
       }
       final old = _maskBase;
-      _maskBase = (image: r.image, key: r.contentKey, local: local, doc: doc);
+      _maskBase = (image: r.image, key: r.contentKey, local: local, doc: doc, transient: dragging);
       if (old != null) _disposeLater(old.image);
       _set();
       _selEvent('mb1');
-      // 适应窗口：蒙版那一侧的会话拿它当底
-      if (!_fineNow()) _armLive();
+      // 蒙版那一侧的会话按整图时拿它当底（适应窗口；放大着、可见的蒙版 tile 不是当前的）
+      if (!dragging) _armLive();
     } on DocRenderCancelled {
       // 作废了
     } catch (e) {
       debugPrint('[ViewportRender] mask hint failed: $e');
     } finally {
-      ticket.end();
+      ticket?.end();
       _maskBaseRendering = false;
       if (!_disposed &&
           (_maskBasePending || gen != _maskGen || !identical(ref.read(debouncedDocumentProvider), doc))) {
@@ -1938,44 +2061,69 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
   }
 
-  /// 视口的一批里蒙版提示的那一部分（[_schedule]）：可见的 tile 按 `Tap.mask` 画（[local] 的）。换上的规矩与效果的
-  /// tile 一样：要替换画面上过时的（或者换层、换局部调整）就整批到齐再换，只是填空位时来一个换一个。[stale]：这一批
-  /// 画出来的东西不能再上屏了（视口、文档变了……，与效果的那一部分同一个判断）
-  Future<void> _renderMaskTiles(
-    DocRenderExecutor ex,
-    _Target t,
-    NodeId local, {
-    required bool dragging,
-    required bool swapsLevel,
-    required bool Function() isCancelled,
-    required bool Function() stale,
-    required bool Function() shownAnyway,
-    required TileBatchStats stats,
-  }) async {
+  /// 可见的蒙版提示 tile（[_maskRenderLocal] 的，静止时要显示的那一层）按现在的文档画（7d 第二个会话：**跟在效果的那一批
+  /// 后面、单独一个任务，`background` 档**——整图预览、会话的备料、选中的覆盖率先走；原来与效果同一批、先画，放大到 1:1
+  /// 时效果的 tile 要等它画完）。换上的规矩与效果的 tile 一样：要替换画面上过时的（或者换层、换局部调整）就整批到齐再换，
+  /// 只是填空位时来一个换一个；只按整图显示的时候（[_maskWhole]）只在整批到齐、是当前的内容、不在拖动 / 涂抹 / 晋升时换上，
+  /// 在同一次状态更新里退出。
+  ///
+  /// 只有一个在画；画的期间文档变了不作废（画完的照样换上：比画面上的新，连着撤销时蒙版提示也跟着走），画完按最新的
+  /// 再来一次；视口变了在画完一个之后让位（画好的在缓存里）。拖动中不画（蒙版没变时 tile 照旧，改到了时显示整图，
+  /// [_runMaskBase]）；涂抹中、上一笔在晋升时不画（这一笔的蒙版提示是会话出的；这一档在实时那一档下面，起了也是停在
+  /// 检查点上等到松手。晋升出来的换进来，之后再来）
+  Future<void> _runMaskTiles() async {
+    if (_disposed || _promoting != null || _strokeIntent != null) return;
+    if (_maskTilesRendering) {
+      _maskTilesPending = true;
+      return;
+    }
+    final local = _maskRenderLocal;
+    final shaders = ref.read(shaderRegistryProvider).value;
+    if (local == null || shaders == null || ref.read(isUserDraggingSliderProvider)) return;
+    final t = _target(coarse: false);
+    if (t == null) return;
+    if (!_hasMask(t.doc, local)) {
+      // 没有可显示的蒙版了（组件全关……）：不留旧的形状
+      if (_maskTilesFor == local) _dropMaskTiles();
+      return;
+    }
+    // 都是当前的：没有要画的
+    if (!_maskWhole && _maskCurrent(t, local)) return;
+    _maskTilesRendering = true;
+    _maskTilesPending = false;
+    final viewGen = _viewGen, docGen = _docGen, gen = _maskGen;
+    final ticket = _scheduler.begin(RenderLane.background);
+    final stats = TileBatchStats();
     final fresh = <TileId, ui.Image>{};
     final keys = <TileId, int>{};
     bool replaces() =>
-        swapsLevel ||
+        _maskWhole ||
         _maskTilesFor != local ||
         t.visible.any((v) => _maskTiles.containsKey(v) && _maskKeys[v] != keys[v]);
     bool? atomic;
+    // 这一次画出来的不能再上屏了：视口变了、换了局部调整 / 源图
+    bool gone() => _disposed || viewGen != _viewGen || gen != _maskGen || local != _maskRenderLocal;
     try {
-      await ex.renderTiles(
+      await ticket.turn();
+      if (gone()) return;
+      if (debugRecordSelEvents) _selEvent('vm lod=${t.lod} whole=${_maskWhole ? 1 : 0}');
+      await _executorFor(shaders).renderTiles(
         DocRenderRequest(
           document: t.doc,
           purpose: DocPurpose.maskView,
           maskLocal: local,
           source: CanonicalSource(t.src, t.doc.source),
           outputLod: t.lod,
-          transient: dragging,
-          isCancelled: isCancelled,
+          isCancelled: () =>
+              _disposed || gen != _maskGen || local != _maskRenderLocal || (viewGen != _viewGen && stats.rendered > 0),
+          pause: ticket.pause,
         ),
         t.visible,
         (id, image) {
           atomic ??= replaces();
           if (atomic!) {
             fresh[id] = image;
-          } else if (stale()) {
+          } else if (gone()) {
             image.dispose();
           } else {
             _showMaskTiles(local, {id: image}, keys, visible: t.visible);
@@ -1983,21 +2131,47 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         },
         want: (id, key) {
           keys[id] = key;
-          return _maskTilesFor != local || _maskKeys[id] != key || !_maskTiles.containsKey(id);
+          return _maskWhole || _maskTilesFor != local || _maskKeys[id] != key || !_maskTiles.containsKey(id);
         },
         together: () => atomic ??= replaces(),
         stats: stats,
       );
-    } catch (_) {
+      if (debugRecordSelEvents) _selEvent('vme r=${stats.rendered} h=${stats.hits}');
+      if (gone()) {
+        _disposeTiles(fresh.values);
+        return;
+      }
+      final current = docGen == _docGen;
+      if (_maskWhole) {
+        final ok =
+            current &&
+            !ref.read(isUserDraggingSliderProvider) &&
+            _strokeIntent == null &&
+            _promoting == null &&
+            t.visible.every(fresh.containsKey);
+        if (!ok) {
+          _disposeTiles(fresh.values);
+          return;
+        }
+        // 整批到齐：换上，同一次状态更新里退出只按整图显示
+        _maskWhole = false;
+        _selEvent('maskTiles');
+      }
+      if (fresh.isNotEmpty) _showMaskTiles(local, fresh, keys, visible: t.visible);
+      if (current) _settleMaskOn(t.doc, local, t.visible, keys);
+    } on DocRenderCancelled {
       _disposeTiles(fresh.values);
-      rethrow;
-    }
-    if (stale() && !shownAnyway()) {
+    } catch (e) {
       _disposeTiles(fresh.values);
-      return;
+      debugPrint('[ViewportRender] mask hint tiles failed: $e');
+    } finally {
+      ticket.end();
+      _maskTilesRendering = false;
+      if (!_disposed && (_maskTilesPending || docGen != _docGen || viewGen != _viewGen)) {
+        _maskTilesPending = false;
+        _runMaskTiles();
+      }
     }
-    if (fresh.isNotEmpty) _showMaskTiles(local, fresh, keys, visible: t.visible);
-    if (!stale()) _settleMaskOn(t.doc, local, t.visible, keys);
   }
 
 
@@ -2383,6 +2557,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _set();
     _armLive();
     _armSelectedCoverage();
+    // 涂抹中蒙版提示的整图、tile 都不画（这一笔的是会话出的）；文档没变，没有别的事会叫它们：这一笔把蒙版提示切到了
+    // 只按整图显示的话，蒙版 tile 画回来、整批到齐再换上
+    _runMaskBase();
+    if (_fineNow()) _runMaskTiles();
   }
 
   /// [stroke] 这一笔的笔迹留在画面上，到画面上的文档包含它为止（[_set]）；文档里一直没有它（撤销了、提交没有成）
@@ -2838,11 +3016,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   void _showLive(_LiveSlot slot, LiveOverlay o, {bool notify = true}) {
     if (slot.isMask) {
       _liveMaskLocal = slot.maskLocal;
+      // 会话换了一种目标（涂抹中视口变了另开的：tile ↔ 整图）：另一种留下来的那几张放掉
       if (slot.onBase) {
         final img = o.images.values.firstOrNull;
         if (img == null) return;
         if (_liveMaskImg != null) _disposeLater(_liveMaskImg!);
         _liveMaskImg = img;
+        _disposeTiles(_liveMaskTiles.values);
+        _liveMaskTiles = const {};
       } else {
         final tiles = <TileId, ui.Image>{};
         for (final e in o.images.entries) {
@@ -2851,6 +3032,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         }
         _disposeTiles(_liveMaskTiles.values);
         _liveMaskTiles = tiles;
+        if (_liveMaskImg != null) _disposeLater(_liveMaskImg!);
+        _liveMaskImg = null;
       }
     } else if (slot.onBase) {
       final img = o.images.values.firstOrNull;
@@ -2984,7 +3167,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (local != null && m != null) {
         _liveMaskImg = null;
         final old = _maskBase;
-        _maskBase = (image: m, key: null, local: local, doc: null);
+        _maskBase = (image: m, key: null, local: local, doc: null, transient: false);
         if (old != null) _disposeLater(old.image);
       }
       if (local != null && _liveMaskTiles.isNotEmpty) {
@@ -3037,7 +3220,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         final f = mask.finals.values.firstOrNull;
         if (f != null) {
           final old = _maskBase;
-          _maskBase = (image: f.image, key: f.key, local: local, doc: null);
+          _maskBase = (image: f.image, key: f.key, local: local, doc: null, transient: false);
           if (old != null) _disposeLater(old.image);
         }
       } else {
@@ -3082,11 +3265,53 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     final g = _liveGroup;
     if (g != null && _sameLiveKey(g.key, spec.key)) {
-      spec.dispose();
+      _keepOrReplaceMask(g, spec, intent!);
       return;
     }
     _dropLiveGroup();
     _liveGroup = _openLive(intent!, spec, urgent: false);
+  }
+
+  /// [g] 的效果那一侧与 [spec] 对得上：蒙版提示那一侧也对得上就什么都不动，否则只换蒙版的会话（[_replaceMaskSlot]）。
+  /// 组的放法留着开会话时的那一个，蒙版提示的目标换成 [intent] 的（落笔时 `_strokeIntent` 取的是组的：不换的话这一笔
+  /// 按开会话时的那一个——比如那时蒙版提示关着——涂抹中视口变了重开时就没有蒙版的会话）。[spec] 用完（释放 / 交给新开的会话）
+  void _keepOrReplaceMask(_LiveGroup g, _LiveSpec spec, LiveBrushIntent intent) {
+    if (g.intent.mask?.local != intent.mask?.local) g.intent = g.intent.withMask(intent.mask);
+    if (_sameLiveKey(g.maskKey, spec.maskKey)) {
+      spec.dispose();
+      return;
+    }
+    spec.effect.dispose();
+    _replaceMaskSlot(g, spec);
+  }
+
+  /// 只换 [g] 蒙版提示那一侧的会话（7d 第二个会话）：蒙版 tile 到齐了 / 整图换了一张，效果那一侧的会话留着——开一次会话
+  /// 在界面线程上要几十毫秒，而这时它对得上。旧的关掉（还在开的开完就关），它在缓存里留着的检查点放开（新的开出来时
+  /// 留它自己的）
+  void _replaceMaskSlot(_LiveGroup g, _LiveSpec spec) {
+    final old = g.mask;
+    if (old != null) {
+      old.dropped = true;
+      old.ready?.cancel();
+      old.session.then((s) => s?.cancel(), onError: (Object _) {});
+      ref.read(renderCacheProvider).releaseEntryHold(_kMaskCkHold);
+    }
+    g.maskKey = spec.maskKey;
+    final m = spec.mask;
+    if (m == null) {
+      g.mask = null;
+      return;
+    }
+    final slot = g.mask = _LiveSlot.of(m);
+    slot.session = _beginLiveSlot(g, slot, spec, m);
+  }
+
+  /// 涂抹中这一笔蒙版提示那一侧的会话按整图（放大着）：画面上的蒙版提示切到整图（[_enterMaskWhole]）。会话还没定下来
+  /// 按什么（在核对 tile 的键）时由 [_beginLiveSlot] 定下来之后再来
+  void _maskWholeIfWholeSlot(_LiveGroup? g) {
+    final s = g?.mask;
+    if (s == null || !s.onBase || _strokeIntent == null || !identical(_liveGroup, g) || !_fineNow()) return;
+    _enterMaskWhole();
   }
 
   /// 落笔时：备好的会话对得上就用它，否则现在开一个（不排队）
@@ -3098,12 +3323,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     var g = _liveGroup;
     if (g != null && _sameLiveKey(g.key, spec.key)) {
-      spec.dispose();
+      _keepOrReplaceMask(g, spec, intent);
     } else {
       _dropLiveGroup(keepDisplay: keepDisplay);
       g = _liveGroup = _openLive(intent, spec, urgent: true);
     }
     g.hurry();
+    _maskWholeIfWholeSlot(g);
     return g;
   }
 
@@ -3167,12 +3393,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _LiveSlotSpec effect;
     final t = _fineNow() ? _target(coarse: false) : null;
     final m = intent.mask;
-    // 提前备：蒙版提示的 tile 还不是当前文档的时候先不备（蒙版那一侧的会话拿它们当底，没有的话第一帧要把各个 tile
-    // 整块画一遍）；它们到齐时会再来（[_settleMaskOn]）。这个局部调整还没有蒙版（预设画笔这一笔才新建）时不等
-    if (settledOnly && m != null && t != null && _hasMask(doc, m.local) && !_maskCurrent(t, m.local)) {
-      _specMiss = 'maskTiles';
-      return null;
-    }
+    // 提前备不等蒙版提示的 tile（7d 第二个会话）：蒙版那一侧的会话按 tile 还是按整图在下面定，按整图时不需要它们
     if (t != null) {
       final current = state.complete && identical(_tilesDoc, doc) && !_contentStale && _coarseLod == null;
       if (settledOnly && !current) {
@@ -3224,39 +3445,52 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       key.addAll(['base', src, hasPixels(src), lod, k]);
       effect = _LiveSlotSpec(src, lod, true, [_LiveTargetSpec(layer, null, img?.clone(), k)]);
     }
-    // 蒙版提示（7d）：目标与视口显示的蒙版提示相同——有 tile 时是可见的 tile（与效果的会话同一层），否则是整图。
-    // 交出去的图带着内容键（不是落笔前的文档的内容的，会话不拿它当底）
+    // 蒙版提示（7d）：目标与视口显示的蒙版提示相同——交出去的图带着内容键（不是落笔前的文档的内容的，会话不拿它当底）。
+    // 第二个会话：**可见的蒙版 tile 都有、都带键（这个局部调整的），蒙版提示又没有切到整图（[_maskWhole]）时按 tile**，开会话
+    // 时再核对这些键是不是这份文档的、有一个不是就改按整图（[_LiveSlotSpec.wholeAlt]，[_beginLiveSlot]）；**否则按整图**（长边
+    // ≤ 1024 px 的那一张，[maskBaseLodFor]：适应窗口时本来就是它）。原来放大时一律按 tile：刚选中、蒙版 tile 还在画的时候落笔，
+    // 会话第一帧要把 9 个 tile 整块画一遍（第二个会话开头量的 c）
+    final maskKey = <Object?>[];
     _LiveSlotSpec? mask;
     final src = ref.read(previewSourceProvider);
-    if (m != null && t != null) {
-      final mine = _maskTilesFor == m.local;
-      final targets = <_LiveTargetSpec>[];
-      key.addAll(['mask', m.local, t.lod]);
-      for (final id in t.visible) {
-        final k = mine ? _maskKeys[id] : null;
-        final img = k == null ? null : _maskTiles[id];
-        targets.add(_LiveTargetSpec(t.layer.rectOf(id), id, img?.clone(), img == null ? null : k));
-        key.addAll([id, img == null ? null : k]);
+    if (m != null) {
+      final tilesOk = t != null &&
+          !_maskWhole &&
+          _maskTilesFor == m.local &&
+          t.visible.isNotEmpty &&
+          t.visible.every((id) => _maskKeys.containsKey(id) && _maskTiles.containsKey(id));
+      _LiveSlotSpec? whole;
+      if (src != null) {
+        final lod = maskBaseLodFor(doc);
+        final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.maskView, lod).bounds;
+        final b = _maskBase;
+        final ok = b != null &&
+            b.local == m.local &&
+            b.key != null &&
+            b.image.width == layer.width &&
+            b.image.height == layer.height;
+        final k = ok ? b.key : null;
+        whole = _LiveSlotSpec(src, lod, true, [_LiveTargetSpec(layer, null, ok ? b.image.clone() : null, k)], maskLocal: m.local);
+        if (!tilesOk) maskKey.addAll(['maskWhole', m.local, hasPixels(src), lod, k]);
       }
-      mask = _LiveSlotSpec(t.src, t.lod, false, targets, maskLocal: m.local);
-    } else if (m != null && src != null) {
-      final lod = maskBaseLodFor(doc);
-      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.maskView, lod).bounds;
-      final b = _maskBase;
-      final ok = b != null &&
-          b.local == m.local &&
-          b.key != null &&
-          b.image.width == layer.width &&
-          b.image.height == layer.height;
-      final k = ok ? b.key : null;
-      key.addAll(['mask', m.local, hasPixels(src), lod, k]);
-      mask = _LiveSlotSpec(src, lod, true, [_LiveTargetSpec(layer, null, ok ? b.image.clone() : null, k)], maskLocal: m.local);
+      if (tilesOk) {
+        final targets = <_LiveTargetSpec>[];
+        maskKey.addAll(['maskTiles', m.local, t.lod]);
+        for (final id in t.visible) {
+          final k = _maskKeys[id]!;
+          targets.add(_LiveTargetSpec(t.layer.rectOf(id), id, _maskTiles[id]!.clone(), k));
+          maskKey.addAll([id, k]);
+        }
+        mask = _LiveSlotSpec(t.src, t.lod, false, targets, maskLocal: m.local, wholeAlt: whole);
+      } else {
+        mask = whole;
+      }
     }
-    return _LiveSpec(doc, key, shaders, effect, mask);
+    return _LiveSpec(doc, key, maskKey, shaders, effect, mask);
   }
 
   _LiveGroup _openLive(LiveBrushIntent intent, _LiveSpec spec, {required bool urgent}) {
-    final g = _LiveGroup(intent, spec.key, spec.doc);
+    final g = _LiveGroup(intent, spec.key, spec.maskKey, spec.doc);
     if (urgent) g.hurry();
     g.effect = _LiveSlot.of(spec.effect);
     g.effect.session = _beginLiveSlot(g, g.effect, spec, spec.effect);
@@ -3272,37 +3506,62 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveWork++;
     // 排在整图预览那一档：可见的一批先画完。落笔了（[_LiveGroup.hurry]）就不再等
     final ticket = _scheduler.begin(RenderLane.preview);
+    bool gone() => g.cancelled || slot.dropped || _disposed;
     try {
-      while (!g.urgent && !g.cancelled) {
+      while (!g.urgent && !gone()) {
         final wait = ticket.pause();
         if (wait == null) break;
         await Future.any([wait, g.hurried]);
       }
-      if (g.cancelled || _disposed) return null;
+      if (gone()) return null;
       if (g.urgent && _strokeIntent != null) {
         // 涂抹中才开的会话（刚平移完、刚选中就落笔、上一笔晋升完）：开会话的准备在界面线程上要几十到上百毫秒
         // （N = 500 的手机），先让显示这一笔第一帧笔迹的那一帧出去（7b 第五段：不等的话落笔 → 第一帧笔迹 30–210 ms）。
         // 最多等 [_kTraceFrameWait]：没有帧的时候（测试里不走帧、进了后台）不卡住
         await Future.any([SchedulerBinding.instance.endOfFrame, Future<void>.delayed(_kTraceFrameWait)]);
-        if (g.cancelled || _disposed) return null;
+        if (gone()) return null;
       }
-      _selEvent('open');
+      // 蒙版提示的 tile 目标（7d 第二个会话）：先核对它们的键是不是这份文档的（只算键、不渲染；手机上 2–4 ms）。有一个
+      // 不是（拖动 / 撤销之后还没重画的、换了内容的）就改按整图开：按 tile 开的话会话第一帧要把它整块画一遍
+      var use = s;
+      final alt = s.wholeAlt;
+      if (alt != null) {
+        final keys = await _executorFor(spec.shaders).tileKeys(
+          DocRenderRequest(
+            document: g.doc,
+            purpose: DocPurpose.maskView,
+            maskLocal: slot.maskLocal,
+            source: CanonicalSource(s.src, g.doc.source),
+            outputLod: s.lod,
+          ),
+          [for (final t in s.targets) t.id!],
+        );
+        if (gone()) return null;
+        if (!s.targets.every((t) => t.key != null && t.key == keys[t.id])) {
+          use = alt;
+          slot.onBase = true;
+          slot.ids = _LiveSlot._idsOf(alt);
+        }
+      }
+      // 涂抹中定下来按整图：画面上的蒙版提示切到整图
+      if (slot.isMask && use.whole) _maskWholeIfWholeSlot(g);
+      _selEvent(slot.isMask ? (use.whole ? 'open mask whole' : 'open mask tiles') : 'open');
       slot.pause = () => g.pauseOn(ticket);
       final session = await _executorFor(spec.shaders).beginLive(
         DocRenderRequest(
           document: g.doc,
           purpose: slot.isMask ? DocPurpose.maskView : DocPurpose.viewport,
           maskLocal: slot.maskLocal,
-          source: CanonicalSource(s.src, g.doc.source),
-          outputLod: s.lod,
-          isCancelled: () => g.cancelled || _disposed,
+          source: CanonicalSource(use.src, g.doc.source),
+          outputLod: use.lod,
+          isCancelled: gone,
           pause: () => slot.pause?.call(),
         ),
         apply: g.intent.placement.apply,
-        targets: [for (final t in s.targets) LiveTarget(t.rect, image: t.image, key: t.key)],
+        targets: [for (final t in use.targets) LiveTarget(t.rect, image: t.image, key: t.key)],
         retouchReach: g.intent.retouchReach,
       );
-      if (g.cancelled || _disposed) {
+      if (gone()) {
         session.cancel();
         return null;
       }
@@ -3358,7 +3617,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final g = _liveGroup;
     if (_disposed || g == null || g.cancelled || g.preparing) return;
     if (_strokeIntent != null || _promoting != null || _selBusy > 0) return;
-    final slots = [g.effect, ?g.mask];
+    final mask0 = g.mask;
+    final slots = [g.effect, ?mask0];
     if (slots.any((s) => s.ready == null)) return;
     if (!slots.any((s) => s.ready!.needsPrepare)) return;
     g.preparing = true;
@@ -3388,6 +3648,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         g.preparing = false;
         // 备的时候落笔了：这一笔在等它（画面上是笔迹）。没有新的点时自己补一帧，换成真实结果
         if (!_disposed && identical(_liveGroup, g) && _strokeIntent != null && !_strokeReal) _replayLive();
+        // 备的时候蒙版提示那一侧的会话换了（[_replaceMaskSlot]）：新的那一个开出来时这里还在忙，没有备上——再来一次
+        if (!_disposed && identical(_liveGroup, g) && !g.cancelled && !identical(g.mask, mask0)) {
+          scheduleMicrotask(_armCheckpoints);
+        }
       }
     }();
   }

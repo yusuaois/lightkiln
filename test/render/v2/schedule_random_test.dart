@@ -12,6 +12,8 @@
 //   第五、六个种子是修饰笔画的（第四个会话上半）：三步里两步是一笔实时的修饰笔画，仿制、历史画笔、修复、污点修复
 //   轮着（每个种子每种不少于 5 笔；历史画笔有时用文档里已有的快照，有时随这一笔写进一个取自更早的历史的快照；
 //   污点修复的源点两步之后才「搜回来」，这期间接着画下一笔）；第六个的源图像 RAW，像素在一笔修饰的中途挂上。
+//   第七、八个种子随机地开关蒙版提示、换显示哪个局部调整的（7d）；种子 16 也是，而且拖滑块那一步拖的是显示着蒙版提示的
+//   那个局部调整的强度（7d 第二个会话：拖动中改到了蒙版，蒙版提示只按整图显示，松手之后蒙版 tile 整批到齐再换上）。
 // 每一步之后随机地：不等（上一步还没渲染完就做下一步）、等一小会儿（渲染到一半）、或者等到全部静止。
 // 断言：
 //   ① 静止之后的画面（基层 + 视口里的 tile）与不带缓存的冷渲染**逐位相同**——被打断、过时的结果没有上屏，
@@ -97,7 +99,15 @@ void main() {
   /// [raw]：源图像 RAW——界面上拿着的是金字塔的第 1 层，全尺寸的像素到某一笔的中途才挂上（之前不能渲染全尺寸：
   /// 放大了也只有基层）
   /// [retouchSeed]：修饰笔画的种子（三步里两步是一笔实时的修饰笔画，四种工具轮着）
-  Future<void> session(int seed, {bool raw = false, bool retouchSeed = false, bool maskSeed = false}) async {
+  /// [maskDragSeed]（7d 第二个会话）：拖滑块的那一步拖的是显示着蒙版提示的那个局部调整的强度（改到它的蒙版：蒙版提示
+  /// 拖动中只按整图显示，松手之后蒙版 tile 整批到齐再换上）；没有显示蒙版提示时照旧拖曝光。不多取随机数
+  Future<void> session(
+    int seed, {
+    bool raw = false,
+    bool retouchSeed = false,
+    bool maskSeed = false,
+    bool maskDragSeed = false,
+  }) async {
     // 先跑一遍：进程里共用、不释放的东西（占位的 sampler 图……）不算泄漏
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
     warm.setDoc(start());
@@ -133,7 +143,7 @@ void main() {
     final rnd2 = math.Random(seed * 104729 + 7);
     // 蒙版提示的种子（7d）：随机地开关蒙版提示、换显示哪个局部调整的——再另用一个随机序列（别的种子不取它）
     final rnd3 = math.Random(seed * 15485863 + 11);
-    var maskToggles = 0, maskViewsChecked = 0;
+    var maskToggles = 0, maskViewsChecked = 0, maskDrags = 0;
     var zoom = 1.0;
     var center = const Offset(0.5, 0.5);
     var interrupted = 0, checked = 0, maxTiles = 0, lives = 0;
@@ -420,8 +430,18 @@ void main() {
         h.setDragging(true);
         final base = s.doc;
         var d = base;
+        // 拖动中改蒙版的种子：拖显示着蒙版提示的那个局部调整的强度
+        final ml = maskDragSeed ? h.state.maskLocal : null;
+        final mLocal = ml == null ? null : base.localById(ml);
+        final dragMask = mLocal != null && !mLocal.isPlaceholder;
+        if (dragMask) {
+          s.log.add('拖的是 ${ml!.value} 的强度');
+          maskDrags++;
+        }
         for (var k = 0, m = 3 + rnd.nextInt(4); k < m; k++) {
-          d = base.copyWith(develop: base.develop.copyWith(exposure: base.develop.exposure + 0.1 * (k + 1)));
+          d = dragMask
+              ? base.updateLocal(ml!, (l) => l.copyWith(amount: (l.amount - 0.12 * (k + 1)).clamp(0.05, 1.0)))
+              : base.copyWith(develop: base.develop.copyWith(exposure: base.develop.exposure + 0.1 * (k + 1)));
           h.setDoc(d);
           await Future<void>.delayed(Duration(milliseconds: rnd.nextInt(45)));
         }
@@ -455,6 +475,7 @@ void main() {
       expect(maskToggles, greaterThanOrEqualTo(8), reason: '种子 $seed：只开关了 $maskToggles 次蒙版提示');
       expect(maskViewsChecked, greaterThanOrEqualTo(3), reason: '种子 $seed：静止时只核对了 $maskViewsChecked 次蒙版提示');
     }
+    if (maskDragSeed) expect(maskDrags, greaterThanOrEqualTo(2), reason: '种子 $seed：只拖了 $maskDrags 次蒙版');
     if (retouchSeed) {
       for (final (name, n) in [('仿制', clones), ('历史画笔', histories), ('修复', heals), ('污点修复', spots)]) {
         expect(n, greaterThanOrEqualTo(5), reason: '种子 $seed：$name只画了 $n 笔');
@@ -479,7 +500,8 @@ void main() {
     // ignore: avoid_print
     print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（仿制 $clones 笔，历史画笔 $histories 笔，修复 $heals 笔，污点修复 $spots 笔：源点写回 $spotsResolved、搜不到 $spotsGone，'
         '源点搜回来之前接着做了 $spotsThenNext 步，写回时历史快照里也有它 $spotsInSnapshots 笔）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
-        '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；开关蒙版提示 $maskToggles 次、静止时核对蒙版提示 $maskViewsChecked 次；'
+        '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；开关蒙版提示 $maskToggles 次、静止时核对蒙版提示 $maskViewsChecked 次'
+        '${maskDragSeed ? '、拖动中改蒙版 $maskDrags 次' : ''}；'
         '没有晋升 ${LiveSession.debugUnpromoted - unpromoted0} 次'
         '${raw ? '；像素在一笔的中途挂上' : ''}），其中 $interrupted 步没等渲染完就接着做；核对了 $checked 次，'
         '画面上最多 $maxTiles 个 tile；'
@@ -517,6 +539,13 @@ void main() {
       await session(seed, maskSeed: true);
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
+
+  test('随机的编辑 / 缩放 / 平移，中途打断（种子 16，蒙版提示：随机地开关、换显示哪个局部调整的，拖滑块拖的是显示着的那个局部调整的强度、'
+      '拖动降层开）：静止后的画面和蒙版提示 ≡ 冷渲染，没有泄漏', () async {
+    ViewportRenderNotifier.dragCoarserTiles = true;
+    ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
+    await session(16, maskSeed: true, maskDragSeed: true);
+  }, timeout: const Timeout(Duration(minutes: 30)));
 
   test('随机的编辑 / 缩放 / 平移，中途打断（种子 6，修饰笔画，源图像 RAW：全尺寸的像素在一笔修饰的中途才挂上）：'
       '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
