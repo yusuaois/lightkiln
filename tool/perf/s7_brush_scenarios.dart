@@ -987,9 +987,14 @@ class _ReadyWatch {
   /// 「备好」成立之后又不成立了几次（会话重开）
   var flips = 0;
 
+  /// 7d 第二个会话：这期间「为什么还不算备好」（`debugNotReadyWhy`）每次变了的时刻和新的原因
+  final trail = <(int, String?)>[];
+
   void _tick() {
     if (stableAt != null) return;
     final now = _now();
+    final why = _notReadyWhy(vpn);
+    if (trail.isEmpty || trail.last.$2 != why) trail.add((now, why));
     if (vpn.debugLiveReady) {
       final start = _runStart ??= now;
       if (now - start >= 34000) stableAt = start;
@@ -1000,6 +1005,30 @@ class _ReadyWatch {
   }
 
   void stop() => _timer.cancel();
+}
+
+/// 7d 第二个会话：这时落笔为什么不算备好（`ViewportRenderNotifier.debugNotReadyWhy`；之前的产品代码没有：`?`）
+String? _notReadyWhy(ViewportRenderNotifier vpn) {
+  try {
+    final dynamic d = vpn;
+    return d.debugNotReadyWhy as String?;
+  } on NoSuchMethodError {
+    return '?';
+  }
+}
+
+/// 7d 第二个会话：正在用的效果 / 蒙版提示的会话一共整块画了几个目标（`LiveSession.debugFullTargets`，「还没有底图的
+/// 目标」）；之前的产品代码读不到蒙版那一个：null
+(int?, int?) _fullTargetsNow(ViewportRenderNotifier vpn) {
+  final e = vpn.debugLiveSession?.debugFullTargets;
+  int? m;
+  try {
+    final dynamic d = vpn;
+    m = (d.debugLiveMaskSession as LiveSession?)?.debugFullTargets;
+  } on NoSuchMethodError {
+    m = null;
+  }
+  return (e, m);
 }
 
 Future<Map<String, Object?>> _strokeOnce(
@@ -1059,9 +1088,14 @@ Future<Map<String, Object?>> _strokeOnce(
   final frameWork = <_FrameWork>[];
   var workPrev = _liveWorkNow(vpnF);
   Object? rectsPrev = vpnF.debugLiveSession?.debugLastRects;
+  // 7d 第二个会话：涂抹中两个会话整块画了几个目标（取每帧看到的最大值：会话是这一笔的）
+  int? fullEff, fullMask;
   _frameHook = (t) {
     recs.add((t, _hintMaxX(paint.painter, localX)));
     fb.add((t, _feedbackMaxX(paint.painter, localX)));
+    final (fe, fm) = _fullTargetsNow(vpnF);
+    if (fe != null) fullEff = math.max(fullEff ?? 0, fe);
+    if (fm != null) fullMask = math.max(fullMask ?? 0, fm);
     // 7d 开头的 a：这一帧两个会话各自的工作，效果那一侧这一次画了几块补丁（脏矩形碰到几个目标）
     final now = _liveWorkNow(vpnF);
     final rects = vpnF.debugLiveSession?.debugLastRects;
@@ -1089,6 +1123,7 @@ Future<Map<String, Object?>> _strokeOnce(
   final busyAtDown = vpn.debugBusy;
   // ignore: invalid_use_of_visible_for_testing_member
   final tasksAtDown = c.read(renderSchedulerProvider).debugActiveTasks;
+  final whyAtDown = _notReadyWhy(vpn);
   final synth = await _synthStroke(pos, n, pointer: pointer);
   final up = synth.up;
   // 松手那一刻画面上是不是真实结果（2026-12-08 起的口径）：抬笔事件已经派发（overlay 调过 `liveCommit`）。是 = 这一笔
@@ -1254,6 +1289,18 @@ Future<Map<String, Object?>> _strokeOnce(
     'maskSkips': vpn.debugMaskSkips - skips0,
     'maskShown': c.read(maskOverlayVisibleProvider),
     'perFrame': _frameWorkSummary(frameWork, synth.down, up),
+    // 7d 第二个会话：落笔时为什么不算备好；两个会话整块画了几个目标（效果、蒙版提示）；头几帧两侧的 pass 和界面线程上
+    // 提交它们用的时间；松手之后「为什么还不算备好」的变化（相对松手，ms）；落笔前后、松手之后视口的每一批
+    'notReadyAtDown': whyAtDown,
+    'fullTargets': [fullEff, fullMask],
+    'firstFrames': [
+      for (final f in frameWork.where((f) => f.t >= synth.down && (f.effect[0] > 0 || f.mask[0] > 0)).take(3))
+        '@${_r((f.t - synth.down) / 1000)} e${f.effect[1]}p/${_r(f.effect[3] / 1000)}ms '
+            'm${f.mask[1]}p/${_r(f.mask[3] / 1000)}ms',
+    ],
+    'notReadyTrail': [for (final (t, w) in nextReady?.trail ?? const <(int, String?)>[]) '$w@${_r((t - up) / 1000)}'],
+    'vpAroundDown': _vpBatches(synth.down - 1500000, synth.down + 500000),
+    'vpAfterUp': _vpBatches(up, nextReady?.stableAt ?? up + 1000000),
   };
 }
 
@@ -2318,6 +2365,9 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     if (hl != null && ml != null) behind.add(ml - hl);
   }
   final fs = frameStats(synth.down, synth.up);
+  // 7d 第二个会话：拖动中每一批（蒙版 tile、效果 tile 各一段）和整图的蒙版提示的时间线
+  final vp = _vpBatches(synth.down, synth.up + 300000);
+  final probe = _cfg['s7MaskProbe'] == true ? await _wholeMaskProbe(id, comp) : null;
   // 复原：删掉这个局部调整
   docs.apply((d) => d.removeLocal(id));
   _disarmTool(toolBefore);
@@ -2332,6 +2382,8 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     ..._dragTimeline(synth.down, synth.up, maskSize, maskTimes, tileTimes),
     'build_p90': fs['build_p90'], 'raster_p90': fs['raster_p90'], 'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'],
     'frames': fs['frames'],
+    'vp': vp,
+    'wholeMaskProbe': ?probe,
   };
 });
 
@@ -2418,6 +2470,148 @@ Map<String, Object?> _dragTimeline(int down, int up, (int, int)? maskSize, List<
     'maskSize': maskSize == null ? null : [maskSize.$1, maskSize.$2],
     'maskPassMs': maskPasses,
     'otherPasses': other.length, 'otherPassMP': _r(other.fold<int>(0, (a, e) => a + e.$4 * e.$5) / 1e6),
+  };
+}
+
+/// 视口的时间线（`debugSelEvents`）里 [from]..[to]（Timeline 微秒）的每一批可见的 tile 和每一次整图的蒙版提示。事件是
+/// 7d 第二个会话加的：`vb` 一批开始、`vbm` 这一批的蒙版提示 tile 画完、`vbe` 效果的 tile 画完、`vbx` 这一批结束；`mb0` /
+/// `mb1` 整图的蒙版提示开始画 / 换上。每一批一行：开始（相对 [from]，ms）、开始到第一个 pass、蒙版那一段（ms、画了几个 /
+/// 缓存里有几个 tile、pass 数）、效果那一段（同样）、收尾。基线的产品代码没有这些事件：全是空的
+Map<String, Object?> _vpBatches(int from, int to) {
+  final vpn = c.read(viewportRenderProvider.notifier);
+  final off = _now() - monotonicNow().inMicroseconds;
+  final ev = <(int, String)>[
+    for (final e in vpn.debugSelEvents)
+      if (e.$2.inMicroseconds + off >= from && e.$2.inMicroseconds + off <= to) (e.$2.inMicroseconds + off, e.$1),
+  ];
+  bool real(String what) => what != 'wait' && !what.startsWith('strokes');
+  int passesIn(int a, int b) => _passes.where((p) => p.$2 >= a && p.$2 < b && real(p.$1)).length;
+  int? firstPassIn(int a, int b) {
+    int? best;
+    for (final p in _passes) {
+      if (p.$2 >= a && p.$2 < b && real(p.$1) && (best == null || p.$2 < best)) best = p.$2;
+    }
+    return best;
+  }
+
+  String ms(int a, int b) => ((b - a) / 1000).toStringAsFixed(1);
+  String counts(String name) {
+    final r = RegExp(r'r=(\d+)').firstMatch(name)?.group(1), h = RegExp(r'h=(\d+)').firstMatch(name)?.group(1);
+    return 'r$r h$h';
+  }
+
+  final lines = <String>[];
+  final maskPart = <double>[], effectPart = <double>[], whole = <double>[];
+  int? b0, bm, be;
+  String? head, mName, eName;
+  for (final (t, name) in ev) {
+    final w = name.split(' ').first;
+    if (w == 'vb') {
+      b0 = t;
+      bm = be = null;
+      mName = eName = null;
+      head = name.substring(2).trim();
+    } else if (w == 'vbm' && b0 != null) {
+      bm = t;
+      mName = name;
+    } else if (w == 'vbe' && b0 != null) {
+      be = t;
+      eName = name;
+    } else if (w == 'vbx' && b0 != null) {
+      final s = b0, fp = firstPassIn(s, t);
+      final mEnd = bm ?? s;
+      final parts = <String>['@${ms(from, s)} [$head]', 'first ${fp == null ? '-' : ms(s, fp)}'];
+      if (bm != null) {
+        parts.add('mask ${ms(s, bm)} ${counts(mName!)} p${passesIn(s, bm)}');
+        maskPart.add((bm - s) / 1000);
+      }
+      if (be != null) {
+        parts.add('eff ${ms(mEnd, be)} ${counts(eName!)} p${passesIn(mEnd, be)}');
+        effectPart.add((be - mEnd) / 1000);
+      }
+      parts.add('end ${ms(be ?? mEnd, t)} p${passesIn(be ?? mEnd, t)}');
+      lines.add(parts.join(' | '));
+      b0 = null;
+    }
+  }
+  final wholes = <String>[];
+  int? m0;
+  for (final (t, name) in ev) {
+    final w = name.split(' ').first;
+    if (w == 'mb0') {
+      m0 = t;
+    } else if (w == 'mb1' && m0 != null) {
+      wholes.add('@${ms(from, m0)} ${ms(m0, t)} p${passesIn(m0, t)}');
+      whole.add((t - m0) / 1000);
+      m0 = null;
+    }
+  }
+  return {
+    'batches': lines, 'batchMaskMs_p50': _r(_pct(maskPart, .5)), 'batchEffectMs_p50': _r(_pct(effectPart, .5)),
+    'wholeMasks': wholes, 'wholeMaskMs_p50': _r(_pct(whole, .5)),
+  };
+}
+
+/// 整图的蒙版提示（`maskView`，长边 ≤ 1024 px 的那一层）把渐变平移 [k] 步、每步画一张要几个 pass、多久（读回 1×1 为止），
+/// 和可见的蒙版提示 tile 的内容键（`DocRenderExecutor.tileKeys`，不渲染）算一次在界面线程上要多久。用的是视口的缓存、
+/// 单独的执行器；在空闲时量（拖动之后），`"s7MaskProbe": true` 才量
+Future<Map<String, Object?>> _wholeMaskProbe(NodeId id, NodeId comp, {int k = 8}) async {
+  final shaders = c.read(shaderRegistryProvider).value;
+  final src = c.read(previewSourceProvider);
+  final d0 = c.read(documentProvider).doc;
+  final g = d0?.localById(id)?.components.whereType<LinearGradientComponent>().firstOrNull;
+  if (shaders == null || src == null || d0 == null || g == null) return {'error': 'not ready'};
+  final ex = DocRenderExecutor(shaders, cache: c.read(renderCacheProvider));
+  final tiles = c.read(viewportRenderProvider).tiles.keys.toList();
+  final fineLod = tiles.isEmpty ? null : tiles.map((t) => t.lod).reduce(math.min);
+  final visible = [for (final t in tiles) if (t.lod == fineLod) t];
+  final passes = <int>[], ms = <double>[], submitMs = <double>[], keysMs = <double>[];
+  for (var i = 1; i <= k; i++) {
+    final dx = 3.0 * i;
+    final d = d0.updateLocal(
+      id,
+      (l) => l.copyWith(components: [g.copyWith(start: g.start + Vec2(dx, 0), end: g.end + Vec2(dx, 0))]),
+    );
+    final p0 = _passes.length;
+    final sw = Stopwatch()..start();
+    final r = await ex.render(DocRenderRequest(
+      document: d,
+      purpose: DocPurpose.maskView,
+      maskLocal: id,
+      source: CanonicalSource(src, d.source),
+      outputLod: wholeImageLod(d, DocPurpose.maskView, 1024),
+      transient: true,
+    ));
+    submitMs.add(sw.elapsedMicroseconds / 1000);
+    final rec = ui.PictureRecorder();
+    ui.Canvas(rec).drawImageRect(r.image, const Rect.fromLTWH(0, 0, 1, 1), const Rect.fromLTWH(0, 0, 1, 1), Paint());
+    final pic = rec.endRecording();
+    final one = pic.toImageSync(1, 1);
+    await one.toByteData();
+    ms.add(sw.elapsedMicroseconds / 1000);
+    passes.add(_passes.skip(p0).where((p) => p.$1 != 'wait' && !p.$1.startsWith('strokes')).length);
+    one.dispose();
+    pic.dispose();
+    r.dispose();
+    if (visible.isNotEmpty) {
+      final kw = Stopwatch()..start();
+      await ex.tileKeys(
+        DocRenderRequest(
+          document: d,
+          purpose: DocPurpose.maskView,
+          maskLocal: id,
+          source: CanonicalSource(src, d.source),
+          outputLod: fineLod!,
+        ),
+        visible,
+      );
+      keysMs.add(kw.elapsedMicroseconds / 1000);
+    }
+    await frames(2);
+  }
+  return {
+    'passes': passes, 'ms': [for (final v in ms) _r(v)], 'submitMs': [for (final v in submitMs) _r(v)],
+    'ms_p50': _r(_pct(ms, .5)), 'tileKeysMs': [for (final v in keysMs) _r(v)], 'visibleTiles': visible.length,
   };
 }
 

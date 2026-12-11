@@ -55,7 +55,10 @@ import 'package:e4pix/main.dart' show E4pixApp;
 import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart' show debugPassTrace;
-import 'package:e4pix/render/graph/v2/doc_executor.dart' show LiveSession;
+import 'package:e4pix/render/graph/v2/doc_executor.dart'
+    show CanonicalSource, DocRenderExecutor, DocRenderRequest, LiveSession;
+import 'package:e4pix/render/graph/v2/doc_lod.dart' show wholeImageLod;
+import 'package:e4pix/render/graph/v2/doc_purposes.dart' show DocPurpose;
 import 'package:e4pix/render/tiles/tile_cache.dart' show CacheKind;
 import 'package:e4pix/render/tiles/tile_id.dart' show TileId, TileLayer;
 import 'package:image/image.dart' as img;
@@ -841,6 +844,12 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
   final sw = Stopwatch()..start();
   var lastTileChange = 0;
   final stopTileWatch = listenTiles(c, (_) => lastTileChange = _now());
+  // 7d 第二个会话：蒙版提示的 tile 换了的时刻（7d 之前没有这一项：不记）
+  final maskChanges = <int>[];
+  final stopMaskWatch = c.listen(viewportRenderProvider, (prev, next) {
+    final a = prev == null ? null : _maskTilesOf(prev), b = _maskTilesOf(next);
+    if (b != null && !identical(a, b)) maskChanges.add(_now());
+  });
   final tZoom = _now();
   tc.value = _zoomAbout(vp, s);
   final sharp = await waitFor(_hiResReady);
@@ -849,7 +858,11 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
   await frames(2);
   final sharpMs = sw.elapsedMilliseconds;
   await sleep(400);
+  stopMaskWatch.close();
   final sharpShown = sharpChange == 0 ? null : firstFrameDoneAfter(sharpChange);
+  // 7d 第二个会话：放大之后的那几批（蒙版提示 tile、效果 tile 各一段）和整图的蒙版提示
+  final batches = _vpBatches(tZoom, _now());
+  final maskShown = [for (final t in maskChanges) firstFrameDoneAfter(t)];
   final sw2 = Stopwatch()..start();
   while (sw2.elapsedMilliseconds < 3000) {
     final t = sw2.elapsedMilliseconds / 1000;
@@ -860,8 +873,22 @@ Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () as
   }
   return {'zoom': _r(s), 'firstZoomIncludesHiResSource': true, 'zoomToHiResLevelMs': sharp, 'zoomToSharpFrameMs': sharpMs,
     'viewport': viewportPerf(c),
-    'zoomToSharpOnScreenMs': sharpShown == null ? null : ((sharpShown - tZoom) / 1000).round(), 'hiResLevels': tileState(c).levels, 'hiResTiles': tileState(c).tiles.length};
+    'zoomToSharpOnScreenMs': sharpShown == null ? null : ((sharpShown - tZoom) / 1000).round(), 'hiResLevels': tileState(c).levels, 'hiResTiles': tileState(c).tiles.length,
+    // 7d 第二个会话：放大 → 蒙版提示的 tile 每次换上的那一帧上屏（ms）、最后那一刻有几个
+    'zoomToMaskTilesOnScreenMs': [for (final t in maskShown) t == null ? null : ((t - tZoom) / 1000).round()],
+    'maskTiles': _maskTilesOf(c.read(viewportRenderProvider))?.length,
+    'vp': batches};
 });
+
+/// 视口状态里蒙版提示的 tile（7d 起有；之前的产品代码没有这个字段：null）
+Map<Object?, Object?>? _maskTilesOf(ViewportRenderState s) {
+  final dynamic d = s;
+  try {
+    return d.maskTiles as Map<Object?, Object?>;
+  } on NoSuchMethodError {
+    return null;
+  }
+}
 
 /// 120 Hz 合成触摸事件画一笔（压力递增）。返回每个事件的延迟（事件时间 → 包含它的帧上屏）
 Future<Map<String, Object?>> s3Stroke() => _stroke('3_1to1_draw_stroke_2s_120hz', 0, _preStrokeWaitMs);
