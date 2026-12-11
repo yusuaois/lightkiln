@@ -2252,7 +2252,11 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
           img,
           Rect.fromLTWH(0, row, img.width.toDouble(), 1),
           Rect.fromLTWH(r.left * sw, 0, r.width * sw, 1),
-          Paint()..filterQuality = FilterQuality.low,
+          // 换掉下面的（与画面一样每个像素只由一张图定）：混合的话 tile 透明度不到 1 的地方会透出下面那张（被盖住的
+          // 整图没有跟着更新），50% 的位置一直在拖动之前那里
+          Paint()
+            ..filterQuality = FilterQuality.low
+            ..blendMode = BlendMode.src,
         );
       }
       final pic = rec.endRecording();
