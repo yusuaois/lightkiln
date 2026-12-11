@@ -1144,6 +1144,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final ticket = _scheduler.begin(RenderLane.visible);
     final viewGen = _viewGen, docGen = _docGen;
     final dragging = ref.read(isUserDraggingSliderProvider);
+    if (debugRecordSelEvents) _selEvent('vb lod=${t.lod} drag=${dragging ? 1 : 0}');
     // 上一批被文档的变化打断了：这一批画完（像拖滑块途中那样），画面才换得上去
     final protected = _protectNext;
     final visible = t.visible;
@@ -1217,6 +1218,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           shownAnyway: () => !_disposed && viewGen == _viewGen && !_staleCoarse(coarse) && (dragging || protected),
           stats: maskStats,
         );
+        if (debugRecordSelEvents) _selEvent('vbm r=${maskStats.rendered} h=${maskStats.hits}');
       } else if (mask != null && _maskTilesFor == mask) {
         // 没有可显示的蒙版了（组件全关……）：不留旧的形状
         _dropMaskTiles();
@@ -1251,6 +1253,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         together: () => atomic ??= replaces(),
         stats: stats,
       );
+      if (debugRecordSelEvents) _selEvent('vbe r=${stats.rendered} h=${stats.hits}');
       _protectNext = false;
       // 补画新露出来的 tile 的一批（不是替换、不是拖动途中）：记下每个 tile 的耗时备查
       if (atomic == false && !dragging && viewGen == _viewGen) _noteFillCost(stats);
@@ -1292,6 +1295,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (!_disposed && _contentStale) _evictNow();
     } finally {
       ticket.end();
+      _selEvent('vbx');
       _rendering = false;
       if (identical(_batch, batch)) _batch = null;
       batch.complete();
@@ -1897,6 +1901,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     try {
       await ticket.turn();
       if (_disposed || gen != _maskGen) return;
+      if (debugRecordSelEvents) _selEvent('mb0 hidden=${hidden ? 1 : 0}');
       final r = await _executorFor(shaders).render(
         DocRenderRequest(
           document: doc,
@@ -1915,6 +1920,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _maskBase = (image: r.image, key: r.contentKey, local: local, doc: doc);
       if (old != null) _disposeLater(old.image);
       _set();
+      _selEvent('mb1');
       // 适应窗口：蒙版那一侧的会话拿它当底
       if (!_fineNow()) _armLive();
     } on DocRenderCancelled {
@@ -2213,6 +2219,30 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
 
   /// 测试、性能脚本：正在用的 / 备好的效果会话
   LiveSession? get debugLiveSession => _liveGroup?.effect.ready;
+
+  /// 性能脚本：正在用的 / 备好的蒙版提示的会话
+  LiveSession? get debugLiveMaskSession => _liveGroup?.mask?.ready;
+
+  /// [_liveSpec] 上一次为什么没有给出（提前备的时候画面还没稳定下来的是哪一样）
+  String? _specMiss;
+
+  /// 性能脚本：这时落笔为什么不算备好（[debugLiveReady] 成立时为 null）：`stroke`（正在画）、`promoting`（上一笔在
+  /// 晋升）、`noGroup <原因>`（没有备好的会话，原因是 [_liveSpec] 上一次没给的那一样）、`effect` / `mask` 加 `opening`
+  /// （会话还在开）或 `notReady`（开好了，`readyToStart` 不成立）
+  String? get debugNotReadyWhy {
+    if (_strokeIntent != null) return 'stroke';
+    if (_promoting != null) return 'promoting';
+    final g = _liveGroup;
+    if (g == null) return 'noGroup ${_specMiss ?? '-'}';
+    String? of(_LiveSlot? s, String name) {
+      if (s == null) return null;
+      final r = s.ready;
+      if (r == null) return '$name opening';
+      return r.readyToStart ? null : '$name notReady';
+    }
+
+    return of(g.effect, 'effect') ?? of(g.mask, 'mask');
+  }
 
   /// 画笔工具现在指着哪里（局部调整的 overlay 在它的放法、蒙版提示的那张图变了的时候报；没有画笔工具时报 null）。
   /// 这里趁空闲把实时会话备好。可以反复调用：指的地方没变就什么都不做。[owner]：谁报的（见 [liveDisarm]）
@@ -3121,8 +3151,15 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final doc = ref.read(debouncedDocumentProvider);
     final shaders = ref.read(shaderRegistryProvider).value;
     // 只出笔迹的一笔（污点修复）不开会话
-    if (doc == null || shaders == null || _comparing() || intent.traceOnly) return null;
-    if (settledOnly && ref.read(isUserDraggingSliderProvider)) return null;
+    _specMiss = null;
+    if (doc == null || shaders == null || _comparing() || intent.traceOnly) {
+      _specMiss = 'cannot';
+      return null;
+    }
+    if (settledOnly && ref.read(isUserDraggingSliderProvider)) {
+      _specMiss = 'dragging';
+      return null;
+    }
     final key = <Object?>[doc, intent.placement.key];
     // 源图有没有全尺寸的像素：像素挂在同一张图上（句柄、源图身份都不变），而会话的检查点、每帧的补丁是按开它时的
     // 状态算的——像素到了要按有像素另开（否则涂抹中的画面还是没有像素时的，松手时也不能晋升，`LiveSession.commit`）
@@ -3132,10 +3169,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final m = intent.mask;
     // 提前备：蒙版提示的 tile 还不是当前文档的时候先不备（蒙版那一侧的会话拿它们当底，没有的话第一帧要把各个 tile
     // 整块画一遍）；它们到齐时会再来（[_settleMaskOn]）。这个局部调整还没有蒙版（预设画笔这一笔才新建）时不等
-    if (settledOnly && m != null && t != null && _hasMask(doc, m.local) && !_maskCurrent(t, m.local)) return null;
+    if (settledOnly && m != null && t != null && _hasMask(doc, m.local) && !_maskCurrent(t, m.local)) {
+      _specMiss = 'maskTiles';
+      return null;
+    }
     if (t != null) {
       final current = state.complete && identical(_tilesDoc, doc) && !_contentStale && _coarseLod == null;
-      if (settledOnly && !current) return null;
+      if (settledOnly && !current) {
+        _specMiss = 'tiles';
+        return null;
+      }
       final targets = <_LiveTargetSpec>[];
       key.addAll(['tiles', t.src, hasPixels(t.src), t.lod]);
       for (final id in t.visible) {
@@ -3149,7 +3192,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       effect = _LiveSlotSpec(t.src, t.lod, false, targets);
     } else {
       final src = ref.read(previewSourceProvider);
-      if (src == null || _baseUsers == 0) return null;
+      if (src == null || _baseUsers == 0) {
+        _specMiss = 'noBase';
+        return null;
+      }
       final lod = baseLodFor(doc, dragging: false);
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, lod).bounds;
       ui.Image? img;
@@ -3166,9 +3212,15 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         img = base;
         k = _baseKey;
         // 提前备：等基层是当前文档的再备（否则备出来的会话第一帧要整块画，基层到了又要重备）
-        if (settledOnly && !identical(state.baseDoc, doc)) return null;
+        if (settledOnly && !identical(state.baseDoc, doc)) {
+          _specMiss = 'baseDoc';
+          return null;
+        }
       }
-      if (settledOnly && img == null) return null;
+      if (settledOnly && img == null) {
+        _specMiss = 'baseImage';
+        return null;
+      }
       key.addAll(['base', src, hasPixels(src), lod, k]);
       effect = _LiveSlotSpec(src, lod, true, [_LiveTargetSpec(layer, null, img?.clone(), k)]);
     }
