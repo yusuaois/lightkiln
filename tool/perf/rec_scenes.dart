@@ -24,6 +24,9 @@ class _Rec {
 
   /// 涂抹中每隔多少毫秒截一张
   int everyMs = 250;
+
+  /// 截整个窗口（提示条、设置页在预览区外面），不截不带标记的那一份
+  bool fullWindow = false;
   final events = <Map<String, Object?>>[];
   final _shots = <({String label, int t, String state, Future<_Shot?> marked, Future<_Shot?> clean})>[];
   final _due = <(int, String)>[];
@@ -43,14 +46,20 @@ class _Rec {
   void event(String e) => events.add({'t': ms(_now()), 'e': e});
 
   void shot(String label) {
-    final r = _viewerGlobalRect();
+    final r = fullWindow ? Offset.zero & WidgetsBinding.instance.renderViews.first.size : _viewerGlobalRect();
     if (r == null) return;
     final t = _now();
     Future<_Shot?> safe(Future<_Shot?> Function() f) => f().catchError((Object e) {
       event('shot failed: $e');
       return null;
     });
-    _shots.add((label: label, t: t, state: state, marked: safe(() => _recGrab(r, 0.5)), clean: safe(() => _recGrabClean(r, 0.5))));
+    _shots.add((
+      label: label,
+      t: t,
+      state: state,
+      marked: safe(() => _recGrab(r, 0.5)),
+      clean: fullWindow ? Future<_Shot?>.value() : safe(() => _recGrabClean(r, 0.5)),
+    ));
   }
 
   void pointer(String phase, Offset pos) {
@@ -310,7 +319,7 @@ class _RecMarkPainter extends CustomPainter {
 }
 
 /// 录一段：[body] 做输入；之前摆好的由调用方做
-Future<void> _recScene(String name, Future<void> Function() body, {int everyMs = 250}) async {
+Future<void> _recScene(String name, Future<void> Function() body, {int everyMs = 250, bool fullWindow = false}) async {
   if (!_recHookInstalled) {
     _recHookInstalled = true;
     SchedulerBinding.instance.addPersistentFrameCallback((_) => _rec?.onFrame(_now()));
@@ -333,7 +342,9 @@ Future<void> _recScene(String name, Future<void> Function() body, {int everyMs =
     await waitFor(() => go.existsSync(), timeoutMs: 30000);
     await sleep(600);
   }
-  final r = _rec = _Rec(name)..everyMs = everyMs;
+  final r = _rec = _Rec(name)
+    ..everyMs = everyMs
+    ..fullWindow = fullWindow;
   r.event('start');
   try {
     await body();
@@ -451,8 +462,257 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           await sleep(800);
           await s7Stroke(S7Tool.spotHeal, seconds: 0.6, span: 0.2, suffix: '_rec');
         });
+      // 7e：第一次用笔（这一份的偏好是默认的：关、没提示过）：笔在画面上方悬停，出提示条；之后打开设置页看开关
+      case 'e1':
+        await _recScene(name, () async {
+          final r = _viewerGlobalRect()!;
+          _rec?.shot('pre-pen');
+          _rec?.event('pen hover');
+          await _recPenHover(r.center + const Offset(-80, -20), r.center + const Offset(40, 10), ms: 900);
+          for (final (wait, label) in const [(300, 'pen+300ms'), (700, 'pen+1000ms'), (1500, 'pen+2500ms')]) {
+            await sleep(wait);
+            _rec?.shot(label);
+          }
+          final ctx = _anyContextUnderNavigator();
+          if (ctx == null || !ctx.mounted) return;
+          _rec?.event('open settings');
+          unawaited(Navigator.of(ctx).push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen())));
+          await sleep(900);
+          await _recReveal(const ValueKey('settingsStylusMode'));
+          await sleep(700);
+          _rec?.shot('settings');
+          await sleep(2000);
+          if (ctx.mounted) Navigator.of(ctx).pop();
+          await sleep(800);
+        }, fullWindow: true);
+      // 7e：笔模式开（`"s7Stylus": true`）、局部画笔、1:1：手指单指平移、双指缩放、双击复位，都不出笔画；笔落下即画
+      case 'e2':
+        await recenter();
+        final arm = await _armTool(S7Tool.local);
+        if (arm == null) break;
+        await sleep(1200);
+        await _recScene(name, () async {
+          final r = arm.area;
+          _rec?.event('finger pan');
+          await _recTouchDrag(r.center, const Offset(-140, -60), steps: 40);
+          await sleep(1200);
+          _rec?.event('pinch');
+          await _recPinch(r.center, 160);
+          await sleep(1200);
+          _rec?.event('double tap');
+          await _recDoubleTap(r.center);
+          await sleep(1500);
+          _rec?.event('pen stroke');
+          final c0 = r.center;
+          await _synthStroke((i) => c0 + Offset(-120 + 8.0 * i, 20 * math.sin(i / 5)), 30, pointer: 95);
+          await sleep(1500);
+        }, everyMs: 200);
+        _disarmTool(arm.toolBefore);
+      // 7e：先落的手掌（笔模式开、局部画笔、1:1）：手指按下拖动画面 → 笔悬停，画面退回；手掌还按着时笔画一笔；手掌抬起、
+      // 0.3 s 没有笔的事件之后手指又能平移
+      case 'e3':
+        await recenter();
+        final arm = await _armTool(S7Tool.local);
+        if (arm == null) break;
+        await sleep(1200);
+        await _recScene(name, () async {
+          final r = arm.area;
+          final palm = ++_recTouchId;
+          var at = r.bottomRight - const Offset(60, 60);
+          _rec?.event('palm down');
+          _recSend(PointerDownEvent(pointer: palm, device: palm, kind: PointerDeviceKind.touch, position: at, timeStamp: _ts()));
+          _rec?.pointer('down', at);
+          Future<void> palmMoves(int n) async {
+            for (var i = 0; i < n; i++) {
+              await sleep(8);
+              const d = Offset(-3, -2);
+              at += d;
+              _recSend(PointerMoveEvent(
+                  pointer: palm, device: palm, kind: PointerDeviceKind.touch, position: at, delta: d, timeStamp: _ts()));
+              _rec?.pointer('move', at);
+            }
+          }
+
+          await palmMoves(40);
+          await sleep(700);
+          _rec?.event('pen hover');
+          await _recPenHover(r.center - const Offset(80, 30), r.center - const Offset(40, 20), ms: 500);
+          await sleep(800);
+          _rec?.event('pen stroke, palm still down');
+          final c0 = r.center;
+          await _synthStroke((i) => c0 + Offset(-100 + 7.0 * i, 15 * math.sin(i / 4)), 28, pointer: 96);
+          await sleep(400);
+          _rec?.event('palm moves again');
+          await palmMoves(20);
+          await sleep(400);
+          _rec?.event('palm up');
+          _recSend(PointerUpEvent(pointer: palm, device: palm, kind: PointerDeviceKind.touch, position: at, timeStamp: _ts()));
+          _rec?.pointer('up', at);
+          await sleep(900);
+          _rec?.event('finger pan');
+          await _recTouchDrag(r.center, const Offset(-120, -40), steps: 30);
+          await sleep(1500);
+        }, everyMs: 150);
+        _disarmTool(arm.toolBefore);
+      // 7e：画到一半离开应用（手机；主机用注入程序按住画一段，按 Home / 拉下通知栏，回来）：这一笔按已有的点留下，回来之后
+      // 这个指针再动不接着画。这里只记真实的指针、生命周期和提交下来的笔
+      case 'e4' || 'e5':
+        if (!Platform.isAndroid) break;
+        await recenter();
+        final arm = await _armTool(S7Tool.local);
+        if (arm == null) break;
+        final local = arm.local!;
+        final before = _localStrokes(c.read(documentProvider).doc, local);
+        await sleep(1200);
+        final watch = _RecSysWatch();
+        await _recScene(name, () async {
+          final r = arm.area;
+          final dpr = WidgetsBinding.instance.renderViews.first.flutterView.devicePixelRatio;
+          final at = Offset(r.left + r.width * 0.25, r.center.dy);
+          watch.start();
+          File('$_work/rec_at_$name').writeAsStringSync('${(at.dx * dpr).round()} ${(at.dy * dpr).round()}');
+          await waitFor(() => File('$_work/rec_done_$name').existsSync(), timeoutMs: 60000);
+          await sleep(1000);
+          watch.stop();
+        });
+        final strokes = [
+          for (final b in c.read(documentProvider).doc?.localById(local)?.components.whereType<BrushComponent>() ??
+              const <BrushComponent>[])
+            ...b.strokes,
+        ];
+        out({
+          'rec': name,
+          'strokesBefore': before,
+          'strokesAfter': strokes.length,
+          'lastStrokePoints': strokes.isEmpty ? null : strokes.last.points.length,
+        });
+        _disarmTool(arm.toolBefore);
     }
     await sleep(1500);
   }
   _recPointer = null;
+}
+
+// ── 7e 的合成输入：触摸、笔的悬停（[_synthStroke] 发的是画笔场景的笔画，种类跟着 `"s7Stylus"`）──
+
+int _recTouchId = 300;
+
+Duration _ts() => Duration(microseconds: _now());
+
+void _recSend(PointerEvent e) => GestureBinding.instance.handlePointerEvent(e);
+
+/// 笔在 [from] 进入感应范围，悬停着移到 [to]（[ms] 毫秒，60 Hz）；不发离开（笔离开感应范围时系统不给事件）
+Future<void> _recPenHover(Offset from, Offset to, {int ms = 600}) async {
+  final id = ++_recTouchId;
+  _recSend(PointerAddedEvent(pointer: id, device: id, kind: PointerDeviceKind.stylus, position: from, timeStamp: _ts()));
+  final n = math.max(1, ms ~/ 16);
+  for (var i = 0; i <= n; i++) {
+    final pos = Offset.lerp(from, to, i / n)!;
+    _recSend(PointerHoverEvent(pointer: id, device: id, kind: PointerDeviceKind.stylus, position: pos, timeStamp: _ts()));
+    _rec?.pointer('move', pos);
+    await sleep(16);
+  }
+}
+
+/// 一根手指从 [from] 拖 [delta]（[steps] 步、120 Hz），抬起
+Future<void> _recTouchDrag(Offset from, Offset delta, {int steps = 30}) async {
+  final id = ++_recTouchId;
+  _recSend(PointerDownEvent(pointer: id, device: id, kind: PointerDeviceKind.touch, position: from, timeStamp: _ts()));
+  _rec?.pointer('down', from);
+  var prev = from;
+  for (var i = 1; i <= steps; i++) {
+    await sleep(8);
+    final pos = from + delta * (i / steps);
+    _recSend(PointerMoveEvent(
+        pointer: id, device: id, kind: PointerDeviceKind.touch, position: pos, delta: pos - prev, timeStamp: _ts()));
+    _rec?.pointer('move', pos);
+    prev = pos;
+  }
+  _recSend(PointerUpEvent(pointer: id, device: id, kind: PointerDeviceKind.touch, position: prev, timeStamp: _ts()));
+  _rec?.pointer('up', prev);
+}
+
+/// 两根手指在 [center] 两边落下，向外张开 [spread]（逻辑像素），抬起
+Future<void> _recPinch(Offset center, double spread, {int steps = 40}) async {
+  final a = ++_recTouchId, b = ++_recTouchId;
+  var pa = center - const Offset(40, 0), pb = center + const Offset(40, 0);
+  _recSend(PointerDownEvent(pointer: a, device: a, kind: PointerDeviceKind.touch, position: pa, timeStamp: _ts()));
+  _recSend(PointerDownEvent(pointer: b, device: b, kind: PointerDeviceKind.touch, position: pb, timeStamp: _ts()));
+  _rec?.pointer('down', pa);
+  final d = Offset(spread / 2 / steps, 0);
+  for (var i = 0; i < steps; i++) {
+    await sleep(8);
+    pa -= d;
+    pb += d;
+    _recSend(PointerMoveEvent(pointer: a, device: a, kind: PointerDeviceKind.touch, position: pa, delta: -d, timeStamp: _ts()));
+    _recSend(PointerMoveEvent(pointer: b, device: b, kind: PointerDeviceKind.touch, position: pb, delta: d, timeStamp: _ts()));
+    _rec?.pointer('move', pa);
+  }
+  _recSend(PointerUpEvent(pointer: a, device: a, kind: PointerDeviceKind.touch, position: pa, timeStamp: _ts()));
+  _recSend(PointerUpEvent(pointer: b, device: b, kind: PointerDeviceKind.touch, position: pb, timeStamp: _ts()));
+  _rec?.pointer('up', pa);
+}
+
+/// 一根手指在 [at] 双击（两下隔 80 ms）
+Future<void> _recDoubleTap(Offset at) async {
+  for (var k = 0; k < 2; k++) {
+    final id = ++_recTouchId;
+    final pos = at + Offset(2.0 * k, 0);
+    _recSend(PointerDownEvent(pointer: id, device: id, kind: PointerDeviceKind.touch, position: pos, timeStamp: _ts()));
+    _rec?.pointer('down', pos);
+    await sleep(40);
+    _recSend(PointerUpEvent(pointer: id, device: id, kind: PointerDeviceKind.touch, position: pos, timeStamp: _ts()));
+    _rec?.pointer('up', pos);
+    if (k == 0) await sleep(80);
+  }
+}
+
+/// 把带 [key] 的控件滚到看得见的地方（设置页里的一行）
+Future<void> _recReveal(Key key) async {
+  BuildContext? found;
+  void visit(Element e) {
+    if (found != null) return;
+    if (e.widget.key == key) {
+      found = e;
+      return;
+    }
+    e.visitChildren(visit);
+  }
+
+  WidgetsBinding.instance.rootElement?.visitChildren(visit);
+  final ctx = found;
+  if (ctx != null && ctx.mounted) await Scrollable.ensureVisible(ctx, alignment: 0.5);
+}
+
+/// 录屏里主机注入的真实指针和生命周期：给标记，记进时间线
+class _RecSysWatch with WidgetsBindingObserver {
+  void start() {
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_route);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void stop() {
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_route);
+    WidgetsBinding.instance.removeObserver(this);
+  }
+
+  void _route(PointerEvent e) {
+    if (e.kind != PointerDeviceKind.touch && e.kind != PointerDeviceKind.stylus) return;
+    switch (e) {
+      case PointerDownEvent():
+        _rec?.pointer('down', e.position);
+        _rec?.event('pointer down ${e.pointer}');
+      case PointerMoveEvent():
+        _rec?.pointer('move', e.position);
+      case PointerUpEvent():
+        _rec?.pointer('up', e.position);
+        _rec?.event('pointer up ${e.pointer}');
+      case PointerCancelEvent():
+        _rec?.event('pointer cancel ${e.pointer}');
+      default:
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _rec?.event('lifecycle ${state.name}');
 }

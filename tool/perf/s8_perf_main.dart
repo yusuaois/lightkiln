@@ -66,6 +66,7 @@ import 'package:image/image.dart' as img;
 import 'package:e4pix/utils/monotonic.dart';
 import 'package:e4pix/retouch/retouch_overlay.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
+import 'package:e4pix/screens/settings_screen.dart';
 import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
 import 'package:e4pix/state/providers.dart';
