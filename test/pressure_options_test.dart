@@ -1,0 +1,310 @@
+// 压感的选项（这台设备的设置）和它们在界面上的出现。
+//   ① 一笔的映射：只有笔的笔画写选项；两个开关都关就是 none；关着的那一项不记它的最小值；污点修复那样不用流量的
+//      笔画只有大小；γ = 1 写成 linear；
+//   ② 灵敏度滑块 ↔ γ：0 是线性，+0.5 是 0.5（默认），两端 0.25 / 4；
+//   ③ 选项写进偏好，重新读回来一样；读回来之前改过的不被旧值盖掉；偏好里的坏值钳住 / 按默认；
+//   ④「收到过笔」：每次运行第一次收到笔的悬停 / 落下时记，与触控笔模式提示过没有无关；手指、鼠标不算；
+//   ⑤ 第一次用笔的提示条带着「压感的选项在画笔设置里」；
+//   ⑥ 画笔面板里的控件：没收到过笔时不显示，收到过才显示；开着哪一项才有灵敏度和它的最小值；Windows 上有
+//      「未经真机验证」的注明，别的平台没有；不用流量的工具没有流量那两项；
+//   ⑦ 局部画笔的面板、修饰工具的面板都有这一组控件，改的是同一套选项。
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/retouch/retouch_section.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/app/stylus_mode_guard.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
+import 'package:e4pix/widgets/develop/sections/local/pressure_controls.dart';
+
+final _controls = find.byKey(const ValueKey('pressureControls'));
+final _sizeSwitch = find.byKey(const ValueKey('pressureSize'));
+final _flowSwitch = find.byKey(const ValueKey('pressureFlow'));
+final _sensitivity = find.byKey(const ValueKey('pressureSensitivity'));
+final _minSize = find.byKey(const ValueKey('pressureMinSize'));
+final _minFlow = find.byKey(const ValueKey('pressureMinFlow'));
+final _windowsNote = find.byKey(const ValueKey('pressureWindowsUnverified'));
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 5; i++) {
+    await tester.pump();
+  }
+}
+
+Widget _panel(ProviderContainer c, Widget child) => UncontrolledProviderScope(
+  container: c,
+  child: MaterialApp(
+    home: StylusModeGuard(
+      child: Scaffold(body: SingleChildScrollView(child: child)),
+    ),
+  ),
+);
+
+/// 笔在画面上方悬停一下（第一次用笔）
+Future<void> _penHover(WidgetTester tester) async {
+  final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
+  await pen.addPointer(location: const Offset(40, 40));
+  await pen.moveTo(const Offset(44, 42));
+  await _settle(tester);
+  await pen.removePointer();
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('① 一笔的映射', () {
+    const off = PressureOptions();
+    expect(off.mappingFor(pen: true), PressureMapping.none);
+    expect(off.mappingFor(pen: false), PressureMapping.none);
+
+    const both = PressureOptions(size: true, flow: true, gamma: 0.5, minSize: 0.3, minFlow: 0.15);
+    expect(both.mappingFor(pen: false), PressureMapping.none, reason: '手指、鼠标的笔画不写选项');
+    expect(
+      both.mappingFor(pen: true),
+      const PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: 0.3, minFlow: 0.15),
+    );
+    expect(
+      both.mappingFor(pen: true, allowFlow: false),
+      const PressureMapping(size: true, curve: 'gamma:0.5', minSize: 0.3),
+      reason: '不用流量的笔画：流量关着，最小流量不记',
+    );
+    expect(
+      both.copyWith(size: false).mappingFor(pen: true),
+      const PressureMapping(flow: true, curve: 'gamma:0.5', minFlow: 0.15),
+      reason: '大小关着：最小大小留缺省',
+    );
+    expect(both.copyWith(size: false).mappingFor(pen: true, allowFlow: false), PressureMapping.none);
+    expect(both.copyWith(gamma: 1).mappingFor(pen: true).curve, 'linear');
+    // 默认值
+    expect((off.size, off.flow, off.gamma, off.minSize, off.minFlow), (false, false, 0.5, 0.2, 0.1));
+  });
+
+  test('② 灵敏度滑块 ↔ γ', () {
+    expect(pressureGammaFromSlider(0), 1.0);
+    expect(pressureGammaFromSlider(0.5), 0.5);
+    expect(pressureGammaFromSlider(1), 0.25);
+    expect(pressureGammaFromSlider(-1), 4.0);
+    expect(pressureGammaFromSlider(7), 0.25);
+    expect(pressureGammaToSlider(0.5), closeTo(0.5, 1e-12));
+    expect(pressureGammaToSlider(kPressureGammaDefault), closeTo(0.5, 1e-12));
+    for (var s = -1.0; s <= 1.0; s += 0.125) {
+      expect(pressureGammaToSlider(pressureGammaFromSlider(s)), closeTo(s, 2e-3));
+    }
+    expect(pressureGammaToSlider(100), -1.0);
+    expect(pressureGammaToSlider(0.001), 1.0);
+  });
+
+  test('③ 选项写进偏好，重新读回来一样；读回来之前改过的不被旧值盖掉；坏值钳住', () async {
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final n = c.read(pressureOptionsProvider.notifier);
+    await n.loaded;
+    expect(c.read(pressureOptionsProvider), const PressureOptions());
+    await n.setSize(true);
+    await n.setGamma(0.354);
+    await n.setMinSize(0.35);
+    await n.setMinFlow(0.07);
+    final p = await SharedPreferences.getInstance();
+    expect(
+      (p.getBool('pressure_size'), p.getBool('pressure_flow'), p.getDouble('pressure_gamma'), p.getDouble('pressure_min_size'),
+          p.getDouble('pressure_min_flow')),
+      (true, false, 0.354, 0.35, 0.07),
+    );
+
+    final again = ProviderContainer();
+    addTearDown(again.dispose);
+    await again.read(pressureOptionsProvider.notifier).loaded;
+    expect(again.read(pressureOptionsProvider), const PressureOptions(size: true, gamma: 0.354, minSize: 0.35, minFlow: 0.07));
+
+    // 读回来之前就改了：旧值不盖上去
+    final early = ProviderContainer();
+    addTearDown(early.dispose);
+    final e = early.read(pressureOptionsProvider.notifier);
+    final saving = e.setFlow(true);
+    await e.loaded;
+    await saving;
+    expect(early.read(pressureOptionsProvider).flow, isTrue);
+    expect(early.read(pressureOptionsProvider).size, isFalse);
+
+    SharedPreferences.setMockInitialValues({
+      'pressure_size': true,
+      'pressure_gamma': -3.0,
+      'pressure_min_size': 7.0,
+      'pressure_min_flow': -1.0,
+    });
+    final bad = ProviderContainer();
+    addTearDown(bad.dispose);
+    await bad.read(pressureOptionsProvider.notifier).loaded;
+    expect(bad.read(pressureOptionsProvider), const PressureOptions(size: true, gamma: 0.5, minSize: 1.0, minFlow: 0.0));
+  });
+
+  testWidgets('④「收到过笔」：第一次收到笔的事件时记；触控笔模式提示过的设备同样记；手指、鼠标不算', (tester) async {
+    // 没有笔、先拨过触控笔模式开关的人：提示过 = true，但没有收到过笔
+    SharedPreferences.setMockInitialValues({'stylus_mode': false, 'stylus_mode_prompted': true});
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_panel(c, const BrushStrokeSettings()));
+    await _settle(tester);
+    expect(c.read(penSeenProvider), isFalse);
+
+    final finger = await tester.startGesture(const Offset(300, 300), kind: PointerDeviceKind.touch);
+    await finger.up();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(300, 300));
+    await mouse.moveTo(const Offset(310, 300));
+    await mouse.removePointer();
+    await _settle(tester);
+    expect(c.read(penSeenProvider), isFalse, reason: '手指、鼠标不算');
+    expect((await SharedPreferences.getInstance()).getBool('pen_seen'), isNull);
+
+    await _penHover(tester);
+    expect(c.read(penSeenProvider), isTrue);
+    expect((await SharedPreferences.getInstance()).getBool('pen_seen'), isTrue);
+    // 提示过的设备不再提示、开关不自己变
+    expect(find.byKey(const ValueKey('stylusModeOnNotice')), findsNothing);
+    expect(c.read(stylusModeProvider).enabled, isFalse);
+
+    // 下一次运行：读回来就是收到过
+    final next = ProviderContainer();
+    addTearDown(next.dispose);
+    await next.read(penSeenProvider.notifier).loaded;
+    expect(next.read(penSeenProvider), isTrue);
+  });
+
+  testWidgets('⑤ 第一次用笔的提示条带着「压感的选项在画笔设置里」', (tester) async {
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_panel(c, const BrushStrokeSettings()));
+    await _settle(tester);
+    await _penHover(tester);
+    final notice = find.byKey(const ValueKey('stylusModeOnNotice'));
+    expect(notice, findsOneWidget);
+    expect(find.descendant(of: notice, matching: find.textContaining('stylusModeOnNotice')), findsOneWidget);
+    expect(find.descendant(of: notice, matching: find.textContaining('stylusModePressureHint')), findsOneWidget);
+    expect(c.read(penSeenProvider), isTrue);
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('⑥ 画笔面板里的控件：收到过笔才显示；开着哪一项才有灵敏度和它的最小值', (tester) async {
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_panel(c, const BrushStrokeSettings()));
+    await _settle(tester);
+    expect(_controls, findsNothing, reason: '没收到过笔：不显示');
+    expect(find.byType(PressureControls), findsOneWidget);
+
+    await _penHover(tester);
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+    expect(_controls, findsOneWidget);
+    expect(_sizeSwitch, findsOneWidget);
+    expect(_flowSwitch, findsOneWidget);
+    expect(tester.widget<Switch>(_sizeSwitch).value, isFalse);
+    expect(tester.widget<Switch>(_flowSwitch).value, isFalse);
+    expect(_sensitivity, findsNothing, reason: '两个开关都关');
+    expect(_minSize, findsNothing, reason: '两个开关都关');
+    expect(_minFlow, findsNothing, reason: '两个开关都关');
+    // 这里是测试的默认平台（android）：没有 Windows 的注明
+    expect(_windowsNote, findsNothing);
+
+    await tester.ensureVisible(_sizeSwitch);
+    await tester.tap(_sizeSwitch);
+    await _settle(tester);
+    expect(c.read(pressureOptionsProvider).size, isTrue);
+    expect(_sensitivity, findsOneWidget);
+    expect(_minSize, findsOneWidget);
+    expect(_minFlow, findsNothing);
+    expect(find.descendant(of: _sensitivity, matching: find.text('+50')), findsOneWidget, reason: '默认 γ = 0.5');
+    expect(find.descendant(of: _minSize, matching: find.text('20')), findsOneWidget);
+
+    await tester.ensureVisible(_flowSwitch);
+    await tester.tap(_flowSwitch);
+    await _settle(tester);
+    expect(c.read(pressureOptionsProvider).flow, isTrue);
+    expect(_sensitivity, findsOneWidget);
+    expect(_minSize, findsOneWidget);
+    expect(_minFlow, findsOneWidget);
+    expect(find.descendant(of: _minFlow, matching: find.text('10')), findsOneWidget);
+
+    await tester.ensureVisible(_sizeSwitch);
+    await tester.tap(_sizeSwitch);
+    await _settle(tester);
+    expect(_sensitivity, findsOneWidget);
+    expect(_minSize, findsNothing);
+    expect(_minFlow, findsOneWidget);
+    expect((await SharedPreferences.getInstance()).getBool('pressure_flow'), isTrue);
+  });
+
+  testWidgets('⑥ 补：Windows 上有「未经真机验证」的注明；不用流量的工具没有流量那两项', (tester) async {
+    SharedPreferences.setMockInitialValues({'pen_seen': true, 'pressure_size': true, 'pressure_flow': true});
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await tester.pumpWidget(_panel(c, const PressureControls(flow: false)));
+      await _settle(tester);
+      expect(_controls, findsOneWidget, reason: '偏好里记着收到过笔：这次运行不用再碰一下笔');
+      expect(_windowsNote, findsOneWidget);
+      expect(_sizeSwitch, findsOneWidget);
+    expect(_flowSwitch, findsNothing);
+      expect(_sensitivity, findsOneWidget);
+    expect(_minSize, findsOneWidget);
+    expect(_minFlow, findsNothing);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('⑦ 局部画笔的面板、修饰工具的面板都有这一组控件，改的是同一套选项', (tester) async {
+    SharedPreferences.setMockInitialValues({'pen_seen': true});
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final which = ValueNotifier<int>(0);
+    addTearDown(which.dispose);
+    await tester.pumpWidget(
+      _panel(
+        c,
+        ValueListenableBuilder<int>(
+          valueListenable: which,
+          builder: (_, v, _) => switch (v) {
+            0 => const BrushStrokeSettings(),
+            1 => const RetouchSection(tool: RetouchToolKind.clone),
+            _ => const RetouchSection(tool: RetouchToolKind.spotHeal),
+          },
+        ),
+      ),
+    );
+    await _settle(tester);
+    expect(_controls, findsOneWidget);
+    await tester.ensureVisible(_flowSwitch);
+    await tester.tap(_flowSwitch);
+    await _settle(tester);
+
+    which.value = 1;
+    await _settle(tester);
+    expect(_controls, findsOneWidget, reason: '仿制的面板');
+    expect(tester.widget<Switch>(_flowSwitch).value, isTrue, reason: '同一套选项');
+    expect(_minFlow, findsOneWidget);
+    await tester.ensureVisible(_sizeSwitch);
+    await tester.tap(_sizeSwitch);
+    await _settle(tester);
+    expect(c.read(pressureOptionsProvider), const PressureOptions(size: true, flow: true));
+
+    which.value = 2;
+    await _settle(tester);
+    expect(_controls, findsOneWidget, reason: '污点修复的面板');
+    expect(tester.widget<Switch>(_sizeSwitch).value, isTrue);
+    expect(_flowSwitch, findsNothing, reason: '污点修复只用大小');
+    expect(_minFlow, findsNothing, reason: '污点修复只用大小');
+    expect(_sensitivity, findsOneWidget);
+    expect(_minSize, findsOneWidget);
+  });
+}

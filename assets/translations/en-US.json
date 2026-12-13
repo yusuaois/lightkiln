@@ -633,5 +633,11 @@
   "sourceMismatchRemapConfirm": "Local adjustments and retouch strokes will be scaled to the new size (positions can be slightly off when the aspect ratio differs). The current edit file is backed up as .e4pix.json.v2.bak first.",
   "localShowMask": "Show mask overlay",
   "keyActMaskOverlay": "Show / Hide Mask Overlay",
-  "localComponentLumRangeHint": "Only affects pixels in the selected brightness range"
+  "localComponentLumRangeHint": "Only affects pixels in the selected brightness range",
+  "pressureSize": "Pressure controls size",
+  "pressureFlow": "Pressure controls flow",
+  "pressureSensitivity": "Response",
+  "pressureMinSize": "Min size",
+  "pressureMinFlow": "Min flow",
+  "pressureWindowsUnverified": "Pen pressure on Windows has not been verified on a real device"
 }

@@ -12,6 +12,7 @@ import '../../../../services/local/sam_session.dart';
 import '../../../../state/providers.dart';
 import '../shared.dart';
 import 'local_section.dart';
+import 'pressure_controls.dart';
 
 /// 组件类型的名字（翻译键）
 String componentTitleKey(MaskComponent c) => switch (c) {
@@ -552,6 +553,7 @@ class BrushStrokeSettings extends ConsumerWidget {
           formatter: (v) => (v * 100).round().toString(),
           onChanged: n.setFlow,
         ),
+        const PressureControls(),
         if (showAutoMask) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),

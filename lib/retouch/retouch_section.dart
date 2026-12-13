@@ -6,6 +6,7 @@ import '../core/document/document.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../state/providers.dart';
+import '../widgets/develop/sections/local/pressure_controls.dart';
 import '../widgets/develop/sections/shared.dart';
 import 'retouch_tool_state.dart';
 
@@ -98,6 +99,8 @@ class RetouchSection extends ConsumerWidget {
             suffix: '%',
             onChanged: (v) => n.setBrush(tool, brush.copyWith(hardness: v / 100)),
           ),
+          // 污点修复只用压力控制大小
+          PressureControls(flow: tool != RetouchToolKind.spotHeal),
           if (count > 0 && !readOnly)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
