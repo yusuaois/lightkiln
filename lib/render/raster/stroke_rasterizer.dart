@@ -88,24 +88,19 @@ final class StrokePolyline {
     }
     final m = keep.length;
     final x = Float64List(m), y = Float64List(m), r = Float64List(m), lf = Float64List(m);
+    // 压力映射（D10）：大小 `mix(minSize, 1, curve(p))`，流量 `mix(minFlow, 1, curve(p))`
+    final map = s.pressure;
+    final gamma = map.size || map.flow ? map.gamma : 1.0;
     for (var k = 0; k < m; k++) {
       final i = keep[k];
       x[k] = frame.toPixelX(pts.x(i));
       y[k] = frame.toPixelY(pts.y(i));
-      final p = pts.pressureAt(i);
-      r[k] = s.radius * _pressureScale(s.pressure, p, size: true) * scale;
-      final flow = (s.flow * _pressureScale(s.pressure, p, size: false)).clamp(0.0, 1.0);
+      final c = PressureMapping.curveValue(pts.pressureAt(i), gamma);
+      r[k] = s.radius * map.sizeScaleOf(c) * scale;
+      final flow = (s.flow * map.flowScaleOf(c)).clamp(0.0, 1.0);
       lf[k] = flow >= 1.0 ? _kLogFlowOne : math.max(math.log(1 - flow), _kLogFlowOne);
     }
     return StrokePolyline._(x, y, r, lf);
-  }
-
-  /// 压力映射（D10）：`mix(minSize, 1, curve(p))`（大小）或 `curve(p)`（流量）。
-  /// 不认识的曲线名按 linear 处理（读到的名字原样保留在数据里）
-  static double _pressureScale(PressureMapping m, double p, {required bool size}) {
-    final c = p.clamp(0.0, 1.0);
-    if (size) return m.size ? m.minSize + (1 - m.minSize) * c : 1.0;
-    return m.flow ? c : 1.0;
   }
 
   /// 按 [kStrokeChunkPoints] 分块：相邻两块共用一个端点（每段只属于一块）

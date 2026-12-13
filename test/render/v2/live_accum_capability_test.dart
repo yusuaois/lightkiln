@@ -179,6 +179,18 @@ List<Stroke> _committed(double scale) {
   ];
 }
 
+/// [s] 的点换上 0.2 → 0.8 → 0.2 的压力，映射是笔的一笔开着两个选项时写的那种（gamma 曲线、大小和流量各有下限）
+Stroke _pressed(Stroke s, {double minSize = 0.2}) {
+  final n = s.points.length;
+  return s.copyWith(
+    pressure: PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: minSize, minFlow: 0.1),
+    points: StrokePoints.fromVecs(
+      [...s.points.points],
+      pressure01: [for (var i = 0; i < n; i++) 0.2 + 0.6 * (1 - (2 * i / (n - 1) - 1).abs())],
+    ),
+  );
+}
+
 typedef _Case = ({String name, Stroke Function(math.Random r, double scale) make, double scale});
 
 final _cases = <_Case>[
@@ -224,6 +236,16 @@ final _cases = <_Case>[
     name: '画布是两倍的分辨率（点稀）',
     scale: 0.5,
     make: (r, s) => _walk(r, 's_live', 120, radius: 9, step: 4, scale: s, pressure: const PressureMapping(size: true, flow: true)),
+  ),
+  (
+    name: '笔的一笔：gamma 曲线、流量的下限，压力 0.2 → 0.8 → 0.2',
+    scale: 1.0,
+    make: (r, s) => _pressed(_walk(r, 's_live', 240, radius: 14, hardness: 0.6)),
+  ),
+  (
+    name: '笔的一笔，小画笔：最轻的两头是细线、中间不是',
+    scale: 1.0,
+    make: (r, s) => _pressed(_walk(r, 's_live', 240, radius: 1.5, hardness: 0.2, step: 2), minSize: 0.05),
   ),
 ];
 

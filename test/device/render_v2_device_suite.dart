@@ -69,6 +69,7 @@ import '../render/v2/denoise_reference_test.dart' as denoise_reference;
 import '../render/v2/denoise_test.dart' as denoise;
 import '../render/v2/dither_test.dart' as dither;
 import '../render/v2/gpu_pacer_test.dart' as gpu_pacer;
+import '../render/v2/pressure_mapping_test.dart' as pressure_mapping;
 import '../render/v2/pyramid_down_test.dart' as downsample;
 import '../render/v2/source_level_yield_test.dart' as source_yield;
 import '../render/v2/heal_color_test.dart' as heal_color;
@@ -198,6 +199,8 @@ void _raster() {
   group('liveAccum', live_accum.main);
   // 零点几到几个层像素的细线：面积、连续（笔尖曲线内边钳在 0 的那一段要在真机的片元精度下确认）
   group('smallRadius', small_radius.main);
+  // 压力映射：逐点半径、逐点流量走累积，带压力的笔画的三条等价
+  group('pressureMapping', pressure_mapping.main);
 }
 
 void _cache() {

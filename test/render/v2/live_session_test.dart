@@ -71,6 +71,18 @@ Stroke _committed(Stroke s) => s.copyWith(
   ),
 );
 
+/// [s] 的点换上 0.2 → 0.8 → 0.2 的压力，映射是笔的一笔开着两个选项时写的那种（gamma 曲线、大小和流量各有下限）
+Stroke _pressed(Stroke s, {double minSize = 0.2}) {
+  final n = s.points.length;
+  return s.copyWith(
+    pressure: PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: minSize, minFlow: 0.1),
+    points: StrokePoints.fromVecs(
+      [...s.points.points],
+      pressure01: [for (var i = 0; i < n; i++) 0.2 + 0.6 * (1 - (2 * i / (n - 1) - 1).abs())],
+    ),
+  );
+}
+
 /// 合成的一笔：从 [from]（C 坐标）出发的随机游走，[points] 个点、相邻点隔 [step] 个 C 像素上下，带随机的压力
 Stroke _walk(
   int seed,
@@ -558,6 +570,24 @@ void main() {
           radius: 18, flow: 0.7, pressure: const PressureMapping(size: true, flow: true, minSize: 0.3),
         ),
         lod: 0,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('没有几何，L0，tile：笔的一笔（gamma 曲线、大小和流量的下限，压力 0.2 → 0.8 → 0.2）', () async {
+      await scenario(
+        '笔 L0',
+        base: docs['locals']!,
+        stroke: _pressed(_walk(8, Vec2(cx - 120, cy - 30), radius: 16, hardness: 0.6)),
+        lod: 0,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('没有几何，L1，tile：笔的一笔，小画笔（最轻处在这一层上是细线）', () async {
+      await scenario(
+        '笔 细 L1',
+        base: docs['locals']!,
+        stroke: _pressed(_walk(9, Vec2(cx - 80, cy + 20), radius: 3, hardness: 0.2), minSize: 0.05),
+        lod: 1,
       );
     }, timeout: const Timeout(Duration(minutes: 20)));
 
