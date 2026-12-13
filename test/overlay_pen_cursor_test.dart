@@ -6,6 +6,7 @@
 //   ② 笔的悬停事件一直在来：光标一直在；
 //   ③ 鼠标悬停之后不动：光标一直在（原来的行为）；
 //   ④ 笔按着不动（一笔还没结束）：光标不消失；抬起之后没有事件，150 ms 后消失。
+// 触控笔模式开着时两个 overlay 再各跑一遍这四条，外加 ⑤ 手指按下、拖动不出光标（手指不进 overlay）。
 
 import 'dart:io';
 
@@ -75,12 +76,18 @@ void main() {
       .widget<CustomPaint>(find.descendant(of: find.byType(overlay), matching: find.byType(CustomPaint)).last)
       .painter!;
 
-  /// 两个 overlay 各跑一遍同样的四条；[cursorOf] 取 painter 手里的光标位置
+  /// 两个 overlay 各跑一遍同样的四条；[cursorOf] 取 painter 手里的光标位置。[stylusMode]：先打开触控笔模式
   void cases(
     String name,
-    Future<void> Function(WidgetTester tester) pump,
-    Offset? Function(WidgetTester tester) cursorOf,
-  ) {
+    Future<void> Function(WidgetTester tester) pumpOverlay,
+    Offset? Function(WidgetTester tester) cursorOf, {
+    bool stylusMode = false,
+  }) {
+    Future<void> pump(WidgetTester tester) async {
+      if (stylusMode) await tester.runAsync(() => c.read(stylusModeProvider.notifier).set(true));
+      await pumpOverlay(tester);
+    }
+
     group(name, () {
       testWidgets('① 笔悬停之后不再有事件：150 ms 后光标消失', (tester) async {
         await pump(tester);
@@ -151,6 +158,29 @@ void main() {
         expect(cursorOf(tester), isNull, reason: '抬起之后 150 ms 没有笔事件：隐藏');
         await tester.pump(const Duration(seconds: 1));
       });
+
+      if (stylusMode) {
+        testWidgets('⑤ 手指按下、拖动：不出光标（手指不进 overlay）；之后笔悬停照常', (tester) async {
+          await pump(tester);
+          final finger = await tester.startGesture(const Offset(100, 150), kind: PointerDeviceKind.touch);
+          await tester.pump();
+          for (var i = 0; i < 5; i++) {
+            await finger.moveBy(const Offset(8, 0));
+            await tester.pump(const Duration(milliseconds: 8));
+          }
+          expect(cursorOf(tester), isNull);
+          await finger.up();
+          await tester.pump();
+          expect(cursorOf(tester), isNull);
+          final pen = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 9);
+          await pen.addPointer(location: const Offset(60, 60));
+          await pen.moveTo(const Offset(120, 110));
+          await tester.pump();
+          expect(cursorOf(tester), const Offset(120, 110));
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(cursorOf(tester), isNull);
+        });
+      }
     });
   }
 
@@ -184,5 +214,39 @@ void main() {
       await tester.pumpWidget(host(const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal)));
     },
     (tester) => (painterOf(tester, RetouchOverlay) as RetouchOverlayPainter).cursor,
+  );
+
+  cases(
+    '局部调整（触控笔模式）',
+    (tester) async {
+      await open(
+        tester,
+        EditDocument(
+          source: _grid,
+          locals: [
+            LocalAdjustment(
+              id: _localId,
+              components: const [BrushComponent(id: NodeId('c_brush'))],
+              effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+            ),
+          ],
+        ),
+      );
+      c.read(selectedLocalIdProvider.notifier).set(_localId);
+      c.read(maskOverlayVisibleProvider.notifier).set(false);
+      await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _size)));
+    },
+    (tester) => (painterOf(tester, LocalMaskOverlay) as LocalMaskOverlayPainter).cursor,
+    stylusMode: true,
+  );
+
+  cases(
+    '修饰工具（污点修复，触控笔模式）',
+    (tester) async {
+      await open(tester, const EditDocument(source: _grid));
+      await tester.pumpWidget(host(const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal)));
+    },
+    (tester) => (painterOf(tester, RetouchOverlay) as RetouchOverlayPainter).cursor,
+    stylusMode: true,
   );
 }

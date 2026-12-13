@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import 'package:flutter/scheduler.dart';
@@ -824,7 +826,7 @@ class PreviewZoomView extends ConsumerStatefulWidget {
   ConsumerState<PreviewZoomView> createState() => _PreviewZoomViewState();
 }
 
-class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
+class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsBindingObserver {
   final _tc = TransformationController();
   static const _min = 1.0;
   static const _max = 8.0;
@@ -847,16 +849,124 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
       ref.read(activeRetouchToolProvider) != null ||
       ref.read(activePresetBrushProvider) != null;
 
+  // ── 先落的手掌（触控笔模式、画笔工具激活时）──
+  //
+  // 手掌比笔先落下时是触摸，带着画面平移 / 缩放（笔在附近时系统才挡掉触摸）。笔的事件（悬停、落下……）一出现：停掉
+  // 平移 / 缩放，把这几个触摸指针落下以来造成的变换退回去；这些指针全部抬起、并且 [kPalmQuiet] 没有笔的事件之后恢复。
+  // 听的是指针路由的全局路由（只在这时登记）：画面上的 overlay、tile 都在这个控件下面，触摸按落点是否在这个控件上算
+
+  /// 恢复之前要多久没有笔的事件
+  static const kPalmQuiet = Duration(milliseconds: 300);
+
+  bool _palmRoute = false;
+
+  /// 落在画面上、还按着的触摸指针
+  final _touches = <int>{};
+
+  /// 第一个触摸指针落下时的变换
+  Matrix4? _beforeTouches;
+
+  /// 停掉了平移 / 缩放：变换锁在 [_palmLock]（停掉之前已经交出去的移动也不再改它）
+  bool _palm = false;
+  Matrix4? _palmLock;
+
+  /// [kPalmQuiet] 里没有笔的事件了
+  bool _penQuiet = false;
+  Timer? _penQuietTimer;
+
   @override
   void initState() {
     super.initState();
     _tc.addListener(_onZoomChanged);
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void didUpdateWidget(PreviewZoomView old) {
     super.didUpdateWidget(old);
-    if (old.viewKey != widget.viewKey) _adopted = false;
+    if (old.viewKey != widget.viewKey) {
+      _adopted = false;
+      _palmReset();
+    }
+  }
+
+  /// 登记 / 撤掉手掌的全局路由（build 里按「触控笔模式、画笔工具激活」调用）
+  void _syncPalmRoute(bool on) {
+    if (on == _palmRoute) return;
+    _palmRoute = on;
+    final router = GestureBinding.instance.pointerRouter;
+    if (on) {
+      router.addGlobalRoute(_onPalmPointer);
+    } else {
+      router.removeGlobalRoute(_onPalmPointer);
+      _palmReset();
+    }
+  }
+
+  /// 回到没有手掌的状态（不 setState：build 里、换画面时、应用离开时调用，由调用方决定要不要重建）
+  void _palmReset() {
+    _touches.clear();
+    _beforeTouches = null;
+    _palm = false;
+    _palmLock = null;
+    _penQuietTimer?.cancel();
+    _penQuietTimer = null;
+  }
+
+  bool _onThis(Offset global) {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    return (Offset.zero & box.size).contains(box.globalToLocal(global));
+  }
+
+  void _onPalmPointer(PointerEvent e) {
+    if (!mounted) return;
+    if (e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus) {
+      _penSeen();
+      return;
+    }
+    if (e.kind != PointerDeviceKind.touch) return;
+    if (e is PointerDownEvent) {
+      if (!_onThis(e.position)) return;
+      if (_touches.isEmpty) _beforeTouches = _tc.value.clone();
+      _touches.add(e.pointer);
+    } else if (e is PointerUpEvent || e is PointerCancelEvent) {
+      if (_touches.remove(e.pointer) && _touches.isEmpty) {
+        _beforeTouches = null;
+        _palmMaybeRelease();
+      }
+    }
+  }
+
+  void _penSeen() {
+    _penQuiet = false;
+    _penQuietTimer?.cancel();
+    _penQuietTimer = Timer(kPalmQuiet, () {
+      _penQuietTimer = null;
+      _penQuiet = true;
+      _palmMaybeRelease();
+    });
+    if (_palm || _touches.isEmpty) return;
+    // 手掌先落：停掉平移 / 缩放，退回它造成的变换
+    final back = _beforeTouches ?? _tc.value.clone();
+    _palmLock = back;
+    setState(() => _palm = true);
+    if (_tc.value != back) _tc.value = back.clone();
+  }
+
+  void _palmMaybeRelease() {
+    if (!_palm || _touches.isNotEmpty || !_penQuiet || !mounted) return;
+    _palmLock = null;
+    setState(() => _palm = false);
+  }
+
+  /// 应用离开（失去焦点、进后台）：还按着的触摸指针可能再也等不到抬起，手掌的状态清掉
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed || (!_palm && _touches.isEmpty)) return;
+    final wasPalm = _palm;
+    _palmReset();
+    if (wasPalm && mounted) setState(() {});
   }
 
   /// 布局时（知道了视口的大小）给控制器定初值：provider 里的变换是这个画面的就接着用，不是就复位
@@ -885,6 +995,12 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
   }
 
   void _onZoomChanged() {
+    // 手掌停掉平移 / 缩放之后，这一帧重建之前已经交给 InteractiveViewer 的移动还会改变换：改回去
+    final lock = _palmLock;
+    if (lock != null && _tc.value != lock) {
+      _tc.value = lock.clone();
+      return;
+    }
     if (!_quiet) _publish();
   }
 
@@ -910,6 +1026,9 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (_palmRoute) GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPalmPointer);
+    _penQuietTimer?.cancel();
     _tc.dispose();
     super.dispose();
   }
@@ -917,6 +1036,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
   @override
   Widget build(BuildContext context) {
     final stylusMode = ref.watch(stylusModeProvider.select((s) => s.enabled));
+    final brushTool = _brushToolActive;
+    _syncPalmRoute(stylusMode && brushTool);
     return LayoutBuilder(
       builder: (context, constraints) {
         _adopt(constraints.biggest);
@@ -927,8 +1048,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
             transformationController: _tc,
             minScale: _min,
             maxScale: _max,
-            panEnabled: stylusMode || !_brushToolActive,
-            scaleEnabled: true,
+            panEnabled: !_palm && (stylusMode || !brushTool),
+            scaleEnabled: !_palm,
             clipBehavior: Clip.hardEdge,
             onInteractionEnd: (_) => setState(() {
               /* rebuild */

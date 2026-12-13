@@ -2,7 +2,9 @@
 //   ① 局部画笔：手指单指平移、双指缩放，都不留笔画；笔落下即画；鼠标照常画；
 //   ② 放大后手指双击 → 复位成适应窗口，不留点（对照：笔模式关时是两个点，预览区收不到双击）；
 //   ③ 渐变手柄：手指按在手柄上拖不动它，点空白处不取消选中（点到了预览区）；笔照常拖手柄、点空白处取消选中；
-//   ④ 修饰工具（仿制）：手指点一下不取样、拖动不画；笔点一下取样、再画是一笔。
+//   ④ 修饰工具（仿制）：手指点一下不取样、拖动不画；笔点一下取样、再画是一笔；
+//   ⑤ 先落的手掌：手指拖动 / 捏合之后笔的事件来了，变换退回手指落下之前，平移 / 缩放停掉；手指全部抬起、并且
+//      300 ms 没有笔的事件之后恢复。笔模式关、没有画笔工具时不处理。
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -260,6 +262,131 @@ void main() {
     await drag(tester, const Offset(100, 200), const Offset(50, 0), PointerDeviceKind.stylus, 4);
     expect(doc().retouchStrokes, hasLength(1));
     expect(previewTaps, 1);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  InteractiveViewer viewer(WidgetTester tester) => tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+
+  /// 笔在 [at] 悬停（一个悬停事件）
+  Future<TestGesture> hoverPen(WidgetTester tester, Offset at, {int pointer = 60}) async {
+    final pen = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: pointer);
+    await pen.addPointer(location: at);
+    await pen.moveTo(at + const Offset(1, 0));
+    await tester.pump();
+    return pen;
+  }
+
+  testWidgets('⑤ 先落的手掌：笔的事件来了，变换退回手掌落下之前、平移缩放停掉；手掌抬起、300 ms 没有笔的事件之后恢复', (tester) async {
+    await open(tester, stylus: true);
+    c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
+    await tester.pump();
+    await zoomAt(tester, const Offset(200, 200), 2);
+    final before = controller(tester).clone();
+    // 手掌落下、带着画面平移
+    final palm = await tester.startGesture(const Offset(200, 200), kind: PointerDeviceKind.touch, pointer: 1);
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await palm.moveBy(const Offset(-6, -4));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(controller(tester), isNot(before), reason: '手掌带着画面平移了');
+    // 笔悬停：退回、停掉
+    final pen = await hoverPen(tester, const Offset(300, 300));
+    expect(controller(tester), before, reason: '退回手掌落下之前');
+    expect(zoom(), closeTo(2, 1e-9));
+    expect(viewer(tester).panEnabled, isFalse);
+    expect(viewer(tester).scaleEnabled, isFalse);
+    for (var i = 0; i < 5; i++) {
+      await palm.moveBy(const Offset(-6, -4));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(controller(tester), before, reason: '手掌再动也不平移');
+    await palm.up();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(viewer(tester).panEnabled, isFalse, reason: '手掌抬起了，但离上一个笔的事件不到 300 ms');
+    // 笔又来一个事件：重新计 300 ms
+    await pen.moveTo(const Offset(305, 300));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(viewer(tester).panEnabled, isFalse);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(viewer(tester).panEnabled, isTrue, reason: '手掌都抬起、300 ms 没有笔的事件：恢复');
+    expect(viewer(tester).scaleEnabled, isTrue);
+    // 恢复之后手指照常平移
+    await drag(tester, const Offset(200, 200), const Offset(-40, -30), PointerDeviceKind.touch, 2);
+    expect(controller(tester), isNot(before));
+    expect(strokes(), isEmpty, reason: '手掌、手指都没有画');
+    await pen.removePointer();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑤ 补：两点的手掌带着缩放、笔落下就画：缩放退回，笔照常画一笔；手掌还按着时一直停着', (tester) async {
+    await open(tester, stylus: true);
+    c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
+    await tester.pump();
+    final a = await tester.startGesture(const Offset(150, 200), kind: PointerDeviceKind.touch, pointer: 1);
+    final b = await tester.startGesture(const Offset(250, 200), kind: PointerDeviceKind.touch, pointer: 2);
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await a.moveBy(const Offset(-5, 0));
+      await b.moveBy(const Offset(5, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(zoom(), greaterThan(1.3), reason: '手掌带着缩放了');
+    await drag(tester, const Offset(120, 220), const Offset(40, 0), PointerDeviceKind.stylus, 3);
+    expect(controller(tester), Matrix4.identity(), reason: '退回两点落下之前');
+    expect(strokes(), hasLength(1), reason: '笔照常画');
+    // 手掌一直按着：过了很久也不恢复
+    await tester.pump(const Duration(seconds: 1));
+    expect(viewer(tester).scaleEnabled, isFalse);
+    await a.up();
+    await b.up();
+    await tester.pump(const Duration(milliseconds: 310));
+    expect(viewer(tester).scaleEnabled, isTrue);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑤ 补：笔模式关、或者没有画笔工具时不处理手掌（照旧）', (tester) async {
+    // 笔模式关、局部画笔：两指缩放之后笔悬停，缩放留着
+    await open(tester, stylus: false);
+    c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
+    await tester.pump();
+    final a = await tester.startGesture(const Offset(150, 200), kind: PointerDeviceKind.touch, pointer: 1);
+    final b = await tester.startGesture(const Offset(250, 200), kind: PointerDeviceKind.touch, pointer: 2);
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await a.moveBy(const Offset(-5, 0));
+      await b.moveBy(const Offset(5, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final zoomed = controller(tester).clone();
+    final pen = await hoverPen(tester, const Offset(300, 300));
+    expect(controller(tester), zoomed);
+    expect(viewer(tester).scaleEnabled, isTrue);
+    await a.up();
+    await b.up();
+    await pen.removePointer();
+    await tester.pump(const Duration(seconds: 1));
+
+    // 笔模式开、没有画笔工具（没有选中局部调整）：手指平移之后笔悬停，平移留着
+    await c.read(stylusModeProvider.notifier).set(true);
+    c.read(selectedLocalIdProvider.notifier).set(null);
+    await tester.pumpWidget(host(const SizedBox.expand()));
+    await tester.pump();
+    final f = await tester.startGesture(const Offset(200, 200), kind: PointerDeviceKind.touch, pointer: 5);
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await f.moveBy(const Offset(-6, -4));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final panned = controller(tester).clone();
+    final pen2 = await hoverPen(tester, const Offset(300, 300), pointer: 61);
+    expect(controller(tester), panned);
+    expect(viewer(tester).panEnabled, isTrue);
+    await f.up();
+    await pen2.removePointer();
     await tester.pump(const Duration(seconds: 1));
   });
 }
