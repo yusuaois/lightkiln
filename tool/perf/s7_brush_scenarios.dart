@@ -161,8 +161,10 @@ double? _hintMaxX(CustomPainter? painter, List<double> localX) {
 
 typedef _Synth = ({List<int> at, List<double> lagMs, int down, int up});
 
-/// 120 Hz 合成触摸事件画一笔：[n] 个事件，第 i 个在全局坐标 [pos]`(i)`。落下后立即移动。[beforeUp]：最后一个
-/// 事件之后、抬笔之前做的事（手指还按着）
+PointerDeviceKind get _strokeKind => _s7Stylus ? PointerDeviceKind.stylus : PointerDeviceKind.touch;
+
+/// 120 Hz 合成触摸事件画一笔（`"s7Stylus": true` 时是笔的事件）：[n] 个事件，第 i 个在全局坐标 [pos]`(i)`。落下后
+/// 立即移动。[beforeUp]：最后一个事件之后、抬笔之前做的事（手指还按着）
 Future<_Synth> _synthStroke(
   Offset Function(int i) pos,
   int n, {
@@ -173,7 +175,7 @@ Future<_Synth> _synthStroke(
   _recPointer?.call('down', pos(0));
   final down = _now();
   GestureBinding.instance.handlePointerEvent(PointerDownEvent(
-      pointer: pointer, position: pos(0), kind: PointerDeviceKind.touch, pressure: 1.0, pressureMax: 1,
+      pointer: pointer, position: pos(0), kind: _strokeKind, pressure: 1.0, pressureMax: 1,
       timeStamp: Duration(microseconds: down)));
   at.add(down);
   final start = _now();
@@ -186,7 +188,7 @@ Future<_Synth> _synthStroke(
       final prev = pos(sent - 1), cur = pos(sent);
       _recPointer?.call('move', cur);
       GestureBinding.instance.handlePointerEvent(PointerMoveEvent(
-          pointer: pointer, position: cur, delta: cur - prev, kind: PointerDeviceKind.touch,
+          pointer: pointer, position: cur, delta: cur - prev, kind: _strokeKind,
           pressure: 1.0, pressureMax: 1, timeStamp: Duration(microseconds: want)));
       at.add(_now());
       lag.add((_now() - want) / 1000);
@@ -202,7 +204,7 @@ Future<_Synth> _synthStroke(
   _recPointer?.call('up', pos(n - 1));
   final up = _now();
   GestureBinding.instance.handlePointerEvent(PointerUpEvent(
-      pointer: pointer, position: pos(n - 1), kind: PointerDeviceKind.touch, timeStamp: Duration(microseconds: up)));
+      pointer: pointer, position: pos(n - 1), kind: _strokeKind, timeStamp: Duration(microseconds: up)));
   return (at: at, lagMs: lag, down: down, up: up);
 }
 

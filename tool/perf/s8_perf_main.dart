@@ -38,6 +38,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 // ignore: depend_on_referenced_packages
 import 'package:vm_service/vm_service.dart' hide Timeline;
 // ignore: depend_on_referenced_packages
@@ -120,6 +121,20 @@ final String? _orient = _cfg['orient'] as String?;
 /// `"brushRadius": 0.03`：局部画笔的大小（半径 ÷ 输出宽度）。默认钉在 0.03——阶段 7b 及之前的数都是在这个大小下量的
 /// （当时 app 的默认值）；app 的默认值之后改成了 0.015，性能脚本不跟着变。开头的 `brushRadius` 记下用的是多少
 final double _perfBrushRadius = (_cfg['brushRadius'] as num?)?.toDouble() ?? 0.03;
+
+/// `"s7Stylus": true`：打开触控笔模式，画笔场景的笔画用笔（stylus）的合成事件；默认关、用触摸的事件
+final bool _s7Stylus = (_cfg['s7Stylus'] as bool?) ?? false;
+
+Future<void> _setStylusPrefs(bool on) async {
+  final prefs = await SharedPreferences.getInstance();
+  if (on) {
+    await prefs.setBool('stylus_mode', true);
+    await prefs.setBool('stylus_mode_prompted', true);
+  } else {
+    await prefs.remove('stylus_mode');
+    await prefs.remove('stylus_mode_prompted');
+  }
+}
 
 /// `"spotWorkers": n`：污点修复打分用几个 worker（`DocRenderExecutor.spotScoreWorkers`；不给时按核数）。调查用：
 /// 比较搜索期间的帧
@@ -1497,6 +1512,9 @@ Future<void> main() async {
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
   await NotificationManager.instance.init();
+  // 触控笔模式的偏好跟着包留在设备上（之后装上的 app 也读）：默认的轮次先删掉（关、没提示过，合成的是触摸事件，不会
+  // 提示）；[_s7Stylus] 的轮次写上开、已经提示过（不弹第一次用笔的提示）。跑完都删掉。没有这个设置的代码不读这两个键
+  await _setStylusPrefs(_s7Stylus);
   // sidecar 一律开着（与 app 默认值相同），不读、也不改用户保存的偏好：
   // 两个平台都走同样的读写路径（PLK110 上用户关掉了自动保存）
   c = ProviderContainer(overrides: [sidecarEnabledProvider.overrideWith(_SidecarOn.new)]);
@@ -1558,6 +1576,8 @@ Future<void> main() async {
       out({'n': label, 'error': '$e', 'stack': '$st'.split('\n').take(6).join(' | ')});
     }
   }
+  // 跑的过程中可能打开过（`"s7Stylus"`、录屏的第一次用笔）：设备上不留
+  await _setStylusPrefs(false);
   out({'event': 'done', 'maxRssMB': ProcessInfo.maxRss >> 20});
   await sleep(2000);
   exit(0);
