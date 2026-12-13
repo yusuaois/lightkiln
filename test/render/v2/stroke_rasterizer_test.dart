@@ -54,7 +54,8 @@ Future<Float64List> coverage(StrokeRasterizer r, RasterFrame f, List<Stroke> s) 
   return Float64List.fromList([for (var i = 3; i < px.length; i += 4) px[i] / 255]);
 }
 
-/// 笔尖衰减（与 dab_coverage.frag 的 tipEdges / tipF 相同；[aa] 是 C 像素）
+/// 笔尖曲线（与 dab_coverage.frag 的 tipEdges / tipF 相同；[aa] 是 C 像素）。r·(1 + h) ≥ aa 时就是笔尖的值，
+/// 更细的见 [reference]
 double tip(double d, double r, double h, double aa) {
   final w = (1 - h) * r;
   final e = math.max(0.0, aa - w) / 2;
@@ -72,10 +73,17 @@ double distToSeg(Vec2 p, Vec2 a, Vec2 b) {
   return (p - (a + ab * t)).length;
 }
 
-/// Dart 参考：c = min(fMax, 1 − (1 − flow)^F)，F 用细分求和逼近弧长积分
+/// Dart 参考：c = min(fMax, 1 − (1 − flow)^F)，F 用细分求和逼近弧长积分。细线（r·(1 + h) < aa）在 r* = aa / (1 + h)
+/// 上算、再乘 k = r·(1 + h) / aa（半径不变的一笔，fMax 和块之间的插值都是这样）
 double reference(Stroke s, Vec2 p, double aa) {
+  final h = s.hardness, area = s.radius * (1 + h);
+  if (area < aa) return area / aa * _referenceAt(s, aa / (1 + h), p, aa);
+  return _referenceAt(s, s.radius, p, aa);
+}
+
+double _referenceAt(Stroke s, double r, Vec2 p, double aa) {
   final pts = s.points.points.toList();
-  final r = s.radius, h = s.hardness;
+  final h = s.hardness;
   double fMax = 0, f = 0;
   if (pts.length == 1) {
     fMax = tip((p - pts[0]).length, r, h, aa);
@@ -200,6 +208,25 @@ void main() {
           }
         }
         expect(maxErr, lessThanOrEqualTo(3 / 255), reason: 'flow ${s.flow}：${maxErr * 255}/255');
+      }
+    });
+
+    test('细线（r·(1 + h) < aa）：与 Dart 参考一致（k × 在 r* 上的；两块、端帽、单击）', () async {
+      final pts = [for (var i = 0; i < 40; i++) Vec2(60 + i * 2.5, 50 + 15 * math.sin(i / 39 * math.pi * 2))];
+      for (final s in [
+        stroke(pts, flow: 0.3, hardness: 0.3, radius: 0.4),
+        stroke(pts, flow: 1, hardness: 0.9, radius: 0.2),
+        stroke([const Vec2(100.3, 49.6)], flow: 0.4, hardness: 0.5, radius: 0.3),
+      ]) {
+        final c = await coverage(raster, f0, [s]);
+        var maxErr = 0.0;
+        for (var y = 25; y < 76; y += 2) {
+          for (var x = 50; x < 170; x += 2) {
+            final want = reference(s, Vec2(x + 0.5, y + 0.5), 1);
+            maxErr = math.max(maxErr, (c[y * 200 + x] - want).abs());
+          }
+        }
+        expect(maxErr, lessThanOrEqualTo(3 / 255), reason: '半径 ${s.radius}，flow ${s.flow}：${maxErr * 255}/255');
       }
     });
 

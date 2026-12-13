@@ -11,10 +11,17 @@
 //          端帽（单击时 F = f(d)）。积分是解析的：硬核部分是弦长，软边部分用 4 点 Gauss–Legendre，
 //          所以 F 与点的疏密无关；同一笔里来回涂抹 F 变大，c 逐渐加深，但不超过 fMax。
 //
+// 细线：笔尖曲线横截面的面积是 A = R·(1 + 硬度)；A 不足抗锯齿宽度 aa（R < r* = aa / (1 + 硬度)）时，笔尖用 r* 处
+// 的形状（内边 0、外边 aa），值乘 A / aa，面积仍是 A（按面积变淡，沿线均匀）。每一处按半径求笔尖的地方都按求值处
+// 的半径判（单点、fMax、累积的每一段、端帽），A ≥ aa 的求值与没有这一条时逐位相同。累积里细的段 / 端帽按 r* 的
+// 形状、L_ref = 0.5·r* 沉积，单独记（thinT、按 A / aa 加权的 thinK），每块先往加权的 k 插值、再与粗的 screen：
+//   prev = aRun + (1 − e^thinT)·max(thinK / thinT − aRun, 0)；aRun ← q8(a + prev − a·prev)
+// 半径不变的一笔因此 aRun = k × 同一笔在 r* 上的累积（多块、接力、来回涂都一样）。
+//
 // 块之间的合成在这个 shader 里做，不用混合模式（Impeller 上 lighten / screen / darken 每次 draw
 // 0.9–3.9 ms，每个 saveLayer 约 6 ms，S10）：
 //   fRun ← q8(max(fRun, fMax_块))                 （原来是块之间 lighten）
-//   aRun ← q8(a + aRun − a·aRun)，a = 1 − (1 − flow)^F_块   （原来是块之间 screen）
+//   aRun ← q8(a + aRun − a·aRun)，a = 1 − (1 − flow)^F_块   （原来是块之间 screen；有细线的沉积时先插值，见上）
 //   c    = min(fRun, aRun)                        （原来是 darken；全部点 flow = 1 时 c = fRun）
 // q8 = 量化到 8 位。每块之后量化一次，是为了让结果与「一次 draw 画哪几块」无关（也与 6b 之前
 // 逐块画进 8 位图层的结果相同）。一笔的块数超过 MAX_CHUNKS 时，Dart 把这一笔的外包分成互不重叠的
@@ -29,13 +36,15 @@
 //                Dart 传 −30）
 //   uGroups[i]   第 k 块第 g 组线段（块内的点 4g … 4g + 4）的外包，在 k·8 + g：minX, minY, maxX, maxY
 //                （画布像素，已按组里每个点的 R + 抗锯齿宽度外扩）。像素在外包之外时这一组的线段对
-//                fMax 和 F 都没有贡献（笔尖在 R + 抗锯齿宽度 / 2 之外为 0），整组跳过
+//                fMax 和 F 都没有贡献（笔尖在 max(R + 抗锯齿宽度 / 2, 抗锯齿宽度) 之外为 0，细线的形状宽到
+//                抗锯齿宽度），整组跳过
 //   uChunkBox[k] 第 k 块全部点的外包（同样的外扩）；像素在它之外时整块跳过（贡献恰好是 0）
 //   uChunk[k]    x = 这一块的点数（1..32）；y = 第一个点是这一笔的起点（1）或块之间的接缝（0）；
 //                z = 最后一个点是这一笔的终点（1）或接缝（0）；w = 这一块所有点的 R 相同（1）时，
 //                fMax 只求到折线的最短距离、最后算一次笔尖曲线（笔尖曲线随距离单调，结果相同）
 //   uLast        这一笔的终点（与 uPts 的元素同样的四个分量）；只有 uChunk[k].z = 1 的那一块用它
-//   uTip         x = 硬度 0..1；y = 抗锯齿宽度（LOD 像素，软边宽度不足它时按它展开，0.5 等值线不动）；
+//   uTip         x = 硬度 0..1；y = 抗锯齿宽度 aa（LOD 像素，> 0；软边宽度不足它时按它展开，0.5 等值线不动；
+//                笔尖面积不足它的是细线）；
 //                z = 这一笔要不要算累积（1 = 有 flow < 1 的点；0 = 全部 flow = 1，c = fMax）；
 //                w = 这一笔的不透明度 0..1（只在模式 1 用）
 //   uOut         x = 这次 draw 里的块数（1..MAX_CHUNKS）；y = 模式（0 = 写中间图；1 = 写覆盖率）；
@@ -57,7 +66,8 @@
 //           （2304FPN6DC：12 万像素里 1–3 个）。Skia 上本来就是精确的。
 // 颜色空间：不涉及颜色，只有覆盖率（线性 0..1）。
 // 保护：段长 → 0 时退化成点；R、L_ref 有下限；smoothstep 两端相等时走分支，不调用；sqrt 的参数先钳
-//       到 ≥ 0；点数、块数钳到上限；读 uPrev 的坐标钳到纹素中心；输出钳到 [0, 1]。
+//       到 ≥ 0；点数、块数钳到上限；读 uPrev 的坐标钳到纹素中心；输出钳到 [0, 1]。细线的除以 aa 只作为逐像素
+//       量的因子（aa = 1 时是精确的）；thinK / thinT 只在 thinT < 0 时算，结果钳到 [0, 1]。
 
 #include <flutter/runtime_effect.glsl>
 
@@ -93,6 +103,18 @@ float tipF(float d, vec2 io) {
     if (d <= io.x) return 1.0;
     if (d >= io.y) return 0.0;
     return 1.0 - smoothstep(io.x, io.y, d);
+}
+
+// 笔尖曲线横截面的面积 R·(1 + 硬度)（LOD 像素）；不足 uTip.y 的是细线
+float tipArea(float radius) {
+    return max(radius, 0.0) * (1.0 + clamp(uTip.x, 0.0, 1.0));
+}
+
+// fMax 用的笔尖值：细线用 r* 处的形状 (0, aa)、乘 A / aa；否则就是笔尖曲线
+float tipValue(float d, float radius) {
+    float area = tipArea(radius);
+    if (area < uTip.y) return tipF(d, vec2(0.0, uTip.y)) * area / uTip.y;
+    return tipF(d, tipEdges(radius));
 }
 
 // ∫ f(√(h² + u²)) du，u ∈ [lo, hi]（区间内只有软边，被积函数光滑）
@@ -169,15 +191,26 @@ void main() {
 
         float fMax = 0.0;
         float logT = 0.0; // Σ ln(1 − flow)·F，≤ 0
+        float thinT = 0.0; // 细线的那一份 Σ ln(1 − flow)·F（r* 的形状、L_ref = 0.5·r*），≤ 0
+        float thinK = 0.0; // 同上、每一项乘 A / aa
 
         // SkSL 只允许循环下标（及其与常量的组合）做数组下标，所以下标都写成 k、g、j 的算式
         if (count == 1) {
             vec4 a = uPts[k * CHUNK_PTS];
-            vec2 io = tipEdges(a.z);
-            float f = tipF(length(p - a.xy), io);
-            fMax = f;
-            // 单点：两个端帽各半个 L_ref → F = f
-            logT = a.w * f * (info.y + info.z) * 0.5;
+            float area = tipArea(a.z);
+            if (area < uTip.y) {
+                float f = tipF(length(p - a.xy), vec2(0.0, uTip.y));
+                fMax = f * area / uTip.y;
+                float x = a.w * f * (info.y + info.z) * 0.5;
+                thinT = x;
+                thinK = x * area / uTip.y;
+            } else {
+                vec2 io = tipEdges(a.z);
+                float f = tipF(length(p - a.xy), io);
+                fMax = f;
+                // 单点：两个端帽各半个 L_ref → F = f
+                logT = a.w * f * (info.y + info.z) * 0.5;
+            }
         } else {
             float minD2 = 1e30;
             for (int g = 0; g < CHUNK_GROUPS; g++) {
@@ -191,33 +224,63 @@ void main() {
                     float l2 = dot(ab, ab);
                     if (accum) {
                         float r = 0.5 * (a.z + b.z);
-                        float lref = max(0.5 * r, 1e-3);
-                        logT += 0.5 * (a.w + b.w) * segmentIntegral(p, a.xy, b.xy, tipEdges(r)) / lref;
+                        float area = tipArea(r);
+                        if (area < uTip.y) {
+                            // 细线：r* 处的形状，L_ref = 0.5·r*，即 F = ∫f ds · 2(1 + 硬度) / aa
+                            float x = 0.5 * (a.w + b.w) * segmentIntegral(p, a.xy, b.xy, vec2(0.0, uTip.y))
+                                * (2.0 * (1.0 + clamp(uTip.x, 0.0, 1.0))) / uTip.y;
+                            thinT += x;
+                            thinK += x * area / uTip.y;
+                        } else {
+                            float lref = max(0.5 * r, 1e-3);
+                            logT += 0.5 * (a.w + b.w) * segmentIntegral(p, a.xy, b.xy, tipEdges(r)) / lref;
+                        }
                     }
                     float t = l2 > 1e-12 ? clamp(dot(p - a.xy, ab) / l2, 0.0, 1.0) : 0.0;
                     vec2 d = p - (a.xy + ab * t);
                     if (sameRadius) {
                         minD2 = min(minD2, dot(d, d));
                     } else {
-                        fMax = max(fMax, tipF(length(d), tipEdges(mix(a.z, b.z, t))));
+                        fMax = max(fMax, tipValue(length(d), mix(a.z, b.z, t)));
                     }
                 }
             }
             if (sameRadius) {
-                fMax = minD2 < 1e29 ? tipF(sqrt(max(minD2, 0.0)), tipEdges(uPts[k * CHUNK_PTS].z)) : 0.0;
+                fMax = minD2 < 1e29 ? tipValue(sqrt(max(minD2, 0.0)), uPts[k * CHUNK_PTS].z) : 0.0;
             }
             if (accum) {
                 // 端帽：每个真正的端点加半个 L_ref 的沉积（F += 0.5·f(d)）
                 vec4 first = uPts[k * CHUNK_PTS];
-                logT += info.y * first.w * 0.5 * tipF(length(p - first.xy), tipEdges(first.z));
-                logT += info.z * uLast.w * 0.5 * tipF(length(p - uLast.xy), tipEdges(uLast.z));
+                float areaF = tipArea(first.z);
+                if (areaF < uTip.y) {
+                    float x = info.y * first.w * 0.5 * tipF(length(p - first.xy), vec2(0.0, uTip.y));
+                    thinT += x;
+                    thinK += x * areaF / uTip.y;
+                } else {
+                    logT += info.y * first.w * 0.5 * tipF(length(p - first.xy), tipEdges(first.z));
+                }
+                float areaL = tipArea(uLast.z);
+                if (areaL < uTip.y) {
+                    float x = info.z * uLast.w * 0.5 * tipF(length(p - uLast.xy), vec2(0.0, uTip.y));
+                    thinT += x;
+                    thinK += x * areaL / uTip.y;
+                } else {
+                    logT += info.z * uLast.w * 0.5 * tipF(length(p - uLast.xy), tipEdges(uLast.z));
+                }
             }
         }
 
         fRun = q8(max(fRun, clamp(fMax, 0.0, 1.0)));
         if (accum) {
             float a = clamp(1.0 - exp(min(logT, 0.0)), 0.0, 1.0);
-            aRun = q8(a + aRun - a * aRun);
+            float prev = aRun;
+            if (thinT < 0.0) {
+                // 细线的沉积：往按沉积加权的 k 插值（只加深、不变淡），再与粗的 screen
+                float a2 = clamp(1.0 - exp(thinT), 0.0, 1.0);
+                float k2 = clamp(thinK / thinT, 0.0, 1.0);
+                prev = prev + a2 * max(k2 - prev, 0.0);
+            }
+            aRun = q8(a + prev - a * prev);
         }
     }
 
