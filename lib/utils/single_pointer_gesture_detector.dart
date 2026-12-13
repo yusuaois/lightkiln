@@ -21,6 +21,7 @@ class SinglePointerGestureDetector extends StatefulWidget {
     this.onPanCancel,
     this.behavior = HitTestBehavior.translucent,
     this.dragStartBehavior = DragStartBehavior.start,
+    this.supportedDevices,
   });
 
   final Widget child;
@@ -33,6 +34,9 @@ class SinglePointerGestureDetector extends StatefulWidget {
   final HitTestBehavior behavior;
   final DragStartBehavior dragStartBehavior;
 
+  /// 只响应这些种类的指针（null：都响应）。别的种类不进这里的竞技场、也不算进「几根手指」，外层照常拿到
+  final Set<PointerDeviceKind>? supportedDevices;
+
   @override
   State<SinglePointerGestureDetector> createState() =>
       _SinglePointerGestureDetectorState();
@@ -42,21 +46,23 @@ class _SinglePointerGestureDetectorState
     extends State<SinglePointerGestureDetector> {
   int _count = 0;
 
+  bool _counts(PointerEvent e) => widget.supportedDevices?.contains(e.kind) ?? true;
+
   @override
   Widget build(BuildContext context) {
     return Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) {
-        if (!mounted) return;
+      onPointerDown: (e) {
+        if (!mounted || !_counts(e)) return;
         if (_count == 1) widget.onPanCancel?.call();
         setState(() => _count++);
       },
-      onPointerUp: (_) {
-        if (!mounted) return;
+      onPointerUp: (e) {
+        if (!mounted || !_counts(e)) return;
         if (_count > 0) setState(() => _count--);
       },
-      onPointerCancel: (_) {
-        if (!mounted) return;
+      onPointerCancel: (e) {
+        if (!mounted || !_counts(e)) return;
         if (_count > 0) setState(() => _count--);
       },
       child: _count >= 2
@@ -64,6 +70,7 @@ class _SinglePointerGestureDetectorState
           : GestureDetector(
               behavior: widget.behavior,
               dragStartBehavior: widget.dragStartBehavior,
+              supportedDevices: widget.supportedDevices,
               onTapDown: widget.onTapDown,
               onTapUp: widget.onTapUp,
               onPanStart: widget.onPanStart,

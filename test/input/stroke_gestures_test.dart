@@ -6,7 +6,8 @@
 //   ② 笔落下即归里层；只有笔能画时手指不进里层的竞技场，外层马上开始；
 //   ③ 认定之前第二根手指落下 → 放弃、外层能缩放、不留笔画；认定之后落下的手指被吃掉，这一笔继续；
 //   ④ 点一下是一笔（一个点）；⑤ 指针被取消：这一笔不作数；⑥ 鼠标；⑦ 手掌先落、笔后到；
-//   ⑧ 一笔中途控件被卸载：不回调、不抛异常；⑨ 外层有点击 / 双击（预览区的结构）时点一下仍然归画笔。
+//   ⑧ 一笔中途控件被卸载：不回调、不抛异常；⑨ 外层有点击 / 双击（预览区的结构）时点一下仍然归画笔；
+//   ⑩ 触控笔模式（预览区单指照常平移）：手指拖动、捏合、点击、双击都落到外层，不画；笔落下即画；鼠标照常画。
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -471,5 +472,80 @@ void main() {
     expect(log.count('end'), 3);
     expect(log.viewerStart, 0);
     expect(log.viewerPan, Offset.zero);
+  });
+
+  testWidgets('⑩ 触控笔模式：手指单指拖动、双指捏合交给外层（平移、缩放），都不画；笔落下即画；鼠标照常画', (tester) async {
+    final log = _Log();
+    // 预览区在触控笔模式下单指照常平移（panEnabled 为 true）
+    await tester.pumpWidget(_app(log, penOnly: true));
+    final f = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 1);
+    await tester.pump();
+    await _drag(tester, f, const Offset(60, 20));
+    await f.up();
+    await tester.pump();
+    expect(log.events, isEmpty, reason: '手指不画');
+    expect(log.viewerStart, 1, reason: '单指拖动交给外层平移');
+    expect(log.viewerPan.dx, greaterThan(50));
+
+    final a = await tester.startGesture(const Offset(300, 300), kind: PointerDeviceKind.touch, pointer: 2);
+    final b = await tester.startGesture(const Offset(400, 300), kind: PointerDeviceKind.touch, pointer: 3);
+    await tester.pump();
+    for (var i = 0; i < 20; i++) {
+      await a.moveBy(const Offset(-4, 0));
+      await b.moveBy(const Offset(4, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await a.up();
+    await b.up();
+    await tester.pump();
+    expect(log.events, isEmpty, reason: '捏合不画');
+    expect(log.viewerStart, greaterThan(1));
+    expect(log.viewerScale, greaterThan(1.5));
+    final starts = log.viewerStart;
+
+    // 笔：落下即认定
+    final pen = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.stylus, pointer: 4);
+    expect(log.events, ['start', 'confirmed']);
+    await _drag(tester, pen, const Offset(40, 0), steps: 10);
+    await pen.up();
+    await tester.pump();
+    expect(log.events.last, 'end');
+    expect(log.count('point'), 10);
+
+    // 鼠标：照常（阈值 2 逻辑像素），外层不动
+    log.events.clear();
+    final m = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.mouse, pointer: 5);
+    expect(log.events, ['start']);
+    await m.moveBy(const Offset(3, 0));
+    await tester.pump();
+    expect(log.count('confirmed'), 1);
+    await _drag(tester, m, const Offset(30, 0), steps: 6);
+    await m.up();
+    await tester.pump();
+    expect(log.events.last, 'end');
+    expect(log.viewerStart, starts, reason: '笔、鼠标的笔画没有交给外层');
+  });
+
+  testWidgets('⑩ 补：触控笔模式、外层有点击 / 双击：手指双击、点一下落到外层，不画；笔点一下是一笔', (tester) async {
+    final log = _Log();
+    await tester.pumpWidget(_app(log, penOnly: true, outerTaps: true));
+    await tester.tapAt(const Offset(200, 300));
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(const Offset(202, 300));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(log.outerDoubleTap, 1, reason: '双击落到外层（预览区：放大时复位）');
+    expect(log.events, isEmpty, reason: '不留点');
+    await tester.tapAt(const Offset(100, 100));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(log.outerTap, 1);
+    expect(log.events, isEmpty);
+
+    final pen = await tester.startGesture(const Offset(150, 150), kind: PointerDeviceKind.stylus, pointer: 9);
+    await pen.up();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(log.events, ['start', 'confirmed', 'end']);
+    expect(log.lastTap, isTrue);
+    expect(log.outerTap, 1, reason: '笔点一下归画笔');
+    expect(log.outerDoubleTap, 1);
   });
 }

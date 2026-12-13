@@ -413,7 +413,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       // 阶段 7a：点从落下那一刻起逐个事件攒，不等拖动阈值（落点就是笔画的第一个点）；归属由识别器定——手写笔落下
       // 即画，手指 / 鼠标过了阈值或点一下才认定，认定之前第二根手指落下就放弃（交给缩放），认定之后落下的手指不起作用。
       // 取样（没有源点、取样按钮、Alt）也走这里：点一下取在抬起处，拖动取在落点
+      // 触控笔模式：手指不画、不取样，留给预览区平移、缩放；笔、鼠标照常
       child: StrokeInputRegion(
+        penOnly: ref.watch(stylusModeProvider.select((s) => s.enabled)),
         onStart: (e) => _begin(chain, e),
         onPoint: _move,
         onConfirmed: () => _strokeConfirmed = true,

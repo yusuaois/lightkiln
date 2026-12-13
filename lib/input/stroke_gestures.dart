@@ -17,6 +17,13 @@ import 'package:flutter/widgets.dart';
 ///
 /// 没认定的那一小段照常实时显示，放弃时由调用方撤掉。
 
+/// 触控笔模式下画面上的画笔 overlay 响应的指针种类：笔和鼠标。手指留给预览区平移、缩放、双击复位
+const Set<PointerDeviceKind> kStylusModeOverlayDevices = {
+  PointerDeviceKind.stylus,
+  PointerDeviceKind.invertedStylus,
+  PointerDeviceKind.mouse,
+};
+
 /// 一次只有一笔：两个识别器共用的状态（哪个指针在画、认定了没有）和对外的回调。
 ///
 /// 回调的次序：[onStart] →（[onPoint]…）→ [onConfirmed] →（[onPoint]…）→ [onEnd]；或者在 [onConfirmed] 之前、
@@ -153,8 +160,9 @@ class StrokeOwnershipRecognizer extends OneSequenceGestureRecognizer {
 
   final StrokeOwnership ownership;
 
-  /// 关掉之后不再接受新的指针（触控笔模式：手指不画，7e）；已经在画的一笔照常画完
-  bool enabled = true;
+  /// 关掉之后不再接受新的触摸指针（触控笔模式：手指不画，留给外层平移、缩放；种类不明的按触摸算）。鼠标照常。
+  /// 已经在画的一笔照常画完
+  bool touchEnabled = true;
 
   /// 这一笔是不是本识别器开始的（另一个是手写笔的识别器）
   int? _mine;
@@ -164,7 +172,7 @@ class StrokeOwnershipRecognizer extends OneSequenceGestureRecognizer {
   @override
   bool isPointerAllowed(PointerDownEvent event) {
     // 已经有一笔时，后来的指针不管开关都要过来：认定了就吃掉，没认定就一起让给外层
-    if (!enabled && !ownership.isActive) return false;
+    if (!touchEnabled && !ownership.isActive && event.kind != PointerDeviceKind.mouse) return false;
     return super.isPointerAllowed(event);
   }
 
@@ -384,7 +392,8 @@ class StrokeInputRegion extends StatefulWidget {
   /// 放弃：撤掉已经显示的部分，不提交
   final VoidCallback onGiveUp;
 
-  /// 只有手写笔能画：手指、鼠标不进这里的竞技场，外层马上拿到（触控笔模式，7e）
+  /// 触控笔模式：手指（触摸）不进这里的竞技场，外层马上拿到（平移、缩放、双击复位）；笔落下即画，鼠标照常。
+  /// 只对之后落下的指针起作用，已经在画的一笔照常画完
   final bool penOnly;
 
   final HitTestBehavior behavior;
@@ -411,12 +420,12 @@ class _StrokeInputRegionState extends State<StrokeInputRegion> {
           () => ImmediateStrokeRecognizer(ownership: _ownership, debugOwner: this),
           (r) => r.gestureSettings = settings,
         ),
-        // 两个识别器一直都在（penOnly 只是关掉手指的那个）：换掉识别器会在 build 途中销毁正在画的一笔
+        // 两个识别器一直都在（penOnly 只是不让手指进来）：换掉识别器会在 build 途中销毁正在画的一笔
         StrokeOwnershipRecognizer: GestureRecognizerFactoryWithHandlers<StrokeOwnershipRecognizer>(
           () => StrokeOwnershipRecognizer(ownership: _ownership, debugOwner: this),
           (r) => r
             ..gestureSettings = settings
-            ..enabled = !widget.penOnly,
+            ..touchEnabled = !widget.penOnly,
         ),
       },
       // Listener 在里面：命中测试的路径上它排在识别器的路由之前，这个移动事件的点先交出去，识别器再看

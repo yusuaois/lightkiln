@@ -840,11 +840,12 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
 
   double get _scale => _tc.value.getMaxScaleOnAxis();
 
-  /// 单指在画面上画东西的工具（局部调整、修饰工具）激活时，单指不平移（双指缩放照常）
-  bool get _panEnabled =>
-      ref.read(selectedLocalIdProvider) == null &&
-      ref.read(activeRetouchToolProvider) == null &&
-      ref.read(activePresetBrushProvider) == null;
+  /// 单指在画面上画东西的工具（局部调整、修饰工具）激活时，单指不平移（双指缩放照常）；触控笔模式下手指不画，
+  /// 单指照常平移
+  bool get _brushToolActive =>
+      ref.read(selectedLocalIdProvider) != null ||
+      ref.read(activeRetouchToolProvider) != null ||
+      ref.read(activePresetBrushProvider) != null;
 
   @override
   void initState() {
@@ -915,6 +916,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
 
   @override
   Widget build(BuildContext context) {
+    final stylusMode = ref.watch(stylusModeProvider.select((s) => s.enabled));
     return LayoutBuilder(
       builder: (context, constraints) {
         _adopt(constraints.biggest);
@@ -925,7 +927,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> {
             transformationController: _tc,
             minScale: _min,
             maxScale: _max,
-            panEnabled: _panEnabled,
+            panEnabled: stylusMode || !_brushToolActive,
             scaleEnabled: true,
             clipBehavior: Clip.hardEdge,
             onInteractionEnd: (_) => setState(() {

@@ -1,0 +1,265 @@
+// 触控笔模式下的预览区：真的 PreviewZoomView、真的 overlay、真的 DocumentNotifier，合成指针事件。
+//   ① 局部画笔：手指单指平移、双指缩放，都不留笔画；笔落下即画；鼠标照常画；
+//   ② 放大后手指双击 → 复位成适应窗口，不留点（对照：笔模式关时是两个点，预览区收不到双击）；
+//   ③ 渐变手柄：手指按在手柄上拖不动它，点空白处不取消选中（点到了预览区）；笔照常拖手柄、点空白处取消选中；
+//   ④ 修饰工具（仿制）：手指点一下不取样、拖动不画；笔点一下取样、再画是一笔。
+
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/retouch/retouch_overlay.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:e4pix/widgets/preview/preview_area.dart';
+
+const _grid = SourceInfo(800, 600);
+
+/// 视口比画面高：画面上下各留 50（画面居中）。适应窗口时屏幕坐标 (x, y) = 显示坐标 (x, y + 50)，C = 显示 × 2
+const _viewport = Size(400, 400);
+const _display = Size(400, 300);
+const _view = ('view', 'a.jpg', 800.0, 600.0);
+
+const _brushLocal = NodeId('l_brush');
+const _gradLocal = NodeId('l_grad');
+const _gradComp = NodeId('c_grad');
+
+/// 线性渐变的起点（C）：显示 (100, 100)，屏幕 (100, 150)
+const _gradStart = Vec2(200, 200);
+const _gradEnd = Vec2(600, 400);
+
+void main() {
+  late ProviderContainer c;
+  late Directory dir;
+  late int previewTaps;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    dir = Directory.systemTemp.createTempSync('e4pix_stylus_preview_');
+    previewTaps = 0;
+    c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
+      ],
+    );
+    c.listen(documentProvider, (_, _) {});
+    c.read(brushSettingsProvider.notifier).setRadius(0.03);
+    addTearDown(() {
+      SourceProbe.debugOverride = null;
+      try {
+        dir.deleteSync(recursive: true);
+      } on FileSystemException catch (_) {}
+    });
+  });
+
+  Future<void> open(WidgetTester tester, {required bool stylus}) async {
+    await tester.runAsync(() async {
+      final path = p.join(dir.path, 'a.jpg');
+      File(path).writeAsBytesSync([0, 1, 2, 3]);
+      await c.read(shotsNotifierProvider.notifier).addFiles([path]);
+      await c.read(stylusModeProvider.notifier).set(stylus);
+    });
+    c.read(documentProvider.notifier).applyLoaded(
+      EditDocument(
+        source: _grid,
+        locals: [
+          LocalAdjustment(
+            id: _brushLocal,
+            components: const [BrushComponent(id: NodeId('c_brush'))],
+            effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+          ),
+          LocalAdjustment(
+            id: _gradLocal,
+            components: const [LinearGradientComponent(id: _gradComp, start: _gradStart, end: _gradEnd)],
+            effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+          ),
+        ],
+      ),
+    );
+  }
+
+  EditDocument doc() => c.read(documentProvider).doc!;
+  List<Stroke> strokes() => (doc().localById(_brushLocal)!.components.single as BrushComponent).strokes;
+  LinearGradientComponent grad() => doc().localById(_gradLocal)!.componentById(_gradComp)! as LinearGradientComponent;
+
+  Widget host(Widget overlay) => UncontrolledProviderScope(
+    container: c,
+    child: MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox.fromSize(
+            size: _viewport,
+            child: PreviewZoomView(
+              onTapNoZoom: () => previewTaps++,
+              viewKey: _view,
+              displaySize: _display,
+              child: Center(child: SizedBox.fromSize(size: _display, child: overlay)),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Matrix4 controller(WidgetTester tester) =>
+      tester.widget<InteractiveViewer>(find.byType(InteractiveViewer)).transformationController!.value;
+  double zoom() => c.read(zoomScaleProvider);
+
+  /// 鼠标滚轮在 [at]（视口坐标）处放大 [factor] 倍
+  Future<void> zoomAt(WidgetTester tester, Offset at, double factor) async {
+    final pointer = TestPointer(77, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(pointer.hover(at));
+    await tester.sendEventToBinding(pointer.scroll(Offset(0, -200 * math.log(factor))));
+    await tester.pump();
+    await tester.sendEventToBinding(pointer.removePointer());
+  }
+
+  Future<void> drag(WidgetTester tester, Offset from, Offset by, PointerDeviceKind kind, int pointer) async {
+    final g = await tester.startGesture(from, kind: kind, pointer: pointer);
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await g.moveBy(by / 10);
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await g.up();
+    await tester.pump();
+  }
+
+  Future<void> tapAt(WidgetTester tester, Offset at, PointerDeviceKind kind, int pointer) async {
+    final g = await tester.startGesture(at, kind: kind, pointer: pointer);
+    await tester.pump(const Duration(milliseconds: 30));
+    await g.up();
+    await tester.pump();
+  }
+
+  Future<void> doubleTap(WidgetTester tester, Offset at) async {
+    await tapAt(tester, at, PointerDeviceKind.touch, 41);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tapAt(tester, at + const Offset(2, 0), PointerDeviceKind.touch, 42);
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  testWidgets('① 局部画笔、笔模式开：手指单指平移、双指缩放，都不留笔画；笔落下即画；鼠标照常画', (tester) async {
+    await open(tester, stylus: true);
+    c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
+    await tester.pump();
+    await zoomAt(tester, const Offset(200, 200), 2);
+    expect(zoom(), closeTo(2, 1e-6));
+    final before = controller(tester).getTranslation();
+    await drag(tester, const Offset(200, 200), const Offset(-60, -40), PointerDeviceKind.touch, 1);
+    final after = controller(tester).getTranslation();
+    // 外层过了拖动阈值才开始跟：平移量比手指走的少起手的那一段
+    expect(after.x, lessThan(before.x - 30), reason: '单指平移');
+    expect(after.y, lessThan(before.y - 20));
+    expect(strokes(), isEmpty, reason: '手指不画');
+
+    final a = await tester.startGesture(const Offset(150, 200), kind: PointerDeviceKind.touch, pointer: 2);
+    final b = await tester.startGesture(const Offset(250, 200), kind: PointerDeviceKind.touch, pointer: 3);
+    await tester.pump();
+    for (var i = 0; i < 10; i++) {
+      await a.moveBy(const Offset(-5, 0));
+      await b.moveBy(const Offset(5, 0));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    await a.up();
+    await b.up();
+    await tester.pump();
+    expect(zoom(), greaterThan(2.5), reason: '双指缩放');
+    expect(strokes(), isEmpty);
+
+    await drag(tester, const Offset(150, 220), const Offset(50, 0), PointerDeviceKind.stylus, 4);
+    expect(strokes(), hasLength(1), reason: '笔落下即画');
+    expect(strokes().single.points.length, 11, reason: '从落点起，每个事件一个点');
+    await drag(tester, const Offset(150, 260), const Offset(50, 0), PointerDeviceKind.mouse, 5);
+    expect(strokes(), hasLength(2), reason: '鼠标照常画');
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('② 笔模式开、画笔工具激活、放大后手指双击：复位成适应窗口，不留点', (tester) async {
+    await open(tester, stylus: true);
+    c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
+    await tester.pump();
+    await zoomAt(tester, const Offset(120, 180), 3);
+    expect(zoom(), closeTo(3, 1e-6));
+    await doubleTap(tester, const Offset(200, 200));
+    expect(controller(tester), Matrix4.identity());
+    expect(zoom(), 1.0);
+    expect(strokes(), isEmpty, reason: '不留点');
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('② 对照：笔模式关时放大后手指双击是两个点（预览区收不到双击）', (tester) async {
+    await open(tester, stylus: false);
+    c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
+    await tester.pump();
+    await zoomAt(tester, const Offset(120, 180), 3);
+    await doubleTap(tester, const Offset(200, 200));
+    expect(zoom(), closeTo(3, 1e-6));
+    expect(strokes(), hasLength(2));
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('③ 渐变手柄、笔模式开：手指拖不动手柄、点空白处不取消选中；笔照常拖手柄、点空白处取消选中', (tester) async {
+    await open(tester, stylus: true);
+    c.read(selectedLocalIdProvider.notifier).set(_gradLocal);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
+    await tester.pump();
+    // 手指按在起点的手柄上（屏幕 (100, 150)）拖
+    await drag(tester, const Offset(100, 150), const Offset(40, 0), PointerDeviceKind.touch, 1);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(grad().start, _gradStart, reason: '手指不碰手柄');
+    expect(c.read(isUserDraggingSliderProvider), isFalse);
+    // 手指点空白处：落到预览区（适应窗口时是进全屏），不取消选中
+    await tapAt(tester, const Offset(350, 330), PointerDeviceKind.touch, 2);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.read(selectedLocalIdProvider), _gradLocal);
+    expect(previewTaps, 1);
+
+    // 笔：照常
+    await drag(tester, const Offset(100, 150), const Offset(40, 0), PointerDeviceKind.stylus, 3);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(grad().start.x, closeTo(_gradStart.x + 80, 1e-6), reason: '笔拖手柄：显示 +40 = C +80');
+    expect(grad().start.y, closeTo(_gradStart.y, 1e-6));
+    await tapAt(tester, const Offset(350, 330), PointerDeviceKind.stylus, 4);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.read(selectedLocalIdProvider), isNull, reason: '笔点空白处取消选中');
+    expect(previewTaps, 1);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('④ 仿制、笔模式开：手指点一下不取样、拖动不画；笔点一下取样、再画是一笔', (tester) async {
+    await open(tester, stylus: true);
+    c.read(developToolProvider.notifier).set(DevelopTool.spotRemove);
+    await tester.pumpWidget(host(const RetouchOverlay(imageDisplaySize: _display, tool: RetouchToolKind.clone)));
+    await tester.pump();
+    await tapAt(tester, const Offset(300, 110), PointerDeviceKind.touch, 1);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.read(retouchToolProvider).source, isNull, reason: '手指不取样');
+    expect(previewTaps, 1, reason: '点到了预览区');
+    await drag(tester, const Offset(100, 200), const Offset(50, 0), PointerDeviceKind.touch, 2);
+    expect(doc().retouchStrokes, isEmpty);
+
+    await tapAt(tester, const Offset(300, 110), PointerDeviceKind.stylus, 3);
+    expect(c.read(retouchToolProvider).source, const Vec2(600, 120), reason: '笔点一下取样（C = 显示 × 2）');
+    await drag(tester, const Offset(100, 200), const Offset(50, 0), PointerDeviceKind.stylus, 4);
+    expect(doc().retouchStrokes, hasLength(1));
+    expect(previewTaps, 1);
+    await tester.pump(const Duration(seconds: 1));
+  });
+}

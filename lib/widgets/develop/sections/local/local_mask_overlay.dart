@@ -647,6 +647,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final isWand = !presetMode && isBrush && brush.mode == BrushMode.wand;
     final isSubject = !presetMode && isBrush && brush.mode == BrushMode.subject;
     final busy = brush.wandBusy || brush.samBusy;
+    // 触控笔模式：手指不画、也不碰手柄和点选，留给预览区平移、缩放；笔、鼠标照常
+    final stylusMode = ref.watch(stylusModeProvider.select((s) => s.enabled));
     // 画笔：整个 overlay 是画布（一笔还在画的时候不换成别的，等它结束）
     final strokeMode = (isBrush && !isWand && !isSubject) || _stroke != null;
 
@@ -711,6 +713,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
         // 画笔（阶段 7a）：点从落下那一刻起逐个事件攒，不等拖动阈值；归属由识别器定——手写笔落下即画，手指 / 鼠标
         // 过了阈值或点一下才认定，认定之前第二根手指落下就放弃（交给缩放），认定之后落下的手指不起作用
         ? StrokeInputRegion(
+            penOnly: stylusMode,
             onStart: (e) => _strokeStart(chain, e),
             onPoint: _strokePoint,
             onConfirmed: () => _strokeConfirmed = true,
@@ -722,6 +725,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
         : SinglePointerGestureDetector(
             behavior: HitTestBehavior.translucent,
             dragStartBehavior: DragStartBehavior.down,
+            supportedDevices: stylusMode ? kStylusModeOverlayDevices : null,
             onTapDown: (d) => begin(d.localPosition, d.kind),
             onPanStart: (d) {
               begin(d.localPosition, d.kind);
