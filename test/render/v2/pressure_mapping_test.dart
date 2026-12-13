@@ -12,7 +12,8 @@
 //   ⑧ 逐点半径从 0.1 到 2 再到 0.1 个层像素、流量 0.3 的一笔，回头压过自己与不回头的：L2 上直接画与 L0 上画好再
 //      缩小的面积之比、最大相差几级（只打印，不设判据）。
 //
-// `E4PIX_PRESSURE_FIGURE=<目录>`：另外把 ⑧ 的并排图写到那个目录（pressure_thin_over.png）。
+// `E4PIX_PRESSURE_FIGURE=<目录>`：另外把 ⑧ 的并排图（pressure_thin_over.png）和各种选项下的对比图（pressure_modes_1to1.png、
+// pressure_modes_fit.png）写到那个目录。
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -491,6 +492,61 @@ void main() {
     }
     Directory(dir).createSync(recursive: true);
     File('$dir/pressure_thin_over.png').writeAsBytesSync(img_pkg.encodePng(fig));
+  });
+
+  test('对比图（E4PIX_PRESSURE_FIGURE）：只开大小 / 只开流量 / 两者 × 两档最小值（行），γ = 0.5 / 1 / 2（列）', () async {
+    final dir = Platform.environment['E4PIX_PRESSURE_FIGURE'];
+    if (dir == null) return;
+    // 每格 300 × 110 个 C 像素：上面一条直线、下面一条曲线，压力都是从左到右 0 → 1；局部画笔那样 flow = 1
+    const cw = 300, ch = 110, pad = 8, n = 120;
+    List<Stroke> cell(PressureMapping map) => [
+      for (final (id, at) in <(String, Vec2 Function(double))>[
+        ('s_line', (t) => Vec2(20 + 260 * t, 32)),
+        ('s_curve', (t) => Vec2(20 + 260 * t, 78 + 14 * math.sin(3 * math.pi * t))),
+      ])
+        Stroke(
+          id: NodeId(id),
+          radius: 9,
+          hardness: 0.7,
+          pressure: map,
+          points: StrokePoints.fromVecs(
+            [for (var i = 0; i < n; i++) at(i / (n - 1))],
+            pressure01: [for (var i = 0; i < n; i++) i / (n - 1)],
+          ),
+        ),
+    ];
+    const rows = <(bool, bool, double, double)>[
+      (true, false, 0.2, 0.1),
+      (true, false, 0.5, 0.4),
+      (false, true, 0.2, 0.1),
+      (false, true, 0.5, 0.4),
+      (true, true, 0.2, 0.1),
+      (true, true, 0.5, 0.4),
+    ];
+    const curves = ['gamma:0.5', 'linear', 'gamma:2'];
+    // 1:1：在 L0 上画；适应窗口：直接在 L2 上画（每 4 × 4 个 C 像素一个层像素），放大 4 倍贴上去
+    for (final (name, k) in const [('pressure_modes_1to1', 1), ('pressure_modes_fit', 4)]) {
+      final frame = RasterFrame(ui.Rect.fromLTWH(0, 0, cw.toDouble(), ch.toDouble()), cw ~/ k, ch ~/ k);
+      final fig = img_pkg.Image(width: curves.length * (cw + pad) + pad, height: rows.length * (ch + pad) + pad);
+      img_pkg.fill(fig, color: img_pkg.ColorRgb8(255, 255, 255));
+      for (var r = 0; r < rows.length; r++) {
+        final (size, flow, minSize, minFlow) = rows[r];
+        for (var c = 0; c < curves.length; c++) {
+          final map = PressureMapping(size: size, flow: flow, curve: curves[c], minSize: minSize, minFlow: minFlow);
+          final a = await alpha(frame, cell(map));
+          final fw = cw ~/ k;
+          final x0 = pad + c * (cw + pad), y0 = pad + r * (ch + pad);
+          for (var y = 0; y < (ch ~/ k) * k; y++) {
+            for (var x = 0; x < fw * k; x++) {
+              final v = 255 - a[(y ~/ k) * fw + x ~/ k];
+              fig.setPixelRgb(x0 + x, y0 + y, v, v, v);
+            }
+          }
+        }
+      }
+      Directory(dir).createSync(recursive: true);
+      File('$dir/$name.png').writeAsBytesSync(img_pkg.encodePng(fig));
+    }
   });
 }
 
