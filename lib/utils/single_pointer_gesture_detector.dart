@@ -44,9 +44,16 @@ class SinglePointerGestureDetector extends StatefulWidget {
 
 class _SinglePointerGestureDetectorState
     extends State<SinglePointerGestureDetector> {
-  int _count = 0;
+  /// 按着的、落下时算数的指针。按指针记：[SinglePointerGestureDetector.supportedDevices] 在它按着的时候变了，
+  /// 抬起时照样对得上
+  final _down = <int>{};
 
   bool _counts(PointerEvent e) => widget.supportedDevices?.contains(e.kind) ?? true;
+
+  void _released(PointerEvent e) {
+    if (!mounted) return;
+    if (_down.remove(e.pointer)) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -54,18 +61,12 @@ class _SinglePointerGestureDetectorState
       behavior: HitTestBehavior.translucent,
       onPointerDown: (e) {
         if (!mounted || !_counts(e)) return;
-        if (_count == 1) widget.onPanCancel?.call();
-        setState(() => _count++);
+        if (_down.length == 1) widget.onPanCancel?.call();
+        setState(() => _down.add(e.pointer));
       },
-      onPointerUp: (e) {
-        if (!mounted || !_counts(e)) return;
-        if (_count > 0) setState(() => _count--);
-      },
-      onPointerCancel: (e) {
-        if (!mounted || !_counts(e)) return;
-        if (_count > 0) setState(() => _count--);
-      },
-      child: _count >= 2
+      onPointerUp: _released,
+      onPointerCancel: _released,
+      child: _down.length >= 2
           ? IgnorePointer(child: widget.child)
           : GestureDetector(
               behavior: widget.behavior,
