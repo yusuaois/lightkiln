@@ -227,11 +227,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(grad().start, _gradStart, reason: '手指不碰手柄');
     expect(c.read(isUserDraggingSliderProvider), isFalse);
-    // 手指点空白处：落到预览区（适应窗口时是进全屏），不取消选中
+    // 手指点空白处：不取消选中；画笔工具激活时也不进全屏
     await tapAt(tester, const Offset(350, 330), PointerDeviceKind.touch, 2);
     await tester.pump(const Duration(milliseconds: 400));
     expect(c.read(selectedLocalIdProvider), _gradLocal);
-    expect(previewTaps, 1);
+    expect(previewTaps, 0);
 
     // 笔：照常
     await drag(tester, const Offset(100, 150), const Offset(40, 0), PointerDeviceKind.stylus, 3);
@@ -241,7 +241,7 @@ void main() {
     await tapAt(tester, const Offset(350, 330), PointerDeviceKind.stylus, 4);
     await tester.pump(const Duration(milliseconds: 400));
     expect(c.read(selectedLocalIdProvider), isNull, reason: '笔点空白处取消选中');
-    expect(previewTaps, 1);
+    expect(previewTaps, 0);
     await tester.pump(const Duration(seconds: 1));
   });
 
@@ -253,7 +253,7 @@ void main() {
     await tapAt(tester, const Offset(300, 110), PointerDeviceKind.touch, 1);
     await tester.pump(const Duration(milliseconds: 400));
     expect(c.read(retouchToolProvider).source, isNull, reason: '手指不取样');
-    expect(previewTaps, 1, reason: '点到了预览区');
+    expect(previewTaps, 0, reason: '画笔工具激活时手指单击不进全屏');
     await drag(tester, const Offset(100, 200), const Offset(50, 0), PointerDeviceKind.touch, 2);
     expect(doc().retouchStrokes, isEmpty);
 
@@ -261,7 +261,7 @@ void main() {
     expect(c.read(retouchToolProvider).source, const Vec2(600, 120), reason: '笔点一下取样（C = 显示 × 2）');
     await drag(tester, const Offset(100, 200), const Offset(50, 0), PointerDeviceKind.stylus, 4);
     expect(doc().retouchStrokes, hasLength(1));
-    expect(previewTaps, 1);
+    expect(previewTaps, 0);
     await tester.pump(const Duration(seconds: 1));
   });
 
@@ -387,6 +387,55 @@ void main() {
     expect(viewer(tester).panEnabled, isTrue);
     await f.up();
     await pen2.removePointer();
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑥ 笔模式开、画笔工具激活、适应窗口：手指单击不进全屏；手掌先落、笔悬停、手掌抬起之后也不进', (tester) async {
+    await open(tester, stylus: true);
+    c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
+    await tester.pump();
+    expect(zoom(), 1.0);
+    await tapAt(tester, const Offset(200, 200), PointerDeviceKind.touch, 1);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(previewTaps, 0, reason: '手指单击不进全屏');
+    expect(strokes(), isEmpty, reason: '手指不画');
+
+    // 手掌先落、笔悬停、手掌在笔落下之前抬起（一次轻碰）
+    final palm = await tester.startGesture(const Offset(220, 220), kind: PointerDeviceKind.touch, pointer: 2);
+    await tester.pump(const Duration(milliseconds: 20));
+    final pen = await hoverPen(tester, const Offset(300, 300));
+    await palm.up();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(previewTaps, 0, reason: '手掌的轻碰不进全屏');
+    expect(strokes(), isEmpty);
+    expect(controller(tester), Matrix4.identity());
+    await pen.removePointer();
+
+    // 笔点一下照旧是一个点
+    await tapAt(tester, const Offset(240, 240), PointerDeviceKind.stylus, 3);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(previewTaps, 0);
+    expect(strokes(), hasLength(1));
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑥ 对照：没有画笔工具时手指单击照旧进全屏；笔模式关、画笔工具激活时单击是一个点', (tester) async {
+    await open(tester, stylus: true);
+    await tester.pumpWidget(host(const SizedBox.expand()));
+    await tester.pump();
+    await tapAt(tester, const Offset(200, 200), PointerDeviceKind.touch, 1);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(previewTaps, 1, reason: '没有画笔工具：进全屏');
+
+    await c.read(stylusModeProvider.notifier).set(false);
+    c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
+    await tester.pump();
+    await tapAt(tester, const Offset(200, 200), PointerDeviceKind.touch, 2);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(previewTaps, 1, reason: '笔模式关：单击是画一个点');
+    expect(strokes(), hasLength(1));
     await tester.pump(const Duration(seconds: 1));
   });
 }

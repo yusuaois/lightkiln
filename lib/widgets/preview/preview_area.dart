@@ -1043,7 +1043,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsB
         _adopt(constraints.biggest);
         return GestureDetector(
           onDoubleTap: _scale > 1.01 ? _reset : null, // 放大状态双击复位
-          onTap: _scale <= 1.01 ? widget.onTapNoZoom : null, // 未放大进全屏
+          // 未放大进全屏；触控笔模式下画笔工具激活时手指单击不进（先落的手掌轻碰一下与单击分不开）
+          onTap: _scale <= 1.01 && !(stylusMode && brushTool) ? widget.onTapNoZoom : null,
           child: InteractiveViewer(
             transformationController: _tc,
             minScale: _min,
