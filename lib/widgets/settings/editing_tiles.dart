@@ -18,8 +18,23 @@ class EditingTiles extends ConsumerWidget {
         _buildPreserveHistoryTile(ref),
         _buildSidecarTile(ref),
         _buildExitConfirmTile(ref),
+        _buildStylusModeTile(ref),
         _buildKeybindingsTile(context),
       ],
+    );
+  }
+
+  Widget _buildStylusModeTile(WidgetRef ref) {
+    return SwitchListTile(
+      key: const ValueKey('settingsStylusMode'),
+      secondary: const Icon(Icons.draw_outlined, size: 20),
+      title: Text(tr('settingsStylusMode'), style: AppTypography.titleMedium),
+      subtitle: Text(
+        tr('settingsStylusModeHint'),
+        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+      ),
+      value: ref.watch(stylusModeProvider.select((s) => s.enabled)),
+      onChanged: (v) => ref.read(stylusModeProvider.notifier).set(v),
     );
   }
 

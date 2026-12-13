@@ -1,6 +1,7 @@
 import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
 import 'package:e4pix/widgets/app/app_exit_guard.dart';
+import 'package:e4pix/widgets/app/stylus_mode_guard.dart';
 import 'package:flutter/material.dart';
 import './core/theme/app_theme.dart';
 import 'screens/develop_screen.dart';
@@ -57,7 +58,7 @@ class E4pixApp extends ConsumerWidget {
           localizationsDelegates: context.localizationDelegates,
           supportedLocales: context.supportedLocales,
           locale: context.locale,
-          home: const AppExitGuard(child: DevelopScreen()),
+          home: const StylusModeGuard(child: AppExitGuard(child: DevelopScreen())),
         );
       },
     );
