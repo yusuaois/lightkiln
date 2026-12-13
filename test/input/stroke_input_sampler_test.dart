@@ -6,6 +6,7 @@
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -212,5 +213,91 @@ void main() {
     // 能放进笔画：压力映射不开时，这一笔与不带压力的同一批点画出来一样（光栅化器不读压力，见 stroke_rasterizer_test）
     final stroke = Stroke(id: const NodeId('s_t'), radius: 10, points: out);
     expect(stroke.pressure, PressureMapping.none);
+  });
+  group('Windows 上笔落下那个事件的压力不可信：第一个点用下一个事件的压力', () {
+    PointerEvent pen(bool down, Offset at, int us, double pressure) => down
+        ? _down(at, us, kind: PointerDeviceKind.stylus, pressure: pressure, pressureMin: 0, pressureMax: 1)
+        : _move(at, us, kind: PointerDeviceKind.stylus, pressure: pressure, pressureMin: 0, pressureMax: 1);
+
+    test('落点先留着；第一个 move 到时补成第一个点（落点的位置和时间、move 的压力），再加 move 自己', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        final s = StrokeInputSampler(toCanonical: _twice);
+        // 落下的压力是 0.9（引擎给的是旋转角，不是压力）
+        expect(s.add(pen(true, const Offset(10, 20), 1000, 0.9)), isFalse);
+        expect((s.length, s.isEmpty, s.hasHeld), (0, true, true));
+        expect(s.points.length, 0);
+        expect(s.add(pen(false, const Offset(13, 20), 5000, 0.4)), isTrue);
+        expect((s.length, s.hasHeld), (2, false));
+        final two = s.points;
+        expect(two.pressure, [102, 102]);
+        expect([two[0], two[1]], [const Vec2(20, 40), const Vec2(26, 40)]);
+        expect(two.dt, [0, 4]);
+        expect(s.displayOffsets, [const Offset(10, 20), const Offset(13, 20)]);
+        s.add(pen(false, const Offset(16, 21), 9000, 0.6));
+        expect(s.points.pressure, [102, 102, 153]);
+        // 交出去的视图以后不变
+        expect(two.length, 2);
+        expect(two.pressure, [102, 102]);
+        expect(s.toStrokePoints().pressure, [102, 102, 153]);
+        expect(s.takeHeld(), isFalse);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    test('点一下、没有 move：takeHeld 按压力 1 补上这一个点', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        final s = StrokeInputSampler(toCanonical: _twice)..add(pen(true, const Offset(10, 20), 1000, 0));
+        expect(s.length, 0);
+        expect(s.takeHeld(), isTrue);
+        expect((s.length, s.hasHeld), (1, false));
+        expect(s.points.pressure, [255]);
+        expect(s.first, const Vec2(20, 40));
+        expect(s.takeHeld(), isFalse);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    test('落点没有原像：照旧丢弃、不留着；第一个有原像的 move 是第一个点，用它自己的压力', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        final s = StrokeInputSampler(toCanonical: (d) => d.dx < 0 ? null : _twice(d));
+        s.add(pen(true, const Offset(-5, 20), 1000, 0.9));
+        expect((s.length, s.hasHeld, s.dropped), (0, false, 1));
+        s.add(pen(false, const Offset(3, 20), 5000, 0.4));
+        expect(s.points.pressure, [102]);
+        expect(s.points.dt, [0]);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    test('只在 Windows、只对笔：别的平台笔的落点马上是第一个点、用它自己的压力；Windows 上手指、鼠标照旧写 1', () {
+      for (final platform in [TargetPlatform.android, TargetPlatform.macOS, TargetPlatform.linux, TargetPlatform.iOS]) {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          final s = StrokeInputSampler(toCanonical: _twice)..add(pen(true, const Offset(10, 20), 1000, 0.2));
+          expect((s.length, s.hasHeld), (1, false), reason: '$platform');
+          expect(s.points.pressure, [51]);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      }
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+          final s = StrokeInputSampler(toCanonical: _twice)
+            ..add(_down(const Offset(10, 20), 1000, kind: kind, pressure: 0.3, pressureMin: 0, pressureMax: 1))
+            ..add(_move(const Offset(13, 20), 5000, kind: kind, pressure: 0.3, pressureMin: 0, pressureMax: 1));
+          expect((s.length, s.hasHeld), (2, false), reason: kind.name);
+          expect(s.points.pressure, [255, 255]);
+        }
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
   });
 }

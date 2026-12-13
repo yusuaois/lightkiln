@@ -62,6 +62,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   double _strokeZoom = 1.0;
   double? _strokeRadius;
 
+  /// 这一笔的压力映射：笔落下的一笔是落笔时的压感选项（污点修复只用大小），手指、鼠标的是 none
+  PressureMapping _strokePressure = PressureMapping.none;
+
   late final ViewportRenderNotifier _viewport = ref.read(viewportRenderProvider.notifier);
 
   /// 上一次报给预览区的「修饰工具现在指着哪里」（放法的 key；没有可画的地方时为 null）
@@ -171,7 +174,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       final s = chain.similarityAt(sampler[0])?.scale ?? 1.0;
       return rOut / math.max(s, 1e-9);
     }();
-    return Stroke(id: _strokeId!, radius: radius, hardness: brush.hardness, points: points);
+    return Stroke(id: _strokeId!, radius: radius, hardness: brush.hardness, pressure: _strokePressure, points: points);
   }
 
   /// 到目前为止的这一笔交给预览区（采样器的视图，不拷贝；它每帧只算一次）。显示坐标的点和落笔处笔的直径：
@@ -255,6 +258,11 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _strokePath = ref.read(documentProvider).path;
     _strokeId = NodeId.generate(NodeId.stroke);
     _strokeBrush = st.brushOf(widget.tool);
+    // 流量 < 1 对污点修复是「修一半」，它没有这个意思
+    _strokePressure = ref.read(pressureOptionsProvider).mappingFor(
+      pen: StrokeInputSampler.isPen(e),
+      allowFlow: widget.tool != RetouchToolKind.spotHeal,
+    );
     _strokeZoom = ref.read(zoomScaleProvider);
     _strokeRadius = null;
     _strokePlacement = null;
@@ -323,6 +331,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
       return;
     }
     final sampler = _stroke;
+    // 落点还留在采样器里（压力不可信、又一直没有下一个事件）：现在补上，它就是这一笔的第一个点
+    if (sampler != null && sampler.takeHeld()) _startLive();
     final placement = _strokePlacement;
     _stroke = null;
     _strokeConfirmed = false;

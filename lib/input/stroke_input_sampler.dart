@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 
 import '../core/document/stroke.dart';
@@ -18,6 +19,10 @@ import '../core/geometry/vec.dart';
 ///   这不是「不采用」：平板上手指的压力字段恒为 0.001、鼠标是 0，没有可用的值（S7）。
 ///
 /// 抬起的事件不加点（它带的是最后一个 move 的位置和压力）。
+///
+/// **Windows 上笔落下那个事件的压力不可信**（引擎给的是笔的旋转角，[firstPressureUntrusted]）：落下的点先留着不交
+/// （[length] 仍是 0），下一个事件到时按「落点的位置和时间 + 那个事件的压力」补成第一个点，再加那个事件自己；一直
+/// 没有下一个事件就抬起时由调用方 [takeHeld]（压力按 1）。交出去的点因此仍然只增不改。
 ///
 /// 缓冲区成倍增长：追加不拷贝已有的点，N 个点一共重新分配 O(log N) 次。[points]、[displayPoints]、
 /// [displayOffsets] 是到目前为止的视图，不拷贝：视图建好之后它看到的那些点不会再变（只在后面追加；缓冲区
@@ -49,6 +54,9 @@ final class StrokeInputSampler {
   int _reallocations = 0;
   int _dropped = 0;
 
+  /// 留着还没交的落点（见类的说明）
+  ({Offset display, Duration timeStamp})? _held;
+
   /// 留下了几个点
   int get length => _n;
   bool get isEmpty => _n == 0;
@@ -60,17 +68,50 @@ final class StrokeInputSampler {
   /// 丢弃了几个事件（没有原像，或坐标不是有限数）
   int get dropped => _dropped;
 
+  /// 这个事件是手写笔的（笔尖或橡皮端）
+  static bool isPen(PointerEvent event) =>
+      event.kind == PointerDeviceKind.stylus || event.kind == PointerDeviceKind.invertedStylus;
+
   /// 这个事件的归一化压力：手写笔按设备的范围归一，别的一律 1
   static double pressureOf(PointerEvent event) {
-    if (event.kind != PointerDeviceKind.stylus && event.kind != PointerDeviceKind.invertedStylus) return 1.0;
+    if (!isPen(event)) return 1.0;
     final span = event.pressureMax - event.pressureMin;
     if (!(span > 0)) return 1.0;
     final v = (event.pressure - event.pressureMin) / span;
     return v.isFinite ? v.clamp(0.0, 1.0) : 1.0;
   }
 
-  /// 追加 [event]（落下或移动）这一个点。返回留下了没有（没有原像的点丢弃）
-  bool add(PointerEvent event) => addAt(event.localPosition, event.timeStamp, pressureOf(event));
+  /// 这个事件的压力不可信、要用下一个事件的：Windows 上笔落下的那一个
+  static bool firstPressureUntrusted(PointerEvent event) =>
+      event is PointerDownEvent && isPen(event) && defaultTargetPlatform == TargetPlatform.windows;
+
+  /// 有一个落点留着还没交
+  bool get hasHeld => _held != null;
+
+  /// 追加 [event]（落下或移动）这一个点。返回留下了没有（没有原像的点丢弃；压力不可信的落点先留着，也算没留下）
+  bool add(PointerEvent event) {
+    if (_n == 0 && _held == null && firstPressureUntrusted(event)) {
+      final d = event.localPosition;
+      final c = d.isFinite ? toCanonical(d) : null;
+      if (c == null || !c.x.isFinite || !c.y.isFinite) {
+        _dropped++;
+        return false;
+      }
+      _held = (display: d, timeStamp: event.timeStamp);
+      return false;
+    }
+    final p = pressureOf(event);
+    takeHeld(p);
+    return addAt(event.localPosition, event.timeStamp, p);
+  }
+
+  /// 留着的落点补成第一个点，压力 [pressure01]（没有下一个事件可用时按 1）。没有留着的时返回 false
+  bool takeHeld([double pressure01 = 1.0]) {
+    final h = _held;
+    if (h == null) return false;
+    _held = null;
+    return addAt(h.display, h.timeStamp, pressure01);
+  }
 
   /// 追加一个点：显示坐标 [display]、时间戳 [timeStamp]、归一化压力 [pressure01]
   bool addAt(Offset display, Duration timeStamp, double pressure01) {

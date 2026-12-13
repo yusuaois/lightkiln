@@ -107,6 +107,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   double _strokeZoom = 1.0;
   double? _strokeRadius;
 
+  /// 这一笔的压力映射：笔落下的一笔是落笔时的压感选项，手指、鼠标的是 none
+  PressureMapping _strokePressure = PressureMapping.none;
+
   /// 预览区的调度：涂抹中的画面由它出（实时会话，阶段 7b）
   late final ViewportRenderNotifier _viewport = ref.read(viewportRenderProvider.notifier);
 
@@ -262,7 +265,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   }
 
   /// 采样器里的点 → 文档里的一笔（[points]：涂抹中是采样器的视图，提交时是拷贝）。点带着事件的时间差和
-  /// （手写笔的）原始压力；压力映射是 none（7f 才有选项）。大小、硬度、流量是落笔时的画笔设置
+  /// （手写笔的）原始压力。大小、硬度、流量、压力映射是落笔时的设置
   Stroke _strokeOf(StrokeInputSampler sampler, StrokePoints points) {
     final brush = _strokeBrush!, chain = _strokeChain!;
     // 画笔大小相对输出宽度（÷ 缩放，屏幕上大小不变）→ 输出像素 → C 像素，按**第一个点**处的局部尺度。原来按
@@ -280,6 +283,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       // v1 的「流量」是每笔的上限（PS 的不透明度），与迁移相同（§3.5.11）
       flow: 1.0,
       opacity: brush.flow,
+      pressure: _strokePressure,
       points: points,
     );
   }
@@ -530,6 +534,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     _strokePath = ref.read(documentProvider).path;
     _strokeId = NodeId.generate(NodeId.stroke);
     _strokeBrush = ref.read(brushSettingsProvider);
+    _strokePressure = ref.read(pressureOptionsProvider).mappingFor(pen: StrokeInputSampler.isPen(e));
     _strokeZoom = ref.read(zoomScaleProvider);
     _strokeRadius = null;
     _setStroking(true);
@@ -569,6 +574,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
       brush.autoMask ? EdgeRefine(tolerance: brush.tolerance, edgeStrength: brush.edgeStrength) : null;
 
   void _commitBrushStroke() {
+    // 落点还留在采样器里（压力不可信、又一直没有下一个事件）：现在补上，照点一下交给预览区
+    if (_stroke?.takeHeld() ?? false) _feedLive();
     _setStroking(false);
     final sampler = _stroke, placement = _strokePlacement;
     _stroke = null;
