@@ -835,6 +835,57 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
+  test('⑯ 补：压力控制大小的一笔，笔迹带着逐点的宽度（这一笔自己的映射和点里的压力）；别的笔画处处一样宽', () async {
+    addTearDown(() => LiveSession.debugBeforePrepare = null);
+    LiveSession.debugWaitForCoverage = false;
+    final h = await harness();
+    h.setDoc(doc);
+    h.view(1.0);
+    await h.quiet(what: '打开');
+    final cache = h.container.read(renderCacheProvider);
+    final intent = LiveBrushIntent(placeInto(_local, _comp));
+    var gate = Completer<void>();
+    Future<void> unready() async {
+      cache.clear();
+      h.notifier.liveArm(null);
+      await h.quiet(what: '收起');
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      gate = Completer<void>();
+      LiveSession.debugBeforePrepare = () => gate.future;
+    }
+
+    const map = PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: 0.2, minFlow: 0.1);
+    final base = walk(53, 1.6, id: 's_pen');
+    final n = base.points.length;
+    final pressed = base.copyWith(
+      pressure: map,
+      points: StrokePoints.fromVecs([...base.points.points], pressure01: [for (var i = 0; i < n; i++) i / (n - 1)]),
+    );
+    for (final s in [pressed, pressed.copyWith(pressure: const PressureMapping(flow: true, minFlow: 0.1)), base]) {
+      await unready();
+      final p = h.notifier.liveStart(intent);
+      await paint(h, s, const [1, 6, 14], p, trace: true);
+      final t = h.state.liveTraces.single;
+      expect(t.points.length, 14);
+      if (s.pressure.size) {
+        expect(t.scale, isNotNull, reason: '压力控制大小');
+        expect(t.scale!.length, 14);
+        for (var i = 0; i < 14; i++) {
+          expect(t.scale![i], map.sizeScale(s.points.pressureAt(i)), reason: '第 $i 个点的宽度倍率');
+        }
+        expect(t.scale!.first, 0.2);
+        expect(t.scale![13], greaterThan(t.scale![1]));
+      } else {
+        expect(t.scale, isNull, reason: '不控制大小的笔画处处一样宽');
+      }
+      h.notifier.liveCancel();
+      gate.complete();
+      await h.quiet(what: '放弃');
+      expect(h.state.liveTraces, isEmpty);
+    }
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
   test('⑰ 上一笔还在晋升时落笔（这一笔还没有会话）：每帧都有这一笔的笔迹；晋升完了换成真实结果 ≡ 冷渲染；松手时还没有会话：笔迹留到文档包含这一笔', () async {
     addTearDown(() => ViewportRenderNotifier.debugBeforePromote = null);
     // 晋升拦着时 liveFrame 会一直等它：只交点、走一帧

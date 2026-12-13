@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -2267,7 +2268,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (d == null) return null;
     if (!_lagging || _lagShown == 0) return d;
     if (_lagShown >= d.points.length) return null;
-    return LiveTrace(d.points, d.width, erase: d.erase, color: d.color, from: _lagShown - 1);
+    return d.startingAt(_lagShown - 1);
   }
 
   static bool _sameTrace(LiveTrace? a, LiveTrace? b) =>
@@ -2528,6 +2529,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         displayWidth,
         erase: stroke.mode == StrokeMode.erase,
         color: _strokeIntent?.traceColor,
+        scale: LiveTrace.scaleOf(stroke),
       );
       _queueTrace();
     }
@@ -4001,6 +4003,10 @@ class LiveTrace {
   final List<ui.Offset> points;
   final double width;
 
+  /// 逐点的宽度倍率（压力控制大小的一笔：第 i 个点处的直径 = [width] × 它，与 [points] 的下标一一对应）；null 时
+  /// 处处是 [width]
+  final List<double>? scale;
+
   /// 擦除的笔（画面用另一种画法，能和画的区分开）
   final bool erase;
 
@@ -4010,7 +4016,39 @@ class LiveTrace {
   /// 从第几个点画起（它前面的那一段已经在画面上的真实结果里了：结果不逐帧的一笔，`LiveBrushIntent.lags`）
   final int from;
 
-  const LiveTrace(this.points, this.width, {this.erase = false, this.color, this.from = 0});
+  const LiveTrace(this.points, this.width, {this.erase = false, this.color, this.from = 0, this.scale});
+
+  /// 同一笔的笔迹，从第 [from] 个点画起
+  LiveTrace startingAt(int from) => LiveTrace(points, width, erase: erase, color: color, from: from, scale: scale);
+
+  static final _scaleLut = Expando<Float64List>('traceScale');
+
+  /// [stroke] 的笔迹逐点的宽度倍率：压力控制大小的一笔按它自己的映射和点里的压力（点的视图，不拷贝），别的为 null
+  static List<double>? scaleOf(Stroke stroke) {
+    final map = stroke.pressure;
+    if (!map.size) return null;
+    final lut = _scaleLut[map] ??= Float64List.fromList([for (var p = 0; p < 256; p++) map.sizeScale(p / 255)]);
+    return _PressureScale(lut, stroke.points.pressure);
+  }
+}
+
+/// 点里的压力（0..255）经一张 256 项的表给出的倍率，当作 `List<double>`，只读
+final class _PressureScale extends ListBase<double> {
+  _PressureScale(this._lut, this._pressure);
+  final Float64List _lut;
+  final Uint8List _pressure;
+
+  @override
+  int get length => _pressure.length;
+
+  @override
+  set length(int _) => throw UnsupportedError('只读');
+
+  @override
+  double operator [](int i) => _lut[_pressure[i]];
+
+  @override
+  void operator []=(int i, double v) => throw UnsupportedError('只读');
 }
 
 /// 松手时还没有真实结果的一笔的笔迹（[ViewportRenderNotifier._keptTraces]）
