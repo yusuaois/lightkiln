@@ -338,6 +338,8 @@ final class DocumentEncoder implements ComponentEncodeContext {
         'flow': s.pressure.flow,
         'curve': s.pressure.curve,
         'minSize': s.pressure.minSize,
+        // 0 不写：没有用到流量下限的笔画，写出来的与加这个键之前逐字节相同
+        if (s.pressure.minFlow != 0) 'minFlow': s.pressure.minFlow,
       }, x.nestedOf('pressure')),
       'pts': withExtras({
         'f': kPointsFormat,
@@ -718,8 +720,10 @@ final class DocumentDecoder implements ComponentDecodeContext {
     final pressure = PressureMapping(
       size: pr.boolean('size'),
       flow: pr.boolean('flow'),
-      curve: pr.str('curve'),
-      minSize: pr.dbl('minSize'),
+      curve: PressureMapping.normalizedCurve(pr.str('curve')),
+      // 钳到 [0, 1]：逐点的半径不能超过 radius（外包按 radius 算）
+      minSize: pr.dbl('minSize').clamp(0.0, 1.0).toDouble(),
+      minFlow: pr.dblOr('minFlow', 0).clamp(0.0, 1.0).toDouble(),
     );
     final pts = r.child('pts');
     final f = pts.str('f');

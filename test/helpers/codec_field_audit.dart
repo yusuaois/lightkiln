@@ -55,10 +55,28 @@ EditDocument auditDocument() {
       ]),
     ],
   );
-  return d.copyWith(snapshots: {
-    const NodeId('h_snap1'): snap1,
-    const NodeId('h_snap2'): d.snapshots[const NodeId('h_snap2')]!,
-  });
+  // 压力映射的全部字段（流量的下限、gamma 曲线）：当前文档的画笔组件里再放一笔用到它们的
+  final l0 = d.locals[0];
+  final brush = l0.components[1] as BrushComponent;
+  final pressed = sampleStroke('s_press', x0: 420, y0: 260).copyWith(
+    pressure: const PressureMapping(size: true, flow: true, curve: 'gamma:0.5', minSize: 0.3, minFlow: 0.15),
+  );
+  return d.copyWith(
+    locals: [
+      l0.copyWith(
+        components: [
+          l0.components[0],
+          brush.copyWith(strokes: [...brush.strokes, pressed]),
+          ...l0.components.skip(2),
+        ],
+      ),
+      ...d.locals.skip(1),
+    ],
+    snapshots: {
+      const NodeId('h_snap1'): snap1,
+      const NodeId('h_snap2'): d.snapshots[const NodeId('h_snap2')]!,
+    },
+  );
 }
 
 /// [onAccepted]：每个被解码器原样接受的改动调用一次——字段的路径、所在对象的种类、键名、改动后的文档

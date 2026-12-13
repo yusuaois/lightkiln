@@ -10,25 +10,87 @@ import 'raw_json.dart';
 
 enum StrokeMode { paint, erase }
 
-/// 压力怎样影响这一笔（D10）：`radius_i = radius · mix(minSize, 1, curve(p))`，flow 同理
+/// `gamma:<γ>` 曲线的 γ 的范围
+const double kPressureGammaMin = 0.1, kPressureGammaMax = 10.0;
+
+/// 压力怎样影响这一笔（D10）：`radius_i = radius · mix(minSize, 1, curve(p))`，
+/// `flow_i = flow · mix(minFlow, 1, curve(p))`。逐点的半径不超过 `radius`
 @immutable
 final class PressureMapping {
   final bool size;
   final bool flow;
 
-  /// 映射曲线：`linear` | 以后的曲线名（读到不认识的名字原样保留，按 linear 处理）
+  /// 映射曲线：`linear`（c = p）| `gamma:<γ>`（c = p^γ，γ 在 [kPressureGammaMin, kPressureGammaMax] 里）| 以后的
+  /// 曲线名（读到不认识的名字原样保留，按 linear 处理）
   final String curve;
+
+  /// 压力为 0 处大小剩下的比例，0..1
   final double minSize;
+
+  /// 压力为 0 处流量剩下的比例，0..1（0：流量直接乘曲线的值）
+  final double minFlow;
 
   const PressureMapping({
     this.size = false,
     this.flow = false,
     this.curve = 'linear',
     this.minSize = 0.2,
+    this.minFlow = 0.0,
   });
 
   /// 压力不影响任何东西（手指、鼠标、v1 迁移来的笔画）
   static const none = PressureMapping();
+
+  static const _gammaPrefix = 'gamma:';
+
+  /// [curve] 这个名字是 `gamma:<γ>` 时的 γ（没有钳过）；别的名字、γ 不是正的有限数时为 null
+  static double? gammaOf(String curve) {
+    if (!curve.startsWith(_gammaPrefix)) return null;
+    final g = double.tryParse(curve.substring(_gammaPrefix.length));
+    return g != null && g.isFinite && g > 0 ? g : null;
+  }
+
+  /// γ 的曲线名：γ 钳到范围内、留四位小数；等于 1 时就是 `linear`
+  static String gammaCurve(double gamma) {
+    final g = (gamma.clamp(kPressureGammaMin, kPressureGammaMax) * 10000).round() / 10000;
+    return g == 1.0 ? 'linear' : '$_gammaPrefix$g';
+  }
+
+  /// 读进来的曲线名：γ 超出范围的 `gamma:<γ>` 钳到范围内，别的原样
+  static String normalizedCurve(String curve) {
+    final g = gammaOf(curve);
+    if (g == null || (g >= kPressureGammaMin && g <= kPressureGammaMax)) return curve;
+    return gammaCurve(g);
+  }
+
+  /// 这条曲线的 γ（`linear`、不认识的名字为 1）
+  double get gamma => (gammaOf(curve) ?? 1.0).clamp(kPressureGammaMin, kPressureGammaMax).toDouble();
+
+  /// 曲线在压力 [p] 处的值：curve(0) = 0，curve(1) = 1，单调不减
+  static double curveValue(double p, double gamma) {
+    final c = p.clamp(0.0, 1.0).toDouble();
+    return gamma == 1.0 ? c : math.pow(c, gamma).toDouble();
+  }
+
+  /// 曲线的值 [c] 处的大小倍率 `mix(minSize, 1, c)`（[size] 关着时为 1）
+  double sizeScaleOf(double c) {
+    if (!size) return 1.0;
+    final m = minSize.clamp(0.0, 1.0).toDouble();
+    return m + (1 - m) * c;
+  }
+
+  /// 曲线的值 [c] 处的流量倍率 `mix(minFlow, 1, c)`（[flow] 关着时为 1）
+  double flowScaleOf(double c) {
+    if (!flow) return 1.0;
+    final m = minFlow.clamp(0.0, 1.0).toDouble();
+    return m == 0 ? c : m + (1 - m) * c;
+  }
+
+  /// 压力 [p]（0..1）处的大小倍率
+  double sizeScale(double p) => size ? sizeScaleOf(curveValue(p, gamma)) : 1.0;
+
+  /// 压力 [p]（0..1）处的流量倍率
+  double flowScale(double p) => flow ? flowScaleOf(curveValue(p, gamma)) : 1.0;
 
   @override
   bool operator ==(Object other) =>
@@ -36,10 +98,11 @@ final class PressureMapping {
       other.size == size &&
       other.flow == flow &&
       other.curve == curve &&
-      other.minSize == minSize;
+      other.minSize == minSize &&
+      other.minFlow == minFlow;
 
   @override
-  int get hashCode => Object.hash(size, flow, curve, minSize);
+  int get hashCode => Object.hash(size, flow, curve, minSize, minFlow);
 }
 
 /// 笔画的逐点属性，打包存放：x、y（C 像素，float32）、压力 p（0..255）、
