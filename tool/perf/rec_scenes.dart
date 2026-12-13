@@ -496,8 +496,9 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           _rec?.event('finger pan');
           await _recTouchDrag(r.center, const Offset(-140, -60), steps: 40);
           await sleep(1200);
+          // 往里收（缩小）：1:1 在有的屏上已经是最大的缩放，往外张开看不出来
           _rec?.event('pinch');
-          await _recPinch(r.center, 160);
+          await _recPinch(r.center, -140, start: 200);
           await sleep(1200);
           _rec?.event('double tap');
           await _recDoubleTap(r.center);
@@ -632,10 +633,10 @@ Future<void> _recTouchDrag(Offset from, Offset delta, {int steps = 30}) async {
   _rec?.pointer('up', prev);
 }
 
-/// 两根手指在 [center] 两边落下，向外张开 [spread]（逻辑像素），抬起
-Future<void> _recPinch(Offset center, double spread, {int steps = 40}) async {
+/// 两根手指在 [center] 两边、相距 [start] 落下，张开 [spread]（逻辑像素；负的是往里收），抬起
+Future<void> _recPinch(Offset center, double spread, {double start = 80, int steps = 40}) async {
   final a = ++_recTouchId, b = ++_recTouchId;
-  var pa = center - const Offset(40, 0), pb = center + const Offset(40, 0);
+  var pa = center - Offset(start / 2, 0), pb = center + Offset(start / 2, 0);
   _recSend(PointerDownEvent(pointer: a, device: a, kind: PointerDeviceKind.touch, position: pa, timeStamp: _ts()));
   _recSend(PointerDownEvent(pointer: b, device: b, kind: PointerDeviceKind.touch, position: pb, timeStamp: _ts()));
   _rec?.pointer('down', pa);
