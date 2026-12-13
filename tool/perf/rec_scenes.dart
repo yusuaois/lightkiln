@@ -485,6 +485,32 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
           if (ctx.mounted) Navigator.of(ctx).pop();
           await sleep(800);
         }, fullWindow: true);
+      // 7f：第一次用笔之后画笔面板里出现压感的选项，提示条里带着「压感的选项在画笔设置里」（这一份的偏好是默认的：
+      // 没提示过、没记过收到过笔）。之后把两个开关拨开，看灵敏度和两个最小值
+      case 'f1':
+        final arm = await _armTool(S7Tool.local);
+        if (arm == null) break;
+        await sleep(1200);
+        await _recScene(name, () async {
+          _rec?.shot('pre-pen');
+          final r = _viewerGlobalRect()!;
+          _rec?.event('pen hover');
+          await _recPenHover(r.center + const Offset(-80, -20), r.center + const Offset(40, 10), ms: 900);
+          await sleep(500);
+          await _recReveal(const ValueKey('pressureControls'));
+          await sleep(500);
+          _rec?.shot('pen+1000ms');
+          for (final key in const ['pressureSize', 'pressureFlow']) {
+            _rec?.event('tap $key');
+            await _recTapKey(ValueKey(key));
+            await sleep(700);
+            await _recReveal(const ValueKey('pressureControls'));
+            await sleep(300);
+            _rec?.shot(key);
+          }
+          await sleep(2500);
+        }, fullWindow: true);
+        _disarmTool(arm.toolBefore);
       // 7e：笔模式开（`"s7Stylus": true`）、局部画笔、1:1：手指单指平移、双指缩放、双击复位，都不出笔画；笔落下即画
       case 'e2':
         await recenter();
@@ -666,6 +692,30 @@ Future<void> _recDoubleTap(Offset at) async {
     _rec?.pointer('up', pos);
     if (k == 0) await sleep(80);
   }
+}
+
+/// 一根手指在带 [key] 的控件正中点一下（找不到这个控件时什么都不做）
+Future<void> _recTapKey(Key key) async {
+  RenderBox? box;
+  void visit(Element e) {
+    if (box != null) return;
+    if (e.widget.key == key && e.renderObject is RenderBox) {
+      box = e.renderObject as RenderBox;
+      return;
+    }
+    e.visitChildren(visit);
+  }
+
+  WidgetsBinding.instance.rootElement?.visitChildren(visit);
+  final b = box;
+  if (b == null || !b.attached || !b.hasSize) return;
+  final at = b.localToGlobal(b.size.center(Offset.zero));
+  final id = ++_recTouchId;
+  _recSend(PointerDownEvent(pointer: id, device: id, kind: PointerDeviceKind.touch, position: at, timeStamp: _ts()));
+  _rec?.pointer('down', at);
+  await sleep(60);
+  _recSend(PointerUpEvent(pointer: id, device: id, kind: PointerDeviceKind.touch, position: at, timeStamp: _ts()));
+  _rec?.pointer('up', at);
 }
 
 /// 把带 [key] 的控件滚到看得见的地方（设置页里的一行）

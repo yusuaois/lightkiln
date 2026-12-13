@@ -124,7 +124,21 @@ final String? _orient = _cfg['orient'] as String?;
 final double _perfBrushRadius = (_cfg['brushRadius'] as num?)?.toDouble() ?? 0.03;
 
 /// `"s7Stylus": true`：打开触控笔模式，画笔场景的笔画用笔（stylus）的合成事件；默认关、用触摸的事件
-final bool _s7Stylus = (_cfg['s7Stylus'] as bool?) ?? false;
+final bool _s7Stylus = (_cfg['s7Stylus'] as bool?) ?? (_s7Pressure != null);
+
+/// `"s7Pressure": "off" | "size" | "both"`：压力的场景——画笔场景的笔画用笔的合成事件（等于同时给了 `"s7Stylus"`），
+/// 一笔里压力 0.2 → 0.8 → 0.2；压感的选项按这个写进偏好（都关 / 只开大小 / 大小和流量，别的用默认值）。不给时合成
+/// 事件的压力照旧是 1。压感的选项、「收到过笔」的偏好每一轮开始、结束都删掉（设备上不留；没有这些设置的代码不读它们）
+final String? _s7Pressure = _cfg['s7Pressure'] as String?;
+
+Future<void> _setPressurePrefs(String? mode) async {
+  final prefs = await SharedPreferences.getInstance();
+  for (final k in const ['pen_seen', 'pressure_size', 'pressure_flow', 'pressure_gamma', 'pressure_min_size', 'pressure_min_flow']) {
+    await prefs.remove(k);
+  }
+  if (mode == 'size' || mode == 'both') await prefs.setBool('pressure_size', true);
+  if (mode == 'both') await prefs.setBool('pressure_flow', true);
+}
 
 Future<void> _setStylusPrefs(bool on) async {
   final prefs = await SharedPreferences.getInstance();
@@ -1516,6 +1530,7 @@ Future<void> main() async {
   // 触控笔模式的偏好跟着包留在设备上（之后装上的 app 也读）：默认的轮次先删掉（关、没提示过，合成的是触摸事件，不会
   // 提示）；[_s7Stylus] 的轮次写上开、已经提示过（不弹第一次用笔的提示）。跑完都删掉。没有这个设置的代码不读这两个键
   await _setStylusPrefs(_s7Stylus);
+  await _setPressurePrefs(_s7Pressure);
   // sidecar 一律开着（与 app 默认值相同），不读、也不改用户保存的偏好：
   // 两个平台都走同样的读写路径（PLK110 上用户关掉了自动保存）
   c = ProviderContainer(overrides: [sidecarEnabledProvider.overrideWith(_SidecarOn.new)]);
@@ -1566,7 +1581,7 @@ Future<void> main() async {
     'refreshRate': _refreshRate, 'dpr': view.devicePixelRatio, 'window': '${view.physicalSize.width.round()}x${view.physicalSize.height.round()}',
     'source': p.basename(_source), 'clockOffsetUs': _clockOffset, 'clockMedianUs': _clockMedianUs,
     'timerThrottlingOff': _timerThrottlingOff, 'timer1ms': await timerProbe(),
-    'brushRadius': c.read(brushSettingsProvider).radius});
+    'brushRadius': c.read(brushSettingsProvider).radius, 'stylus': _s7Stylus, 'pressure': _s7Pressure ?? 'none'});
 
   // 先打开一次原图（不带 sidecar）拿到解码尺寸，合成文档按它生成
   await runFor('empty');
@@ -1579,6 +1594,7 @@ Future<void> main() async {
   }
   // 跑的过程中可能打开过（`"s7Stylus"`、录屏的第一次用笔）：设备上不留
   await _setStylusPrefs(false);
+  await _setPressurePrefs(null);
   out({'event': 'done', 'maxRssMB': ProcessInfo.maxRss >> 20});
   await sleep(2000);
   exit(0);

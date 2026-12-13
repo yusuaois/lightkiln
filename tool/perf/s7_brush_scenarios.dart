@@ -172,10 +172,14 @@ Future<_Synth> _synthStroke(
   Future<void> Function()? beforeUp,
 }) async {
   final at = <int>[], lag = <double>[];
+  // 压力的场景（`"s7Pressure"`）：一笔里 0.2 → 0.8 → 0.2，范围 [0, 1]；否则照旧是 1、范围 [1, 1]（没有压力的设备）
+  final pressed = _s7Pressure != null;
+  final pMin = pressed ? 0.0 : 1.0;
+  double pressure(int i) => pressed ? 0.2 + 0.6 * (1 - (2 * i / math.max(1, n - 1) - 1).abs()) : 1.0;
   _recPointer?.call('down', pos(0));
   final down = _now();
   GestureBinding.instance.handlePointerEvent(PointerDownEvent(
-      pointer: pointer, position: pos(0), kind: _strokeKind, pressure: 1.0, pressureMax: 1,
+      pointer: pointer, position: pos(0), kind: _strokeKind, pressure: pressure(0), pressureMin: pMin, pressureMax: 1,
       timeStamp: Duration(microseconds: down)));
   at.add(down);
   final start = _now();
@@ -189,7 +193,7 @@ Future<_Synth> _synthStroke(
       _recPointer?.call('move', cur);
       GestureBinding.instance.handlePointerEvent(PointerMoveEvent(
           pointer: pointer, position: cur, delta: cur - prev, kind: _strokeKind,
-          pressure: 1.0, pressureMax: 1, timeStamp: Duration(microseconds: want)));
+          pressure: pressure(sent), pressureMin: pMin, pressureMax: 1, timeStamp: Duration(microseconds: want)));
       at.add(_now());
       lag.add((_now() - want) / 1000);
       sent++;
