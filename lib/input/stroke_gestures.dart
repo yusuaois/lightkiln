@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
@@ -16,6 +18,10 @@ import 'package:flutter/widgets.dart';
 ///   这一笔照常继续。
 ///
 /// 没认定的那一小段照常实时显示，放弃时由调用方撤掉。
+///
+/// **离开应用**（应用失去焦点、进后台：生命周期不再是 resumed）时正在画的一笔按已有的点结束，和抬起一样（没认定的这时
+/// 认定）；之后这个指针的事件都不算，直到下一次落下。指针被系统取消时先不作数也不提交：离开应用时取消可能比生命周期的
+/// 变化先到，等 [StrokeOwnership.leaveWait]，等到离开就按已有的点结束，没等到、或者这期间又有指针落下就放弃。
 
 /// 触控笔模式下画面上的画笔 overlay 响应的指针种类：笔和鼠标。手指留给预览区平移、缩放、双击复位
 const Set<PointerDeviceKind> kStylusModeOverlayDevices = {
@@ -27,9 +33,19 @@ const Set<PointerDeviceKind> kStylusModeOverlayDevices = {
 /// 一次只有一笔：两个识别器共用的状态（哪个指针在画、认定了没有）和对外的回调。
 ///
 /// 回调的次序：[onStart] →（[onPoint]…）→ [onConfirmed] →（[onPoint]…）→ [onEnd]；或者在 [onConfirmed] 之前、
-/// 之后的任何时候以 [onGiveUp] 结束（之前：第二根手指落下、被别的识别器拿走；任何时候：指针被系统取消）
+/// 之后的任何时候以 [onGiveUp] 结束（之前：第二根手指落下、被别的识别器拿走；任何时候：指针被系统取消、等了
+/// [leaveWait] 没有离开应用）。指针被系统取消时先 [onSuspended]，之后以 [onEnd]（离开应用）或 [onGiveUp] 结束
 final class StrokeOwnership {
-  StrokeOwnership({required this.onStart, this.onConfirmed, required this.onEnd, required this.onGiveUp});
+  StrokeOwnership({
+    required this.onStart,
+    this.onConfirmed,
+    required this.onEnd,
+    required this.onGiveUp,
+    this.onSuspended,
+  });
+
+  /// 指针被系统取消之后最多等多久看是不是离开应用
+  static Duration leaveWait = const Duration(milliseconds: 150);
 
   /// 指针落下：一笔开始（还没认定）。`event.localPosition` 是识别器所在控件的本地坐标
   void Function(PointerDownEvent event) onStart;
@@ -43,14 +59,27 @@ final class StrokeOwnership {
   /// 这一笔不作数：调用方撤掉已经显示的部分，不提交
   VoidCallback onGiveUp;
 
+  /// 指针被系统取消，在等是不是离开应用：之后以 [onEnd] 或 [onGiveUp] 结束；这期间控件被卸载的话不该提交
+  VoidCallback? onSuspended;
+
   int? _pointer;
   bool _confirmed = false;
   double _travel = 0;
   double _slop = 0;
 
+  /// 这个指针最近的事件（落下或移动，识别器所在控件的坐标）：离开应用时按它补一个抬起
+  PointerEvent? _last;
+
   /// 待定的一笔由开始它的识别器让路（见 [dropPending]、[absorbPending]）
   void Function(int pointer)? _release;
   void Function(int pointer)? _absorb;
+
+  /// 离开应用时由开始它的识别器收尾（见 [leave]）
+  void Function(int pointer)? _leave;
+
+  /// 被取消、在等是不是离开应用的那一笔
+  ({bool confirmed, bool tap, PointerEvent last})? _waiting;
+  Timer? _waitTimer;
 
   /// 正在画的指针（待定或已认定）；没有时为 null
   int? get pointer => _pointer;
@@ -63,19 +92,25 @@ final class StrokeOwnership {
     required double slop,
     void Function(int pointer)? release,
     void Function(int pointer)? absorb,
+    required void Function(int pointer) leave,
   }) {
     assert(_pointer == null);
+    downSeen();
     _pointer = event.pointer;
     _confirmed = false;
     _travel = 0;
     _slop = slop;
+    _last = event;
     _release = release;
     _absorb = absorb;
+    _leave = leave;
     onStart(event);
   }
 
-  void _moved(int pointer, double distance) {
-    if (pointer == _pointer) _travel += distance;
+  void _moved(PointerMoveEvent event, double distance) {
+    if (event.pointer != _pointer) return;
+    _travel += distance;
+    _last = event;
   }
 
   void _confirm(int pointer) {
@@ -100,16 +135,95 @@ final class StrokeOwnership {
     onGiveUp();
   }
 
+  /// 指针被系统取消：先不作数也不提交，等 [leaveWait] 看是不是离开应用
+  void _cancelled(int pointer) {
+    if (pointer != _pointer) return;
+    _waiting = (confirmed: _confirmed, tap: _travel <= _slop, last: _last!);
+    _clear();
+    _waitTimer = Timer(leaveWait, () => _finishWaiting(left: false));
+    onSuspended?.call();
+  }
+
+  void _finishWaiting({required bool left}) {
+    final w = _waiting;
+    if (w == null) return;
+    _waiting = null;
+    _waitTimer?.cancel();
+    _waitTimer = null;
+    if (!left) {
+      onGiveUp();
+      return;
+    }
+    if (!w.confirmed) onConfirmed?.call();
+    onEnd(_upAt(w.last), tap: w.tap);
+  }
+
+  /// 识别器离开应用时收尾之后：按最近的事件补一个抬起结束这一笔（和抬起一样：没认定的这时认定）
+  void _endLeft(int pointer) {
+    final last = _last;
+    if (pointer != _pointer || last == null) return;
+    if (!_confirmed) {
+      _confirmed = true;
+      onConfirmed?.call();
+    }
+    _end(_upAt(last));
+  }
+
+  static PointerUpEvent _upAt(PointerEvent e) => PointerUpEvent(
+    viewId: e.viewId,
+    timeStamp: e.timeStamp,
+    pointer: e.pointer,
+    kind: e.kind,
+    device: e.device,
+    position: e.position,
+    pressure: e.pressure,
+    pressureMin: e.pressureMin,
+    pressureMax: e.pressureMax,
+    distance: e.distance,
+    distanceMax: e.distanceMax,
+    size: e.size,
+    radiusMajor: e.radiusMajor,
+    radiusMinor: e.radiusMinor,
+    radiusMin: e.radiusMin,
+    radiusMax: e.radiusMax,
+    orientation: e.orientation,
+    tilt: e.tilt,
+    embedderId: e.embedderId,
+  ).transformed(e.transform);
+
+  /// 离开应用（应用失去焦点、进后台）：正在画的一笔、被取消之后还在等的一笔按已有的点结束（[onEnd]）；之后这个
+  /// 指针的事件都不算
+  void leave() {
+    final p = _pointer, hook = _leave;
+    if (p != null && hook != null) {
+      hook(p);
+    } else {
+      _finishWaiting(left: true);
+    }
+  }
+
+  /// 有指针落下（任何种类，进不进竞技场都算）：被取消之后还在等的那一笔作废
+  void downSeen() => _finishWaiting(left: false);
+
   /// 识别器被销毁（控件卸载）：不再回调——这时控件树锁着，调用方在自己的 dispose 里收尾
   void _forget(int pointer) {
     if (pointer == _pointer) _clear();
   }
 
+  /// 控件卸载：还在等的那一笔不再回调
+  void dispose() {
+    _waiting = null;
+    _waitTimer?.cancel();
+    _waitTimer = null;
+  }
+
   void _clear() {
     _pointer = null;
     _confirmed = false;
+    _last = null;
     _release = null;
     _absorb = null;
+    _leave = null;
   }
 
   /// 还没认定的一笔放弃，**它的指针退出竞技场**（留给外层）：第二根手指落下时用，外层拿到两根手指去缩放。
@@ -187,6 +301,7 @@ class StrokeOwnershipRecognizer extends OneSequenceGestureRecognizer {
         slop: computePanSlop(event.kind, gestureSettings),
         release: _releasePending,
         absorb: _absorbPending,
+        leave: _left,
       );
     } else if (ownership.isConfirmed) {
       // 已经在画：这个指针归我们（什么都不做），外层收到 reject
@@ -218,6 +333,15 @@ class StrokeOwnershipRecognizer extends OneSequenceGestureRecognizer {
     resolvePointer(pointer, GestureDisposition.accepted);
   }
 
+  /// 离开应用：和抬起一样（待定的这时认定，外层收到 reject），然后不再看这个指针
+  void _left(int pointer) {
+    if (pointer != _mine) return;
+    if (!ownership.isConfirmed) resolvePointer(pointer, GestureDisposition.accepted);
+    _mine = null;
+    stopTrackingPointer(pointer);
+    ownership._endLeft(pointer);
+  }
+
   @override
   void handleEvent(PointerEvent event) {
     if (event.pointer != _mine) {
@@ -228,7 +352,7 @@ class StrokeOwnershipRecognizer extends OneSequenceGestureRecognizer {
     if (event is PointerMoveEvent) {
       final d = (event.position - _last).distance;
       _last = event.position;
-      ownership._moved(event.pointer, d);
+      ownership._moved(event, d);
       if (!ownership.isConfirmed && ownership._travel > ownership._slop) {
         resolvePointer(event.pointer, GestureDisposition.accepted);
       }
@@ -239,11 +363,11 @@ class StrokeOwnershipRecognizer extends OneSequenceGestureRecognizer {
       stopTrackingPointer(event.pointer);
       ownership._end(event);
     } else if (event is PointerCancelEvent) {
-      // 系统取消（进后台、系统手势接管）：这一笔不作数
+      // 系统取消：离开应用时可能比生命周期的变化先到，先等一下再定（见 [StrokeOwnership.leaveWait]）
       _mine = null;
       stopTrackingPointer(event.pointer);
       resolvePointer(event.pointer, GestureDisposition.rejected);
-      ownership._giveUp(event.pointer);
+      ownership._cancelled(event.pointer);
     }
   }
 
@@ -304,7 +428,7 @@ class ImmediateStrokeRecognizer extends OneSequenceGestureRecognizer {
     }
     _mine = event.pointer;
     _last = event.position;
-    ownership._begin(event, slop: computePanSlop(event.kind, gestureSettings));
+    ownership._begin(event, slop: computePanSlop(event.kind, gestureSettings), leave: _left);
     // 竞技场还开着：记成抢先的赢家，这个事件派发完、竞技场关上时 acceptGesture
     resolve(GestureDisposition.accepted);
   }
@@ -316,7 +440,7 @@ class ImmediateStrokeRecognizer extends OneSequenceGestureRecognizer {
       return;
     }
     if (event is PointerMoveEvent) {
-      ownership._moved(event.pointer, (event.position - _last).distance);
+      ownership._moved(event, (event.position - _last).distance);
       _last = event.position;
     } else if (event is PointerUpEvent) {
       _mine = null;
@@ -325,8 +449,16 @@ class ImmediateStrokeRecognizer extends OneSequenceGestureRecognizer {
     } else if (event is PointerCancelEvent) {
       _mine = null;
       stopTrackingPointer(event.pointer);
-      ownership._giveUp(event.pointer);
+      ownership._cancelled(event.pointer);
     }
+  }
+
+  /// 离开应用：按已有的点结束，不再看这个指针
+  void _left(int pointer) {
+    if (pointer != _mine) return;
+    _mine = null;
+    stopTrackingPointer(pointer);
+    ownership._endLeft(pointer);
   }
 
   @override
@@ -361,7 +493,8 @@ class ImmediateStrokeRecognizer extends OneSequenceGestureRecognizer {
 /// 画笔的输入区域：一个 [Listener]（给点，从落下那一刻起）+ 一个 [RawGestureDetector]（两个识别器定归属）。
 ///
 /// 回调里的事件都已经换到这个控件的本地坐标（`event.localPosition`）。次序见 [StrokeOwnership]。
-/// 控件在一笔中途被卸载时**不回调**：调用方在自己的 `dispose` 里收尾（那时控件树锁着，不能 setState）
+/// 控件在一笔中途被卸载时**不回调**：调用方在自己的 `dispose` 里收尾（那时控件树锁着，不能 setState）。
+/// 应用离开（生命周期不再是 resumed）时正在画的一笔按已有的点结束（[onEnd]，补的抬起在最后一个点上）
 class StrokeInputRegion extends StatefulWidget {
   const StrokeInputRegion({
     super.key,
@@ -371,6 +504,7 @@ class StrokeInputRegion extends StatefulWidget {
     this.onConfirmed,
     required this.onEnd,
     required this.onGiveUp,
+    this.onSuspended,
     this.penOnly = false,
     this.behavior = HitTestBehavior.translucent,
   });
@@ -392,6 +526,10 @@ class StrokeInputRegion extends StatefulWidget {
   /// 放弃：撤掉已经显示的部分，不提交
   final VoidCallback onGiveUp;
 
+  /// 指针被系统取消，在等是不是离开应用（[StrokeOwnership.leaveWait]）：之后以 [onEnd] 或 [onGiveUp] 结束，
+  /// 这期间控件被卸载的话不提交
+  final VoidCallback? onSuspended;
+
   /// 触控笔模式：手指（触摸）不进这里的竞技场，外层马上拿到（平移、缩放、双击复位）；笔落下即画，鼠标照常。
   /// 只对之后落下的指针起作用，已经在画的一笔照常画完
   final bool penOnly;
@@ -402,13 +540,32 @@ class StrokeInputRegion extends StatefulWidget {
   State<StrokeInputRegion> createState() => _StrokeInputRegionState();
 }
 
-class _StrokeInputRegionState extends State<StrokeInputRegion> {
+class _StrokeInputRegionState extends State<StrokeInputRegion> with WidgetsBindingObserver {
   late final StrokeOwnership _ownership = StrokeOwnership(
     onStart: (e) => widget.onStart(e),
     onConfirmed: () => widget.onConfirmed?.call(),
     onEnd: (e, {required tap}) => widget.onEnd(e, tap: tap),
     onGiveUp: () => widget.onGiveUp(),
+    onSuspended: () => widget.onSuspended?.call(),
   );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _ownership.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _ownership.leave();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -432,6 +589,8 @@ class _StrokeInputRegionState extends State<StrokeInputRegion> {
       // 路程够不够认定（认定的那一刻这一个点已经在里面了）
       child: Listener(
         behavior: HitTestBehavior.translucent,
+        // 识别器之前：被取消之后还在等的那一笔先作废，新的一笔再开始
+        onPointerDown: (_) => _ownership.downSeen(),
         onPointerMove: (e) {
           if (_ownership.owns(e.pointer)) widget.onPoint(e);
         },

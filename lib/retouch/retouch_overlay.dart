@@ -421,6 +421,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         onConfirmed: () => _strokeConfirmed = true,
         onEnd: (e, {required tap}) => _end(chain, tap ? e.localPosition : null),
         onGiveUp: _giveUp,
+        // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交
+        onSuspended: () => _strokeConfirmed = false,
         child: painter,
       ),
     );

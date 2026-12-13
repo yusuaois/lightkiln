@@ -31,6 +31,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
+import 'package:e4pix/input/stroke_gestures.dart' show StrokeOwnership;
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
@@ -342,6 +343,7 @@ void main() {
     final g = await begin(tester);
     await g.cancel();
     await tester.pump();
+    await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
     expect(vp.strokes.single.cancelled, isTrue);
     expect(vp.strokes.single.committed, isNull);
     expect(strokes(), isEmpty);

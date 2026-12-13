@@ -10,6 +10,7 @@
 //   ⑥ 手写笔落下即画（不等阈值）；修饰工具的取样也走同一套（点一下取样、认定前第二指 → 不取样）。
 //   ⑦（仿制）落点在几何定义域之外：这一笔从第一个落进来的点开始，预览区的笔迹也从那里开始；松手后留着的笔迹跟着
 //      这一笔（撤销就撤掉）。
+//   ⑧ 离开应用（生命周期不再是 resumed）：按已有的点提交，回来之后这个指针再动不接着画；先取消后离开也提交。
 // 局部画笔涂抹中的画面（阶段 7b 起由预览区的实时会话出，overlay 只把点交过去）在 local_mask_live_stroke_test.dart。
 
 import 'dart:io';
@@ -27,6 +28,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/geometry/view_transform.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/input/stroke_gestures.dart' show StrokeOwnership;
 import 'package:e4pix/retouch/retouch_overlay.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
@@ -188,6 +190,35 @@ void main() {
       await tester.pump();
       expect(strokes(), hasLength(1));
       expectEveryEvent(strokes().single, 3);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('⑧ 离开应用：按已有的点提交；回来之后这个指针再动不接着画；先取消后离开也提交', (tester) async {
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      await pumpOverlay(tester);
+      final g = await begin(tester, moves: 10);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(strokes(), hasLength(1));
+      expectEveryEvent(strokes().single, 10);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      for (var i = 0; i < 5; i++) {
+        await g.moveBy(_step);
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      await g.up();
+      await tester.pump();
+      expect(strokes(), hasLength(1), reason: '回来之后这个指针的移动、抬起不算');
+      expectEveryEvent(strokes().single, 10);
+      // 取消先到、离开随后
+      final h = await begin(tester, moves: 6, pointer: 5, t0Ms: 3000);
+      await h.cancel();
+      await tester.pump(const Duration(milliseconds: 40));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      expect(strokes(), hasLength(2));
+      expectEveryEvent(strokes().last, 6);
       await tester.pump(const Duration(seconds: 1));
     });
 
@@ -418,6 +449,7 @@ void main() {
       final g = await begin(tester, moves: 10);
       await g.cancel();
       await tester.pump();
+      await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
       expect(doc().retouchStrokes, isEmpty);
       expect(traces(), isEmpty);
 
@@ -454,6 +486,34 @@ void main() {
       await tester.pump();
       expect(c.read(retouchToolProvider).source, const Vec2(600, 120));
       expect(doc().retouchStrokes, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('⑧ 离开应用：按已有的点提交；回来之后这个指针再动不接着画；先取消后离开也提交', (tester) async {
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      await pumpOverlay(tester);
+      final g = await begin(tester, moves: 10);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(doc().retouchStrokes, hasLength(1));
+      expectEveryEvent(doc().retouchStrokes.single.stroke, 10);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      for (var i = 0; i < 5; i++) {
+        await g.moveBy(_step);
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      await g.up();
+      await tester.pump();
+      expect(doc().retouchStrokes, hasLength(1), reason: '回来之后这个指针的移动、抬起不算');
+      expectEveryEvent(doc().retouchStrokes.single.stroke, 10);
+      final h = await begin(tester, moves: 6, pointer: 5, t0Ms: 3000);
+      await h.cancel();
+      await tester.pump(const Duration(milliseconds: 40));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      expect(doc().retouchStrokes, hasLength(2));
+      expectEveryEvent(doc().retouchStrokes.last.stroke, 6);
       await tester.pump(const Duration(seconds: 1));
     });
 

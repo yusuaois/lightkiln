@@ -719,6 +719,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
             onConfirmed: () => _strokeConfirmed = true,
             onEnd: (_, {required tap}) => _commitBrushStroke(),
             onGiveUp: _strokeGiveUp,
+            // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交
+            onSuspended: () => _strokeConfirmed = false,
             child: paint,
           )
         // 手柄、点选（智能选区 / 主体）、选中：原来的手势

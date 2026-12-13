@@ -7,7 +7,9 @@
 //   ③ 认定之前第二根手指落下 → 放弃、外层能缩放、不留笔画；认定之后落下的手指被吃掉，这一笔继续；
 //   ④ 点一下是一笔（一个点）；⑤ 指针被取消：这一笔不作数；⑥ 鼠标；⑦ 手掌先落、笔后到；
 //   ⑧ 一笔中途控件被卸载：不回调、不抛异常；⑨ 外层有点击 / 双击（预览区的结构）时点一下仍然归画笔；
-//   ⑩ 触控笔模式（预览区单指照常平移）：手指拖动、捏合、点击、双击都落到外层，不画；笔落下即画；鼠标照常画。
+//   ⑩ 触控笔模式（预览区单指照常平移）：手指拖动、捏合、点击、双击都落到外层，不画；笔落下即画；鼠标照常画；
+//   ⑪ 离开应用（生命周期不再是 resumed）：正在画的一笔按已有的点结束，之后这个指针的事件都不算；指针被系统取消时等
+//      StrokeOwnership.leaveWait：等到离开就按已有的点结束，没等到、或者这期间又有落下就放弃。
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -27,6 +29,9 @@ class _Log {
   final points = <Offset>[];
   final kinds = <PointerDeviceKind>[];
   bool? lastTap;
+
+  /// 最后一次 onEnd 的抬起事件的位置
+  Offset? endAt;
 
   int count(String what) => events.where((e) => e == what).length;
 }
@@ -57,6 +62,7 @@ Widget _app(
     onEnd: (e, {required tap}) {
       log.events.add('end');
       log.lastTap = tap;
+      log.endAt = e.localPosition;
     },
     onGiveUp: () => log.events.add('giveUp'),
     child: const SizedBox.expand(),
@@ -311,6 +317,7 @@ void main() {
     await _drag(tester, g, const Offset(6, 0), steps: 3);
     await g.cancel();
     await tester.pump();
+    await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
     expect(log.events, ['start', 'point', 'point', 'point', 'giveUp']);
 
     log.events.clear();
@@ -319,6 +326,7 @@ void main() {
     expect(log.count('confirmed'), 1);
     await g.cancel();
     await tester.pump();
+    await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
     expect(log.events.last, 'giveUp');
     expect(log.count('end'), 0);
 
@@ -328,6 +336,7 @@ void main() {
     await _drag(tester, pen, const Offset(40, 0), steps: 10);
     await pen.cancel();
     await tester.pump();
+    await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
     expect(log.events.first, 'start');
     expect(log.events.last, 'giveUp');
     expect(log.count('end'), 0);
@@ -547,5 +556,164 @@ void main() {
     expect(log.lastTap, isTrue);
     expect(log.outerTap, 1, reason: '笔点一下归画笔');
     expect(log.outerDoubleTap, 1);
+  });
+
+  group('⑪ 离开应用', () {
+    /// 应用离开 / 回来（测试结束时回到 resumed）
+    Future<void> lifecycle(WidgetTester tester, AppLifecycleState state) async {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      await tester.pump();
+    }
+
+    testWidgets('离开：认定了的一笔马上按已有的点结束（onEnd，补的抬起在最后一个点上）；之后这个指针的事件都不算', (tester) async {
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      final log = _Log();
+      await tester.pumpWidget(_app(log));
+      final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 1);
+      await _drag(tester, g, const Offset(40, 0), steps: 10);
+      expect(log.count('confirmed'), 1);
+      await lifecycle(tester, AppLifecycleState.inactive);
+      expect(log.events.last, 'end');
+      expect(log.lastTap, isFalse);
+      expect(log.endAt, const Offset(240, 300), reason: '抬起补在最后一个点上，不是新的点');
+      expect(log.count('point'), 10);
+      // 通知栏那种：回来之后这个指针还有 move、up——都不算
+      await lifecycle(tester, AppLifecycleState.resumed);
+      final n = log.events.length;
+      await _drag(tester, g, const Offset(30, 0), steps: 5);
+      await g.up();
+      await tester.pump();
+      expect(log.events.length, n, reason: '离开之后这个指针的事件不再交给画笔');
+      expect(log.viewerStart, 0, reason: '外层也没有拿到它');
+      // 下一次落下照常
+      final h = await tester.startGesture(const Offset(100, 100), kind: PointerDeviceKind.touch, pointer: 2);
+      await _drag(tester, h, const Offset(40, 0), steps: 10);
+      await h.up();
+      await tester.pump();
+      expect(log.events.sublist(n).first, 'start');
+      expect(log.count('start'), 2);
+      expect(log.events.last, 'end');
+      expect(log.endAt, const Offset(140, 100));
+    });
+
+    testWidgets('离开：没认定的一笔（手指路程没过阈值）和抬起一样，这时认定、按点一下结束；笔的一笔同样', (tester) async {
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      final log = _Log();
+      await tester.pumpWidget(_app(log));
+      final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 1);
+      await _drag(tester, g, const Offset(6, 0), steps: 3);
+      expect(log.count('confirmed'), 0);
+      await lifecycle(tester, AppLifecycleState.hidden);
+      expect(log.events, ['start', 'point', 'point', 'point', 'confirmed', 'end']);
+      expect(log.lastTap, isTrue);
+      await _drag(tester, g, const Offset(40, 0), steps: 10);
+      await g.up();
+      await tester.pump();
+      expect(log.viewerStart, 0, reason: '这个指针归了画笔：外层的平移拿不到它');
+      expect(log.count('point'), 3);
+
+      await lifecycle(tester, AppLifecycleState.resumed);
+      log.events.clear();
+      final pen = await tester.startGesture(const Offset(100, 100), kind: PointerDeviceKind.stylus, pointer: 5);
+      await _drag(tester, pen, const Offset(20, 0), steps: 4);
+      await lifecycle(tester, AppLifecycleState.inactive);
+      expect(log.events, ['start', 'confirmed', 'point', 'point', 'point', 'point', 'end']);
+      await pen.up();
+      await tester.pump();
+      expect(log.count('end'), 1);
+    });
+
+    testWidgets('取消（没有离开）：等 leaveWait，期间什么都不回调，之后放弃', (tester) async {
+      final log = _Log();
+      await tester.pumpWidget(_app(log));
+      final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 1);
+      await _drag(tester, g, const Offset(40, 0), steps: 10);
+      final n = log.events.length;
+      await g.cancel();
+      await tester.pump(StrokeOwnership.leaveWait - const Duration(milliseconds: 10));
+      expect(log.events.length, n, reason: '还在等：画面不动');
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(log.events.last, 'giveUp');
+      expect(log.count('end'), 0);
+    });
+
+    testWidgets('先取消后离开（在 leaveWait 之内）：按已有的点结束；取消之后过了 leaveWait 才离开：已经放弃', (tester) async {
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
+        final log = _Log();
+        await tester.pumpWidget(_app(log));
+        final g = await tester.startGesture(const Offset(200, 300), kind: kind);
+        await _drag(tester, g, const Offset(40, 0), steps: 10);
+        await g.cancel();
+        await tester.pump(const Duration(milliseconds: 60));
+        await lifecycle(tester, AppLifecycleState.inactive);
+        expect(log.events.last, 'end', reason: '$kind');
+        expect(log.count('giveUp'), 0);
+        expect(log.count('point'), 10);
+        await tester.pump(const Duration(seconds: 1));
+        expect(log.count('giveUp'), 0, reason: '$kind：等的计时已经撤掉');
+        await lifecycle(tester, AppLifecycleState.resumed);
+        await tester.pumpWidget(const SizedBox());
+      }
+      // 没有认定就被取消、再离开：和抬起一样，这时认定
+      final log = _Log();
+      await tester.pumpWidget(_app(log));
+      final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch);
+      await _drag(tester, g, const Offset(4, 0), steps: 2);
+      await g.cancel();
+      await tester.pump(const Duration(milliseconds: 30));
+      await lifecycle(tester, AppLifecycleState.inactive);
+      expect(log.events, ['start', 'point', 'point', 'confirmed', 'end']);
+      expect(log.lastTap, isTrue);
+      await lifecycle(tester, AppLifecycleState.resumed);
+
+      // 过了 leaveWait 才离开：已经放弃，离开时没有可结束的
+      log.events.clear();
+      final h = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch, pointer: 9);
+      await _drag(tester, h, const Offset(40, 0), steps: 10);
+      await h.cancel();
+      await tester.pump(StrokeOwnership.leaveWait);
+      await lifecycle(tester, AppLifecycleState.inactive);
+      expect(log.events.last, 'giveUp');
+      expect(log.count('end'), 0);
+    });
+
+    testWidgets('取消之后又有落下：那一笔马上放弃，新的一笔照常（笔模式下手指落下不进竞技场也算）', (tester) async {
+      for (final penOnly in [false, true]) {
+        final log = _Log();
+        await tester.pumpWidget(_app(log, penOnly: penOnly));
+        final pen = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.stylus, pointer: 1);
+        await _drag(tester, pen, const Offset(40, 0), steps: 10);
+        await pen.cancel();
+        await tester.pump(const Duration(milliseconds: 20));
+        final n = log.events.length;
+        final finger = await tester.startGesture(const Offset(100, 100), kind: PointerDeviceKind.touch, pointer: 2);
+        expect(log.events[n], 'giveUp', reason: 'penOnly=$penOnly：落下的那一刻就放弃');
+        expect(log.events.sublist(n + 1), penOnly ? isEmpty : ['start'], reason: 'penOnly=$penOnly');
+        await finger.up();
+        await tester.pump(const Duration(seconds: 1));
+        expect(log.count('giveUp'), 1);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('取消之后控件被卸载：不再回调；离开时没有正在画的笔：什么都不发生', (tester) async {
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      final log = _Log();
+      await tester.pumpWidget(_app(log));
+      await lifecycle(tester, AppLifecycleState.inactive);
+      await lifecycle(tester, AppLifecycleState.resumed);
+      expect(log.events, isEmpty);
+      final g = await tester.startGesture(const Offset(200, 300), kind: PointerDeviceKind.touch);
+      await _drag(tester, g, const Offset(40, 0), steps: 10);
+      await g.cancel();
+      await tester.pump();
+      final n = log.events.length;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+      await lifecycle(tester, AppLifecycleState.inactive);
+      expect(log.events.length, n);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

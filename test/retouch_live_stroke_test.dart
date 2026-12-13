@@ -43,6 +43,7 @@ import 'package:e4pix/core/geometry/view_transform.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/input/stroke_gestures.dart' show StrokeOwnership;
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/retouch/retouch_overlay.dart';
@@ -406,6 +407,7 @@ void main() {
     g = await begin(tester, moves: 6, pointer: 3);
     await g.cancel();
     await tester.pump();
+    await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
     expect(vp.strokes.last.cancelled, isTrue);
     expect(doc().retouchStrokes, isEmpty);
 
@@ -656,6 +658,7 @@ void main() {
       expect(vp.strokes, hasLength(1));
       await g.cancel();
       await tester.pump();
+      await tester.pump(StrokeOwnership.leaveWait); // 取消之后等这么久看是不是离开应用，才作废
       expect(vp.strokes.single.cancelled, isTrue);
       expect(doc().retouchStrokes, isEmpty);
       await tester.pump(const Duration(seconds: 1));
