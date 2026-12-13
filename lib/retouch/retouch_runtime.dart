@@ -69,7 +69,8 @@ TileRect shiftedReadRect(TileRect rect, Vec2 o, RasterFrame frame) {
 /// 这一笔写到的区域（C 像素）：笔画外包 + 抗锯齿边。依赖分段的「目标」
 ///
 /// 抗锯齿边在 LOD m 下是 2^(m−1) 个 C 像素；这里按 4 个 C 像素算（到 LOD 3 都精确，更粗的 LOD
-/// 下相邻两笔的抗锯齿边可能有亚像素的重叠，影响可以忽略）
+/// 下相邻两笔的抗锯齿边可能有亚像素的重叠，影响可以忽略）。层上比 r* 细的笔画（`dab_coverage.frag`）
+/// 离中线 2^m 个 C 像素才为 0，到 LOD 2 精确。只管分段的语义；像素上的依赖用 [retouchCoverageRect]
 ui.Rect retouchTargetBounds(RetouchStroke s) =>
     (s.stroke.bounds ?? ui.Rect.zero).inflate(4);
 
