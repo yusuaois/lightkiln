@@ -3215,6 +3215,74 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    test('M⑭ 连着画：上一笔提交之后排上、还没轮到的蒙版 tile 那一次，不把这一笔晋升出来的换回落笔前的', () async {
+      final h = await harness(attach: false);
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      h.notifier.showMask(_local);
+      await h.quiet(what: '打开');
+      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+
+      // 第一笔照常画。提交之前占住整图预览那一档：提交之后排上的蒙版 tile 那一次（background 档）一直轮不到
+      final p1 = h.notifier.liveStart(intent);
+      final s1 = walk(51, zoom, id: 's_m14a');
+      await paint(h, s1, const [1, 12, 30], p1);
+      final hold = h.scheduler.begin(RenderLane.preview);
+      var held = true;
+      addTearDown(() {
+        if (held) hold.end();
+      });
+      final d1 = p1.apply(doc, strokeCommitted(s1));
+      h.notifier.liveCommit(strokeCommitted(s1));
+      h.setDoc(d1);
+      expect(
+        await _until(() => h.state.liveMaskTiles.isEmpty && h.state.liveTiles.isEmpty && identical(h.state.shownDoc, d1)),
+        isTrue,
+        reason: 'M⑭ 第一笔提交之后画面没有稳定下来（${h.notifier.debugBusy}）',
+      );
+
+      // 第二笔：蒙版那一侧按 tile（上一笔晋升出来的带着键）
+      final p2 = h.notifier.liveStart(intent);
+      final s2 = walk(52, zoom, id: 's_m14b');
+      await paint(h, s2, const [1, 12, 30], p2);
+      expect(h.notifier.debugMaskWhole, isFalse, reason: 'M⑭ 第二笔蒙版那一侧应当按 tile');
+      expect(h.state.liveMaskTiles, isNotEmpty);
+      final d2 = p2.apply(d1, strokeCommitted(s2));
+      h.notifier.liveCommit(strokeCommitted(s2));
+      h.setDoc(d2);
+      expect(
+        await _until(() => h.state.liveMaskTiles.isEmpty && h.state.liveTiles.isEmpty && identical(h.state.shownDoc, d2)),
+        isTrue,
+        reason: 'M⑭ 第二笔提交之后画面没有稳定下来（${h.notifier.debugBusy}）',
+      );
+      // 晋升出来的蒙版 tile 是提交后的内容（逐位与冷渲染比），带着键
+      await h.expectMaskShows(d2, _local, 'M⑭ 晋升之后', via: 'tiles');
+      final visible = h.visible(d2, h.displayLod(d2, zoom));
+      Map<TileId, int> shownKeys() => {
+        for (final v in visible)
+          if (h.notifier.debugMaskKeys[v] != null) v: h.notifier.debugMaskKeys[v]!,
+      };
+      final want = shownKeys();
+      expect(want.keys.toSet(), visible.toSet(), reason: 'M⑭ 晋升出来的蒙版 tile 都带着键');
+
+      // 放开：之前排上的那一次（文档是第一笔之后的）轮到了。之后每一次状态更新，画面上带键的蒙版 tile 都是提交后的内容
+      final seen = <Map<TileId, int>>[];
+      final sub = h.container.listen(viewportRenderProvider, (_, _) => seen.add(shownKeys()));
+      addTearDown(sub.close);
+      hold.end();
+      held = false;
+      await h.quiet(what: 'M⑭ 放开之后');
+      for (final (i, m) in seen.indexed) {
+        for (final e in m.entries) {
+          expect(e.value, want[e.key], reason: 'M⑭ 放开之后第 ${i + 1} 次状态更新：蒙版 tile ${e.key} 不是提交后的内容');
+        }
+      }
+      await h.expectMaskShows(d2, _local, 'M⑭ 静下来之后', via: 'tiles');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('M⑤ 开关蒙版提示、换选中的局部调整：显示的跟着换，换回来时从缓存取', () async {
       final h = await harness();
       h.setDoc(doc);

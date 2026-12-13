@@ -1782,6 +1782,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   bool _maskTilesRendering = false;
   bool _maskTilesPending = false;
 
+  /// 蒙版 tile 从涂抹那一边换进来的次数（[_adoptPromotion]）。它们比在这之前开始的那一次（[_runMaskTiles]）新：那一次的
+  /// 文档是开始时读的，涂抹中它停着，晋升完才接着画——画出来的不是现在的文档的就不换上（不然松手之后蒙版提示在这一笔
+  /// 碰到的 tile 上闪回落笔之前的样子一次），按最新的文档再来一次
+  int _maskTilesAdopted = 0;
+
   /// 整图的蒙版提示被 tile 盖住、推迟到点了才画：已经排上了（[debugIdle] 把它算作还没完）
   bool _maskBaseScheduled = false;
 
@@ -2105,7 +2110,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (!_maskWhole && _maskCurrent(t, local)) return;
     _maskTilesRendering = true;
     _maskTilesPending = false;
-    final viewGen = _viewGen, docGen = _docGen, gen = _maskGen;
+    final viewGen = _viewGen, docGen = _docGen, gen = _maskGen, adopted = _maskTilesAdopted;
     final ticket = _scheduler.begin(RenderLane.background);
     final stats = TileBatchStats();
     final fresh = <TileId, ui.Image>{};
@@ -2115,8 +2120,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _maskTilesFor != local ||
         t.visible.any((v) => _maskTiles.containsKey(v) && _maskKeys[v] != keys[v]);
     bool? atomic;
-    // 这一次画出来的不能再上屏了：视口变了、换了局部调整 / 源图
-    bool gone() => _disposed || viewGen != _viewGen || gen != _maskGen || local != _maskRenderLocal;
+    // 这一次画出来的不能再上屏了：视口变了、换了局部调整 / 源图；或者文档变了、画面上的又是这期间晋升换进来的
+    // （[_maskTilesAdopted]：比这一次的新）
+    bool gone() =>
+        _disposed ||
+        viewGen != _viewGen ||
+        gen != _maskGen ||
+        local != _maskRenderLocal ||
+        (docGen != _docGen && adopted != _maskTilesAdopted);
     try {
       await ticket.turn();
       if (gone()) return;
@@ -3196,6 +3207,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         }
         _maskTiles = tiles;
         _maskTilesFor = local;
+        _maskTilesAdopted++;
         _liveMaskTiles = const {};
       }
     }
@@ -3256,6 +3268,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         }
         _maskTiles = tiles;
         _maskTilesFor = local;
+        _maskTilesAdopted++;
       }
     }
     if (unkeyed) {
