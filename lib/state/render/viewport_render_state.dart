@@ -1256,6 +1256,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     bool? atomic;
     var rendered = 0;
     var cancelledByDoc = false;
+    // 这一批把画面上过时的 tile 换掉了（文档变了：撤销、重做……）
+    var replacedStale = false;
     final stats = TileBatchStats();
     bool isCancelled() {
       if (_disposed) return true;
@@ -1333,7 +1335,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _disposeTiles(fresh.values);
         return;
       }
-      if (fresh.isNotEmpty) _show(t.doc, fresh, keys, coarse: coarse);
+      if (fresh.isNotEmpty) {
+        _show(t.doc, fresh, keys, coarse: coarse);
+        replacedStale = !swapsLevel;
+      }
       if (docGen == _docGen) {
         _settleOn(t.doc, visible, keys);
       } else {
@@ -1359,8 +1364,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _pending = false;
         _schedule();
       }
-      // 蒙版提示的 tile 跟在效果的这一批后面（它在 `background` 档：上面马上又起的一批、整图预览、会话的备料都先走）
-      if (!_disposed && _maskRenderLocal != null) _runMaskTiles();
+      // 蒙版提示的 tile 跟在效果的这一批后面（平时在 `background` 档：上面马上又起的一批、整图预览、会话的备料都先走；
+      // 这一批刚把过时的效果 tile 换掉时，画面上的蒙版 tile 多半也过时了，紧跟着换）
+      if (!_disposed && _maskRenderLocal != null) _runMaskTiles(afterStale: replacedStale && !dragging);
     }
   }
 
@@ -1794,9 +1800,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   @visibleForTesting
   EditDocument? get debugMaskBaseDoc => _maskBase?.doc;
 
-  /// 蒙版提示的 tile 那个任务（[_runMaskTiles]）在画；画的期间又有人叫过
+  /// 蒙版提示的 tile 那个任务（[_runMaskTiles]）在画；画的期间又有人叫过（叫的人里有没有要它紧跟着效果换的）
   bool _maskTilesRendering = false;
   bool _maskTilesPending = false;
+  bool _maskTilesPendingUrgent = false;
+
+  /// 在画的那一次还在等轮到它（`background` 档）：这时来了要紧跟着换的，叫它别等了、让给后来的那一次
+  Completer<void>? _maskTilesHurry;
 
   /// 蒙版 tile 从涂抹那一边换进来的次数（[_adoptPromotion]）。它们比在这之前开始的那一次（[_runMaskTiles]）新：那一次的
   /// 文档是开始时读的，涂抹中它停着，晋升完才接着画——画出来的不是现在的文档的就不换上（不然松手之后蒙版提示在这一笔
@@ -2130,10 +2140,20 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 再来一次；视口变了在画完一个之后让位（画好的在缓存里）。拖动中不画（蒙版没变时 tile 照旧，改到了时显示整图，
   /// [_runMaskBase]）；涂抹中、上一笔在晋升时不画（这一笔的蒙版提示是会话出的；这一档在实时那一档下面，起了也是停在
   /// 检查点上等到松手。晋升出来的换进来，之后再来）
-  Future<void> _runMaskTiles() async {
+  ///
+  /// [afterStale]：效果的那一批刚把画面上过时的 tile 换掉（撤销、重做、别的不在拖动中的修改）。这时画面上的蒙版 tile
+  /// 也是这个局部调整的、盖着整图，它们多半同样过时：这一次**不排队**——等显示效果的那一帧走了就开始，不等会话的
+  /// 重开、选中的覆盖率和它们留下的宽限（那样蒙版提示比效果晚一两百毫秒才跟上），也不在检查点上给它们让路（要换的只是
+  /// 那一步改到的几个 tile，多半命中缓存）；落笔之后照常让路。档位照旧：别的任务都不用等它
+  Future<void> _runMaskTiles({bool afterStale = false}) async {
     if (_disposed || _promoting != null || _strokeIntent != null) return;
     if (_maskTilesRendering) {
       _maskTilesPending = true;
+      if (afterStale) {
+        _maskTilesPendingUrgent = true;
+        final hurry = _maskTilesHurry;
+        if (hurry != null && !hurry.isCompleted) hurry.complete();
+      }
       return;
     }
     final local = _maskRenderLocal;
@@ -2150,8 +2170,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (!_maskWhole && _maskCurrent(t, local)) return;
     _maskTilesRendering = true;
     _maskTilesPending = false;
+    _maskTilesPendingUrgent = false;
     final viewGen = _viewGen, docGen = _docGen, gen = _maskGen, adopted = _maskTilesAdopted;
+    final urgent =
+        afterStale &&
+        !_maskWhole &&
+        _maskTilesFor == local &&
+        t.visible.isNotEmpty &&
+        t.visible.every(_maskTiles.containsKey);
     final ticket = _scheduler.begin(RenderLane.background);
+    Future<void>? pause() => urgent && _strokeIntent == null && _promoting == null ? null : ticket.pause();
     final stats = TileBatchStats();
     final fresh = <TileId, ui.Image>{};
     final keys = <TileId, int>{};
@@ -2169,9 +2197,18 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         local != _maskRenderLocal ||
         (docGen != _docGen && adopted != _maskTilesAdopted);
     try {
-      await ticket.turn();
+      if (urgent) {
+        // 显示效果那一批的那一帧先走（这一次开头的准备和头几个 pass 不挡在它前面）
+        await Future.any([SchedulerBinding.instance.endOfFrame, Future<void>.delayed(_kTraceFrameWait)]);
+      } else {
+        final hurry = _maskTilesHurry = Completer<void>();
+        await Future.any([ticket.turn(), hurry.future]);
+        _maskTilesHurry = null;
+        // 等的时候来了要紧跟着换的：让给它（下面 finally 里按那一档重来）
+        if (hurry.isCompleted) return;
+      }
       if (gone()) return;
-      if (debugRecordSelEvents) _selEvent('vm lod=${t.lod} whole=${_maskWhole ? 1 : 0}');
+      if (debugRecordSelEvents) _selEvent('vm lod=${t.lod} whole=${_maskWhole ? 1 : 0} urgent=${urgent ? 1 : 0}');
       await _executorFor(shaders).renderTiles(
         DocRenderRequest(
           document: t.doc,
@@ -2181,7 +2218,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           outputLod: t.lod,
           isCancelled: () =>
               _disposed || gen != _maskGen || local != _maskRenderLocal || (viewGen != _viewGen && stats.rendered > 0),
-          pause: ticket.pause,
+          pause: pause,
         ),
         t.visible,
         (id, image) {
@@ -2230,11 +2267,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _disposeTiles(fresh.values);
       debugPrint('[ViewportRender] mask hint tiles failed: $e');
     } finally {
+      _maskTilesHurry = null;
       ticket.end();
       _maskTilesRendering = false;
       if (!_disposed && (_maskTilesPending || docGen != _docGen || viewGen != _viewGen)) {
+        final again = _maskTilesPendingUrgent;
         _maskTilesPending = false;
-        _runMaskTiles();
+        _maskTilesPendingUrgent = false;
+        _runMaskTiles(afterStale: again);
       }
     }
   }

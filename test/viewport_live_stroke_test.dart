@@ -3546,6 +3546,51 @@ void main() {
       await h.expectMaskShows(before, _local, 'M⑯ 放弃之后', via: 'tiles');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    test('M⑰ 1:1 撤销、重做：过时的蒙版 tile 跟着效果的那一批换上，不排在整图预览那一档（会话的备料）后面', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      h.notifier.showMask(_local);
+      await h.quiet(what: '打开');
+      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      final p = h.notifier.liveStart(intent);
+      final s = walk(71, zoom, id: 's_m17');
+      await paint(h, s, const [1, 12, 30], p);
+      final fin = strokeCommitted(s);
+      final d1 = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      h.setDoc(d1);
+      await h.quiet(what: 'M⑰ 提交');
+      await h.expectMaskShows(d1, _local, 'M⑰ 提交后', via: 'tiles');
+
+      // 占住整图预览那一档：撤销之后会话的重开、选中的覆盖率、基层都轮不到。蒙版 tile 不该等它们
+      final hold = h.scheduler.begin(RenderLane.preview);
+      var held = true;
+      addTearDown(() {
+        if (held) hold.end();
+      });
+      for (final (what, target) in [('撤销', doc), ('重做', d1)]) {
+        h.setDoc(target);
+        expect(
+          await _until(
+            () => identical(h.state.shownDoc, target) && identical(h.notifier.debugMaskTilesDoc, target),
+            timeoutMs: 5000,
+          ),
+          isTrue,
+          reason: 'M⑰ $what 之后效果的 tile 换了（${identical(h.state.shownDoc, target)}），蒙版 tile 还是过时的',
+        );
+        await h.expectMaskShows(target, _local, 'M⑰ $what 之后', via: 'tiles');
+      }
+      hold.end();
+      held = false;
+      await h.quiet(what: 'M⑰ 放开之后');
+      await h.expectMaskShows(d1, _local, 'M⑰ 静下来之后', via: 'tiles');
+      await h.expectShowsCurrent('M⑰ 静下来之后');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('M⑮ 平移回看过的地方、蒙版提示那一半出错（它的 shader 没有加载上）：从缓存补上的效果 tile 照常显示', () async {
       // 局部调整的效果是中性的：效果那一侧的图里没有它，用不到 mask_compose；它的蒙版显示用得到
       final all = await loadShaderRegistry();
