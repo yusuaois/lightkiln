@@ -894,10 +894,13 @@ Future<Map<String, Object?>> s7ReadyStrokes({required String suffix, int? count,
     _disarmTool(a.toolBefore);
   }
   await sleep(1200);
-  // 每次撤销：到效果 / 蒙版提示换成撤销之后的文档上屏多久（ms；下一笔落笔之前没有换上的为 null）
-  final undoEffect = <int?>[], undoMask = <int?>[];
+  // 每次撤销：到效果 / 蒙版提示换成撤销之后的文档上屏多久（ms；下一笔落笔之前没有换上的为 null），到下一笔的会话
+  // 备好（之后两帧里没有重开的那一次）多久
+  final undoEffect = <int?>[], undoMask = <int?>[], undoReady = <int?>[];
   for (final (tU, want) in undoAt) {
     final next = rows.map((r) => r['tDownUs'] as int?).whereType<int>().where((t) => t > tU).firstOrNull;
+    final ready = rows.map((r) => r['tReadyUs'] as int?).whereType<int>().where((t) => t > tU).firstOrNull;
+    undoReady.add(ready == null ? null : ((ready - tU) / 1000).round());
     final win = [for (final e in shownLog) if (e.$1 >= tU && (next == null || e.$1 < next)) e];
     final te = win.where((e) => e.$2 == want).map((e) => e.$1).firstOrNull;
     final tm = win.where((e) => e.$3 == want).map((e) => e.$1).firstOrNull;
@@ -911,6 +914,7 @@ Future<Map<String, Object?>> s7ReadyStrokes({required String suffix, int? count,
       'undoneAfter': undone,
       if (tool == S7Tool.local) 'undoToEffectOnScreenMs': undoEffect,
       if (tool == S7Tool.local) 'undoToMaskOnScreenMs': undoMask,
+      'undoToReadyMs': undoReady,
     },
   };
 }
@@ -1106,7 +1110,7 @@ Future<Map<String, Object?>> _strokeOnce(
   double? shortPx,
   Offset shift = Offset.zero,
 }) async {
-  int? readyWaitMs;
+  int? readyWaitMs, readyAtUs;
   if (waitReady) {
     final vpn0 = c.read(viewportRenderProvider.notifier);
     final t0 = _now();
@@ -1116,7 +1120,8 @@ Future<Map<String, Object?>> _strokeOnce(
     for (var i = 0; i < 40; i++) {
       final ready = await waitFor(() => vpn0.debugLiveReady, timeoutMs: limit);
       if (tool != S7Tool.local && ready == null) _retouchNeverReady = true;
-      readyWaitMs = ((_now() - t0) / 1000).round();
+      readyAtUs = _now();
+      readyWaitMs = ((readyAtUs - t0) / 1000).round();
       await frames(2);
       if (vpn0.debugLiveReady || readyWaitMs >= limit) break;
     }
@@ -1286,7 +1291,7 @@ Future<Map<String, Object?>> _strokeOnce(
         ? null
         : {for (final k in ['passes', 'passMP', 'strokeRasters', 'strokesDrawn', 'uploads']) k: storeWork[k]},
     'tool': tool.name, 'events': n, 'seconds': seconds, 'strokeCommitted': committed, 'armWaitMs': _s7ArmWaitMs,
-    'waitReady': waitReady, 'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
+    'waitReady': waitReady, 'readyWaitMs': readyWaitMs, 'tReadyUs': readyAtUs, 'liveReadyAtDown': readyAtDown,
     'busyAtDown': busyAtDown, 'activeTasksAtDown': tasksAtDown,
     'workBeforeDown': {for (final k in ['passes', 'passMP', 'strokeRasters', 'uploads']) k: before100[k]},
     'lastWorkBeforeDownMs': lastWork == null ? null : _r((synth.down - lastWork) / 1000),
