@@ -37,6 +37,7 @@ import '../intermediate_format.dart';
 import 'detail_kernels.dart';
 import 'doc_graph.dart';
 import 'doc_purposes.dart';
+import 'edge_refine.dart';
 import 'mask_fold.dart';
 import 'named_uniforms.dart';
 import 'passes.dart';
@@ -724,6 +725,36 @@ class DocRenderExecutor {
     }
   }
 
+  /// [apply] 把一笔放进 [document] 之后，这一笔开不了实时会话的原因；能开时为 null。这样的一笔涂抹中只出笔迹，
+  /// 松手后照常渲染（[beginLive] 对它抛 [UnsupportedError]）：
+  /// - 画进带边缘感知的画笔组件：新画的地方周围一圈的精修结果都要变，每帧的脏矩形不是这一笔的外包；
+  /// - 修饰笔画，而文档里有带边缘感知的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点
+  static String? liveUnsupported(EditDocument document, LiveStrokeApply apply) {
+    const probeId = NodeId('s_live_probe');
+    final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
+    return _liveUnsupportedIn(apply(document, probe), probeId);
+  }
+
+  /// [probed]：放进探测笔画 [probeId] 之后的文档（放法把它接在组件 / 修饰层的末尾）
+  static String? _liveUnsupportedIn(EditDocument probed, NodeId probeId) {
+    var refined = false;
+    for (final l in probed.locals) {
+      if (l.isPlaceholder) continue;
+      for (final c in l.components) {
+        if (c is! BrushComponent || !DocGraphBuilder.refines(c) || c.strokes.isEmpty) continue;
+        if (c.strokes.last.id == probeId) return '画进带边缘感知的组件的一笔不走实时会话';
+        if (c.enabled) refined = true;
+      }
+    }
+    if (!refined) return null;
+    for (final l in probed.retouch.layers.reversed) {
+      if (l.isPlaceholder || l.strokes.isEmpty) continue;
+      final last = l.strokes.last;
+      if (last is RetouchStroke && last.id == probeId) return '文档里有带边缘感知的组件时修饰笔画不走实时会话';
+    }
+    return null;
+  }
+
   /// 画笔组件 [c] 的覆盖率在缓存里按它整理（[TileCache.markPainting]、`putCoverage` 的 lineage）
   static int coverageLineage(BrushComponent c) => contentKey(['covLineage', c.id.value]);
 
@@ -810,6 +841,8 @@ class DocRenderExecutor {
     const probeId = NodeId('s_live_probe');
     final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
     final probed = apply(req.document, probe);
+    final unsupported = _liveUnsupportedIn(probed, probeId);
+    if (unsupported != null) throw UnsupportedError(unsupported);
     final base = await _prepare(_liveBaseRequest(req, probed, probeId), cache: cache);
     // 会话的像素（检查点、每帧的补丁）都按这一刻的请求属性算：松手时核对（[LiveSession.commit]）
     final props = base.run.pixelProps;
@@ -2034,6 +2067,7 @@ class _Run {
     lutSerialB: _devAssets?.lutSerialB ?? 0,
     salt: DocRenderExecutor._debugSalt,
     developDithers: developDithers,
+    refineGrid: edgeRefineGridFor(_canonLevel ?? 0),
   );
 
   /// 规范空间的结果：整层（[prepareCanon]），或者层里 [_canonRect] 那一块（[prepareCanonRegion]）
@@ -2086,6 +2120,7 @@ class _Run {
   /// 节点 [n] 是哪个局部调整的蒙版节点（覆盖率、渐变、明亮度范围、组合）；不是蒙版节点时为 null
   static NodeId? _maskLocalOf(DocNode n) => switch (n) {
     CoverageRasterNode(:final local) ||
+    EdgeRefineNode(:final local) ||
     CoverageWarpNode(:final local) ||
     AnalyticMaskNode(:final local) ||
     RangeMaskNode(:final local) => local,
@@ -2370,8 +2405,17 @@ class _Run {
             store(CacheKind.mask, keys.covOKey(n.component, rect), img.clone(), at: rect);
           }
         }
-        // 整图：几何之后不再需要规范空间的图
-        if (wholeRender && n is GeometryWarpNode) _setCanon(null);
+        // 整图：几何之后不再需要规范空间的图——后面还有要精修的组件时留一份当导向图
+        if (wholeRender && n is GeometryWarpNode) {
+          final canon = _canon;
+          if (canon != null &&
+              _canonRect == null &&
+              _guideMemo == null &&
+              nodes.skip(i + 1).any((m) => m is EdgeRefineNode && (maskTap == null || m.local == maskTap))) {
+            _guideMemo = (image: canon.clone(), rect: TileRect(0, 0, canonFrame.width, canonFrame.height));
+          }
+          _setCanon(null);
+        }
       }
       final out = rr.take(tap);
       // 有 halo 就一定有锐化，它是最后一个节点、只画了 tile
@@ -2503,10 +2547,13 @@ class _Run {
     _setCanon(null);
     _canonRect = null;
     _covGroup.clear();
-    for (final img in [for (final c in _covMemo.values) c.image, ..._regionKeep]) {
+    for (final img in [for (final c in _covMemo.values) c.image, ..._refineMemo.values, ..._regionKeep]) {
       img.dispose();
     }
     _covMemo.clear();
+    _refineMemo.clear();
+    _guideMemo?.image.dispose();
+    _guideMemo = null;
     _regionKeep.clear();
     for (final c in _ck.values) {
       c.dispose();
@@ -2540,6 +2587,10 @@ class _Run {
     for (final c in _covMemo.values) {
       c.image.dispose();
     }
+    for (final img in _refineMemo.values) {
+      img.dispose();
+    }
+    _guideMemo?.image.dispose();
     for (final c in _ck.values) {
       c.dispose();
     }
@@ -3215,13 +3266,16 @@ class _Run {
   Future<void> prepareCanonRegion(List<DocNode> nodes, List<TileRect> outRects, TileRect outLayer) async {
     final prefix = _retouchPrefix(nodes);
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
-    if (outRects.isEmpty) {
+    // 这一批要精修的覆盖率区域读的导向图：并进 R0 一起备（一批只拼、只降噪一次）
+    final guide = _guideUnion(nodes);
+    if (outRects.isEmpty && guide == null) {
       // `warp` 之后的图都从缓存里取到了：这次不需要规范层
       _setCanon(null);
       _canonRect = null;
       return;
     }
-    ex._ran(DocNodeKind.source);
+    bool tooLarge(TileRect r) =>
+        r.area > kWarpInputMaxPixels || r.width > kWarpInputMaxEdge || r.height > kWarpInputMaxEdge;
     TileRect? r0;
     for (final out in outRects) {
       final r = keys.canonInput(withHalo(nodes, out, outLayer));
@@ -3231,12 +3285,18 @@ class _Run {
       }
       r0 = r0 == null ? r : r0.expandToInclude(r);
     }
-    if (r0 == null ||
-        r0.area > kWarpInputMaxPixels ||
-        r0.width > kWarpInputMaxEdge ||
-        r0.height > kWarpInputMaxEdge) {
-      r0 = layer;
+    if (outRects.isNotEmpty && (r0 == null || tooLarge(r0))) r0 = layer;
+    if (guide != null && r0 != layer) {
+      final u = r0 == null ? guide : r0.expandToInclude(guide);
+      if (!tooLarge(u)) r0 = u;
     }
+    if (r0 == null) {
+      // 只有导向图要、合起来又太大：这里不备，精修时单独取（[_guideOn]）
+      _setCanon(null);
+      _canonRect = null;
+      return;
+    }
+    ex._ran(DocNodeKind.source);
     if (prefix <= 1) {
       // 只有源图：整层的图本来就有时直接用它（不另拼）；全尺寸只在内存里时只上传 R0
       final s = await _sourceOn(r0.intersect(layer));
@@ -4004,7 +4064,9 @@ class _Run {
       region = group != null && group.contains(input) ? group : input;
     }
     // 覆盖率层的像素（原点在 _covBounds 的左上角）→ 规范层的像素网格
-    final cov = await _coverageOn(c, region.shift(_covBounds.left, _covBounds.top));
+    final abs = region.shift(_covBounds.left, _covBounds.top);
+    final refine = keys.refineOf(c);
+    final cov = refine == null ? await _coverageOn(c, abs) : await _refinedOn(refine, abs);
     final r = cov.rect.shift(-_covBounds.left, -_covBounds.top);
     final all = r == TileRect(0, 0, _covBounds.width, _covBounds.height);
     return (image: cov.image, rect: all ? null : r);
@@ -4060,6 +4122,110 @@ class _Run {
   /// 备忘是给一次渲染里读同一块的几个矩形用的，留到会话结束就是一份不在缓存预算里的纹理
   void forgetCoverage(BrushComponent c, TileRect need) {
     _covMemo.remove((c.id.value, need))?.image.dispose();
+  }
+
+  // ── 边缘感知（`edge_refine.dart`）──
+
+  /// 这次渲染里算过的精修后的覆盖率（按组件 id 和它在规范层像素网格上的矩形）
+  final _refineMemo = <(String, TileRect), ui.Image>{};
+
+  /// 导向图里不出自手头的规范层的那一块（[_guideOn]），这次渲染里留着
+  ({ui.Image image, TileRect rect})? _guideMemo;
+
+  /// 带边缘感知的画笔组件（[n]）在规范层像素网格上的矩形 [need] 上精修后的覆盖率（图归调用方）。覆盖率和导向图各取
+  /// 外扩支撑范围之后的那一块（[EdgeRefinePlan]）；这次渲染里同一块只算一次
+  Future<({ui.Image image, TileRect rect})> _refinedOn(EdgeRefineNode n, TileRect need) async {
+    assert(!deferPasses, '边缘感知不在实时会话每帧的执行状态里跑');
+    final c = n.component;
+    final memoKey = (c.id.value, need);
+    final kept = _refineMemo[memoKey];
+    if (kept != null) return (image: kept.clone(), rect: need);
+    final grid = keys.refineGrid;
+    final plan = EdgeRefinePlan(need, canonFrame.width, canonFrame.height, grid);
+    final cov = await _coverageOn(c, plan.coverage);
+    ui.Image? guide;
+    try {
+      final g = await _guideOn(plan.guide);
+      guide = g.image;
+      await step();
+      ex._ran(DocNodeKind.edgeRefine);
+      final out = await runEdgeRefine(
+        shaders: shaders,
+        out: need,
+        grid: grid,
+        params: EdgeRefineParams.of(n.refine),
+        layerWidth: canonFrame.width,
+        layerHeight: canonFrame.height,
+        guide: g.image,
+        guideRect: g.rect,
+        coverage: cov.image,
+        coverageRect: cov.rect,
+        checkpoint: step,
+      );
+      _refineMemo[memoKey] = out.clone();
+      return (image: out, rect: need);
+    } finally {
+      cov.image.dispose();
+      guide?.dispose();
+    }
+  }
+
+  /// 规范层（源图 → 降噪 → 修饰层）在层里 [need] 上的内容，给边缘感知当导向图：图（归调用方）和它在层里的矩形
+  /// （包住 [need]）。手头的规范层（整层，或者这一批合起来的那一块）盖得住时就是它；否则单独取，这次渲染里留着
+  Future<({ui.Image image, TileRect rect})> _guideOn(TileRect need) async {
+    final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
+    final have = _canon;
+    if (have != null) {
+      final r = _canonRect ?? layer;
+      if (r.contains(need)) return (image: have.clone(), rect: r);
+    }
+    final memo = _guideMemo;
+    if (memo != null && memo.rect.contains(need)) return (image: memo.image.clone(), rect: memo.rect);
+    final ({ui.Image image, TileRect rect}) g;
+    if (need == layer) {
+      // 整层：照整图渲染的办法算（经过整层的检查点），手头的那一块不动
+      final keepCanon = _canon, keepRect = _canonRect;
+      _canon = null;
+      _canonRect = null;
+      try {
+        await prepareCanon(nodes);
+        g = (image: _canon!, rect: layer);
+        _canon = null;
+      } finally {
+        _canon?.dispose();
+        _canon = keepCanon;
+        _canonRect = keepRect;
+      }
+    } else {
+      // 这一块读到的补丁、底图不记成这次算出的 `warp` 结果的来源
+      final used = _canonUsed.toSet();
+      try {
+        g = _prefixNodes.length <= 1 ? await _sourceOn(need) : await _canonRegionOf(doc, _prefixNodes, need);
+      } finally {
+        _canonUsed.retainAll(used);
+      }
+    }
+    _guideMemo?.image.dispose();
+    _guideMemo = (image: g.image.clone(), rect: g.rect);
+    return g;
+  }
+
+  /// 这一批合用的覆盖率区域（[_covGroup]）里，带边缘感知的组件要读的导向图矩形的并；没有时为 null
+  TileRect? _guideUnion(List<DocNode> nodes) {
+    TileRect? u;
+    for (final n in nodes) {
+      if (n is! EdgeRefineNode) continue;
+      final group = _covGroup[n.local];
+      if (group == null) continue;
+      final g = EdgeRefinePlan(
+        group.shift(_covBounds.left, _covBounds.top),
+        canonFrame.width,
+        canonFrame.height,
+        keys.refineGrid,
+      ).guide;
+      u = u == null ? g : u.expandToInclude(g);
+    }
+    return u;
   }
 
   /// 在 [base]（`now[0, from)` 在 [rect] 上的结果；从头画时为 null）上接着画 `now[from, …)`。
@@ -4546,8 +4712,8 @@ class _RectRun {
           developed?.dispose();
           developed = image!.clone();
         }
-      case CoverageRasterNode():
-        break; // 在它的 CoverageWarp 里按这个矩形需要的区域光栅化（_Run._brushCoverage）
+      case CoverageRasterNode() || EdgeRefineNode():
+        break; // 在它的 CoverageWarp 里按这个矩形需要的区域光栅化、精修（_Run._brushCoverage）
       case CoverageWarpNode():
         run.ex._ran(n.kind);
         putCoverage(n, await run._coverageWarp(n, rect, whole: whole));

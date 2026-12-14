@@ -5,6 +5,7 @@ import '../../persistence/codec_v2/codec_v2.dart';
 import '../../retouch/retouch_plan.dart';
 import '../graph/v2/detail_kernels.dart';
 import '../graph/v2/doc_graph.dart';
+import '../graph/v2/edge_refine.dart';
 import '../graph/v2/warp_pass.dart';
 import 'tile_id.dart';
 
@@ -67,6 +68,9 @@ final class TileKeyer {
   /// 调色的输出量化时带不带抖动（后面有局部调整时带，见 `dither.dart`）：两种的像素不同
   final bool developDithers;
 
+  /// 边缘感知在这个规范层上的粗网格（`edgeRefineGridFor`）
+  final EdgeRefineGrid refineGrid;
+
   TileKeyer({
     required this.sourceKey,
     required this.canonFrame,
@@ -85,9 +89,12 @@ final class TileKeyer {
     this.lutSerialB = 0,
     this.salt = 0,
     this.developDithers = false,
+    this.refineGrid = const EdgeRefineGrid(1, kEdgeRefineRadius),
   }) {
     for (final n in nodes) {
       switch (n) {
+        case EdgeRefineNode():
+          _refine[n.component.id] = n;
         case GeometryWarpNode():
           _warp = n;
         case DocDevelopNode():
@@ -103,6 +110,7 @@ final class TileKeyer {
   GeometryWarpNode? _warp;
   DocDevelopNode? _develop;
   final _compose = <NodeId, MaskComposeNode>{};
+  final _refine = <NodeId, EdgeRefineNode>{};
 
   static final _geometryMemo = Expando<int>('geometryKey');
 
@@ -179,6 +187,26 @@ final class TileKeyer {
     );
   }
 
+  final _refineInput = <TileRect, ({TileRect coverage, TileRect guide})?>{};
+
+  /// 画笔组件 [c] 的边缘感知节点；不精修时为 null
+  EdgeRefineNode? refineOf(BrushComponent c) => _refine[c.id];
+
+  /// 带边缘感知的画笔组件给输出矩形 [rect] 的覆盖率要读什么：规范层像素网格上的覆盖率矩形（[coverageInput] 外扩
+  /// 精修的支撑范围）和导向图的矩形（规范层内）。null = 整幅
+  ({TileRect coverage, TileRect guide})? refineInput(TileRect rect) {
+    if (_refineInput.containsKey(rect)) return _refineInput[rect];
+    final cin = coverageInput(rect);
+    if (cin == null) return _refineInput[rect] = null;
+    final plan = EdgeRefinePlan(
+      cin.shift(covBounds.left, covBounds.top),
+      canonFrame.width,
+      canonFrame.height,
+      refineGrid,
+    );
+    return _refineInput[rect] = (coverage: plan.coverage, guide: plan.guide);
+  }
+
   // ── 键 ──
 
   final _canon = <TileRect?, int>{};
@@ -228,17 +256,31 @@ final class TileKeyer {
   ]);
 
   /// 画笔组件 [c] 给输出矩形 [rect] 的覆盖率的内容：与它的输入区域相交的笔画（文档顺序）的指纹。规范层的
-  /// frame 相同、这些笔画相同，那一块覆盖率就相同
-  int coverageKey(BrushComponent c, TileRect rect) => _cov[(c.id, rect)] ??= contentKey([
-    'cov',
-    frameKeyOf(canonFrame),
-    [for (final s in _strokesFor(c, rect)) s.fp],
-  ]);
+  /// frame 相同、这些笔画相同，那一块覆盖率就相同。
+  ///
+  /// 带边缘感知的组件：输入区域是外扩之后的（[refineInput]），再加精修的参数、粗网格、导向图那一块的内容
+  int coverageKey(BrushComponent c, TileRect rect) => _cov[(c.id, rect)] ??= () {
+    final strokes = [for (final s in _strokesFor(c, rect)) s.fp];
+    final n = _refine[c.id];
+    if (n == null) return contentKey(['cov', frameKeyOf(canonFrame), strokes]);
+    return contentKey([
+      'covRefined',
+      frameKeyOf(canonFrame),
+      strokes,
+      n.refine.tolerance,
+      n.refine.edgeStrength,
+      refineGrid.cell,
+      refineGrid.radius,
+      canonKey(refineInput(rect)?.guide),
+    ]);
+  }();
 
   /// 画笔组件 [c] 里与输出矩形 [rect] 的覆盖率输入区域相交的笔画（文档顺序）
   List<Stroke> _strokesFor(BrushComponent c, TileRect rect) => _covStrokes[(c.id, rect)] ??= strokesIn(
     c,
-    coverageInput(rect)?.shift(covBounds.left, covBounds.top),
+    _refine.containsKey(c.id)
+        ? refineInput(rect)?.coverage
+        : coverageInput(rect)?.shift(covBounds.left, covBounds.top),
   );
 
   /// 画笔组件 [c] 有没有笔画碰到输出矩形 [rect] 读的覆盖率区域。没有的话那一块覆盖率恰好处处为 0
@@ -304,6 +346,7 @@ final class TileKeyer {
   void forgetRect(TileRect rect) {
     _canonInput.remove(rect);
     _covInput.remove(rect);
+    _refineInput.remove(rect);
     _warped.remove(rect);
     _developed.remove(rect);
     _mask.removeWhere((k, _) => k.$2 == rect);

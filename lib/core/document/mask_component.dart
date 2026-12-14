@@ -78,6 +78,17 @@ final class BrushComponent extends MaskComponent {
     extras: _extras,
   );
 
+  /// 同一个组件，边缘感知换成 [refine]（null = 不精修）
+  BrushComponent withRefine(EdgeRefine? refine) => BrushComponent(
+    id: id,
+    op: op,
+    enabled: enabled,
+    opacity: opacity,
+    strokes: strokes,
+    refine: refine,
+    extras: _extras,
+  );
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||

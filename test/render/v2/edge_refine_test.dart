@@ -7,6 +7,8 @@
 //   ③ 应用：对「读回的平均系数」在 Dart 里算的值，离取整之前不超过 0.5 + [_slack] 级；
 //   ④ tile ≡ 整层、分块 ≡ 不分块，逐位；⑤ 同一条阶跃边在 L0 / L1 / L2 的最大差；⑥ 对 float64 的端到端参照；
 //   ⑦ 窗口里覆盖率处处为 0 / 1 时输出恰好是 0 / 255；⑧ 覆盖率的层比规范层大（层外的像素）。
+// 「文档」一组走产品路径（渲染图里的 `EdgeRefine` 节点）：⑨ tile ≡ 整图、⑩ 带缓存 ≡ 冷渲染、⑪ 导出 ≡ 预览，
+// ⑫ 强度为 0 / 覆盖率为空，⑬ 导向图是修饰之后的图，⑭ 改参数不重新光栅化覆盖率，⑮ 碰到带精修的组件的一笔不开实时会话。
 // 每条打印一行 `EDGE|{json}`。
 
 import 'dart:async';
@@ -18,12 +20,22 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/graph/v2/edge_refine.dart';
 import 'package:e4pix/render/tiles/region_assembler.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
+import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/edge_refine_reference.dart';
+import '../../helpers/live_strokes.dart';
 import '../../helpers/render_helpers.dart';
 
 /// ③ 的输出离取整之前的参照值最多可以比 0.5 级多出多少（float32 让边界附近的值取到另一边）
@@ -399,6 +411,335 @@ void main() {
       }
       guide.dispose();
       cov.dispose();
+    }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
+  group('文档', () {
+    const kW = 640, kH = 480;
+    const cx = kW / 2, cy = kH / 2;
+    const local = NodeId('l_ref');
+    final info = sourceOf(kW, kH);
+    late ui.Image image;
+    late CanonicalSource source;
+
+    setUpAll(() async {
+      image = await photoLikeSource(kW, kH);
+      source = CanonicalSource(image, info);
+    });
+    tearDownAll(() => image.dispose());
+    setUp(() {
+      TileLayer.debugTileEdge = 128;
+      TileLayer.debugSingleTileMaxEdge = 64;
+    });
+    tearDown(() {
+      TileLayer.debugTileEdge = null;
+      TileLayer.debugSingleTileMaxEdge = null;
+      Exporter.debugBlockEdge = null;
+    });
+
+    const refine = EdgeRefine(tolerance: 0.15, edgeStrength: 0.8);
+    BrushComponent brush({EdgeRefine? refine = refine, bool more = false}) => BrushComponent(
+      id: const NodeId('c_ref'),
+      strokes: [
+        strokeOf('s1', const [Vec2(cx - 200, cy - 40), Vec2(cx - 30, cy - 80), Vec2(cx + 150, cy - 20)], radius: 42, hardness: 0.5),
+        strokeOf('s2', const [Vec2(cx - 80, cy + 20), Vec2(cx - 80, cy - 70)], radius: 12, mode: StrokeMode.erase),
+        if (more) strokeOf('s3', const [Vec2(cx + 40, cy + 100), Vec2(cx + 200, cy + 130)], radius: 28, hardness: 0.8),
+      ],
+      refine: refine,
+    );
+    final plain = BrushComponent(
+      id: const NodeId('c_plain'),
+      strokes: [strokeOf('p1', const [Vec2(cx - 250, cy + 150), Vec2(cx - 120, cy + 170)], radius: 30, hardness: 0.7)],
+    );
+    EditDocument docOf(
+      List<MaskComponent> comps, {
+      DocumentGeometry geometry = DocumentGeometry.identity,
+      RetouchStack retouch = RetouchStack.empty,
+      DevelopParams develop = const DevelopParams(exposure: 0.2),
+      List<LocalAdjustment> others = const [],
+    }) => EditDocument(
+      source: info,
+      develop: develop,
+      geometry: geometry,
+      retouch: retouch,
+      locals: [localOf(local.value, comps, {'exposure': 1.0, 'saturation': -40}), ...others],
+    );
+    RetouchStack cloneAt(Vec2 a, Vec2 b, {Vec2 offset = const Vec2(150, 110), double radius = 20}) => RetouchStack(
+      layers: [
+        RetouchLayer(
+          id: const NodeId('r_one'),
+          strokes: [
+            RetouchStroke(
+              stroke: strokeOf('s_clone', [a, b], radius: radius, hardness: 0.7),
+              toolId: 'clone',
+              toolVersion: 1,
+              data: OffsetToolData(offset),
+            ),
+          ],
+        ),
+      ],
+    );
+    final cloneOnBrush = cloneAt(const Vec2(cx + 60, cy - 60), const Vec2(cx + 110, cy - 30));
+    const geo = DocumentGeometry(
+      orient: OrientGeometry(quarterTurns: 1, straighten: 3),
+      crop: CropBox(x: 0.1037, y: 0.0731, width: 0.8, height: 0.82),
+    );
+    Map<String, EditDocument> docs() => {
+      '一个组件': docOf([brush()]),
+      '组合': docOf(
+        [
+          brush(),
+          plain,
+          const LinearGradientComponent(id: NodeId('c_lin'), op: MaskOp.subtract, start: Vec2(cx, kH * 0.9), end: Vec2(cx, kH * 0.6)),
+        ],
+        others: [
+          localOf('l_two', [
+            BrushComponent(
+              id: const NodeId('c_two'),
+              strokes: [strokeOf('t1', const [Vec2(cx + 100, cy + 60), Vec2(cx + 230, cy + 150)], radius: 36, hardness: 0.3)],
+              refine: const EdgeRefine(tolerance: 0.05, edgeStrength: 1),
+            ),
+          ], {'exposure': -0.8}),
+        ],
+      ),
+      '几何': docOf([brush(), plain], geometry: geo),
+      '修饰和降噪': docOf([brush()], retouch: cloneOnBrush, develop: const DevelopParams(exposure: 0.2, denoiseLuma: 40, sharpenAmount: 40)),
+    };
+
+    DocRenderRequest req(EditDocument d, DocPurpose purpose, int lod) => DocRenderRequest(
+      document: d,
+      purpose: purpose,
+      maskLocal: purpose == DocPurpose.maskView ? local : null,
+      source: source,
+      outputLod: lod,
+    );
+
+    Future<(Uint8List, int)> whole(EditDocument d, DocPurpose purpose, int lod, {DocRenderExecutor? ex}) async {
+      final r = await (ex ?? DocRenderExecutor(shaders)).render(req(d, purpose, lod));
+      try {
+        return (await _bytes(r.image), r.image.width);
+      } finally {
+        r.dispose();
+      }
+    }
+
+    Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor ex, EditDocument d, DocPurpose purpose, int lod) async {
+      final layer = DocRenderExecutor.outputLayer(d, purpose, lod);
+      final images = <TileId, ui.Image>{};
+      try {
+        await ex.renderTiles(req(d, purpose, lod), layer.tiles, (id, img) => images[id] = img);
+        return {for (final e in images.entries) e.key: await _bytes(e.value)};
+      } finally {
+        for (final img in images.values) {
+          img.dispose();
+        }
+      }
+    }
+
+    test('⑨ tile ≡ 整图（出效果、蒙版显示；L0、L1）', () async {
+      for (final e in docs().entries) {
+        for (final lod in [0, 1]) {
+          for (final purpose in [DocPurpose.viewport, DocPurpose.maskView]) {
+            final layer = DocRenderExecutor.outputLayer(e.value, purpose, lod);
+            expect(layer.isSingle, isFalse);
+            final (wb, ww) = await whole(e.value, purpose, lod);
+            final t = await tiles(DocRenderExecutor(shaders), e.value, purpose, lod);
+            expect(t.length, layer.tiles.length);
+            var differing = 0;
+            String? first;
+            for (final te in t.entries) {
+              final rect = layer.rectOf(te.key);
+              for (var y = 0; y < rect.height; y++) {
+                for (var x = 0; x < rect.width; x++) {
+                  final a = ((rect.top + y) * ww + rect.left + x) * 4, b = (y * rect.width + x) * 4;
+                  if (wb[a] != te.value[b] || wb[a + 1] != te.value[b + 1] || wb[a + 2] != te.value[b + 2] || wb[a + 3] != te.value[b + 3]) {
+                    differing++;
+                    first ??= '${te.key} 层里 (${rect.left + x}, ${rect.top + y})';
+                  }
+                }
+              }
+            }
+            expect(differing, 0, reason: '${e.key} L$lod ${purpose.name}：$differing 个像素不同，第一处 $first');
+          }
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('⑩ 带缓存 ≡ 冷渲染：再渲染一次、改容差、改强度、加一笔、修饰改了导向图、改回去', () async {
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      final steps = <(String, EditDocument)>[
+        ('第一次', docOf([brush(), plain])),
+        ('再一次', docOf([brush(), plain])),
+        ('改容差', docOf([brush(refine: const EdgeRefine(tolerance: 0.4, edgeStrength: 0.8)), plain])),
+        ('改强度', docOf([brush(refine: const EdgeRefine(tolerance: 0.4, edgeStrength: 0.3)), plain])),
+        ('关掉', docOf([brush(refine: null), plain])),
+        ('加一笔', docOf([brush(more: true), plain])),
+        ('修饰改了导向图', docOf([brush(more: true), plain], retouch: cloneOnBrush)),
+        ('改回去', docOf([brush(), plain])),
+      ];
+      for (final lod in [0, 1]) {
+        for (final (step, d) in steps) {
+          for (final purpose in [DocPurpose.viewport, DocPurpose.maskView]) {
+            final warm = await tiles(ex, d, purpose, lod);
+            final cold = await tiles(DocRenderExecutor(shaders), d, purpose, lod);
+            expect(warm.keys.toSet(), cold.keys.toSet());
+            for (final id in cold.keys) {
+              expect(warm[id], cold[id], reason: 'L$lod $step ${purpose.name}：$id 带缓存与冷渲染不同');
+            }
+          }
+        }
+      }
+      // 整图（适应窗口的基层那条路）同样
+      for (final (step, d) in steps) {
+        final (warm, _) = await whole(d, DocPurpose.viewport, 1, ex: ex);
+        final (cold, _) = await whole(d, DocPurpose.viewport, 1);
+        expect(warm, cold, reason: '整图 $step：带缓存与冷渲染不同');
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('⑪ 导出 ≡ 预览（逐块导出对整图预览；L0、L1）', () async {
+      for (final e in docs().entries) {
+        for (final lod in [0, 1]) {
+          Exporter.debugBlockEdge = 200 >> lod;
+          final (vb, vw) = await whole(e.value, DocPurpose.viewport, lod);
+          final out = await Exporter.renderPixels(shaders: shaders, document: e.value, source: source, debugOutputLod: lod);
+          try {
+            expect(out.pixels.width, vw);
+            final eb = out.pixels.bytes;
+            var differing = 0;
+            for (var i = 0; i < vb.length; i++) {
+              if (vb[i] != eb[i]) differing++;
+            }
+            expect(differing, 0, reason: '${e.key} L$lod：导出与预览有 $differing 个字节不同');
+          } finally {
+            out.pixels.dispose();
+          }
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('⑫ 精修确实改了蒙版；强度为 0 ≡ 不精修；只有擦除的组件（覆盖率为空）≡ 没有这个组件', () async {
+      final (on, _) = await whole(docOf([brush(), plain]), DocPurpose.maskView, 0);
+      final (off, _) = await whole(docOf([brush(refine: null), plain]), DocPurpose.maskView, 0);
+      final (zero, _) = await whole(docOf([brush(refine: const EdgeRefine(tolerance: 0.15, edgeStrength: 0)), plain]), DocPurpose.maskView, 0);
+      var changed = 0;
+      for (var i = 0; i < on.length; i++) {
+        if (on[i] != off[i]) changed++;
+      }
+      _say({'test': 'doc', 'maskBytesChangedByRefine': changed});
+      expect(changed, greaterThan(2000));
+      expect(zero, off);
+
+      final empty = BrushComponent(
+        id: const NodeId('c_empty'),
+        strokes: [strokeOf('e1', const [Vec2(cx, cy), Vec2(cx + 80, cy + 40)], radius: 40, mode: StrokeMode.erase)],
+        refine: refine,
+      );
+      for (final purpose in [DocPurpose.viewport, DocPurpose.maskView]) {
+        final (a, _) = await whole(docOf([plain, empty]), purpose, 0);
+        final (b, _) = await whole(docOf([plain]), purpose, 0);
+        expect(a, b, reason: '${purpose.name}：覆盖率为空的带精修的组件不该改变画面');
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('⑬ 导向图是修饰之后的图：一笔仿制只让它外 5 格以内的精修结果变，别处的组件覆盖率不重算', () async {
+      // 仿制的一笔压在画笔的边上；另一笔在左下角：它所在的 tile 外扩支撑范围之后没有笔画，读得到它的 tile 也没有
+      final near = docOf([brush()], retouch: cloneOnBrush);
+      final far = docOf(
+        [brush()],
+        retouch: cloneAt(const Vec2(30, kH - 20), const Vec2(60, kH - 15), offset: const Vec2(100, -150), radius: 10),
+      );
+      final base = docOf([brush()]);
+      final (m0, w) = await whole(base, DocPurpose.maskView, 0);
+      final (m1, _) = await whole(near, DocPurpose.maskView, 0);
+      final (m2, _) = await whole(far, DocPurpose.maskView, 0);
+      // 仿制写的范围：笔画的外包外扩半径和抗锯齿边；再加精修的支撑范围（L0 上至多 5.5 个格）
+      const reach = 20 + 2 + 44;
+      final box = TileRect((cx + 60).floor() - reach, (cy - 60).floor() - reach, (cx + 110).ceil() + reach, (cy - 30).ceil() + reach);
+      var inside = 0, outside = 0;
+      for (var i = 0; i < m0.length; i += 4) {
+        if (m0[i + 3] == m1[i + 3] && m0[i] == m1[i]) continue;
+        final x = (i ~/ 4) % w, y = (i ~/ 4) ~/ w;
+        if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) {
+          inside++;
+        } else {
+          outside++;
+        }
+      }
+      _say({'test': 'guide', 'changedInside': inside, 'changedOutside': outside});
+      expect(inside, greaterThan(0), reason: '导向图变了，精修的结果应当跟着变');
+      expect(outside, 0, reason: '修饰改到的地方外 5 格以外不该变');
+      expect(m2, m0, reason: '离画笔很远的一笔仿制不该改变蒙版');
+
+      // 带缓存：加那一笔仿制之后，只有导向图那一块碰到它的 tile 重新精修
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      await tiles(ex, base, DocPurpose.viewport, 0);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final before = Map.of(ex.debugNodeRuns);
+      final drawn = ex.debugStrokesDrawn;
+      await tiles(ex, far, DocPurpose.viewport, 0);
+      expect((ex.debugNodeRuns[DocNodeKind.coverageWarp] ?? 0) - (before[DocNodeKind.coverageWarp] ?? 0), 0, reason: '远处的仿制：组件覆盖率不该重算');
+      await tiles(ex, near, DocPurpose.viewport, 0);
+      final rewarped = (ex.debugNodeRuns[DocNodeKind.coverageWarp] ?? 0) - (before[DocNodeKind.coverageWarp] ?? 0);
+      final refined = (ex.debugNodeRuns[DocNodeKind.edgeRefine] ?? 0) - (before[DocNodeKind.edgeRefine] ?? 0);
+      _say({'test': 'guide', 'tiles': layer.tiles.length, 'rewarped': rewarped, 'refineRuns': refined});
+      expect(rewarped, inInclusiveRange(1, layer.tiles.length - 1));
+      expect(refined, greaterThan(0));
+      expect(ex.debugStrokesDrawn, drawn, reason: '导向图变了不该重新光栅化覆盖率');
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('⑭ 改精修的参数不重新光栅化覆盖率，只重跑精修和 warp', () async {
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      final a = docOf([brush(), plain]);
+      await tiles(ex, a, DocPurpose.viewport, 0);
+      for (final r in const [EdgeRefine(tolerance: 0.3, edgeStrength: 0.8), EdgeRefine(tolerance: 0.3, edgeStrength: 0.5)]) {
+        final before = Map.of(ex.debugNodeRuns);
+        final drawn = ex.debugStrokesDrawn;
+        final d = docOf([brush(refine: r), plain]);
+        final warm = await tiles(ex, d, DocPurpose.viewport, 0);
+        int delta(DocNodeKind k) => (ex.debugNodeRuns[k] ?? 0) - (before[k] ?? 0);
+        expect(ex.debugStrokesDrawn, drawn, reason: '$r：不该重画笔画');
+        expect(ex.debugCoverageRegionsDrawn, 0);
+        expect(delta(DocNodeKind.edgeRefine), greaterThan(0));
+        expect(delta(DocNodeKind.geometryWarp), 0, reason: '图像的 warp 结果应当命中');
+        final cold = await tiles(DocRenderExecutor(shaders), d, DocPurpose.viewport, 0);
+        for (final id in cold.keys) {
+          expect(warm[id], cold[id], reason: '$r：$id');
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('⑮ 实时会话：画进带精修的组件、文档里有带精修的组件时的修饰笔画不开会话；别的照常', () async {
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      final both = docOf([brush(), plain], retouch: cloneOnBrush);
+      final layer = DocRenderExecutor.outputLayer(both, DocPurpose.viewport, 0);
+      final targets = [LiveTarget(layer.bounds)];
+      final intoRefined = placeInto(local, const NodeId('c_ref')).apply;
+      final intoPlain = placeInto(local, const NodeId('c_plain')).apply;
+      final clone = placeClone(const Vec2(60, 40)).apply;
+
+      expect(DocRenderExecutor.liveUnsupported(both, intoRefined), isNotNull);
+      expect(DocRenderExecutor.liveUnsupported(both, clone), isNotNull);
+      expect(DocRenderExecutor.liveUnsupported(both, intoPlain), isNull);
+      for (final apply in [intoRefined, clone]) {
+        await expectLater(
+          ex.beginLive(req(both, DocPurpose.viewport, 0), apply: apply, targets: targets),
+          throwsUnsupportedError,
+        );
+      }
+      expect(DocRenderExecutor.debugLiveSessions, 0);
+
+      // 强度为 0 的精修不进渲染图：照常开会话；没有带精修的组件时修饰笔画照常
+      final zero = docOf([brush(refine: const EdgeRefine(tolerance: 0.15, edgeStrength: 0)), plain], retouch: cloneOnBrush);
+      expect(DocRenderExecutor.liveUnsupported(zero, intoRefined), isNull);
+      expect(DocRenderExecutor.liveUnsupported(zero, clone), isNull);
+      final none = docOf([brush(refine: null), plain], retouch: cloneOnBrush);
+      expect(DocRenderExecutor.liveUnsupported(none, clone), isNull);
+
+      final session = await ex.beginLive(req(both, DocPurpose.viewport, 0), apply: intoPlain, targets: targets);
+      expect(session.affects, isTrue);
+      session.cancel();
+      expect(DocRenderExecutor.debugLiveSessions, 0);
     }, timeout: const Timeout(Duration(minutes: 20)));
   });
 }

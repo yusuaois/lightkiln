@@ -15,7 +15,7 @@ import '../shader_registry.dart';
 ///
 /// 规范空间 C：Source → Denoise? → RetouchSegment… ══ Tap.retouched
 /// 输出空间 O：GeometryWarp → Develop ══ Tap.developed →
-///   每个局部调整：组件（CoverageRaster → CoverageWarp | AnalyticMask | RangeMask）→ MaskCompose
+///   每个局部调整：组件（CoverageRaster → EdgeRefine? → CoverageWarp | AnalyticMask | RangeMask）→ MaskCompose
 ///   ══ Tap.mask(id) → LocalApply → … → Sharpen? ══ Tap.full
 enum DocNodeKind {
   source,
@@ -24,6 +24,7 @@ enum DocNodeKind {
   geometryWarp,
   develop,
   coverageRaster,
+  edgeRefine,
   coverageWarp,
   analyticMask,
   rangeMask,
@@ -224,10 +225,32 @@ final class CoverageRasterNode extends DocNode {
   String get id => 'cov:${local.value}:${component.id.value}';
   @override
   DocNodeKind get kind => DocNodeKind.coverageRaster;
+
+  /// 光栅化只看笔画：不含边缘感知的参数（它在 [EdgeRefineNode] 里）
   @override
-  int get fp => component.fp;
+  int get fp => component.refine == null ? component.fp : (_strokesFp[component] ??= component.withRefine(null).fp);
+  static final _strokesFp = Expando<int>('coverageRasterFp');
   @override
   Set<ShaderId> get shaders => const {ShaderId.dabCoverage};
+}
+
+/// 边缘感知：画笔组件在 C 里的覆盖率按规范层（`Tap.retouched`，同一个 LOD）的亮度做导向滤波
+/// （`edge_refine_*.frag`，`edge_refine.dart`）。在它的 `CoverageWarp` 里、覆盖率光栅化之后做
+final class EdgeRefineNode extends DocNode {
+  final NodeId local;
+  final BrushComponent component;
+  const EdgeRefineNode(this.local, this.component);
+
+  EdgeRefine get refine => component.refine!;
+  @override
+  String get id => 'refine:${local.value}:${component.id.value}';
+  @override
+  DocNodeKind get kind => DocNodeKind.edgeRefine;
+  @override
+  int get fp => Object.hash(refine.tolerance, refine.edgeStrength);
+  @override
+  Set<ShaderId> get shaders =>
+      const {ShaderId.edgeRefineCoeff, ShaderId.edgeRefineMean, ShaderId.edgeRefineApply};
 }
 
 /// C 里的覆盖率（画笔组件的光栅化结果，或栅格组件）经 geometry_warp 的单通道模式到 O
@@ -483,6 +506,7 @@ abstract final class DocGraphBuilder {
         switch (c) {
           case BrushComponent():
             nodes.add(CoverageRasterNode(local.id, c));
+            if (refines(c)) nodes.add(EdgeRefineNode(local.id, c));
             nodes.add(CoverageWarpNode(local.id, c, chain));
           case RasterComponent():
             nodes.add(CoverageWarpNode(local.id, c, chain));
@@ -499,6 +523,9 @@ abstract final class DocGraphBuilder {
       if (applies && effect is ParamsEffect) nodes.add(LocalApplyNode(local, effect));
     }
   }
+
+  /// 画笔组件 [c] 的覆盖率要不要做边缘感知：有参数而且强度大于 0（强度为 0 时结果逐位等于不做）
+  static bool refines(BrushComponent c) => (c.refine?.edgeStrength ?? 0) > 0;
 
   /// 组合时不改变结果的组件：不透明度为 0（三种运算都是恒等），或没有笔画的画笔做相加 / 相减
   /// （覆盖率处处为 0；相交则会把结果清零，不算）

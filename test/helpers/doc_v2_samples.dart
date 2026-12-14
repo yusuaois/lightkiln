@@ -195,6 +195,29 @@ Map<String, EditDocument> sampleDocs(int w, int h) {
       const LuminanceRangeComponent(id: NodeId('c_lum'), curve: LumPresetCurve(LumPreset.midtones)),
     ], {'temperatureShift': 800, 'vibrance': 30}, amount: 0.8),
   ];
+  // 带边缘感知的画笔组件（组件里有擦除），与不带的画笔组件、渐变组合
+  final refineLocals = [
+    localOf('l_refine', [
+      BrushComponent(
+        id: const NodeId('c_refine'),
+        strokes: [
+          strokeOf('s_r1', [Vec2(cx - 180, cy - 20), Vec2(cx - 20, cy - 70), Vec2(cx + 140, cy - 10)], radius: 45, hardness: 0.5),
+          strokeOf('s_r2', [Vec2(cx - 90, cy + 30), Vec2(cx - 90, cy - 60)], radius: 14, mode: StrokeMode.erase),
+        ],
+        refine: const EdgeRefine(tolerance: 0.15, edgeStrength: 0.8),
+      ),
+      BrushComponent(
+        id: const NodeId('c_plain'),
+        strokes: [strokeOf('s_p1', [Vec2(cx + 60, cy + 90), Vec2(cx + 180, cy + 60)], radius: 30, hardness: 0.7)],
+      ),
+      LinearGradientComponent(
+        id: const NodeId('c_rlin'),
+        op: MaskOp.subtract,
+        start: Vec2(cx, h * 0.8),
+        end: Vec2(cx, h * 0.6),
+      ),
+    ], {'exposure': 0.9, 'saturation': -30}),
+  ];
   final snapAt = DateTime.utc(2026, 11, 1);
   final retouch = RetouchStack(
     layers: [
@@ -253,6 +276,8 @@ Map<String, EditDocument> sampleDocs(int w, int h) {
       locals: locals,
       snapshots: snapshots,
     ),
+    // 边缘感知（7g）：导向图是修饰之后的图，几何要重采样
+    'refine': doc(develop: develop, geometry: crop, retouch: retouch, locals: refineLocals, snapshots: snapshots),
     'denoise': doc(develop: const DevelopParams(denoiseLuma: 60, denoiseColor: 60)),
     'sharpen': doc(develop: const DevelopParams(sharpenAmount: 60, sharpenRadius: 1.2)),
     'grain': doc(develop: const DevelopParams(grain: GrainParams(amount: 50, size: 1.5))),
