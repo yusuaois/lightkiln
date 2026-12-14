@@ -889,8 +889,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       liveBase: _liveBaseImg ?? _keptBase?.image,
       maskLocal: maskLocal,
       maskBase: maskLocal != null && _maskBase?.local == maskLocal ? _maskBase!.image : null,
-      // 只按整图显示的时候（[_maskWhole]）蒙版 tile 不显示（它们这时已经放掉了；每个像素只由一张图画）
-      maskTiles: maskLocal != null && _maskTilesFor == maskLocal && !_maskWhole ? _maskTiles : const {},
+      // 只按整图显示的时候（[_maskWhole]）蒙版 tile 不显示（它们这时已经放掉了；每个像素只由一张图画），除了会话的
+      // 整图换上之前留着的那些（[_maskTilesHeld]）
+      maskTiles: maskLocal != null && _maskTilesFor == maskLocal && (!_maskWhole || _maskTilesHeld)
+          ? _maskTiles
+          : const {},
       liveMaskTiles: liveMask ? _liveMaskTiles : const {},
       liveMask: liveMask ? _liveMaskImg : null,
       liveTraces: [
@@ -1870,18 +1873,42 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _set();
   }
 
-  /// 蒙版提示切到只按整图显示（[_maskWhole]）：画面上的蒙版 tile 放掉。整图要是当前的：按现在的文档核对一遍
-  void _enterMaskWhole() {
+  /// 蒙版提示切到只按整图显示（[_maskWhole]）：画面上的蒙版 tile 放掉。整图要是当前的：按现在的文档核对一遍。
+  /// [keepTiles]：蒙版 tile 先留着显示（[_maskTilesHeld]）
+  void _enterMaskWhole({bool keepTiles = false}) {
     if (_maskWhole) return;
     _maskWhole = true;
     _selEvent('maskWhole');
-    _dropMaskTiles(notify: false);
+    if (keepTiles && _maskTiles.isNotEmpty) {
+      _maskTilesHeld = true;
+    } else {
+      _dropMaskTiles(notify: false);
+    }
     _set();
     _runMaskBase();
   }
 
+  /// 这一笔蒙版那一侧的会话按整图（[_maskWholeIfWholeSlot]），它的第一张整图还没有出来：落笔前画面上的蒙版 tile 先留着
+  /// ——整图那一张被它们盖着的时候是推迟画的，可能还停在几笔之前，落笔那一刻换成它的话提示会少掉最近几笔。会话的整图
+  /// 换上（[_showLive]）、晋升出来的整图换上（[_adoptPromotion]）的同一次状态更新里放掉；这一笔一张整图都没有出过就结束
+  /// 的（放弃、松手时还是笔迹）不放，画面照落笔前的样子（[_endMaskHold]）
+  bool _maskTilesHeld = false;
+
+  /// 留着的蒙版 tile（[_maskTilesHeld]）让位给刚换上的整图
+  void _dropHeldMaskTiles() {
+    if (_maskWhole && _maskTilesHeld) _dropMaskTiles(notify: false);
+    _maskTilesHeld = false;
+  }
+
+  /// 这一笔结束了，会话的整图一张都没有换上过：留着的蒙版 tile 照旧显示，不再算只按整图显示
+  void _endMaskHold() {
+    if (_maskWhole && _maskTilesHeld) _maskWhole = false;
+    _maskTilesHeld = false;
+  }
+
   /// 画面上的蒙版提示 tile 都放掉
   void _dropMaskTiles({bool notify = true}) {
+    _maskTilesHeld = false;
     if (_maskTiles.isEmpty && _maskKeys.isEmpty) return;
     _disposeTiles(_maskTiles.values);
     _maskTiles = const {};
@@ -2595,6 +2622,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveRetarget.cancel();
     _dropLiveGroup();
     _endLiveTicket();
+    _endMaskHold();
     // 临时显示的蒙版提示收起来
     _set();
     _armLive();
@@ -2649,6 +2677,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final trace = lagPromote ? null : (_liveTrace ?? _traceBeforeFirstFrame(g, stroke));
     if (g == null && trace == null) {
       // 这一笔没有会话（开不了，或者还在等上一笔晋升），也没有可画的笔迹（调用方没有给显示坐标）：提交之后照常渲染
+      _endMaskHold();
       _clearLiveDisplay();
       _endLiveTicket();
       return;
@@ -2660,6 +2689,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       g?.close();
       _liveTrace = null;
       _keepTrace(trace, stroke.id);
+      _endMaskHold();
       _clearLiveDisplay(notify: false);
       _endLiveTicket();
       _selEvent('up');
@@ -2755,6 +2785,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       } finally {
         if (identical(_promoting, done.future)) _promoting = null;
         if (identical(_promotingGroup, g)) _promotingGroup = null;
+        if (!_disposed) _endMaskHold();
         _selEvent('promoted');
         done.complete();
         // 覆盖率还在存回去：这一笔的会话（请求的取消看它）、那一档、「在忙」的计数留到存完——下一笔不等它
@@ -3066,6 +3097,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _liveMaskImg = img;
         _disposeTiles(_liveMaskTiles.values);
         _liveMaskTiles = const {};
+        _dropHeldMaskTiles();
       } else {
         final tiles = <TileId, ui.Image>{};
         for (final e in o.images.entries) {
@@ -3267,6 +3299,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           _maskBase = (image: f.image, key: f.key, local: local, doc: null, transient: false);
           _maskBaseAdopted++;
           if (old != null) _disposeLater(old.image);
+          _dropHeldMaskTiles();
         }
       } else {
         if (_maskTilesFor != local) _dropMaskTiles(notify: false);
@@ -3288,6 +3321,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _maskTilesAdopted++;
       }
     }
+    _endMaskHold();
     if (unkeyed) {
       // 画面上有了不是当前内容的 tile：不算「都清晰」，等提交后的那一批把它们换掉
       _contentStale = true;
@@ -3357,7 +3391,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   void _maskWholeIfWholeSlot(_LiveGroup? g) {
     final s = g?.mask;
     if (s == null || !s.onBase || _strokeIntent == null || !identical(_liveGroup, g) || !_fineNow()) return;
-    _enterMaskWhole();
+    _enterMaskWhole(keepTiles: true);
   }
 
   /// 落笔时：备好的会话对得上就用它，否则现在开一个（不排队）

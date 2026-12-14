@@ -3449,6 +3449,103 @@ void main() {
       expect(ex.debugNodeRuns, runs, reason: '换回来的蒙版提示 tile 都在缓存里');
     });
 
+    test('M⑯ 1:1 连着两笔（按 tile）之后小幅平移、马上落笔（蒙版 tile 不全，这一笔按整图）：从落笔起每一次状态更新，'
+        '蒙版提示都含前两笔', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      h.notifier.showMask(_local);
+      await h.quiet(what: '打开');
+      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      // 两笔之间不停：被蒙版 tile 盖住的整图推迟到空闲才画（kHiddenBaseDelay），这里占住它前面的一档，让它一直轮不到
+      final hold = h.scheduler.begin(RenderLane.background);
+      var held = true;
+      addTearDown(() {
+        if (held) hold.end();
+      });
+      var now = doc;
+      for (final (i, seed) in const [61, 62].indexed) {
+        final p = h.notifier.liveStart(intent);
+        final s = walk(seed, zoom, id: 's_m16_$i');
+        await paint(h, s, const [1, 12, 30], p);
+        expect(h.state.liveMaskTiles, isNotEmpty, reason: 'M⑯ 第 ${i + 1} 笔蒙版那一侧应当按 tile');
+        final fin = strokeCommitted(s);
+        final d = now = p.apply(now, fin);
+        h.notifier.liveCommit(fin);
+        h.setDoc(d);
+        expect(
+          await _until(
+            () =>
+                h.state.liveMaskTiles.isEmpty &&
+                h.state.liveTiles.isEmpty &&
+                identical(h.state.shownDoc, d) &&
+                h.notifier.debugLiveReady,
+          ),
+          isTrue,
+          reason: 'M⑯ 第 ${i + 1} 笔提交之后没有备好下一笔（${h.notifier.debugBusy}）',
+        );
+      }
+      final before = now;
+      await h.expectMaskShows(before, _local, 'M⑯ 两笔之后', via: 'tiles');
+      expect(identical(h.notifier.debugMaskBaseDoc, before), isFalse, reason: 'M⑯ 这个用例要的是整图还停在这两笔之前');
+
+      // 记下从落笔起每一次状态更新里显示的蒙版提示：没有蒙版 tile 时是整图那一张（涂抹中的代替它），有的时候是那些 tile
+      final wholes = <(ui.Image, bool)>[];
+      final tiles = <(TileId, ui.Image)>[];
+      final seen = Set<ui.Image>.identity();
+      addTearDown(() {
+        for (final i in [for (final (i, _) in wholes) i, for (final (_, i) in tiles) i]) {
+          i.dispose();
+        }
+      });
+      final sub = h.container.listen(viewportRenderProvider, (_, st) {
+        final w = st.maskTiles.isEmpty && st.liveMaskTiles.isEmpty ? st.liveMask ?? st.maskBase : null;
+        if (w != null && seen.add(w)) wholes.add((w.clone(), st.liveMask != null));
+        for (final e in st.maskTiles.entries) {
+          if (seen.add(e.value)) tiles.add((e.key, e.value.clone()));
+        }
+      });
+      addTearDown(sub.close);
+      // 小幅平移，不等它停稳就落笔：新露出来的那一列还没有蒙版 tile
+      h.view(zoom, const Offset(0.62, 0.5));
+      final p = h.notifier.liveStart(intent);
+      final s = walk(63, zoom, center: const Offset(0.62, 0.5), id: 's_m16_2');
+      final prefixes = <EditDocument>[];
+      for (final n in const [1, 12, 30]) {
+        final part = strokePrefix(s, n);
+        prefixes.add(p.apply(before, part));
+        h.notifier.liveUpdate(part);
+        await h.liveFrame();
+      }
+      await h.expectMaskShows(prefixes.last, _local, 'M⑯ 第三笔涂抹中', via: 'whole');
+      sub.close();
+      h.notifier.liveCancel();
+      hold.end();
+      held = false;
+
+      // 整图：涂抹中的那几张 ≡ 那个前缀的冷渲染；不是涂抹中的（落笔到会话的第一帧之间）≡ 两笔之后的文档。tile：两笔之后的
+      final lod = ViewportRenderNotifier.maskBaseLodFor(before);
+      final coldBefore = await h.coldMask(before, _local, lod);
+      final coldPrefixes = [for (final d in prefixes) await h.coldMask(d, _local, lod)];
+      for (final (i, (w, live)) in wholes.indexed) {
+        final px = await pixelsOf(w);
+        final ok = live
+            ? coldPrefixes.any((c) => ViewportHarness.samePixels(px, c))
+            : ViewportHarness.samePixels(px, coldBefore);
+        if (!ok) fail('M⑯ 落笔之后第 ${i + 1} 张整图的蒙版提示（${live ? '涂抹中的' : '落笔前的'}）不含前两笔 / 不是这一笔的前缀');
+      }
+      expect(wholes.where((w) => w.$2), isNotEmpty, reason: 'M⑯ 这一笔应当出过整图的蒙版提示');
+      for (final (id, t) in tiles) {
+        final c = await h.coldMaskTiles(before, _local, id.lod, [id]);
+        if (!ViewportHarness.samePixels(await pixelsOf(t), c[id]!)) fail('M⑯ 落笔之后显示的蒙版 tile $id 不是两笔之后的内容');
+      }
+      await h.quiet(what: 'M⑯ 放弃之后');
+      await h.expectMaskShows(before, _local, 'M⑯ 放弃之后', via: 'tiles');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('M⑮ 平移回看过的地方、蒙版提示那一半出错（它的 shader 没有加载上）：从缓存补上的效果 tile 照常显示', () async {
       // 局部调整的效果是中性的：效果那一侧的图里没有它，用不到 mask_compose；它的蒙版显示用得到
       final all = await loadShaderRegistry();
