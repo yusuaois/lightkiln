@@ -533,6 +533,18 @@ void main() {
       expect(r.frames, greaterThan(20));
     }, timeout: const Timeout(Duration(minutes: 20)));
 
+    test('同一个局部调整里另一个组件带边缘感知（几何要重采样，L0 / L1）：画进不带的那个照常开会话', () async {
+      for (final lod in [0, 1]) {
+        await scenario(
+          '旁边的组件带边缘感知 L$lod',
+          base: docs['refine']!,
+          stroke: _walk(21 + lod, Vec2(cx + 30, cy + 40), radius: 18),
+          lod: lod,
+          apply: _into(const NodeId('l_refine'), const NodeId('c_plain')),
+        );
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
     test('没有几何，L1，tile：擦、不透明度 0.6、软边', () async {
       await scenario(
         '擦 L1',

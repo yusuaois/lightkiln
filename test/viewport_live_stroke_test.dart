@@ -1977,6 +1977,51 @@ void main() {
       await h.expectShowsCurrent('R⑦ 提交后');
     });
 
+    test('E① 碰到带边缘感知的组件的一笔不开会话：涂抹中是笔迹，松手后画面上的文档有了这一笔才收，画面 ≡ 冷渲染', () async {
+      const tint = ui.Color(0x402196F3);
+      // 局部调整的画笔组件带上边缘感知：画进它的一笔、文档里有它时的修饰笔画，都开不了会话
+      final docE = docR.updateLocal(
+        _local,
+        (l) => l.updateComponent(
+          _comp,
+          (c) => (c as BrushComponent).withRefine(const EdgeRefine(tolerance: 0.15, edgeStrength: 0.8)),
+        ),
+      );
+      for (final fit in [false, true]) {
+        for (final retouch in [false, true]) {
+          final where = 'fit=$fit，修饰=$retouch';
+          final h = await harness();
+          h.setDoc(docE);
+          final zoom = fit ? 1.0 : zoomFor(h, docE, 0);
+          h.view(zoom);
+          await h.quiet(what: '打开');
+          await h.expectShowsCurrent('E① 打开（$where）');
+          final intent = retouch
+              ? LiveBrushIntent(placeClone(const Vec2(40, -30)), traceColor: tint)
+              : LiveBrushIntent(placeInto(_local, _comp));
+          h.notifier.liveArm(intent);
+          await h.quiet(what: '选中');
+          expect(h.notifier.debugLiveSession, isNull, reason: '落笔前不备会话（$where）');
+          final sessions = DocRenderExecutor.debugLiveSessions;
+          final p = h.notifier.liveStart(intent);
+          final s = walk(retouch ? 72 : 71, fit ? 1.6 : zoom, id: 's_edge');
+          await paint(h, s, const [1, 6, 14], p, trace: true);
+          expect(h.notifier.debugLiveSession, isNull, reason: '不开实时会话（$where）');
+          expect(DocRenderExecutor.debugLiveSessions, sessions, reason: where);
+          expect(h.state.liveTraces, hasLength(1), reason: '涂抹中画面上是这一笔的笔迹（$where）');
+          final fin = strokeCommitted(strokePrefix(s, 14));
+          final committed = p.apply(docE, fin);
+          h.notifier.liveCommit(fin);
+          h.setDoc(committed);
+          await h.quiet(what: '提交');
+          expect(identical(h.state.shownDoc, committed), isTrue);
+          expect(h.state.liveTraces, isEmpty, reason: '画面上的文档有这一笔了：笔迹收掉（$where）');
+          await h.expectShowsCurrent('E① 松手之后（$where）');
+          h.notifier.liveArm(null);
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
     test('S① 污点修复只出笔迹：从落笔留到源点写回之后的画面上屏；搜不到（这一笔离开文档）/ 撤销 / 放弃时马上撤掉', () async {
       const tint = ui.Color(0x402196F3);
       for (final fit in [false, true]) {

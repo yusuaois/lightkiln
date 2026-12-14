@@ -72,6 +72,16 @@ class LiveBrushIntent {
     retouchReach: retouchReach,
     traceOnly: traceOnly,
   );
+
+  /// 同一个放法，改成只出笔迹
+  LiveBrushIntent asTraceOnly() => LiveBrushIntent(
+    placement,
+    mask: mask,
+    traceColor: traceColor,
+    lags: lags,
+    retouchReach: retouchReach,
+    traceOnly: true,
+  );
 }
 
 /// 涂抹中要逐帧更新哪个局部调整的蒙版提示（7d：蒙版提示的图由视口出，目标与视口显示的蒙版提示相同——有 tile 时是
@@ -2468,6 +2478,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// （放法里新建的东西的 id 才与涂抹中的画面一致）
   BrushStrokePlacement liveStart(LiveBrushIntent intent) {
     if (_disposed) return intent.placement;
+    // 开不了会话的一笔（碰到带边缘感知的组件）：从落笔到松手只出笔迹
+    final doc = ref.read(debouncedDocumentProvider);
+    if (!intent.traceOnly && doc != null && _liveUnsupported(doc, intent)) intent = intent.asTraceOnly();
     if (_strokeIntent != null) liveCancel();
     _liveRetarget.cancel();
     _strokeIntent = intent;
@@ -3393,6 +3406,20 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveRetarget.run(kViewSettle, _restartLive);
   }
 
+  EditDocument? _unsupportedDoc;
+  Object? _unsupportedKey;
+  bool _unsupported = false;
+
+  /// 这一笔开不了实时会话（`DocRenderExecutor.liveUnsupported`：碰到带边缘感知的画笔组件）：涂抹中只出笔迹，
+  /// 松手后照常渲染。同一份文档、同一个放法只问一次
+  bool _liveUnsupported(EditDocument doc, LiveBrushIntent intent) {
+    final key = intent.placement.key;
+    if (identical(doc, _unsupportedDoc) && key == _unsupportedKey) return _unsupported;
+    _unsupportedDoc = doc;
+    _unsupportedKey = key;
+    return _unsupported = DocRenderExecutor.liveUnsupported(doc, intent.placement.apply) != null;
+  }
+
   static bool _sameLiveKey(List<Object?> a, List<Object?> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
@@ -3409,7 +3436,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final shaders = ref.read(shaderRegistryProvider).value;
     // 只出笔迹的一笔（污点修复）不开会话
     _specMiss = null;
-    if (doc == null || shaders == null || _comparing() || intent.traceOnly) {
+    if (doc == null || shaders == null || _comparing() || intent.traceOnly || _liveUnsupported(doc, intent)) {
       _specMiss = 'cannot';
       return null;
     }
