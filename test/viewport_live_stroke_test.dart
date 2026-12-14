@@ -42,6 +42,7 @@ import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
@@ -1978,6 +1979,8 @@ void main() {
     });
 
     test('E① 碰到带边缘感知的组件的一笔不开会话：涂抹中是笔迹，松手后画面上的文档有了这一笔才收，画面 ≡ 冷渲染', () async {
+      DocGraphBuilder.debugEdgeRefine = true;
+      addTearDown(() => DocGraphBuilder.debugEdgeRefine = false);
       const tint = ui.Color(0x402196F3);
       // 局部调整的画笔组件带上边缘感知：画进它的一笔、文档里有它时的修饰笔画，都开不了会话
       final docE = docR.updateLocal(
@@ -2017,6 +2020,46 @@ void main() {
           expect(identical(h.state.shownDoc, committed), isTrue);
           expect(h.state.liveTraces, isEmpty, reason: '画面上的文档有这一笔了：笔迹收掉（$where）');
           await h.expectShowsCurrent('E① 松手之后（$where）');
+          h.notifier.liveArm(null);
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('E② 边缘感知关着（产品的默认）：画进带 refine 的组件、文档里有它时的修饰笔画照常开会话，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档', () async {
+      const tint = ui.Color(0x402196F3);
+      final docE = docR.updateLocal(
+        _local,
+        (l) => l.updateComponent(
+          _comp,
+          (c) => (c as BrushComponent).withRefine(const EdgeRefine(tolerance: 0.15, edgeStrength: 0.8)),
+        ),
+      );
+      for (final fit in [false, true]) {
+        for (final retouch in [false, true]) {
+          final where = 'fit=$fit，修饰=$retouch';
+          final h = await harness();
+          h.setDoc(docE);
+          final zoom = fit ? 1.0 : zoomFor(h, docE, 0);
+          h.view(zoom);
+          await h.quiet(what: '打开');
+          final intent = retouch
+              ? LiveBrushIntent(placeClone(const Vec2(40, -30)), traceColor: tint)
+              : LiveBrushIntent(placeInto(_local, _comp));
+          h.notifier.liveArm(intent);
+          await h.quiet(what: '选中');
+          expect(h.notifier.debugLiveArmed, isTrue, reason: '落笔前照常备会话（$where）');
+          final p = h.notifier.liveStart(intent);
+          final s = walk(retouch ? 74 : 73, fit ? 1.6 : zoom, id: 's_edge');
+          await paint(h, s, const [1, 6, 14], p, on: docE, where: 'E②（$where）', trace: true);
+          expect(h.notifier.debugLiveSession, isNotNull, reason: '开了实时会话（$where）');
+          expect(h.state.liveTraces, isEmpty, reason: '涂抹中是真实结果，不是笔迹（$where）');
+          final fin = strokeCommitted(strokePrefix(s, 14));
+          final committed = p.apply(docE, fin);
+          h.notifier.liveCommit(fin);
+          h.setDoc(committed);
+          await h.quiet(what: '提交');
+          expect(identical(h.state.shownDoc, committed), isTrue);
+          await h.expectLiveShows(committed, 'E② 松手之后（$where）');
           h.notifier.liveArm(null);
         }
       }

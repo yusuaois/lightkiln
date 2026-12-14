@@ -29,6 +29,7 @@ import 'package:e4pix/render/gpu_limits.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
@@ -115,6 +116,8 @@ void main() {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, sensorNoise: 4);
     source = CanonicalSource(image, sourceOf(_w, _h));
+    // 样例文档里带 refine 的那一份按打开的边缘感知来测（产品里关着）
+    DocGraphBuilder.debugEdgeRefine = true;
   });
 
   setUp(() => Exporter.debugBlockEdge = 200);
@@ -124,7 +127,10 @@ void main() {
     GpuLimits.debugMaxTextureSize = null;
   });
 
-  tearDownAll(() => image.dispose());
+  tearDownAll(() {
+    image.dispose();
+    DocGraphBuilder.debugEdgeRefine = false;
+  });
 
   /// 整层一次渲染（整图入口）
   Future<(Uint8List, int, int)> whole(EditDocument doc, DocPurpose purpose, {int? lod, int? debugLod}) async {

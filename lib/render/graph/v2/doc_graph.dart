@@ -524,8 +524,13 @@ abstract final class DocGraphBuilder {
     }
   }
 
-  /// 画笔组件 [c] 的覆盖率要不要做边缘感知：有参数而且强度大于 0（强度为 0 时结果逐位等于不做）
-  static bool refines(BrushComponent c) => (c.refine?.edgeStrength ?? 0) > 0;
+  /// 测试用：打开边缘感知。产品里关着：现在的导向滤波只把蒙版的边抹软，还不是只留颜色相近的像素的自动蒙版
+  /// （§3.5.39）。不进键：切换之后要用新的执行器和缓存
+  @visibleForTesting
+  static bool debugEdgeRefine = false;
+
+  /// 画笔组件 [c] 的覆盖率要不要做边缘感知：打开了、有参数而且强度大于 0（强度为 0 时结果逐位等于不做）
+  static bool refines(BrushComponent c) => debugEdgeRefine && (c.refine?.edgeStrength ?? 0) > 0;
 
   /// 组合时不改变结果的组件：不透明度为 0（三种运算都是恒等），或没有笔画的画笔做相加 / 相减
   /// （覆盖率处处为 0；相交则会把结果清零，不算）

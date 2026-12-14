@@ -62,11 +62,14 @@ void main() {
     image = await photoLikeSource(kW, kH);
     noisyImage = await photoLikeSource(kW, kH, sensorNoise: 8);
     source = CanonicalSource(image, sourceOf(kW, kH));
+    // 样例文档里带 refine 的那一份按打开的边缘感知来测（产品里关着）
+    DocGraphBuilder.debugEdgeRefine = true;
   });
 
   tearDownAll(() {
     image.dispose();
     noisyImage.dispose();
+    DocGraphBuilder.debugEdgeRefine = false;
   });
 
   Future<DocRenderResult> render(

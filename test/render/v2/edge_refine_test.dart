@@ -7,8 +7,9 @@
 //   ③ 应用：对「读回的平均系数」在 Dart 里算的值，离取整之前不超过 0.5 + [_slack] 级；
 //   ④ tile ≡ 整层、分块 ≡ 不分块，逐位；⑤ 同一条阶跃边在 L0 / L1 / L2 的最大差；⑥ 对 float64 的端到端参照；
 //   ⑦ 窗口里覆盖率处处为 0 / 1 时输出恰好是 0 / 255；⑧ 覆盖率的层比规范层大（层外的像素）。
-// 「文档」一组走产品路径（渲染图里的 `EdgeRefine` 节点）：⑨ tile ≡ 整图、⑩ 带缓存 ≡ 冷渲染、⑪ 导出 ≡ 预览，
-// ⑫ 强度为 0 / 覆盖率为空，⑬ 导向图是修饰之后的图，⑭ 改参数不重新光栅化覆盖率，⑮ 碰到带精修的组件的一笔不开实时会话。
+// 「文档」一组走产品路径（渲染图里的 `EdgeRefine` 节点，用 `DocGraphBuilder.debugEdgeRefine` 打开）：⑨ tile ≡ 整图、
+// ⑩ 带缓存 ≡ 冷渲染、⑪ 导出 ≡ 预览，⑫ 强度为 0 / 覆盖率为空，⑬ 导向图是修饰之后的图，⑭ 改参数不重新光栅化覆盖率，
+// ⑮ 碰到带精修的组件的一笔不开实时会话；⑯ 关着（产品的默认）时带 refine 的文档 ≡ 去掉 refine 的。
 // 每条打印一行 `EDGE|{json}`。
 
 import 'dart:async';
@@ -430,11 +431,14 @@ void main() {
     setUp(() {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 64;
+      // ⑨–⑮ 测打开之后的那一面（产品里关着）；每条用例的执行器和缓存都是新的
+      DocGraphBuilder.debugEdgeRefine = true;
     });
     tearDown(() {
       TileLayer.debugTileEdge = null;
       TileLayer.debugSingleTileMaxEdge = null;
       Exporter.debugBlockEdge = null;
+      DocGraphBuilder.debugEdgeRefine = false;
     });
 
     const refine = EdgeRefine(tolerance: 0.15, edgeStrength: 0.8);
@@ -740,6 +744,95 @@ void main() {
       expect(session.affects, isTrue);
       session.cancel();
       expect(DocRenderExecutor.debugLiveSessions, 0);
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('⑯ 关着（产品的默认）：带 refine 的文档 ≡ 去掉 refine 的同一份（tile、整图、导出；L0、L1），覆盖率和蒙版的键相同', () async {
+      DocGraphBuilder.debugEdgeRefine = false;
+      EditDocument strip(EditDocument d) => d.copyWith(
+        locals: [
+          for (final l in d.locals)
+            l.isPlaceholder
+                ? l
+                : l.copyWith(components: [for (final c in l.components) c is BrushComponent ? c.withRefine(null) : c]),
+        ],
+      );
+      final cases = <(String, EditDocument, NodeId)>[
+        for (final e in docs().entries) (e.key, e.value, local),
+        ('样例文档', sampleDocs(kW, kH)['refine']!, const NodeId('l_refine')),
+      ];
+      DocRenderRequest reqOf(EditDocument d, DocPurpose purpose, int lod, NodeId mask) => DocRenderRequest(
+        document: d,
+        purpose: purpose,
+        maskLocal: purpose == DocPurpose.maskView ? mask : null,
+        source: source,
+        outputLod: lod,
+      );
+      // 输出空间的覆盖率（`covO:`）和蒙版的内容（`mask:`）的键
+      Map<String, int> coverageKeys(EditDocument d, DocPurpose purpose, int lod, NodeId mask) => {
+        for (final e in DocRenderExecutor(shaders).debugKeys(reqOf(d, purpose, lod, mask)).entries)
+          if (e.key.startsWith('covO:') || e.key.startsWith('mask:')) e.key: e.value,
+      };
+      // 整图，然后这一层的每个 tile
+      Future<List<Uint8List>> renders(EditDocument d, DocPurpose purpose, int lod, NodeId mask) async {
+        final ex = DocRenderExecutor(shaders);
+        final r = reqOf(d, purpose, lod, mask);
+        final res = await ex.render(r);
+        final out = [await _bytes(res.image)];
+        res.dispose();
+        final layer = DocRenderExecutor.outputLayer(d, purpose, lod);
+        final images = <TileId, ui.Image>{};
+        try {
+          await ex.renderTiles(r, layer.tiles, (id, img) => images[id] = img);
+          for (final id in layer.tiles) {
+            out.add(await _bytes(images[id]!));
+          }
+        } finally {
+          for (final img in images.values) {
+            img.dispose();
+          }
+        }
+        expect(ex.debugNodeRuns[DocNodeKind.edgeRefine] ?? 0, 0);
+        return out;
+      }
+
+      int differing(Uint8List a, Uint8List b) {
+        expect(a.length, b.length);
+        var n = 0;
+        for (var i = 0; i < a.length; i++) {
+          if (a[i] != b[i]) n++;
+        }
+        return n;
+      }
+
+      for (final (name, d, mask) in cases) {
+        expect([for (final l in d.locals) for (final c in l.components) if (c is BrushComponent && c.refine != null) c], isNotEmpty);
+        final stripped = strip(d);
+        for (final lod in [0, 1]) {
+          for (final purpose in [DocPurpose.viewport, DocPurpose.maskView]) {
+            final where = '$name L$lod ${purpose.name}';
+            final keys = coverageKeys(d, purpose, lod, mask);
+            expect(keys.keys.where((k) => k.startsWith('covO:')), isNotEmpty, reason: where);
+            expect(keys, coverageKeys(stripped, purpose, lod, mask), reason: '$where：覆盖率或蒙版的键不同');
+            final x = await renders(d, purpose, lod, mask), y = await renders(stripped, purpose, lod, mask);
+            expect(x.length, y.length);
+            for (var i = 0; i < x.length; i++) {
+              expect(differing(x[i], y[i]), 0, reason: '$where：${i == 0 ? '整图' : '第 $i 个 tile'}的字节不同');
+            }
+          }
+          Exporter.debugBlockEdge = 200 >> lod;
+          final ea = await Exporter.renderPixels(shaders: shaders, document: d, source: source, debugOutputLod: lod);
+          try {
+            final eb = await Exporter.renderPixels(shaders: shaders, document: stripped, source: source, debugOutputLod: lod);
+            try {
+              expect(differing(ea.pixels.bytes, eb.pixels.bytes), 0, reason: '$name L$lod：导出的字节不同');
+            } finally {
+              eb.pixels.dispose();
+            }
+          } finally {
+            ea.pixels.dispose();
+          }
+        }
+      }
     }, timeout: const Timeout(Duration(minutes: 20)));
   });
 }

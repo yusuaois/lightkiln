@@ -26,6 +26,7 @@ import 'package:e4pix/core/registry/retouch_tools.dart';
 import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
@@ -150,6 +151,10 @@ void main() {
   ];
 
   group('① 字段审计', () {
+    // 边缘感知打开来审（产品里关着）：开着时 refine 的字段要进键
+    setUp(() => DocGraphBuilder.debugEdgeRefine = true);
+    tearDown(() => DocGraphBuilder.debugEdgeRefine = false);
+
     test('每个字段：不影响渲染的不改键，其余的至少改一个键；键没变的 tile 渲染出来逐位相同', () async {
       final base = auditDocument();
       // 原文档各个变体、各组的键（用到时才算，记住）

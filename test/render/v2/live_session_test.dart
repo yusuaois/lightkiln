@@ -534,6 +534,8 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 20)));
 
     test('同一个局部调整里另一个组件带边缘感知（几何要重采样，L0 / L1）：画进不带的那个照常开会话', () async {
+      DocGraphBuilder.debugEdgeRefine = true;
+      addTearDown(() => DocGraphBuilder.debugEdgeRefine = false);
       for (final lod in [0, 1]) {
         await scenario(
           '旁边的组件带边缘感知 L$lod',
@@ -541,6 +543,18 @@ void main() {
           stroke: _walk(21 + lod, Vec2(cx + 30, cy + 40), radius: 18),
           lod: lod,
           apply: _into(const NodeId('l_refine'), const NodeId('c_plain')),
+        );
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('边缘感知关着（产品的默认）：画进带 refine 的组件照常开会话（几何要重采样，L0 / L1）', () async {
+      for (final lod in [0, 1]) {
+        await scenario(
+          '画进带 refine 的组件 L$lod',
+          base: docs['refine']!,
+          stroke: _walk(131 + lod, Vec2(cx - 60, cy - 40), radius: 18),
+          lod: lod,
+          apply: _into(const NodeId('l_refine'), const NodeId('c_refine')),
         );
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
@@ -1319,6 +1333,20 @@ void main() {
         retouch: true,
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('仿制，边缘感知关着（产品的默认）：文档里有带 refine 的组件照常开会话，L0 / L1，tile', () async {
+      for (final lod in [0, 1]) {
+        await scenario(
+          '仿制，有带 refine 的组件 L$lod',
+          base: docs['refine']!,
+          // 留在裁剪框的原像里面：伸出备好的区域的单元松手时不另存补丁
+          stroke: _walk(133 + lod, Vec2(cx - 20, cy - 50), radius: 14, within: const ui.Rect.fromLTWH(220, 130, 300, 200)),
+          apply: _clone(const Vec2(-110, 70)),
+          lod: lod,
+          retouch: true,
+        );
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
 
     test('仿制，源很远（另备一块），L1，tile', () async {
       await scenario(

@@ -27,6 +27,7 @@ import 'package:e4pix/render/gpu_limits.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/graph/v2/named_uniforms.dart';
@@ -61,12 +62,15 @@ void main() {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, sensorNoise: 4);
     source = CanonicalSource(image, sourceOf(_w, _h));
+    // 样例文档里带 refine 的那一份按打开的边缘感知来测（产品里关着）
+    DocGraphBuilder.debugEdgeRefine = true;
   });
 
   tearDownAll(() {
     debugUseSyncRaster = null;
     GpuLimits.debugMaxTextureSize = null;
     image.dispose();
+    DocGraphBuilder.debugEdgeRefine = false;
   });
 
   /// [async] = true：toImage 的路径；false：toImageSync 的路径

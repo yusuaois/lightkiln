@@ -34,6 +34,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
@@ -69,6 +70,8 @@ void main() {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, sensorNoise: 4);
     source = CanonicalSource(image, sourceOf(_w, _h));
+    // 样例文档里带 refine 的那一份按打开的边缘感知来测（产品里关着）
+    DocGraphBuilder.debugEdgeRefine = true;
   });
 
   void smallTiles({int edge = 160, int single = 256}) {
@@ -85,7 +88,10 @@ void main() {
     DocRenderExecutor.debugCropWarpInput = false;
   });
 
-  tearDownAll(() => image.dispose());
+  tearDownAll(() {
+    image.dispose();
+    DocGraphBuilder.debugEdgeRefine = false;
+  });
 
   DocRenderRequest request(EditDocument doc, DocPurpose purpose, int lod, {NodeId? mask, CanonicalSource? src}) =>
       DocRenderRequest(document: doc, purpose: purpose, source: src ?? source, outputLod: lod, maskLocal: mask);
