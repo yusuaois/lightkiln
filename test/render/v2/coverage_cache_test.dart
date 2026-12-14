@@ -8,6 +8,7 @@
 //    只补画一笔；没有在画的组件的覆盖率先被淘汰（它的蒙版还在，用不上覆盖率）；
 // ⑥ 几个局部调整各有画笔组件：它们在同一层、同一个矩形上的覆盖率互不挤占（版本数的上限、「被包住的小块去掉」
 //    都按组件算），给哪一个画一笔都只补画一笔——整图和按 tile 都是；
+// ⑦ 在缓存的同一块上补画一笔之后存回去的那一块：键和像素与从头画的相同；
 // 每一步的结果都与不带缓存的执行器逐字节相同。
 // 设备上（Impeller）同样的判据在 test/device/render_v2_device_suite.dart 的 cache 组
 import 'dart:math' as math;
@@ -26,6 +27,7 @@ import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:e4pix/render/tiles/tile_key.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -255,6 +257,67 @@ void main() {
       expect(await _pixels(a.image), await _pixels(b.image));
       a.dispose();
       b.dispose();
+    }
+  });
+
+  test('⑦ 在缓存的同一块上补画一笔之后存回去的那一块：键和像素 ≡ 从头画的', () async {
+    TileLayer.debugTileEdge = 64;
+    TileLayer.debugSingleTileMaxEdge = 64;
+    addTearDown(() {
+      TileLayer.debugTileEdge = null;
+      TileLayer.debugSingleTileMaxEdge = null;
+    });
+    final strokes = randomStrokes(24, seed: 5, step: 18);
+    final extra = strokeOf('extra', const [Vec2(150, 110), Vec2(190, 130), Vec2(230, 118)], radius: 9, hardness: 0.4, flow: 0.6);
+    final before = docWith(strokes), after = docWith([...strokes, extra]);
+    final layer = DocRenderExecutor.outputLayer(before, DocPurpose.viewport, 0);
+    final ids = [
+      for (var iy = 1; iy < 3; iy++)
+        for (var ix = 1; ix < 4; ix++) TileId(TileSpace.output, 0, ix, iy),
+    ];
+    expect(layer.tiles.toSet().containsAll(ids), isTrue);
+    const local = NodeId('l_a');
+    final frameKey = contentKey(['covFrame', ...TileKeyer.frameKeyOf(frame)]);
+    final lineage = DocRenderExecutor.coverageLineage(
+      before.locals.single.components.single as BrushComponent,
+    );
+
+    /// 缓存里这个组件画了新的那一笔的各块：矩形 → (键, 像素, 这一块里的笔画)
+    Future<Map<TileRect, (int, Uint8List, List<Stroke>)>> regions(TileCache cache) async {
+      final out = <TileRect, (int, Uint8List, List<Stroke>)>{};
+      for (final e in cache.coverageRegions(frameKey, lineage)) {
+        if (!e.strokes.any((s) => s.id == extra.id)) continue;
+        final img = cache.get(CacheKind.coverage, e.key)!;
+        out[e.rect] = (e.key, await _pixels(img), e.strokes);
+        img.dispose();
+      }
+      return out;
+    }
+
+    // 带缓存：先备 24 笔的，再在同一块上补画第 25 笔
+    final warm = DocRenderExecutor(shaders, cache: TileCache());
+    addTearDown(warm.cache!.clear);
+    await warm.prewarmCoverage(req(before), ids, local);
+    final drawnBefore = warm.debugStrokesDrawn;
+    await warm.prewarmCoverage(req(after), ids, local);
+    expect(warm.debugStrokesDrawn - drawnBefore, 1, reason: '同一块上只补画新的一笔');
+    final got = await regions(warm.cache!);
+    expect(got, hasLength(1), reason: '补画之后存回去的是同一块');
+
+    // 对照：另一份缓存直接备 25 笔的（从头画）
+    final cold = DocRenderExecutor(shaders, cache: TileCache());
+    addTearDown(cold.cache!.clear);
+    await cold.prewarmCoverage(req(after), ids, local);
+    final want = await regions(cold.cache!);
+    expect(want.keys.toSet(), got.keys.toSet(), reason: '矩形相同');
+    for (final e in got.entries) {
+      expect(e.value.$1, want[e.key]!.$1, reason: '键相同');
+      expect(e.value.$2, want[e.key]!.$2, reason: '像素相同');
+      // 也 ≡ 光栅化器在这一块上从头画这一块里的笔画
+      expect(e.value.$3.length, greaterThan(3), reason: '这一块里要有好几笔');
+      final scratch = await raster.rasterize(frame, e.value.$3, region: e.key.toRect());
+      expect(e.value.$2, await _pixels(scratch), reason: '≡ 从头光栅化');
+      scratch.dispose();
     }
   });
 

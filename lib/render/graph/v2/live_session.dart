@@ -1087,6 +1087,10 @@ final class LiveSession {
   @visibleForTesting
   static Future<void> Function()? debugBeforePrepare;
 
+  /// 测试：松手之后把覆盖率存回去之前先等它（让存回去的那一段可控地长）
+  @visibleForTesting
+  static Future<void> Function()? debugBeforeStore;
+
   /// 测试：一帧开始渲染之前调它（抛出 = 这一帧在会话里出错）
   @visibleForTesting
   static Future<void> Function()? debugBeforeRender;
@@ -2205,6 +2209,8 @@ final class LiveSession {
         stored = () async {
           try {
             if (before != null) await before;
+            final gate = debugBeforeStore;
+            if (gate != null) await gate();
             _ex.cache?.markPainting([DocRenderExecutor.coverageLineage(c)]);
             // 小块先（下一笔多半就落在这附近）
             rgs.sort((a, b) => a.area.compareTo(b.area));
@@ -2246,6 +2252,8 @@ final class LiveSession {
     final crun = pc.run;
     try {
       if (before != null) await before;
+      final gate = debugBeforeStore;
+      if (gate != null) await gate();
       final plan = crun.plan;
       // 层不透明度 < 1：这一笔后面还有这一层的混合补丁，它自己的补丁不是这一块上最终的内容，下一笔「之前的内容」
       // 也不是「全部单元」——不存

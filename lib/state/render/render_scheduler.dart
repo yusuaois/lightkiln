@@ -102,13 +102,13 @@ final class RenderScheduler {
     return RenderTicket._(this, lane);
   }
 
-  void _end(RenderLane lane) {
+  void _end(RenderLane lane, {bool presents = true}) {
     _running[lane.index]--;
     assert(_running[lane.index] >= 0);
     if (lane.index >= RenderLane.preview.index) _touchBusy();
     // 实时会话结束时没有新的画面要上屏（晋升出来的与涂抹中最后一帧是同样的像素），不用让别的等：等着的
-    // （上一笔之后的补齐、直方图、蒙版提示）马上接着做
-    if (lane.index > RenderLane.prefetch.index && lane != RenderLane.live) {
+    // （上一笔之后的补齐、直方图、蒙版提示）马上接着做。别的任务说明自己没有东西要上屏（[presents] 为 false）时同样
+    if (presents && lane.index > RenderLane.prefetch.index && lane != RenderLane.live) {
       // 它的结果要上屏：比它低的先等一等（[kPresentGrace]）
       final now = monotonicNow();
       if (now > _graceUntil || lane.index >= _graceLane.index) {
@@ -236,10 +236,12 @@ final class RenderTicket {
   /// 这个任务现在应当放弃：预加载在用户开始交互时让路（别的不因为交互取消）
   bool get cancelled => lane == RenderLane.prefetch && _scheduler.interacting;
 
-  void end() {
+  /// [presents]：这个任务有结果要上屏，结束之后比它低的几档先等一等（[RenderScheduler.kPresentGrace]）。什么都没有
+  /// 换上（一批 tile 的键都没变、只是核对了一遍）时给 false：没有要先走的那一帧，等着的马上接着做
+  void end({bool presents = true}) {
     if (_ended) return;
     _ended = true;
-    _scheduler._end(lane);
+    _scheduler._end(lane, presents: presents);
   }
 }
 

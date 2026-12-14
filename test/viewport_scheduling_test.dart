@@ -152,6 +152,31 @@ void main() {
       expect(s.debugWaiting, 0);
     });
 
+    test('没有东西要上屏的任务结束（presents: false）：比它低的不留宽限，马上接着做', () async {
+      final s = RenderScheduler();
+      final visible = s.begin(RenderLane.visible);
+      final preview = s.begin(RenderLane.preview);
+      final wait = preview.pause();
+      expect(wait, isNotNull);
+      var woke = false;
+      unawaited(wait!.then((_) => woke = true));
+      visible.end(presents: false);
+      await Future<void>.delayed(Duration.zero);
+      expect(woke, isTrue, reason: '什么都没有换上的一批结束：等着的马上接着做');
+      expect(preview.pause(), isNull);
+      // 之前结束的任务留下的宽限不受它影响
+      final again = s.begin(RenderLane.visible)..end();
+      expect(preview.pause(), isNotNull, reason: '有东西要上屏的一批刚结束：照旧等');
+      s.begin(RenderLane.visible).end(presents: false);
+      expect(preview.pause(), isNotNull, reason: '前一批留下的宽限还在');
+      again.end();
+      await Future<void>.delayed(RenderScheduler.kPresentGrace + const Duration(milliseconds: 20));
+      expect(preview.pause(), isNull);
+      preview.end();
+      expect(s.debugActiveTasks, 0);
+      expect(s.debugWaiting, 0);
+    });
+
     test('交互：预加载取消、可见的不取消；画笔期间按帧限量的积压上限调小，拖滑块时不调', () {
       final s = RenderScheduler();
       addTearDown(() => GpuPacer.backlogMs = GpuPacer.kDefaultBacklogMs);

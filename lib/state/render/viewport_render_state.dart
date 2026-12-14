@@ -1258,6 +1258,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     var cancelledByDoc = false;
     // 这一批把画面上过时的 tile 换掉了（文档变了：撤销、重做……）
     var replacedStale = false;
+    // 这一批往画面上换过 tile。一张都没有换（键都没变：晋升之后核对的那一批）时没有要先走的那一帧
+    var presented = false;
     final stats = TileBatchStats();
     bool isCancelled() {
       if (_disposed) return true;
@@ -1299,6 +1301,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             image.dispose();
           } else {
             _show(t.doc, {id: image}, keys, coarse: coarse);
+            presented = true;
           }
         },
         want: (id, key) {
@@ -1337,6 +1340,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
       if (fresh.isNotEmpty) {
         _show(t.doc, fresh, keys, coarse: coarse);
+        presented = true;
         replacedStale = !swapsLevel;
       }
       if (docGen == _docGen) {
@@ -1353,7 +1357,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       // 画不出来：过时的 tile 不能一直盖在基层上
       if (!_disposed && _contentStale) _evictNow();
     } finally {
-      ticket.end();
+      ticket.end(presents: presented);
       _selEvent('vbx');
       _rendering = false;
       if (identical(_batch, batch)) _batch = null;
@@ -2828,17 +2832,21 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (!_disposed) _endMaskHold();
         _selEvent('promoted');
         done.complete();
-        // 覆盖率还在存回去：这一笔的会话（请求的取消看它）、那一档、「在忙」的计数留到存完——下一笔不等它
+        // 画面换好了：实时那一档放开——等着的补齐、下一笔的会话马上接着做，不等覆盖率存回去。覆盖率还在存：改登记在
+        // 整图预览那一档；这一笔的会话（请求的取消看它）、「在忙」的计数留到存完
+        ticket?.end();
         final stores = [?effect?.coverageStored, ?mask?.coverageStored];
+        final storing = stores.isEmpty || _disposed ? null : _scheduler.begin(RenderLane.preview);
         void finish() {
           _storingGroups.remove(g);
           g.close();
           _liveWork--;
-          ticket?.end();
+          // 存回去的东西不上屏：比它低的不用再等
+          storing?.end(presents: false);
           _selEvent('liveEnd');
         }
 
-        if (stores.isEmpty || _disposed) {
+        if (storing == null) {
           finish();
         } else {
           _storingGroups.add(g);

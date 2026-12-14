@@ -804,6 +804,12 @@ class DocRenderExecutor {
       }
       for (final c in brushes) {
         await run.step();
+        // 上一笔松手之后存回去的覆盖率还在画（多半就是这一块）：等它存完再查，不另画一遍
+        final storing = LiveSession._storing[this];
+        if (storing != null) {
+          await storing;
+          await run.step();
+        }
         final cov = await run._coverageOn(c, abs);
         cov.image.dispose();
       }
@@ -4390,8 +4396,10 @@ class _Run {
         ];
         parts.add((await _drawCoverage(strokes, r), r));
       }
-      // 先画的在下面：没盖住的条带先画，缓存的块按面积从小到大盖上去（重叠的地方内容相同）
-      ui.Image img = await assembleRegion(need, parts.reversed);
+      // 先画的在下面：没盖住的条带先画，缓存的块按面积从小到大盖上去（重叠的地方内容相同）。只有一块、它的矩形
+      // 就是 need（画完一笔之后在同一块上补画这一笔）：不用另拼一张，直接拿它当底
+      final whole = parts.length == 1 && parts.single.$2 == need;
+      ui.Image img = whole ? parts.single.$1.clone() : await assembleRegion(need, parts.reversed);
       if (cut < now.length) {
         final next = await _drawTail(now, cut, need, who, base: img);
         img.dispose();
