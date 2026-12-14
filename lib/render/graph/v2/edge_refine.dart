@@ -133,18 +133,19 @@ final class EdgeRefinePlan {
   TileRect get coverage => out.expandToInclude(guide);
 }
 
-/// 三个 pass 的成本（按帧限量记账用）：系数那一步每格读一个窗口，平均每格读 (2r + 1)² 格，应用每个像素读 6 个纹素
+/// 三个 pass 的成本（毫秒，按帧限量记账用；`GpuPacer.passCost` 按面积估，这里的 pass 每个片元读的纹素多得多）。
+/// 系数那一步每格读一个窗口，窗口越大每次取样越贵；平均每格读 (2r + 1)² 格；应用每个像素读 6 个纹素
 double _coeffCost(TileRect cells, EdgeRefineGrid g) {
   final win = (2 * g.radius + 1) * g.cell;
-  return 0.3 + cells.area * win * win * 1.5e-6;
+  return 0.3 + cells.area * win * win * (0.15 + 0.16 * g.cell) * 1e-6;
 }
 
 double _meanCost(TileRect cells, EdgeRefineGrid g) {
   final n = 2 * g.radius + 1;
-  return 0.3 + cells.area * n * n * 0.6e-6;
+  return 0.3 + cells.area * n * n * 0.4e-6;
 }
 
-double _applyCost(TileRect out) => 0.3 + out.area * 2.4e-6;
+double _applyCost(TileRect out) => 0.3 + out.area * 12e-6;
 
 Future<ui.Image> _pass(NamedUniforms u, TileRect rect, double cost) {
   final recorder = ui.PictureRecorder();
