@@ -834,6 +834,89 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
+  test('⑭ 补：选中的覆盖率还在备时画笔工具指过来（只差留不留、蒙版那一层）：不作废，笔画不多画一遍；选中的项变了照旧作废', () async {
+    ViewportRenderNotifier.debugRecordSelEvents = true;
+    addTearDown(() {
+      ViewportRenderNotifier.debugRecordSelEvents = false;
+      debugPassTrace = null;
+    });
+    int count(List<String> events, String what) => events.where((e) => e == what).length;
+    for (final fit in [false, true]) {
+      // 选中，然后 [then]：[atRaster] 时等选中之后第一次笔画光栅化刚做完（结果还没有存进缓存）再调，否则紧接着调。
+      // 返回从选中起每一次笔画光栅化的「笔画数 宽×高」（排过序）和备料的事件
+      Future<({ViewportHarness h, List<String> rasters, List<String> events})> run(
+        bool atRaster,
+        void Function(ViewportHarness h) then,
+      ) async {
+        final h = await harness();
+        h.setDoc(doc);
+        h.view(fit ? 1.0 : zoomFor(h, doc, 0));
+        // 适应窗口时带着蒙版提示：蒙版那一层的覆盖率也要备
+        if (fit) h.notifier.showMask(_local);
+        await h.quiet(what: '打开');
+        h.container.read(renderCacheProvider).clear();
+        final rasters = <String>[];
+        var called = false;
+        debugPassTrace = (what, t0, t1, width, height) {
+          if (!what.startsWith('strokes=')) return;
+          rasters.add('${what.split(' ').first} $width×$height');
+          if (atRaster && !called) {
+            called = true;
+            then(h);
+          }
+        };
+        h.container.read(selectedLocalIdProvider.notifier).set(_local);
+        if (!atRaster) then(h);
+        await h.quiet(what: '备料');
+        debugPassTrace = null;
+        expect(called, atRaster, reason: '选中之后没有光栅化过（fit=$fit）');
+        return (h: h, rasters: rasters..sort(), events: [for (final e in h.notifier.debugSelEvents) e.$1]);
+      }
+
+      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: fit ? const LiveMaskTarget(_local) : null);
+      // 对照：选中之后紧接着指过来（备料还没有动手）
+      final ref = await run(false, (h) => h.notifier.liveArm(intent));
+      await ref.h.dispose();
+      final got = await run(true, (h) => h.notifier.liveArm(intent));
+      final h = got.h;
+      expect(count(got.events, 'cancel'), 0, reason: '进行中的备料被作废了（fit=$fit）：${got.events}');
+      expect(
+        count(got.events, 'done'),
+        count(got.events, 'start'),
+        reason: '进行中的备料没有做完就放下了（fit=$fit）：${got.events}',
+      );
+      expect(got.rasters, ref.rasters, reason: '覆盖率多画了（fit=$fit）');
+      expect(
+        h.container.read(renderCacheProvider).debugHeldCoverage,
+        isNotEmpty,
+        reason: '画笔工具指着：备好的那一块留着（fit=$fit）',
+      );
+      expect(h.notifier.debugLiveReady, isTrue, reason: '备料做完、会话备好了（fit=$fit）');
+      // 备好的内容是对的：接着画一笔
+      final p = h.notifier.liveStart(intent);
+      final s = walk(57, fit ? 1.6 : zoomFor(h, doc, 0), id: 's_after');
+      await paint(h, s, const [1, 12, 30, 60], p, on: doc, where: '⑭ 补（fit=$fit）');
+      final f = strokeCommitted(s);
+      final d1 = p.apply(doc, f);
+      h.notifier.liveCommit(f);
+      h.setDoc(d1);
+      await h.quiet(what: '提交');
+      await h.expectShowsCurrent('⑭ 补 提交之后（fit=$fit）');
+      if (fit) await h.expectMaskShows(d1, _local, '⑭ 补 提交之后（fit=$fit）：蒙版提示');
+      await h.dispose();
+
+      // 差在别处（取消选中）：照旧作废，什么都不留
+      final gone = await run(true, (h) => h.container.read(selectedLocalIdProvider.notifier).set(null));
+      expect(
+        count(gone.events, 'done'),
+        lessThan(count(gone.events, 'start')),
+        reason: '取消选中之后那一次备料还算做完了（fit=$fit）：${gone.events}',
+      );
+      expect(gone.h.container.read(renderCacheProvider).debugHeldCoverage, isEmpty, reason: 'fit=$fit');
+      await gone.h.dispose();
+    }
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
   test('⑮ 笔迹兜底：没备好时显示笔迹、真实结果出来的那一次更新里撤掉，之后每帧 ≡ 冷渲染；松手后 ≡ 提交后的文档', () async {
     addTearDown(() => LiveSession.debugBeforePrepare = null);
     var gate = Completer<void>();

@@ -595,8 +595,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 进行中的那一次是给什么备的（文档、局部调整、层、tile）和它的代数：同样的请求不重来
   ({EditDocument doc, NodeId local, int lod, List<TileId> tiles, int? maskLod, bool hold, int gen})? _selJob;
 
-  /// 进行中的那一次是上一份文档的（只是文档变了：它画的仍是正确的内容，作废的话已经画了的几十笔白画）：做完之后
-  /// 按现在的文档再来一次（多半只补画新的那一笔）
+  /// 进行中的那一次与现在要的只差文档、留不留、蒙版那一层（它画的仍是现在要的那一块，作废的话已经画了的几十笔
+  /// 白画）：做完之后按现在的再来一次（覆盖率多半命中，只补画新的那一笔、补上留着的那一块和蒙版那一层）
   bool _selRerun = false;
 
   bool _comparing() =>
@@ -3860,17 +3860,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final m = _armIntent?.mask;
     final maskLod = m != null && m.local == selected && hold && t == null ? maskBaseLodFor(doc) : null;
     if (maskLod == null) cache.releaseCoverageHold(_kMaskHold);
-    // 同样的一次还在进行（一批 tile 画完、基层出了一帧都会来叫一次）：不重来
+    // 同一块的备料还在进行（一批 tile 画完、基层出了一帧、画笔工具指过来都会来叫一次）：不重来。文档、留不留、
+    // 蒙版那一层与它开始时不同的，让它做完，之后按现在的补（[_selRerun]）
     final job = _selJob;
-    if (job != null &&
-        job.gen == _selGen &&
-        job.local == selected &&
-        job.lod == lod &&
-        job.maskLod == maskLod &&
-        job.hold == hold &&
-        listEquals(job.tiles, tiles)) {
-      // 只是文档变了：让它做完，之后按现在的文档补（[_selRerun]）
-      if (!identical(job.doc, doc)) _selRerun = true;
+    if (job != null && job.gen == _selGen && job.local == selected && job.lod == lod && listEquals(job.tiles, tiles)) {
+      _selRerun = !identical(job.doc, doc) || job.maskLod != maskLod || job.hold != hold;
       return;
     }
     final gen = ++_selGen;
