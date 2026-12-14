@@ -99,8 +99,7 @@ class RetouchSection extends ConsumerWidget {
             suffix: '%',
             onChanged: (v) => n.setBrush(tool, brush.copyWith(hardness: v / 100)),
           ),
-          // 污点修复只用压力控制大小
-          PressureControls(flow: tool != RetouchToolKind.spotHeal),
+          PressureControls(flow: tool.pressureFlow),
           if (count > 0 && !readOnly)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),

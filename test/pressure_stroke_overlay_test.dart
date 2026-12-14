@@ -5,7 +5,8 @@
 //   ③ 改了选项之后新画的一笔用新的，已经画的那一笔不变；
 //   ④ Windows 上笔落下那个事件的压力不可信：第一个点用第一个 move 的压力，落下时不交点，交出去的各个版本是提交的
 //      那一笔的前缀；点一下、没有 move：提交一个点、压力 1；
-//   ⑤ 修饰工具：仿制大小、流量都用；污点修复只用大小；Windows 上笔点一下同样提交一个点。
+//   ⑤ 修饰工具：仿制大小、流量都用；污点修复只用大小；Windows 上笔点一下同样提交一个点；
+//   ⑥ 修复和污点修复一样只用大小：笔落下的修复笔画、涂抹中交给预览区的每个版本都不带流量；只开着流量时是 none。
 //
 // 显示坐标 × 2 = C 坐标（没有几何）。
 
@@ -321,5 +322,37 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
+  });
+
+  testWidgets('⑥ 修复和污点修复一样只用大小：笔落下的修复笔画不带流量，涂抹中的每个版本也是；只开着流量时是 none', (tester) async {
+    await open(tester, local: false);
+    await options(both);
+    c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
+    await tester.pumpWidget(_host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.heal)));
+    await tester.pump();
+    List<RetouchStroke> retouched() => [
+      for (final l in c.read(documentProvider).doc!.retouch.layers) ...l.strokes.whereType<RetouchStroke>(),
+    ];
+    const sizeOnly = PressureMapping(size: true, curve: 'gamma:0.5', minSize: 0.2);
+
+    await stroke(tester, pointer: 3);
+    final heal = retouched().single;
+    expect(heal.toolId, 'heal');
+    expect(heal.stroke.pressure, sizeOnly);
+    expect(heal.stroke.points.pressure, [102, 51, 128, 204, 128, 51], reason: '点里照样是原始压力');
+    final live = vp.strokes.single;
+    expect(live.updates, isNotEmpty);
+    for (final u in live.updates) {
+      expect(u.pressure, sizeOnly, reason: '涂抹中的每个版本与提交的是同一份映射');
+    }
+    expect(live.committed!.pressure, sizeOnly);
+
+    await options(const PressureOptions(flow: true));
+    await stroke(tester, pointer: 4, at: const Offset(100, 60));
+    expect(retouched().length, 2);
+    expect(retouched().last.toolId, 'heal');
+    expect(retouched().last.stroke.pressure, PressureMapping.none);
+    expect(identical(retouched().first, heal), isTrue, reason: '已经画的那一笔原样');
+    await tester.pump(const Duration(seconds: 1));
   });
 }

@@ -7,7 +7,8 @@
 //   ⑤ 第一次用笔的提示条带着「压感的选项在画笔设置里」；
 //   ⑥ 画笔面板里的控件：没收到过笔时不显示，收到过才显示；开着哪一项才有灵敏度和它的最小值；Windows 上有
 //      「未经真机验证」的注明，别的平台没有；不用流量的工具没有流量那两项；
-//   ⑦ 局部画笔的面板、修饰工具的面板都有这一组控件，改的是同一套选项。
+//   ⑦ 局部画笔的面板、修饰工具的面板都有这一组控件，改的是同一套选项；
+//   ⑧ 修复、污点修复的面板只有大小那一组，仿制、历史画笔有流量。
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -306,5 +307,33 @@ void main() {
     expect(_minFlow, findsNothing, reason: '污点修复只用大小');
     expect(_sensitivity, findsOneWidget);
     expect(_minSize, findsOneWidget);
+  });
+
+  testWidgets('⑧ 修复、污点修复的面板只有大小那一组，仿制、历史画笔有流量', (tester) async {
+    SharedPreferences.setMockInitialValues({'pen_seen': true, 'pressure_size': true, 'pressure_flow': true});
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final which = ValueNotifier<RetouchToolKind>(RetouchToolKind.heal);
+    addTearDown(which.dispose);
+    await tester.pumpWidget(
+      _panel(
+        c,
+        ValueListenableBuilder<RetouchToolKind>(
+          valueListenable: which,
+          builder: (_, t, _) => RetouchSection(key: ValueKey(t), tool: t),
+        ),
+      ),
+    );
+    for (final t in [RetouchToolKind.heal, RetouchToolKind.spotHeal, RetouchToolKind.clone, RetouchToolKind.history]) {
+      which.value = t;
+      await _settle(tester);
+      final flow = t == RetouchToolKind.clone || t == RetouchToolKind.history;
+      expect(_controls, findsOneWidget, reason: t.name);
+      expect(_sizeSwitch, findsOneWidget, reason: t.name);
+      expect(_sensitivity, findsOneWidget, reason: t.name);
+      expect(_minSize, findsOneWidget, reason: t.name);
+      expect(_flowSwitch, flow ? findsOneWidget : findsNothing, reason: t.name);
+      expect(_minFlow, flow ? findsOneWidget : findsNothing, reason: t.name);
+    }
   });
 }

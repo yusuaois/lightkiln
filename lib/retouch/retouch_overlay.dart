@@ -62,7 +62,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   double _strokeZoom = 1.0;
   double? _strokeRadius;
 
-  /// 这一笔的压力映射：笔落下的一笔是落笔时的压感选项（污点修复只用大小），手指、鼠标的是 none
+  /// 这一笔的压力映射：笔落下的一笔是落笔时的压感选项（修复、污点修复只用大小），手指、鼠标的是 none
   PressureMapping _strokePressure = PressureMapping.none;
 
   late final ViewportRenderNotifier _viewport = ref.read(viewportRenderProvider.notifier);
@@ -258,10 +258,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     _strokePath = ref.read(documentProvider).path;
     _strokeId = NodeId.generate(NodeId.stroke);
     _strokeBrush = st.brushOf(widget.tool);
-    // 流量 < 1 对污点修复是「修一半」，它没有这个意思
     _strokePressure = ref.read(pressureOptionsProvider).mappingFor(
       pen: StrokeInputSampler.isPen(e),
-      allowFlow: widget.tool != RetouchToolKind.spotHeal,
+      allowFlow: widget.tool.pressureFlow,
     );
     _strokeZoom = ref.read(zoomScaleProvider);
     _strokeRadius = null;

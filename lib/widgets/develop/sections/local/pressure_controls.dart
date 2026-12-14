@@ -12,7 +12,7 @@ import 'local_section.dart';
 /// 压力控制流量，开着哪一项才显示灵敏度和它的最小值。这台设备收到过笔的事件之后才显示（`penSeenProvider`）。
 /// 选项在落笔时读：改了之后新画的一笔用新的，已经画的不变
 class PressureControls extends ConsumerWidget {
-  /// 这种工具用不用「压力控制流量」（污点修复不用）
+  /// 这种工具用不用「压力控制流量」（修复、污点修复不用）
   final bool flow;
   const PressureControls({super.key, this.flow = true});
 

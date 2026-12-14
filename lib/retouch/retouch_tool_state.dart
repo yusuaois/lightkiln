@@ -22,6 +22,9 @@ enum RetouchToolKind {
   /// 需要取样源点（仿制、修复）
   bool get needsSource => this == clone || this == heal;
 
+  /// 用不用压力控制流量：流量 < 1 对修复、污点修复是「修一半」，这两种只用压力控制大小
+  bool get pressureFlow => this == clone || this == history;
+
   static RetouchToolKind? ofTool(DevelopTool t) {
     for (final k in values) {
       if (k.tool == t) return k;
