@@ -3,9 +3,9 @@
 // c = rgb / a，a' = min(1, 4a)。别的修复测试量的是性质；2304FPN6DC 的 GPU 编译器会把一种合法的循环算错、不报错
 // （docs/plan/spikes/S13.md），同一台设备上两次渲染错得一样时比不出来。
 //
-// 绑定照 `HealTool.paint` 里推的那一步，只是膜用 FilterQuality.none：取样点都在纹素中心，none 取到的恰好是纹素；产品用的
-// low 在 2304FPN6DC 上对边长为奇数的层在纹素中心取到的不恰好是纹素（与这里的循环无关）。参照从**读回的**上一层（GPU 上存的
-// 预乘字节）按 shader 逐句用 double 算。输入是随机的预乘颜色，透明度取 0、16、64、128、200、255（没有落在 0.5 / 255 门槛附近的平均）。
+// 绑定照 `HealToolRuntime.paint` 里推的那一步，膜用产品的同一个绑定（`HealToolRuntime.bindMembranes`：不滤波，取样点都在
+// 纹素中心，取到的恰好是纹素；双线性在 2304FPN6DC 上对边长为奇数的层在纹素中心取到的不恰好是纹素）。参照从**读回的**上一层
+// （GPU 上存的预乘字节）按 shader 逐句用 double 算。输入是随机的预乘颜色，透明度取 0、16、64、128、200、255（没有落在 0.5 / 255 门槛附近的平均）。
 // 输出由 GPU 转成 8 位（开发机的 Windows GPU 在小数到 0.6225 时仍可能舍掉）：判据是离取整之前的参照不超过
 // 0.5 + [_unormSlack] 级；另算「只取左上角那一个纹素」的参照，确认它与真参照差得开。每条打印一行 `HEALREF|{json}`。
 
@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/named_uniforms.dart';
 import 'package:e4pix/render/graph/v2/passes.dart';
+import 'package:e4pix/retouch/heal_tool.dart';
 
 import '../../helpers/render_helpers.dart';
 
@@ -94,8 +95,7 @@ void main() {
         u.vec2('uAux', nw.toDouble(), nh.toDouble());
         u.sampler('uInput', input);
         u.sampler('uCoverage', input);
-        u.sampler('uMembrane', input);
-        u.sampler('uSourceMembrane', input);
+        HealToolRuntime.bindMembranes(u, input, input);
         u.debugExpectAll(shaderUniformNames[ShaderId.retouchHeal]!);
         final out = await passToImage(u, nw, nh);
         try {

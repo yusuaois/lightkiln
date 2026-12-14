@@ -75,6 +75,13 @@ final class HealToolRuntime extends RetouchToolRuntime {
   @override
   bool get hasMembranes => true;
 
+  /// 绑定 `heal.frag` 的两张膜（金字塔的层、拉回到修复 frame 的膜）。各个模式都在纹素中心 1:1 地读它们：
+  /// 不滤波（`FilterQuality.none`）
+  static void bindMembranes(NamedUniforms u, ui.Image membrane, ui.Image sourceMembrane) {
+    u.sampler('uMembrane', membrane);
+    u.sampler('uSourceMembrane', sourceMembrane);
+  }
+
   @override
   Future<void> paint(RetouchPaintContext ctx, RetouchStroke s) async {
     final off = _offset(s);
@@ -101,8 +108,7 @@ final class HealToolRuntime extends RetouchToolRuntime {
       // 段输入在小数位置：shader 按层的像素下标自己做双线性
       ctx.bindInput(u);
       u.sampler('uCoverage', covImg);
-      u.sampler('uMembrane', membrane, filterQuality: ui.FilterQuality.low);
-      u.sampler('uSourceMembrane', sourceMembrane, filterQuality: ui.FilterQuality.low);
+      bindMembranes(u, membrane, sourceMembrane);
       u.debugExpectAll(shaderUniformNames[ShaderId.retouchHeal]!);
       return u;
     }
