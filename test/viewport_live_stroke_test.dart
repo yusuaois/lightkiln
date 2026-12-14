@@ -846,13 +846,14 @@ void main() {
       // 返回从选中起每一次笔画光栅化的「笔画数 宽×高」（排过序）和备料的事件
       Future<({ViewportHarness h, List<String> rasters, List<String> events})> run(
         bool atRaster,
-        void Function(ViewportHarness h) then,
-      ) async {
+        void Function(ViewportHarness h) then, {
+        bool maskShown = true,
+      }) async {
         final h = await harness();
         h.setDoc(doc);
         h.view(fit ? 1.0 : zoomFor(h, doc, 0));
         // 适应窗口时带着蒙版提示：蒙版那一层的覆盖率也要备
-        if (fit) h.notifier.showMask(_local);
+        if (fit && maskShown) h.notifier.showMask(_local);
         await h.quiet(what: '打开');
         h.container.read(renderCacheProvider).clear();
         final rasters = <String>[];
@@ -904,6 +905,26 @@ void main() {
       await h.expectShowsCurrent('⑭ 补 提交之后（fit=$fit）');
       if (fit) await h.expectMaskShows(d1, _local, '⑭ 补 提交之后（fit=$fit）：蒙版提示');
       await h.dispose();
+
+      // 蒙版提示与画笔工具同时到（整图的蒙版提示和补的那一次备料读同一块覆盖率）：不各画一遍
+      if (fit) {
+        final both = await run(true, maskShown: false, (h) {
+          h.notifier.showMask(_local);
+          h.notifier.liveArm(intent);
+        });
+        final drawn = [for (final r in both.rasters) if (!r.startsWith('strokes=0 ')) r];
+        expect(drawn.toSet().length, drawn.length, reason: '同一块覆盖率画了两遍：${both.rasters}');
+        expect(count(both.events, 'done'), count(both.events, 'start'), reason: '${both.events}');
+        // 补的那一次等整图的蒙版提示画完才查蒙版那一层
+        expect(
+          both.events.indexOf('mb1'),
+          inInclusiveRange(0, both.events.lastIndexOf('done') - 1),
+          reason: '${both.events}',
+        );
+        expect(both.h.notifier.debugLiveReady, isTrue);
+        await both.h.expectMaskShows(doc, _local, '⑭ 补 蒙版提示与画笔工具同时到');
+        await both.h.dispose();
+      }
 
       // 差在别处（取消选中）：照旧作废，什么都不留
       final gone = await run(true, (h) => h.container.read(selectedLocalIdProvider.notifier).set(null));

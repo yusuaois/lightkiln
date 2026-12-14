@@ -1794,6 +1794,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   bool _maskBaseRendering = false;
   bool _maskBasePending = false;
 
+  /// 正在画的那一次整图蒙版提示结束时完成
+  Completer<void>? _maskBaseDone;
+
   /// 整图从涂抹那一边换进来的次数（[_adoptPromotion]：晋升出来的，没晋升出东西的那一笔留着的最后一帧）。它们比正在画的
   /// 那一次新：那一次的文档是开始时读的，涂抹中不起新的（选中后马上落笔时，选中时排上的那一次停在检查点上，晋升完才接着
   /// 画完）。开始之后换过的话，画出来的不上屏（不然松手之后蒙版提示闪回落笔之前的样子一次），按最新的文档再来一次
@@ -2045,6 +2048,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     _maskBaseRendering = true;
     _maskBasePending = false;
+    final done = _maskBaseDone = Completer<void>();
     final gen = _maskGen;
     final adopted = _maskBaseAdopted;
     RenderTicket? ticket;
@@ -2123,6 +2127,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     } finally {
       ticket?.end();
       _maskBaseRendering = false;
+      if (identical(_maskBaseDone, done)) _maskBaseDone = null;
+      done.complete();
       if (!_disposed &&
           (_maskBasePending ||
               gen != _maskGen ||
@@ -3898,6 +3904,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           selected,
           holdSlot: hold ? _kViewHold : null,
         );
+        // 整图的蒙版提示正在画：它读的就是这一层上的这一块覆盖率，等它画完再查（不各画一遍）
+        if (maskLod != null) await _maskBaseDone?.future;
         if (maskLod != null && !_disposed && gen == _selGen) {
           await _executorFor(shaders).prewarmCoverage(
             DocRenderRequest(
