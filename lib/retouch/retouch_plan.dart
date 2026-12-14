@@ -23,6 +23,10 @@ int? debugRetouchPatchMaxPixels;
 @visibleForTesting
 int? debugRetouchPieceEdge;
 
+/// 切块的两个门槛现在的取值：门槛不同，同一份修饰层的计划不同
+(int, int) get retouchPieceLimits =>
+    (debugRetouchPatchMaxPixels ?? kRetouchPatchMaxPixels, debugRetouchPieceEdge ?? kRetouchPieceEdge);
+
 /// 修饰层在一个规范 frame 上的计划里的一个单元：一笔（或一笔的一块）的「补丁」，或者层不透明度 < 1 时这一层
 /// 末尾的一块混合补丁。
 ///

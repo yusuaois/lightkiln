@@ -494,6 +494,16 @@ class DocRenderExecutor {
   static int? debugSourceBlock;
   static int get sourceBlock => debugSourceBlock ?? kSourceBlock;
 
+  /// 测试：关掉记在文档对象上的计划和键的计算器（[_DocDerived]），每次渲染现建
+  @visibleForTesting
+  static bool debugDocMemo = true;
+
+  /// 测试：从文档对象上取到已有的键的计算器、计划的次数（只增不减，用差值）
+  @visibleForTesting
+  static int debugKeyerMemoHits = 0;
+  @visibleForTesting
+  static int debugPlanMemoHits = 0;
+
   /// 影响像素的调试开关（进键，测试里切换它们时不会拿到旧的结果）
   static int get _debugSalt =>
       (debugWarpOutOfBounds ? 1 : 0) | (ditherNow ? 0 : 2) | (debugDitherLastPass ? 4 : 0);
@@ -1369,6 +1379,7 @@ class DocRenderExecutor {
       pause: req.pause,
       // 整张图里的（不是截断点之前的）：蒙版显示、developed 截断点的调色要与出效果时逐位相同
       applyNodes: [for (final n in graph.nodes) if (n is LocalApplyNode) n],
+      tap: tap,
     )..yieldAtSteps = req.prefetch || req.yielding;
     return _Prepared(graph, tap, nodes, k, canonFrame, run);
   }
@@ -1741,6 +1752,107 @@ class _RectCheckpoints {
 /// 规范空间的节点（源图、降噪、修饰层）在这里执行：整层（[prepareCanon]），或者只算要读的那一块
 /// （[prepareCanonRegion]）；输出空间的节点在 [_RectRun] 里对一个矩形执行：整图渲染（[execute]）的矩形是整层，
 /// [renderRect] 的矩形是一个 tile（带锐化时外扩 halo）
+/// 记在文档（或它的修饰层）对象上的派生结果（它们不可变）：键的计算器记在文档上，修饰层的计划记在修饰层上。
+/// 只由那个对象和取它时给的那一组值决定，不带任何一次渲染的状态。
+///
+/// 只有最近用过的几个对象的留着（历史里的每一份文档都活着，都留的话各带一份按矩形记的表）；每个对象留最近的几组
+final class _DocDerived {
+  static final _memo = Expando<_DocDerived>('docDerived');
+  static final _recent = <_DocDerived>[];
+  static const _kDocs = 12, _kEach = 12;
+
+  static _DocDerived of(Object owner) {
+    final d = _memo[owner] ??= _DocDerived();
+    if (_recent.isEmpty || !identical(_recent.last, d)) {
+      _recent
+        ..remove(d)
+        ..add(d);
+      if (_recent.length > _kDocs) _recent.removeAt(0)._clear();
+    }
+    return d;
+  }
+
+  final _plans = <Object, RetouchPlan>{};
+  final _keyers = <Object, TileKeyer>{};
+
+  void _clear() {
+    _plans.clear();
+    _keyers.clear();
+  }
+
+  static T? _take<T>(Map<Object, T> m, Object sig) {
+    final hit = m.remove(sig);
+    if (hit != null) m[sig] = hit;
+    return hit;
+  }
+
+  static void _put<T>(Map<Object, T> m, Object sig, T v) {
+    m[sig] = v;
+    if (m.length > _kEach) m.remove(m.keys.first);
+  }
+
+  RetouchPlan plan(Object sig, RetouchPlan Function() build) {
+    final hit = _take(_plans, sig);
+    if (hit != null) {
+      DocRenderExecutor.debugPlanMemoHits++;
+      assert(_samePlan(hit, build()), '记在文档上的修饰层计划与现建的不同（$sig）');
+      return hit;
+    }
+    final v = build();
+    _put(_plans, sig, v);
+    return v;
+  }
+
+  TileKeyer keyer(Object sig, TileKeyer Function() build) {
+    final hit = _take(_keyers, sig);
+    if (hit != null) {
+      DocRenderExecutor.debugKeyerMemoHits++;
+      assert(_sameKeyer(hit, build()), '记在文档上的键的计算器与现建的不同（$sig）');
+      return hit;
+    }
+    final v = build();
+    _put(_keyers, sig, v);
+    return v;
+  }
+
+  static bool _samePlan(RetouchPlan? a, RetouchPlan? b) {
+    if (a == null || b == null) return a == null && b == null;
+    if (a.frame != b.frame || a.baseKey != b.baseKey || a.units.length != b.units.length) return false;
+    for (var i = 0; i < a.units.length; i++) {
+      final x = a.units[i], y = b.units[i];
+      if (x.key != y.key || x.membraneKey != y.membraneKey || x.rect != y.rect || !identical(x.stroke, y.stroke)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _sameKeyer(TileKeyer a, TileKeyer b) {
+    if (a.sourceKey != b.sourceKey ||
+        a.canonFrame != b.canonFrame ||
+        a.geometryKey != b.geometryKey ||
+        a.outputLod != b.outputLod ||
+        a.supersample != b.supersample ||
+        a.baseKey != b.baseKey ||
+        a.outputLayer != b.outputLayer ||
+        a.covBounds != b.covBounds ||
+        a.covFrame != b.covFrame ||
+        a.lutSerialA != b.lutSerialA ||
+        a.lutSerialB != b.lutSerialB ||
+        a.salt != b.salt ||
+        a.developDithers != b.developDithers ||
+        a.refineGrid != b.refineGrid ||
+        a.nodes.length != b.nodes.length ||
+        !_samePlan(a.plan, b.plan)) {
+      return false;
+    }
+    for (var i = 0; i < a.nodes.length; i++) {
+      if (a.nodes[i].runtimeType != b.nodes[i].runtimeType) return false;
+    }
+    return true;
+  }
+}
+
 class _Run {
   final DocRenderExecutor ex;
   final EditDocument doc;
@@ -1808,6 +1920,9 @@ class _Run {
   /// pass 不抖动（`dither.dart`）
   final List<LocalApplyNode> applyNodes;
 
+  /// [nodes] 是这份文档的图在哪个截断点之前的节点（不给时 [keys] 不与别的渲染共用）
+  final DocTap? tap;
+
   /// 调色的输出量化时带不带抖动：后面有局部调整时带
   bool get developDithers => debugDitherLastPass || applyNodes.isNotEmpty;
 
@@ -1830,6 +1945,7 @@ class _Run {
     this.cancelled,
     this.pause,
     this.applyNodes = const [],
+    this.tap,
   }) : pixels = source.pixels {
     pixels?.retain();
     DocRenderExecutor.debugLiveRuns++;
@@ -2055,26 +2171,57 @@ class _Run {
   /// 规范层内容的键，层不透明度 < 1 时混合作用的矩形
   late final RetouchPlan? plan = _prefixNodes.any((n) => n is RetouchSegmentNode) ? _planFor(doc, _prefixNodes) : null;
 
-  late final TileKeyer keys = TileKeyer(
-    sourceKey: sourceKey,
-    canonFrame: canonFrame,
-    chain: chain,
-    geometryKey: TileKeyer.geometryKeyOf(doc),
-    outputLod: k,
-    supersample: supersample,
-    nodes: nodes,
-    plan: plan,
-    baseKey: baseKey,
-    outputLayer: _outputLayer,
-    covBounds: _covBounds,
-    covFrame: _covFrame,
-    strokesIn: (c, abs) => abs == null ? _strokesIn(c, _covBounds) : _strokesIn(c, abs),
-    lutSerialA: _devAssets?.lutSerialA ?? 0,
-    lutSerialB: _devAssets?.lutSerialB ?? 0,
-    salt: DocRenderExecutor._debugSalt,
-    developDithers: developDithers,
-    refineGrid: edgeRefineGridFor(_canonLevel ?? 0),
-  );
+  /// 键的计算器。它按矩形记着算过的键、输入区域和与矩形相交的笔画；同一份文档在同一个截断点、层、底图上的渲染
+  /// 共用一个（[_DocDerived]）：平移时每个视口事件、一次修改引出的几次渲染不各算一遍
+  late final TileKeyer keys = () {
+    final lutA = _devAssets?.lutSerialA ?? 0, lutB = _devAssets?.lutSerialB ?? 0;
+    final salt = DocRenderExecutor._debugSalt;
+    TileKeyer build() {
+      final frame = canonFrame, bounds = _covBounds;
+      return TileKeyer(
+        sourceKey: sourceKey,
+        canonFrame: frame,
+        chain: chain,
+        geometryKey: TileKeyer.geometryKeyOf(doc),
+        outputLod: k,
+        supersample: supersample,
+        nodes: nodes,
+        plan: plan,
+        baseKey: baseKey,
+        outputLayer: _outputLayer,
+        covBounds: bounds,
+        covFrame: _covFrame,
+        // 不带着这次渲染的执行状态：这个计算器留得比它久
+        strokesIn: (c, abs) => _strokesOn(frame, c, abs ?? bounds),
+        lutSerialA: lutA,
+        lutSerialB: lutB,
+        salt: salt,
+        developDithers: developDithers,
+        refineGrid: edgeRefineGridFor(_canonLevel ?? 0),
+      );
+    }
+
+    final t = tap;
+    if (t == null || !DocRenderExecutor.debugDocMemo) return build();
+    // 文档之外决定这个计算器的东西都在这里：截断点、规范层、输出层、底图（源图身份、降噪的做法）、LUT 的装载
+    // 序号、影响像素的调试开关、节点数（边缘感知开着时图里多出节点）、修饰补丁切块的门槛
+    return _DocDerived.of(doc).keyer((
+      t,
+      canonFrame,
+      k,
+      supersample,
+      sourceKey,
+      baseKey,
+      denoiseMode,
+      lutA,
+      lutB,
+      salt,
+      developDithers,
+      _canonLevel,
+      nodes.length,
+      retouchPieceLimits,
+    ), build);
+  }();
 
   /// 规范空间的结果：整层（[prepareCanon]），或者层里 [_canonRect] 那一块（[prepareCanonRegion]）
   ui.Image? _canon;
@@ -3205,15 +3352,28 @@ class _Run {
       n is RetouchSegmentNode &&
       n.strokes.any((s) => retouchRuntimeFor(s.toolId)?.hasMembranes ?? false);
 
-  /// [doc] 的修饰层（[prefix] 里的修饰段）在规范 frame 上的计划
+  /// [doc] 的修饰层（[prefix] 里的修饰段：[doc] 的图开头的一段）在规范 frame 上的计划。同一份修饰层在同一个 frame、
+  /// 底图上的计划只建一次（[_DocDerived]，记在修饰层对象上：只改调色、局部调整的文档带着同一个修饰层）
   RetouchPlan _planFor(EditDocument doc, Iterable<DocNode> prefix) {
     final denoise = prefix.whereType<DocDenoiseNode>().firstOrNull;
-    return RetouchPlan.build(
-      segments: prefix.whereType<RetouchSegmentNode>().toList(),
+    final segments = prefix.whereType<RetouchSegmentNode>().toList();
+    final baseKey = TileKeyer.baseKeyOf(sourceKey, canonFrame, denoise, denoiseMode: denoiseMode);
+    RetouchPlan build() => RetouchPlan.build(
+      segments: segments,
       frame: canonFrame,
-      baseKey: TileKeyer.baseKeyOf(sourceKey, canonFrame, denoise, denoiseMode: denoiseMode),
+      baseKey: baseKey,
       snapshotKey: (id) => _snapshotKey(doc, id),
     );
+    if (!DocRenderExecutor.debugDocMemo) return build();
+    // 段由修饰层和快照表定，取的是开头的几段：个数定下是哪几段。快照的键随降噪的做法变
+    return _DocDerived.of(doc.retouch).plan((
+      doc.snapshots,
+      canonFrame,
+      baseKey,
+      denoiseMode,
+      segments.length,
+      retouchPieceLimits,
+    ), build);
   }
 
   /// 历史画笔引用的快照的内容键：快照本身和比它早的快照（快照子文档里的历史画笔只能引用更早的），以及
@@ -4085,10 +4245,16 @@ class _Run {
     return index.query(_strokeQueryRect(abs));
   }
 
-  ui.Rect _strokeQueryRect(TileRect abs) {
+  /// [_strokesIn]，不经过执行状态（规范层的 frame 是 [frame]）
+  static List<Stroke> _strokesOn(RasterFrame frame, BrushComponent c, TileRect abs) =>
+      StrokeIndex.of(c, c.strokes).query(_queryRectOn(frame, abs));
+
+  ui.Rect _strokeQueryRect(TileRect abs) => _queryRectOn(canonFrame, abs);
+
+  static ui.Rect _queryRectOn(RasterFrame frame, TileRect abs) {
     const pad = kStrokeAaPx + 1;
-    final lo = canonFrame.fromPixel(Vec2(abs.left - pad, abs.top - pad));
-    final hi = canonFrame.fromPixel(Vec2(abs.right + pad, abs.bottom + pad));
+    final lo = frame.fromPixel(Vec2(abs.left - pad, abs.top - pad));
+    final hi = frame.fromPixel(Vec2(abs.right + pad, abs.bottom + pad));
     return ui.Rect.fromLTRB(lo.x, lo.y, hi.x, hi.y);
   }
 
