@@ -5,12 +5,11 @@
 //   ③ 选项写进偏好，重新读回来一样；读回来之前改过的不被旧值盖掉；偏好里的坏值钳住 / 按默认；
 //   ④「收到过笔」：每次运行第一次收到笔的悬停 / 落下时记，与触控笔模式提示过没有无关；手指、鼠标不算；
 //   ⑤ 第一次用笔的提示条带着「压感的选项在画笔设置里」；
-//   ⑥ 画笔面板里的控件：没收到过笔时不显示，收到过才显示；开着哪一项才有灵敏度和它的最小值；Windows 上有
-//      「未经真机验证」的注明，别的平台没有；不用流量的工具没有流量那两项；
+//   ⑥ 画笔面板里的控件：没收到过笔时不显示，收到过才显示；开着哪一项才有灵敏度和它的最小值；不用流量的工具
+//      没有流量那两项；
 //   ⑦ 局部画笔的面板、修饰工具的面板都有这一组控件，改的是同一套选项；
 //   ⑧ 修复、污点修复的面板只有大小那一组，仿制、历史画笔有流量。
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,7 +30,6 @@ final _flowSwitch = find.byKey(const ValueKey('pressureFlow'));
 final _sensitivity = find.byKey(const ValueKey('pressureSensitivity'));
 final _minSize = find.byKey(const ValueKey('pressureMinSize'));
 final _minFlow = find.byKey(const ValueKey('pressureMinFlow'));
-final _windowsNote = find.byKey(const ValueKey('pressureWindowsUnverified'));
 
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 5; i++) {
@@ -213,8 +211,6 @@ void main() {
     expect(_sensitivity, findsNothing, reason: '两个开关都关');
     expect(_minSize, findsNothing, reason: '两个开关都关');
     expect(_minFlow, findsNothing, reason: '两个开关都关');
-    // 这里是测试的默认平台（android）：没有 Windows 的注明
-    expect(_windowsNote, findsNothing);
 
     await tester.ensureVisible(_sizeSwitch);
     await tester.tap(_sizeSwitch);
@@ -244,24 +240,18 @@ void main() {
     expect((await SharedPreferences.getInstance()).getBool('pressure_flow'), isTrue);
   });
 
-  testWidgets('⑥ 补：Windows 上有「未经真机验证」的注明；不用流量的工具没有流量那两项', (tester) async {
+  testWidgets('⑥ 补：不用流量的工具没有流量那两项', (tester) async {
     SharedPreferences.setMockInitialValues({'pen_seen': true, 'pressure_size': true, 'pressure_flow': true});
     final c = ProviderContainer();
     addTearDown(c.dispose);
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    try {
-      await tester.pumpWidget(_panel(c, const PressureControls(flow: false)));
-      await _settle(tester);
-      expect(_controls, findsOneWidget, reason: '偏好里记着收到过笔：这次运行不用再碰一下笔');
-      expect(_windowsNote, findsOneWidget);
-      expect(_sizeSwitch, findsOneWidget);
+    await tester.pumpWidget(_panel(c, const PressureControls(flow: false)));
+    await _settle(tester);
+    expect(_controls, findsOneWidget, reason: '偏好里记着收到过笔：这次运行不用再碰一下笔');
+    expect(_sizeSwitch, findsOneWidget);
     expect(_flowSwitch, findsNothing);
-      expect(_sensitivity, findsOneWidget);
+    expect(_sensitivity, findsOneWidget);
     expect(_minSize, findsOneWidget);
     expect(_minFlow, findsNothing);
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
   });
 
   testWidgets('⑦ 局部画笔的面板、修饰工具的面板都有这一组控件，改的是同一套选项', (tester) async {

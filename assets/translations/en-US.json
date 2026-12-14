@@ -468,9 +468,9 @@
   "settingsExitConfirm": "Exit Confirmation",
   "settingsExitConfirmHint": "Show confirmation dialog when closing the window to prevent accidental exit",
   "settingsStylusMode": "Stylus Mode",
-  "settingsStylusModeHint": "On: draw with the pen; on the picture your fingers only move and zoom. Off: fingers draw too",
-  "stylusModeOnNotice": "Stylus mode is on: use your fingers to move and zoom the picture, and the pen to draw. You can turn it off in Settings › Editing › Stylus Mode.",
-  "stylusModePressureHint": "Pressure options are in the brush settings.",
+  "settingsStylusModeHint": "Disable finger drawing",
+  "stylusModeOnNotice": "Stylus mode is on (finger drawing disabled). Turn it off in Settings › Editing",
+  "stylusModePressureHint": "Pen pressure options are in the brush settings",
   "lens": "Lens",
   "lensCAEnabled": "CA Correction",
   "lensCARed": "Red Channel",
@@ -638,6 +638,5 @@
   "pressureFlow": "Pressure controls flow",
   "pressureSensitivity": "Response",
   "pressureMinSize": "Min size",
-  "pressureMinFlow": "Min flow",
-  "pressureWindowsUnverified": "Pen pressure on Windows has not been verified on a real device"
+  "pressureMinFlow": "Min flow"
 }

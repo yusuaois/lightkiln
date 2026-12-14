@@ -468,9 +468,9 @@
   "settingsExitConfirm": "退出确认",
   "settingsExitConfirmHint": "关闭窗口时弹出确认对话框，防止意外退出丢失编辑进度",
   "settingsStylusMode": "触控笔模式",
-  "settingsStylusModeHint": "开：用笔画，画面上的手指只用来移动、缩放；关：手指也能画",
-  "stylusModeOnNotice": "已打开触控笔模式：手指用来移动、缩放画面，用笔来画。可以在「设置 › 编辑 › 触控笔模式」里关闭。",
-  "stylusModePressureHint": "压感的选项在画笔设置里。",
+  "settingsStylusModeHint": "开启后禁用手指绘画",
+  "stylusModeOnNotice": "已开启触控笔模式（禁用手指绘画），可在「设置 › 编辑」中关闭",
+  "stylusModePressureHint": "压感选项在画笔设置里",
   "lens": "镜头",
   "lensCAEnabled": "色差校正",
   "lensCARed": "红通道",
@@ -638,6 +638,5 @@
   "pressureFlow": "压力控制流量",
   "pressureSensitivity": "灵敏度",
   "pressureMinSize": "最小大小",
-  "pressureMinFlow": "最小流量",
-  "pressureWindowsUnverified": "Windows 上的压感未经真机验证"
+  "pressureMinFlow": "最小流量"
 }

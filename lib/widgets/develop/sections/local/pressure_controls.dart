@@ -1,9 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../state/providers.dart';
 import 'local_section.dart';
@@ -78,15 +76,6 @@ class PressureControls extends ConsumerWidget {
             max: 1,
             formatter: _percent,
             onChanged: n.setMinFlow,
-          ),
-        if (defaultTargetPlatform == TargetPlatform.windows)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text(
-              tr('pressureWindowsUnverified'),
-              key: const ValueKey('pressureWindowsUnverified'),
-              style: AppTypography.labelSmall.copyWith(color: AppColors.semanticWarning),
-            ),
           ),
       ],
     );
