@@ -874,7 +874,13 @@ Future<Map<String, Object?>> s7ReadyStrokes({required String suffix, int? count,
   final vpn = c.read(viewportRenderProvider.notifier);
   final sub = c.listen(viewportRenderProvider, (_, s) {
     if (tool != S7Tool.local) return;
-    shownLog.add((_now(), _strokesOrNull(tool, s.shownDoc, a.local), _strokesOrNull(tool, _maskShownDoc(vpn, s), a.local)));
+    final t = _now();
+    void note() =>
+        shownLog.add((t, _strokesOrNull(tool, s.shownDoc, a.local), _strokesOrNull(tool, _maskShownDoc(vpn, s), a.local)));
+    note();
+    // 蒙版 tile 换上的那一次通知之后，同一段同步代码里才记下它们是哪份文档的（之后不再通知）：这一段走完再读一次，
+    // 时刻仍是通知的那一刻
+    scheduleMicrotask(note);
   });
   try {
     for (var k = 1; k < total; k++) {

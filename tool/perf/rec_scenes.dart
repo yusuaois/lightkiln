@@ -394,13 +394,19 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
       what == 'undo' ? docs.undo() : docs.redo();
       final target = c.read(debouncedDocumentProvider);
       int? te, tm;
-      void check(ViewportRenderState s) {
-        if (te == null && identical(s.shownDoc, target)) te = _now();
-        if (tm == null && identical(_maskShownDoc(vpn, s), target)) tm = _now();
+      void check(ViewportRenderState s, int t) {
+        if (te == null && identical(s.shownDoc, target)) te = t;
+        if (tm == null && identical(_maskShownDoc(vpn, s), target)) tm = t;
       }
 
-      check(c.read(viewportRenderProvider));
-      final sub = c.listen(viewportRenderProvider, (_, s) => check(s));
+      check(c.read(viewportRenderProvider), _now());
+      final sub = c.listen(viewportRenderProvider, (_, s) {
+        final t = _now();
+        check(s, t);
+        // 蒙版 tile 换上的那一次通知之后，同一段同步代码里才记下它们是哪份文档的（之后不再通知）：这一段走完再读
+        // 一次，时刻仍是通知的那一刻
+        scheduleMicrotask(() => check(s, t));
+      });
       await frames(1);
       _rec?.end(what);
       await sleep(1100);
@@ -409,6 +415,14 @@ Future<void> runRec(TransformationController tc, Size vp, double oneToOne, Futur
         'scenario': 'rec_undo_redo', 'where': where, 'what': what,
         'effectOnScreenMs': te == null ? null : _onScreenMs(t0, te!),
         'maskOnScreenMs': tm == null ? null : _onScreenMs(t0, tm!),
+        // 视口的时间线（这一步之后 1.1 s 里的）：事件@毫秒
+        'selEvents': () {
+          final off = _now() - monotonicNow().inMicroseconds;
+          return [
+            for (final e in vpn.debugSelEvents)
+              if (e.$2.inMicroseconds + off >= t0) '${e.$1}@${((e.$2.inMicroseconds + off - t0) / 1000).round()}',
+          ];
+        }(),
       });
     }
   }
