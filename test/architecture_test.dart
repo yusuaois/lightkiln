@@ -39,6 +39,7 @@ import 'package:e4pix/render/tone_curve.dart';
 
 import 'helpers/codec_field_audit.dart';
 import 'helpers/shader_division_scan.dart';
+import 'helpers/shader_loop_scan.dart';
 
 const _geometryDir = 'lib/core/geometry/';
 
@@ -680,6 +681,58 @@ void main() {
       ],
       // 不报的：常量 ÷ 常量（1.0 / K）；逐像素 ÷ uniform（fc / uSize、a / uA、c /= uA、fc.x * uA / uSize.x、
       // perPixel 里的 q.x / s）
+    );
+  });
+
+  test('shader 的循环体里不拿循环偏移的 abs / max / 自乘当分支的条件', () {
+    // 2304FPN6DC 的 GPU 编译器会把这种分支算错、不报错；窗口用「从 0 数、break 结束」或者对偏移的两个比较来限定
+    final bad = <String>[];
+    final files = Directory('assets/shaders').listSync(recursive: true).whereType<File>();
+    for (final f in files) {
+      final asset = f.path.replaceAll('\\', '/');
+      if (!asset.endsWith('.frag')) continue;
+      bad.addAll(scanLoopBranchesIn(asset).map((b) => '$b'));
+    }
+    expect(bad, isEmpty, reason: '循环里的这些条件含 abs( / max( / 自乘和循环变量：\n${bad.join('\n')}');
+  });
+
+  test('循环的扫描能分清对称函数的条件和单向的比较（反例）', () {
+    const src = '''
+uniform float uR;
+uniform vec2 uGrid;
+out vec4 fragColor;
+void main() {
+    vec2 cell = floor(FlutterFragCoord().xy);
+    float s = 0.0;
+    for (int j = -4; j <= 4; j++) {
+        if (abs(float(j)) > uR) continue;
+        float y = cell.y + float(j);
+        if (y < 0.0 || y >= uGrid.y) continue;
+        for (int i = 0; i <= 8; i++) {
+            float d = float(i) - 4.0;
+            if (max(d, -d) > uR) continue;
+            if (d * d > uR * uR) continue;
+            if (abs(d) <= uR) { s += 1.0; }
+            if (d < -uR || d > uR) continue;
+            if (float(i) > 2.0 * uR) break;
+            if (abs(cell.x) > 3.0) s += 1.0;
+            s += abs(d) * max(uR, 1.0);
+        }
+    }
+    float e = abs(s);
+    if (max(e, uR) > 1.0) e = 0.0;
+    fragColor = vec4(e);
+}
+''';
+    expect(
+      [for (final b in scanLoopBranches('x.frag', src)) b.code],
+      [
+        'if (abs(float(j)) > uR)', // 循环变量本身
+        'if (max(d, -d) > uR)', // 由循环变量算出来的局部变量
+        'if (d * d > uR * uR)', // 自乘
+        'if (abs(d) <= uR)', // 包住循环体的 if 也一样
+      ],
+      // 不报的：两个比较、单向比较配 break、条件里的 abs 与循环变量无关、abs / max 只当权重、循环外面的
     );
   });
 
