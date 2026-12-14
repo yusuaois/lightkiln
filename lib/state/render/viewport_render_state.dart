@@ -1121,6 +1121,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           add[e.key] = e.value;
         }
       }
+      // 这一批从这里起归画面（或已经排了释放）：后面出错时不能再当成手里的图放掉
+      fresh.clear();
       if (add.isNotEmpty) _show(t.doc, add, keys, coarse: coarse);
       // 可见的都补齐了（平移回看过的地方）：已经清晰，不用等去抖之后的那一批来确认
       _settleOn(t.doc, t.visible, keys);

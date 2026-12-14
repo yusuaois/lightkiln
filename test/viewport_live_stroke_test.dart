@@ -41,6 +41,7 @@ import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/source_pixels.dart';
@@ -3447,5 +3448,48 @@ void main() {
       expect(h.notifier.debugMaskKeys, keys);
       expect(ex.debugNodeRuns, runs, reason: '换回来的蒙版提示 tile 都在缓存里');
     });
+
+    test('M⑮ 平移回看过的地方、蒙版提示那一半出错（它的 shader 没有加载上）：从缓存补上的效果 tile 照常显示', () async {
+      // 局部调整的效果是中性的：效果那一侧的图里没有它，用不到 mask_compose；它的蒙版显示用得到
+      final all = await loadShaderRegistry();
+      final h = await ViewportHarness.create(
+        image: image,
+        display: _display,
+        idleEdge: 130,
+        draggingEdge: 70,
+        overrides: [shaderRegistryProvider.overrideWith((ref) async => all.without({ShaderId.maskCompose}))],
+      );
+      addTearDown(h.dispose);
+      final d = EditDocument(
+        source: doc.source,
+        locals: [
+          localOf(_local.value, [
+            BrushComponent(
+              id: _comp,
+              strokes: [strokeOf('s_m15', const [Vec2(60, 50), Vec2(240, 170), Vec2(420, 260)], radius: 40)],
+            ),
+          ], const {}),
+        ],
+      );
+      h.setDoc(d);
+      final zoom = zoomFor(h, d, 0);
+      const first = Offset(0.3, 0.3), second = Offset(0.7, 0.7);
+      h.view(zoom, first);
+      await h.quiet(what: 'M⑮ 第一处');
+      final seen = h.visible(d, 0).toSet();
+      h.view(zoom, second);
+      await h.quiet(what: 'M⑮ 第二处');
+      expect(seen.difference(h.visible(d, 0).toSet()), isNotEmpty, reason: '平移之后要有离开视口的 tile');
+      h.notifier.showMask(_local);
+      await h.quiet(what: 'M⑮ 打开蒙版提示');
+      expect(h.state.maskBase, isNull, reason: '蒙版显示的 shader 缺着：这个用例靠它让蒙版那一半出错');
+      h.view(zoom, first);
+      await h.quiet(what: 'M⑮ 平移回去');
+      await pumpFrame();
+      for (final e in h.state.tiles.entries) {
+        expect(e.value.debugDisposed, isFalse, reason: '画面上的 tile ${e.key} 被释放了');
+      }
+      await h.expectShowsCurrent('M⑮ 平移回去');
+    }, timeout: const Timeout(Duration(minutes: 3)));
   });
 }

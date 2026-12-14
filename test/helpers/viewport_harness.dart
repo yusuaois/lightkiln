@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
@@ -148,7 +149,7 @@ class ViewportHarness {
   ViewportHarness._(this.container, this.display);
 
   /// [image] 是全尺寸的标准图（也是 tile 的源图）。[idleEdge] / [draggingEdge]：预览边长；[matchScreen]：基层
-  /// 要不要按屏幕补。[attach] = 主预览在画面上（画基层）
+  /// 要不要按屏幕补。[attach] = 主预览在画面上（画基层）。[overrides]：另外要换掉的 provider（排在夹具自己的后面）
   static Future<ViewportHarness> create({
     required ui.Image image,
     required Size display,
@@ -157,12 +158,14 @@ class ViewportHarness {
     bool matchScreen = false,
     bool attach = true,
     bool fullSource = true,
+    List<Override> overrides = const [],
   }) async {
     final c = ProviderContainer(
       overrides: [
         hiResSourceProvider.overrideWith(() => _FullSource()),
         previewSourceProvider.overrideWith((ref) => ref.watch(_imageProvider)),
         renderDocumentProvider.overrideWith((ref) => ref.watch(_docProvider)),
+        ...overrides,
       ],
     );
     await c.read(shaderRegistryProvider.future);
