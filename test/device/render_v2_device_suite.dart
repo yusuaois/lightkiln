@@ -17,7 +17,7 @@
 //                涂抹中每帧只重画脏矩形 ≡ 从头画（阶段 7 的能力回归，S11：片元的浮点、8 位的往返要在真机上确认）
 //                很小的半径（0.1–4 个层像素）的斜线：面积、连续、粗的层上直接画与 L0 缩小的差
 //   retouch      修饰层语义（仿制链、依赖分段、历史画笔、层不透明度、污点修复选源）；修复的膜插值、
-//                颜色模型（PS 式 + 色度限幅）、污点修复选源（就近、不压在瑕疵上）
+//                颜色模型（PS 式 + 色度限幅）、污点修复选源（就近、不压在瑕疵上）；膜的推那一步的 2×2 对 Dart 的参照
 //   consistency  §3.1.6 ①②③（结构、同 LOD、跨 LOD）
 //   alignment    对齐矩阵（日常 96 种）；geometry_warp 的取样（每轴 1 / 2 个点、双线性）对 Dart 的参照
 //   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
@@ -76,6 +76,7 @@ import '../render/v2/source_level_yield_test.dart' as source_yield;
 import '../render/v2/grain_reference_test.dart' as grain_reference;
 import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
+import '../render/v2/heal_reference_test.dart' as heal_reference;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_accum_capability_test.dart' as live_accum;
 import '../render/v2/live_cancel_test.dart' as live_cancel;
@@ -189,6 +190,8 @@ void _retouch() {
   group('semantics', retouch.main);
   group('healMembrane', heal_membrane.main);
   group('healColor', heal_color.main);
+  // 膜的推那一步（模式 3）的 2×2 循环对 Dart 的参照
+  group('healReference', heal_reference.main);
   group('spotSearch', spot_search.main);
   // 阶段 7c：搜索只渲染笔画周围（读回的那一块 ≡ 整层渲染的同一块，选到的源点 ≡ 原来那条路）；源点的搜索和写回
   group('spotRegion', spot_region.main);
