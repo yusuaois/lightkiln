@@ -19,7 +19,7 @@
 //   retouch      修饰层语义（仿制链、依赖分段、历史画笔、层不透明度、污点修复选源）；修复的膜插值、
 //                颜色模型（PS 式 + 色度限幅）、污点修复选源（就近、不压在瑕疵上）
 //   consistency  §3.1.6 ①②③（结构、同 LOD、跨 LOD）
-//   alignment    对齐矩阵（日常 96 种）
+//   alignment    对齐矩阵（日常 96 种）；geometry_warp 的取样（每轴 1 / 2 个点、双线性）对 Dart 的参照
 //   crop         crop 契约的 v2 移植（像素画笔、SAM 种子 / 栅格、组合效应、半像素）
 //   cache        渲染缓存（阶段 6 子步骤 g，TileCache + TileKeyer）：随机编辑序列每一步「带缓存的渲染 ≡ 冷渲染」
 //                逐位相同；失效行为（画一笔、拖滑块、加修饰、改几何、降 LOD、蒙版显示……只重算该重算的，
@@ -101,6 +101,7 @@ import '../render/v2/tile_invalidation_test.dart' as tile_invalidation;
 import '../render/v2/tile_seam_test.dart' as seam;
 import '../render/v2/tone_render_test.dart' as tone;
 import '../render/v2/vignette_linear_test.dart' as vignette;
+import '../render/v2/warp_reference_test.dart' as warp_reference;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
 import '../render/v2/spot_heal_region_search_test.dart' as spot_region;
 import '../spot_heal_resolve_test.dart' as spot_resolve;
@@ -122,7 +123,7 @@ const _groups = <String, void Function()>{
   'raster': _raster,
   'retouch': _retouch,
   'consistency': consistency.main,
-  'alignment': alignment.main,
+  'alignment': _alignment,
   'crop': crop.main,
   'cache': _cache,
   'mask': _mask,
@@ -161,6 +162,12 @@ void _sr() {
 void _export() {
   group('blocks', export_blocks.main);
   group('watermark', watermark_tiles.main);
+}
+
+void _alignment() {
+  group('matrix', alignment.main);
+  // 取样的循环（每轴 1 / 2 个点）和双线性插值逐像素对 Dart 的参照（手机的 GPU 编译器）
+  group('warpReference', warp_reference.main);
 }
 
 void _develop() {
