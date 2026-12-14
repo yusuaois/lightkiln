@@ -28,7 +28,7 @@
 //   develop      调色的绝对语义：HSL 只作用于有颜色的像素、暗角在线性光里补偿、影调曲线（uniform 数组查表）
 //                与 Dart 的 ToneCurve 逐像素相同；锐化只改亮度、过冲有上界、频率响应与核一致，两个 pass 逐步对 Dart 的
 //                参照（3×3 晕边限制的循环在 2304FPN6DC 上要对着整数的参照核对，见 sharpen_reference_test）；降噪的三个 pass 同样
-//                逐步对参照（denoise_reference_test）；颜色降噪没有网格、
+//                逐步对参照（denoise_reference_test）；颗粒在 LOD 1 / 2 上 ≡ L0 在足迹里的平均（同一台设备）；颜色降噪没有网格、
 //                彩色边缘不渗、渐变上没有台阶（阶段 6 子步骤 e：新的 pass 把 16 / 12 位拆进 8 位通道，要在 Impeller
 //                上确认写进去、读出来不变）
 //   rasterApi    中间纹理的栅化方式：toImageSync 与 toImage 的结果逐字节相同、渲染后没有残留的 shader、
@@ -73,6 +73,7 @@ import '../render/v2/gpu_pacer_test.dart' as gpu_pacer;
 import '../render/v2/pressure_mapping_test.dart' as pressure_mapping;
 import '../render/v2/pyramid_down_test.dart' as downsample;
 import '../render/v2/source_level_yield_test.dart' as source_yield;
+import '../render/v2/grain_reference_test.dart' as grain_reference;
 import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
@@ -180,6 +181,8 @@ void _develop() {
   group('denoise', denoise.main);
   // 三个 pass 逐步对 Dart 的参照（f = 4 / 2 / 1；产品里窗口最大的循环，要在 2304FPN6DC 上对着独立的参照核对）
   group('denoiseReference', denoise_reference.main);
+  // 颗粒的 n×n 循环：LOD 1 / 2 ≡ 同一台设备上 L0 在足迹里的平均（颗粒是噪声，设备之间本来就不同）
+  group('grainReference', grain_reference.main);
 }
 
 void _retouch() {
