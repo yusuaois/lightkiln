@@ -187,6 +187,11 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.maskCompose: const [
     'uOutput', 'uMask', 'uCompOp', 'uCompA', 'uCompB', 'uSize', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped',
   ],
+  ShaderId.edgeRefineCoeff: const ['uGuideRect', 'uCovRect', 'uLayer', 'uParam', 'uGuide', 'uCov'],
+  ShaderId.edgeRefineMean: const ['uCoeffRect', 'uGrid', 'uCoeff'],
+  ShaderId.edgeRefineApply: const [
+    'uGuideRect', 'uCovRect', 'uCoeffRect', 'uGrid', 'uLayer', 'uDecode', 'uGuide', 'uCov', 'uCoeff', //
+  ],
   ShaderId.localApply: [
     'uSize',
     for (final d in localParamDefs) ?d.uniformName,
@@ -227,6 +232,9 @@ const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.geometryWarp: ['uInput'],
   ShaderId.dabCoverage: ['uPrev'],
   ShaderId.maskCompose: ['uCov0', 'uCov1', 'uCov2', 'uDeveloped'],
+  ShaderId.edgeRefineCoeff: ['uGuide', 'uCov'],
+  ShaderId.edgeRefineMean: ['uCoeff'],
+  ShaderId.edgeRefineApply: ['uGuide', 'uCov', 'uCoeff'],
   ShaderId.localApply: ['uInput', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped'],
   ShaderId.retouchClone: ['uInput', 'uCoverage'],
   ShaderId.retouchHeal: ['uInput', 'uCoverage', 'uMembrane', 'uSourceMembrane'],

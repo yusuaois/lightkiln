@@ -15,6 +15,9 @@ extension type const ShaderId(String asset) {
   static const localApply = ShaderId('assets/shaders/core/local_apply.frag');
   static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
   static const maskCompose = ShaderId('assets/shaders/mask/mask_compose.frag');
+  static const edgeRefineCoeff = ShaderId('assets/shaders/mask/edge_refine_coeff.frag');
+  static const edgeRefineMean = ShaderId('assets/shaders/mask/edge_refine_mean.frag');
+  static const edgeRefineApply = ShaderId('assets/shaders/mask/edge_refine_apply.frag');
   static const retouchClone = ShaderId('assets/shaders/retouch/clone.frag');
   static const retouchHeal = ShaderId('assets/shaders/retouch/heal.frag');
   static const retouchHistory = ShaderId('assets/shaders/retouch/history.frag');
@@ -33,6 +36,9 @@ extension type const ShaderId(String asset) {
     localApply,
     dabCoverage,
     maskCompose,
+    edgeRefineCoeff,
+    edgeRefineMean,
+    edgeRefineApply,
     retouchClone,
     retouchHeal,
     retouchHistory,
@@ -60,6 +66,9 @@ const _floatCounts = <String, int>{
   'assets/shaders/core/local_apply.frag': 245,
   'assets/shaders/raster/dab_coverage.frag': 1360,
   'assets/shaders/mask/mask_compose.frag': 106,
+  'assets/shaders/mask/edge_refine_coeff.frag': 16,
+  'assets/shaders/mask/edge_refine_mean.frag': 8,
+  'assets/shaders/mask/edge_refine_apply.frag': 24,
   'assets/shaders/retouch/clone.frag': 20,
   'assets/shaders/retouch/heal.frag': 22,
   'assets/shaders/retouch/history.frag': 9,

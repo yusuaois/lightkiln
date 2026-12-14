@@ -39,7 +39,8 @@
 //   mask         蒙版显示：反相逐像素互补、提示透明度 = 0.35 × 覆盖率（ColorFilter.matrix 作用在
 //                非预乘颜色上，要在 Impeller 上确认）、maskView = 实际作用的覆盖率；局部调整的蒙版在 local_apply
 //                里当场折叠（阶段 6 子步骤 i：折叠 ≡ 逐个组件的定义、组件多时分组、处处为 0 的 tile 不执行并与
-//                整层渲染逐位相同、改蒙版参数不重新 warp）；蒙版提示的 tile ≡ 整图的蒙版在那里的像素（7d）
+//                整层渲染逐位相同、改蒙版参数不重新 warp）；蒙版提示的 tile ≡ 整图的蒙版在那里的像素（7d）；
+//                边缘感知的三个 pass 逐步对 Dart 的参照、tile ≡ 整层（7g：这一组必须在 2304FPN6DC 上过）
 //   export       导出逐块渲染（阶段 6 子步骤 f）：逐块 ≡ 整图、导出 ≡ 预览（同一 LOD）逐位相同；分批不重复计算；
 //                取消 / 失败后缓冲和图都已释放；输出超过最大纹理边长也能导出；水印 / 边框按块合成（块怎么分
 //                结果都一样、画布超过最大纹理边长；原图对齐整像素：缩放 1.0 时照片区域与不带水印的导出逐位相同）
@@ -79,6 +80,7 @@ import '../render/v2/live_accum_capability_test.dart' as live_accum;
 import '../render/v2/live_cancel_test.dart' as live_cancel;
 import '../render/v2/live_mask_session_test.dart' as live_mask_session;
 import '../render/v2/live_session_test.dart' as live_session;
+import '../render/v2/edge_refine_test.dart' as edge_refine;
 import '../render/v2/mask_fold_test.dart' as mask_fold;
 import '../render/v2/mask_hint_tiles_test.dart' as mask_hint_tiles;
 import '../render/v2/mask_view_matches_effect_test.dart' as mask_effect;
@@ -227,6 +229,8 @@ void _mask() {
   // 局部调整的 pass 合并（阶段 6 子步骤 i）：折叠 ≡ 定义、分组、处处为 0 的 tile 不执行
   group('fold', mask_fold.main);
   group('hintTiles', mask_hint_tiles.main);
+  // 边缘感知：三个 pass 逐步对 Dart 的参照，tile ≡ 整层
+  group('edgeRefine', edge_refine.main);
 }
 
 void main() {

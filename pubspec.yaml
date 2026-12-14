@@ -102,6 +102,9 @@ flutter:
     - assets/shaders/core/local_apply.frag
     - assets/shaders/raster/dab_coverage.frag
     - assets/shaders/mask/mask_compose.frag
+    - assets/shaders/mask/edge_refine_coeff.frag
+    - assets/shaders/mask/edge_refine_mean.frag
+    - assets/shaders/mask/edge_refine_apply.frag
     - assets/shaders/retouch/clone.frag
     - assets/shaders/retouch/heal.frag
     - assets/shaders/retouch/history.frag
