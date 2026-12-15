@@ -3945,6 +3945,44 @@ void main() {
       await h.expectShowsCurrent('M⑲ 平移回去之后');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    test('M⑳ 缩小到适应窗口、细的 tile 还留着时落笔：会话的整图换上的那一次更新里留着的 tile 放掉（不盖住这一笔）', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      h.notifier.showMask(_local);
+      final p = placeInto(_local, _comp);
+      final intent = LiveBrushIntent(p, mask: const LiveMaskTarget(_local));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: 'M⑳ 打开');
+      expect(h.state.tiles, isNotEmpty);
+      expect(h.state.maskTiles, isNotEmpty);
+
+      // 缩小：细的 tile 留 2 s。这之前落笔
+      final kept = Stopwatch()..start();
+      h.view(1.0);
+      expect(h.state.tiles, isNotEmpty, reason: 'M⑳ 这个用例要的是缩小之后 tile 还留着');
+      h.notifier.liveStart(intent);
+      final s = walk(92, 1.6, id: 's_m20');
+      final part = strokePrefix(s, 12);
+      h.notifier.liveUpdate(part);
+      await h.liveFrame();
+      expect(h.state.liveBase, isNotNull, reason: 'M⑳ 这一笔应当按基层出');
+      expect(kept.elapsedMilliseconds, lessThan(1800), reason: 'M⑳ 第一帧来得太晚：留着的 tile 到点自己放掉了，这一次没有测到');
+      expect(h.state.tiles, isEmpty, reason: 'M⑳ 留着的效果 tile 盖在实时的基层上');
+      expect(h.state.maskTiles, isEmpty, reason: 'M⑳ 留着的蒙版 tile 盖在实时的整图蒙版提示上');
+      await h.expectLiveShows(p.apply(doc, part), 'M⑳ 前 12 个点');
+      await h.expectMaskShows(p.apply(doc, part), _local, 'M⑳ 前 12 个点', via: 'whole');
+      await paint(h, s, const [30, 60], p, on: doc, where: 'M⑳');
+      final fin = strokeCommitted(s);
+      final d1 = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      h.setDoc(d1);
+      await h.quiet(what: 'M⑳ 提交');
+      await h.expectShowsCurrent('M⑳ 提交之后');
+      await h.expectMaskShows(d1, _local, 'M⑳ 提交之后', via: 'whole');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('M⑮ 平移回看过的地方、蒙版提示那一半出错（它的 shader 没有加载上）：从缓存补上的效果 tile 照常显示', () async {
       // 局部调整的效果是中性的：效果那一侧的图里没有它，用不到 mask_compose；它的蒙版显示用得到
       final all = await loadShaderRegistry();

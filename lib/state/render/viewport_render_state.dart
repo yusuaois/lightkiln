@@ -1441,7 +1441,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _armPrefetch();
   }
 
-  void _evictNow() {
+  void _evictNow({bool notify = true}) {
     _disposeTiles(state.tiles.values);
     _keys.clear();
     // 蒙版提示的 tile 跟着走（同一层、同样的位置）；不要 tile 了，「只按整图显示」也就不作数了
@@ -1451,7 +1451,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _tilesDoc = null;
     _contentStale = false;
     _coarseLod = null;
-    if (state.tiles.isNotEmpty || state.complete) _set(tiles: const {}, complete: false);
+    if (notify && (state.tiles.isNotEmpty || state.complete)) _set(tiles: const {}, complete: false);
     // 基层重新看得见了
     _wakeBase();
     // 备好的会话的目标没有了（涂抹中的不动：视口停稳之后按那时的情况另开）
@@ -3106,6 +3106,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _showLive(slot, o, notify: false);
       }
       final anyShown = shown.isNotEmpty;
+      // 不要 tile 了、缩小之前的那些还留着（[_evictLater]）：会话的整图换上的这一次更新里放掉，不让它们盖在上面
+      final evict =
+          !_fineNow() && shown.any((e) => e.$1.onBase) && (state.tiles.isNotEmpty || _maskTiles.isNotEmpty);
       shown.clear();
       if (!pending && anyShown) {
         // 换成真实结果：同一次状态更新里撤掉笔迹，这一笔之后不再显示笔迹
@@ -3120,7 +3123,12 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           _liveTrace = null;
         }
       }
-      if (anyShown) _set();
+      if (evict) {
+        _evictNow(notify: false);
+        _set(tiles: const {}, complete: false);
+      } else if (anyShown) {
+        _set();
+      }
     } catch (e) {
       // 这一笔的实时画面出不来：会话放掉，余下的部分退回笔迹（同一次状态更新里换上，画面上不能两样都没有），
       // 松手之后照常渲染。不另开会话接着试：多半还会再出错（涂抹中视口 / 文档变了另开的那一个照常）
