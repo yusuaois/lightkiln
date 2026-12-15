@@ -3879,24 +3879,30 @@ void main() {
     test('M⑲ 1:1 平移到看得见的 tile 只剩一部分的位置，撤销只碰到视口外那些 tile 的一笔，蒙版 tile 还没跟上就拖不改蒙版的滑块；'
         '松手之后平移回去：视口外带着旧内容的蒙版 tile 不当成当前的', () async {
       final h = await harness();
-      final zoom = zoomFor(h, doc, 0);
-      // 找一个位置：平移过去之后看得见的 tile 是正中那一屏的一部分
-      final v0 = h.visibleAt(doc, 0, zoom).toSet();
+      // 找一个缩放和位置：显示 LOD 0，平移过去之后看得见的 tile 是正中那一屏的一部分（像素比小的设备上，刚到 LOD 0 的
+      // 那个缩放下一屏只有一排 tile，要再放大一些才有）
+      var zoom = 0.0;
+      var v0 = <TileId>{}, v1 = <TileId>{};
       Offset? away;
-      var v1 = <TileId>{};
       search:
-      for (var dy = -14; dy <= 14; dy++) {
-        for (var dx = -14; dx <= 14; dx++) {
-          final c = Offset(0.5 + dx / 100, 0.5 + dy / 100);
-          final v = h.visibleAt(doc, 0, zoom, c).toSet();
-          if (v.length < v0.length && v0.containsAll(v)) {
-            away = c;
-            v1 = v;
-            break search;
+      for (final z in const [1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0]) {
+        if (h.displayLod(doc, z) != 0) continue;
+        final all = h.visibleAt(doc, 0, z).toSet();
+        for (var dy = -14; dy <= 14; dy++) {
+          for (var dx = -14; dx <= 14; dx++) {
+            final c = Offset(0.5 + dx / 100, 0.5 + dy / 100);
+            final v = h.visibleAt(doc, 0, z, c).toSet();
+            if (v.length < all.length && all.containsAll(v)) {
+              zoom = z;
+              v0 = all;
+              v1 = v;
+              away = c;
+              break search;
+            }
           }
         }
       }
-      expect(away, isNotNull, reason: 'M⑲ 这个像素比下找不到那样的位置');
+      expect(away, isNotNull, reason: 'M⑲ 这个像素比下找不到那样的缩放和位置');
       // 一笔只落在平移之后看不见的一个 tile 的中间
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
       final off = v0.difference(v1).map(layer.rectOf).firstWhere((r) => r.right - r.left >= 60 && r.bottom - r.top >= 60);
