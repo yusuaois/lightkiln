@@ -3818,6 +3818,63 @@ void main() {
       await h.expectShowsCurrent('M⑰ 静下来之后');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    test('M⑱ 被蒙版 tile 盖住、推迟到点的整图蒙版提示还在排队时缩小到适应窗口、拿起画笔工具：蒙版那一层的备料不等它，'
+        '两边都做完，蒙版提示 ≡ 冷渲染', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      h.notifier.showMask(_local);
+      h.container.read(selectedLocalIdProvider.notifier).set(_local);
+      await h.quiet(what: '打开');
+      await h.expectMaskShows(doc, _local, 'M⑱ 打开', via: 'tiles');
+
+      // 占住直方图、缩略图那一档：推迟到点的那一次整图排在最低一档，轮不到
+      final hold = h.scheduler.begin(RenderLane.background);
+      var held = true;
+      addTearDown(() {
+        if (held) hold.end();
+      });
+      // 一次修改（多了一笔）：整图被蒙版 tile 盖着，推迟；到点之后排上
+      final p = placeInto(_local, _comp);
+      final d1 = p.apply(doc, strokeCommitted(walk(81, zoom, id: 's_m18')));
+      h.setDoc(d1);
+      List<String> busy() => h.notifier.debugBusy.split('、');
+      expect(
+        await _until(
+          () =>
+              busy().contains('整图的蒙版提示') &&
+              !busy().any((b) => b.contains('tile') || b.startsWith('选中的覆盖率')) &&
+              DocRenderExecutor.debugLiveRuns == 0,
+          timeoutMs: 10000,
+        ),
+        isTrue,
+        reason: 'M⑱ 推迟到点的整图蒙版提示没有排上（${h.notifier.debugBusy}）',
+      );
+      await h.expectMaskShows(d1, _local, 'M⑱ 修改之后', via: 'tiles');
+
+      // 缩小到适应窗口，拿起画笔工具（带着蒙版提示）：蒙版那一层的覆盖率也要备
+      h.view(1.0);
+      h.notifier.liveArm(LiveBrushIntent(p, mask: const LiveMaskTarget(_local)));
+      // 备料走到头（或者停在等整图的那一步）
+      final still = Stopwatch()..start();
+      expect(
+        await _until(() {
+          if (DocRenderExecutor.debugLiveRuns != 0) still.reset();
+          return still.elapsedMilliseconds >= 300;
+        }, timeoutMs: 10000),
+        isTrue,
+        reason: 'M⑱ 备料一直在画（${h.notifier.debugBusy}）',
+      );
+      hold.end();
+      held = false;
+      await h.quiet(what: 'M⑱ 放开之后', timeoutMs: 15000);
+      expect(h.notifier.debugSelBusy, 0);
+      expect(h.notifier.debugLiveReady, isTrue, reason: 'M⑱ 备料做完、会话备好了');
+      await h.expectMaskShows(d1, _local, 'M⑱ 静下来之后', via: 'whole');
+      await h.expectShowsCurrent('M⑱ 静下来之后');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
     test('M⑮ 平移回看过的地方、蒙版提示那一半出错（它的 shader 没有加载上）：从缓存补上的效果 tile 照常显示', () async {
       // 局部调整的效果是中性的：效果那一侧的图里没有它，用不到 mask_compose；它的蒙版显示用得到
       final all = await loadShaderRegistry();

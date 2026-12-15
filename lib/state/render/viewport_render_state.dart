@@ -1794,7 +1794,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   bool _maskBaseRendering = false;
   bool _maskBasePending = false;
 
-  /// 正在画的那一次整图蒙版提示结束时完成
+  /// 正在画的那一次整图蒙版提示结束时完成。只在它排在整图预览那一档或更高时有：排在最低一档的那一次要等别的档
+  /// 都空了才动，拿着票的任务等它的话两边互相等
   Completer<void>? _maskBaseDone;
 
   /// 整图从涂抹那一边换进来的次数（[_adoptPromotion]：晋升出来的，没晋升出东西的那一笔留着的最后一帧）。它们比正在画的
@@ -2048,7 +2049,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
     _maskBaseRendering = true;
     _maskBasePending = false;
-    final done = _maskBaseDone = Completer<void>();
+    Completer<void>? done;
     final gen = _maskGen;
     final adopted = _maskBaseAdopted;
     RenderTicket? ticket;
@@ -2093,6 +2094,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _maskBaseScheduled = false;
       // 拖动中只按整图显示：它是这时唯一的蒙版提示
       final lane = dragging && _maskWhole ? RenderLane.visible : (hidden ? RenderLane.prefetch : RenderLane.preview);
+      if (lane.index >= RenderLane.preview.index) done = _maskBaseDone = Completer<void>();
       ticket = _scheduler.begin(lane);
       await ticket.turn();
       if (_disposed || gen != _maskGen) return;
@@ -2127,8 +2129,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     } finally {
       ticket?.end();
       _maskBaseRendering = false;
-      if (identical(_maskBaseDone, done)) _maskBaseDone = null;
-      done.complete();
+      if (done != null) {
+        if (identical(_maskBaseDone, done)) _maskBaseDone = null;
+        done.complete();
+      }
       if (!_disposed &&
           (_maskBasePending ||
               gen != _maskGen ||
