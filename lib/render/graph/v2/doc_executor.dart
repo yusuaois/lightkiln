@@ -720,7 +720,14 @@ class DocRenderExecutor {
           ...run.coverageKeysOn(p.nodes, p.tap, rect),
         ];
         keys.addAll(mine);
-        if (!mine.every((k) => cache!.contains(k.$1, k.$2))) todo.add(tile);
+        if (mine.every((k) => cache!.contains(k.$1, k.$2))) {
+          // 已经备好的：算刚用过，下面给别的 tile 放东西时不先挤掉它们
+          for (final k in mine) {
+            cache!.touch(k.$1, k.$2);
+          }
+        } else {
+          todo.add(tile);
+        }
       }
       if (todo.isEmpty) return (rendered: 0, keys: keys);
       run.planRects(p.nodes, p.tap, todo, layer.bounds);

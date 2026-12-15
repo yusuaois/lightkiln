@@ -982,6 +982,53 @@ void main() {
       expect(p == null || p == CachePriority.prefetch, isTrue, reason: '预加载的条目没有被提成普通的（$p）');
     });
 
+    test('备粗一层时已经在缓存里的 tile 算刚用过：缓存满的时候给别的 tile 放东西不先挤掉它们', () async {
+      // 执行器层面：先备 LOD 1 的前一半 tile，再正式画一遍 LOD 0（比它们新），把预算收到刚好放满，然后备 LOD 1 的全部
+      final h = await harness();
+      final base = sampleDocs(_w, _h)['locals']!;
+      final d = base.copyWith(
+        locals: [
+          for (final l in base.locals)
+            if (!l.components.any((c) => c is LuminanceRangeComponent)) l,
+        ],
+      );
+      DocRenderRequest req(int lod, {bool transient = false}) => DocRenderRequest(
+        document: d,
+        purpose: DocPurpose.viewport,
+        source: CanonicalSource(h.image, d.source),
+        outputLod: lod,
+        transient: transient,
+      );
+      final layer0 = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+      final tiles = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 1).tiles;
+      expect(tiles.length, greaterThanOrEqualTo(4));
+      final half = tiles.sublist(0, tiles.length ~/ 2);
+      Future<TileCache> filled(int? budget) async {
+        final cache = budget == null
+            ? TileCache(availableMemory: () => null)
+            : TileCache(budgetBytes: budget, availableMemory: () => null);
+        addTearDown(cache.clear);
+        final ex = DocRenderExecutor(h.shaders, cache: cache);
+        final first = await ex.prewarmIntermediates(req(1, transient: true), half);
+        expect(first.rendered, half.length);
+        final images = <ui.Image>[];
+        await ex.renderTiles(req(0), layer0.tiles, (_, img) => images.add(img));
+        for (final img in images) {
+          img.dispose();
+        }
+        return cache;
+      }
+
+      final probe = await filled(null);
+      final cache = await filled(probe.bytes + 1024);
+      final evictedBefore = cache.evictions;
+      final warm = await DocRenderExecutor(h.shaders, cache: cache).prewarmIntermediates(req(1, transient: true), tiles);
+      expect(warm.rendered, tiles.length - half.length, reason: '前一半已经备好');
+      expect(cache.evictions, greaterThan(evictedBefore), reason: '缓存是满的：备料要让别的条目让出地方');
+      final gone = [for (final k in warm.keys) if (!cache.contains(k.$1, k.$2)) k];
+      expect(gone, isEmpty, reason: '备好的粗一层有 ${gone.length} / ${warm.keys.length} 个条目被挤掉了');
+    });
+
     test('拖滑块途中不为粗一层备选中的局部调整的覆盖率（第 10 项 b）', () async {
       final h = await harness();
       final cache = h.container.read(renderCacheProvider);
