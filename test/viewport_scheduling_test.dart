@@ -543,6 +543,31 @@ void main() {
       await h.quiet(what: '平移之后');
     });
 
+    test('放大着改一次文档：被 tile 盖住的基层画完之后预加载不重新等，可见的那一批到齐时安排的那一次照做', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      h.view(4, const Offset(0.5, 0.5));
+      await h.quiet(what: '放大并预加载');
+      expect(h.state.base, isNotNull);
+      final arms = h.notifier.debugPrefetchArms;
+      h.notifier.debugPrefetched = -1;
+      final d1 = doc.copyWith(develop: doc.develop.copyWith(exposure: doc.develop.exposure + 0.2));
+      h.setDoc(d1);
+      await h.quiet(what: '改了曝光');
+      expect(identical(h.state.baseDoc, d1), isTrue, reason: '被盖住的基层空闲之后画了');
+      expect(h.notifier.debugPrefetchArms - arms, 1, reason: '被盖住的基层画完又安排了一次预加载');
+      expect(h.notifier.debugPrefetched, isNot(-1), reason: '预加载没有做');
+      await h.expectShowsCurrent('改了曝光');
+      // 基层看得见的时候（缩小到适应窗口再改）照旧：它画完之后安排
+      h.view(1);
+      await h.quiet(what: '缩小');
+      final arms1 = h.notifier.debugPrefetchArms;
+      h.setDoc(doc);
+      await h.quiet(what: '适应窗口改回去');
+      expect(h.notifier.debugPrefetchArms - arms1, greaterThanOrEqualTo(1));
+      await h.expectShowsCurrent('适应窗口改回去');
+    });
+
     test('交互期间不预加载；结束、空闲之后才做', () async {
       final h = await harness();
       h.setDoc(doc);

@@ -588,6 +588,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 安排了、还没有结束的预加载
   int _prefetchBusy = 0;
 
+  /// 最近安排的那一次预加载（[_prefetchGen] 那时的值），它还在等或者在做；没有时为 null
+  int? _prefetchArmed;
+
+  /// 测试：安排过几次预加载
+  @visibleForTesting
+  int debugPrefetchArms = 0;
+
   /// 选中的局部调整的覆盖率：视口、文档、选中的项变了就加一（进行中的作废）；还没有结束的个数
   int _selGen = 0;
   int _selBusy = 0;
@@ -1652,7 +1659,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (!draft && !isDragging) {
         _armSelectedCoverage();
         _armLive();
-        _armPrefetch();
+        // 被 tile 盖住的这一张没有换上看得见的东西：可见的那一批到齐时安排的预加载还作数的话照它的排法，不重新等
+        if (!(hidden && _prefetchArmed == _prefetchGen)) _armPrefetch();
       }
     } on DocRenderCancelled {
       // 让位给新的修改：下面的 finally 接着画
@@ -3831,19 +3839,24 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   void _armPrefetch() {
     if (!debugPrefetch || _disposed) return;
     final gen = ++_prefetchGen;
+    _prefetchArmed = gen;
+    debugPrefetchArms++;
     _prefetchBusy++;
     () async {
       try {
         // 从这一刻起（可见的刚到齐）至少等这么久：调度器的「空闲」只看交互和渲染任务，平移回看过的地方（全部从
         // 缓存补上，没有渲染任务）之后它一直是空闲的，不等的话预加载在显示那些 tile 的那一帧之前就开始了
         await Future<void>.delayed(RenderScheduler.kIdleBeforePrefetch);
-        // 等空闲的时候已经作废了就不再等
-        while (!_disposed && gen == _prefetchGen && !_scheduler.idleFor(RenderScheduler.kIdleBeforePrefetch)) {
+        // 等空闲的时候已经作废了就不再等。被 tile 盖住的基层这时多半到点在画（它与预加载同一档，不算忙）：等它画完
+        while (!_disposed &&
+            gen == _prefetchGen &&
+            (_baseRendering || !_scheduler.idleFor(RenderScheduler.kIdleBeforePrefetch))) {
           await Future<void>.delayed(const Duration(milliseconds: 40));
         }
         if (_disposed || gen != _prefetchGen) return;
         await _prefetch(gen);
       } finally {
+        if (_prefetchArmed == gen) _prefetchArmed = null;
         _prefetchBusy--;
       }
     }();
