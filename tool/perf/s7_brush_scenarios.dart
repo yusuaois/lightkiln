@@ -1578,8 +1578,9 @@ Future<Map<String, Object?>> s7ReleaseProbe(String where, bool mask, int rep, {i
   },
 );
 
-/// 连着点三下（局部画笔，1:1，等会话备好再点第一下；两下之间隔 [gapMs]）：每一下落下 → 第一帧画面上有它的点的毫秒数、
-/// 那一帧是不是笔迹（下一下落下之前没有出来的为 null）。`"s7Only": "rel"` 的最后跑，只记
+/// 连着点三下（局部画笔，1:1，等会话备好再点第一下；每一下按住约 60 ms、动不到 3 px，抬起之后隔 [gapMs] 点下一下）：
+/// 每一下落下 → 第一帧画面上有它的点的毫秒数、那一帧是不是笔迹（下一下落下之前没有出来的为 null）。
+/// `"s7Only": "rel"` 的最后跑，只记
 Future<Map<String, Object?>> s7TripleTap(int rep, {int gapMs = 60}) => scenario('s7_triple_tap_$rep', () async {
   await frames(3);
   final arm = await _armTool(S7Tool.local);
@@ -1596,7 +1597,7 @@ Future<Map<String, Object?>> s7TripleTap(int rep, {int gapMs = 60}) => scenario(
   final downs = <int>[];
   for (var k = 0; k < 3; k++) {
     final p = Offset(area.left + area.width * (0.3 + 0.15 * k), area.center.dy + area.height * (0.1 * rep - 0.05));
-    downs.add((await _synthStroke((_) => p, 1, pointer: 50 + k)).down);
+    downs.add((await _synthStroke((i) => p + Offset(0.4 * i, 0), 8, pointer: 50 + k)).down);
     if (k < 2) await sleep(gapMs);
   }
   await sleep(600);
