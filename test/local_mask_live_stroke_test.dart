@@ -39,6 +39,7 @@ import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
 import 'package:e4pix/widgets/preview/live_trace_layer.dart';
 
 import 'helpers/fake_viewport.dart';
+import 'helpers/temp_dir.dart';
 
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
@@ -75,6 +76,12 @@ Widget _host(ProviderContainer c, {Widget overlay = const LocalMaskOverlay(image
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
   late FakeViewport vp;
 
   setUp(() async {
@@ -142,7 +149,7 @@ void main() {
     return g;
   }
 
-  testWidgets('① 涂抹中交给预览区的每个版本与提交的是同一笔；先 liveCommit、再提交进文档', (tester) async {
+  testWithDir('① 涂抹中交给预览区的每个版本与提交的是同一笔；先 liveCommit、再提交进文档', (tester) async {
     await open(tester);
     c.read(brushSettingsProvider.notifier)
       ..setHardness(0.4)
@@ -189,7 +196,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('② 半径按第一个点处的局部尺度：透视下涂抹中每个版本的半径都与提交的相同', (tester) async {
+  testWithDir('② 半径按第一个点处的局部尺度：透视下涂抹中每个版本的半径都与提交的相同', (tester) async {
     await open(
       tester,
       geometry: const DocumentGeometry(perspective: PerspectiveParams(topLeftX: 0.18, topRightX: -0.18)),
@@ -219,7 +226,7 @@ void main() {
   group('③ 蒙版提示', () {
     // 7d 起蒙版提示的图由视口出：overlay 只报「显示哪个局部调整的」（`showMask`），涂抹中这一笔要不要（临时）显示
     // 写在它交给预览区的放法里（`intent.mask`），预览区按它显示。这里看 overlay 报的这两样
-    testWidgets('开着：实时的蒙版提示逐帧显示；松手后照常显示', (tester) async {
+    testWithDir('开着：实时的蒙版提示逐帧显示；松手后照常显示', (tester) async {
       await open(tester);
       await tester.pumpWidget(_host(c));
       await tester.pump();
@@ -233,7 +240,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('关着、效果不是中性的：不显示，只看真实效果', (tester) async {
+    testWithDir('关着、效果不是中性的：不显示，只看真实效果', (tester) async {
       await open(tester);
       c.read(maskOverlayVisibleProvider.notifier).set(false);
       await tester.pumpWidget(_host(c));
@@ -247,7 +254,7 @@ void main() {
       expect(vp.maskShown, isNull);
     });
 
-    testWidgets('关着、效果是中性的：涂抹期间临时显示，松手后收起', (tester) async {
+    testWithDir('关着、效果是中性的：涂抹期间临时显示，松手后收起', (tester) async {
       await open(tester, params: const {});
       c.read(maskOverlayVisibleProvider.notifier).set(false);
       await tester.pumpWidget(_host(c));
@@ -270,7 +277,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('别的局部调整、收起来：报的跟着变', (tester) async {
+    testWithDir('别的局部调整、收起来：报的跟着变', (tester) async {
       await open(tester);
       await tester.pumpWidget(_host(c));
       await tester.pump();
@@ -288,7 +295,7 @@ void main() {
     });
   });
 
-  testWidgets('④ 提前备：指着哪里报给预览区；选中的组件、开关变了重新报；点选工具、卸载时收回', (tester) async {
+  testWithDir('④ 提前备：指着哪里报给预览区；选中的组件、开关变了重新报；点选工具、卸载时收回', (tester) async {
     await open(tester);
     final show = ValueNotifier(true);
     await tester.pumpWidget(_host(c, show: show));
@@ -334,7 +341,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑤ 放弃 → liveCancel，不提交；画到一半被卸载 → 认定了的照样 liveCommit + 提交', (tester) async {
+  testWithDir('⑤ 放弃 → liveCancel，不提交；画到一半被卸载 → 认定了的照样 liveCommit + 提交', (tester) async {
     await open(tester);
     final show = ValueNotifier(true);
     await tester.pumpWidget(_host(c, show: show));
@@ -369,7 +376,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑥ 预设画笔（减淡）：涂抹中用的放法和提交的是同一个，新建的局部调整 id 相同', (tester) async {
+  testWithDir('⑥ 预设画笔（减淡）：涂抹中用的放法和提交的是同一个，新建的局部调整 id 相同', (tester) async {
     await open(tester, select: false);
     await tester.pumpWidget(
       _host(
@@ -409,7 +416,7 @@ void main() {
   });
 
   for (final visible in [false, true]) {
-    testWidgets('⑥′ 预设画笔的强度拖到 0（新建的局部调整效果是中性的）：开关${visible ? '开着' : '关着'}，这一笔都有蒙版提示；松手后按开关', (tester) async {
+    testWithDir('⑥′ 预设画笔的强度拖到 0（新建的局部调整效果是中性的）：开关${visible ? '开着' : '关着'}，这一笔都有蒙版提示；松手后按开关', (tester) async {
       await open(tester, select: false);
       c.read(maskOverlayVisibleProvider.notifier).set(visible);
       final st = c.read(presetBrushProvider);
@@ -449,7 +456,7 @@ void main() {
     });
   }
 
-  testWidgets('⑦ 提交被拒绝（文档没有变）：liveCancelCommitted', (tester) async {
+  testWithDir('⑦ 提交被拒绝（文档没有变）：liveCancelCommitted', (tester) async {
     await open(tester);
     await tester.pumpWidget(_host(c));
     await tester.pump();
@@ -463,7 +470,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑧ 笔迹的几何（7b 第四段）：经过的点 = 采样器的显示坐标；宽度 = 落笔处笔在屏幕上的直径（缩放 1 倍、8 倍，透视、镜头）', (tester) async {
+  testWithDir('⑧ 笔迹的几何（7b 第四段）：经过的点 = 采样器的显示坐标；宽度 = 落笔处笔在屏幕上的直径（缩放 1 倍、8 倍，透视、镜头）', (tester) async {
     const persp = DocumentGeometry(perspective: PerspectiveParams(topLeftX: 0.18, topRightX: -0.18));
     const lens = DocumentGeometry(lens: LensCorrectionParams(enabled: true, distortionEnabled: true, distortionK1: -0.08));
     for (final (name, geometry, zoom) in [

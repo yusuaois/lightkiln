@@ -24,6 +24,8 @@ import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 
+import 'helpers/temp_dir.dart';
+
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
 const _localId = NodeId('l_brush');
@@ -31,6 +33,12 @@ const _localId = NodeId('l_brush');
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
@@ -89,7 +97,7 @@ void main() {
     }
 
     group(name, () {
-      testWidgets('① 笔悬停之后不再有事件：150 ms 后光标消失', (tester) async {
+      testWithDir('① 笔悬停之后不再有事件：150 ms 后光标消失', (tester) async {
         await pump(tester);
         final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
         await pen.addPointer(location: const Offset(60, 60));
@@ -107,7 +115,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
       });
 
-      testWidgets('② 笔的悬停事件一直在来：光标一直在', (tester) async {
+      testWithDir('② 笔的悬停事件一直在来：光标一直在', (tester) async {
         await pump(tester);
         final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
         await pen.addPointer(location: const Offset(60, 60));
@@ -121,7 +129,7 @@ void main() {
         expect(cursorOf(tester), isNull);
       });
 
-      testWidgets('③ 鼠标悬停之后不动：光标一直在', (tester) async {
+      testWithDir('③ 鼠标悬停之后不动：光标一直在', (tester) async {
         await pump(tester);
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: const Offset(60, 60));
@@ -141,7 +149,7 @@ void main() {
         expect(cursorOf(tester), const Offset(140, 120));
       });
 
-      testWidgets('④ 笔按着不动：光标不消失；抬起之后没有事件，150 ms 后消失', (tester) async {
+      testWithDir('④ 笔按着不动：光标不消失；抬起之后没有事件，150 ms 后消失', (tester) async {
         await pump(tester);
         final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
         await pen.down(const Offset(100, 150), timeStamp: const Duration(milliseconds: 1000));
@@ -160,7 +168,7 @@ void main() {
       });
 
       if (stylusMode) {
-        testWidgets('⑤ 手指按下、拖动：不出光标（手指不进 overlay）；之后笔悬停照常', (tester) async {
+        testWithDir('⑤ 手指按下、拖动：不出光标（手指不进 overlay）；之后笔悬停照常', (tester) async {
           await pump(tester);
           final finger = await tester.startGesture(const Offset(100, 150), kind: PointerDeviceKind.touch);
           await tester.pump();

@@ -28,6 +28,8 @@ import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 import 'package:e4pix/widgets/develop/tracked_slider.dart';
 import 'package:e4pix/widgets/preview/crop_overlay.dart';
 
+import 'helpers/temp_dir.dart';
+
 /// overlay 的显示尺寸，与源图同比例：显示坐标 × 2 = C 坐标（没有几何）
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
@@ -35,6 +37,12 @@ const _grid = SourceInfo(800, 600);
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
 
   setUp(() async {
     // 自动保存开着：要看到修改真的写到了磁盘
@@ -126,7 +134,7 @@ void main() {
     );
   }
 
-  testWidgets('滑块：拖动中被移出控件树，标志复位、修改进历史并保存', (tester) async {
+  testWithDir('滑块：拖动中被移出控件树，标志复位、修改进历史并保存', (tester) async {
     final path = await open(tester, 'a.jpg');
     final show = ValueNotifier(true);
     await tester.pumpWidget(
@@ -169,7 +177,7 @@ void main() {
     expect(st().history, hasLength(2));
   });
 
-  testWidgets('滑块：正常松手仍然只提交一次', (tester) async {
+  testWithDir('滑块：正常松手仍然只提交一次', (tester) async {
     await open(tester, 'a.jpg');
     final show = ValueNotifier(true);
     await tester.pumpWidget(
@@ -203,7 +211,7 @@ void main() {
     await tester.runAsync(() => c.read(sidecarSyncProvider.notifier).settle());
   });
 
-  testWidgets('渐变手柄：拖动中 overlay 被移出控件树，标志复位、修改进历史并保存', (tester) async {
+  testWithDir('渐变手柄：拖动中 overlay 被移出控件树，标志复位、修改进历史并保存', (tester) async {
     const localId = NodeId('l_grad');
     const compId = NodeId('c_grad');
     final base = EditDocument(
@@ -250,7 +258,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('裁剪框：拖动中 overlay 被移出控件树，标志复位，之后的修改照常提交', (tester) async {
+  testWithDir('裁剪框：拖动中 overlay 被移出控件树，标志复位，之后的修改照常提交', (tester) async {
     final path = await open(tester, 'a.jpg');
     final show = ValueNotifier(true);
     await tester.pumpWidget(host(show, const CropOverlay(imageDisplaySize: _size)));
@@ -278,7 +286,7 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('曲线：拖动中面板被移出控件树，事务提交、修改进历史并保存', (tester) async {
+  testWithDir('曲线：拖动中面板被移出控件树，事务提交、修改进历史并保存', (tester) async {
     final path = await open(tester, 'a.jpg');
     final show = ValueNotifier(true);
     await tester.pumpWidget(host(show, const CurveSection()));
@@ -316,7 +324,7 @@ void main() {
 
   group('保险', () {
     for (final state in [AppLifecycleState.paused, AppLifecycleState.detached]) {
-      testWidgets('应用进后台（${state.name}）：开着的事务先提交，标志复位', (tester) async {
+      testWithDir('应用进后台（${state.name}）：开着的事务先提交，标志复位', (tester) async {
         final path = await open(tester, 'a.jpg');
         await tester.pumpWidget(
           UncontrolledProviderScope(
@@ -351,7 +359,7 @@ void main() {
       });
     }
 
-    testWidgets('事务开着时切图：修改提交到原来那张图上并保存，新图不带着事务', (tester) async {
+    testWithDir('事务开着时切图：修改提交到原来那张图上并保存，新图不带着事务', (tester) async {
       // 一起导入：导入会选中新导入的第一张（a）
       final a = p.join(dir.path, 'a.jpg'), bPath = p.join(dir.path, 'b.jpg');
       await tester.runAsync(() async {

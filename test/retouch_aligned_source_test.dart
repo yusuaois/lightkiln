@@ -28,6 +28,8 @@ import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 
+import 'helpers/temp_dir.dart';
+
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
 
@@ -65,6 +67,12 @@ Future<void> _tap(WidgetTester tester, Offset at) async {
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
@@ -109,7 +117,7 @@ void main() {
           as RetouchOverlayPainter;
 
   for (final tool in [RetouchToolKind.clone, RetouchToolKind.heal]) {
-    testWidgets('${tool.name}：取样后每一笔都用第一笔定下的偏移，取样点跟着光标走', (tester) async {
+    testWithDir('${tool.name}：取样后每一笔都用第一笔定下的偏移，取样点跟着光标走', (tester) async {
       await open(tester);
       await tester.pumpWidget(_host(c, RetouchOverlay(imageDisplaySize: _size, tool: tool)));
 
@@ -155,7 +163,7 @@ void main() {
   // 对齐偏移存在 C 里：画面上的取样点 = 「光标的 C 坐标 + 偏移」映回屏幕。有透视校正时屏幕上的偏移随位置变，
   // 涂抹中按「光标 + 落笔时的屏幕偏移」画的话，十字指的不是真正取样的地方，松手时跳一下（7c 手测时看到的）
   for (final tool in [RetouchToolKind.clone, RetouchToolKind.heal]) {
-    testWidgets('${tool.name}：带透视的文档上，涂抹中取样十字 = 光标的 C 坐标 + 偏移映回屏幕，松手时不跳', (tester) async {
+    testWithDir('${tool.name}：带透视的文档上，涂抹中取样十字 = 光标的 C 坐标 + 偏移映回屏幕，松手时不跳', (tester) async {
       await open(tester);
       const doc = EditDocument(
         source: _grid,
@@ -204,7 +212,7 @@ void main() {
     });
   }
 
-  testWidgets('从修复切到污点修复、历史画笔：取样十字不再显示；切回仿制时照常显示', (tester) async {
+  testWithDir('从修复切到污点修复、历史画笔：取样十字不再显示；切回仿制时照常显示', (tester) async {
     await open(tester);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(300, 200));
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);

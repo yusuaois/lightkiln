@@ -25,6 +25,8 @@ import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 import 'package:e4pix/widgets/preview/preview_area.dart';
 
+import '../helpers/temp_dir.dart';
+
 const _grid = SourceInfo(800, 600);
 
 /// 视口比画面高：画面上下各留 50（画面居中）。适应窗口时屏幕坐标 (x, y) = 显示坐标 (x, y + 50)，C = 显示 × 2
@@ -43,6 +45,12 @@ const _gradEnd = Vec2(600, 400);
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
   late int previewTaps;
 
   setUp(() async {
@@ -154,7 +162,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  testWidgets('① 局部画笔、笔模式开：手指单指平移、双指缩放，都不留笔画；笔落下即画；鼠标照常画', (tester) async {
+  testWithDir('① 局部画笔、笔模式开：手指单指平移、双指缩放，都不留笔画；笔落下即画；鼠标照常画', (tester) async {
     await open(tester, stylus: true);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
@@ -191,7 +199,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('② 笔模式开、画笔工具激活、放大后手指双击：复位成适应窗口，不留点', (tester) async {
+  testWithDir('② 笔模式开、画笔工具激活、放大后手指双击：复位成适应窗口，不留点', (tester) async {
     await open(tester, stylus: true);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
@@ -205,7 +213,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('② 对照：笔模式关时放大后手指双击是两个点（预览区收不到双击）', (tester) async {
+  testWithDir('② 对照：笔模式关时放大后手指双击是两个点（预览区收不到双击）', (tester) async {
     await open(tester, stylus: false);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
@@ -217,7 +225,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('③ 渐变手柄、笔模式开：手指拖不动手柄、点空白处不取消选中；笔照常拖手柄、点空白处取消选中', (tester) async {
+  testWithDir('③ 渐变手柄、笔模式开：手指拖不动手柄、点空白处不取消选中；笔照常拖手柄、点空白处取消选中', (tester) async {
     await open(tester, stylus: true);
     c.read(selectedLocalIdProvider.notifier).set(_gradLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
@@ -245,7 +253,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('④ 仿制、笔模式开：手指点一下不取样、拖动不画；笔点一下取样、再画是一笔', (tester) async {
+  testWithDir('④ 仿制、笔模式开：手指点一下不取样、拖动不画；笔点一下取样、再画是一笔', (tester) async {
     await open(tester, stylus: true);
     c.read(developToolProvider.notifier).set(DevelopTool.spotRemove);
     await tester.pumpWidget(host(const RetouchOverlay(imageDisplaySize: _display, tool: RetouchToolKind.clone)));
@@ -276,7 +284,7 @@ void main() {
     return pen;
   }
 
-  testWidgets('⑤ 先落的手掌：笔的事件来了，变换退回手掌落下之前、平移缩放停掉；手掌抬起、300 ms 没有笔的事件之后恢复', (tester) async {
+  testWithDir('⑤ 先落的手掌：笔的事件来了，变换退回手掌落下之前、平移缩放停掉；手掌抬起、300 ms 没有笔的事件之后恢复', (tester) async {
     await open(tester, stylus: true);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
@@ -320,7 +328,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑤ 补：两点的手掌带着缩放、笔落下就画：缩放退回，笔照常画一笔；手掌还按着时一直停着', (tester) async {
+  testWithDir('⑤ 补：两点的手掌带着缩放、笔落下就画：缩放退回，笔照常画一笔；手掌还按着时一直停着', (tester) async {
     await open(tester, stylus: true);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
@@ -347,7 +355,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑤ 补：笔模式关、或者没有画笔工具时不处理手掌（照旧）', (tester) async {
+  testWithDir('⑤ 补：笔模式关、或者没有画笔工具时不处理手掌（照旧）', (tester) async {
     // 笔模式关、局部画笔：两指缩放之后笔悬停，缩放留着
     await open(tester, stylus: false);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
@@ -390,7 +398,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑥ 笔模式开、画笔工具激活、适应窗口：手指单击不进全屏；手掌先落、笔悬停、手掌抬起之后也不进', (tester) async {
+  testWithDir('⑥ 笔模式开、画笔工具激活、适应窗口：手指单击不进全屏；手掌先落、笔悬停、手掌抬起之后也不进', (tester) async {
     await open(tester, stylus: true);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
@@ -420,7 +428,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑥ 对照：没有画笔工具时手指单击照旧进全屏；笔模式关、画笔工具激活时单击是一个点', (tester) async {
+  testWithDir('⑥ 对照：没有画笔工具时手指单击照旧进全屏；笔模式关、画笔工具激活时单击是一个点', (tester) async {
     await open(tester, stylus: true);
     await tester.pumpWidget(host(const SizedBox.expand()));
     await tester.pump();

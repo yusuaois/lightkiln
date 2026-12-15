@@ -27,6 +27,8 @@ import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
 
+import 'helpers/temp_dir.dart';
+
 /// overlay 的显示尺寸，与源图同比例：显示坐标 × 2 = C 坐标（没有几何）
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
@@ -70,6 +72,12 @@ Widget _host(ProviderContainer c, Widget overlay) => UncontrolledProviderScope(
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
@@ -132,7 +140,7 @@ void main() {
         (doc().localById(localId)!.components.single as BrushComponent).strokes;
 
     for (final hold in [0, 150]) {
-      testWidgets('落下后${hold == 0 ? '立即' : '停 $hold ms 再'}移动：一笔从落点开始', (tester) async {
+      testWithDir('落下后${hold == 0 ? '立即' : '停 $hold ms 再'}移动：一笔从落点开始', (tester) async {
         await open(tester, base);
         c.read(selectedLocalIdProvider.notifier).set(localId);
         await tester.pumpWidget(_host(c, const LocalMaskOverlay(imageDisplaySize: _size)));
@@ -145,7 +153,7 @@ void main() {
       });
     }
 
-    testWidgets('点一下也是一笔（一个点）', (tester) async {
+    testWithDir('点一下也是一笔（一个点）', (tester) async {
       await open(tester, base);
       c.read(selectedLocalIdProvider.notifier).set(localId);
       await tester.pumpWidget(_host(c, const LocalMaskOverlay(imageDisplaySize: _size)));
@@ -157,7 +165,7 @@ void main() {
     });
   });
 
-  testWidgets('减淡：第一笔新建减淡局部调整并带着这一笔（一步撤销）；第二笔加到同一项', (tester) async {
+  testWithDir('减淡：第一笔新建减淡局部调整并带着这一笔（一步撤销）；第二笔加到同一项', (tester) async {
     await open(tester, const EditDocument(source: _grid));
     await tester.pumpWidget(
       _host(
@@ -187,7 +195,7 @@ void main() {
   });
 
   group('仿制', () {
-    testWidgets('点击取样（onTapUp），之后快速拖动画一笔：偏移 = 源点 − 落点', (tester) async {
+    testWithDir('点击取样（onTapUp），之后快速拖动画一笔：偏移 = 源点 − 落点', (tester) async {
       await open(tester, const EditDocument(source: _grid));
       await tester.pumpWidget(
         _host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)),
@@ -205,7 +213,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('取样按钮打开时拖动只取样（取在落点），不画', (tester) async {
+    testWithDir('取样按钮打开时拖动只取样（取在落点），不画', (tester) async {
       await open(tester, const EditDocument(source: _grid));
       await tester.pumpWidget(
         _host(c, const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone)),

@@ -26,6 +26,8 @@ import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 import 'package:e4pix/widgets/preview/preview_area.dart';
 
+import '../helpers/temp_dir.dart';
+
 const _grid = SourceInfo(800, 600);
 
 /// 视口比画面高：画面上下各留 50（与真实的预览区一样，画面居中）
@@ -38,6 +40,12 @@ const _viewA = ('view', 'a.jpg', 800.0, 600.0);
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
@@ -163,7 +171,7 @@ void main() {
   // 默认的画笔大小：输出宽度的 3%
   const selected = 0.03 * 800;
 
-  testWidgets('放大到 3× 后换一张照片：屏幕是适应窗口，两个 provider 跟着复位；画的一笔是所选的大小', (tester) async {
+  testWithDir('放大到 3× 后换一张照片：屏幕是适应窗口，两个 provider 跟着复位；画的一笔是所选的大小', (tester) async {
     await open(tester);
     await tester.pumpWidget(host(imageKey: 'A', viewKey: _viewA));
     await tester.pump();
@@ -182,7 +190,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('同一张照片换了 uiImage（PPG → AHD）、控件换了位置（取色器、全屏）：缩放和平移保留', (tester) async {
+  testWithDir('同一张照片换了 uiImage（PPG → AHD）、控件换了位置（取色器、全屏）：缩放和平移保留', (tester) async {
     await open(tester);
     await tester.pumpWidget(host(imageKey: 'A-ppg', viewKey: _viewA));
     await tester.pump();
@@ -199,7 +207,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('控件没有重建、输出尺寸变了（提交裁剪）：复位并发布', (tester) async {
+  testWithDir('控件没有重建、输出尺寸变了（提交裁剪）：复位并发布', (tester) async {
     await open(tester);
     await tester.pumpWidget(host(imageKey: 'A', viewKey: _viewA));
     await tester.pump();
@@ -223,7 +231,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('视口大小变了（进出全屏）：倍率不变，视口正中仍是画面上的同一点，不出界', (tester) async {
+  testWithDir('视口大小变了（进出全屏）：倍率不变，视口正中仍是画面上的同一点，不出界', (tester) async {
     tester.view.physicalSize = const Size(1200, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

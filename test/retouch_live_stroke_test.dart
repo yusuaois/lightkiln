@@ -55,6 +55,7 @@ import 'package:e4pix/widgets/preview/live_trace_layer.dart';
 import 'helpers/doc_v2_samples.dart' show photoLikeSource;
 import 'helpers/fake_viewport.dart';
 import 'helpers/render_helpers.dart' show loadShaderRegistry;
+import 'helpers/temp_dir.dart';
 
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
@@ -87,6 +88,12 @@ Widget _host(ProviderContainer c, ValueNotifier<RetouchToolKind?> tool) => Uncon
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
   late FakeViewport vp;
 
   setUp(() async {
@@ -132,7 +139,7 @@ void main() {
     return g;
   }
 
-  testWidgets('⑧ 污点修复：松手之后 overlay 马上卸载，源点照样搜到、写回', (tester) async {
+  testWithDir('⑧ 污点修复：松手之后 overlay 马上卸载，源点照样搜到、写回', (tester) async {
     // 这一条要真的解析器、执行器和搜索：另建一个容器，给它源图和 shader
     late ShaderRegistry shaders;
     late ui.Image image;
@@ -181,7 +188,7 @@ void main() {
     expect(c.read(documentProvider).history.last.doc.retouchStrokes.single.data, doc().retouchStrokes.single.data);
   });
 
-  testWidgets('① 仿制：涂抹中交给预览区的每个版本与提交的是同一笔；先 liveCommit、再提交进文档；overlay 不画示意', (tester) async {
+  testWithDir('① 仿制：涂抹中交给预览区的每个版本与提交的是同一笔；先 liveCommit、再提交进文档；overlay 不画示意', (tester) async {
     await open(tester);
     c.read(retouchToolProvider.notifier)
       ..setBrush(RetouchToolKind.clone, const RetouchBrush(radius: 0.02, hardness: 0.8))
@@ -237,7 +244,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('② 提前备：对齐之后才报、之后每一笔同一个偏移；重新取样又不报；历史画笔选了源就报；修复不报；卸载时收回', (tester) async {
+  testWithDir('② 提前备：对齐之后才报、之后每一笔同一个偏移；重新取样又不报；历史画笔选了源就报；修复不报；卸载时收回', (tester) async {
     await open(tester);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
     final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.clone);
@@ -300,7 +307,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('③ 历史画笔：第一次用这个源时快照与这一笔一起写进文档；放法给出的就是提交的文档', (tester) async {
+  testWithDir('③ 历史画笔：第一次用这个源时快照与这一笔一起写进文档；放法给出的就是提交的文档', (tester) async {
     await open(tester);
     c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.5)));
     c.read(historyPanelProvider.notifier).selectBrushSource(0);
@@ -325,7 +332,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('④ 修复走实时会话（结果不逐帧：lags，带着估的外圈），对齐之后提前报；污点修复只出笔迹（traceOnly）、提交没有源点的一笔', (tester) async {
+  testWithDir('④ 修复走实时会话（结果不逐帧：lags，带着估的外圈），对齐之后提前报；污点修复只出笔迹（traceOnly）、提交没有源点的一笔', (tester) async {
     await open(tester);
     c.read(retouchToolProvider.notifier)
       ..setBrush(RetouchToolKind.heal, const RetouchBrush(radius: 0.02, hardness: 0.8))
@@ -384,7 +391,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑤ 放弃 → liveCancel、不提交；画到一半被卸载 / 换了工具：认定了的照样 liveCommit + 提交', (tester) async {
+  testWithDir('⑤ 放弃 → liveCancel、不提交；画到一半被卸载 / 换了工具：认定了的照样 liveCommit + 提交', (tester) async {
     await open(tester);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
     final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.clone);
@@ -444,7 +451,7 @@ void main() {
     expect(doc().retouchStrokes, hasLength(2));
   });
 
-  testWidgets('⑥ 半径按第一个点处的局部尺度（透视）：涂抹中每个版本的半径相同', (tester) async {
+  testWithDir('⑥ 半径按第一个点处的局部尺度（透视）：涂抹中每个版本的半径相同', (tester) async {
     const geometry = DocumentGeometry(perspective: PerspectiveParams(topLeftX: 0.12, topRightX: -0.12));
     await open(tester, geometry: geometry);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(500, 300));
@@ -474,7 +481,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑦ 只读：不走实时会话，什么都不提交', (tester) async {
+  testWithDir('⑦ 只读：不走实时会话，什么都不提交', (tester) async {
     await open(tester);
     // 文档的源图网格与这张图对不上：只读
     c.read(documentProvider.notifier).applyLoaded(const EditDocument(source: SourceInfo(1000, 600)));
@@ -493,7 +500,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('⑦ 补 落笔之后文档变成只读：拒绝提交的一笔不定对齐偏移、不挪取样点', (tester) async {
+  testWithDir('⑦ 补 落笔之后文档变成只读：拒绝提交的一笔不定对齐偏移、不挪取样点', (tester) async {
     await open(tester);
     c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
     final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.clone);
@@ -586,7 +593,7 @@ void main() {
     }
 
     for (final tool in RetouchToolKind.values) {
-      testWidgets(tool.name, (tester) async {
+      testWithDir(tool.name, (tester) async {
         await open(tester, geometry: lens);
         final notifier = c.read(retouchToolProvider.notifier);
         notifier.setBrush(tool, const RetouchBrush(radius: 0.02, hardness: 0.75));
@@ -677,7 +684,7 @@ void main() {
       });
     }
 
-    testWidgets('整笔都在定义域之外：不开、不提交；走进来之后放弃：liveCancel、不提交', (tester) async {
+    testWithDir('整笔都在定义域之外：不开、不提交；走进来之后放弃：liveCancel、不提交', (tester) async {
       await open(tester, geometry: lens);
       c.read(retouchToolProvider.notifier).setSource(const Vec2(560, 380));
       final toolN = ValueNotifier<RetouchToolKind?>(RetouchToolKind.clone);

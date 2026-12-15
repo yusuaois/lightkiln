@@ -35,6 +35,8 @@ import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 
+import 'helpers/temp_dir.dart';
+
 /// overlay 的显示尺寸，与源图同比例：显示坐标 × 2 = C 坐标（没有几何）
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
@@ -52,6 +54,12 @@ class _ViewerLog {
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
@@ -168,7 +176,7 @@ void main() {
       return log;
     }
 
-    testWidgets('① 手指：第一个点是落点，点数等于事件数，dt 来自时间戳，压力写 1', (tester) async {
+    testWithDir('① 手指：第一个点是落点，点数等于事件数，dt 来自时间戳，压力写 1', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester);
       await g.up(timeStamp: const Duration(milliseconds: 1100));
@@ -181,7 +189,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('① 没过拖动阈值就抬起：仍然是一笔，开头的点都在', (tester) async {
+    testWithDir('① 没过拖动阈值就抬起：仍然是一笔，开头的点都在', (tester) async {
       await pumpOverlay(tester);
       // 3 次 × 5 px = 15 px，没到 36
       final g = await begin(tester, moves: 3);
@@ -193,7 +201,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('⑧ 离开应用：按已有的点提交；回来之后这个指针再动不接着画；先取消后离开也提交', (tester) async {
+    testWithDir('⑧ 离开应用：按已有的点提交；回来之后这个指针再动不接着画；先取消后离开也提交', (tester) async {
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       await pumpOverlay(tester);
       final g = await begin(tester, moves: 10);
@@ -222,7 +230,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('⑥ 手写笔：落下即画；点里是归一化的原始压力，压力映射 none', (tester) async {
+    testWithDir('⑥ 手写笔：落下即画；点里是归一化的原始压力，压力映射 none', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 3);
       await g.down(_down, timeStamp: const Duration(milliseconds: 500));
@@ -265,7 +273,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('② 认定之后第二根手指落下：不提交半笔，这一笔继续，抬起时是完整的一笔', (tester) async {
+    testWithDir('② 认定之后第二根手指落下：不提交半笔，这一笔继续，抬起时是完整的一笔', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester, moves: 10); // 路程 50 > 36：认定
       final g2 = await tester.startGesture(const Offset(300, 200), kind: PointerDeviceKind.touch, pointer: 2);
@@ -289,7 +297,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('③ 认定之前第二根手指落下：这一笔丢弃，交给缩放，文档里没有笔画', (tester) async {
+    testWithDir('③ 认定之前第二根手指落下：这一笔丢弃，交给缩放，文档里没有笔画', (tester) async {
       final log = await pumpOverlay(tester);
       final before = c.read(documentProvider).history.length;
       final g = await begin(tester, moves: 2); // 路程 10 < 36：待定
@@ -310,7 +318,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('④ 指针被取消：不提交', (tester) async {
+    testWithDir('④ 指针被取消：不提交', (tester) async {
       await pumpOverlay(tester);
       final g = await begin(tester, moves: 10);
       await g.cancel();
@@ -325,7 +333,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('⑤ 画到一半 overlay 被卸载：认定了的一笔提交（到卸载那一刻为止）', (tester) async {
+    testWithDir('⑤ 画到一半 overlay 被卸载：认定了的一笔提交（到卸载那一刻为止）', (tester) async {
       final show = ValueNotifier(true);
       await pumpOverlay(tester, show: show);
       final before = c.read(documentProvider).history.length;
@@ -347,7 +355,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('⑤ 还没认定时 overlay 被卸载：不提交', (tester) async {
+    testWithDir('⑤ 还没认定时 overlay 被卸载：不提交', (tester) async {
       final show = ValueNotifier(true);
       await pumpOverlay(tester, show: show);
       final g = await begin(tester, moves: 2);
@@ -377,7 +385,7 @@ void main() {
     // 留着的（这里没有渲染，画面上的文档一直不包含它们）
     List<LiveTrace> traces() => c.read(viewportRenderProvider).liveTraces;
 
-    testWidgets('① 第一个点是落点，点数等于事件数，dt 来自时间戳；偏移 = 源点 − 落点', (tester) async {
+    testWithDir('① 第一个点是落点，点数等于事件数，dt 来自时间戳；偏移 = 源点 − 落点', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester);
       expect(traces().single.points, hasLength(11));
@@ -392,7 +400,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('① 点一下：一笔，一个点（落点）', (tester) async {
+    testWithDir('① 点一下：一笔，一个点（落点）', (tester) async {
       await pumpOverlay(tester);
       final g = await tester.createGesture(kind: PointerDeviceKind.touch);
       await g.down(_down);
@@ -405,7 +413,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('② 认定之后第二根手指落下：这一笔继续；③ 认定之前：丢弃、缩放', (tester) async {
+    testWithDir('② 认定之后第二根手指落下：这一笔继续；③ 认定之前：丢弃、缩放', (tester) async {
       final log = await pumpOverlay(tester);
       final g = await begin(tester, moves: 10);
       final g2 = await tester.startGesture(const Offset(300, 200), kind: PointerDeviceKind.touch, pointer: 2);
@@ -443,7 +451,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('④ 指针被取消：不提交；⑤ 画到一半被卸载：认定了的提交', (tester) async {
+    testWithDir('④ 指针被取消：不提交；⑤ 画到一半被卸载：认定了的提交', (tester) async {
       final show = ValueNotifier(true);
       await pumpOverlay(tester, show: show);
       final g = await begin(tester, moves: 10);
@@ -465,7 +473,7 @@ void main() {
       expect(doc().retouchStrokes, hasLength(1));
     });
 
-    testWidgets('⑥ 取样也走同一套：点一下取在抬起处；认定之前第二根手指 → 不取样', (tester) async {
+    testWithDir('⑥ 取样也走同一套：点一下取在抬起处；认定之前第二根手指 → 不取样', (tester) async {
       final log = await pumpOverlay(tester, withSource: false);
       // 没有源点：这一下是取样。先落下、动一点（没过阈值），第二根手指落下 → 放弃
       final g = await begin(tester, moves: 2);
@@ -489,7 +497,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('⑧ 离开应用：按已有的点提交；回来之后这个指针再动不接着画；先取消后离开也提交', (tester) async {
+    testWithDir('⑧ 离开应用：按已有的点提交；回来之后这个指针再动不接着画；先取消后离开也提交', (tester) async {
       addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       await pumpOverlay(tester);
       final g = await begin(tester, moves: 10);
@@ -517,7 +525,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('⑦ 从几何定义域之外落笔（强桶形校正下空的角）：笔迹从第一个落进来的点开始；松手后留着的笔迹跟着这一笔走', (tester) async {
+    testWithDir('⑦ 从几何定义域之外落笔（强桶形校正下空的角）：笔迹从第一个落进来的点开始；松手后留着的笔迹跟着这一笔走', (tester) async {
       // 强桶形校正：输出的四个角没有原像，从左上角沿对角线往里走
       const geometry = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
       await open(tester, const EditDocument(source: _grid, geometry: geometry));

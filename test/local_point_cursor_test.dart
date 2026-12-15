@@ -16,6 +16,8 @@ import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 
+import 'helpers/temp_dir.dart';
+
 const _size = Size(400, 300);
 const _grid = SourceInfo(800, 600);
 const _localId = NodeId('l_brush');
@@ -23,6 +25,12 @@ const _localId = NodeId('l_brush');
 void main() {
   late ProviderContainer c;
   late Directory dir;
+
+  /// 测试的最后（还在假时钟区里）删掉临时目录（[deleteTempDirIn]）
+  void testWithDir(String description, WidgetTesterCallback body) => testWidgets(description, (tester) async {
+    await body(tester);
+    await deleteTempDirIn(tester, dir);
+  });
 
   setUp(() {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
@@ -45,7 +53,7 @@ void main() {
     });
   });
 
-  testWidgets('画笔是圆圈，智能选区 / 主体是十字准星', (tester) async {
+  testWithDir('画笔是圆圈，智能选区 / 主体是十字准星', (tester) async {
     await tester.runAsync(() async {
       final path = p.join(dir.path, 'a.jpg');
       File(path).writeAsBytesSync([0, 1, 2, 3]);
