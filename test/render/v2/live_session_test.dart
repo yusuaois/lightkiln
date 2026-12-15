@@ -2956,6 +2956,133 @@ void main() {
         expect(DocRenderExecutor.debugLiveSessions, 0);
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
+
+    // 上一笔松手之后覆盖率还在存回去（`LivePromotion.coverageStored`）：下一笔的会话不等它——手头是落笔前的那一版，
+    // 差着的那一笔每帧接着画上去
+    for (final whole in [false, true]) {
+      test('上一笔的覆盖率还在存回去时开下一笔的会话（${whole ? '基层 L1' : 'tile L0'}）：不等它就备好，每帧 ≡ 冷渲染；'
+          '存完之后换成画全的那一块', () async {
+        final gates = [Completer<void>(), Completer<void>()];
+        var stores = 0;
+        LiveSession.debugBeforeStore = () => gates[stores++].future;
+        addTearDown(() {
+          LiveSession.debugBeforeStore = null;
+          for (final g in gates) {
+            if (!g.isCompleted) g.complete();
+          }
+        });
+        final lod = whole ? 1 : 0;
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final base = docs['locals']!;
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+        final screen = _Screen({});
+        // 画面换成 [d] 带缓存渲染出来的各个目标
+        Future<void> showDoc(EditDocument d) async {
+          screen.dispose();
+          screen.targets.clear();
+          if (whole) {
+            screen.targets[layer.bounds] = (await ex.render(req(d, lod))).image;
+          } else {
+            final tiles = await tilesOf(ex, d, lod, layer.tiles);
+            for (final e in tiles.entries) {
+              screen.targets[layer.rectOf(e.key)] = e.value.image;
+            }
+          }
+        }
+
+        final sessions = <LiveSession>[];
+        Future<LiveSession> begin(EditDocument d) async {
+          final s = await ex.beginLive(
+            req(d, lod),
+            apply: _into(),
+            targets: [for (final e in screen.targets.entries) LiveTarget(e.key, image: e.value)],
+          );
+          sessions.add(s);
+          return s;
+        }
+
+        // 画到 [stroke] 的前几个点：每一帧都是真实结果、≡ 冷渲染
+        Future<void> frames(LiveSession s, EditDocument on, Stroke stroke, List<int> counts, String where) async {
+          for (final n in counts) {
+            final o = await s.update(_prefix(stroke, n));
+            expect(o?.pending ?? false, isFalse, reason: '$where，前 $n 个点：应当是真实结果');
+            screen.show(o);
+            expectSame(
+              await screen.pixels(),
+              await cold(_into()(on, _prefix(stroke, n)), lod, screen.targets.keys),
+              '$where，前 $n 个点',
+            );
+          }
+        }
+
+        Future<void> sameAsFull(LiveSession s, String where) async {
+          final c = await s.debugCompareWithFull();
+          expect(c, isNotNull, reason: '$where：手头没有已提交的覆盖率');
+          expect(c!.differing, 0, reason: '$where：手头的那一块 ${c.valid}（接上差着的笔画）与从头画的不同');
+        }
+
+        try {
+          await showDoc(base);
+          await ex.prewarmCoverage(req(base, lod), layer.tiles, _local);
+          // 第一笔：照常画完、松手，存回去的那一段停住
+          final s1 = _walk(91, Vec2(cx - 70, cy - 10), points: 40).copyWith(id: const NodeId('s_behind_1'));
+          final a = await begin(base);
+          expect(a.readyToStart, isTrue, reason: '第一笔：已提交的覆盖率备过');
+          expect(a.debugBaseBehind, 0);
+          await frames(a, base, s1, const [1, 20, 40], '第一笔');
+          final f1 = _committed(s1);
+          final promo1 = await a.commit(f1);
+          final stored1 = promo1.coverageStored;
+          promo1.dispose();
+          final d1 = _into()(base, f1);
+          await showDoc(d1);
+
+          // 第二笔的会话：缓存里只有差着第一笔的那一块
+          final s2 = _walk(92, Vec2(cx - 20, cy + 15), points: 40).copyWith(id: const NodeId('s_behind_2'));
+          final b = await begin(d1);
+          expect(stores, 1, reason: '第一笔存回去的那一段应当停在测试的闸上');
+          expect(b.readyToStart, isTrue, reason: '上一笔的覆盖率还在存回去：下一笔应当不等它就备好');
+          expect(b.debugBaseBehind, 1, reason: '手头的那一块差着上一笔');
+          await sameAsFull(b, '第二笔落笔前');
+          await frames(b, d1, s2, const [1, 15], '第二笔（上一笔还在存）');
+          // 画到一半上一笔存完了：这一笔接着用手头的那一块
+          gates[0].complete();
+          await stored1;
+          expect(b.debugBaseBehind, 1);
+          await frames(b, d1, s2, const [28, 40], '第二笔（上一笔存完之后）');
+          expect(b.debugPendingFrames, 0);
+          expect(b.debugTipBlocks, 0, reason: '第二笔不该现备覆盖率');
+          final f2 = _committed(s2);
+          final promo2 = await b.commit(f2);
+          final stored2 = promo2.coverageStored;
+          promo2.dispose();
+          final d2 = _into()(d1, f2);
+          await showDoc(d2);
+
+          // 第三笔的会话开在第二笔存回去的途中；存完之后、落笔之前换成画全的那一块
+          final c = await begin(d2);
+          expect(stores, 2);
+          expect(c.readyToStart, isTrue, reason: '第二笔的覆盖率还在存回去：第三笔应当不等它就备好');
+          expect(c.debugBaseBehind, 1);
+          gates[1].complete();
+          await stored2;
+          expect(c.readyToStart, isTrue);
+          expect(c.debugBaseBehind, 0, reason: '存完之后、落笔之前应当换成画全的那一块');
+          await sameAsFull(c, '两笔存回去之后');
+          final s3 = _walk(93, Vec2(cx - 50, cy + 5), points: 24).copyWith(id: const NodeId('s_behind_3'));
+          await frames(c, d2, s3, const [1, 24], '第三笔');
+          expect(c.debugTipBlocks, 0, reason: '第三笔不该现备覆盖率');
+        } finally {
+          for (final s in sessions) {
+            s.cancel();
+          }
+          screen.dispose();
+          cache.clear();
+        }
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+      }, timeout: const Timeout(Duration(minutes: 20)));
+    }
   });
 
   test('透视文档的 PerspectiveParams 在样例里（核对用到的几何确实不是恒等）', () {

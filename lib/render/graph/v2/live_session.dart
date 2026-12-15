@@ -21,8 +21,9 @@ class LiveTarget {
   const LiveTarget(this.rect, {this.image, this.key});
 }
 
-/// 已提交的覆盖率的一块（[LiveSession._baseCov]）
-typedef _CovBase = ({ui.Image image, TileRect rect, TileRect valid});
+/// 已提交的覆盖率的一块（[LiveSession._baseCov]）。`tail`：已提交、这张图里还没有的末尾几笔（松手之后还在存回去的），
+/// 每帧在图上先接着画它们
+typedef _CovBase = ({ui.Image image, TileRect rect, TileRect valid, List<Stroke> tail});
 
 /// 一块补丁：输出层里 [rect] 那一块的新内容（[image] 就那么大）
 class _LivePatch {
@@ -1118,12 +1119,11 @@ final class LiveSession {
     if (_preparing != null || _unpinned) return false;
     final comp = _baseComp;
     if (_liveNode == null || comp == null || comp.strokes.isEmpty) return true;
-    if (_storing[_ex] != null) return false;
     final need = _prepareRegion(stroke);
     if (need == null) return true;
     final have = _baseCov;
     if (have != null && have.valid.contains(need)) return true;
-    final got = _cachedCoverage(_base.run, comp, need);
+    final got = _cachedCoverage(_base.run, comp, need, behind: _behindNow);
     if (got == null) return false;
     have?.image.dispose();
     _baseCov = got;
@@ -1509,7 +1509,7 @@ final class LiveSession {
     }
     final cov = await _ex._raster.rasterize(
       run.canonFrame,
-      [stroke],
+      [...?base?.tail, stroke],
       base: base?.image,
       baseOrigin: base == null ? null : ui.Offset(base.rect.left.toDouble(), base.rect.top.toDouble()),
       region: abs.toRect(),
@@ -1536,8 +1536,10 @@ final class LiveSession {
 
   /// 缓存里组件 [c] 包住 [need]（规范层像素网格上）的已提交覆盖率：一块包住 [need]、它画过的笔画里碰到它整块的
   /// 那些正好是现在碰到它的那些（在它的**整个**矩形上核对：之后的帧只要落在它里面就接着用）。只查表，不光栅化；
-  /// 有几块时取最大的。没有时为 null
-  static _CovBase? _cachedCoverage(_Run run, BrushComponent c, TileRect need) {
+  /// 有几块时取最大的。没有时为 null。
+  ///
+  /// [behind] > 0：没有画全的时，只差现在的末尾至多这么几笔的那一块也算（差的那几笔在 `tail` 里，差得少的优先）
+  static _CovBase? _cachedCoverage(_Run run, BrushComponent c, TileRect need, {int behind = 0}) {
     final cache = run.cache;
     if (cache == null || !run.checkpoints) return null;
     final frameKey = contentKey(['covFrame', ...TileKeyer.frameKeyOf(run.canonFrame)]);
@@ -1545,6 +1547,8 @@ final class LiveSession {
       for (final e in cache.coverageRegions(frameKey, DocRenderExecutor.coverageLineage(c)))
         if (e.rect.contains(need)) e,
     ]..sort((a, b) => b.rect.area.compareTo(a.rect.area));
+    CoverageRegion? short;
+    var shortTail = const <Stroke>[];
     for (final e in found) {
       final q = run._strokeQueryRect(e.rect);
       bool touches(Stroke s) {
@@ -1554,17 +1558,35 @@ final class LiveSession {
 
       final now = [for (final s in run._strokesIn(c, e.rect)) if (touches(s)) s];
       final had = [for (final s in e.strokes) if (touches(s)) s];
-      if (had.length != now.length) continue;
+      final missing = now.length - had.length;
+      if (missing < 0 || missing > behind) continue;
       var same = true;
       for (var i = 0; i < had.length && same; i++) {
         same = identical(had[i], now[i]) || had[i].fp == now[i].fp;
       }
       if (!same) continue;
+      if (missing > 0) {
+        if (short == null || missing < shortTail.length) {
+          short = e;
+          shortTail = now.sublist(had.length);
+        }
+        continue;
+      }
       final img = cache.get(CacheKind.coverage, e.key);
-      if (img != null) return (image: img, rect: e.rect, valid: e.rect);
+      if (img != null) return (image: img, rect: e.rect, valid: e.rect, tail: const []);
+    }
+    if (short != null) {
+      final img = cache.get(CacheKind.coverage, short.key);
+      if (img != null) return (image: img, rect: short.rect, valid: short.rect, tail: shortTail);
     }
     return null;
   }
+
+  /// 上一笔松手之后覆盖率还在存回去时，下一笔的会话手头的那一块可以差着几笔（[_CovBase] 的 `tail`）
+  static const kMaxBehind = 1;
+
+  /// 这一刻取已提交的覆盖率时可以差几笔：有覆盖率还在存回去时 [kMaxBehind]，否则只要画全的
+  int get _behindNow => _storing[_ex] == null ? 0 : kMaxBehind;
 
   /// 松手时存回去的覆盖率还在画的（[commit] 的 `coverageStored`）：下一笔要现备一块之前先等它（多半就是要的那一块，
   /// 只差上一笔）。按执行器记
@@ -1594,7 +1616,7 @@ final class LiveSession {
         r.image.dispose();
         throw const DocRenderCancelled();
       }
-      got = (image: r.image, rect: r.rect, valid: block);
+      got = (image: r.image, rect: r.rect, valid: block, tail: const []);
       debugTipBlocks++;
       debugTipBlockMs.add(sw.elapsedMicroseconds / 1000);
     }
@@ -1630,19 +1652,22 @@ final class LiveSession {
     if (_preparing != null || _unpinned) return false;
     final comp = _baseComp;
     if (_liveNode == null || comp == null || comp.strokes.isEmpty) return true;
-    return _storing[_ex] == null && coverageAtHand;
+    return coverageAtHand;
   }
 
   /// 会话现在手头的已提交覆盖率够落笔用（没有已提交的笔画；或者各个目标合起来要读的那一整块在手上 / 在缓存里——
-  /// 在缓存里的这里就取过来）
+  /// 在缓存里的这里就取过来）。上一笔的覆盖率还在存回去时，只差那一笔的那一块也够用；它存完之后、会话没有在出帧时
+  /// 换成缓存里画全的那一块
   bool get coverageAtHand {
     final comp = _baseComp;
     if (_closed || _liveNode == null || comp == null || comp.strokes.isEmpty) return true;
     final region = _covRegion ?? _base.run._covBounds;
+    final behind = _behindNow;
     final have = _baseCov;
-    if (have != null && have.valid.contains(region)) return true;
-    final got = _cachedCoverage(_base.run, comp, region);
-    if (got == null) return false;
+    final held = have != null && have.valid.contains(region);
+    if (held && (have.tail.isEmpty || behind > 0 || _inFlight > 0)) return true;
+    final got = _cachedCoverage(_base.run, comp, region, behind: behind);
+    if (got == null) return held;
     have?.image.dispose();
     _baseCov = got;
     _usedCov
@@ -1672,8 +1697,18 @@ final class LiveSession {
     final run = _base.run;
     final cb = run._covBounds;
     final full = await _ex._raster.rasterize(run.canonFrame, comp.strokes, region: cb.toRect());
+    // 还差着的末尾几笔：像每帧那样接着画上去再比
+    final whole = have.tail.isEmpty
+        ? have.image.clone()
+        : await _ex._raster.rasterize(
+            run.canonFrame,
+            have.tail,
+            base: have.image,
+            baseOrigin: ui.Offset(have.rect.left.toDouble(), have.rect.top.toDouble()),
+            region: have.rect.toRect(),
+          );
     try {
-      final a = (await have.image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+      final a = (await whole.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
       final b = (await full.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
       final v = have.valid;
       var n = 0;
@@ -1689,8 +1724,13 @@ final class LiveSession {
       return (valid: v, differing: n);
     } finally {
       full.dispose();
+      whole.dispose();
     }
   }
+
+  /// 测试：手头的那一块已提交覆盖率还差着几笔（上一笔的覆盖率还在存回去时取的）；手头没有时为 0
+  @visibleForTesting
+  int get debugBaseBehind => _baseCov?.tail.length ?? 0;
 
   // ── 并进目标 ──
 

@@ -500,14 +500,19 @@ void main() {
     }
 
     for (final fit in [false, true]) {
-      test('下一笔的会话不等它就开；存完才算备好（fit=$fit）', () async {
+      test('下一笔的会话不等它就开，也不等它就备好（fit=$fit）', () async {
         final (h, d1, _) = await afterFirst(fit);
         expect(
           await _until(() => h.notifier.debugLiveArmed, timeoutMs: 8000),
           isTrue,
           reason: '⑧ 补：覆盖率还在存回去时，下一笔的会话应当已经开出来（${h.notifier.debugBusy}）',
         );
-        expect(h.notifier.debugLiveReady, isFalse, reason: '⑧ 补：已提交的覆盖率还没存完，这时落笔第一帧出不了真实结果');
+        expect(
+          await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000),
+          isTrue,
+          reason: '⑧ 补：覆盖率还在存回去时，下一笔应当已经备好（${h.notifier.debugNotReadyWhy}）',
+        );
+        expect(h.notifier.debugSelEvents.any((e) => e.$1 == 'liveEnd'), isFalse, reason: '⑧ 补：存回去的那一段应当还停着');
         gate.complete();
         await h.quiet(what: '⑧ 补 存完');
         expect(h.notifier.debugLiveReady, isTrue, reason: '⑧ 补：存完之后下一笔备好');
@@ -515,23 +520,32 @@ void main() {
         expect(identical(h.state.shownDoc ?? h.state.baseDoc, d1), isTrue);
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('这时落下一笔：每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档（fit=$fit）', () async {
+      test('这时落下一笔：不等存完，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档（fit=$fit）', () async {
+        // 没备好的帧不在会话里等：出不了真实结果的那一帧对不上冷渲染
+        LiveSession.debugWaitForCoverage = false;
         final (h, d1, z) = await afterFirst(fit);
+        expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: '⑧ 补：下一笔没有备好');
         final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
         final s2 = walk(82, z, id: 's_store_2');
-        // 第一帧要等已提交的覆盖率（这里的会话没备好时在会话里等）：先让这一帧开始，再放开存回去的那一段
-        h.notifier.liveUpdate(strokePrefix(s2, 1));
-        await pumpFrame();
-        gate.complete();
-        await h.liveFrame();
-        await h.expectLiveShows(p2.apply(d1, strokePrefix(s2, 1)), '⑧ 补 第二笔的第一帧（fit=$fit）');
-        await paint(h, s2, const [8, 30, 60], p2, on: d1, where: '⑧ 补 第二笔（fit=$fit）');
+        await paint(h, s2, const [1, 8, 30, 60], p2, on: d1, where: '⑧ 补 第二笔（fit=$fit）');
+        expect(h.notifier.debugSelEvents.any((e) => e.$1 == 'liveEnd'), isFalse, reason: '⑧ 补：存回去的那一段应当还停着');
         final f2 = strokeCommitted(s2);
         final d2 = p2.apply(d1, f2);
         h.notifier.liveCommit(f2);
         h.setDoc(d2);
+        gate.complete();
         await h.quiet(what: '⑧ 补 提交');
         await h.expectShowsCurrent('⑧ 补 两笔之后（fit=$fit）');
+        // 两笔存回去的覆盖率：再落一笔，每帧照样 ≡ 冷渲染
+        expect(h.notifier.debugLiveReady, isTrue, reason: '⑧ 补：两笔都存完之后没有备好');
+        final p3 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
+        final s3 = walk(85, z, id: 's_store_2b');
+        await paint(h, s3, const [1, 20, 60], p3, on: d2, where: '⑧ 补 第三笔（fit=$fit）');
+        final f3 = strokeCommitted(s3);
+        h.notifier.liveCommit(f3);
+        h.setDoc(p3.apply(d2, f3));
+        await h.quiet(what: '⑧ 补 第三笔 提交');
+        await h.expectShowsCurrent('⑧ 补 三笔之后（fit=$fit）');
       }, timeout: const Timeout(Duration(minutes: 3)));
 
       test('这时撤销、重做：画面 ≡ 那一步的文档（fit=$fit）', () async {
@@ -562,20 +576,36 @@ void main() {
         await h.expectShowsCurrent('⑧ 补 另一个组件之后（fit=$fit）');
       }, timeout: const Timeout(Duration(minutes: 3)));
 
-      test('这时又画完一笔、松手（还没有真实结果：留着笔迹）：之后画面 ≡ 两笔之后的文档（fit=$fit）', () async {
+      test('连着两笔都还没存完时再画一笔、松手（还没有真实结果：留着笔迹）：之后画面 ≡ 三笔之后的文档（fit=$fit）', () async {
         LiveSession.debugWaitForCoverage = false;
         final (h, d1, z) = await afterFirst(fit);
+        expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: '⑧ 补：第二笔没有备好');
         final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
         final s2 = walk(84, z, id: 's_store_3');
-        await paint(h, s2, const [1, 15, 40], p2, trace: true);
-        expect(h.state.liveTraces, isNotEmpty, reason: '⑧ 补：已提交的覆盖率还没存完，这一笔应当先出笔迹');
+        await paint(h, s2, const [1, 15, 40], p2, on: d1, where: '⑧ 补 第二笔（fit=$fit）');
         final f2 = strokeCommitted(strokePrefix(s2, 40));
         final d2 = p2.apply(d1, f2);
+        h.notifier.debugSelEvents.clear();
         h.notifier.liveCommit(f2);
         h.setDoc(d2);
+        expect(
+          await _until(() => h.notifier.debugSelEvents.any((e) => e.$1 == 'promoted')),
+          isTrue,
+          reason: '⑧ 补：第二笔没有晋升完（${h.notifier.debugBusy}）',
+        );
+        expect(await _until(() => h.notifier.debugLiveArmed, timeoutMs: 8000), isTrue, reason: '⑧ 补：第三笔的会话没有开出来');
+        expect(h.notifier.debugLiveReady, isFalse, reason: '⑧ 补：手头的覆盖率差着两笔，这时落笔第一帧出不了真实结果');
+        final p3 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
+        final s3 = walk(86, z, id: 's_store_3b');
+        await paint(h, s3, const [1, 15, 40], p3, trace: true);
+        expect(h.state.liveTraces, isNotEmpty, reason: '⑧ 补：前两笔的覆盖率都还没存完，这一笔应当先出笔迹');
+        final f3 = strokeCommitted(strokePrefix(s3, 40));
+        final d3 = p3.apply(d2, f3);
+        h.notifier.liveCommit(f3);
+        h.setDoc(d3);
         gate.complete();
-        await h.quiet(what: '⑧ 补 第二笔 提交');
-        await h.expectShowsCurrent('⑧ 补 两笔之后（fit=$fit）');
+        await h.quiet(what: '⑧ 补 第三笔 提交');
+        await h.expectShowsCurrent('⑧ 补 三笔之后（fit=$fit）');
         expect(h.state.liveTraces, isEmpty, reason: '⑧ 补：画面上的文档有了这一笔，笔迹应当撤掉');
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
