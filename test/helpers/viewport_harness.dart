@@ -198,13 +198,16 @@ class ViewportHarness {
 
   /// 缩放到 [zoom]，画面上 [center]（相对整幅，0..1）那一点在视口正中
   void view(double zoom, [Offset center = const Offset(0.5, 0.5)]) {
-    // InteractiveViewer 的 child → viewport 变换：先缩放再平移，让 center 落在视口中心
+    container.read(viewportTransformProvider.notifier).set(_matrix(zoom, center));
+    container.read(zoomScaleProvider.notifier).set(zoom);
+  }
+
+  /// InteractiveViewer 的 child → viewport 变换：先缩放再平移，让 center 落在视口中心
+  Matrix4 _matrix(double zoom, Offset center) {
     final cx = center.dx * display.width, cy = center.dy * display.height;
-    final m = Matrix4.identity()
+    return Matrix4.identity()
       ..translateByDouble(display.width / 2 - cx * zoom, display.height / 2 - cy * zoom, 0, 1)
       ..scaleByDouble(zoom, zoom, 1, 1);
-    container.read(viewportTransformProvider.notifier).set(m);
-    container.read(zoomScaleProvider.notifier).set(zoom);
   }
 
   /// 文档 [d] 在缩放 [zoom] 下显示用的输出 LOD（不考虑基层）
@@ -217,14 +220,20 @@ class ViewportHarness {
   }
 
   /// 这一刻视口里看得见的 tile（层 [lod]）
-  List<TileId> visible(EditDocument d, int lod) {
+  List<TileId> visible(EditDocument d, int lod) => _visible(d, lod, container.read(viewportTransformProvider));
+
+  /// 缩放到 [zoom]、[center] 在视口正中时看得见的 tile（层 [lod]）；不动视口
+  List<TileId> visibleAt(EditDocument d, int lod, double zoom, [Offset center = const Offset(0.5, 0.5)]) =>
+      _visible(d, lod, _matrix(zoom, center));
+
+  List<TileId> _visible(EditDocument d, int lod, Matrix4 viewer) {
     final out = d.chain.outputSize;
     return visibleTiles(
       layer: DocRenderExecutor.outputLayer(d, DocPurpose.viewport, lod),
       fullOutSize: Size(out.width.toDouble(), out.height.toDouble()),
       displaySize: display,
       viewportSize: display,
-      viewerMatrix: container.read(viewportTransformProvider),
+      viewerMatrix: viewer,
     );
   }
 

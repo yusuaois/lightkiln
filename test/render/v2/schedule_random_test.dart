@@ -37,6 +37,7 @@ import 'package:e4pix/core/registry/spot_heal_edits.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
@@ -107,6 +108,7 @@ void main() {
     bool retouchSeed = false,
     bool maskSeed = false,
     bool maskDragSeed = false,
+    bool maskPanSeed = false,
   }) async {
     // 先跑一遍：进程里共用、不释放的东西（占位的 sampler 图……）不算泄漏
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
@@ -144,6 +146,9 @@ void main() {
     // 蒙版提示的种子（7d）：随机地开关蒙版提示、换显示哪个局部调整的——再另用一个随机序列（别的种子不取它）
     final rnd3 = math.Random(seed * 15485863 + 11);
     var maskToggles = 0, maskViewsChecked = 0, maskDrags = 0;
+    // 平移 → 撤销 → 拖滑块的种子：它那几步的等待另用一个随机序列
+    final rnd4 = math.Random(seed * 32452843 + 13);
+    var panBacks = 0;
     var zoom = 1.0;
     var center = const Offset(0.5, 0.5);
     var interrupted = 0, checked = 0, maxTiles = 0, lives = 0;
@@ -391,9 +396,81 @@ void main() {
       return true;
     }
 
+    /// 放大着、蒙版提示按 tile 显示：平移到看得见的 tile 只剩一部分的位置 → 撤销只碰到视口外那些 tile 的一笔 → 拖曝光，
+    /// 都不等；松手（文档还是最后一次预览的那一份）之后平移回去，核对。这一步做不了（没有带画笔组件的局部调整……）时为 false
+    Future<bool> panUndoDrag(int i) async {
+      final l = s.editableLocals.where((l) => l.components.any((c) => c is BrushComponent)).firstOrNull;
+      if (l == null) return false;
+      const z = 4.0, c0 = Offset(0.5, 0.5);
+      final lod = h.displayLod(s.doc, z);
+      if (lod >= h.notifier.baseLodFor(s.doc, dragging: false)) return false;
+      final v0 = h.visibleAt(s.doc, lod, z).toSet();
+      Offset? away;
+      var v1 = <TileId>{};
+      search:
+      for (var dy = -14; dy <= 14; dy++) {
+        for (var dx = -14; dx <= 14; dx++) {
+          final c = Offset(0.5 + dx / 100, 0.5 + dy / 100);
+          final v = h.visibleAt(s.doc, lod, z, c).toSet();
+          if (v.length < v0.length && v0.containsAll(v)) {
+            away = c;
+            v1 = v;
+            break search;
+          }
+        }
+      }
+      if (away == null) return false;
+      // 样例文档没有几何：输出层的像素 × 2^lod 就是 C
+      final layer = DocRenderExecutor.outputLayer(s.doc, DocPurpose.viewport, lod);
+      final k = (1 << lod).toDouble();
+      final off = v0.difference(v1).map(layer.rectOf).where((r) => r.right - r.left >= 60 && r.bottom - r.top >= 60).firstOrNull;
+      if (off == null) return false;
+      final box = ui.Rect.fromLTRB((off.left + 22) * k, (off.top + 22) * k, (off.right - 22) * k, (off.bottom - 22) * k);
+      final before = s.doc;
+      final st = walkStroke(
+        rnd4.nextInt(1 << 30),
+        Vec2(box.center.dx, box.center.dy),
+        within: box,
+        id: s.id('s'),
+        points: 16,
+        radius: 4 * k,
+        step: 2 * k,
+      );
+      final comp = l.components.whereType<BrushComponent>().first.id;
+      s.commit('视口外的一笔', placeInto(l.id, comp).apply(before, strokeCommitted(st)));
+      h.setDoc(s.doc);
+      h.notifier.showMask(l.id);
+      zoom = z;
+      center = c0;
+      h.view(z, c0);
+      await h.quiet(what: '${where(i)}：正中的一屏');
+      center = away;
+      h.view(z, away);
+      s.commit('平移、撤销视口外的那一笔', before);
+      h.setDoc(s.doc);
+      h.setDragging(true);
+      var d = before;
+      for (var n = 1; n <= 3; n++) {
+        d = before.copyWith(develop: before.develop.copyWith(exposure: before.develop.exposure + 0.1 * n));
+        h.setDoc(d);
+        await Future<void>.delayed(Duration(milliseconds: rnd4.nextInt(40)));
+      }
+      s.commit('拖滑块松手', d);
+      h.setDoc(s.doc);
+      h.setDragging(false);
+      if (rnd4.nextBool()) await Future<void>.delayed(Duration(milliseconds: rnd4.nextInt(300)));
+      center = c0;
+      s.log.add('平移回去');
+      h.view(z, c0);
+      await check(i);
+      panBacks++;
+      return true;
+    }
+
     for (var i = 1; i <= _steps; i++) {
       stepNow = i;
       resolveSpots();
+      if (maskPanSeed && i % 5 == 3 && await panUndoDrag(i)) continue;
       final n = rnd.nextInt(100);
       // 像素还没有挂上：走过三分之一之后的第一笔，在它的中途挂上（这份文档没有画笔组件时等下一步）
       final attachNow = !attached && i > _steps ~/ 3;
@@ -476,6 +553,7 @@ void main() {
       expect(maskViewsChecked, greaterThanOrEqualTo(3), reason: '种子 $seed：静止时只核对了 $maskViewsChecked 次蒙版提示');
     }
     if (maskDragSeed) expect(maskDrags, greaterThanOrEqualTo(2), reason: '种子 $seed：只拖了 $maskDrags 次蒙版');
+    if (maskPanSeed) expect(panBacks, greaterThanOrEqualTo(3), reason: '种子 $seed：「平移、撤销、拖滑块、平移回去」只做了 $panBacks 次');
     if (retouchSeed) {
       for (final (name, n) in [('仿制', clones), ('历史画笔', histories), ('修复', heals), ('污点修复', spots)]) {
         expect(n, greaterThanOrEqualTo(5), reason: '种子 $seed：$name只画了 $n 笔');
@@ -545,6 +623,13 @@ void main() {
     ViewportRenderNotifier.dragCoarserTiles = true;
     ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
     await session(16, maskSeed: true, maskDragSeed: true);
+  }, timeout: const Timeout(Duration(minutes: 30)));
+
+  test('随机的编辑 / 缩放 / 平移，中途打断（种子 17，蒙版提示：每几步来一次「平移到看得见的 tile 只剩一部分的位置、撤销视口外的一笔、'
+      '拖曝光，都不等；松手之后平移回去」）：静止后的画面和蒙版提示 ≡ 冷渲染，没有泄漏', () async {
+    ViewportRenderNotifier.dragCoarserTiles = false;
+    ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
+    await session(17, maskSeed: true, maskPanSeed: true);
   }, timeout: const Timeout(Duration(minutes: 30)));
 
   test('随机的编辑 / 缩放 / 平移，中途打断（种子 6，修饰笔画，源图像 RAW：全尺寸的像素在一笔修饰的中途才挂上）：'

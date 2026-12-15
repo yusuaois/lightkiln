@@ -1967,8 +1967,15 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _set();
   }
 
-  /// 可见的蒙版提示 tile 都是 [local] 在 [doc] 里的内容（[keys]）时：记下 [doc]，别的（别的层、视口外的）放掉
-  void _settleMaskOn(EditDocument doc, NodeId local, List<TileId> visible, Map<TileId, int> keys) {
+  /// 可见的蒙版提示 tile 都是 [local] 在 [doc] 里的内容（[keys]）时：记下 [doc]，别的（别的层、视口外的）放掉。
+  /// [arm]：接着备蒙版那一侧的会话
+  void _settleMaskOn(
+    EditDocument doc,
+    NodeId local,
+    List<TileId> visible,
+    Map<TileId, int> keys, {
+    bool arm = true,
+  }) {
     if (_maskTilesFor != local) return;
     if (!visible.every((v) => _maskTiles.containsKey(v) && _maskKeys[v] == keys[v])) return;
     _maskTilesDoc = doc;
@@ -1987,7 +1994,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _set();
     }
     // 蒙版那一侧的会话要拿它们当底：现在可以备了
-    _armLive();
+    if (arm) _armLive();
   }
 
   /// [t] 的可见区域被 [local] 的蒙版提示 tile 盖满，而且都是当前内容
@@ -2063,6 +2070,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
               t.visible.every((v) => _maskTiles.containsKey(v) && _maskKeys.containsKey(v));
           var same = false;
           if (shown) {
+            final viewGen = _viewGen;
             final keys = await _executorFor(shaders).tileKeys(
               DocRenderRequest(
                 document: doc,
@@ -2075,8 +2083,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             );
             if (_disposed || gen != _maskGen) return;
             same = _maskTilesFor == local && t.visible.every((v) => _maskKeys[v] == keys[v]);
-            // 拖的不是蒙版：画面上的 tile 就是这份文档的内容
-            if (same) _maskTilesDoc = doc;
+            // 拖的不是蒙版：画面上的 tile 就是这份文档的内容。核对的只是看得见的那些：视口外留着的放掉，核对期间视口
+            // 变了的不记
+            if (same && viewGen == _viewGen) _settleMaskOn(doc, local, t.visible, keys, arm: false);
           }
           if (!same && ref.read(isUserDraggingSliderProvider)) _enterMaskWhole();
         }

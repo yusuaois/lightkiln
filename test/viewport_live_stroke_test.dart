@@ -44,6 +44,7 @@ import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
@@ -3873,6 +3874,75 @@ void main() {
       expect(h.notifier.debugLiveReady, isTrue, reason: 'M⑱ 备料做完、会话备好了');
       await h.expectMaskShows(d1, _local, 'M⑱ 静下来之后', via: 'whole');
       await h.expectShowsCurrent('M⑱ 静下来之后');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('M⑲ 1:1 平移到看得见的 tile 只剩一部分的位置，撤销只碰到视口外那些 tile 的一笔，蒙版 tile 还没跟上就拖不改蒙版的滑块；'
+        '松手之后平移回去：视口外带着旧内容的蒙版 tile 不当成当前的', () async {
+      final h = await harness();
+      final zoom = zoomFor(h, doc, 0);
+      // 找一个位置：平移过去之后看得见的 tile 是正中那一屏的一部分
+      final v0 = h.visibleAt(doc, 0, zoom).toSet();
+      Offset? away;
+      var v1 = <TileId>{};
+      search:
+      for (var dy = -14; dy <= 14; dy++) {
+        for (var dx = -14; dx <= 14; dx++) {
+          final c = Offset(0.5 + dx / 100, 0.5 + dy / 100);
+          final v = h.visibleAt(doc, 0, zoom, c).toSet();
+          if (v.length < v0.length && v0.containsAll(v)) {
+            away = c;
+            v1 = v;
+            break search;
+          }
+        }
+      }
+      expect(away, isNotNull, reason: 'M⑲ 这个像素比下找不到那样的位置');
+      // 一笔只落在平移之后看不见的一个 tile 的中间
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+      final off = v0.difference(v1).map(layer.rectOf).firstWhere((r) => r.right - r.left >= 60 && r.bottom - r.top >= 60);
+      final box = ui.Rect.fromLTRB(off.left + 22.0, off.top + 22.0, off.right - 22.0, off.bottom - 22.0);
+      final s = walkStroke(91, Vec2(box.center.dx, box.center.dy), within: box, id: 's_m19', points: 20, radius: 4, step: 2);
+      final d1 = placeInto(_local, _comp).apply(doc, strokeCommitted(s));
+      h.view(zoom);
+      h.setDoc(d1);
+      h.notifier.showMask(_local);
+      await h.quiet(what: 'M⑲ 打开');
+      await h.expectMaskShows(d1, _local, 'M⑲ 打开', via: 'tiles');
+      h.view(zoom, away!);
+      await h.quiet(what: 'M⑲ 平移');
+      expect(h.state.maskTiles.keys.toSet().containsAll(v0), isTrue, reason: 'M⑲ 这个用例要的是视口外的蒙版 tile 还留着');
+
+      // 占住整图预览那一档：撤销之后蒙版 tile 的那一次轮不到，这时开始拖
+      final hold = h.scheduler.begin(RenderLane.preview);
+      var held = true;
+      addTearDown(() {
+        if (held) hold.end();
+      });
+      h.setDoc(doc);
+      expect(
+        await _until(() => identical(h.state.shownDoc, doc) && h.notifier.debugBusy.contains('蒙版提示的 tile'), timeoutMs: 5000),
+        isTrue,
+        reason: 'M⑲ 撤销之后蒙版 tile 的那一次没有排上（${h.notifier.debugBusy}）',
+      );
+      h.setDragging(true);
+      var d = doc;
+      for (var k = 1; k <= 3; k++) {
+        d = doc.copyWith(develop: doc.develop.copyWith(exposure: doc.develop.exposure + 0.1 * k));
+        h.setDoc(d);
+        if (k == 1) {
+          hold.end();
+          held = false;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+      // 松手：文档还是最后一次预览的那一份
+      h.setDragging(false);
+      await h.quiet(what: 'M⑲ 松手');
+      await h.expectMaskShows(d, _local, 'M⑲ 松手之后', via: 'tiles');
+      h.view(zoom);
+      await h.quiet(what: 'M⑲ 平移回去');
+      await h.expectMaskShows(d, _local, 'M⑲ 平移回去之后', via: 'tiles');
+      await h.expectShowsCurrent('M⑲ 平移回去之后');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('M⑮ 平移回看过的地方、蒙版提示那一半出错（它的 shader 没有加载上）：从缓存补上的效果 tile 照常显示', () async {
