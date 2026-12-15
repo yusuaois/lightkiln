@@ -1,5 +1,6 @@
 // 源图那一层的让路（污点修复的搜索从全尺寸的像素算规范层：块之间、缩放之前是渲染的检查点；m = 0 时分块上传
 // 再拼）：让过路 ≡ 没让路 ≡ 整张上传，逐字节。别的渲染不让路、不分块（`_Run.yieldSourceBlocks` 只有搜索打开）。
+// 搜索途中取消（分块途中、整层那条路途中）：活着的图只有缓存里的，在同一个缓存上接着搜 ≡ 从头搜。
 //
 // 主机是 Skia（另存要读回），m = 0 默认整张上传：分块那条路用 `debugBlockLevel0` 打开，块的边长用
 // `DocRenderExecutor.debugSourceBlock` 调小（设备上 Impeller 默认就分块）
@@ -22,6 +23,7 @@ import 'package:e4pix/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
+import '../../helpers/viewport_harness.dart' show LiveImages;
 
 const _w = 1300, _h = 900;
 
@@ -215,4 +217,90 @@ void main() {
     expect(pauses, wholePauses, reason: '整层渲染不该在源图的块之间多停');
     expect(_diff(again, whole), 0);
   });
+
+  test('④ 搜索途中取消（源图那一层分块途中、整层那条路途中）：活着的图只有缓存里的；在同一个缓存上接着搜 ≡ 从头搜', () async {
+    final doc = _doc();
+    final spot = RetouchStroke(
+      stroke: strokeOf('s', const [Vec2(640, 300), Vec2(680, 310)], radius: 10, hardness: 0.6),
+      toolId: 'spotHeal',
+      toolVersion: 1,
+      data: SpotHealData.pending,
+    );
+    final d = doc.copyWith(
+      retouch: RetouchStack(
+        layers: [doc.retouch.layers.single.copyWith(strokes: [...doc.retouch.layers.single.strokes, spot])],
+      ),
+    );
+    // 第 [cancelAt] 个检查点上取消（0：不取消）
+    var cancelAt = 0, pauses = 0;
+    var cancelled = false;
+    Future<(Uint8List, Vec2?)> search(TileCache cache) async {
+      pauses = 0;
+      cancelled = false;
+      Uint8List? got;
+      DocRenderExecutor.debugSpotInput = (rgba, f, w) => got = Uint8List.fromList(rgba);
+      try {
+        final offset = await DocRenderExecutor(shaders, cache: cache).searchSpotHeal(
+          d,
+          spot.id,
+          CanonicalSource(level, d.source),
+          isCancelled: () => cancelled,
+          pause: () {
+            if (++pauses != cancelAt) return null;
+            cancelled = true;
+            return Future<void>.value();
+          },
+        );
+        return (got!, offset);
+      } finally {
+        DocRenderExecutor.debugSpotInput = null;
+      }
+    }
+
+    // 真机上限量的读回各拿着一张 1×1 的小图，晚一点才放
+    Future<void> settled(LiveImages live, TileCache cache) async {
+      for (var i = 0; i < 400 && live.count != cache.length; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    DocRenderExecutor.spotScoreInIsolate = false;
+    debugBlockLevel0 = true;
+    DocRenderExecutor.debugSourceBlock = 256;
+    try {
+      for (final whole in [false, true]) {
+        DocRenderExecutor.debugSpotWholeLayer = whole;
+        cancelAt = 0;
+        final (ref, refOffset) = await search(TileCache(budgetBytes: 256 << 20));
+        final total = pauses;
+        // 1300×900 按 256 分成 6 × 4 块：块之间 23 个检查点
+        expect(total, greaterThan(23), reason: 'whole=$whole');
+        // 每三个检查点取一个，加上最后一个
+        for (final k in [for (var k = 1; k < total; k += 3) k, total]) {
+          final what = 'whole=$whole，第 $k / $total 个检查点上取消';
+          final cache = TileCache(budgetBytes: 256 << 20);
+          final live = LiveImages();
+          try {
+            cancelAt = k;
+            await expectLater(search(cache), throwsA(isA<DocRenderCancelled>()), reason: what);
+            await settled(live, cache);
+            expect(live.count, cache.length, reason: '$what：活着的图只有缓存里的');
+            cancelAt = 0;
+            final (got, offset) = await search(cache);
+            expect(_diff(got, ref), 0, reason: '$what：接着搜读回的那一块 ≠ 从头搜');
+            expect(offset, refOffset, reason: what);
+            await settled(live, cache);
+            expect(live.count, cache.length, reason: what);
+            cache.clear();
+            expect(live.count, 0, reason: what);
+          } finally {
+            live.stop();
+          }
+        }
+      }
+    } finally {
+      DocRenderExecutor.debugSpotWholeLayer = null;
+      DocRenderExecutor.spotScoreInIsolate = true;
+    }
+  }, timeout: const Timeout(Duration(minutes: 4)));
 }

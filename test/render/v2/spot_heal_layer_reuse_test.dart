@@ -2,7 +2,8 @@
 // 修饰结果 + 这一笔的补丁（`_Run._canonWithResolvedSpot`）。合成的那一层 ≡ 冷渲染，逐字节；条件不满足（后面有一笔
 // 压上来、从这里取样、层不透明度 < 1、之前的那一层不在缓存里）时照常整层现算，结果同样 ≡ 冷渲染。
 //
-// 用两种用途对照：`historySnapshot`（截断点就是规范层：比的是整层修饰结果本身）和 `viewport`（整图，比最终画面）
+// 用两种用途对照：`historySnapshot`（截断点就是规范层：比的是整层修饰结果本身）和 `viewport`（整图，比最终画面）。
+// 合成途中取消：活着的图只有缓存里的，在同一个缓存上接着渲染 ≡ 冷渲染（缓存里没有半成品）
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -21,6 +22,7 @@ import 'package:e4pix/retouch/retouch_runtime.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
+import '../../helpers/viewport_harness.dart' show LiveImages;
 
 const _w = 1600, _h = 1200;
 
@@ -283,4 +285,72 @@ void main() {
       expect(_diff(got, await cold(snapshotReq(d))), 0, reason: '$name：≠ 冷渲染');
     }
   });
+
+  test('⑧ 合成途中取消（直接画、补丁按区域现算）：活着的图只有缓存里的；在同一个缓存上接着渲染 ≡ 冷渲染', () async {
+    final late = _clone('late', const [Vec2(965, 812), Vec2(990, 818)], 9, const Vec2(-500, 300));
+    // 第 [cancelAt] 次问「取消了没有」时取消（0：不取消）
+    var cancelAt = 0, checks = 0;
+    DocRenderRequest req(EditDocument d) => DocRenderRequest(
+      document: d,
+      purpose: DocPurpose.historySnapshot,
+      source: CanonicalSource(image, d.source),
+      canonicalFrame: frame,
+      isCancelled: () => ++checks >= cancelAt && cancelAt > 0,
+    );
+    Future<Uint8List> run(DocRenderExecutor ex, EditDocument d) async {
+      checks = 0;
+      final r = await ex.render(req(d));
+      try {
+        return await _bytes(r.image);
+      } finally {
+        r.dispose();
+      }
+    }
+
+    // 真机上限量的读回各拿着一张 1×1 的小图，晚一点才放
+    Future<void> settled(LiveImages live, TileCache cache) async {
+      for (var i = 0; i < 400 && live.count != cache.length; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    for (final (name, direct, tail) in [('直接画', true, <RetouchItem>[]), ('按区域现算', false, <RetouchItem>[late])]) {
+      final before = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(), ...tail])]);
+      final after = _doc([RetouchLayer(id: const NodeId('r'), strokes: [..._others(), _spot(offset: offset), ...tail])]);
+      final want = await cold(snapshotReq(after));
+      // 合成的那一次渲染有几个检查点
+      cancelAt = 0;
+      final ex0 = fresh();
+      await run(ex0, before);
+      final reused0 = ex0.debugSpotLayerReused;
+      await run(ex0, after);
+      final total = checks;
+      expect(ex0.debugSpotLayerReused, reused0 + 1, reason: '$name：应当合成');
+      expect(DocRenderExecutor.debugSpotLayerReuses.last['direct'], direct, reason: name);
+      for (var k = 1; k <= total; k++) {
+        final what = '$name，第 $k / $total 次问的时候取消';
+        final live = LiveImages();
+        final cache = TileCache(budgetBytes: 512 << 20);
+        try {
+          final ex = DocRenderExecutor(shaders, cache: cache);
+          cancelAt = 0;
+          await run(ex, before);
+          cancelAt = k;
+          final hits0 = cache.hitsOf(CacheKind.retouched);
+          await expectLater(run(ex, after), throwsA(isA<DocRenderCancelled>()), reason: what);
+          expect(cache.hitsOf(CacheKind.retouched), hits0 + 1, reason: '$what：取消在合成里（「其余单元」那一层已经取出来）');
+          await settled(live, cache);
+          expect(live.count, cache.length, reason: '$what：活着的图只有缓存里的');
+          cancelAt = 0;
+          expect(_diff(await run(ex, after), want), 0, reason: '$what：接着渲染 ≠ 冷渲染');
+          await settled(live, cache);
+          expect(live.count, cache.length, reason: what);
+          cache.clear();
+          expect(live.count, 0, reason: what);
+        } finally {
+          live.stop();
+        }
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 4)));
 }
