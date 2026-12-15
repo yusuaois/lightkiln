@@ -188,10 +188,13 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
 
   /// 走实时会话的一笔提交进文档（[placement] 的 `apply`：与涂抹中每帧的画面同一个）
   static void _commitPlaced(ProviderReader read, RetouchToolKind tool, BrushStrokePlacement placement, Stroke stroke) {
+    final docs = read(documentProvider.notifier);
+    // 文档拒绝提交（落笔之后变成只读）：对齐偏移、取样点都不动
+    if (!docs.canEdit) return;
     final tools = read(retouchToolProvider.notifier);
     // 对齐：取样后的第一笔定下偏移（放法里用的就是它）
     if (tool.needsSource) tools.offsetForStroke(stroke.points[0]);
-    read(documentProvider.notifier).apply((d) => placement.apply(d, stroke), labelKeys: placement.labelKeys);
+    docs.apply((d) => placement.apply(d, stroke), labelKeys: placement.labelKeys);
     if (tool.needsSource) tools.strokeEnded(stroke.points[stroke.points.length - 1]);
   }
 

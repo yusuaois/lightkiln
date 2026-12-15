@@ -13,7 +13,7 @@
 // ⑤ 放弃（认定之前第二根手指、指针取消）→ liveCancel，不提交；画到一半被卸载 / 换了工具 → 认定了的照样
 //    liveCommit + 提交；
 // ⑥ 半径按第一个点处的局部尺度（透视下各处尺度不同：涂抹中每帧的宽度不能跟着变）；
-// ⑦ 只读：不走实时会话，什么都不提交；
+// ⑦ 只读：不走实时会话，什么都不提交；落笔之后才变成只读的一笔被拒绝提交：对齐偏移、取样点都不动；
 // ⑧ 污点修复：松手之后 overlay 马上卸载，源点照样搜到、写回——写回由 `SpotHealResolver` 做，与 overlay 的生命周期
 //    无关（真的解析器、真的执行器和搜索）。
 // ⑨ 落点在几何定义域之外（强桶形校正下空的角）、再走进来的一笔：在第一个落进来的点上开会话 / 出笔迹，与从那个点
@@ -490,6 +490,52 @@ void main() {
     expect(vp.strokes, isEmpty);
     expect(vp.armed, isNull);
     expect(doc().retouchStrokes, isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑦ 补 落笔之后文档变成只读：拒绝提交的一笔不定对齐偏移、不挪取样点', (tester) async {
+    await open(tester);
+    c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
+    final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.clone);
+    await tester.pumpWidget(_host(c, tool));
+    await tester.pump();
+    final docs = c.read(documentProvider.notifier);
+    const mismatch = EditDocument(source: SourceInfo(1000, 600));
+
+    // 取样之后的第一笔：涂抹中重新读到的 sidecar 与这张图的网格对不上
+    var g = await begin(tester);
+    docs.applyLoaded(mismatch);
+    expect(c.read(documentProvider).readOnly, isTrue);
+    var before = c.read(documentProvider).doc;
+    await g.up();
+    await tester.pump();
+    expect(identical(c.read(documentProvider).doc, before), isTrue, reason: '只读：没有提交');
+    expect(vp.strokes.last.rejected, isTrue);
+    expect(c.read(retouchToolProvider).alignedOffset, isNull, reason: '没有提交的一笔不定下对齐偏移');
+    expect(c.read(retouchToolProvider).source, const Vec2(600, 120), reason: '取样点不动');
+
+    // 能改了：这一笔定下对齐偏移，取样点停在终点对应的位置
+    docs.applyLoaded(const EditDocument(source: _grid));
+    expect(c.read(documentProvider).readOnly, isFalse);
+    await tester.pump();
+    g = await begin(tester, pointer: 2);
+    await g.up();
+    await tester.pump();
+    expect(doc().retouchStrokes, hasLength(1));
+    final aligned = c.read(retouchToolProvider);
+    expect(aligned.alignedOffset, const Vec2(600 - 200, 120 - 300));
+
+    // 对齐之后的一笔被拒绝：偏移和取样点都不动
+    g = await begin(tester, pointer: 3, at: const Offset(60, 220));
+    docs.applyLoaded(mismatch);
+    expect(c.read(documentProvider).readOnly, isTrue);
+    before = c.read(documentProvider).doc;
+    await g.up();
+    await tester.pump();
+    expect(identical(c.read(documentProvider).doc, before), isTrue);
+    expect(vp.strokes.last.rejected, isTrue);
+    expect(c.read(retouchToolProvider).alignedOffset, aligned.alignedOffset);
+    expect(c.read(retouchToolProvider).source, aligned.source);
     await tester.pump(const Duration(seconds: 1));
   });
 
