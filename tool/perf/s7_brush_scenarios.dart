@@ -1543,11 +1543,25 @@ Future<Map<String, Object?>> s7ReleaseProbe(String where, bool mask, int rep, {i
         hiddenTo = done;
       }
     }
+    // 第二笔：落下之后第一帧画面上有它的点（笔迹或真实结果）/ 有它的点、没有笔迹（真实结果），距落下的毫秒数
+    double? secondFirst({required bool real}) {
+      if (secondDown == null) return null;
+      for (final r in recs) {
+        if (r.$1 < secondDown) continue;
+        final m = RegExp(r'p(\d+)$').firstMatch(r.$2);
+        if (m == null || int.parse(m.group(1)!) <= 0 || (real && r.$2.contains('t'))) continue;
+        final done = _rasterDoneOfFrameAt(r.$1);
+        if (done != null) return _r((done - secondDown) / 1000);
+      }
+      return null;
+    }
+
     _disarmTool(arm.toolBefore);
     c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
     return {
       'where': where, 'mask': mask, 'rep': rep, 'secondAfterMs': secondAfterMs,
       'secondDownAfterUpMs': secondDown == null ? null : _r((secondDown - up) / 1000),
+      'secondFirstFeedbackMs': secondFirst(real: false), 'secondFirstRealMs': secondFirst(real: true),
       'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
       'hiResTilesAtDown': hiAtDown.tiles.length, 'hiResCompleteAtDown': hiAtDown.complete,
       'strokeCommitted': has(c.read(documentProvider).doc),
@@ -1563,6 +1577,98 @@ Future<Map<String, Object?>> s7ReleaseProbe(String where, bool mask, int rep, {i
     };
   },
 );
+
+/// 连着点三下（局部画笔，1:1，等会话备好再点第一下；两下之间隔 [gapMs]）：每一下落下 → 第一帧画面上有它的点的毫秒数、
+/// 那一帧是不是笔迹（下一下落下之前没有出来的为 null）。`"s7Only": "rel"` 的最后跑，只记
+Future<Map<String, Object?>> s7TripleTap(int rep, {int gapMs = 60}) => scenario('s7_triple_tap_$rep', () async {
+  await frames(3);
+  final arm = await _armTool(S7Tool.local);
+  if (arm == null) return {'error': 'overlay not found'};
+  final vpn = c.read(viewportRenderProvider.notifier);
+  final readyWaitMs = await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000);
+  await frames(2);
+  final readyAtDown = vpn.debugLiveReady;
+  final area = arm.area;
+  final before = _localStrokes(c.read(documentProvider).doc, arm.local!);
+  final recs = <(int, int, bool)>[];
+  _installFrameHook();
+  _frameHook = (t) => recs.add((t, vpn.debugFeedbackShownPoints, c.read(viewportRenderProvider).liveTraces.isNotEmpty));
+  final downs = <int>[];
+  for (var k = 0; k < 3; k++) {
+    final p = Offset(area.left + area.width * (0.3 + 0.15 * k), area.center.dy + area.height * (0.1 * rep - 0.05));
+    downs.add((await _synthStroke((_) => p, 1, pointer: 50 + k)).down);
+    if (k < 2) await sleep(gapMs);
+  }
+  await sleep(600);
+  _frameHook = null;
+  await sleep(1500); // FrameTiming 批量送达
+  final first = <double?>[], trace = <bool?>[];
+  for (var k = 0; k < 3; k++) {
+    final from = downs[k], to = k < 2 ? downs[k + 1] : null;
+    (double, bool)? hit;
+    for (final r in recs) {
+      if (r.$1 < from || (to != null && r.$1 >= to) || r.$2 <= 0) continue;
+      final done = _rasterDoneOfFrameAt(r.$1);
+      if (done == null) continue;
+      hit = (_r((done - from) / 1000), r.$3);
+      break;
+    }
+    first.add(hit?.$1);
+    trace.add(hit?.$2);
+  }
+  _disarmTool(arm.toolBefore);
+  return {
+    'rep': rep, 'gapMs': gapMs, 'readyWaitMs': readyWaitMs, 'liveReadyAtDown': readyAtDown,
+    'strokesCommitted': _localStrokes(c.read(documentProvider).doc, arm.local!) - before,
+    'tapFirstFeedbackMs': first, 'tapFirstIsTrace': trace,
+  };
+});
+
+/// M3「紧跟着换」：1:1、蒙版提示开，局部画笔指着带画笔的局部调整，等备好画一笔；之后 [count] 次：等会话备好，改一处让
+/// 可见的蒙版 tile 全都换键、缓存里没有的（这个局部调整反转一次、第一个画笔组件的不透明度每次不同），记下改完 → 下一笔的
+/// 会话备好（与「撤销 → 下一笔备好」同一个口径），再画那一笔（之后撤掉）。`"s7Only": "m3inv"` 点名才跑
+Future<Map<String, Object?>> s7InvertThenReady({int count = 6}) => scenario('s7_invert_then_ready', () async {
+  final maskBefore = c.read(maskOverlayVisibleProvider);
+  c.read(maskOverlayVisibleProvider.notifier).set(true);
+  await frames(3);
+  final arm = await _armTool(S7Tool.local);
+  if (arm == null) return {'error': 'overlay not found'};
+  final local = arm.local!;
+  final vpn = c.read(viewportRenderProvider.notifier);
+  final docs = c.read(documentProvider.notifier);
+  final editToReady = <int?>[], first = <double?>[], readyAtDown = <bool?>[];
+  try {
+    var row = await _strokeOnce(S7Tool.local, arm, seconds: 1, span: 0.5, waitReady: true, sample: false, pointer: 110);
+    if (row['strokeCommitted'] == true) await _undoStroke(S7Tool.local, local);
+    for (var k = 1; k <= count; k++) {
+      await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000);
+      await frames(2);
+      await sleep(500);
+      final tEdit = _now();
+      docs.apply((d) => d.updateLocal(local, (l) {
+        final i = l.components.indexWhere((x) => x is BrushComponent);
+        return l.copyWith(
+          invert: !l.invert,
+          components: [
+            for (final (j, x) in l.components.indexed)
+              j == i ? (x as BrushComponent).copyWith(opacity: 1 - 0.02 * k) : x,
+          ],
+        );
+      }));
+      row = await _strokeOnce(
+          S7Tool.local, arm, seconds: 1, span: 0.5, waitReady: true, sample: false, pointer: 110 + k, shift: _readyShift(k));
+      final tr = row['tReadyUs'] as int?;
+      editToReady.add(tr == null ? null : ((tr - tEdit) / 1000).round());
+      first.add((row['downToFirstHintFrameMs'] as num?)?.toDouble());
+      readyAtDown.add(row['liveReadyAtDown'] as bool?);
+      if (row['strokeCommitted'] == true) await _undoStroke(S7Tool.local, local);
+    }
+  } finally {
+    _disarmTool(arm.toolBefore);
+    c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
+  }
+  return {'count': count, 'editToReadyMs': editToReady, 'downToFirstHintFrameMs': first, 'liveReadyAtDown': readyAtDown};
+});
 
 // ── 7b 第六段 b：适应窗口每帧的代价，分项 ──
 
@@ -3247,6 +3353,11 @@ Future<void> runS7(String label) async {
     }
     await recenter();
   }
+  if (_s7Only.contains('m3inv')) {
+    await recenter();
+    await run(() => s7InvertThenReady());
+    await sleep(1500);
+  }
   if (_s7Only.contains('rel')) {
     // 松手的探针：松手时画面上有没有这一笔。先 1:1（和「晋升中落下一笔」），再适应窗口（蒙版提示关 / 开）。
     // 每一种 "s7RelReps" 次（默认 5）
@@ -3273,6 +3384,18 @@ Future<void> runS7(String label) async {
     }
     for (var rep = 0; rep < 2; rep++) {
       await run(() => s7ReleaseProbe('fit', false, rep, secondAfterMs: 0));
+      await sleep(1500);
+    }
+    // 落在存回去那一段里的第二笔（松手之后 60 / 90 ms）、连着点三下：放在最后，前面各份的先后不变
+    await recenter();
+    for (final gap in const [60, 90]) {
+      for (var rep = 0; rep < 2; rep++) {
+        await run(() => s7ReleaseProbe('1to1', false, rep, secondAfterMs: gap));
+        await sleep(1500);
+      }
+    }
+    for (var rep = 0; rep < 2; rep++) {
+      await run(() => s7TripleTap(rep));
       await sleep(1500);
     }
     return;
