@@ -38,13 +38,13 @@ class RetouchSection extends ConsumerWidget {
     final historySource = ref.watch(historyPanelProvider).brushSource;
 
     String hint;
-    Color hintColor = AppColors.disabledText;
+    Color hintColor = AppColors.text3;
     if (tool.needsSource && st.source != null && !st.sampling) {
       hint = tr(tool == RetouchToolKind.clone ? 'spotRemoveSourceSet' : 'healingSourceSet');
-      hintColor = AppColors.semanticSuccess;
+      hintColor = AppColors.success;
     } else if (tool == RetouchToolKind.history && historySource == null) {
       hint = tr('historyBrushNoSource');
-      hintColor = AppColors.semanticWarning;
+      hintColor = AppColors.warning;
     } else {
       hint = tr(hintKey);
     }
@@ -60,7 +60,7 @@ class RetouchSection extends ConsumerWidget {
               child: Row(
                 children: [
                   PillChip(
-                    icon: Icons.colorize,
+                    icon: Icons.colorize_outlined,
                     label: tr(tool == RetouchToolKind.clone ? 'spotRemoveSample' : 'healingSample'),
                     isActive: st.sampling,
                     onTap: n.toggleSampling,
@@ -70,14 +70,14 @@ class RetouchSection extends ConsumerWidget {
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Text(hint, style: AppTypography.labelSmall.copyWith(color: hintColor)),
+            child: Text(hint, style: AppTypography.caption.copyWith(color: hintColor)),
           ),
           if (tool == RetouchToolKind.history && historySource != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
               child: Text(
                 tr('historyBrushSourceLabel', args: [_sourceLabel(historySource)]),
-                style: AppTypography.labelSmall.copyWith(color: AppColors.semanticSuccess),
+                style: AppTypography.caption.copyWith(color: AppColors.text2),
               ),
             ),
           const SizedBox(height: 4),
@@ -113,7 +113,7 @@ class RetouchSection extends ConsumerWidget {
                   icon: const Icon(Icons.delete_outline, size: 16),
                   label: Text(tr('ClearAll')),
                   style: TextButton.styleFrom(
-                    foregroundColor: AppColors.semanticError,
+                    foregroundColor: AppColors.error,
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
