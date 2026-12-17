@@ -57,9 +57,7 @@ class _VerticalAdjustmentPanelState
 
   @override
   Widget build(BuildContext context) {
-    final params =
-        ref.watch(documentProvider.select((s) => s.doc))?.v1Global ??
-        AdjustmentParams.neutral;
+    // 文档只在 TabBarView 那一块里读：改一次参数只重建当前页，tab 行不跟着重建
     final overlay = ref.watch(activeOverlayProvider);
     final microBar = overlay.buildMicroBar(
       context,
@@ -74,7 +72,7 @@ class _VerticalAdjustmentPanelState
           if (microBar != null)
             const Expanded(child: SizedBox.shrink())
           else
-            _buildTabBarView(params),
+            _buildTabBarView(),
         ],
       ),
     );
@@ -132,11 +130,16 @@ class _VerticalAdjustmentPanelState
     );
   }
 
-  Widget _buildTabBarView(AdjustmentParams params) {
+  Widget _buildTabBarView() {
     return Expanded(
-      child: TabBarView(
-        controller: _tabController,
-        children: [for (final t in kDevelopToolOrder) _page(t, params)],
+      child: Consumer(
+        builder: (context, ref, _) {
+          final params = ref.watch(documentProvider.select((s) => s.doc))?.v1Global ?? AdjustmentParams.neutral;
+          return TabBarView(
+            controller: _tabController,
+            children: [for (final t in kDevelopToolOrder) _page(t, params)],
+          );
+        },
       ),
     );
   }

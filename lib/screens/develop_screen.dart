@@ -825,9 +825,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
 
   Widget _buildHorizontalLayout() {
     final d = _buildLayoutData();
-    final params =
-        ref.watch(documentProvider.select((s) => s.doc))?.v1Global ??
-        AdjustmentParams.neutral;
     final showHistogram = !ref.watch(histogramCollapsedProvider);
 
     return Padding(
@@ -881,20 +878,14 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
                   const SizedBox(width: 12),
                   _buildFloatingCard(
                     width: 340,
-                    child: HorizontalAdjustmentPanel(
-                      params: params,
-                      onChanged: _onParamsChanged,
-                      histogramInfoCombo: d.shaders == null || !showHistogram
+                    child: _buildParamsPanel(
+                      d.shaders == null || !showHistogram
                           ? null
                           : HistogramInfoCombo(
                               shaders: d.shaders!,
                               sourceImage: d.image!.uiImage,
                               onImport: _importImages,
                             ),
-                      presetBar: const PresetBar(),
-                      onCurveDone: () => ref
-                          .read(developToolProvider.notifier)
-                          .set(DevelopTool.light),
                     ),
                   ),
                 ],
@@ -905,6 +896,20 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
       ),
     );
   }
+
+  /// 横向布局的右侧面板：文档只在这里读，改一次参数只重建这块面板（直方图那一块由外面建好传进来，不跟着重建）
+  Widget _buildParamsPanel(Widget? histogramInfoCombo) => Consumer(
+    builder: (context, ref, _) {
+      final params = ref.watch(documentProvider.select((s) => s.doc))?.v1Global ?? AdjustmentParams.neutral;
+      return HorizontalAdjustmentPanel(
+        params: params,
+        onChanged: _onParamsChanged,
+        histogramInfoCombo: histogramInfoCombo,
+        presetBar: const PresetBar(),
+        onCurveDone: () => ref.read(developToolProvider.notifier).set(DevelopTool.light),
+      );
+    },
+  );
 
   Widget _buildTetherStatusBar(
     TetherSession session,
