@@ -132,7 +132,7 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
       textInputAction: TextInputAction.done,
       decoration: InputDecoration(
         hintText: tr("aiColorSuggestionPrompt"),
-        hintStyle: AppTypography.bodyMedium,
+        hintStyle: AppTypography.label,
         isDense: true,
         border: const OutlineInputBorder(),
         contentPadding: const EdgeInsets.symmetric(
@@ -140,7 +140,7 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
           vertical: 10,
         ),
       ),
-      style: AppTypography.bodyLarge,
+      style: AppTypography.label,
       maxLines: 2,
     );
   }
@@ -157,7 +157,7 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
             const SizedBox(height: 10),
-            Text(tr("aiColorInProgress"), style: AppTypography.bodyMedium),
+            Text(tr("aiColorInProgress"), style: AppTypography.label),
           ],
         ),
       ),
@@ -168,15 +168,15 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: AppColors.semanticError.withValues(alpha: 0.1),
+        color: AppColors.error.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(4),
         border: Border.all(
-          color: AppColors.semanticError.withValues(alpha: 0.3),
+          color: AppColors.error.withValues(alpha: 0.3),
         ),
       ),
       child: Text(
         _error!,
-        style: AppTypography.bodySmall.copyWith(color: AppColors.semanticError),
+        style: AppTypography.label.copyWith(color: AppColors.error),
       ),
     );
   }
@@ -186,7 +186,7 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
       padding: const EdgeInsets.symmetric(vertical: 16),
       child: Text(
         tr("aiColorSuggestionDescription"),
-        style: AppTypography.bodyMedium.copyWith(color: AppColors.mediumText),
+        style: AppTypography.label.copyWith(color: AppColors.text2),
       ),
     );
   }
@@ -248,7 +248,7 @@ class _SuggestionView extends StatelessWidget {
         if (suggestion.reasoning.isNotEmpty)
           Text(
             suggestion.reasoning,
-            style: AppTypography.bodyLarge.copyWith(height: 1.4),
+            style: AppTypography.label.copyWith(height: 1.4),
           ),
         const SizedBox(height: 12),
         if (basic.isNotEmpty) _buildBasicTable(basic),
@@ -256,7 +256,7 @@ class _SuggestionView extends StatelessWidget {
         if (basic.isEmpty && hslRows.isEmpty)
           Text(
             tr("aiColorSuggestionNone"),
-            style: AppTypography.bodyMedium.copyWith(
+            style: AppTypography.label.copyWith(
               fontStyle: FontStyle.italic,
             ),
           ),
@@ -273,7 +273,7 @@ class _SuggestionView extends StatelessWidget {
       ),
       child: Text(
         suggestion.mood,
-        style: AppTypography.labelSmall.copyWith(
+        style: AppTypography.caption.copyWith(
           color: Theme.of(context).colorScheme.primary,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.5,
@@ -285,7 +285,7 @@ class _SuggestionView extends StatelessWidget {
   Widget _buildBasicTable(List<MapEntry<String, num?>> basic) {
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.surfaceBg,
+        color: AppColors.inset,
         borderRadius: BorderRadius.circular(4),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -297,13 +297,13 @@ class _SuggestionView extends StatelessWidget {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(e.key, style: AppTypography.bodySmall),
+                      child: Text(e.key, style: AppTypography.label),
                     ),
                     Text(
                       _fmt(e.key, e.value!),
-                      style: AppTypography.bodySmall.copyWith(
-                        fontFamily: 'monospace',
-                        color: AppColors.activeValue,
+                      style: AppTypography.label.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: AppColors.text,
                       ),
                     ),
                   ],
@@ -322,7 +322,7 @@ class _SuggestionView extends StatelessWidget {
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
-            color: AppColors.surfaceBg,
+            color: AppColors.inset,
             borderRadius: BorderRadius.circular(4),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -331,9 +331,9 @@ class _SuggestionView extends StatelessWidget {
             children: [
               Text(
                 'HSL',
-                style: AppTypography.labelSmall.copyWith(
+                style: AppTypography.caption.copyWith(
                   letterSpacing: 1.2,
-                  color: AppColors.faintText,
+                  color: AppColors.text3,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -367,12 +367,12 @@ class _SuggestionView extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 1.5),
           child: Row(
             children: [
-              Expanded(child: Text(band.name, style: AppTypography.bodySmall)),
+              Expanded(child: Text(band.name, style: AppTypography.label)),
               Text(
                 parts.join('  '),
-                style: AppTypography.labelMedium.copyWith(
-                  fontFamily: 'monospace',
-                  color: AppColors.activeValue,
+                style: AppTypography.caption.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: AppColors.text,
                 ),
               ),
             ],

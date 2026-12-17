@@ -53,7 +53,7 @@ Future<ExportDialogResult?> showExportDialog(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(tr('format'), style: AppTypography.bodyLarge),
+              Text(tr('format'), style: AppTypography.label),
               const SizedBox(height: 8),
               SegmentedButton<ExportFormat>(
                 segments: const [
@@ -67,7 +67,7 @@ Future<ExportDialogResult?> showExportDialog(
                 const SizedBox(height: 14),
                 Text(
                   '${tr('quality')}: $quality',
-                  style: AppTypography.bodyLarge,
+                  style: AppTypography.label,
                 ),
                 Slider(
                   value: quality.toDouble(),
@@ -77,12 +77,12 @@ Future<ExportDialogResult?> showExportDialog(
                 ),
               ],
               const SizedBox(height: 14),
-              Text(tr('exportFilename'), style: AppTypography.bodyLarge),
+              Text(tr('exportFilename'), style: AppTypography.label),
               const SizedBox(height: 6),
               TextFormField(
                 initialValue: template,
-                style: AppTypography.bodyLarge.copyWith(
-                  fontFamily: 'monospace',
+                style: AppTypography.label.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
                 decoration: InputDecoration(
                   isDense: true,
@@ -96,9 +96,9 @@ Future<ExportDialogResult?> showExportDialog(
               Text(
                 '${tr('exportFilenamePreview')}: '
                 '${ExportTemplate.apply(template: template.isEmpty ? ExportTemplate.defaultTemplate : template, originalName: firstName, seq: 1)}.${format.extension}',
-                style: AppTypography.labelMedium.copyWith(
-                  fontFamily: 'monospace',
-                  color: AppColors.semanticSuccess.withValues(alpha: 0.7),
+                style: AppTypography.caption.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: AppColors.text2,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -112,8 +112,8 @@ Future<ExportDialogResult?> showExportDialog(
                 const SizedBox(height: 4),
                 Text(
                   tr('exportFilenameBatchWarn'),
-                  style: AppTypography.labelSmall.copyWith(
-                    color: AppColors.semanticWarning.withValues(alpha: 0.8),
+                  style: AppTypography.caption.copyWith(
+                    color: AppColors.warning,
                   ),
                 ),
               ],
@@ -121,17 +121,17 @@ Future<ExportDialogResult?> showExportDialog(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   '{name} {seq} {seq3} {date} {camera} {iso}',
-                  style: AppTypography.labelSmall.copyWith(
-                    fontFamily: 'monospace',
-                    color: AppColors.disabledText,
+                  style: AppTypography.caption.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: AppColors.text3,
                   ),
                 ),
               ),
               const SizedBox(height: 8),
               Text(
                 tr('exportDescription'),
-                style: AppTypography.bodySmall.copyWith(
-                  color: AppColors.mediumText,
+                style: AppTypography.label.copyWith(
+                  color: AppColors.text2,
                 ),
               ),
               if (format == ExportFormat.jpeg) ...[
@@ -143,12 +143,12 @@ Future<ExportDialogResult?> showExportDialog(
                   value: writeExif,
                   title: Text(
                     tr('exportWriteExif'),
-                    style: AppTypography.titleSmall,
+                    style: AppTypography.label,
                   ),
                   subtitle: Text(
                     tr('exportWriteExifDesc'),
-                    style: AppTypography.labelMedium.copyWith(
-                      color: AppColors.faintText,
+                    style: AppTypography.caption.copyWith(
+                      color: AppColors.text3,
                     ),
                   ),
                   onChanged: (v) => setS(() => writeExif = v ?? true),

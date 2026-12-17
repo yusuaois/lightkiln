@@ -11,7 +11,7 @@ import '../../../state/providers.dart';
 Future<void> showHistoryPanelSheet(BuildContext context, WidgetRef ref) async {
   await showModalBottomSheet<void>(
     context: context,
-    backgroundColor: AppColors.elevatedBg,
+    backgroundColor: AppColors.raised,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (_) => const _HistoryPanelSheet(),
@@ -52,8 +52,8 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
               padding: const EdgeInsets.all(32),
               child: Text(
                 tr('historyEmpty'),
-                style: AppTypography.bodyLarge.copyWith(
-                  color: AppColors.textTertiary,
+                style: AppTypography.label.copyWith(
+                  color: AppColors.text3,
                 ),
               ),
             )
@@ -124,7 +124,7 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
       child: Row(
         children: [
-          Text(tr('history'), style: AppTypography.titleMedium),
+          Text(tr('history'), style: AppTypography.title),
           const Spacer(),
           if (entries.length > 1)
             TextButton(
@@ -134,9 +134,9 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
               },
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                foregroundColor: AppColors.semanticError,
+                foregroundColor: AppColors.error,
               ),
-              child: Text(tr('ClearAll'), style: AppTypography.labelSmall),
+              child: Text(tr('ClearAll'), style: AppTypography.caption),
             ),
         ],
       ),
@@ -151,8 +151,8 @@ class _HistoryPanelSheetState extends ConsumerState<_HistoryPanelSheet> {
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
           child: Text(
             tr('historyHint'),
-            style: AppTypography.bodySmall.copyWith(
-              color: AppColors.textTertiary,
+            style: AppTypography.label.copyWith(
+              color: AppColors.text3,
             ),
           ),
         ),
@@ -197,7 +197,7 @@ class _HistoryRow extends StatelessWidget {
     final thumb = thumbState.thumbs[thumbKey];
 
     return Material(
-      color: isSelected ? AppColors.activeBg : AppColors.surfaceBg,
+      color: isSelected ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.16) : AppColors.inset,
       borderRadius: BorderRadius.circular(8),
       child: InkWell(
         onTap: onTap,
@@ -227,12 +227,12 @@ class _HistoryRow extends StatelessWidget {
         child: thumb != null
             ? RawImage(image: thumb, fit: BoxFit.cover)
             : Container(
-                color: AppColors.subtleBorder,
-                child: Center(
+                color: AppColors.hairline,
+                child: const Center(
                   child: Icon(
                     Icons.image_outlined,
                     size: 16,
-                    color: AppColors.faintText,
+                    color: AppColors.text3,
                   ),
                 ),
               ),
@@ -250,15 +250,15 @@ class _HistoryRow extends StatelessWidget {
             entry.labelKeys.isEmpty
                 ? tr('historyInitial')
                 : entry.labelKeys.map((k) => tr(k)).join(', '),
-            style: AppTypography.bodyLarge,
+            style: AppTypography.label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: 2),
           Text(
             _relativeTime(entry.time, context),
-            style: AppTypography.labelSmall.copyWith(
-              color: AppColors.textTertiary,
+            style: AppTypography.caption.copyWith(
+              color: AppColors.text3,
             ),
           ),
         ],
@@ -284,7 +284,7 @@ class _HistoryRow extends StatelessWidget {
       icon: const Icon(
         Icons.brush_outlined,
         size: 16,
-        color: AppColors.textTertiary,
+        color: AppColors.text3,
       ),
       tooltip: tr('historySetBrushSource'),
       onPressed: onSetSource,

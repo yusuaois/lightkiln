@@ -172,7 +172,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
       children: [
         Text(
           tr("aiProvider"),
-          style: AppTypography.bodyLarge.copyWith(fontWeight: FontWeight.w600),
+          style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),
         DropdownButtonFormField<String>(
@@ -186,7 +186,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
               .map(
                 (p) => DropdownMenuItem(
                   value: p.id,
-                  child: Text(p.displayName, style: AppTypography.bodyLarge),
+                  child: Text(p.displayName, style: AppTypography.label),
                 ),
               )
               .toList(),
@@ -204,7 +204,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
       children: [
         Text(
           tr("aiCustomEndpoint"),
-          style: AppTypography.bodyLarge.copyWith(fontWeight: FontWeight.w600),
+          style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),
         TextField(
@@ -220,7 +220,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
               vertical: 10,
             ),
           ),
-          style: AppTypography.bodyMedium.copyWith(fontFamily: 'monospace'),
+          style: AppTypography.label.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
         ),
         const SizedBox(height: 14),
       ],
@@ -234,7 +234,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
       children: [
         Text(
           '${preset.displayName} ${tr("apiKey")}',
-          style: AppTypography.bodyLarge.copyWith(fontWeight: FontWeight.w600),
+          style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),
         TextField(
@@ -257,14 +257,14 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
               onPressed: () => setState(() => _obscure = !_obscure),
             ),
           ),
-          style: AppTypography.bodyMedium.copyWith(fontFamily: 'monospace'),
+          style: AppTypography.label.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
         ),
         const SizedBox(height: 4),
         if (preset.apiKeyOriginTrKey != null)
           Text(
             tr(preset.apiKeyOriginTrKey!),
-            style: AppTypography.labelSmall.copyWith(
-              color: AppColors.faintText,
+            style: AppTypography.caption.copyWith(
+              color: AppColors.text3,
             ),
           ),
       ],
@@ -289,15 +289,15 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
                 children: [
                   Text(
                     tr("aiColorSuggestionTetherAuto"),
-                    style: AppTypography.bodyLarge.copyWith(
+                    style: AppTypography.label.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     tr("aiColorSuggestionTetherAutoDescription"),
-                    style: AppTypography.labelMedium.copyWith(
-                      color: AppColors.mediumText,
+                    style: AppTypography.caption.copyWith(
+                      color: AppColors.text2,
                     ),
                   ),
                 ],
@@ -315,7 +315,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
     final children = <Widget>[
       Text(
         tr("model"),
-        style: AppTypography.bodyLarge.copyWith(fontWeight: FontWeight.w600),
+        style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
       ),
       const SizedBox(height: 6),
     ];
@@ -333,7 +333,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
               .map(
                 (m) => DropdownMenuItem(
                   value: m.id,
-                  child: Text(m.label, style: AppTypography.bodyLarge),
+                  child: Text(m.label, style: AppTypography.label),
                 ),
               )
               .toList(),
@@ -345,7 +345,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
       children.addAll([
         Text(
           tr("aiCustomModel"),
-          style: AppTypography.bodyLarge.copyWith(fontWeight: FontWeight.w600),
+          style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),
         TextField(
@@ -360,7 +360,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
               vertical: 10,
             ),
           ),
-          style: AppTypography.bodyMedium.copyWith(fontFamily: 'monospace'),
+          style: AppTypography.label.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
         ),
       ]);
     } else {
@@ -376,7 +376,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
             ...preset.preconfiguredModels.map(
               (m) => DropdownMenuItem(
                 value: m.id,
-                child: Text(m.label, style: AppTypography.bodyLarge),
+                child: Text(m.label, style: AppTypography.label),
               ),
             ),
             DropdownMenuItem(
@@ -402,7 +402,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
           const SizedBox(height: 10),
           Text(
             tr("aiCustomModel"),
-            style: AppTypography.bodyLarge.copyWith(
+            style: AppTypography.label.copyWith(
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -418,7 +418,7 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
                 vertical: 10,
               ),
             ),
-            style: AppTypography.bodyMedium.copyWith(fontFamily: 'monospace'),
+            style: AppTypography.label.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),
         ],
       ]);

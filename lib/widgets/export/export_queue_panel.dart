@@ -48,7 +48,7 @@ class ExportQueuePanel extends ConsumerWidget {
         const SizedBox(width: 8),
         Text(
           tr('exportQueueTitle'),
-          style: AppTypography.headlineSmall.copyWith(
+          style: AppTypography.headline.copyWith(
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -56,8 +56,8 @@ class ExportQueuePanel extends ConsumerWidget {
         if (pending > 0)
           Text(
             tr('exportQueueRemaining', args: ['$pending']),
-            style: AppTypography.bodySmall.copyWith(
-              color: AppColors.mediumText,
+            style: AppTypography.label.copyWith(
+              color: AppColors.text2,
             ),
           ),
       ],
@@ -70,8 +70,8 @@ class ExportQueuePanel extends ConsumerWidget {
         child: Center(
           child: Text(
             tr('exportQueueEmpty'),
-            style: AppTypography.bodyLarge.copyWith(
-              color: AppColors.disabledText,
+            style: AppTypography.label.copyWith(
+              color: AppColors.text3,
             ),
           ),
         ),
@@ -81,7 +81,7 @@ class ExportQueuePanel extends ConsumerWidget {
       child: ListView.separated(
         itemCount: jobs.length,
         separatorBuilder: (_, _) =>
-            Divider(height: 1, color: AppColors.subtleBorder),
+            const Divider(height: 1, color: AppColors.hairline),
         itemBuilder: (_, i) =>
             _JobRow(job: jobs[i], onCancel: () => notifier.cancel(jobs[i].id)),
       ),
@@ -97,7 +97,7 @@ class ExportQueuePanel extends ConsumerWidget {
             icon: const Icon(Icons.clear_all, size: 16),
             label: Text(
               tr('exportQueueClearFinished'),
-              style: AppTypography.bodyLarge,
+              style: AppTypography.label,
             ),
           ),
         const Spacer(),
@@ -107,10 +107,10 @@ class ExportQueuePanel extends ConsumerWidget {
             icon: const Icon(Icons.cancel_outlined, size: 16),
             label: Text(
               tr('exportQueueCancelAll'),
-              style: AppTypography.bodyLarge,
+              style: AppTypography.label,
             ),
             style: TextButton.styleFrom(
-              foregroundColor: AppColors.semanticError,
+              foregroundColor: AppColors.error,
             ),
           ),
       ],
@@ -150,7 +150,7 @@ class _JobRow extends StatelessWidget {
       children: [
         Text(
           job.displayName,
-          style: AppTypography.titleSmall,
+          style: AppTypography.label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -176,19 +176,19 @@ class _JobRow extends StatelessWidget {
           child: LinearProgressIndicator(
             value: cancelling ? null : job.progress,
             minHeight: 3,
-            backgroundColor: AppColors.dividerLine,
+            backgroundColor: AppColors.hairline,
             color: cancelling
-                ? AppColors.semanticWarning.withValues(alpha: 0.7)
+                ? AppColors.text2
                 : null,
           ),
         ),
         const SizedBox(height: 3),
         Text(
           cancelling ? tr('exportCancelling') : (job.stage ?? ''),
-          style: AppTypography.labelSmall.copyWith(
+          style: AppTypography.caption.copyWith(
             color: cancelling
-                ? AppColors.semanticWarning.withValues(alpha: 0.7)
-                : AppColors.disabledText,
+                ? AppColors.text2
+                : AppColors.text3,
           ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -204,8 +204,8 @@ class _JobRow extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           job.error!,
-          style: AppTypography.labelSmall.copyWith(
-            color: AppColors.semanticError,
+          style: AppTypography.caption.copyWith(
+            color: AppColors.error,
           ),
           // 说明性的错误（内存不够、不支持的压缩格式）一行放不下
           maxLines: 4,
@@ -222,9 +222,9 @@ class _JobRow extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           job.outputPath!,
-          style: AppTypography.labelSmall.copyWith(
-            fontFamily: 'monospace',
-            color: AppColors.semanticSuccess.withValues(alpha: 0.6),
+          style: AppTypography.caption.copyWith(
+            fontFeatures: const [FontFeature.tabularFigures()],
+            color: AppColors.text3,
           ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -236,7 +236,7 @@ class _JobRow extends StatelessWidget {
   Widget _statusIcon() {
     switch (job.status) {
       case ExportJobStatus.queued:
-        return Icon(Icons.schedule, size: 18, color: AppColors.disabledText);
+        return const Icon(Icons.schedule, size: 18, color: AppColors.text3);
       case ExportJobStatus.running:
         return const SizedBox(
           width: 18,
@@ -244,28 +244,28 @@ class _JobRow extends StatelessWidget {
           child: CircularProgressIndicator(strokeWidth: 2),
         );
       case ExportJobStatus.cancelling:
-        return SizedBox(
+        return const SizedBox(
           width: 18,
           height: 18,
           child: CircularProgressIndicator(
             strokeWidth: 2,
-            color: AppColors.semanticWarning.withValues(alpha: 0.8),
+            color: AppColors.text2,
           ),
         );
       case ExportJobStatus.done:
         return const Icon(
           Icons.check_circle,
           size: 18,
-          color: AppColors.semanticSuccess,
+          color: AppColors.success,
         );
       case ExportJobStatus.failed:
         return const Icon(
           Icons.error_outline,
           size: 18,
-          color: AppColors.semanticError,
+          color: AppColors.error,
         );
       case ExportJobStatus.cancelled:
-        return Icon(Icons.block, size: 18, color: AppColors.disabledText);
+        return const Icon(Icons.block, size: 18, color: AppColors.text3);
     }
   }
 }
