@@ -67,6 +67,7 @@ class ImageInfoBar extends ConsumerWidget {
                 ),
               ),
               if (image != null) ...[
+                const SizedBox(width: 8),
                 Text(
                   '${image.width}×${image.height}',
                   style: AppTypography.caption.copyWith(
