@@ -108,7 +108,7 @@ class _VerticalAdjustmentPanelState
                   borderRadius: BorderRadius.circular(1),
                 ),
                 dividerColor: Colors.transparent,
-                labelPadding: const EdgeInsets.symmetric(horizontal: 12),
+                labelPadding: const EdgeInsets.symmetric(horizontal: 13),
                 labelStyle: AppTypography.caption.copyWith(fontWeight: FontWeight.w600),
                 unselectedLabelStyle: AppTypography.caption,
                 labelColor: primary,
