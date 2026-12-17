@@ -235,7 +235,7 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
             m?.summary.isNotEmpty == true
                 ? m!.summary
                 : (path != null ? p.basename(path) : tr('imageNotChosen')),
-            style: AppTypography.bodySmall,
+            style: AppTypography.label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -248,9 +248,9 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
                         '${image.bitsPerChannel}-bit · '
                         'decode ${image.decodeTime.inMilliseconds}ms · '
                         'convert ${image.convertTime.inMilliseconds}ms',
-              style: AppTypography.labelSmall.copyWith(
-                fontFamily: 'monospace',
-                color: AppColors.semanticSuccess.withValues(alpha: 0.75),
+              style: AppTypography.caption.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: AppColors.text3,
               ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -261,20 +261,20 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SizedBox(
+                const SizedBox(
                   width: 9,
                   height: 9,
                   child: CircularProgressIndicator(
                     strokeWidth: 1.2,
-                    color: AppColors.semanticWarning.withValues(alpha: 0.7),
+                    color: AppColors.text2,
                   ),
                 ),
                 const SizedBox(width: 4),
                 Text(
                   tr('loadingHD'),
-                  style: AppTypography.labelSmall.copyWith(
-                    color: AppColors.semanticWarning.withValues(alpha: 0.7),
-                    fontFamily: 'monospace',
+                  style: AppTypography.caption.copyWith(
+                    color: AppColors.text2,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
@@ -296,17 +296,27 @@ class _DotIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    // 看得见的点不变；可点的区域是这一格的左右两半、整行高
+    return Stack(
       children: [
-        GestureDetector(
-          onTap: () => onTap(0),
-          child: _Dot(active: current == 0, activeColor: primary),
+        SizedBox(
+          height: 28,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _Dot(active: current == 0, activeColor: primary),
+              const SizedBox(width: 8),
+              _Dot(active: current == 1, activeColor: primary),
+            ],
+          ),
         ),
-        const SizedBox(width: 8),
-        GestureDetector(
-          onTap: () => onTap(1),
-          child: _Dot(active: current == 1, activeColor: primary),
+        Positioned.fill(
+          child: Row(
+            children: [
+              Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => onTap(0))),
+              Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => onTap(1))),
+            ],
+          ),
         ),
       ],
     );
@@ -329,7 +339,7 @@ class _Dot extends StatelessWidget {
         borderRadius: BorderRadius.circular(2),
         color: active
             ? activeColor
-            : AppColors.disabledText.withValues(alpha: 0.3),
+            : AppColors.outline,
       ),
     );
   }

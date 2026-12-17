@@ -61,7 +61,7 @@ class ImageInfoBar extends ConsumerWidget {
                       : (path != null
                             ? p.basename(path)
                             : tr('imageNotChosen')),
-                  style: AppTypography.bodySmall,
+                  style: AppTypography.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -69,27 +69,27 @@ class ImageInfoBar extends ConsumerWidget {
               if (image != null) ...[
                 Text(
                   '${image.width}×${image.height}',
-                  style: AppTypography.labelSmall.copyWith(
-                    fontFamily: 'monospace',
-                    color: AppColors.semanticSuccess.withValues(alpha: 0.8),
+                  style: AppTypography.caption.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: AppColors.text3,
                   ),
                 ),
                 if (image.isPreliminary) ...[
                   const SizedBox(width: 8),
-                  SizedBox(
+                  const SizedBox(
                     width: 9,
                     height: 9,
                     child: CircularProgressIndicator(
                       strokeWidth: 1.2,
-                      color: AppColors.semanticWarning.withValues(alpha: 0.7),
+                      color: AppColors.text2,
                     ),
                   ),
                   const SizedBox(width: 4),
                   Text(
                     tr('loadingHD'),
-                    style: AppTypography.labelSmall.copyWith(
-                      color: AppColors.semanticWarning.withValues(alpha: 0.7),
-                      fontFamily: 'monospace',
+                    style: AppTypography.caption.copyWith(
+                      color: AppColors.text2,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
@@ -141,7 +141,7 @@ class ImageInfoBar extends ConsumerWidget {
             m?.summary.isNotEmpty == true
                 ? m!.summary
                 : (path != null ? p.basename(path) : tr('imageNotChosen')),
-            style: AppTypography.bodySmall,
+            style: AppTypography.label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -155,9 +155,9 @@ class ImageInfoBar extends ConsumerWidget {
                     '${image.bitsPerChannel}-bit · '
                     'decode ${image.decodeTime.inMilliseconds}ms · '
                     'convert ${image.convertTime.inMilliseconds}ms',
-                    style: AppTypography.labelSmall.copyWith(
-                      fontFamily: 'monospace',
-                      color: AppColors.semanticSuccess.withValues(alpha: 0.75),
+                    style: AppTypography.caption.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      color: AppColors.text3,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -165,12 +165,12 @@ class ImageInfoBar extends ConsumerWidget {
                 ),
                 if (image.isPreliminary) ...[
                   const SizedBox(width: 6),
-                  SizedBox(
+                  const SizedBox(
                     width: 9,
                     height: 9,
                     child: CircularProgressIndicator(
                       strokeWidth: 1.2,
-                      color: AppColors.semanticWarning.withValues(alpha: 0.7),
+                      color: AppColors.text2,
                     ),
                   ),
                 ],
@@ -192,7 +192,7 @@ class ImageInfoBar extends ConsumerWidget {
               ),
               label: Text(
                 Platform.isAndroid ? tr("folderImport") : tr("imageChoose"),
-                style: AppTypography.bodyLarge,
+                style: AppTypography.label,
               ),
               style: OutlinedButton.styleFrom(
                 visualDensity: VisualDensity.compact,

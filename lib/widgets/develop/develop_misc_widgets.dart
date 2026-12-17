@@ -112,15 +112,19 @@ class RatingFlagBar extends ConsumerWidget {
   }
 
   Widget _buildStars(_Marks active, ShotsNotifier notifier) {
-    return Row(
+    // 每颗星的整格（含留白）都能点；悬停、按下有反馈
+    return Material(
+      type: MaterialType.transparency,
+      child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         for (int i = 1; i <= 5; i++)
-          GestureDetector(
+          InkResponse(
             onTap: () => notifier.updateRating(
               active.path,
               active.rating == i ? i - 1 : i,
             ),
+            radius: 16,
             child: Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: 4,
@@ -131,11 +135,12 @@ class RatingFlagBar extends ConsumerWidget {
                 size: 18,
                 color: i <= active.rating
                     ? AppColors.semanticWarning
-                    : AppColors.disabledText,
+                    : AppColors.text3,
               ),
             ),
           ),
       ],
+      ),
     );
   }
 
@@ -152,7 +157,7 @@ class RatingFlagBar extends ConsumerWidget {
       icon: Icon(
         icon,
         size: 16,
-        color: isActive ? activeColor : AppColors.disabledText,
+        color: isActive ? activeColor : AppColors.text3,
       ),
       tooltip: tr(tooltipKey),
       visualDensity: VisualDensity.compact,
@@ -178,7 +183,7 @@ class FullscreenExitButton extends ConsumerWidget {
           child: Icon(
             Icons.fullscreen_exit,
             size: 22,
-            color: AppColors.textPrimary,
+            color: AppColors.text,
           ),
         ),
       ),
@@ -219,8 +224,8 @@ class AIBanner extends ConsumerWidget {
           const SizedBox(width: 10),
           Text(
             tr("aiColorInProgress"),
-            style: AppTypography.bodySmall.copyWith(
-              color: AppColors.mediumText,
+            style: AppTypography.label.copyWith(
+              color: AppColors.text2,
             ),
           ),
         ],
@@ -255,7 +260,7 @@ class AIBanner extends ConsumerWidget {
                     children: [
                       TextSpan(
                         text: tr("aiColorSuggestionLabel"),
-                        style: AppTypography.bodyMedium.copyWith(
+                        style: AppTypography.label.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -263,7 +268,7 @@ class AIBanner extends ConsumerWidget {
                         text: s.mood.isNotEmpty
                             ? s.mood
                             : tr("aiColorSuggestionReady"),
-                        style: AppTypography.bodyMedium,
+                        style: AppTypography.label,
                       ),
                     ],
                   ),
@@ -277,7 +282,7 @@ class AIBanner extends ConsumerWidget {
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
-                child: Text(tr("apply"), style: AppTypography.bodySmall),
+                child: Text(tr("apply"), style: AppTypography.label),
               ),
               TextButton(
                 onPressed: () =>
@@ -288,8 +293,8 @@ class AIBanner extends ConsumerWidget {
                 ),
                 child: Text(
                   tr("ignore"),
-                  style: AppTypography.bodySmall.copyWith(
-                    color: AppColors.mediumText,
+                  style: AppTypography.label.copyWith(
+                    color: AppColors.text2,
                   ),
                 ),
               ),
@@ -323,7 +328,7 @@ class SourceMismatchBanner extends ConsumerWidget {
     String size(SourceInfo? s) => s == null ? '?' : '${s.width}×${s.height}';
 
     return Material(
-      color: AppColors.elevatedBg.withValues(alpha: 0.95),
+      color: AppColors.raised.withValues(alpha: 0.95),
       borderRadius: BorderRadius.circular(8),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
@@ -334,7 +339,7 @@ class SourceMismatchBanner extends ConsumerWidget {
             Expanded(
               child: Text(
                 tr('sourceMismatchReadOnly', args: [size(recorded), size(actual)]),
-                style: AppTypography.labelMedium.copyWith(color: AppColors.textPrimary),
+                style: AppTypography.caption.copyWith(color: AppColors.text),
               ),
             ),
             if (canRemap)

@@ -291,7 +291,7 @@ class DevelopTopBar extends ConsumerWidget {
           isVertical,
           color: cameraState.shutterFlash
               ? AppColors.semanticSuccess
-              : AppColors.textPrimary,
+              : AppColors.text,
         ),
     ];
   }
@@ -352,7 +352,7 @@ class DevelopTopBar extends ConsumerWidget {
   void _showQueuePanel(BuildContext context) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: AppColors.elevatedBg,
+      backgroundColor: AppColors.raised,
       showDragHandle: true,
       builder: (_) => const ExportQueuePanel(),
     );
@@ -379,7 +379,7 @@ class DevelopTopBar extends ConsumerWidget {
     // 角标
     if (badgeCount > 0) {
       iconWidget = Badge(
-        label: Text('$badgeCount', style: AppTypography.labelSmall),
+        label: Text('$badgeCount', style: AppTypography.caption),
         backgroundColor: AppColors.semanticWarning,
         child: iconWidget,
       );
@@ -521,7 +521,7 @@ class DevelopTopBar extends ConsumerWidget {
                     'selectedShots',
                     args: ['${selection.selectedPaths.length}'],
                   ),
-                  style: AppTypography.labelSmall.copyWith(
+                  style: AppTypography.caption.copyWith(
                     fontWeight: FontWeight.w600,
                     color: Theme.of(context).colorScheme.primary,
                   ),
