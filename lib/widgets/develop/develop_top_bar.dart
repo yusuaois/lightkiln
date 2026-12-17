@@ -44,32 +44,35 @@ class DevelopTopBar extends ConsumerWidget {
 
     final actions = _buildToolActions(context, ref, hasImage, primary);
 
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: isVertical ? 8 : 16,
-        vertical: isVertical ? 3 : 8,
-      ),
-      decoration: const BoxDecoration(color: Colors.transparent),
-      child: Row(
-        children: [
-          ..._buildLeadingWidgets(
-            context,
-            ref,
-            hasImage,
-            isVertical,
-            primary,
-            onSurfaceVariant,
-          ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (ctx, constraints) => _buildAdaptiveActions(
-                actions,
-                constraints.maxWidth,
-                isVertical,
+    // 自己一层：预览区每帧重画（加载时转圈、渲染结果到了）不连带重画顶栏
+    return RepaintBoundary(
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: isVertical ? 8 : 16,
+          vertical: isVertical ? 3 : 8,
+        ),
+        decoration: const BoxDecoration(color: Colors.transparent),
+        child: Row(
+          children: [
+            ..._buildLeadingWidgets(
+              context,
+              ref,
+              hasImage,
+              isVertical,
+              primary,
+              onSurfaceVariant,
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (ctx, constraints) => _buildAdaptiveActions(
+                  actions,
+                  constraints.maxWidth,
+                  isVertical,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

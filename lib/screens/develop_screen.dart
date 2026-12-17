@@ -736,84 +736,86 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
           ),
           if (hasImage) ...[
             const SizedBox(height: 12),
-            // 底部调整面板：悬浮卡片 可拖拽高度 + 折叠
+            // 底部调整面板：悬浮卡片 可拖拽高度 + 折叠；自己一层，预览区每帧重画时不连带重画面板
             _buildFloatingCard(
-              child: Builder(
-                builder: (_) {
-                  final microBar = overlay.buildMicroBar(
-                    context,
-                    () => ref.read(activeOverlayProvider.notifier).close(),
-                  );
-                  if (microBar != null) return microBar;
-                  return AnimatedContainer(
-                    duration: const Duration(milliseconds: 120),
-                    curve: Curves.easeOut,
-                    height: _bottomPanelHeight,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // 拖拽手柄 — 点击折叠 / 恢复图片滑块
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            setState(() {
-                              _bottomPanelCollapsed = !_bottomPanelCollapsed;
-                            });
-                          },
-                          onVerticalDragUpdate: (details) {
-                            _panelDragAccum += details.delta.dy;
-                            if (_panelDragAccum.abs() < _panelDragThreshold) {
-                              return;
-                            }
-                            setState(() {
-                              _bottomPanelHeight =
-                                  (_bottomPanelHeight - _panelDragAccum).clamp(
-                                    _bottomPanelMinHeight,
-                                    _bottomPanelMaxHeight,
-                                  );
-                            });
-                            _panelDragAccum = 0;
-                          },
-                          onVerticalDragEnd: (_) => _panelDragAccum = 0,
-                          onVerticalDragCancel: () => _panelDragAccum = 0,
-                          child: Container(
-                            height: _handleBarHeight,
-                            color: AppColors.subtleBorder,
-                            child: Center(
-                              child: Container(
-                                width: 36,
-                                height: 4,
-                                decoration: BoxDecoration(
-                                  color: AppColors.faintText,
-                                  borderRadius: BorderRadius.circular(2),
+              child: RepaintBoundary(
+                child: Builder(
+                  builder: (_) {
+                    final microBar = overlay.buildMicroBar(
+                      context,
+                      () => ref.read(activeOverlayProvider.notifier).close(),
+                    );
+                    if (microBar != null) return microBar;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      curve: Curves.easeOut,
+                      height: _bottomPanelHeight,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // 拖拽手柄 — 点击折叠 / 恢复图片滑块
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              setState(() {
+                                _bottomPanelCollapsed = !_bottomPanelCollapsed;
+                              });
+                            },
+                            onVerticalDragUpdate: (details) {
+                              _panelDragAccum += details.delta.dy;
+                              if (_panelDragAccum.abs() < _panelDragThreshold) {
+                                return;
+                              }
+                              setState(() {
+                                _bottomPanelHeight =
+                                    (_bottomPanelHeight - _panelDragAccum).clamp(
+                                      _bottomPanelMinHeight,
+                                      _bottomPanelMaxHeight,
+                                    );
+                              });
+                              _panelDragAccum = 0;
+                            },
+                            onVerticalDragEnd: (_) => _panelDragAccum = 0,
+                            onVerticalDragCancel: () => _panelDragAccum = 0,
+                            child: Container(
+                              height: _handleBarHeight,
+                              color: AppColors.subtleBorder,
+                              child: Center(
+                                child: Container(
+                                  width: 36,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.faintText,
+                                    borderRadius: BorderRadius.circular(2),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                        // 图片滑块 — 点击手柄折叠 / 恢复
-                        if (!_bottomPanelCollapsed &&
-                            d.shots.isNotEmpty &&
-                            !d.cropEditMode)
-                          TetherThumbStrip(
-                            shots: ref.watch(filteredShotsProvider),
-                            activeShot: d.activeShot,
-                            onSelect: _onThumbTap,
-                            multiSelectMode: d.selection.multiSelectMode,
-                            selectedShots: ref.watch(selectedShotsProvider),
+                          // 图片滑块 — 点击手柄折叠 / 恢复
+                          if (!_bottomPanelCollapsed &&
+                              d.shots.isNotEmpty &&
+                              !d.cropEditMode)
+                            TetherThumbStrip(
+                              shots: ref.watch(filteredShotsProvider),
+                              activeShot: d.activeShot,
+                              onSelect: _onThumbTap,
+                              multiSelectMode: d.selection.multiSelectMode,
+                              selectedShots: ref.watch(selectedShotsProvider),
+                            ),
+                          // 信息栏
+                          ImageInfoBar(onImport: _importImages),
+                          // 调整面板 — 填充剩余空间
+                          Expanded(
+                            child: VerticalAdjustmentPanel(
+                              onChanged: _onParamsChanged,
+                            ),
                           ),
-                        // 信息栏
-                        ImageInfoBar(onImport: _importImages),
-                        // 调整面板 — 填充剩余空间
-                        Expanded(
-                          child: VerticalAdjustmentPanel(
-                            onChanged: _onParamsChanged,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ); // AnimatedContainer end
-                }, // Builder end
+                        ],
+                      ),
+                    ); // AnimatedContainer end
+                  }, // Builder end
+                ),
               ),
             ),
           ] else
@@ -863,13 +865,15 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
                   Padding(
                     padding: const EdgeInsets.only(right: 12),
                     child: _buildFloatingCard(
-                      child: TetherThumbStrip(
-                        shots: ref.watch(filteredShotsProvider),
-                        activeShot: d.activeShot,
-                        onSelect: _onThumbTap,
-                        multiSelectMode: d.selection.multiSelectMode,
-                        selectedShots: ref.watch(selectedShotsProvider),
-                        axis: Axis.vertical,
+                      child: RepaintBoundary(
+                        child: TetherThumbStrip(
+                          shots: ref.watch(filteredShotsProvider),
+                          activeShot: d.activeShot,
+                          onSelect: _onThumbTap,
+                          multiSelectMode: d.selection.multiSelectMode,
+                          selectedShots: ref.watch(selectedShotsProvider),
+                          axis: Axis.vertical,
+                        ),
                       ),
                     ),
                   ),
@@ -897,18 +901,21 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     );
   }
 
-  /// 横向布局的右侧面板：文档只在这里读，改一次参数只重建这块面板（直方图那一块由外面建好传进来，不跟着重建）
-  Widget _buildParamsPanel(Widget? histogramInfoCombo) => Consumer(
-    builder: (context, ref, _) {
-      final params = ref.watch(documentProvider.select((s) => s.doc))?.v1Global ?? AdjustmentParams.neutral;
-      return HorizontalAdjustmentPanel(
-        params: params,
-        onChanged: _onParamsChanged,
-        histogramInfoCombo: histogramInfoCombo,
-        presetBar: const PresetBar(),
-        onCurveDone: () => ref.read(developToolProvider.notifier).set(DevelopTool.light),
-      );
-    },
+  /// 横向布局的右侧面板：文档只在这里读，改一次参数只重建这块面板（直方图那一块由外面建好传进来，不跟着重建）；
+  /// 自己一层，预览区每帧重画时不连带重画面板
+  Widget _buildParamsPanel(Widget? histogramInfoCombo) => RepaintBoundary(
+    child: Consumer(
+      builder: (context, ref, _) {
+        final params = ref.watch(documentProvider.select((s) => s.doc))?.v1Global ?? AdjustmentParams.neutral;
+        return HorizontalAdjustmentPanel(
+          params: params,
+          onChanged: _onParamsChanged,
+          histogramInfoCombo: histogramInfoCombo,
+          presetBar: const PresetBar(),
+          onCurveDone: () => ref.read(developToolProvider.notifier).set(DevelopTool.light),
+        );
+      },
+    ),
   );
 
   Widget _buildTetherStatusBar(
