@@ -102,7 +102,7 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
     final allSelected =
         _rawPaths.isNotEmpty && _selected.length == _rawPaths.length;
     return Scaffold(
-      backgroundColor: AppColors.scaffoldBg,
+      backgroundColor: AppColors.surround,
       appBar: _buildAppBar(allSelected),
       body: _buildBody(),
       bottomNavigationBar: _buildBottomBar(),
@@ -111,10 +111,10 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
 
   PreferredSizeWidget _buildAppBar(bool allSelected) {
     return AppBar(
-      backgroundColor: AppColors.scaffoldBg,
+      backgroundColor: AppColors.surround,
       title: Text(
         p.basename(widget.dirPath),
-        style: AppTypography.headlineSmall,
+        style: AppTypography.headline,
       ),
       actions: [
         if (_rawPaths.isNotEmpty)
@@ -122,7 +122,7 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
             onPressed: allSelected ? _selectNone : _selectAll,
             child: Text(
               allSelected ? tr('deselectAll') : tr('selectAll'),
-              style: AppTypography.bodyLarge,
+              style: AppTypography.label,
             ),
           ),
       ],
@@ -140,14 +140,14 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
               Text(
                 _error!,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: AppColors.semanticWarning),
+                style: const TextStyle(color: AppColors.error),
               ),
             )
           : _rawPaths.isEmpty
           ? _buildScrollableMessage(
               Text(
                 tr('folderImportEmpty'),
-                style: TextStyle(color: AppColors.faintText),
+                style: const TextStyle(color: AppColors.text3),
               ),
             )
           : _buildGrid(),
@@ -295,7 +295,7 @@ class _RawGridTileState extends State<_RawGridTile>
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
       child: Container(
-        color: AppColors.subtleBorder,
+        color: AppColors.hairline,
         child: FutureBuilder<ui.Image>(
           future: _thumbFuture,
           builder: (ctx, snap) {
@@ -309,11 +309,11 @@ class _RawGridTileState extends State<_RawGridTile>
               );
             }
             if (snap.hasError || !snap.hasData) {
-              return Center(
+              return const Center(
                 child: Icon(
                   Icons.broken_image_outlined,
                   size: 20,
-                  color: AppColors.semanticError.withValues(alpha: 0.5),
+                  color: AppColors.text3,
                 ),
               );
             }
@@ -336,8 +336,8 @@ class _RawGridTileState extends State<_RawGridTile>
           p.basename(widget.path),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: AppTypography.labelSmall.copyWith(
-            color: AppColors.textPrimary,
+          style: AppTypography.caption.copyWith(
+            color: AppColors.text,
           ),
         ),
       ),
@@ -365,12 +365,12 @@ class _RawGridTileState extends State<_RawGridTile>
           color: selected ? primary : Colors.black.withValues(alpha: 0.5),
           shape: BoxShape.circle,
           border: Border.all(
-            color: selected ? AppColors.textPrimary : AppColors.mediumText,
+            color: selected ? AppColors.text : AppColors.text2,
             width: 1.5,
           ),
         ),
         child: selected
-            ? const Icon(Icons.check, size: 14, color: AppColors.textPrimary)
+            ? const Icon(Icons.check, size: 14, color: AppColors.text)
             : null,
       ),
     );
