@@ -55,8 +55,8 @@ class TetherStatusBar extends ConsumerWidget {
           const SizedBox(width: 8),
           Text(
             'Tether',
-            style: AppTypography.bodyMedium.copyWith(
-              color: AppColors.textPrimary,
+            style: AppTypography.label.copyWith(
+              color: AppColors.text,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -65,8 +65,8 @@ class TetherStatusBar extends ConsumerWidget {
             child: Text(
               '${tr("shotCount", args: [shotCount.toString()])}'
               '${lastShotAt == null ? '' : ' · ${_ago(lastShotAt!)}'}',
-              style: AppTypography.bodySmall.copyWith(
-                color: AppColors.mediumText,
+              style: AppTypography.label.copyWith(
+                color: AppColors.text2,
               ),
               overflow: TextOverflow.ellipsis,
             ),
@@ -81,7 +81,7 @@ class TetherStatusBar extends ConsumerWidget {
             icon: Icon(
               preserveParams ? Icons.link_rounded : Icons.link_off_rounded,
               color: preserveParams
-                  ? AppColors.activeValue
+                  ? AppColors.text
                   : AppColors.semanticWarning.withValues(alpha: 0.85),
             ),
           ),
@@ -112,8 +112,8 @@ class TetherStatusBar extends ConsumerWidget {
           const SizedBox(width: 10),
           Text(
             'Tether',
-            style: AppTypography.bodyMedium.copyWith(
-              color: AppColors.activeValue,
+            style: AppTypography.label.copyWith(
+              color: AppColors.text,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -121,9 +121,9 @@ class TetherStatusBar extends ConsumerWidget {
           Expanded(
             child: Text(
               watchPath,
-              style: AppTypography.bodyMedium.copyWith(
-                color: AppColors.mediumText,
-                fontFamily: 'monospace',
+              style: AppTypography.label.copyWith(
+                color: AppColors.text2,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
               overflow: TextOverflow.ellipsis,
             ),
@@ -132,8 +132,8 @@ class TetherStatusBar extends ConsumerWidget {
           Text(
             '${tr("shotCount", args: [shotCount.toString()])}'
             '${lastShotAt == null ? '' : ' · ${_ago(lastShotAt!)}'}',
-            style: AppTypography.bodyMedium.copyWith(
-              color: AppColors.mediumText,
+            style: AppTypography.label.copyWith(
+              color: AppColors.text2,
             ),
           ),
           const SizedBox(width: 14),
@@ -147,7 +147,7 @@ class TetherStatusBar extends ConsumerWidget {
           TextButton.icon(
             onPressed: onStop,
             icon: const Icon(Icons.stop_circle_outlined, size: 14),
-            label: Text(tr("stop"), style: AppTypography.bodySmall),
+            label: Text(tr("stop"), style: AppTypography.label),
             style: TextButton.styleFrom(
               foregroundColor: AppColors.semanticError,
               visualDensity: VisualDensity.compact,
@@ -167,7 +167,7 @@ class _PreserveToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = preserved
-        ? AppColors.activeValue
+        ? AppColors.text
         : AppColors.semanticWarning.withValues(alpha: 0.85);
     return Tooltip(
       message: preserved
@@ -182,7 +182,7 @@ class _PreserveToggle extends StatelessWidget {
         ),
         label: Text(
           preserved ? tr("preserveMode") : tr("isolateMode"),
-          style: AppTypography.bodySmall.copyWith(color: color),
+          style: AppTypography.label.copyWith(color: color),
         ),
         style: TextButton.styleFrom(
           visualDensity: VisualDensity.compact,
@@ -277,7 +277,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
     return Container(
       width: vertical ? 96 : null,
       height: vertical ? null : 92,
-      decoration: const BoxDecoration(color: AppColors.surfaceBg),
+      decoration: const BoxDecoration(color: AppColors.inset),
       child: ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(
           dragDevices: {
@@ -352,7 +352,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                         RawImage(image: shot.thumbnail, fit: BoxFit.cover)
                       else
                         Container(
-                          color: AppColors.subtleBorder,
+                          color: AppColors.hairline,
                           alignment: Alignment.center,
                           child: shot.error != null
                               ? Icon(
@@ -417,8 +417,8 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                             ),
                             child: Text(
                               'Now',
-                              style: AppTypography.labelSmall.copyWith(
-                                color: AppColors.textPrimary,
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.text,
                                 letterSpacing: 0.5,
                               ),
                             ),
@@ -443,8 +443,8 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: isPicked
-                          ? AppColors.textPrimary
-                          : AppColors.mediumText,
+                          ? AppColors.text
+                          : AppColors.text2,
                       width: 1.5,
                     ),
                   ),
@@ -452,7 +452,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                       ? const Icon(
                           Icons.check,
                           size: 11,
-                          color: AppColors.textPrimary,
+                          color: AppColors.text,
                         )
                       : null,
                 ),

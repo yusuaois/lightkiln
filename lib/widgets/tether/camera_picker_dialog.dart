@@ -105,7 +105,7 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
           children: [
             Text(
               tr("detectedCameras"),
-              style: AppTypography.bodyLarge.copyWith(
+              style: AppTypography.label.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -121,9 +121,9 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
         const SizedBox(height: 6),
         Container(
           decoration: BoxDecoration(
-            color: AppColors.surfaceBg,
+            color: AppColors.inset,
             borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: AppColors.subtleBorder),
+            border: Border.all(color: AppColors.hairline),
           ),
           padding: const EdgeInsets.all(8),
           constraints: const BoxConstraints(minHeight: 70),
@@ -138,7 +138,7 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
               : _error != null
               ? Text(
                   _error!,
-                  style: AppTypography.bodySmall.copyWith(
+                  style: AppTypography.label.copyWith(
                     color: AppColors.semanticError,
                   ),
                 )
@@ -146,8 +146,8 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
               ? Platform.isAndroid
                     ? Text(
                         '${tr("noCamerasFound")}\n· Android: ${tr("tetherOtherModeHint")}',
-                        style: AppTypography.bodySmall.copyWith(
-                          color: AppColors.mediumText,
+                        style: AppTypography.label.copyWith(
+                          color: AppColors.text2,
                         ),
                       )
                     : (Platform.isWindows
@@ -156,15 +156,15 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
                               '· Windows: ${tr("tetherWindowsModeHint")}\n'
                               '   - usbipd list\n'
                               '   - usbipd attach --wsl --busid <busid>\n',
-                              style: AppTypography.bodySmall.copyWith(
-                                color: AppColors.mediumText,
+                              style: AppTypography.label.copyWith(
+                                color: AppColors.text2,
                               ),
                             )
                           : Text(
                               '${tr("noCamerasFound")}\n'
                               '· Linux/macOS: ${tr("tetherOtherModeHint")}',
-                              style: AppTypography.bodySmall.copyWith(
-                                color: AppColors.mediumText,
+                              style: AppTypography.label.copyWith(
+                                color: AppColors.text2,
                               ),
                             ))
               : Column(
@@ -183,20 +183,20 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
                               size: 14,
                               color: isSel
                                   ? Theme.of(context).colorScheme.primary
-                                  : AppColors.disabledText,
+                                  : AppColors.text3,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 c.model,
-                                style: AppTypography.bodyLarge,
+                                style: AppTypography.label,
                               ),
                             ),
                             Text(
                               c.port,
-                              style: AppTypography.labelSmall.copyWith(
-                                fontFamily: 'monospace',
-                                color: AppColors.faintText,
+                              style: AppTypography.caption.copyWith(
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                                color: AppColors.text3,
                               ),
                             ),
                           ],
@@ -218,7 +218,7 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
         const SizedBox(height: 14),
         Text(
           tr("saveTo"),
-          style: AppTypography.bodyLarge.copyWith(fontWeight: FontWeight.w600),
+          style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         if (_loadedDefault)
@@ -232,8 +232,8 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
               const SizedBox(width: 4),
               Text(
                 tr("settingsUsingDefaultFolder"),
-                style: AppTypography.labelMedium.copyWith(
-                  color: AppColors.faintText,
+                style: AppTypography.caption.copyWith(
+                  color: AppColors.text3,
                 ),
               ),
             ],
@@ -255,7 +255,7 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
               const SizedBox(width: 6),
               Text(
                 tr("settingsRememberAsDefault"),
-                style: AppTypography.bodySmall,
+                style: AppTypography.label,
               ),
             ],
           ),
@@ -269,15 +269,15 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
                   vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceBg,
+                  color: AppColors.inset,
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: AppColors.subtleBorder),
+                  border: Border.all(color: AppColors.hairline),
                 ),
                 child: Text(
                   _folder ?? tr("notChosen"),
-                  style: AppTypography.bodyMedium.copyWith(
-                    fontFamily: 'monospace',
-                    color: _folder == null ? AppColors.disabledText : null,
+                  style: AppTypography.label.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: _folder == null ? AppColors.text3 : null,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
