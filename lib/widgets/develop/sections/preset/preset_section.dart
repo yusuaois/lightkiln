@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../render/thumbnail_renderer.dart';
 import '../shared.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../services/export/xmp_export.dart';
 import '../../../../services/export/xmp_import.dart';
@@ -58,7 +59,7 @@ class _PresetBarState extends ConsumerState<PresetBar> {
       ),
       child: Row(
         children: [
-          Icon(Icons.style, size: 16, color: AppColors.mediumText),
+          const Icon(Icons.style, size: 16, color: AppColors.text2),
           const SizedBox(width: 8),
           Expanded(
             child: SizedBox(
@@ -137,7 +138,6 @@ class PresetGrid extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncList = ref.watch(presetNotifierProvider);
     final notifier = ref.read(presetNotifierProvider.notifier);
-    final primary = Theme.of(context).colorScheme.primary;
     final thumbs = ref.watch(thumbnailRendererProvider).thumbs;
     final cacheNotifier = ref.read(thumbnailRendererProvider.notifier);
 
@@ -149,7 +149,6 @@ class PresetGrid extends ConsumerWidget {
         ref,
         presets,
         notifier,
-        primary,
         thumbs,
         cacheNotifier,
       ),
@@ -161,7 +160,6 @@ class PresetGrid extends ConsumerWidget {
     WidgetRef ref,
     List<Preset> presets,
     PresetNotifier notifier,
-    Color primary,
     Map<String, ui.Image> thumbs,
     dynamic cacheNotifier,
   ) {
@@ -174,7 +172,7 @@ class PresetGrid extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SectionLabel(title: 'Preset'),
+          SectionLabel(title: tr('preset')),
           _buildGridActionButtons(context, ref, notifier),
           const SizedBox(height: 4),
           GridView.builder(
@@ -190,7 +188,6 @@ class PresetGrid extends ConsumerWidget {
             itemCount: presets.length,
             itemBuilder: (ctx, i) => _PresetCard(
               preset: presets[i],
-              primary: primary,
               thumb: thumbs['preset:${presets[i].id}'],
               onTap: () => notifier.apply(presets[i].id),
               onLongPress: presets[i].isBuiltin
@@ -222,7 +219,7 @@ class PresetGrid extends ConsumerWidget {
               onPressed: () => showSavePresetDialog(context, notifier),
               child: Text(
                 tr("saveCurrentAsPreset"),
-                style: AppTypography.labelSmall,
+                style: AppTypography.caption,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -239,7 +236,7 @@ class PresetGrid extends ConsumerWidget {
               onPressed: () => importXmpPreset(context, ref),
               child: Text(
                 tr("xmpImport"),
-                style: AppTypography.labelSmall,
+                style: AppTypography.caption,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -256,7 +253,7 @@ class PresetGrid extends ConsumerWidget {
               onPressed: () => exportXmpPreset(context, ref),
               child: Text(
                 tr("exportPreset"),
-                style: AppTypography.labelSmall,
+                style: AppTypography.caption,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -270,13 +267,11 @@ class PresetGrid extends ConsumerWidget {
 
 class _PresetCard extends StatelessWidget {
   final Preset preset;
-  final Color primary;
   final ui.Image? thumb;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   const _PresetCard({
     required this.preset,
-    required this.primary,
     this.thumb,
     required this.onTap,
     this.onLongPress,
@@ -284,23 +279,27 @@ class _PresetCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: Container(
-        decoration: BoxDecoration(
-          color: primary.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: primary.withValues(alpha: 0.15)),
-        ),
-        padding: const EdgeInsets.all(8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: _buildThumbnail()),
-            const SizedBox(height: 5),
-            _buildLabelRow(),
-          ],
+    // 中性的卡片：强调色不铺在预览区旁边
+    return Material(
+      color: AppColors.inset,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.control),
+        side: const BorderSide(color: AppColors.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Container(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _buildThumbnail()),
+              const SizedBox(height: 5),
+              _buildLabelRow(),
+            ],
+          ),
         ),
       ),
     );
@@ -320,10 +319,10 @@ class _PresetCard extends StatelessWidget {
               width: double.infinity,
               color: Colors.black.withValues(alpha: 0.2),
               alignment: Alignment.center,
-              child: Icon(
+              child: const Icon(
                 Icons.style,
                 size: 20,
-                color: primary.withValues(alpha: 0.2),
+                color: AppColors.text3,
               ),
             ),
     );
@@ -335,13 +334,13 @@ class _PresetCard extends StatelessWidget {
         Expanded(
           child: Text(
             preset.name,
-            style: AppTypography.labelMedium.copyWith(color: primary),
+            style: AppTypography.caption.copyWith(color: AppColors.text2),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
         ),
         if (preset.isBuiltin)
-          Icon(Icons.lock, size: 9, color: primary.withValues(alpha: 0.4)),
+          const Icon(Icons.lock_outline, size: 11, color: AppColors.text3),
       ],
     );
   }
@@ -365,18 +364,18 @@ class PresetChip extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: preset.isBuiltin ? AppColors.subtleBorder : AppColors.activeBg,
+          color: preset.isBuiltin ? AppColors.inset : AppColors.raised,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: preset.isBuiltin
-                ? AppColors.dividerLine
-                : AppColors.lightBorder,
+                ? AppColors.hairline
+                : AppColors.outline,
             width: 0.6,
           ),
         ),
         child: Text(
           preset.name,
-          style: AppTypography.bodyLarge.copyWith(color: AppColors.textPrimary),
+          style: AppTypography.label.copyWith(color: AppColors.text),
         ),
       ),
     );
@@ -436,10 +435,10 @@ Future<void> showPresetOptions(
             onTap: () => Navigator.pop(ctx, 'rename'),
           ),
           ListTile(
-            leading: const Icon(Icons.delete, color: AppColors.semanticError),
+            leading: const Icon(Icons.delete_outline, color: AppColors.error),
             title: Text(
               tr("delete"),
-              style: const TextStyle(color: AppColors.semanticError),
+              style: const TextStyle(color: AppColors.error),
             ),
             onTap: () => Navigator.pop(ctx, 'delete'),
           ),
