@@ -32,7 +32,7 @@ class LocalPanel extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionLabel(title: tr('local')),
+          const SectionLabel(title: SectionTags.local),
           const SizedBox(height: 6),
           if (!readOnly) _AddButtons(ref: ref),
           if (locals.isEmpty)

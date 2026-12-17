@@ -172,7 +172,7 @@ class PresetGrid extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionLabel(title: tr('preset')),
+          const SectionLabel(title: SectionTags.preset),
           _buildGridActionButtons(context, ref, notifier),
           const SizedBox(height: 4),
           GridView.builder(

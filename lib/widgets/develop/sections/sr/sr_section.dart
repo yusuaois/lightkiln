@@ -63,7 +63,7 @@ class _SrSectionState extends ConsumerState<SrSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionLabel(title: tr('superResolution')),
+          const SectionLabel(title: SectionTags.superResolution),
           SwitchTile.tile(
             label: tr('superResEnable'),
             value: p.srEnabled,

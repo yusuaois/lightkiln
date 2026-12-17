@@ -10,6 +10,9 @@ class AppTypography {
   /// 提示、单位、tab 的字、次要元数据
   static const caption = TextStyle(fontSize: 11);
 
+  /// 编辑面板的分区标识（固定的英文大写）
+  static const sectionTag = TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 1.4);
+
   /// 滑块标签、行标签、小按钮的字
   static const label = TextStyle(fontSize: 12);
 
@@ -23,7 +26,7 @@ class AppTypography {
   /// 对话框正文、设置页的行、列表
   static const body = TextStyle(fontSize: 14);
 
-  /// 分区标题（不大写、不加字距）
+  /// 设置页的行标题、面板里的小标题（不大写、不加字距）
   static const title = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
 
   /// 对话框、页面的标题

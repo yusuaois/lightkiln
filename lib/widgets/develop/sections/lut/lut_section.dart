@@ -40,7 +40,7 @@ class LutSection extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SectionLabel(title: 'LUT'),
+          const SectionLabel(title: SectionTags.lut),
           const SizedBox(height: 4),
           _LutSlot(
             slot: 0,

@@ -69,7 +69,7 @@ class _LightSectionState extends ConsumerState<LightSection> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SectionLabel(
-            title: tr('light'),
+            title: SectionTags.light,
             trailing: SectionAction(icon: Icons.show_chart, tooltip: tr('curve'), onPressed: _enterCurve),
           ),
           _buildSliders(p),

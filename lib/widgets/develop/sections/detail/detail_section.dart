@@ -35,7 +35,7 @@ class _DetailSectionState extends State<DetailSection> {
         children: [
           ..._buildSharpenSliders(p),
           ..._buildDenoiseSliders(p),
-          SectionLabel(title: tr('grain')),
+          const SectionLabel(title: SectionTags.grain),
           _grainSliders(p, g, setGrain),
         ],
       ),
@@ -44,7 +44,7 @@ class _DetailSectionState extends State<DetailSection> {
 
   List<Widget> _buildSharpenSliders(AdjustmentParams p) {
     return [
-      SectionLabel(title: tr('sharpenSection')),
+      const SectionLabel(title: SectionTags.sharpen),
       DevelopSliderTile(
         label: tr('sharpenAmount'),
         value: p.sharpenAmount,
@@ -75,7 +75,7 @@ class _DetailSectionState extends State<DetailSection> {
 
   List<Widget> _buildDenoiseSliders(AdjustmentParams p) {
     return [
-      SectionLabel(title: tr('denoiseSection')),
+      const SectionLabel(title: SectionTags.denoise),
       DevelopSliderTile(
         label: tr('denoiseLuma'),
         value: p.denoiseLuma,

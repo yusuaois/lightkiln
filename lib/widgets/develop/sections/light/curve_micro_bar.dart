@@ -8,6 +8,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../state/providers.dart';
+import '../shared.dart';
 
 /// 竖屏曲线模式选择栏
 class CurveMicroBar extends ConsumerWidget {
@@ -74,8 +75,8 @@ class CurveMicroBar extends ConsumerWidget {
       child: Row(
         children: [
           Text(
-            tr('curve'),
-            style: AppTypography.title.copyWith(color: AppColors.text),
+            SectionTags.curves,
+            style: AppTypography.sectionTag.copyWith(color: AppColors.text3),
           ),
           const Spacer(),
           TextButton(

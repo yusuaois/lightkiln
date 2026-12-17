@@ -208,7 +208,7 @@ class PresetBrushSection extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionLabel(title: tr(sponge ? 'spongeTitle' : 'dodgeBurnTitle')),
+          SectionLabel(title: sponge ? SectionTags.sponge : SectionTags.dodgeBurn),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Text(

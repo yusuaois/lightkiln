@@ -100,7 +100,7 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
     // 横向布局里曲线替换了光照的滑块：标题右边是「完成」（主要操作，强调色）
     final done = widget.onDone;
     return SectionLabel(
-      title: tr('curve'),
+      title: SectionTags.curves,
       trailing: done == null
           ? null
           : TextButton(

@@ -120,7 +120,41 @@ class DevelopSliderTile extends StatelessWidget {
   static const _trackFromBottom = 16.0;
 }
 
-// 分区标签
+/// 编辑面板的分区标识：固定的英文大写，故意不翻译，也不进翻译文件（中文界面也显示这些）
+class SectionTags {
+  SectionTags._();
+
+  static const light = 'LIGHT';
+  static const curves = 'CURVES';
+  static const whiteBalance = 'WHITE BALANCE';
+  static const color = 'COLOR';
+  static const hsl = 'HSL';
+  static const sharpen = 'SHARPEN';
+  static const denoise = 'DENOISE';
+  static const grain = 'GRAIN';
+  static const lens = 'LENS';
+  static const perspective = 'PERSPECTIVE';
+  static const local = 'LOCAL';
+  static const dodgeBurn = 'DODGE & BURN';
+  static const sponge = 'SPONGE';
+  static const cloneStamp = 'CLONE STAMP';
+  static const healingBrush = 'HEALING BRUSH';
+  static const spotHeal = 'SPOT HEAL';
+  static const historyBrush = 'HISTORY BRUSH';
+  static const lut = 'LUT';
+  static const preset = 'PRESET';
+  static const superResolution = 'SUPER RESOLUTION';
+  static const watermark = 'WATERMARK';
+  static const watermarkBackground = 'BACKGROUND';
+  static const watermarkLayout = 'LAYOUT';
+  static const watermarkTexture = 'TEXTURE';
+  static const watermarkInfoPosition = 'INFO POSITION';
+  static const watermarkLogo = 'LOGO';
+  static const watermarkColorMode = 'COLOR MODE';
+  static const watermarkExifText = 'EXIF & TEXT';
+}
+
+/// 分区标识那一行：[title] 用 [SectionTags] 里的常量
 class SectionLabel extends StatelessWidget {
   final String title;
   final Widget? trailing;
@@ -138,7 +172,7 @@ class SectionLabel extends StatelessWidget {
             Expanded(
               child: Text(
                 title,
-                style: AppTypography.title.copyWith(color: AppColors.text),
+                style: AppTypography.sectionTag.copyWith(color: AppColors.text3),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

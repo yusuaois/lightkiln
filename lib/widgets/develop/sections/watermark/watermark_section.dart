@@ -25,7 +25,7 @@ class WatermarkSection extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionLabel(title: tr('watermark')),
+          const SectionLabel(title: SectionTags.watermark),
           SwitchTile.tile(
             label: tr('watermarkEnable'),
             value: cfg.enabled,
@@ -74,7 +74,7 @@ class WatermarkSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionLabel(title: tr('watermarkSectionBackground')),
+        const SectionLabel(title: SectionTags.watermarkBackground),
         _DropdownTile<BackgroundType>(
           label: tr('watermarkBackgroundType'),
           value: cfg.backgroundType,
@@ -138,7 +138,7 @@ class WatermarkSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionLabel(title: tr('watermarkSectionLayout')),
+        const SectionLabel(title: SectionTags.watermarkLayout),
         DevelopSliderTile(
           label: tr('watermarkBlur'),
           value: cfg.blurRadius,
@@ -175,7 +175,7 @@ class WatermarkSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionLabel(title: tr('watermarkSectionTexture')),
+        const SectionLabel(title: SectionTags.watermarkTexture),
         DevelopSliderTile(
           label: tr('watermarkCornerRadius'),
           value: cfg.cornerRadius,
@@ -200,7 +200,7 @@ class WatermarkSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionLabel(title: tr('watermarkSectionInfoPos')),
+        const SectionLabel(title: SectionTags.watermarkInfoPosition),
         _DropdownTile<InfoPlacement>(
           label: tr('watermarkInfoPlacement'),
           value: cfg.infoPlacement,
@@ -244,7 +244,7 @@ class WatermarkSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionLabel(title: tr('watermarkSectionLogo')),
+        const SectionLabel(title: SectionTags.watermarkLogo),
         _DropdownTile<LogoSource>(
           label: tr('watermarkLogoSource'),
           value: cfg.logoSource,
@@ -323,7 +323,7 @@ class WatermarkSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionLabel(title: tr('watermarkSectionColorMode')),
+        const SectionLabel(title: SectionTags.watermarkColorMode),
         _SegmentedTile<WatermarkColorMode>(
           label: tr('watermarkColorMode'),
           value: cfg.colorMode,
@@ -351,7 +351,7 @@ class WatermarkSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionLabel(title: tr('watermarkSectionExifText')),
+        const SectionLabel(title: SectionTags.watermarkExifText),
         SwitchTile.tile(
           label: tr('watermarkShowExif'),
           value: cfg.showExif,

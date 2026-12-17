@@ -63,7 +63,7 @@ class _HslSectionState extends State<HslSection> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SectionLabel(
-            title: tr('hsl'),
+            title: SectionTags.hsl,
             trailing: !widget.bands.isNeutral
                 ? SectionTextAction(label: tr('reset'), onPressed: () => widget.onChanged(HslBands.neutral))
                 : null,

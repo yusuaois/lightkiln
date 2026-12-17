@@ -53,7 +53,14 @@ class RetouchSection extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SectionLabel(title: tr(tool.titleKey)),
+          SectionLabel(
+            title: switch (tool) {
+              RetouchToolKind.clone => SectionTags.cloneStamp,
+              RetouchToolKind.heal => SectionTags.healingBrush,
+              RetouchToolKind.spotHeal => SectionTags.spotHeal,
+              RetouchToolKind.history => SectionTags.historyBrush,
+            },
+          ),
           if (tool.needsSource && !readOnly)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
