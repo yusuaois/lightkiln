@@ -51,7 +51,7 @@ class TetherStatusBar extends ConsumerWidget {
       decoration: const BoxDecoration(color: Colors.transparent),
       child: Row(
         children: [
-          const _PulsingDot(color: AppColors.semanticSuccess),
+          const _PulsingDot(color: AppColors.success),
           const SizedBox(width: 8),
           Text(
             'Tether',
@@ -82,7 +82,7 @@ class TetherStatusBar extends ConsumerWidget {
               preserveParams ? Icons.link_rounded : Icons.link_off_rounded,
               color: preserveParams
                   ? AppColors.text
-                  : AppColors.semanticWarning.withValues(alpha: 0.85),
+                  : AppColors.warning.withValues(alpha: 0.85),
             ),
           ),
           IconButton(
@@ -94,7 +94,7 @@ class TetherStatusBar extends ConsumerWidget {
             onPressed: onStop,
             icon: const Icon(
               Icons.stop_circle_outlined,
-              color: AppColors.semanticError,
+              color: AppColors.error,
             ),
           ),
         ],
@@ -108,7 +108,7 @@ class TetherStatusBar extends ConsumerWidget {
       decoration: const BoxDecoration(color: Colors.transparent),
       child: Row(
         children: [
-          const _PulsingDot(color: AppColors.semanticSuccess),
+          const _PulsingDot(color: AppColors.success),
           const SizedBox(width: 10),
           Text(
             'Tether',
@@ -149,7 +149,7 @@ class TetherStatusBar extends ConsumerWidget {
             icon: const Icon(Icons.stop_circle_outlined, size: 14),
             label: Text(tr("stop"), style: AppTypography.label),
             style: TextButton.styleFrom(
-              foregroundColor: AppColors.semanticError,
+              foregroundColor: AppColors.error,
               visualDensity: VisualDensity.compact,
             ),
           ),
@@ -168,7 +168,7 @@ class _PreserveToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = preserved
         ? AppColors.text
-        : AppColors.semanticWarning.withValues(alpha: 0.85);
+        : AppColors.warning.withValues(alpha: 0.85);
     return Tooltip(
       message: preserved
           ? tr("preserveModeDescription")
@@ -358,7 +358,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                               ? Icon(
                                   Icons.broken_image_outlined,
                                   size: 18,
-                                  color: AppColors.semanticError.withValues(
+                                  color: AppColors.error.withValues(
                                     alpha: 0.6,
                                   ),
                                 )
@@ -383,7 +383,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                               (_) => const Icon(
                                 Icons.star,
                                 size: 9,
-                                color: AppColors.semanticWarning,
+                                color: AppColors.warning,
                               ),
                             ),
                           ),
@@ -398,8 +398,8 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                                 : Icons.flag_outlined,
                             size: 12,
                             color: shot.flag == ShotFlag.pick
-                                ? AppColors.semanticSuccess
-                                : AppColors.semanticError,
+                                ? AppColors.success
+                                : AppColors.error,
                           ),
                         ),
                       if (widget.multiSelectMode && isActive)

@@ -96,13 +96,13 @@ Color? _semanticColor(String message) {
   if (lower.contains('failed') ||
       lower.contains('error') ||
       lower.contains('exception')) {
-    return AppColors.semanticError;
+    return AppColors.error;
   }
   if (lower.contains('skip') ||
       lower.contains('skipping') ||
       lower.contains('give up') ||
       lower.contains('warn')) {
-    return AppColors.semanticWarning;
+    return AppColors.warning;
   }
   if (lower.contains('done') ||
       lower.contains('complete') ||
@@ -110,7 +110,7 @@ Color? _semanticColor(String message) {
       lower.contains('initialized') ||
       lower.contains('imported') ||
       lower.contains('loaded')) {
-    return AppColors.semanticSuccess;
+    return AppColors.success;
   }
   return null;
 }

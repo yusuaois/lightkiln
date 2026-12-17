@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 /// 语义化颜色常量 — 中性深色主题
 ///
-/// 新代码用「角色」那一组；下面按旧名字分的那些逐页换成角色。对比度依次是在 surround / surface / inset / raised 上的值。
+/// 新代码用「角色」那一组；角色之后的旧名字只留给还在用它们的预览区、主编辑页和测试。对比度依次是在 surround / surface / inset / raised 上的值。
 class AppColors {
   AppColors._();
 
@@ -35,14 +35,11 @@ class AppColors {
   static const pureBlack = Color(0xFF000000); // 纯黑（预览区/全屏）
   static const scaffoldBg = Color(0xFF121212); // 主屏背景：极深炭黑
   static const panelBg = Color(0xFF1E1E1E); // 卡片/面板背景：中性深灰
-  static const surfaceBg = Color(0xFF242424); // 悬浮元素背景：稍浅灰
   static const elevatedBg = Color(0xFF2A2A2A); // 高层级背景（对话框等）
   static const fallbackBg = Color(0xFF1A1A1A);
 
   // ── 文字（三梯度亮度）──
   static const textPrimary = Color(0xFFFFFFFF); // 主标题 / 激活态
-  static const textSecondary = Color(0xFFE0E0E0); // 次要文字 / 副标题
-  static const textTertiary = text3; // 占位 / 禁用态
   // 旧 API 兼容（基于白色的透明度）
   static Color get disabledText => Colors.white.withValues(alpha: 0.38);
   static Color get faintText => Colors.white.withValues(alpha: 0.50);
@@ -50,12 +47,7 @@ class AppColors {
   static Color get prominentText => Colors.white.withValues(alpha: 0.87);
 
   // ── 激活/高亮（中性白灰，无彩色）──
-  static const active = Color(0xFFFFFFFF);
-  static Color get activeBg => Colors.white.withValues(alpha: 0.10);
   static Color get activeValue => Colors.white.withValues(alpha: 0.95);
-
-  // ── 滑块专用 ──
-  static const inactiveTrack = outline;
 
   // ── 边框/分割线 ──
   static Color get subtleBorder => Colors.white.withValues(alpha: 0.05);
@@ -64,8 +56,8 @@ class AppColors {
   static Color get dividerLine => Colors.white.withValues(alpha: 0.08);
 
   // ── 语义色（降饱和 — 仅不可替代的语义场景使用）──
-  static const semanticSuccess = Color(0xFF66BB6A);
-  static const semanticWarning = Color(0xFFFFCA28);
+  static const semanticSuccess = success;
+  static const semanticWarning = warning;
   static const semanticError = error;
 
   // ── 可视化通道色（直方图 / 曲线 / HSL 色相带）──

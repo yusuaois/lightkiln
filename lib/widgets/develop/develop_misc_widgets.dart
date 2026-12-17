@@ -59,7 +59,7 @@ class RatingFlagBar extends ConsumerWidget {
     const notSavedIcon = Icon(
       Icons.sync_problem,
       size: 16,
-      color: AppColors.semanticWarning,
+      color: AppColors.warning,
     );
 
     return FittedBox(
@@ -75,7 +75,7 @@ class RatingFlagBar extends ConsumerWidget {
             notifier: notifier,
             flag: ShotFlag.pick,
             icon: Icons.flag,
-            activeColor: AppColors.semanticSuccess,
+            activeColor: AppColors.success,
             tooltipKey: 'flagPick',
           ),
           _buildFlagButton(
@@ -83,7 +83,7 @@ class RatingFlagBar extends ConsumerWidget {
             notifier: notifier,
             flag: ShotFlag.reject,
             icon: Icons.block,
-            activeColor: AppColors.semanticError,
+            activeColor: AppColors.error,
             tooltipKey: 'flagReject',
           ),
           if (notSaved && canDiscard)
@@ -134,7 +134,7 @@ class RatingFlagBar extends ConsumerWidget {
                 i <= active.rating ? Icons.star : Icons.star_border,
                 size: 18,
                 color: i <= active.rating
-                    ? AppColors.semanticWarning
+                    ? AppColors.warning
                     : AppColors.text3,
               ),
             ),
@@ -334,7 +334,7 @@ class SourceMismatchBanner extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
         child: Row(
           children: [
-            const Icon(Icons.lock_outline, size: 16, color: AppColors.semanticWarning),
+            const Icon(Icons.lock_outline, size: 16, color: AppColors.warning),
             const SizedBox(width: 8),
             Expanded(
               child: Text(

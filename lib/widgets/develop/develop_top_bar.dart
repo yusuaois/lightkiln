@@ -290,7 +290,7 @@ class DevelopTopBar extends ConsumerWidget {
           onStopTether,
           isVertical,
           color: cameraState.shutterFlash
-              ? AppColors.semanticSuccess
+              ? AppColors.success
               : AppColors.text,
         ),
     ];
@@ -380,7 +380,7 @@ class DevelopTopBar extends ConsumerWidget {
     if (badgeCount > 0) {
       iconWidget = Badge(
         label: Text('$badgeCount', style: AppTypography.caption),
-        backgroundColor: AppColors.semanticWarning,
+        backgroundColor: AppColors.warning,
         child: iconWidget,
       );
     }

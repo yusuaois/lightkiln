@@ -220,7 +220,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
         width: double.infinity,
         margin: widget.margin ?? const EdgeInsets.fromLTRB(16, 14, 16, 6),
         decoration: BoxDecoration(
-          color: AppColors.scaffoldBg,
+          color: AppColors.surround,
           borderRadius: BorderRadius.circular(6),
           border: Border.all(color: AppColors.subtleBorder),
         ),
@@ -392,7 +392,7 @@ class _HistogramPainter extends CustomPainter {
 
   void _clipWarn(Canvas canvas, Size size) {
     final clip = Paint()
-      ..color = AppColors.semanticError.withValues(alpha: 0.65);
+      ..color = AppColors.error.withValues(alpha: 0.65);
     final th = h.totalPixels * 0.01;
     if (h.red[0] > th || h.green[0] > th || h.blue[0] > th) {
       canvas.drawRect(Rect.fromLTWH(0, 0, 3, size.height), clip);

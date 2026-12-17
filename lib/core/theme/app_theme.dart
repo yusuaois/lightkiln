@@ -91,7 +91,7 @@ ThemeData appTheme(ColorScheme seedScheme) {
     sliderTheme: SliderThemeData(
       trackHeight: 2.0,
       activeTrackColor: AppColors.instrumentFill,
-      inactiveTrackColor: AppColors.inactiveTrack,
+      inactiveTrackColor: AppColors.outline,
       disabledActiveTrackColor: AppColors.textOff,
       disabledInactiveTrackColor: AppColors.hairline,
       thumbColor: AppColors.instrumentThumb,
@@ -138,7 +138,7 @@ ColorScheme customColorScheme(int seed) {
   return ColorScheme.fromSeed(
     seedColor: Color(seed),
     brightness: Brightness.dark,
-  ).copyWith(surface: AppColors.panelBg, onSurface: AppColors.textPrimary);
+  ).copyWith(surface: AppColors.surface, onSurface: AppColors.textPrimary);
 }
 
 /// 从灰度 seed 构建纯中性 ColorScheme
@@ -159,18 +159,18 @@ ColorScheme _grayScheme(int seed) {
     brightness: Brightness.dark,
   ).copyWith(
     primary: primary,
-    onPrimary: AppColors.scaffoldBg,
+    onPrimary: AppColors.surround,
     primaryContainer: container,
     onPrimaryContainer: primary,
     secondary: primary,
-    onSecondary: AppColors.scaffoldBg,
+    onSecondary: AppColors.surround,
     secondaryContainer: container,
     onSecondaryContainer: primary,
     tertiary: primary,
-    onTertiary: AppColors.scaffoldBg,
+    onTertiary: AppColors.surround,
     tertiaryContainer: container,
     onTertiaryContainer: primary,
-    surface: AppColors.panelBg,
+    surface: AppColors.surface,
     onSurface: AppColors.textPrimary,
     surfaceTint: primary,
   );

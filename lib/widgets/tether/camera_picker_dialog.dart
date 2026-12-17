@@ -139,7 +139,7 @@ class _CameraPickerDialogState extends State<CameraPickerDialog> {
               ? Text(
                   _error!,
                   style: AppTypography.label.copyWith(
-                    color: AppColors.semanticError,
+                    color: AppColors.error,
                   ),
                 )
               : _cameras.isEmpty

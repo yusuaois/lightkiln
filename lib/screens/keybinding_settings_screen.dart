@@ -250,7 +250,7 @@ class _KeyRecordDialogState extends State<_KeyRecordDialog> {
           Text(
             _error!,
             style: AppTypography.label.copyWith(
-              color: AppColors.semanticWarning,
+              color: AppColors.warning,
             ),
           ),
         ],
