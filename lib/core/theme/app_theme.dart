@@ -1,46 +1,130 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'app_spacing.dart';
 import 'app_typography.dart';
+import 'neutral_slider.dart';
 
 /// 从种子色构建完整的暗色 [ThemeData]
 ///
 /// 灰阶种子（白/灰/黑）走 [_grayScheme] 中性路径，避免
-/// [ColorScheme.fromSeed] 注入默认蓝色调
-ThemeData appTheme(ColorScheme scheme) => ThemeData(
-  useMaterial3: true,
-  colorScheme: scheme,
-  scaffoldBackgroundColor: AppColors.scaffoldBg,
-  dialogTheme: const DialogThemeData(backgroundColor: AppColors.elevatedBg),
-  snackBarTheme: SnackBarThemeData(
-    backgroundColor: AppColors.elevatedBg,
-    contentTextStyle: AppTypography.bodyLarge.copyWith(
-      color: AppColors.textPrimary,
+/// [ColorScheme.fromSeed] 注入默认蓝色调。无论种子是什么，面和线都换成中性灰（[_neutral]）：
+/// 强调色只留给选中、开关打开、主要操作和键盘焦点
+ThemeData appTheme(ColorScheme seedScheme) {
+  final scheme = _neutral(seedScheme);
+  final focusSide = BorderSide(color: scheme.primary, width: 2);
+  WidgetStateProperty<BorderSide?> sideOr(BorderSide? Function(Set<WidgetState> s) rest) =>
+      WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.focused) ? focusSide : rest(s));
+  final focusOnly = ButtonStyle(side: sideOr((_) => null));
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: AppColors.surround,
+    textTheme: const TextTheme(
+      headlineSmall: AppTypography.headline,
+      titleLarge: AppTypography.headline,
+      titleMedium: AppTypography.title,
+      bodyLarge: AppTypography.body,
     ),
-    behavior: SnackBarBehavior.floating,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-  ),
-  hoverColor: Colors.white.withValues(alpha: 0.08),
-  splashColor: Colors.white.withValues(alpha: 0.06),
-  highlightColor: Colors.white.withValues(alpha: 0.04),
-  focusColor: Colors.white.withValues(alpha: 0.12),
-  pageTransitionsTheme: const PageTransitionsTheme(
-    builders: {
-      TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
-      TargetPlatform.linux: FadeUpwardsPageTransitionsBuilder(),
-      TargetPlatform.macOS: FadeUpwardsPageTransitionsBuilder(),
-      TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
-      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-    },
-  ),
-  sliderTheme: SliderThemeData(
-    trackHeight: 2.0,
-    inactiveTrackColor: AppColors.inactiveTrack,
-    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-    overlayColor: AppColors.subtleBorder,
-    overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-  ),
+    appBarTheme: AppBarTheme(
+      backgroundColor: AppColors.surround,
+      foregroundColor: AppColors.text,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      titleTextStyle: AppTypography.headline.copyWith(color: AppColors.text),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: AppColors.raised,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.sheet)),
+      titleTextStyle: AppTypography.headline.copyWith(color: AppColors.text),
+      contentTextStyle: AppTypography.body.copyWith(color: AppColors.text2),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: AppColors.raised,
+      surfaceTintColor: Colors.transparent,
+      dragHandleColor: AppColors.text3,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadii.sheet))),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: AppColors.raised,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.control)),
+      textStyle: AppTypography.body.copyWith(color: AppColors.text),
+    ),
+    dividerTheme: const DividerThemeData(color: AppColors.hairline),
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: AppColors.raised,
+      contentTextStyle: AppTypography.body.copyWith(color: AppColors.text),
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.control)),
+    ),
+    // 键盘焦点：按钮类加一圈 2 的强调色（Windows 上看得见）；InkWell 类用强调色的底
+    textButtonTheme: TextButtonThemeData(style: focusOnly),
+    filledButtonTheme: FilledButtonThemeData(style: focusOnly),
+    elevatedButtonTheme: ElevatedButtonThemeData(style: focusOnly),
+    iconButtonTheme: IconButtonThemeData(style: focusOnly),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: ButtonStyle(
+        side: sideOr(
+          (s) => BorderSide(color: s.contains(WidgetState.disabled) ? AppColors.textOff : AppColors.outline),
+        ),
+      ),
+    ),
+    hoverColor: Colors.white.withValues(alpha: 0.08),
+    splashColor: Colors.white.withValues(alpha: 0.06),
+    highlightColor: Colors.white.withValues(alpha: 0.04),
+    focusColor: scheme.primary.withValues(alpha: 0.24),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.linux: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.macOS: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+      },
+    ),
+    // 滑块是中性的仪表：轨道 [AppColors.outline]，填充和拇指中性灰，不用强调色；触控区触屏 48、指针 32
+    sliderTheme: SliderThemeData(
+      trackHeight: 2.0,
+      activeTrackColor: AppColors.instrumentFill,
+      inactiveTrackColor: AppColors.inactiveTrack,
+      disabledActiveTrackColor: AppColors.textOff,
+      disabledInactiveTrackColor: AppColors.hairline,
+      thumbColor: AppColors.instrumentThumb,
+      disabledThumbColor: AppColors.textOff,
+      overlayColor: Colors.white.withValues(alpha: 0.12),
+      trackShape: const NeutralTrackShape(),
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7, elevation: 0, pressedElevation: 0),
+      overlayShape: HitOverlayShape(hit: AppSpacing.hitFor(defaultTargetPlatform)),
+      tickMarkShape: SliderTickMarkShape.noTickMark,
+      valueIndicatorColor: AppColors.raised,
+      valueIndicatorTextStyle: AppTypography.value.copyWith(color: AppColors.text),
+    ),
+  );
+}
+
+/// 面和线换成中性灰（R = G = B），文字换成 [AppColors] 的内容色；强调色（primary 一组）、错误色照旧
+ColorScheme _neutral(ColorScheme s) => s.copyWith(
+  surface: AppColors.surface,
+  onSurface: AppColors.text,
+  onSurfaceVariant: AppColors.text2,
+  surfaceDim: AppColors.surround,
+  surfaceBright: AppColors.raised,
+  surfaceContainerLowest: AppColors.surround,
+  surfaceContainerLow: AppColors.surface,
+  surfaceContainer: AppColors.inset,
+  surfaceContainerHigh: AppColors.raised,
+  surfaceContainerHighest: const Color(0xFF333333),
+  surfaceTint: Colors.transparent,
+  outline: AppColors.outline,
+  outlineVariant: const Color(0xFF3A3A3A),
+  inverseSurface: const Color(0xFFE6E6E6),
+  onInverseSurface: AppColors.surface,
+  error: AppColors.error,
 );
 
 /// 从种子色构建暗色 [ColorScheme]

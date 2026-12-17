@@ -1,8 +1,33 @@
 import 'package:flutter/material.dart';
 
 /// 统一字号系统 — 所有 inline TextStyle 应迁移至此
+///
+/// 新代码用「字号表」那一组：4 个字号（11 / 12 / 14 / 16）、两个字重；下面的旧名字逐页换掉
 class AppTypography {
   AppTypography._();
+
+  // ── 字号表 ──
+  /// 提示、单位、tab 的字、次要元数据
+  static const caption = TextStyle(fontSize: 11);
+
+  /// 滑块标签、行标签、小按钮的字
+  static const label = TextStyle(fontSize: 12);
+
+  /// 数值读数：等宽数字，不换字体
+  static const value = TextStyle(
+    fontSize: 12,
+    fontWeight: FontWeight.w500,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  /// 对话框正文、设置页的行、列表
+  static const body = TextStyle(fontSize: 14);
+
+  /// 分区标题（不大写、不加字距）
+  static const title = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
+
+  /// 对话框、页面的标题
+  static const headline = TextStyle(fontSize: 16, fontWeight: FontWeight.w600);
 
   // ── 标签（Section labels, button labels, metadata）──
   static const labelSmall = TextStyle(fontSize: 10, letterSpacing: 1.4);
