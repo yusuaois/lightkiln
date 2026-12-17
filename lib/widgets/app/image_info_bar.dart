@@ -61,7 +61,7 @@ class ImageInfoBar extends ConsumerWidget {
                       : (path != null
                             ? p.basename(path)
                             : tr('imageNotChosen')),
-                  style: AppTypography.label,
+                  style: AppTypography.caption,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
