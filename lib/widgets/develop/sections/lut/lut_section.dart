@@ -248,10 +248,9 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
       child: Text(
         widget.label,
-        style: AppTypography.labelSmall.copyWith(
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.0,
-          color: AppColors.disabledText,
+        style: AppTypography.caption.copyWith(
+          fontWeight: FontWeight.w600,
+          color: AppColors.text2,
         ),
       ),
     );
@@ -284,15 +283,15 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
                         : (widget.library.isEmpty
                               ? tr("notImportedLUT")
                               : tr("notChosen")),
-                    style: AppTypography.bodyLarge,
+                    style: AppTypography.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                Icon(
+                const Icon(
                   Icons.arrow_drop_down,
                   size: 18,
-                  color: AppColors.faintText,
+                  color: AppColors.text3,
                 ),
               ],
             ),
@@ -306,7 +305,7 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
                 child: Center(
                   child: Text(
                     tr("notImportedLUT"),
-                    style: AppTypography.bodyLarge,
+                    style: AppTypography.label,
                   ),
                 ),
               ),
@@ -316,8 +315,8 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
                 dense: true,
                 title: Text(
                   tr("notChosen"),
-                  style: AppTypography.bodyLarge.copyWith(
-                    color: AppColors.faintText,
+                  style: AppTypography.label.copyWith(
+                    color: AppColors.text3,
                   ),
                 ),
                 onTap: () => onSelect(null),
@@ -340,18 +339,16 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
       child: Row(
         children: [
-          Icon(
+          const Icon(
             Icons.error_outline,
             size: 13,
-            color: AppColors.semanticWarning.withValues(alpha: 0.85),
+            color: AppColors.warning,
           ),
           const SizedBox(width: 5),
           Expanded(
             child: Text(
               tr('lutMissing', args: [widget.lutName!]),
-              style: AppTypography.labelMedium.copyWith(
-                color: AppColors.semanticWarning.withValues(alpha: 0.85),
-              ),
+              style: AppTypography.caption.copyWith(color: AppColors.warning),
               maxLines: 2,
             ),
           ),
@@ -365,9 +362,7 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
       child: Text(
         tr("lutVltHint"),
-        style: AppTypography.labelMedium.copyWith(
-          color: AppColors.semanticWarning.withValues(alpha: 0.75),
-        ),
+        style: AppTypography.caption.copyWith(color: AppColors.text2),
       ),
     );
   }
@@ -391,7 +386,7 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: TextButton.styleFrom(
-              foregroundColor: AppColors.semanticError,
+              foregroundColor: AppColors.error,
             ),
             child: Text(tr("delete")),
           ),
@@ -473,8 +468,8 @@ class _LutMenuItemState extends State<_LutMenuItem> {
               Expanded(
                 child: Text(
                   widget.entry.name,
-                  style: AppTypography.bodyLarge.copyWith(
-                    color: AppColors.textPrimary,
+                  style: AppTypography.label.copyWith(
+                    color: AppColors.text,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -498,13 +493,13 @@ class _LutMenuItemState extends State<_LutMenuItem> {
         child: widget.thumb != null
             ? RawImage(image: widget.thumb, fit: BoxFit.cover)
             : Container(
-                color: AppColors.subtleBorder,
+                color: AppColors.hairline,
                 child: widget.isRendering
-                    ? Padding(
-                        padding: const EdgeInsets.all(6),
+                    ? const Padding(
+                        padding: EdgeInsets.all(6),
                         child: CircularProgressIndicator(
                           strokeWidth: 1.5,
-                          color: AppColors.disabledText,
+                          color: AppColors.text3,
                         ),
                       )
                     : null,
@@ -516,11 +511,9 @@ class _LutMenuItemState extends State<_LutMenuItem> {
   Widget _buildExtBadge() {
     return Text(
       widget.entry.ext.toUpperCase(),
-      style: AppTypography.labelSmall.copyWith(
-        fontFamily: 'monospace',
-        color: widget.entry.ext == 'vlt'
-            ? AppColors.semanticWarning.withValues(alpha: 0.7)
-            : AppColors.dividerLine,
+      style: AppTypography.caption.copyWith(
+        fontFeatures: const [FontFeature.tabularFigures()],
+        color: widget.entry.ext == 'vlt' ? AppColors.text2 : AppColors.text3,
       ),
     );
   }
