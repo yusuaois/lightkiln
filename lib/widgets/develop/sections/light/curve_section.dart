@@ -266,8 +266,9 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
   Widget _chTab(String label, int ch, Color color) {
     final sel = _channel == ch;
     return Expanded(
+      // 透明的 canvas 型 Material：只给按下 / 悬停的墨水一层底，不画边框
       child: Material(
-        type: MaterialType.transparency,
+        color: Colors.transparent,
         child: InkWell(
           onTap: () => setState(() => _channel = ch),
           borderRadius: BorderRadius.circular(6),
