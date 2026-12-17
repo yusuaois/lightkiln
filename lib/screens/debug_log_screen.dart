@@ -188,7 +188,7 @@ class _GroupHeader extends StatelessWidget {
               Icon(
                 collapsed ? Icons.expand_more : Icons.expand_less,
                 size: 16,
-                color: AppColors.disabledText,
+                color: AppColors.text3,
               ),
               const SizedBox(width: 6),
               _TagChip(label: tag, color: color),
@@ -196,7 +196,7 @@ class _GroupHeader extends StatelessWidget {
               Text(
                 '$count',
                 style: _mono.copyWith(
-                  color: AppColors.disabledText.withValues(alpha: 0.6),
+                  color: AppColors.text3.withValues(alpha: 0.6),
                   fontSize: 10,
                 ),
               ),
@@ -239,7 +239,7 @@ class _LogEntryRow extends StatelessWidget {
       rowBg = AppColors.debugRowAlt;
     }
 
-    final msgColor = parsed.semanticColor ?? AppColors.textSecondary;
+    final msgColor = parsed.semanticColor ?? AppColors.text;
 
     return GestureDetector(
       onTap: onTap,
@@ -446,7 +446,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
   Widget _buildFloatingCard({required Widget child}) {
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.panelBg,
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(10),
       ),
       clipBehavior: Clip.antiAlias,
@@ -466,10 +466,10 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
     final filterCounts = _computeFilterCounts(entries, parsedMap);
 
     return Scaffold(
-      backgroundColor: AppColors.scaffoldBg,
+      backgroundColor: AppColors.surround,
       appBar: AppBar(
         title: Text(tr('debugLog')),
-        backgroundColor: AppColors.scaffoldBg,
+        backgroundColor: AppColors.surround,
         elevation: 0,
         actions: _buildAppBarActions(filtered),
       ),
@@ -574,12 +574,12 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.article_outlined, size: 48, color: AppColors.disabledText),
+          const Icon(Icons.article_outlined, size: 48, color: AppColors.text3),
           const SizedBox(height: 12),
           Text(
             _searchQuery.isNotEmpty ? tr('debugNoMatch') : tr('debugLogEmpty'),
-            style: AppTypography.bodyLarge.copyWith(
-              color: AppColors.disabledText,
+            style: AppTypography.label.copyWith(
+              color: AppColors.text3,
             ),
           ),
         ],
@@ -705,19 +705,19 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
           style: const TextStyle(
             fontFamily: 'monospace',
             fontSize: 11,
-            color: AppColors.textPrimary,
+            color: AppColors.text,
           ),
           decoration: InputDecoration(
             hintText: tr('debugSearchHint'),
             hintStyle: TextStyle(
               fontFamily: 'monospace',
               fontSize: 11,
-              color: AppColors.disabledText.withValues(alpha: 0.5),
+              color: AppColors.text3.withValues(alpha: 0.5),
             ),
-            prefixIcon: Icon(
+            prefixIcon: const Icon(
               Icons.search,
               size: 14,
-              color: AppColors.disabledText,
+              color: AppColors.text3,
             ),
             prefixIconConstraints: const BoxConstraints(
               minWidth: 28,
@@ -729,10 +729,10 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
                       _searchCtrl.clear();
                       setState(() => _searchQuery = '');
                     },
-                    child: Icon(
+                    child: const Icon(
                       Icons.close,
                       size: 14,
-                      color: AppColors.disabledText,
+                      color: AppColors.text3,
                     ),
                   )
                 : null,
@@ -745,19 +745,19 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
               vertical: 0,
             ),
             filled: true,
-            fillColor: AppColors.surfaceBg,
+            fillColor: AppColors.inset,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: AppColors.lightBorder),
+              borderSide: const BorderSide(color: AppColors.outline),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: AppColors.lightBorder),
+              borderSide: const BorderSide(color: AppColors.outline),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
               borderSide: BorderSide(
-                color: AppColors.active.withValues(alpha: 0.4),
+                color: AppColors.text.withValues(alpha: 0.4),
               ),
             ),
             isDense: true,
@@ -783,10 +783,10 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
         child: Container(
           padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 5),
           decoration: BoxDecoration(
-            color: selected ? AppColors.activeBg : AppColors.subtleBorder,
+            color: selected ? AppColors.hairline : AppColors.hairline,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: selected ? AppColors.lightBorder : AppColors.dividerLine,
+              color: selected ? AppColors.outline : AppColors.hairline,
               width: 0.6,
             ),
           ),
@@ -836,11 +836,11 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
             counts[_Filter.export] ?? 0,
           ),
           // 分隔线 + 时间范围 + 分组
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 6),
             child: VerticalDivider(
               width: 1,
-              color: AppColors.dividerLine,
+              color: AppColors.hairline,
               indent: 6,
               endIndent: 6,
             ),
@@ -850,11 +850,11 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
           _buildTimeChip(_TimeRange.oneMin, tr('debugTime1m')),
           const SizedBox(width: 6),
           _buildTimeChip(_TimeRange.fiveMin, tr('debugTime5m')),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 6),
             child: VerticalDivider(
               width: 1,
-              color: AppColors.dividerLine,
+              color: AppColors.hairline,
               indent: 6,
               endIndent: 6,
             ),
@@ -878,8 +878,8 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
         children: [
           Text(
             label,
-            style: AppTypography.bodyLarge.copyWith(
-              color: selected ? AppColors.textPrimary : AppColors.disabledText,
+            style: AppTypography.label.copyWith(
+              color: selected ? AppColors.text : AppColors.text3,
             ),
           ),
           if (count > 0) ...[
@@ -890,8 +890,8 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
                 fontFamily: 'monospace',
                 fontSize: 10,
                 color: selected
-                    ? AppColors.faintText
-                    : AppColors.disabledText.withValues(alpha: 0.6),
+                    ? AppColors.text3
+                    : AppColors.text3.withValues(alpha: 0.6),
               ),
             ),
           ],
@@ -924,8 +924,8 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
       }),
       child: Text(
         label,
-        style: AppTypography.bodyLarge.copyWith(
-          color: selected ? AppColors.textPrimary : AppColors.disabledText,
+        style: AppTypography.label.copyWith(
+          color: selected ? AppColors.text : AppColors.text3,
         ),
       ),
     );
@@ -945,15 +945,15 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
           Icon(
             Icons.account_tree_outlined,
             size: 14,
-            color: _groupByTag ? AppColors.textPrimary : AppColors.disabledText,
+            color: _groupByTag ? AppColors.text : AppColors.text3,
           ),
           const SizedBox(width: 4),
           Text(
             tr('debugGroupByTag'),
-            style: AppTypography.bodyLarge.copyWith(
+            style: AppTypography.label.copyWith(
               color: _groupByTag
-                  ? AppColors.textPrimary
-                  : AppColors.disabledText,
+                  ? AppColors.text
+                  : AppColors.text3,
             ),
           ),
         ],
