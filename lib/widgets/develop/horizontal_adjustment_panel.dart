@@ -192,26 +192,13 @@ class _ToolRail extends ConsumerWidget {
         for (final t in kDevelopToolOrder)
           _RailItem(
             icon: developToolIcon(t),
-            tooltip: _toolTitle(t),
+            tooltip: developToolTitle(t),
             selected: selected == t,
             onTap: () => onSelect(t),
           ),
         const SizedBox(height: 8),
       ],
     );
-  }
-
-  static String _toolTitle(DevelopTool t) {
-    for (final k in RetouchToolKind.values) {
-      if (k.tool == t) return tr(k.titleKey);
-    }
-    return switch (t) {
-      DevelopTool.lut => 'LUT',
-      DevelopTool.dodgeBurn => tr('dodgeBurnTitle'),
-      DevelopTool.sponge => tr('spongeTitle'),
-      DevelopTool.sr => tr('superResolution'),
-      _ => tr(t.name),
-    };
   }
 }
 

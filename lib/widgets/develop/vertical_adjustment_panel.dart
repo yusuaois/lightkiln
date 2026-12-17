@@ -26,23 +26,7 @@ class VerticalAdjustmentPanel extends ConsumerStatefulWidget {
 class _VerticalAdjustmentPanelState
     extends ConsumerState<VerticalAdjustmentPanel>
     with TickerProviderStateMixin {
-  late final List<DevelopTool> _toolOrder = [
-    DevelopTool.light,
-    DevelopTool.color,
-    DevelopTool.hsl,
-    DevelopTool.lut,
-    DevelopTool.detail,
-    DevelopTool.preset,
-    DevelopTool.local,
-    DevelopTool.dodgeBurn,
-    DevelopTool.sponge,
-    for (final k in RetouchToolKind.values) k.tool,
-    DevelopTool.lens,
-    DevelopTool.sr,
-    DevelopTool.watermark,
-  ];
-
-  int get _totalTabs => _toolOrder.length;
+  int get _totalTabs => kDevelopToolOrder.length;
 
   late final TabController _tabController;
   int _prevIndex = 0;
@@ -62,7 +46,7 @@ class _VerticalAdjustmentPanelState
     _prevIndex = _tabController.index;
   }
 
-  DevelopTool _toolForIndex(int index) => _toolOrder[index];
+  DevelopTool _toolForIndex(int index) => kDevelopToolOrder[index];
 
   @override
   void dispose() {
@@ -129,21 +113,7 @@ class _VerticalAdjustmentPanelState
                 unselectedLabelStyle: AppTypography.caption,
                 labelColor: primary,
                 unselectedLabelColor: AppColors.text2,
-                tabs: [
-                  tab(DevelopTool.light, tr("light")),
-                  tab(DevelopTool.color, tr("color")),
-                  tab(DevelopTool.hsl, tr("hsl")),
-                  tab(DevelopTool.lut, 'LUT'),
-                  tab(DevelopTool.detail, tr('detail')),
-                  tab(DevelopTool.preset, tr("preset")),
-                  tab(DevelopTool.local, tr("local")),
-                  tab(DevelopTool.dodgeBurn, tr('dodgeBurnTitle')),
-                  tab(DevelopTool.sponge, tr('spongeTitle')),
-                  for (final k in RetouchToolKind.values) tab(k.tool, tr(k.titleKey)),
-                  tab(DevelopTool.lens, tr("lens")),
-                  tab(DevelopTool.sr, tr('superResolution')),
-                  tab(DevelopTool.watermark, tr("watermark")),
-                ],
+                tabs: [for (final t in kDevelopToolOrder) tab(t, developToolTitle(t))],
               ),
             ),
           ),
@@ -166,36 +136,28 @@ class _VerticalAdjustmentPanelState
     return Expanded(
       child: TabBarView(
         controller: _tabController,
-        children: [
-          LightSection(
-            params: params,
-            onChanged: widget.onChanged,
-            curveMode: CurveMode.overlay,
-          ),
-          WhiteBalanceColorSection(params: params, onChanged: widget.onChanged),
-          HslSection(
-            bands: params.hsl,
-            onChanged: (b) => widget.onChanged(params.copyWith(hsl: b)),
-          ),
-          const LutSection(),
-          LazyBuild(
-            builder: (_) =>
-                DetailSection(params: params, onChanged: widget.onChanged),
-          ),
-          LazyBuild(builder: (_) => const PresetGrid()),
-          LazyBuild(builder: (_) => const LocalPanel()),
-          LazyBuild(builder: (_) => const PresetBrushSection(sponge: false)),
-          LazyBuild(builder: (_) => const PresetBrushSection(sponge: true)),
-          for (final k in RetouchToolKind.values)
-            LazyBuild(builder: (_) => RetouchSection(tool: k)),
-          LazyBuild(builder: (_) => const LensSection()),
-          LazyBuild(
-            builder: (_) =>
-                SrSection(params: params, onChanged: widget.onChanged),
-          ),
-          LazyBuild(builder: (_) => const WatermarkSection()),
-        ],
+        children: [for (final t in kDevelopToolOrder) _page(t, params)],
       ),
     );
+  }
+
+  Widget _page(DevelopTool t, AdjustmentParams params) {
+    final retouch = RetouchToolKind.ofTool(t);
+    if (retouch != null) return LazyBuild(builder: (_) => RetouchSection(tool: retouch));
+    return switch (t) {
+      DevelopTool.light => LightSection(params: params, onChanged: widget.onChanged, curveMode: CurveMode.overlay),
+      DevelopTool.color => WhiteBalanceColorSection(params: params, onChanged: widget.onChanged),
+      DevelopTool.hsl => HslSection(bands: params.hsl, onChanged: (b) => widget.onChanged(params.copyWith(hsl: b))),
+      DevelopTool.lut => const LutSection(),
+      DevelopTool.detail => LazyBuild(builder: (_) => DetailSection(params: params, onChanged: widget.onChanged)),
+      DevelopTool.preset => LazyBuild(builder: (_) => const PresetGrid()),
+      DevelopTool.local => LazyBuild(builder: (_) => const LocalPanel()),
+      DevelopTool.dodgeBurn => LazyBuild(builder: (_) => const PresetBrushSection(sponge: false)),
+      DevelopTool.sponge => LazyBuild(builder: (_) => const PresetBrushSection(sponge: true)),
+      DevelopTool.lens => LazyBuild(builder: (_) => const LensSection()),
+      DevelopTool.sr => LazyBuild(builder: (_) => SrSection(params: params, onChanged: widget.onChanged)),
+      DevelopTool.watermark => LazyBuild(builder: (_) => const WatermarkSection()),
+      _ => const SizedBox.shrink(),
+    };
   }
 }

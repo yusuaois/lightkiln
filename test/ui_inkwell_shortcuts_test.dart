@@ -1,0 +1,156 @@
+// Windows 上用鼠标点过面板里的控件之后，主界面的快捷键（↓ / ↑ 换图、数字键评分、`\` 对比）照旧到 DevelopScreen 那一层
+import 'package:e4pix/core/keybindings/app_action.dart';
+import 'package:e4pix/core/keybindings/keybinding_service.dart';
+import 'package:e4pix/core/theme/app_theme.dart';
+import 'package:e4pix/widgets/develop/sections/shared.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  const keys = KeybindingState({...kDefaultBindings});
+  final screenNode = FocusNode(debugLabel: 'develop');
+  final got = <String>[];
+
+  Widget app(Widget child) => ProviderScope(
+    child: MaterialApp(
+      theme: appTheme(customColorScheme(0xFF888888)),
+      home: Scaffold(
+        body: Focus(
+          focusNode: screenNode,
+          autofocus: true,
+          // 和 DevelopScreen 一样：Scaffold 外面一层 Focus 处理快捷键
+          onKeyEvent: (node, e) {
+            final a = keys.actionFor(e.logicalKey);
+            if (a == null) return KeyEventResult.ignored;
+            got.add(
+              '${a.name}:${e is KeyDownEvent
+                  ? 'down'
+                  : e is KeyUpEvent
+                  ? 'up'
+                  : 'repeat'}',
+            );
+            return KeyEventResult.handled;
+          },
+          child: SizedBox(width: 320, child: ListView(children: [child])),
+        ),
+      ),
+    ),
+  );
+
+  Future<void> clickThenKeys(WidgetTester tester, Finder target) async {
+    await tester.tap(target, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    got.clear();
+    for (final k in [
+      LogicalKeyboardKey.arrowDown,
+      LogicalKeyboardKey.arrowUp,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.backslash,
+    ]) {
+      await tester.sendKeyDownEvent(k);
+      await tester.sendKeyUpEvent(k);
+    }
+    await tester.pump();
+  }
+
+  const want = [
+    'nextImage:down', 'nextImage:up', 'prevImage:down', 'prevImage:up', //
+    'rate3:down', 'rate3:up', 'compareHold:down', 'compareHold:up',
+  ];
+
+  final windows = TargetPlatformVariant.only(TargetPlatform.windows);
+
+  testWidgets('开关行（整行可点）', (tester) async {
+    var on = false;
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (_, set) => SwitchTile.tile(label: 'row', value: on, onChanged: (v) => set(() => on = v)),
+        ),
+      ),
+    );
+    await clickThenKeys(tester, find.text('row'));
+    expect(on, isTrue);
+    expect(got, want);
+    expect(FocusManager.instance.primaryFocus, screenNode);
+  }, variant: windows);
+
+  testWidgets('分区标题的文字按钮、图标按钮', (tester) async {
+    var n = 0;
+    await tester.pumpWidget(
+      app(
+        SectionLabel(
+          title: 'title',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SectionTextAction(label: 'reset', onPressed: () => n++),
+              SectionAction(icon: Icons.show_chart, tooltip: 'curve', onPressed: () => n++),
+            ],
+          ),
+        ),
+      ),
+    );
+    await clickThenKeys(tester, find.text('reset'));
+    expect(got, want);
+    await clickThenKeys(tester, find.byIcon(Icons.show_chart));
+    expect(got, want);
+    expect(n, 2);
+  }, variant: windows);
+
+  testWidgets('滑块行：点标签、双击数值', (tester) async {
+    var v = 10.0;
+    await tester.pumpWidget(
+      app(
+        StatefulBuilder(
+          builder: (_, set) =>
+              DevelopSliderTile(label: 'exposure', value: v, min: -100, max: 100, onChanged: (x) => set(() => v = x)),
+        ),
+      ),
+    );
+    await clickThenKeys(tester, find.text('exposure'));
+    expect(v, 10, reason: '点标签不改数值');
+    expect(got, want);
+    final value = find.text('+10');
+    await tester.tap(value, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(value, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(v, 0, reason: '双击数值回中性');
+    await clickThenKeys(tester, find.text('0'));
+    expect(got, want);
+  }, variant: windows);
+
+  testWidgets('取样的胶囊按钮（PillChip）', (tester) async {
+    var n = 0;
+    await tester.pumpWidget(
+      app(PillChip(icon: Icons.colorize_outlined, label: 'sample', isActive: false, onTap: () => n++)),
+    );
+    await clickThenKeys(tester, find.text('sample'));
+    expect(n, 1);
+    expect(got, want);
+    expect(FocusManager.instance.primaryFocus, screenNode);
+  }, variant: windows);
+
+  testWidgets('Material + InkWell 的按钮（预设卡片、分段按钮的写法）', (tester) async {
+    var n = 0;
+    await tester.pumpWidget(
+      app(
+        Material(
+          color: Colors.black12,
+          child: InkWell(
+            onTap: () => n++,
+            child: const SizedBox(height: 32, child: Center(child: Text('seg'))),
+          ),
+        ),
+      ),
+    );
+    await clickThenKeys(tester, find.text('seg'));
+    expect(n, 1);
+    expect(got, want);
+    expect(FocusManager.instance.primaryFocus, screenNode);
+  }, variant: windows);
+}

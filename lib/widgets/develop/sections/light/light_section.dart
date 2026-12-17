@@ -70,11 +70,7 @@ class _LightSectionState extends ConsumerState<LightSection> {
         children: [
           SectionLabel(
             title: tr('light'),
-            trailing: IconButton(
-              icon: const Icon(Icons.show_chart, size: 20),
-              tooltip: tr('curve'),
-              onPressed: _enterCurve,
-            ),
+            trailing: SectionAction(icon: Icons.show_chart, tooltip: tr('curve'), onPressed: _enterCurve),
           ),
           _buildSliders(p),
         ],

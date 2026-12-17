@@ -41,52 +41,22 @@ class DevelopSliderTile extends StatelessWidget {
     final neutralAt = span > 0 ? ((neutralValue - min) / span).clamp(0.0, 1.0) : 0.0;
     final hit = AppSpacing.hitFor(Theme.of(context).platform);
 
+    // 两行：标签和数值在上，轨道在下，行高由上面一行的字决定（上 4 + 字 + 下 28）。滑块的触控区高 [hit]、贴着行底，
+    // 触屏上往上盖住标签那一截；标签的字和数值那一块叠在它上面：点字不改数值，数值双击回中性、不带动滑块
     return Padding(
       padding: padding ?? EdgeInsets.zero,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: Stack(
+        clipBehavior: Clip.none,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(left: AppSpacing.inset),
-            child: SizedBox(
-              height: 20,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: AppTypography.label.copyWith(color: AppColors.text2),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  // 双击数值回中性：触控区比字大一圈
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onDoubleTap: () => onChanged(neutralValue),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 56),
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: AppSpacing.inset),
-                        child: Text(
-                          '$sign$display$suffix',
-                          textAlign: TextAlign.right,
-                          style: AppTypography.value.copyWith(
-                            color: isNeutral ? AppColors.text3 : AppColors.text,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          SizedBox(
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
             height: hit,
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
-                trackShape: NeutralTrackShape(neutral: neutralAt),
+                trackShape: NeutralTrackShape(neutral: neutralAt, centerFromBottom: _trackFromBottom),
+                overlayShape: HitOverlayShape(hit: hit),
               ),
               child: TrackedSlider(
                 value: value.clamp(min, max),
@@ -96,10 +66,56 @@ class DevelopSliderTile extends StatelessWidget {
               ),
             ),
           ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: AppSpacing.inset, top: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: AbsorbPointer(
+                          child: Text(
+                            label,
+                            style: AppTypography.label.copyWith(color: AppColors.text2),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onDoubleTap: () => onChanged(neutralValue),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 56),
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: AppSpacing.inset),
+                          child: Text(
+                            '$sign$display$suffix',
+                            textAlign: TextAlign.right,
+                            style: AppTypography.value.copyWith(
+                              color: isNeutral ? AppColors.text3 : AppColors.text,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 2 * _trackFromBottom - 4),
+            ],
+          ),
         ],
       ),
     );
   }
+
+  /// 轨道中心离行底的距离：和原来「字 + 24 高的滑块 + 下边距 4」一样
+  static const _trackFromBottom = 16.0;
 }
 
 // 分区标签
@@ -110,16 +126,19 @@ class SectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 一行 32 高；右边的按钮不撑高这一行（见 [SectionAction]）
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpacing.inset, 8, 4, 4),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 32),
+      padding: const EdgeInsets.only(left: AppSpacing.inset, right: 4),
+      child: SizedBox(
+        height: 32,
         child: Row(
           children: [
             Expanded(
               child: Text(
                 title,
                 style: AppTypography.title.copyWith(color: AppColors.text),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
             ?trailing,
@@ -130,11 +149,58 @@ class SectionLabel extends StatelessWidget {
   }
 }
 
+/// 分区标题右边的小图标按钮：看得见的是 [size] 的图标，可点的区域填满标题那一行的高（触屏上不到 48）
+class SectionAction extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final double size;
+  const SectionAction({super.key, required this.icon, required this.tooltip, required this.onPressed, this.size = 20});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(icon, size: size),
+      tooltip: tooltip,
+      onPressed: onPressed,
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      constraints: const BoxConstraints.tightFor(width: 44, height: 32),
+    );
+  }
+}
+
+/// 分区标题右边的文字按钮（自动、重置）：可点的区域填满标题那一行的高；[busy] 时转圈、不能点
+class SectionTextAction extends StatelessWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final bool busy;
+  const SectionTextAction({super.key, required this.label, required this.onPressed, this.busy = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton(
+      onPressed: busy ? null : onPressed,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(44, 32),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: AppColors.text2,
+        textStyle: AppTypography.caption.copyWith(fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.control)),
+      ),
+      child: busy
+          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.5))
+          : Text(label),
+    );
+  }
+}
+
 /// 开关磁贴
 ///
 /// 统一的开关行组件，支持两种视觉变体：
-/// - [SwitchTile.tile] — 默认行式，匹配原标题样式
-/// - [SwitchTile.header] — 大写 header 样式，激活/非激活动态文字色
+/// - [SwitchTile.tile] — 默认行式
+/// - [SwitchTile.header] — 分区标题的样子，开着 / 关着文字色不同
 class SwitchTile extends StatelessWidget {
   final String label;
   final bool value;
@@ -202,14 +268,20 @@ class SwitchTile extends StatelessWidget {
       );
     }
 
-    return Padding(
-      padding: padding,
-      child: Row(
-        children: [
-          Expanded(child: Text(displayLabel, style: effectiveStyle)),
-          // 触控区跟平台走：触屏 48，指针不加
-          Switch(value: value, onChanged: onChanged),
-        ],
+    // 行高和原来一样（开关 40）；点这一行的任何地方都切换
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: () => onChanged(!value),
+        child: Padding(
+          padding: padding,
+          child: Row(
+            children: [
+              Expanded(child: Text(displayLabel, style: effectiveStyle)),
+              Switch(value: value, onChanged: onChanged, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -263,37 +335,25 @@ class PillChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: isActive
-              ? cs.primary.withValues(alpha: 0.20)
-              : AppColors.dividerLine,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isActive
-                ? cs.primary.withValues(alpha: 0.4)
-                : AppColors.subtleBorder,
+    final fg = isActive ? cs.primary : AppColors.text2;
+    return Material(
+      color: isActive ? cs.primary.withValues(alpha: 0.20) : AppColors.inset,
+      shape: StadiumBorder(
+        side: BorderSide(color: isActive ? cs.primary.withValues(alpha: 0.4) : AppColors.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: fg),
+              const SizedBox(width: 4),
+              Text(label, style: AppTypography.caption.copyWith(color: fg)),
+            ],
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 14,
-              color: isActive ? cs.primary : AppColors.mediumText,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: AppTypography.labelSmall.copyWith(
-                color: isActive ? cs.primary : AppColors.mediumText,
-              ),
-            ),
-          ],
         ),
       ),
     );
