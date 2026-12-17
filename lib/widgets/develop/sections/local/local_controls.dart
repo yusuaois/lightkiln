@@ -84,8 +84,8 @@ class LocalMaskControls extends ConsumerWidget {
               Expanded(
                 child: Text(
                   tr('localComponents'),
-                  style: AppTypography.labelMedium.copyWith(
-                    color: AppColors.faintText,
+                  style: AppTypography.caption.copyWith(
+                    color: AppColors.text3,
                   ),
                 ),
               ),
@@ -112,7 +112,7 @@ Widget _switchRow(String label, bool value, ValueChanged<bool>? onChanged) =>
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
-          SizedBox(width: 64, child: Text(label, style: AppTypography.labelMedium)),
+          SizedBox(width: 64, child: Text(label, style: AppTypography.caption)),
           Switch(
             value: value,
             onChanged: onChanged,
@@ -202,7 +202,8 @@ class _ComponentRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = component;
     final unknown = c is UnknownComponent;
-    final color = isCurrent ? AppColors.textPrimary : AppColors.mediumText;
+    final color = isCurrent ? AppColors.text : AppColors.text2;
+    final primary = Theme.of(context).colorScheme.primary;
     void apply(MaskComponent Function(MaskComponent c) f) => ref
         .read(documentProvider.notifier)
         .apply(
@@ -214,8 +215,11 @@ class _ComponentRow extends ConsumerWidget {
           ? null
           : () => ref.read(selectedComponentIdProvider.notifier).set(c.id),
       child: Container(
-        color: isCurrent ? AppColors.subtleBorder : Colors.transparent,
-        padding: const EdgeInsets.fromLTRB(24, 0, 8, 0),
+        padding: const EdgeInsets.fromLTRB(22, 0, 8, 0),
+        decoration: BoxDecoration(
+          color: isCurrent ? AppColors.hairline : null,
+          border: Border(left: BorderSide(color: isCurrent ? primary : Colors.transparent, width: 2)),
+        ),
         child: Row(
           children: [
             Icon(componentIcon(c), size: 13, color: color),
@@ -223,7 +227,7 @@ class _ComponentRow extends ConsumerWidget {
             Expanded(
               child: Text(
                 tr(componentTitleKey(c)),
-                style: AppTypography.labelMedium.copyWith(color: color),
+                style: AppTypography.caption.copyWith(color: color),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -233,7 +237,7 @@ class _ComponentRow extends ConsumerWidget {
                 value: c.op,
                 isDense: true,
                 underline: const SizedBox.shrink(),
-                style: AppTypography.labelSmall,
+                style: AppTypography.caption,
                 onChanged: readOnly
                     ? null
                     : (op) {
@@ -247,9 +251,9 @@ class _ComponentRow extends ConsumerWidget {
             if (!unknown && !readOnly)
               IconButton(
                 icon: Icon(
-                  c.enabled ? Icons.visibility : Icons.visibility_off,
+                  c.enabled ? Icons.visibility_outlined : Icons.visibility_off_outlined,
                   size: 14,
-                  color: AppColors.faintText,
+                  color: AppColors.text3,
                 ),
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -258,7 +262,7 @@ class _ComponentRow extends ConsumerWidget {
               ),
             if (!readOnly)
               IconButton(
-                icon: Icon(Icons.close, size: 14, color: AppColors.faintText),
+                icon: const Icon(Icons.close, size: 14, color: AppColors.text3),
                 visualDensity: VisualDensity.compact,
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
@@ -338,7 +342,7 @@ class _ComponentControls extends ConsumerWidget {
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
                   tr('localComponentLumRangeHint'),
-                  style: AppTypography.labelSmall.copyWith(color: AppColors.disabledText),
+                  style: AppTypography.caption.copyWith(color: AppColors.text3),
                 ),
               ),
               _lumPresetButtons(ref, local, c, preset),
@@ -369,18 +373,18 @@ class BrushControls extends ConsumerWidget {
             segments: [
               ButtonSegment(
                 value: BrushMode.paint,
-                label: Text(tr('brush'), style: AppTypography.labelSmall),
-                icon: const Icon(Icons.brush, size: 14),
+                label: Text(tr('brush'), style: AppTypography.caption),
+                icon: const Icon(Icons.brush_outlined, size: 14),
               ),
               ButtonSegment(
                 value: BrushMode.wand,
-                label: Text(tr('localBrushIntellgentArea'), style: AppTypography.labelSmall),
-                icon: const Icon(Icons.auto_fix_high, size: 14),
+                label: Text(tr('localBrushIntellgentArea'), style: AppTypography.caption),
+                icon: const Icon(Icons.auto_fix_normal_outlined, size: 14),
               ),
               ButtonSegment(
                 value: BrushMode.subject,
-                label: Text(tr('localBrushSubject'), style: AppTypography.labelSmall),
-                icon: const Icon(Icons.center_focus_strong, size: 14),
+                label: Text(tr('localBrushSubject'), style: AppTypography.caption),
+                icon: const Icon(Icons.center_focus_strong_outlined, size: 14),
               ),
             ],
             selected: {mode},
@@ -402,7 +406,7 @@ class BrushControls extends ConsumerWidget {
               Expanded(
                 child: Text(
                   tr('localBrushStroke', args: ['${component.strokes.length}']),
-                  style: AppTypography.labelMedium.copyWith(color: AppColors.disabledText),
+                  style: AppTypography.caption.copyWith(color: AppColors.text3),
                 ),
               ),
               if (local.components.any((c) => c is RasterComponent))
@@ -411,12 +415,12 @@ class BrushControls extends ConsumerWidget {
                     LocalAdjustmentActions(ref).clearRasters(local.id);
                     SamSession.instance.resetPoints();
                   },
-                  child: Text(tr('localBrushIntellgentAreaClear'), style: AppTypography.labelSmall),
+                  child: Text(tr('localBrushIntellgentAreaClear'), style: AppTypography.caption),
                 ),
               if (component.strokes.isNotEmpty)
                 TextButton(
                   onPressed: () => LocalAdjustmentActions(ref).clearBrushStrokes(local.id),
-                  child: Text(tr('localBrushStrokeClear'), style: AppTypography.labelSmall),
+                  child: Text(tr('localBrushStrokeClear'), style: AppTypography.caption),
                 ),
             ],
           ),
@@ -429,10 +433,10 @@ class BrushControls extends ConsumerWidget {
     padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
     child: Row(
       children: [
-        Icon(icon, size: 13, color: AppColors.faintText),
+        Icon(icon, size: 13, color: AppColors.text3),
         const SizedBox(width: 6),
         Expanded(
-          child: Text(text, style: AppTypography.labelMedium.copyWith(color: AppColors.faintText)),
+          child: Text(text, style: AppTypography.caption.copyWith(color: AppColors.text3)),
         ),
       ],
     ),
@@ -476,8 +480,8 @@ class BrushControls extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
         child: SegmentedButton<bool>(
           segments: [
-            ButtonSegment(value: false, label: Text(tr('localBrushSubjectExcludeAdd'), style: AppTypography.labelSmall), icon: const Icon(Icons.add, size: 14)),
-            ButtonSegment(value: true, label: Text(tr('localBrushSubjectExcludeSubtract'), style: AppTypography.labelSmall), icon: const Icon(Icons.remove, size: 14)),
+            ButtonSegment(value: false, label: Text(tr('localBrushSubjectExcludeAdd'), style: AppTypography.caption), icon: const Icon(Icons.add, size: 14)),
+            ButtonSegment(value: true, label: Text(tr('localBrushSubjectExcludeSubtract'), style: AppTypography.caption), icon: const Icon(Icons.remove, size: 14)),
           ],
           selected: {brush.samNegative},
           showSelectedIcon: false,
@@ -512,12 +516,12 @@ class BrushStrokeSettings extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
             child: Row(
               children: [
-                SizedBox(width: 64, child: Text(tr('localBrushMode'), style: AppTypography.labelMedium)),
+                SizedBox(width: 64, child: Text(tr('localBrushMode'), style: AppTypography.caption)),
                 Expanded(
                   child: SegmentedButton<bool>(
                     segments: [
-                      ButtonSegment(value: false, label: Text(tr('localBrushModePaint'), style: AppTypography.labelSmall), icon: const Icon(Icons.add, size: 14)),
-                      ButtonSegment(value: true, label: Text(tr('localBrushModeErase'), style: AppTypography.labelSmall), icon: const Icon(Icons.remove, size: 14)),
+                      ButtonSegment(value: false, label: Text(tr('localBrushModePaint'), style: AppTypography.caption), icon: const Icon(Icons.add, size: 14)),
+                      ButtonSegment(value: true, label: Text(tr('localBrushModeErase'), style: AppTypography.caption), icon: const Icon(Icons.remove, size: 14)),
                     ],
                     selected: {brush.erase},
                     showSelectedIcon: false,
@@ -559,7 +563,7 @@ class BrushStrokeSettings extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
             child: Row(
               children: [
-                SizedBox(width: 64, child: Text(tr('localBrushAutoMask'), style: AppTypography.labelMedium)),
+                SizedBox(width: 64, child: Text(tr('localBrushAutoMask'), style: AppTypography.caption)),
                 Switch(
                   value: brush.autoMask,
                   onChanged: n.setAutoMask,
@@ -569,7 +573,7 @@ class BrushStrokeSettings extends ConsumerWidget {
                 Expanded(
                   child: Text(
                     tr('localBrushAutoMaskPending'),
-                    style: AppTypography.labelSmall.copyWith(color: AppColors.semanticWarning),
+                    style: AppTypography.caption.copyWith(color: AppColors.text2),
                     maxLines: 2,
                   ),
                 ),
@@ -667,9 +671,9 @@ Widget _lumPresetButtons(
   LumPreset? preset,
 ) => SegmentedButton<LumPreset>(
   segments: [
-    ButtonSegment(value: LumPreset.shadows, label: Text(tr('dodgeBurnShadows'), style: AppTypography.labelSmall)),
-    ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.labelSmall)),
-    ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.labelSmall)),
+    ButtonSegment(value: LumPreset.shadows, label: Text(tr('dodgeBurnShadows'), style: AppTypography.caption)),
+    ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.caption)),
+    ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.caption)),
   ],
   selected: {?preset},
   emptySelectionAllowed: true,

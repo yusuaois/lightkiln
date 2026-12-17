@@ -32,15 +32,15 @@ class LocalPanel extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SectionLabel(title: tr('local')),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
           if (!readOnly) _AddButtons(ref: ref),
           if (locals.isEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: Text(
                 tr('notAddedLocalAdjustment'),
-                style: AppTypography.labelMedium.copyWith(
-                  color: AppColors.disabledText,
+                style: AppTypography.caption.copyWith(
+                  color: AppColors.text3,
                 ),
               ),
             ),
@@ -53,10 +53,10 @@ class LocalPanel extends ConsumerWidget {
             ),
           if (selected != null && !selected.isPlaceholder) ...[
             const SizedBox(height: 6),
-            Divider(height: 1, color: AppColors.faintBorder),
+            const Divider(height: 1, color: AppColors.hairline),
             const MaskOverlayToggle(),
             LocalMaskControls(local: selected, readOnly: readOnly),
-            Divider(height: 1, color: AppColors.faintBorder),
+            const Divider(height: 1, color: AppColors.hairline),
             LocalParamsControls(local: selected, readOnly: readOnly),
             const SizedBox(height: 8),
             Padding(
@@ -64,7 +64,7 @@ class LocalPanel extends ConsumerWidget {
               child: TextButton(
                 onPressed: () =>
                     ref.read(selectedLocalIdProvider.notifier).set(null),
-                child: Text(tr('completed'), style: AppTypography.labelSmall),
+                child: Text(tr('completed'), style: AppTypography.caption),
               ),
             ),
           ],
@@ -88,7 +88,7 @@ class _AddButtons extends StatelessWidget {
       onPressed: onPressed,
       child: Text(
         label,
-        style: AppTypography.labelSmall,
+        style: AppTypography.caption,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -166,7 +166,8 @@ class LocalRow extends ConsumerWidget {
     final name = placeholder
         ? tr('localUnknownItem')
         : localDisplayName(locals, index).resolve((k, a) => tr(k, args: a));
-    final color = isSelected ? AppColors.textPrimary : AppColors.mediumText;
+    final color = isSelected ? AppColors.text : AppColors.text2;
+    final primary = Theme.of(context).colorScheme.primary;
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -179,9 +180,13 @@ class LocalRow extends ConsumerWidget {
                         .set(isSelected ? null : local.id);
                     SamSession.instance.resetPoints();
                   },
+        // 选中：左边 2 的强调色条（和工具栏一样）
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          color: isSelected ? AppColors.subtleBorder : Colors.transparent,
+          padding: const EdgeInsets.fromLTRB(14, 4, 16, 4),
+          decoration: BoxDecoration(
+            color: isSelected ? AppColors.hairline : null,
+            border: Border(left: BorderSide(color: isSelected ? primary : Colors.transparent, width: 2)),
+          ),
           child: Row(
             children: [
               Icon(
@@ -193,15 +198,15 @@ class LocalRow extends ConsumerWidget {
               Expanded(
                 child: Text(
                   name,
-                  style: AppTypography.bodyLarge.copyWith(color: color),
+                  style: AppTypography.label.copyWith(color: color),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               if (!readOnly && !placeholder) ...[
-                _icon(Icons.edit, () => _rename(context, ref, local, name)),
+                _icon(Icons.edit_outlined, () => _rename(context, ref, local, name)),
                 _icon(
-                  local.enabled ? Icons.visibility : Icons.visibility_off,
+                  local.enabled ? Icons.visibility_outlined : Icons.visibility_off_outlined,
                   () => ref.read(documentProvider.notifier).apply(
                     (d) => d.updateLocal(
                       local.id,
@@ -224,7 +229,7 @@ class LocalRow extends ConsumerWidget {
   }
 
   Widget _icon(IconData icon, VoidCallback onPressed) => IconButton(
-    icon: Icon(icon, size: 14, color: AppColors.faintText),
+    icon: Icon(icon, size: 14, color: AppColors.text3),
     onPressed: onPressed,
     padding: EdgeInsets.zero,
     visualDensity: VisualDensity.compact,
@@ -298,7 +303,7 @@ class MiniSlider extends StatelessWidget {
         children: [
           SizedBox(
             width: 64,
-            child: Text(label, style: AppTypography.labelMedium),
+            child: Text(label, style: AppTypography.caption),
           ),
           Expanded(
             child: SliderTheme(
@@ -323,9 +328,9 @@ class MiniSlider extends StatelessWidget {
             child: Text(
               formatter != null ? formatter!(value) : value.round().toString(),
               textAlign: TextAlign.right,
-              style: AppTypography.labelMedium.copyWith(
-                fontFamily: 'monospace',
-                color: AppColors.textPrimary,
+              style: AppTypography.caption.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: AppColors.text,
               ),
             ),
           ),

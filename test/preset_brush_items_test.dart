@@ -117,7 +117,7 @@ void main() {
     await tester.pump();
     expect(c.read(presetBrushProvider).sponge, PresetBrush.desaturate);
 
-    await tester.tap(find.descendant(of: find.byKey(ValueKey(desat.id)), matching: find.byIcon(Icons.visibility)));
+    await tester.tap(find.descendant(of: find.byKey(ValueKey(desat.id)), matching: find.byIcon(Icons.visibility_outlined)));
     await tester.pump();
     expect(doc().localById(desat.id)!.enabled, isFalse);
 

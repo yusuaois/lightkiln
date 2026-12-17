@@ -213,7 +213,7 @@ class PresetBrushSection extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Text(
               tr(sponge ? 'spongeHint' : 'dodgeBurnHint'),
-              style: AppTypography.labelSmall.copyWith(color: AppColors.disabledText),
+              style: AppTypography.caption.copyWith(color: AppColors.text3),
             ),
           ),
           if (items.isNotEmpty) ...[
@@ -233,7 +233,7 @@ class PresetBrushSection extends ConsumerWidget {
             child: SegmentedButton<PresetBrush>(
               segments: [
                 for (final (b, k) in modes)
-                  ButtonSegment(value: b, label: Text(tr(k), style: AppTypography.labelSmall)),
+                  ButtonSegment(value: b, label: Text(tr(k), style: AppTypography.caption)),
               ],
               selected: {brush},
               showSelectedIcon: false,
@@ -247,9 +247,9 @@ class PresetBrushSection extends ConsumerWidget {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
               child: SegmentedButton<LumPreset>(
                 segments: [
-                  ButtonSegment(value: LumPreset.shadows, label: Text(tr('dodgeBurnShadows'), style: AppTypography.labelSmall)),
-                  ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.labelSmall)),
-                  ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.labelSmall)),
+                  ButtonSegment(value: LumPreset.shadows, label: Text(tr('dodgeBurnShadows'), style: AppTypography.caption)),
+                  ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.caption)),
+                  ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.caption)),
                 ],
                 selected: {range},
                 showSelectedIcon: false,
@@ -271,7 +271,7 @@ class PresetBrushSection extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: Text(
               current == null ? tr('localPresetNextNew') : tr('localPresetEditsCurrent'),
-              style: AppTypography.labelSmall.copyWith(color: AppColors.disabledText),
+              style: AppTypography.caption.copyWith(color: AppColors.text3),
             ),
           ),
           Padding(
