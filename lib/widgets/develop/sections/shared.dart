@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/math_constants.dart';
 import '../../../core/theme/app_colors.dart';
-
+import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../core/theme/neutral_slider.dart';
 import '../tracked_slider.dart';
 
 // 通用滑块
@@ -34,38 +35,65 @@ class DevelopSliderTile extends StatelessWidget {
         resetValue ?? (min < 0 && max > 0 ? 0.0 : (min + max) / 2);
     final isNeutral = (value - neutralValue).abs() < kParamEpsilon;
     final display = value.toStringAsFixed(fractionDigits);
-    final sign = value > 0 ? '+' : '';
+    // 只有双向的参数（中性点在两端之间）带「+」
+    final sign = value > 0 && min < 0 ? '+' : '';
+    final span = max - min;
+    final neutralAt = span > 0 ? ((neutralValue - min) / span).clamp(0.0, 1.0) : 0.0;
+    final hit = AppSpacing.hitFor(Theme.of(context).platform);
 
     return Padding(
-      padding:
-          padding ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: padding ?? EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(child: Text(label, style: AppTypography.titleSmall)),
-              GestureDetector(
-                onDoubleTap: () => onChanged(neutralValue),
-                child: Text(
-                  '$sign$display$suffix',
-                  style: AppTypography.bodyMedium.copyWith(
-                    fontFamily: 'monospace',
-                    color: isNeutral
-                        ? AppColors.disabledText
-                        : AppColors.activeValue,
+          Padding(
+            padding: const EdgeInsets.only(left: AppSpacing.inset),
+            child: SizedBox(
+              height: 20,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: AppTypography.label.copyWith(color: AppColors.text2),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
+                  // 双击数值回中性：触控区比字大一圈
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onDoubleTap: () => onChanged(neutralValue),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 56),
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: AppSpacing.inset),
+                        child: Text(
+                          '$sign$display$suffix',
+                          textAlign: TextAlign.right,
+                          style: AppTypography.value.copyWith(
+                            color: isNeutral ? AppColors.text3 : AppColors.text,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(trackHeight: 3),
-            child: TrackedSlider(
-              value: value.clamp(min, max),
-              min: min,
-              max: max,
-              onChanged: onChanged,
+          SizedBox(
+            height: hit,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackShape: NeutralTrackShape(neutral: neutralAt),
+              ),
+              child: TrackedSlider(
+                value: value.clamp(min, max),
+                min: min,
+                max: max,
+                onChanged: onChanged,
+              ),
             ),
           ),
         ],
@@ -83,18 +111,20 @@ class SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
-      child: Row(
-        children: [
-          Text(
-            title.toUpperCase(),
-            style: AppTypography.labelSmall.copyWith(
-              color: AppColors.disabledText,
-              fontWeight: FontWeight.w600,
+      padding: const EdgeInsets.fromLTRB(AppSpacing.inset, 8, 4, 4),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 32),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: AppTypography.title.copyWith(color: AppColors.text),
+              ),
             ),
-          ),
-          if (trailing != null) ...[const Spacer(), trailing!],
-        ],
+            ?trailing,
+          ],
+        ),
       ),
     );
   }
@@ -120,7 +150,7 @@ class SwitchTile extends StatelessWidget {
     required this.label,
     required this.value,
     required this.onChanged,
-    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+    this.padding = const EdgeInsets.symmetric(horizontal: AppSpacing.inset, vertical: 2),
     this.uppercase = false,
     this.textStyle,
     this.activeColor,
@@ -154,11 +184,10 @@ class SwitchTile extends StatelessWidget {
       label: label,
       value: value,
       onChanged: onChanged,
-      padding: const EdgeInsets.fromLTRB(20, 10, 16, 4),
-      uppercase: true,
-      textStyle: AppTypography.labelSmall.copyWith(fontWeight: FontWeight.w600),
-      activeColor: AppColors.mediumText,
-      inactiveColor: AppColors.disabledText,
+      padding: const EdgeInsets.fromLTRB(AppSpacing.inset, 8, 8, 0),
+      textStyle: AppTypography.title,
+      activeColor: AppColors.text,
+      inactiveColor: AppColors.text2,
     );
   }
 
@@ -166,7 +195,7 @@ class SwitchTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final displayLabel = uppercase ? label.toUpperCase() : label;
 
-    TextStyle effectiveStyle = textStyle ?? AppTypography.titleSmall;
+    TextStyle effectiveStyle = textStyle ?? AppTypography.label.copyWith(color: AppColors.text);
     if (activeColor != null || inactiveColor != null) {
       effectiveStyle = effectiveStyle.copyWith(
         color: value ? activeColor : inactiveColor,
@@ -178,11 +207,8 @@ class SwitchTile extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(displayLabel, style: effectiveStyle)),
-          Switch(
-            value: value,
-            onChanged: onChanged,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
+          // 触控区跟平台走：触屏 48，指针不加
+          Switch(value: value, onChanged: onChanged),
         ],
       ),
     );

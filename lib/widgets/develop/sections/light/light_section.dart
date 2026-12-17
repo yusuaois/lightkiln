@@ -69,13 +69,10 @@ class _LightSectionState extends ConsumerState<LightSection> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SectionLabel(
-            title: 'Light',
+            title: tr('light'),
             trailing: IconButton(
-              icon: const Icon(Icons.show_chart, size: 18),
+              icon: const Icon(Icons.show_chart, size: 20),
               tooltip: tr('curve'),
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
               onPressed: _enterCurve,
             ),
           ),

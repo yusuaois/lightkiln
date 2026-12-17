@@ -7,9 +7,11 @@ import '../../core/models/v1_document_interop.dart';
 import '../../retouch/retouch_section.dart';
 import '../../retouch/retouch_tool_state.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
 import 'develop_sections.dart';
+import 'tool_icons.dart';
 
 /// 手机布局下的底部工具面板
 class VerticalAdjustmentPanel extends ConsumerStatefulWidget {
@@ -81,7 +83,7 @@ class _VerticalAdjustmentPanelState
     );
 
     return Container(
-      color: AppColors.panelBg,
+      color: AppColors.surface,
       child: Column(
         children: [
           if (microBar != null) microBar else _buildTabBar(),
@@ -95,9 +97,17 @@ class _VerticalAdjustmentPanelState
   }
 
   Widget _buildTabBar() {
+    final primary = Theme.of(context).colorScheme.primary;
+    // 图标和横向布局的工具栏是同一套；tab 48 高
+    Tab tab(DevelopTool t, String text) => Tab(
+      height: AppSpacing.hitTouch,
+      iconMargin: const EdgeInsets.only(bottom: 2),
+      icon: Icon(developToolIcon(t), size: 18),
+      text: text,
+    );
     return Container(
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.subtleBorder)),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.hairline)),
       ),
       child: Row(
         children: [
@@ -109,35 +119,41 @@ class _VerticalAdjustmentPanelState
                 isScrollable: true,
                 tabAlignment: TabAlignment.start,
                 indicatorSize: TabBarIndicatorSize.label,
-                labelStyle: AppTypography.bodySmall,
-                labelColor: AppColors.textPrimary,
-                unselectedLabelColor: AppColors.textTertiary,
+                indicator: UnderlineTabIndicator(
+                  borderSide: BorderSide(color: primary, width: 2),
+                  borderRadius: BorderRadius.circular(1),
+                ),
+                dividerColor: Colors.transparent,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 12),
+                labelStyle: AppTypography.caption.copyWith(fontWeight: FontWeight.w600),
+                unselectedLabelStyle: AppTypography.caption,
+                labelColor: primary,
+                unselectedLabelColor: AppColors.text2,
                 tabs: [
-                  Tab(text: tr("light"), height: 36),
-                  Tab(text: tr("color"), height: 36),
-                  Tab(text: tr("hsl"), height: 36),
-                  const Tab(text: 'LUT', height: 36),
-                  Tab(text: tr('detail'), height: 36),
-                  Tab(text: tr("preset"), height: 36),
-                  Tab(text: tr("local"), height: 36),
-                  Tab(text: tr('dodgeBurnTitle'), height: 36),
-                  Tab(text: tr('spongeTitle'), height: 36),
-                  for (final k in RetouchToolKind.values)
-                    Tab(text: tr(k.titleKey), height: 36),
-                  Tab(text: tr("lens"), height: 36),
-                  Tab(text: tr('superResolution'), height: 36),
-                  Tab(text: tr("watermark"), height: 36),
+                  tab(DevelopTool.light, tr("light")),
+                  tab(DevelopTool.color, tr("color")),
+                  tab(DevelopTool.hsl, tr("hsl")),
+                  tab(DevelopTool.lut, 'LUT'),
+                  tab(DevelopTool.detail, tr('detail')),
+                  tab(DevelopTool.preset, tr("preset")),
+                  tab(DevelopTool.local, tr("local")),
+                  tab(DevelopTool.dodgeBurn, tr('dodgeBurnTitle')),
+                  tab(DevelopTool.sponge, tr('spongeTitle')),
+                  for (final k in RetouchToolKind.values) tab(k.tool, tr(k.titleKey)),
+                  tab(DevelopTool.lens, tr("lens")),
+                  tab(DevelopTool.sr, tr('superResolution')),
+                  tab(DevelopTool.watermark, tr("watermark")),
                 ],
               ),
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.history, size: 18),
+            icon: const Icon(Icons.history, size: 20),
             tooltip: tr('history'),
             onPressed: () => showHistoryPanelSheet(context, ref),
           ),
           IconButton(
-            icon: const Icon(Icons.refresh, size: 18),
+            icon: const Icon(Icons.refresh, size: 20),
             tooltip: tr("reset"),
             onPressed: () => resetDocument(ref),
           ),

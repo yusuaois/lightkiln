@@ -1,6 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/adjustment_params.dart';
@@ -8,6 +9,7 @@ import '../../retouch/retouch_section.dart';
 import '../../retouch/retouch_tool_state.dart';
 import '../../state/providers.dart';
 import 'develop_sections.dart';
+import 'tool_icons.dart';
 
 /// 桌面布局的右侧工具面板。全局调色的各节沿用 v1 形状的全局参数（[params] 是文档的
 /// `v1Global` 视图，[onChanged] 写回文档的全局部分，见 develop_screen）
@@ -160,8 +162,8 @@ class _ToolRail extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Container(
-      width: 46,
-      decoration: const BoxDecoration(color: AppColors.surfaceBg),
+      width: AppSpacing.hitTouch,
+      decoration: const BoxDecoration(color: AppColors.inset),
       child: Column(
         children: [
           const SizedBox(height: 8),
@@ -171,11 +173,11 @@ class _ToolRail extends ConsumerWidget {
             onTap: () => showHistoryPanelSheet(context, ref),
           ),
           _RailItem(icon: Icons.refresh, tooltip: tr("reset"), onTap: onReset),
-          Divider(
+          const Divider(
             height: 14,
             indent: 10,
             endIndent: 10,
-            color: AppColors.faintBorder,
+            color: AppColors.hairline,
           ),
           Expanded(child: SingleChildScrollView(child: _buildToolItems())),
         ],
@@ -184,90 +186,32 @@ class _ToolRail extends ConsumerWidget {
   }
 
   Column _buildToolItems() {
+    // 和竖向布局的 tab 行同一个顺序、同一套图标
     return Column(
       children: [
-        _RailItem(
-          icon: Icons.light_mode_outlined,
-          tooltip: tr('light'),
-          selected: selected == DevelopTool.light,
-          onTap: () => onSelect(DevelopTool.light),
-        ),
-        _RailItem(
-          icon: Icons.palette_outlined,
-          tooltip: tr('color'),
-          selected: selected == DevelopTool.color,
-          onTap: () => onSelect(DevelopTool.color),
-        ),
-        _RailItem(
-          icon: Icons.gradient,
-          tooltip: tr('hsl'),
-          selected: selected == DevelopTool.hsl,
-          onTap: () => onSelect(DevelopTool.hsl),
-        ),
-        _RailItem(
-          icon: Icons.view_in_ar_outlined,
-          tooltip: 'LUT',
-          selected: selected == DevelopTool.lut,
-          onTap: () => onSelect(DevelopTool.lut),
-        ),
-        _RailItem(
-          icon: Icons.bookmarks_outlined,
-          tooltip: tr('preset'),
-          selected: selected == DevelopTool.preset,
-          onTap: () => onSelect(DevelopTool.preset),
-        ),
-        _RailItem(
-          icon: Icons.brush_outlined,
-          tooltip: tr('local'),
-          selected: selected == DevelopTool.local,
-          onTap: () => onSelect(DevelopTool.local),
-        ),
-        _RailItem(
-          icon: Icons.tonality,
-          tooltip: tr('dodgeBurnTitle'),
-          selected: selected == DevelopTool.dodgeBurn,
-          onTap: () => onSelect(DevelopTool.dodgeBurn),
-        ),
-        _RailItem(
-          icon: Icons.water_drop,
-          tooltip: tr('spongeTitle'),
-          selected: selected == DevelopTool.sponge,
-          onTap: () => onSelect(DevelopTool.sponge),
-        ),
-        for (final (k, icon) in _retouchRail)
+        for (final t in kDevelopToolOrder)
           _RailItem(
-            icon: icon,
-            tooltip: tr(k.titleKey),
-            selected: selected == k.tool,
-            onTap: () => onSelect(k.tool),
+            icon: developToolIcon(t),
+            tooltip: _toolTitle(t),
+            selected: selected == t,
+            onTap: () => onSelect(t),
           ),
-        _RailItem(
-          icon: Icons.deblur,
-          tooltip: tr('detail'),
-          selected: selected == DevelopTool.detail,
-          onTap: () => onSelect(DevelopTool.detail),
-        ),
-        _RailItem(
-          icon: Icons.camera_outlined,
-          tooltip: tr('lens'),
-          selected: selected == DevelopTool.lens,
-          onTap: () => onSelect(DevelopTool.lens),
-        ),
-        _RailItem(
-          icon: Icons.auto_awesome,
-          tooltip: tr('superResolution'),
-          selected: selected == DevelopTool.sr,
-          onTap: () => onSelect(DevelopTool.sr),
-        ),
-        _RailItem(
-          icon: Icons.border_style,
-          tooltip: tr('watermark'),
-          selected: selected == DevelopTool.watermark,
-          onTap: () => onSelect(DevelopTool.watermark),
-        ),
         const SizedBox(height: 8),
       ],
     );
+  }
+
+  static String _toolTitle(DevelopTool t) {
+    for (final k in RetouchToolKind.values) {
+      if (k.tool == t) return tr(k.titleKey);
+    }
+    return switch (t) {
+      DevelopTool.lut => 'LUT',
+      DevelopTool.dodgeBurn => tr('dodgeBurnTitle'),
+      DevelopTool.sponge => tr('spongeTitle'),
+      DevelopTool.sr => tr('superResolution'),
+      _ => tr(t.name),
+    };
   }
 }
 
@@ -285,41 +229,25 @@ class _RailItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected
-        ? Theme.of(context).colorScheme.primary
-        : AppColors.mediumText;
+    final primary = Theme.of(context).colorScheme.primary;
     return Tooltip(
       message: tooltip,
       child: InkWell(
         onTap: onTap,
         child: Container(
-          width: 46,
-          height: 46,
+          width: AppSpacing.hitTouch,
+          height: AppSpacing.hitTouch,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected
-                ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.08)
-                : Colors.transparent,
+            color: selected ? primary.withValues(alpha: 0.08) : null,
             border: Border(
-              left: BorderSide(
-                color: selected
-                    ? Theme.of(context).colorScheme.primary
-                    : Colors.transparent,
-                width: 2.5,
-              ),
+              left: BorderSide(color: selected ? primary : Colors.transparent, width: 2),
             ),
           ),
-          child: Icon(icon, size: 20, color: color),
+          child: Icon(icon, size: 20, color: selected ? primary : AppColors.text2),
         ),
       ),
     );
   }
 }
 
-/// 修饰工具在工具栏上的图标（与 v1 的画笔相同）
-const _retouchRail = [
-  (RetouchToolKind.clone, Icons.healing),
-  (RetouchToolKind.heal, Icons.auto_fix_high),
-  (RetouchToolKind.spotHeal, Icons.auto_fix_normal),
-  (RetouchToolKind.history, Icons.history),
-];
