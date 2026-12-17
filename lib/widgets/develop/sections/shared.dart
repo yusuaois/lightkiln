@@ -38,7 +38,9 @@ class DevelopSliderTile extends StatelessWidget {
     // 只有双向的参数（中性点在两端之间）带「+」
     final sign = value > 0 && min < 0 ? '+' : '';
     final span = max - min;
-    final neutralAt = span > 0 ? ((neutralValue - min) / span).clamp(0.0, 1.0) : 0.0;
+    // 填充的起点：给了 resetValue 用它；双向的参数从 0；单向的从最小值那一端（双击仍回到 neutralValue）
+    final fillFrom = resetValue ?? (min < 0 && max > 0 ? 0.0 : min);
+    final neutralAt = span > 0 ? ((fillFrom - min) / span).clamp(0.0, 1.0) : 0.0;
     final hit = AppSpacing.hitFor(Theme.of(context).platform);
 
     // 两行：标签和数值在上，轨道在下，行高由上面一行的字决定（上 4 + 字 + 下 28）。滑块的触控区高 [hit]、贴着行底，

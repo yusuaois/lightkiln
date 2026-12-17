@@ -6,6 +6,7 @@ import '../../../../core/document/document.dart';
 import '../../../../core/registry/registry.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
+import '../../../../core/theme/neutral_slider.dart';
 import '../../../../services/local/sam_session.dart';
 import '../../../../state/providers.dart';
 import '../../tracked_slider.dart';
@@ -285,6 +286,9 @@ class MiniSlider extends StatelessWidget {
   final double max;
   final ValueChanged<double>? onChanged;
   final String Function(double)? formatter;
+
+  /// 填充的起点（参数的中性值）；不给时双向的参数从 0 填，单向的从最小值那一端填
+  final double? neutral;
   const MiniSlider({
     super.key,
     required this.label,
@@ -293,10 +297,14 @@ class MiniSlider extends StatelessWidget {
     required this.max,
     required this.onChanged,
     this.formatter,
+    this.neutral,
   });
 
   @override
   Widget build(BuildContext context) {
+    final origin = neutral ?? (min < 0 && max > 0 ? 0.0 : min);
+    final span = max - min;
+    final neutralAt = span > 0 ? ((origin - min) / span).clamp(0.0, 1.0) : 0.0;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
@@ -307,7 +315,7 @@ class MiniSlider extends StatelessWidget {
           ),
           Expanded(
             child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(trackHeight: 2),
+              data: SliderTheme.of(context).copyWith(trackHeight: 2, trackShape: NeutralTrackShape(neutral: neutralAt)),
               // 只读（几何不匹配）时显示但不能拖
               child: IgnorePointer(
                 ignoring: onChanged == null,

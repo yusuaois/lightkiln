@@ -623,6 +623,7 @@ class LocalParamsControls extends ConsumerWidget {
             value: values.valueOf(d.key, neutral: d.neutral),
             min: d.min,
             max: d.max,
+            neutral: d.neutral,
             formatter: d.key == 'exposure'
                 ? (v) => '${v >= 0 ? "+" : ""}${v.toStringAsFixed(2)}'
                 : d.key == 'temperatureShift'
