@@ -97,41 +97,23 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
   }
 
   Widget _buildHeader(BuildContext context) {
-    if (widget.onDone != null) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 10, 12, 8),
-        child: Row(
-          children: [
-            Text(
-              'CURVE',
-              style: AppTypography.labelSmall.copyWith(
-                color: AppColors.disabledText,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const Spacer(),
-            TextButton(
+    // 横向布局里曲线替换了光照的滑块：标题右边是「完成」（主要操作，强调色）
+    final done = widget.onDone;
+    return SectionLabel(
+      title: tr('curve'),
+      trailing: done == null
+          ? null
+          : TextButton(
               style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                minimumSize: Size.zero,
+                minimumSize: const Size(44, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                textStyle: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
               ),
-              onPressed: widget.onDone,
-              child: Text(
-                tr('done'),
-                style: AppTypography.bodyLarge.copyWith(
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              ),
+              onPressed: done,
+              child: Text(tr('done')),
             ),
-          ],
-        ),
-      );
-    }
-    return const SectionLabel(title: 'Curve');
+    );
   }
 
   Widget _buildChannelTabs(BuildContext context) {
@@ -261,8 +243,8 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
         children: [
           Text(
             tr("curveHint"),
-            style: AppTypography.labelMedium.copyWith(
-              color: AppColors.disabledText,
+            style: AppTypography.caption.copyWith(
+              color: AppColors.text3,
             ),
           ),
           TextButton(
@@ -274,7 +256,7 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
             onPressed: curve.isIdentity
                 ? null
                 : () => commit(ToneCurve.identity),
-            child: Text(tr("reset"), style: AppTypography.bodyLarge),
+            child: Text(tr("reset"), style: AppTypography.label),
           ),
         ],
       ),
@@ -284,27 +266,31 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
   Widget _chTab(String label, int ch, Color color) {
     final sel = _channel == ch;
     return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => _channel = ch),
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 1.5),
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          decoration: BoxDecoration(
-            color: sel ? color.withValues(alpha: 0.18) : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: sel ? color : AppColors.faintBorder,
-              width: sel ? 1.5 : 1,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => setState(() => _channel = ch),
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 1.5),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+              color: sel ? color.withValues(alpha: 0.18) : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: sel ? color : AppColors.hairline,
+                width: sel ? 1.5 : 1,
+              ),
             ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.clip,
-            style: AppTypography.labelMedium.copyWith(
-              color: sel ? color : AppColors.mediumText,
-              fontWeight: sel ? FontWeight.w600 : FontWeight.normal,
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.clip,
+              style: AppTypography.caption.copyWith(
+                color: sel ? color : AppColors.text2,
+                fontWeight: sel ? FontWeight.w600 : FontWeight.normal,
+              ),
             ),
           ),
         ),
@@ -336,7 +322,7 @@ class CurvePainter extends CustomPainter {
 
     // 背景和网格绘制在可视区域
     if (drawBackground) {
-      final bg = Paint()..color = AppColors.scaffoldBg;
+      final bg = Paint()..color = AppColors.surround;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Offset(overflow, overflow) & Size(vw, vh),
@@ -349,7 +335,7 @@ class CurvePainter extends CustomPainter {
     // 网格线（浮层模式下用半透明白色，面板模式下用 dividerLine）
     final grid = Paint()
       ..color = drawBackground
-          ? AppColors.dividerLine
+          ? AppColors.hairline
           : Colors.white.withAlpha(51)
       ..strokeWidth = 1;
     for (int i = 1; i < 4; i++) {
@@ -392,7 +378,7 @@ class CurvePainter extends CustomPainter {
 
     // 控制点使用 overflow 偏移
     final pointFill = drawBackground
-        ? AppColors.scaffoldBg
+        ? AppColors.surround
         : Colors.transparent;
     for (final p in curve.points) {
       final c = Offset(overflow + p.x * vw, overflow + (1 - p.y) * vh);

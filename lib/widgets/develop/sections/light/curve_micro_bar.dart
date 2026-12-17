@@ -34,7 +34,7 @@ class CurveMicroBar extends ConsumerWidget {
     final lineColor = _lineColor(context, channel);
 
     return Container(
-      color: AppColors.panelBg,
+      color: AppColors.surface,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -70,15 +70,12 @@ class CurveMicroBar extends ConsumerWidget {
 
   Widget _buildHeader(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
       child: Row(
         children: [
           Text(
-            'CURVE',
-            style: AppTypography.labelSmall.copyWith(
-              color: AppColors.disabledText,
-              fontWeight: FontWeight.w600,
-            ),
+            tr('curve'),
+            style: AppTypography.title.copyWith(color: AppColors.text),
           ),
           const Spacer(),
           TextButton(
@@ -90,7 +87,7 @@ class CurveMicroBar extends ConsumerWidget {
             onPressed: onDone,
             child: Text(
               tr('done'),
-              style: AppTypography.bodyLarge.copyWith(
+              style: AppTypography.label.copyWith(
                 color: Theme.of(context).colorScheme.primary,
               ),
             ),
@@ -129,14 +126,14 @@ class CurveMicroBar extends ConsumerWidget {
     ToneCurve curve,
   ) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, AppSpacing.sm, 20, 10),
+      padding: const EdgeInsets.fromLTRB(16, AppSpacing.sm, 16, 10),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             tr('curveHint'),
-            style: AppTypography.labelMedium.copyWith(
-              color: AppColors.disabledText,
+            style: AppTypography.caption.copyWith(
+              color: AppColors.text3,
             ),
           ),
           TextButton(
@@ -148,7 +145,7 @@ class CurveMicroBar extends ConsumerWidget {
             onPressed: curve.isIdentity
                 ? null
                 : () => _resetCurve(ref, channel, curves),
-            child: Text(tr('reset'), style: AppTypography.bodyLarge),
+            child: Text(tr('reset'), style: AppTypography.label),
           ),
         ],
       ),
@@ -165,27 +162,31 @@ class CurveMicroBar extends ConsumerWidget {
     final sel =
         (ref.watch(activeOverlayProvider) as CurveActiveOverlay).channel == ch;
     return Expanded(
-      child: GestureDetector(
-        onTap: () => ref.read(activeOverlayProvider.notifier).setChannel(ch),
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 1.5),
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          decoration: BoxDecoration(
-            color: sel ? color.withValues(alpha: 0.18) : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: sel ? color : AppColors.faintBorder,
-              width: sel ? 1.5 : 1,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () => ref.read(activeOverlayProvider.notifier).setChannel(ch),
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 1.5),
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            decoration: BoxDecoration(
+              color: sel ? color.withValues(alpha: 0.18) : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: sel ? color : AppColors.hairline,
+                width: sel ? 1.5 : 1,
+              ),
             ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.clip,
-            style: AppTypography.labelMedium.copyWith(
-              color: sel ? color : AppColors.mediumText,
-              fontWeight: sel ? FontWeight.w600 : FontWeight.normal,
+            alignment: Alignment.center,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.clip,
+              style: AppTypography.caption.copyWith(
+                color: sel ? color : AppColors.text2,
+                fontWeight: sel ? FontWeight.w600 : FontWeight.normal,
+              ),
             ),
           ),
         ),
