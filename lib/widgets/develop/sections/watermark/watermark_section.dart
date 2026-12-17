@@ -1,6 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/theme/app_spacing.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/models/watermark_config.dart';
@@ -24,7 +25,7 @@ class WatermarkSection extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SectionLabel(title: 'Watermark'),
+          SectionLabel(title: tr('watermark')),
           SwitchTile.tile(
             label: tr('watermarkEnable'),
             value: cfg.enabled,
@@ -57,10 +58,10 @@ class WatermarkSection extends ConsumerWidget {
 
   Widget _buildDisabledHint() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: Text(
         tr('watermarkDisabledHint'),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.disabledText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
     );
   }
@@ -470,8 +471,7 @@ class WatermarkSection extends ConsumerWidget {
         icon: const Icon(Icons.refresh, size: 16),
         label: Text(tr('reset')),
         style: OutlinedButton.styleFrom(
-          side: BorderSide(color: AppColors.lightBorder),
-          foregroundColor: AppColors.mediumText,
+          foregroundColor: AppColors.text2,
         ),
       ),
     );
@@ -503,7 +503,7 @@ class _DropdownTile<T> extends StatelessWidget {
             width: 110,
             child: Text(
               label,
-              style: AppTypography.bodyLarge,
+              style: AppTypography.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -513,7 +513,7 @@ class _DropdownTile<T> extends StatelessWidget {
               height: 34,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: AppColors.activeBg),
+                border: Border.all(color: AppColors.outline),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: DropdownButtonHideUnderline(
@@ -521,9 +521,9 @@ class _DropdownTile<T> extends StatelessWidget {
                   value: value,
                   isExpanded: true,
                   isDense: true,
-                  dropdownColor: AppColors.panelBg,
-                  style: AppTypography.bodyLarge.copyWith(
-                    color: AppColors.textPrimary,
+                  dropdownColor: AppColors.surface,
+                  style: AppTypography.label.copyWith(
+                    color: AppColors.text,
                   ),
                   items: items,
                   onChanged: onChanged,
@@ -544,7 +544,7 @@ class _DropLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(text, style: AppTypography.bodyLarge);
+    return Text(text, style: AppTypography.label);
   }
 }
 
@@ -569,7 +569,7 @@ class _ColorTile extends StatelessWidget {
             width: 110,
             child: Text(
               label,
-              style: AppTypography.bodyLarge,
+              style: AppTypography.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -619,7 +619,7 @@ class _ColorTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: color,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.dividerLine),
+          border: Border.all(color: AppColors.hairline),
         ),
       ),
     );
@@ -628,9 +628,9 @@ class _ColorTile extends StatelessWidget {
   Widget _buildHexLabel() {
     return Text(
       '#${color.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}',
-      style: AppTypography.labelMedium.copyWith(
-        fontFamily: 'monospace',
-        color: AppColors.faintText,
+      style: AppTypography.caption.copyWith(
+        fontFeatures: const [FontFeature.tabularFigures()],
+        color: AppColors.text3,
       ),
     );
   }
@@ -659,7 +659,7 @@ class _SegmentedTile<T> extends StatelessWidget {
             width: 110,
             child: Text(
               label,
-              style: AppTypography.bodyLarge,
+              style: AppTypography.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -703,24 +703,22 @@ class _SegButton<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
     return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 32,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected
-                ? primary.withValues(alpha: 0.2)
-                : AppColors.subtleBorder,
-            border: Border.all(
-              color: selected ? primary : AppColors.dividerLine,
-            ),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Text(
-            item.label,
-            style: AppTypography.bodyMedium.copyWith(
-              color: selected ? primary : AppColors.mediumText,
+      child: Material(
+        color: selected ? primary.withValues(alpha: 0.2) : AppColors.inset,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.small),
+          side: BorderSide(color: selected ? primary : AppColors.hairline),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 32,
+            child: Center(
+              child: Text(
+                item.label,
+                style: AppTypography.label.copyWith(color: selected ? primary : AppColors.text2),
+              ),
             ),
           ),
         ),
@@ -751,16 +749,16 @@ class _ShadowIntensityTile extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(child: Text(label, style: AppTypography.titleSmall)),
+              Expanded(child: Text(label, style: AppTypography.label)),
               GestureDetector(
                 onDoubleTap: () => onChanged(0.35),
                 child: Text(
                   '$scaled%',
-                  style: AppTypography.bodyMedium.copyWith(
-                    fontFamily: 'monospace',
+                  style: AppTypography.label.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
                     color: isNeutral
-                        ? AppColors.disabledText
-                        : AppColors.activeValue,
+                        ? AppColors.text3
+                        : AppColors.text,
                   ),
                 ),
               ),
@@ -800,7 +798,7 @@ class _FontFamilyTile extends StatelessWidget {
             width: 110,
             child: Text(
               label,
-              style: AppTypography.bodyLarge,
+              style: AppTypography.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -830,7 +828,7 @@ class _FontFamilyTile extends StatelessWidget {
       height: 34,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: AppColors.activeBg),
+        border: Border.all(color: AppColors.outline),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: DropdownButtonHideUnderline(
@@ -838,14 +836,14 @@ class _FontFamilyTile extends StatelessWidget {
           value: value,
           isExpanded: true,
           isDense: true,
-          dropdownColor: AppColors.panelBg,
-          style: AppTypography.bodyLarge.copyWith(color: AppColors.textPrimary),
+          dropdownColor: AppColors.surface,
+          style: AppTypography.label.copyWith(color: AppColors.text),
           items: fonts.map((f) {
             return DropdownMenuItem<String?>(
               value: f,
               child: Text(
                 f ?? tr('watermarkFontSystem'),
-                style: AppTypography.bodyLarge.copyWith(fontFamily: f),
+                style: AppTypography.label.copyWith(fontFamily: f),
               ),
             );
           }).toList(),
@@ -920,16 +918,16 @@ class _ExifTextFieldState extends State<_ExifTextField> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: TextField(
         controller: _controller,
-        style: AppTypography.bodyLarge.copyWith(color: AppColors.textPrimary),
+        style: AppTypography.label.copyWith(color: AppColors.text),
         decoration: InputDecoration(
           isDense: true,
           hintText: tr('watermarkExifCustomHint'),
-          hintStyle: AppTypography.bodySmall.copyWith(
-            color: AppColors.disabledText,
+          hintStyle: AppTypography.label.copyWith(
+            color: AppColors.text3,
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(4),
-            borderSide: BorderSide(color: AppColors.faintBorder),
+            borderSide: const BorderSide(color: AppColors.outline),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(4),
@@ -978,7 +976,7 @@ class _FontWeightTile extends StatelessWidget {
             width: 110,
             child: Text(
               label,
-              style: AppTypography.bodyLarge,
+              style: AppTypography.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1019,25 +1017,22 @@ class _WeightButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
     return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          height: 32,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected
-                ? primary.withValues(alpha: 0.2)
-                : AppColors.subtleBorder,
-            border: Border.all(
-              color: selected ? primary : AppColors.dividerLine,
-            ),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Text(
-            name,
-            style: AppTypography.labelSmall.copyWith(
-              fontWeight: fontWeight,
-              color: selected ? primary : AppColors.mediumText,
+      child: Material(
+        color: selected ? primary.withValues(alpha: 0.2) : AppColors.inset,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.small),
+          side: BorderSide(color: selected ? primary : AppColors.hairline),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 32,
+            child: Center(
+              child: Text(
+                name,
+                style: AppTypography.caption.copyWith(fontWeight: fontWeight, color: selected ? primary : AppColors.text2),
+              ),
             ),
           ),
         ),
@@ -1069,7 +1064,7 @@ class _ImportTile extends StatelessWidget {
             width: 110,
             child: Text(
               label,
-              style: AppTypography.bodyLarge,
+              style: AppTypography.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1087,27 +1082,31 @@ class _ImportTile extends StatelessWidget {
   Widget _buildFileInfo() {
     return Row(
       children: [
-        Icon(
+        const Icon(
           Icons.image,
           size: 14,
-          color: AppColors.semanticSuccess.withValues(alpha: 0.8),
+          color: AppColors.text2,
         ),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
             currentFile!,
-            style: AppTypography.labelMedium.copyWith(
-              fontFamily: 'monospace',
-              color: AppColors.mediumText,
+            style: AppTypography.caption.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: AppColors.text2,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
         ),
         const SizedBox(width: 4),
-        GestureDetector(
+        InkWell(
           onTap: onClear,
-          child: Icon(Icons.close, size: 14, color: AppColors.disabledText),
+          customBorder: const CircleBorder(),
+          child: const Padding(
+            padding: EdgeInsets.all(2),
+            child: Icon(Icons.close, size: 14, color: AppColors.text2),
+          ),
         ),
       ],
     );
@@ -1117,11 +1116,10 @@ class _ImportTile extends StatelessWidget {
     return OutlinedButton.icon(
       onPressed: onImport,
       icon: const Icon(Icons.file_upload_outlined, size: 14),
-      label: Text(tr('import'), style: AppTypography.bodySmall),
+      label: Text(tr('import'), style: AppTypography.label),
       style: OutlinedButton.styleFrom(
         visualDensity: VisualDensity.compact,
-        side: BorderSide(color: AppColors.lightBorder),
-        foregroundColor: AppColors.mediumText,
+        foregroundColor: AppColors.text2,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       ),
     );
@@ -1142,27 +1140,21 @@ class _ExifFieldChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected
-              ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.25)
-              : AppColors.subtleBorder,
-          border: Border.all(
-            color: selected
-                ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.5)
-                : AppColors.activeBg,
-          ),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Text(
-          label,
-          style: AppTypography.labelMedium.copyWith(
-            color: selected
-                ? Theme.of(context).colorScheme.primary
-                : AppColors.faintText,
+    final primary = Theme.of(context).colorScheme.primary;
+    return Material(
+      color: selected ? primary.withValues(alpha: 0.25) : AppColors.inset,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.small),
+        side: BorderSide(color: selected ? primary.withValues(alpha: 0.5) : AppColors.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Text(
+            label,
+            style: AppTypography.caption.copyWith(color: selected ? primary : AppColors.text2),
           ),
         ),
       ),
