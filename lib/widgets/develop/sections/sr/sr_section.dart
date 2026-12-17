@@ -63,7 +63,7 @@ class _SrSectionState extends ConsumerState<SrSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SectionLabel(title: 'Super Resolution'),
+          SectionLabel(title: tr('superResolution')),
           SwitchTile.tile(
             label: tr('superResEnable'),
             value: p.srEnabled,
@@ -89,10 +89,10 @@ class _SrSectionState extends ConsumerState<SrSection> {
 
   Widget _buildHint() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Text(
         tr('superResExperimentalHint'),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.disabledText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
     );
   }
@@ -121,18 +121,18 @@ class _SrSectionState extends ConsumerState<SrSection> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       child: Row(
         children: [
-          Text(tr('superResScale'), style: AppTypography.titleSmall),
+          Text(tr('superResScale'), style: AppTypography.label),
           const Spacer(),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: AppColors.elevatedBg,
+              color: AppColors.raised,
               borderRadius: BorderRadius.circular(6),
             ),
             child: Text(
               '${p.srScale}x',
-              style: AppTypography.bodyLarge.copyWith(
-                color: AppColors.activeValue,
+              style: AppTypography.label.copyWith(
+                color: AppColors.text,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -149,19 +149,19 @@ class _SrSectionState extends ConsumerState<SrSection> {
     Color labelColor;
     if (_modelLoaded) {
       icon = Icons.check_circle_outline;
-      iconColor = AppColors.semanticSuccess;
+      iconColor = AppColors.success;
       label = tr('superResModelLoaded');
-      labelColor = AppColors.semanticSuccess;
+      labelColor = AppColors.text2;
     } else if (_modelLoading) {
       icon = Icons.hourglass_top;
-      iconColor = AppColors.semanticWarning;
+      iconColor = AppColors.text2;
       label = tr('superResModelLoading');
-      labelColor = AppColors.disabledText;
+      labelColor = AppColors.text3;
     } else {
       icon = Icons.cloud_download_outlined;
-      iconColor = AppColors.disabledText;
+      iconColor = AppColors.text3;
       label = tr('superResModelNotLoaded');
-      labelColor = AppColors.disabledText;
+      labelColor = AppColors.text3;
     }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -171,7 +171,7 @@ class _SrSectionState extends ConsumerState<SrSection> {
           const SizedBox(width: 8),
           Text(
             label,
-            style: AppTypography.labelMedium.copyWith(color: labelColor),
+            style: AppTypography.caption.copyWith(color: labelColor),
           ),
         ],
       ),

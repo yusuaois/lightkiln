@@ -227,7 +227,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
           _buildLensHeader(lens, persp),
           ..._buildLensControls(lens),
           const SizedBox(height: 8),
-          Divider(height: 1, color: AppColors.faintBorder),
+          const Divider(height: 1, color: AppColors.hairline),
           _buildPerspectiveControls(persp),
         ],
       ),
@@ -236,35 +236,15 @@ class _LensSectionState extends ConsumerState<LensSection> {
 
   Widget _buildLensHeader(LensCorrectionParams lens, PerspectiveParams persp) {
     return SectionLabel(
-      title: "lens",
+      title: tr("lens"),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _detecting ? null : _autoDetect,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: _detecting
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 1.5),
-                    )
-                  : Text(
-                      tr('auto'),
-                      style: AppTypography.labelSmall.copyWith(
-                        color: AppColors.textPrimary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-            ),
-          ),
-          if (!lens.isNeutral || !persp.isIdentity) ...[
-            const SizedBox(width: 6),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
+          SectionTextAction(label: tr('auto'), busy: _detecting, onPressed: _autoDetect),
+          if (!lens.isNeutral || !persp.isIdentity)
+            SectionTextAction(
+              label: tr('reset'),
+              onPressed: () {
                 ref.read(documentProvider.notifier).apply(
                   (d) => d.copyWith(
                     geometry: d.geometry.copyWith(
@@ -274,17 +254,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
                   ),
                 );
               },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Text(
-                  tr('reset'),
-                  style: AppTypography.labelSmall.copyWith(
-                    color: AppColors.faintText,
-                  ),
-                ),
-              ),
             ),
-          ],
         ],
       ),
     );
@@ -301,8 +271,8 @@ class _LensSectionState extends ConsumerState<LensSection> {
             padding: const EdgeInsets.only(bottom: 4),
             child: Text(
               tr('perspectiveCustom'),
-              style: AppTypography.labelSmall.copyWith(
-                color: AppColors.faintText,
+              style: AppTypography.caption.copyWith(
+                color: AppColors.text3,
               ),
             ),
           ),
@@ -333,7 +303,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
 void _snack(BuildContext context, String msg) {
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-      content: Text(msg, style: AppTypography.bodySmall),
+      content: Text(msg, style: AppTypography.label),
       duration: const Duration(seconds: 2),
       behavior: SnackBarBehavior.floating,
     ),

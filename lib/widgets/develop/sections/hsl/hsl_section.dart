@@ -63,17 +63,9 @@ class _HslSectionState extends State<HslSection> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SectionLabel(
-            title: 'HSL / Color',
+            title: tr('hsl'),
             trailing: !widget.bands.isNeutral
-                ? GestureDetector(
-                    onTap: () => widget.onChanged(HslBands.neutral),
-                    child: Text(
-                      tr('reset'),
-                      style: AppTypography.labelSmall.copyWith(
-                        color: AppColors.faintText,
-                      ),
-                    ),
-                  )
+                ? SectionTextAction(label: tr('reset'), onPressed: () => widget.onChanged(HslBands.neutral))
                 : null,
           ),
           const SizedBox(height: 8),
@@ -82,7 +74,7 @@ class _HslSectionState extends State<HslSection> {
             child: SegmentedButton<int>(
               style: SegmentedButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                textStyle: AppTypography.bodySmall,
+                textStyle: AppTypography.label,
               ),
               segments: [
                 ButtonSegment(value: 0, label: Text(tr("hue"))),
@@ -140,7 +132,7 @@ class _BandRow extends StatelessWidget {
           const SizedBox(width: 8),
           SizedBox(
             width: 56,
-            child: Text(label, style: AppTypography.bodyMedium),
+            child: Text(label, style: AppTypography.label),
           ),
           Expanded(
             child: SliderTheme(
@@ -160,11 +152,11 @@ class _BandRow extends StatelessWidget {
               child: Text(
                 '$sign${value.toStringAsFixed(0)}',
                 textAlign: TextAlign.right,
-                style: AppTypography.labelMedium.copyWith(
-                  fontFamily: 'monospace',
+                style: AppTypography.caption.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
                   color: isNeutral
-                      ? AppColors.disabledText
-                      : AppColors.activeValue,
+                      ? AppColors.text3
+                      : AppColors.text,
                 ),
               ),
             ),

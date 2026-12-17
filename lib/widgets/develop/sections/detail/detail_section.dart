@@ -35,7 +35,7 @@ class _DetailSectionState extends State<DetailSection> {
         children: [
           ..._buildSharpenSliders(p),
           ..._buildDenoiseSliders(p),
-          const SectionLabel(title: 'Grain'),
+          SectionLabel(title: tr('grain')),
           _grainSliders(p, g, setGrain),
         ],
       ),
@@ -44,7 +44,7 @@ class _DetailSectionState extends State<DetailSection> {
 
   List<Widget> _buildSharpenSliders(AdjustmentParams p) {
     return [
-      const SectionLabel(title: 'Sharpen'),
+      SectionLabel(title: tr('sharpenSection')),
       DevelopSliderTile(
         label: tr('sharpenAmount'),
         value: p.sharpenAmount,
@@ -75,7 +75,7 @@ class _DetailSectionState extends State<DetailSection> {
 
   List<Widget> _buildDenoiseSliders(AdjustmentParams p) {
     return [
-      const SectionLabel(title: 'Denoise'),
+      SectionLabel(title: tr('denoiseSection')),
       DevelopSliderTile(
         label: tr('denoiseLuma'),
         value: p.denoiseLuma,
@@ -217,15 +217,15 @@ class _DetailSectionState extends State<DetailSection> {
         InkWell(
           onTap: () => setState(() => _grainAdvanced = !_grainAdvanced),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
             child: Row(
               children: [
                 Text(
-                  tr('grainAdvanced').toUpperCase(),
-                  style: AppTypography.labelSmall.copyWith(
+                  tr('grainAdvanced'),
+                  style: AppTypography.caption.copyWith(
                     color: _grainAdvanced
-                        ? AppColors.mediumText
-                        : AppColors.disabledText,
+                        ? AppColors.text2
+                        : AppColors.text3,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -238,8 +238,8 @@ class _DetailSectionState extends State<DetailSection> {
                     Icons.expand_more,
                     size: 16,
                     color: _grainAdvanced
-                        ? AppColors.mediumText
-                        : AppColors.disabledText,
+                        ? AppColors.text2
+                        : AppColors.text3,
                   ),
                 ),
               ],

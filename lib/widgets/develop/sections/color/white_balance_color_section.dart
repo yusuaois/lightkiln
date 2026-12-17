@@ -20,7 +20,7 @@ class WhiteBalanceColorSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SectionLabel(title: 'White Balance'),
+          SectionLabel(title: tr('whiteBalance')),
           DevelopSliderTile(
             label: tr("whiteBalance"),
             value: p.temperature.toDouble(),
@@ -36,7 +36,7 @@ class WhiteBalanceColorSection extends StatelessWidget {
             max: 100,
             onChanged: (v) => onChanged(p.copyWith(tint: v)),
           ),
-          const SectionLabel(title: 'Color'),
+          SectionLabel(title: tr('color')),
           DevelopSliderTile(
             label: tr("saturation"),
             value: p.saturation,
