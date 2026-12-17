@@ -1,5 +1,4 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
@@ -87,7 +86,8 @@ ThemeData appTheme(ColorScheme seedScheme) {
         TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
       },
     ),
-    // 滑块是中性的仪表：轨道 [AppColors.outline]，填充和拇指中性灰，不用强调色；触控区触屏 48、指针 32
+    // 滑块是中性的仪表：轨道 [AppColors.outline]，填充和拇指中性灰，不用强调色。控件高 24（和原来一样）；
+    // 要更大触控区的行自己给（DevelopSliderTile）
     sliderTheme: SliderThemeData(
       trackHeight: 2.0,
       activeTrackColor: AppColors.instrumentFill,
@@ -99,7 +99,7 @@ ThemeData appTheme(ColorScheme seedScheme) {
       overlayColor: Colors.white.withValues(alpha: 0.12),
       trackShape: const NeutralTrackShape(),
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7, elevation: 0, pressedElevation: 0),
-      overlayShape: HitOverlayShape(hit: AppSpacing.hitFor(defaultTargetPlatform)),
+      overlayShape: const HitOverlayShape(hit: 24, paintRadius: 12),
       tickMarkShape: SliderTickMarkShape.noTickMark,
       valueIndicatorColor: AppColors.raised,
       valueIndicatorTextStyle: AppTypography.value.copyWith(color: AppColors.text),
@@ -143,14 +143,13 @@ ColorScheme customColorScheme(int seed) {
 
 /// 从灰度 seed 构建纯中性 ColorScheme
 ///
-/// 种子色的 luma 会被重映射到 [140, 255] 区间，保证在暗色 panelBg
-/// (`#1E1E1E`) 上始终有足够的亮度对比度
+/// 种子色的 luma 会被重映射到 [148, 255] 区间：强调色做字时在对话框的底（raised）上也够 4.5:1
 ColorScheme _grayScheme(int seed) {
   final r = (seed >> 16) & 0xFF;
   final g = (seed >> 8) & 0xFF;
   final b = seed & 0xFF;
   final v = (r * 0.299 + g * 0.587 + b * 0.114).round();
-  final mv = 140 + (v * 115 / 255).round();
+  final mv = 148 + (v * 107 / 255).round();
   final primary = Color.fromARGB(255, mv, mv, mv);
   final cv = (mv * 0.30).round();
   final container = Color.fromARGB(255, cv, cv, cv);

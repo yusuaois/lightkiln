@@ -8,12 +8,14 @@ import 'app_spacing.dart';
 /// 滑块的轨道：中性灰；只从中性点填到拇指，中性点在两端之间时画一道刻度。
 ///
 /// [neutral] 是中性点在轨道上的位置（0..1）；0 = 最小值那一端，即普通的「从起点填」。轨道两端离控件边缘 [inset]，
-/// 与面板内容的左右边距对齐，和触控区的大小无关。
+/// 与面板内容的左右边距对齐，和触控区的大小无关。[centerFromBottom] 给定时轨道（和拇指）的中心离控件底边这么远，
+/// 触控区往上加高时轨道不跟着动；不给时在正中。
 class NeutralTrackShape extends SliderTrackShape with BaseSliderTrackShape {
-  const NeutralTrackShape({this.neutral = 0, this.inset = AppSpacing.inset});
+  const NeutralTrackShape({this.neutral = 0, this.inset = AppSpacing.inset, this.centerFromBottom});
 
   final double neutral;
   final double inset;
+  final double? centerFromBottom;
 
   @override
   Rect getPreferredRect({
@@ -25,7 +27,9 @@ class NeutralTrackShape extends SliderTrackShape with BaseSliderTrackShape {
   }) {
     final h = sliderTheme.trackHeight ?? 2;
     final w = math.max(0.0, parentBox.size.width - 2 * inset);
-    return Rect.fromLTWH(offset.dx + inset, offset.dy + (parentBox.size.height - h) / 2, w, h);
+    final boxH = parentBox.size.height;
+    final cy = centerFromBottom == null ? boxH / 2 : math.max(h / 2, boxH - centerFromBottom!);
+    return Rect.fromLTWH(offset.dx + inset, offset.dy + cy - h / 2, w, h);
   }
 
   @override
@@ -82,7 +86,7 @@ class NeutralTrackShape extends SliderTrackShape with BaseSliderTrackShape {
   }
 }
 
-/// 滑块的触控区：控件的高由它决定（触屏 48、指针 32）；按下时画的光圈仍是半径 [paintRadius]
+/// 滑块的触控区：控件的高由它决定；按下时画的光圈仍是半径 [paintRadius]
 class HitOverlayShape extends RoundSliderOverlayShape {
   const HitOverlayShape({required this.hit, this.paintRadius = 14}) : super(overlayRadius: paintRadius);
 
