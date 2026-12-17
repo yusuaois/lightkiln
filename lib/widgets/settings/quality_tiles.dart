@@ -36,7 +36,7 @@ class QualityTiles extends ConsumerWidget {
               Expanded(
                 child: Text(
                   tr("settingsPreviewQuality"),
-                  style: AppTypography.titleMedium,
+                  style: AppTypography.title,
                 ),
               ),
             ],
@@ -48,18 +48,18 @@ class QualityTiles extends ConsumerWidget {
             segments: [
               ButtonSegment(
                 value: PreviewQuality.low,
-                label: Text(tr("qualityLow"), style: AppTypography.bodyLarge),
+                label: Text(tr("qualityLow"), style: AppTypography.label),
               ),
               ButtonSegment(
                 value: PreviewQuality.medium,
                 label: Text(
                   tr("qualityMedium"),
-                  style: AppTypography.bodyLarge,
+                  style: AppTypography.label,
                 ),
               ),
               ButtonSegment(
                 value: PreviewQuality.high,
-                label: Text(tr("qualityHigh"), style: AppTypography.bodyLarge),
+                label: Text(tr("qualityHigh"), style: AppTypography.label),
               ),
             ],
             selected: {pq},
@@ -79,17 +79,17 @@ class QualityTiles extends ConsumerWidget {
           leading: const Icon(Icons.high_quality_outlined, size: 20),
           title: Text(
             tr("settingsExportQuality"),
-            style: AppTypography.titleMedium,
+            style: AppTypography.title,
           ),
           subtitle: Text(
             tr("settingsExportQualityHint"),
-            style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+            style: AppTypography.label.copyWith(color: AppColors.text3),
           ),
           trailing: Text(
             '$eq',
-            style: AppTypography.bodyLarge.copyWith(
-              fontFamily: 'monospace',
-              color: AppColors.mediumText,
+            style: AppTypography.label.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: AppColors.text2,
             ),
           ),
         ),
@@ -115,19 +115,19 @@ class QualityTiles extends ConsumerWidget {
           leading: const Icon(Icons.cached, size: 20),
           title: Text(
             tr('imageCacheCapacity'),
-            style: AppTypography.titleMedium,
+            style: AppTypography.title,
           ),
           subtitle: Text(
             tr('imageCacheCapacityHint'),
-            style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+            style: AppTypography.label.copyWith(color: AppColors.text3),
           ),
           trailing: SizedBox(
             width: 44,
             child: Text(
               '${ref.watch(imageCacheCapacityProvider)}',
-              style: AppTypography.bodyLarge.copyWith(
-                fontFamily: 'monospace',
-                color: AppColors.mediumText,
+              style: AppTypography.label.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: AppColors.text2,
               ),
               textAlign: TextAlign.center,
             ),
@@ -179,19 +179,19 @@ class _ExportConcurrencyTileState extends State<_ExportConcurrencyTile> {
           leading: const Icon(Icons.queue_outlined, size: 20),
           title: Text(
             tr('settingsExportConcurrency'),
-            style: AppTypography.titleMedium,
+            style: AppTypography.title,
           ),
           subtitle: Text(
             tr('settingsExportConcurrencyHint'),
-            style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+            style: AppTypography.label.copyWith(color: AppColors.text3),
           ),
           trailing: SizedBox(
             width: 44,
             child: Text(
               '$_concurrency',
-              style: AppTypography.bodyLarge.copyWith(
-                fontFamily: 'monospace',
-                color: AppColors.mediumText,
+              style: AppTypography.label.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: AppColors.text2,
               ),
               textAlign: TextAlign.center,
             ),

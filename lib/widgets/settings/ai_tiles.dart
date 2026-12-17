@@ -18,11 +18,11 @@ class AISettingsLink extends StatelessWidget {
       leading: const Icon(Icons.auto_awesome, size: 20),
       title: Text(
         tr("settingsAIConfiguration"),
-        style: AppTypography.titleMedium,
+        style: AppTypography.title,
       ),
       subtitle: Text(
         tr("settingsAIConfigurationHint"),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
       trailing: const Icon(Icons.arrow_forward_ios, size: 14),
       onTap: () {

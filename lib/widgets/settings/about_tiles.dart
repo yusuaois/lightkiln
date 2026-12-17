@@ -32,11 +32,11 @@ class AboutTiles extends StatelessWidget {
                   ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
                   : null,
               leading: const Icon(Icons.code, size: 20),
-              title: Text(tr("projectUrl"), style: AppTypography.titleMedium),
+              title: Text(tr("projectUrl"), style: AppTypography.title),
               subtitle: Text(
                 AppInfo.repoDisplay,
-                style: AppTypography.bodySmall.copyWith(
-                  color: AppColors.faintText,
+                style: AppTypography.label.copyWith(
+                  color: AppColors.text3,
                 ),
               ),
               trailing: const Icon(Icons.open_in_new, size: 14),
@@ -98,15 +98,15 @@ class _VersionTileState extends State<_VersionTile> {
   Widget build(BuildContext context) {
     return ListTile(
       leading: const Icon(Icons.info_outline, size: 20),
-      title: Text(tr("version"), style: AppTypography.titleMedium),
+      title: Text(tr("version"), style: AppTypography.title),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             widget.version,
-            style: AppTypography.bodySmall.copyWith(
+            style: AppTypography.label.copyWith(
               fontFamily: 'monospace',
-              color: AppColors.mediumText,
+              color: AppColors.text2,
             ),
           ),
           const SizedBox(width: 4),
@@ -200,15 +200,15 @@ class _LensfunDatabaseTileState extends State<LensfunDatabaseTile> {
         : (_sha ?? '--');
     return ListTile(
       leading: const Icon(Icons.camera_alt_outlined, size: 20),
-      title: Text(tr("lensfunDatabase"), style: AppTypography.titleMedium),
+      title: Text(tr("lensfunDatabase"), style: AppTypography.title),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
             shortSha,
-            style: AppTypography.bodySmall.copyWith(
+            style: AppTypography.label.copyWith(
               fontFamily: 'monospace',
-              color: AppColors.mediumText,
+              color: AppColors.text2,
             ),
           ),
           const SizedBox(width: 4),
@@ -256,10 +256,10 @@ class UpdateDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: AppColors.elevatedBg,
+      backgroundColor: AppColors.raised,
       title: Text(
         tr("updateAvailable", args: [info.latestVersion]),
-        style: AppTypography.headlineMedium,
+        style: AppTypography.headline,
       ),
       content: _buildContent(),
       actions: _buildActions(context),
@@ -273,7 +273,7 @@ class UpdateDialog extends StatelessWidget {
         child: info.body.trim().isEmpty
             ? Text(
                 tr("updateNoNotes"),
-                style: AppTypography.titleSmall.copyWith(height: 1.5),
+                style: AppTypography.label.copyWith(height: 1.5),
               )
             : MarkdownBody(
                 data: info.body,
@@ -293,23 +293,22 @@ class UpdateDialog extends StatelessWidget {
 
   MarkdownStyleSheet _buildMarkdownStyleSheet() {
     return MarkdownStyleSheet(
-      p: AppTypography.titleSmall.copyWith(height: 1.5),
-      h2: AppTypography.headlineSmall.copyWith(
+      p: AppTypography.label.copyWith(height: 1.5),
+      h2: AppTypography.headline.copyWith(
         fontWeight: FontWeight.bold,
         height: 1.8,
       ),
-      listBullet: AppTypography.titleSmall,
-      code: AppTypography.bodySmall.copyWith(
+      listBullet: AppTypography.label,
+      code: AppTypography.label.copyWith(
         fontFamily: 'monospace',
-        color: AppColors.semanticWarning,
-        backgroundColor: AppColors.faintBorder,
-        letterSpacing: 1.0,
+        color: AppColors.text,
+        backgroundColor: AppColors.hairline,
       ),
-      blockquote: AppTypography.bodyMedium.copyWith(
-        color: AppColors.faintText,
+      blockquote: AppTypography.label.copyWith(
+        color: AppColors.text3,
       ),
       blockquoteDecoration: BoxDecoration(
-        color: AppColors.faintBorder,
+        color: AppColors.hairline,
         borderRadius: BorderRadius.circular(4),
       ),
     );
@@ -353,21 +352,20 @@ class ChangelogDialog extends StatelessWidget {
   const ChangelogDialog({super.key, required this.version});
 
   static final _mdStyleSheet = MarkdownStyleSheet(
-    p: AppTypography.titleSmall.copyWith(height: 1.5),
-    h2: AppTypography.headlineSmall.copyWith(
+    p: AppTypography.label.copyWith(height: 1.5),
+    h2: AppTypography.headline.copyWith(
       fontWeight: FontWeight.bold,
       height: 1.8,
     ),
-    listBullet: AppTypography.titleSmall,
-    code: AppTypography.bodySmall.copyWith(
+    listBullet: AppTypography.label,
+    code: AppTypography.label.copyWith(
       fontFamily: 'monospace',
-      color: AppColors.semanticWarning,
-      backgroundColor: AppColors.faintBorder,
-      letterSpacing: 1.0,
+      color: AppColors.text,
+      backgroundColor: AppColors.hairline,
     ),
-    blockquote: AppTypography.bodyMedium.copyWith(color: AppColors.faintText),
+    blockquote: AppTypography.label.copyWith(color: AppColors.text3),
     blockquoteDecoration: BoxDecoration(
-      color: AppColors.faintBorder,
+      color: AppColors.hairline,
       borderRadius: BorderRadius.circular(4),
     ),
   );
@@ -375,10 +373,10 @@ class ChangelogDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: AppColors.elevatedBg,
+      backgroundColor: AppColors.raised,
       title: Text(
         tr('changelogTitle', args: [version]),
-        style: AppTypography.headlineMedium,
+        style: AppTypography.headline,
       ),
       content: _buildChangelogContent(),
       actions: [
@@ -421,8 +419,8 @@ class ChangelogDialog extends StatelessWidget {
           if (body.isEmpty) {
             return Text(
               tr('changelogUnavailable'),
-              style: AppTypography.titleSmall.copyWith(
-                color: AppColors.faintText,
+              style: AppTypography.label.copyWith(
+                color: AppColors.text3,
               ),
             );
           }

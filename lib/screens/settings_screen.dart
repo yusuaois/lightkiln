@@ -2,6 +2,8 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/theme/app_colors.dart';
+import '../core/theme/app_spacing.dart';
+import '../core/theme/neutral_slider.dart';
 import '../core/theme/app_typography.dart';
 import '../widgets/settings/tether_tiles.dart';
 import '../widgets/settings/import_tiles.dart';
@@ -25,15 +27,23 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
-      backgroundColor: AppColors.scaffoldBg,
+      backgroundColor: AppColors.surround,
       appBar: AppBar(
         title: Text(tr("settings")),
-        backgroundColor: AppColors.scaffoldBg,
+        backgroundColor: AppColors.surround,
         elevation: 0,
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(12),
-        child: ListView(children: _buildSections()),
+      // 宽窗口里内容最宽 720、居中；滑块的触控区照平台（触屏 48）
+      body: SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          overlayShape: HitOverlayShape(hit: AppSpacing.hitFor(Theme.of(context).platform)),
+        ),
+        child: LayoutBuilder(
+          builder: (context, c) {
+            final side = c.maxWidth > 744 ? (c.maxWidth - 720) / 2 : 12.0;
+            return ListView(padding: EdgeInsets.fromLTRB(side, 12, side, 12), children: _buildSections());
+          },
+        ),
       ),
     );
   }
@@ -90,7 +100,7 @@ class _SectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.panelBg,
+      color: AppColors.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -99,11 +109,8 @@ class _SectionCard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
             child: Text(
-              title.toUpperCase(),
-              style: AppTypography.labelSmall.copyWith(
-                fontWeight: FontWeight.w600,
-                color: AppColors.disabledText,
-              ),
+              title,
+              style: AppTypography.title.copyWith(color: AppColors.text),
             ),
           ),
           for (int i = 0; i < children.length; i++) children[i],

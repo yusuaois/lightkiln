@@ -29,12 +29,12 @@ class TetherFolderTile extends ConsumerWidget {
           ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
           : null,
       leading: const Icon(Icons.folder_outlined, size: 20),
-      title: Text(tr("settingsTetherFolder"), style: AppTypography.titleMedium),
+      title: Text(tr("settingsTetherFolder"), style: AppTypography.title),
       subtitle: Text(
         folder ?? tr("settingsTetherFolderNone"),
-        style: AppTypography.bodySmall.copyWith(
+        style: AppTypography.label.copyWith(
           fontFamily: folder != null ? 'monospace' : null,
-          color: folder == null ? AppColors.disabledText : AppColors.mediumText,
+          color: folder == null ? AppColors.text3 : AppColors.text2,
         ),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
@@ -51,7 +51,7 @@ class TetherFolderTile extends ConsumerWidget {
             ),
           TextButton(
             onPressed: pick,
-            child: Text(tr("browse"), style: AppTypography.bodyLarge),
+            child: Text(tr("browse"), style: AppTypography.label),
           ),
         ],
       ),

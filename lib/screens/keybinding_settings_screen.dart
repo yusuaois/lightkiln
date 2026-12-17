@@ -32,7 +32,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final st = ref.watch(keybindingServiceProvider);
     return Scaffold(
-      backgroundColor: AppColors.scaffoldBg,
+      backgroundColor: AppColors.surround,
       appBar: _buildAppBar(context, ref),
       body: _buildBody(context, ref, st),
     );
@@ -42,7 +42,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
     final notifier = ref.read(keybindingServiceProvider.notifier);
     return AppBar(
       title: Text(tr('settingsKeybindings')),
-      backgroundColor: AppColors.scaffoldBg,
+      backgroundColor: AppColors.surround,
       elevation: 0,
       actions: [
         TextButton(
@@ -50,7 +50,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
             final ok = await showDialog<bool>(
               context: context,
               builder: (_) => AlertDialog(
-                backgroundColor: AppColors.elevatedBg,
+                backgroundColor: AppColors.raised,
                 title: Text(tr('keyResetTitle')),
                 content: Text(tr('keyResetBody')),
                 actions: [
@@ -74,18 +74,17 @@ class KeybindingSettingsScreen extends ConsumerWidget {
   }
 
   Widget _buildBody(BuildContext context, WidgetRef ref, dynamic st) {
-    return ListView(
+    // 宽窗口里最宽 720、居中（和设置页一样）
+    return LayoutBuilder(
+      builder: (context, c) => ListView(
+      padding: EdgeInsets.symmetric(horizontal: c.maxWidth > 720 ? (c.maxWidth - 720) / 2 : 0),
       children: [
         for (final entry in _groups.entries) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
             child: Text(
-              tr(entry.key).toUpperCase(),
-              style: AppTypography.labelSmall.copyWith(
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.2,
-                color: AppColors.faintText,
-              ),
+              tr(entry.key),
+              style: AppTypography.title.copyWith(color: AppColors.text),
             ),
           ),
           for (final action in entry.value)
@@ -93,7 +92,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
               dense: true,
               title: Text(
                 tr(action.labelKey),
-                style: AppTypography.titleMedium,
+                style: AppTypography.body,
               ),
               trailing: Container(
                 padding: const EdgeInsets.symmetric(
@@ -103,21 +102,21 @@ class KeybindingSettingsScreen extends ConsumerWidget {
                 decoration: BoxDecoration(
                   color: st.keyFor(action) == null
                       ? Colors.transparent
-                      : AppColors.dividerLine,
+                      : AppColors.hairline,
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
                     color: st.keyFor(action) == null
-                        ? AppColors.semanticWarning.withValues(alpha: 0.5)
-                        : AppColors.lightBorder,
+                        ? AppColors.text3
+                        : AppColors.outline,
                   ),
                 ),
                 child: Text(
                   keyDisplayName(st.keyFor(action)),
-                  style: AppTypography.bodyLarge.copyWith(
-                    fontFamily: 'monospace',
+                  style: AppTypography.label.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
                     color: st.keyFor(action) == null
-                        ? AppColors.semanticWarning
-                        : AppColors.textPrimary,
+                        ? AppColors.text3
+                        : AppColors.text,
                   ),
                 ),
               ),
@@ -126,6 +125,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
         ],
         const SizedBox(height: 20),
       ],
+      ),
     );
   }
 
@@ -152,7 +152,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
       final ok = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          backgroundColor: AppColors.elevatedBg,
+          backgroundColor: AppColors.raised,
           title: Text(tr('keyConflictTitle')),
           content: Text(
             tr(
@@ -241,15 +241,15 @@ class _KeyRecordDialogState extends State<_KeyRecordDialog> {
       children: [
         Text(
           tr('keyPressPrompt'),
-          style: AppTypography.bodyLarge.copyWith(color: AppColors.mediumText),
+          style: AppTypography.label.copyWith(color: AppColors.text2),
         ),
         const SizedBox(height: 12),
-        Icon(Icons.keyboard, size: 40, color: AppColors.disabledText),
+        const Icon(Icons.keyboard, size: 40, color: AppColors.text3),
         if (_error != null) ...[
           const SizedBox(height: 10),
           Text(
             _error!,
-            style: AppTypography.bodyMedium.copyWith(
+            style: AppTypography.label.copyWith(
               color: AppColors.semanticWarning,
             ),
           ),
@@ -261,7 +261,7 @@ class _KeyRecordDialogState extends State<_KeyRecordDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: AppColors.elevatedBg,
+      backgroundColor: AppColors.raised,
       title: Text(tr(widget.action.labelKey)),
       content: Focus(
         autofocus: true,

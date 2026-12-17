@@ -32,10 +32,10 @@ class ImportModeTiles extends ConsumerWidget {
           ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
           : null,
       leading: const Icon(Icons.filter_alt_outlined, size: 20),
-      title: Text(tr('importMode'), style: AppTypography.titleMedium),
+      title: Text(tr('importMode'), style: AppTypography.title),
       subtitle: Text(
         desc(mode),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
       trailing: DropdownButton<ImportMode>(
         value: mode,
@@ -43,7 +43,7 @@ class ImportModeTiles extends ConsumerWidget {
           for (final m in ImportMode.values)
             DropdownMenuItem(
               value: m,
-              child: Text(label(m), style: AppTypography.bodyLarge),
+              child: Text(label(m), style: AppTypography.label),
             ),
         ],
         onChanged: (v) {

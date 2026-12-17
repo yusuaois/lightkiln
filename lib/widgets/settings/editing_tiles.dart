@@ -28,10 +28,10 @@ class EditingTiles extends ConsumerWidget {
     return SwitchListTile(
       key: const ValueKey('settingsStylusMode'),
       secondary: const Icon(Icons.draw_outlined, size: 20),
-      title: Text(tr('settingsStylusMode'), style: AppTypography.titleMedium),
+      title: Text(tr('settingsStylusMode'), style: AppTypography.title),
       subtitle: Text(
         tr('settingsStylusModeHint'),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
       value: ref.watch(stylusModeProvider.select((s) => s.enabled)),
       onChanged: (v) => ref.read(stylusModeProvider.notifier).set(v),
@@ -43,11 +43,11 @@ class EditingTiles extends ConsumerWidget {
       secondary: const Icon(Icons.history, size: 20),
       title: Text(
         tr("settingsPreserveHistory"),
-        style: AppTypography.titleMedium,
+        style: AppTypography.title,
       ),
       subtitle: Text(
         tr("settingsPreserveHistoryHint"),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
       value: ref.watch(preserveHistoryProvider),
       onChanged: (v) => ref.read(preserveHistoryProvider.notifier).set(v),
@@ -57,10 +57,10 @@ class EditingTiles extends ConsumerWidget {
   Widget _buildSidecarTile(WidgetRef ref) {
     return SwitchListTile(
       secondary: const Icon(Icons.save_outlined, size: 20),
-      title: Text(tr("settingsSidecar"), style: AppTypography.titleMedium),
+      title: Text(tr("settingsSidecar"), style: AppTypography.title),
       subtitle: Text(
         tr("settingsSidecarHint"),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
       value: ref.watch(sidecarEnabledProvider),
       onChanged: (v) => ref.read(sidecarEnabledProvider.notifier).set(v),
@@ -70,10 +70,10 @@ class EditingTiles extends ConsumerWidget {
   Widget _buildExitConfirmTile(WidgetRef ref) {
     return SwitchListTile(
       secondary: const Icon(Icons.exit_to_app_outlined, size: 20),
-      title: Text(tr("settingsExitConfirm"), style: AppTypography.titleMedium),
+      title: Text(tr("settingsExitConfirm"), style: AppTypography.title),
       subtitle: Text(
         tr("settingsExitConfirmHint"),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
       value: !ref.watch(skipExitConfirmProvider),
       onChanged: (v) => ref.read(skipExitConfirmProvider.notifier).set(!v),
@@ -83,10 +83,10 @@ class EditingTiles extends ConsumerWidget {
   Widget _buildKeybindingsTile(BuildContext context) {
     return ListTile(
       leading: const Icon(Icons.keyboard_outlined, size: 20),
-      title: Text(tr('settingsKeybindings'), style: AppTypography.titleMedium),
+      title: Text(tr('settingsKeybindings'), style: AppTypography.title),
       subtitle: Text(
         tr('settingsKeybindingsHint'),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
       trailing: const Icon(Icons.arrow_forward_ios, size: 14),
       onTap: () => Navigator.of(context).push(

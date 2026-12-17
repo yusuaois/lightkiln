@@ -31,10 +31,10 @@ class ThemeTiles extends ConsumerWidget {
           ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
           : null,
       secondary: const Icon(Icons.palette_outlined, size: 20),
-      title: Text(tr("settingsDynamicColor"), style: AppTypography.titleMedium),
+      title: Text(tr("settingsDynamicColor"), style: AppTypography.title),
       subtitle: Text(
         tr("settingsDynamicColorHint"),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
       value: dynamicEnabled,
       onChanged: (v) => ref.read(dynamicColorEnabledProvider.notifier).set(v),
@@ -55,10 +55,10 @@ class ThemeTiles extends ConsumerWidget {
         elevation: 1,
         onSelectFocus: false,
       ),
-      title: Text(tr("settingsCustomColor"), style: AppTypography.titleMedium),
+      title: Text(tr("settingsCustomColor"), style: AppTypography.title),
       subtitle: Text(
         ColorTools.materialNameAndCode(seedColor),
-        style: AppTypography.bodySmall.copyWith(color: AppColors.faintText),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
       ),
       onTap: () async {
         final newColor = await showColorPickerDialog(
@@ -66,7 +66,7 @@ class ThemeTiles extends ConsumerWidget {
           seedColor,
           title: Text(
             tr("colorPickerTitle"),
-            style: AppTypography.headlineSmall,
+            style: AppTypography.headline,
           ),
           width: 44,
           height: 44,
