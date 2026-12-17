@@ -2,6 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../state/providers.dart';
 import 'local_section.dart';
@@ -31,7 +32,7 @@ class PressureControls extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
       child: Row(
         children: [
-          Expanded(child: Text(tr(key), style: AppTypography.caption)),
+          Expanded(child: Text(tr(key), style: AppTypography.label.copyWith(color: AppColors.text2))),
           Switch(
             key: ValueKey(key),
             value: value,

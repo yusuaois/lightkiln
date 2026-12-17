@@ -2,6 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/constants/math_constants.dart';
 import '../../../../core/document/document.dart';
 import '../../../../core/registry/registry.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -305,13 +306,14 @@ class MiniSlider extends StatelessWidget {
     final origin = neutral ?? (min < 0 && max > 0 ? 0.0 : min);
     final span = max - min;
     final neutralAt = span > 0 ? ((origin - min) / span).clamp(0.0, 1.0) : 0.0;
+    final isNeutral = (value - origin).abs() < kParamEpsilon;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
           SizedBox(
             width: 64,
-            child: Text(label, style: AppTypography.caption),
+            child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2)),
           ),
           Expanded(
             child: SliderTheme(
@@ -336,10 +338,7 @@ class MiniSlider extends StatelessWidget {
             child: Text(
               formatter != null ? formatter!(value) : value.round().toString(),
               textAlign: TextAlign.right,
-              style: AppTypography.caption.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-                color: AppColors.text,
-              ),
+              style: AppTypography.value.copyWith(color: isNeutral ? AppColors.text3 : AppColors.text),
             ),
           ),
         ],

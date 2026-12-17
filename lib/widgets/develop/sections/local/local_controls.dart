@@ -112,7 +112,7 @@ Widget _switchRow(String label, bool value, ValueChanged<bool>? onChanged) =>
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
-          SizedBox(width: 64, child: Text(label, style: AppTypography.caption)),
+          SizedBox(width: 64, child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2))),
           Switch(
             value: value,
             onChanged: onChanged,
@@ -516,7 +516,10 @@ class BrushStrokeSettings extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
             child: Row(
               children: [
-                SizedBox(width: 64, child: Text(tr('localBrushMode'), style: AppTypography.caption)),
+                SizedBox(
+                  width: 64,
+                  child: Text(tr('localBrushMode'), style: AppTypography.label.copyWith(color: AppColors.text2)),
+                ),
                 Expanded(
                   child: SegmentedButton<bool>(
                     segments: [
@@ -563,7 +566,10 @@ class BrushStrokeSettings extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
             child: Row(
               children: [
-                SizedBox(width: 64, child: Text(tr('localBrushAutoMask'), style: AppTypography.caption)),
+                SizedBox(
+                  width: 64,
+                  child: Text(tr('localBrushAutoMask'), style: AppTypography.label.copyWith(color: AppColors.text2)),
+                ),
                 Switch(
                   value: brush.autoMask,
                   onChanged: n.setAutoMask,

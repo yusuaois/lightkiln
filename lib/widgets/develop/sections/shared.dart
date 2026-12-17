@@ -232,20 +232,15 @@ class SectionTextAction extends StatelessWidget {
   }
 }
 
-/// 开关磁贴
+/// 开关行：标签和滑块行的标签一个样子，开没开只看开关
 ///
-/// 统一的开关行组件，支持两种视觉变体：
 /// - [SwitchTile.tile] — 默认行式
-/// - [SwitchTile.header] — 分区标题的样子，开着 / 关着文字色不同
+/// - [SwitchTile.header] — 上边距 8 的行（镜头页的各个校正）
 class SwitchTile extends StatelessWidget {
   final String label;
   final bool value;
   final ValueChanged<bool> onChanged;
   final EdgeInsetsGeometry padding;
-  final bool uppercase;
-  final TextStyle? textStyle;
-  final Color? activeColor;
-  final Color? inactiveColor;
 
   const SwitchTile({
     super.key,
@@ -253,10 +248,6 @@ class SwitchTile extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.padding = const EdgeInsets.symmetric(horizontal: AppSpacing.inset, vertical: 2),
-    this.uppercase = false,
-    this.textStyle,
-    this.activeColor,
-    this.inactiveColor,
   });
 
   /// 默认行式开关（原 `_SwitchTile`）
@@ -274,7 +265,7 @@ class SwitchTile extends StatelessWidget {
     );
   }
 
-  /// 大写 header 开关
+  /// 上边距 8 的开关行
   factory SwitchTile.header({
     Key? key,
     required String label,
@@ -287,23 +278,11 @@ class SwitchTile extends StatelessWidget {
       value: value,
       onChanged: onChanged,
       padding: const EdgeInsets.fromLTRB(AppSpacing.inset, 8, 8, 0),
-      textStyle: AppTypography.title,
-      activeColor: AppColors.text,
-      inactiveColor: AppColors.text2,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final displayLabel = uppercase ? label.toUpperCase() : label;
-
-    TextStyle effectiveStyle = textStyle ?? AppTypography.label.copyWith(color: AppColors.text);
-    if (activeColor != null || inactiveColor != null) {
-      effectiveStyle = effectiveStyle.copyWith(
-        color: value ? activeColor : inactiveColor,
-      );
-    }
-
     // 行高和原来一样（开关 40）；点这一行的任何地方都切换
     return Material(
       type: MaterialType.transparency,
@@ -313,7 +292,7 @@ class SwitchTile extends StatelessWidget {
           padding: padding,
           child: Row(
             children: [
-              Expanded(child: Text(displayLabel, style: effectiveStyle)),
+              Expanded(child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2))),
               Switch(value: value, onChanged: onChanged, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap),
             ],
           ),
