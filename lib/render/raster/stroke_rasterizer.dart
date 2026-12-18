@@ -329,7 +329,7 @@ final class StrokeRasterizer {
       if (rect.isEmpty || rect.width <= 0 || rect.height <= 0) continue;
       prepared.add((stroke: s, line: line, bounds: bounds));
     }
-    final cells = _cellsFor(prepared, canvasRect);
+    final cells = _cellsFor(prepared, canvasRect, gated: gate != null);
     final result = cells == null
         ? await _rasterizeCanvas(
             prepared, canvasRect, //
@@ -367,14 +367,14 @@ final class StrokeRasterizer {
   /// resolve、栅格线程分配渲染目标），2304FPN6DC 上 7 MP 的画布一个这样的 pass 要 35–60 ms——三个组件的整幅
   /// 覆盖率切成 57 段，提交裁剪 → 预览从 1.6 s 变成 3.3 s。按格子分开画，每一格只画自己那么大的 pass（加起来还是
   /// 一张画布的面积），最后拼一次：多出来的只有拼的那一个 pass，与分成几段无关。没有笔画的格子不画
-  List<ui.Rect>? _cellsFor(List<_PreparedStroke> strokes, ui.Rect canvasRect) {
+  List<ui.Rect>? _cellsFor(List<_PreparedStroke> strokes, ui.Rect canvasRect, {bool gated = false}) {
     if (!GpuPacer.enabled) return null;
     final area = canvasRect.width * canvasRect.height;
     if (area < (debugSplitMinPixels ?? kStrokeSplitMinPixels)) return null;
     var est = 0.0;
     for (final p in strokes) {
       final r = p.bounds.intersect(canvasRect);
-      est += GpuPacer.strokeDrawCost(r.width * r.height, accum: p.line.needsAccum);
+      est += GpuPacer.strokeDrawCost(r.width * r.height, accum: p.line.needsAccum, gated: gated);
     }
     final piece = GpuPacer.pieceMs;
     if (est < 2 * piece) return null;
@@ -508,7 +508,7 @@ final class StrokeRasterizer {
                   s, line, region.chunks.sublist(c0, c0 + perDraw), region.rect, accum, prev, blank, //
                   gate: sg,
                 );
-                drawn += _account(region.rect.width * region.rect.height, accum);
+                drawn += _account(region.rect.width * region.rect.height, accum, gated: sg != null);
                 if (prev != null) {
                   older.add(prev);
                   olderBytes += prev.width * prev.height * 4;
@@ -571,7 +571,7 @@ final class StrokeRasterizer {
           canvas.drawRect(drawRect, paint..shader = shader);
           debugLastDraws++;
           debugTotalDraws++;
-          drawn += _account(drawRect.width * drawRect.height, accum);
+          drawn += _account(drawRect.width * drawRect.height, accum, gated: sg != null);
 
           // 按帧限量：这张画布上的 draw 攒够一段就停（大画布上每停一次要拷一整张底图：一段至少是它的几倍）
           if (pendingBytes >= budget || GpuPacer.pieceFull(drawn, canvasCost: canvasCost)) {
@@ -656,9 +656,9 @@ final class StrokeRasterizer {
     return await settleDeferredPass(img);
   }
 
-  /// 一次 draw（或者一个中间 pass）的成本：画 [area] 个像素；[accum] = 这一笔要算 flow 的累积
-  double _account(double area, bool accum) {
-    final cost = GpuPacer.strokeDrawCost(area, accum: accum);
+  /// 一次 draw（或者一个中间 pass）的成本：画 [area] 个像素；[accum] = 这一笔要算 flow 的累积；[gated] = 带颜色门
+  double _account(double area, bool accum, {bool gated = false}) {
+    final cost = GpuPacer.strokeDrawCost(area, accum: accum, gated: gated);
     debugLastCost += cost;
     debugLastDrawArea += area;
     return cost;

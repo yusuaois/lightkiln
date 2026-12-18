@@ -63,6 +63,7 @@ import '../render/export/export_blocks_test.dart' as export_blocks;
 import '../render/export/watermark_tiles_test.dart' as watermark_tiles;
 import '../render/tile_cache_test.dart' as tile_cache;
 import '../render/v2/alignment_matrix_test.dart' as alignment;
+import '../render/v2/auto_mask_doc_test.dart' as auto_mask_doc;
 import '../render/v2/auto_mask_gate_test.dart' as auto_mask_gate;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
@@ -248,6 +249,7 @@ void _mask() {
   group('hintTiles', mask_hint_tiles.main);
   // 边缘感知：三个 pass 逐步对 Dart 的参照，tile ≡ 整层
   group('edgeRefine', edge_refine.main);
+  group('autoMaskDoc', auto_mask_doc.main);
 }
 
 void main() {

@@ -9,6 +9,7 @@ import '../../../core/models/lens_correction_params.dart';
 import '../../../core/registry/retouch_tools.dart';
 import '../../../persistence/codec_v2/codec_v2.dart';
 import '../../../retouch/retouch_runtime.dart';
+import '../../raster/stroke_gate.dart';
 import '../shader_registry.dart';
 
 /// 新管线（§3.1.6）的节点种类。合成顺序固定：
@@ -220,18 +221,28 @@ final class DocDevelopNode extends DocNode {
 final class CoverageRasterNode extends DocNode {
   final NodeId local;
   final BrushComponent component;
-  const CoverageRasterNode(this.local, this.component);
+
+  /// 带颜色门（自动蒙版）时的容差，钳过的；不带门时为 null
+  final double? gate;
+  const CoverageRasterNode(this.local, this.component, {this.gate});
   @override
   String get id => 'cov:${local.value}:${component.id.value}';
   @override
   DocNodeKind get kind => DocNodeKind.coverageRaster;
 
-  /// 光栅化只看笔画：不含边缘感知的参数（它在 [EdgeRefineNode] 里）
+  /// 光栅化只看笔画：不含边缘感知的参数（它在 [EdgeRefineNode] 里）。带颜色门时还看容差
   @override
-  int get fp => component.refine == null ? component.fp : (_strokesFp[component] ??= component.withRefine(null).fp);
+  int get fp {
+    final strokes =
+        component.refine == null ? component.fp : (_strokesFp[component] ??= component.withRefine(null).fp);
+    final g = gate;
+    return g == null ? strokes : Object.hash(strokes, g);
+  }
+
   static final _strokesFp = Expando<int>('coverageRasterFp');
   @override
-  Set<ShaderId> get shaders => const {ShaderId.dabCoverage};
+  Set<ShaderId> get shaders =>
+      gate == null ? const {ShaderId.dabCoverage} : const {ShaderId.dabCoverage, ShaderId.dabCoverageGated};
 }
 
 /// 边缘感知：画笔组件在 C 里的覆盖率按规范层（`Tap.retouched`，同一个 LOD）的亮度做导向滤波
@@ -505,8 +516,9 @@ abstract final class DocGraphBuilder {
       for (final c in comps) {
         switch (c) {
           case BrushComponent():
-            nodes.add(CoverageRasterNode(local.id, c));
-            if (refines(c)) nodes.add(EdgeRefineNode(local.id, c));
+            final gate = gateOf(c);
+            nodes.add(CoverageRasterNode(local.id, c, gate: gate));
+            if (gate == null && refines(c)) nodes.add(EdgeRefineNode(local.id, c));
             nodes.add(CoverageWarpNode(local.id, c, chain));
           case RasterComponent():
             nodes.add(CoverageWarpNode(local.id, c, chain));
@@ -531,6 +543,17 @@ abstract final class DocGraphBuilder {
 
   /// 画笔组件 [c] 的覆盖率要不要做边缘感知：打开了、有参数而且强度大于 0（强度为 0 时结果逐位等于不做）
   static bool refines(BrushComponent c) => debugEdgeRefine && (c.refine?.edgeStrength ?? 0) > 0;
+
+  /// 测试用：打开自动蒙版的颜色门。产品里关着。不进键：切换之后要用新的执行器和缓存
+  @visibleForTesting
+  static bool debugAutoMask = false;
+
+  /// 画笔组件 [c] 的覆盖率带不带颜色门（自动蒙版）：打开了而且有参数。带门的组件不做边缘感知
+  static bool gates(BrushComponent c) => debugAutoMask && c.refine != null;
+
+  /// 带颜色门的组件的容差（钳到 [kAutoMaskMinTolerance]..1）；不带门时为 null
+  static double? gateOf(BrushComponent c) =>
+      gates(c) ? c.refine!.tolerance.clamp(kAutoMaskMinTolerance, 1.0).toDouble() : null;
 
   /// 组合时不改变结果的组件：不透明度为 0（三种运算都是恒等），或没有笔画的画笔做相加 / 相减
   /// （覆盖率处处为 0；相交则会把结果清零，不算）

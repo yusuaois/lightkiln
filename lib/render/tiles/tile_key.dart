@@ -71,6 +71,10 @@ final class TileKeyer {
   /// 边缘感知在这个规范层上的粗网格（`edgeRefineGridFor`）
   final EdgeRefineGrid refineGrid;
 
+  /// 自动蒙版的参照色取的那一层（`autoMaskRefLevel`）的键的计算器，[canonFrame] 是那一层的 frame；
+  /// 图里没有带颜色门的组件时为 null
+  final TileKeyer? refLevel;
+
   TileKeyer({
     required this.sourceKey,
     required this.canonFrame,
@@ -90,9 +94,12 @@ final class TileKeyer {
     this.salt = 0,
     this.developDithers = false,
     this.refineGrid = const EdgeRefineGrid(1, kEdgeRefineRadius),
+    this.refLevel,
   }) {
     for (final n in nodes) {
       switch (n) {
+        case CoverageRasterNode(:final gate?):
+          _gate[n.component.id] = gate;
         case EdgeRefineNode():
           _refine[n.component.id] = n;
         case GeometryWarpNode():
@@ -111,6 +118,7 @@ final class TileKeyer {
   DocDevelopNode? _develop;
   final _compose = <NodeId, MaskComposeNode>{};
   final _refine = <NodeId, EdgeRefineNode>{};
+  final _gate = <NodeId, double>{};
 
   static final _geometryMemo = Expando<int>('geometryKey');
 
@@ -207,6 +215,49 @@ final class TileKeyer {
     return _refineInput[rect] = (coverage: plan.coverage, guide: plan.guide);
   }
 
+  // ── 颜色门（自动蒙版）──
+
+  /// 画笔组件 [c] 的颜色门的容差；不带门时为 null
+  double? gateOf(BrushComponent c) => _gate[c.id];
+
+  /// 在规范层（[width] × [height]）的像素网格上的矩形 [abs] 上带门地光栅化时读规范层的哪一块：
+  /// 每个像素钳进层内之后落到的纹素（`StrokeGate.neededFor`）
+  static TileRect gateGuideOn(TileRect abs, int width, int height) => TileRect(
+    abs.left.clamp(0, width - 1),
+    abs.top.clamp(0, height - 1),
+    abs.right.clamp(1, width),
+    abs.bottom.clamp(1, height),
+  );
+
+  final _refKey = Map<Stroke, int>.identity();
+
+  /// 一笔的参照色（`strokeRefColors`）的内容：笔画的指纹、那一层的 frame、那一层在这一笔的点落到的纹素上的内容
+  /// （底图 + 写到其中某个纹素的修饰单元）
+  int refKey(Stroke s) => _refKey[s] ??= () {
+    final ref = refLevel!;
+    final f = ref.canonFrame;
+    final pts = s.points;
+    final b = pts.pointBounds;
+    final plan = ref.plan;
+    final units = <int>[];
+    if (b != null && plan != null) {
+      int tx(double x) => f.toPixelX(x).floor().clamp(0, f.width - 1);
+      int ty(double y) => f.toPixelY(y).floor().clamp(0, f.height - 1);
+      final box = TileRect(tx(b.left), ty(b.top), tx(b.right) + 1, ty(b.bottom) + 1);
+      for (final i in plan.overlapping(box)) {
+        final r = plan.units[i].rect;
+        for (var p = 0; p < pts.length; p++) {
+          final x = tx(pts.x(p)), y = ty(pts.y(p));
+          if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) {
+            units.add(plan.units[i].key);
+            break;
+          }
+        }
+      }
+    }
+    return contentKey(['maskRef', s.fp, frameKeyOf(f), ref.baseKey, units]);
+  }();
+
   // ── 键 ──
 
   final _canon = <TileRect?, int>{};
@@ -258,9 +309,23 @@ final class TileKeyer {
   /// 画笔组件 [c] 给输出矩形 [rect] 的覆盖率的内容：与它的输入区域相交的笔画（文档顺序）的指纹。规范层的
   /// frame 相同、这些笔画相同，那一块覆盖率就相同。
   ///
-  /// 带边缘感知的组件：输入区域是外扩之后的（[refineInput]），再加精修的参数、粗网格、导向图那一块的内容
+  /// 带边缘感知的组件：输入区域是外扩之后的（[refineInput]），再加精修的参数、粗网格、导向图那一块的内容。
+  ///
+  /// 带颜色门的组件：再加容差、输入区域钳进层内的那一块规范层的内容、这些笔画的参照色的内容（[refKey]）
   int coverageKey(BrushComponent c, TileRect rect) => _cov[(c.id, rect)] ??= () {
     final strokes = [for (final s in _strokesFor(c, rect)) s.fp];
+    final gate = _gate[c.id];
+    if (gate != null) {
+      final abs = coverageInput(rect)?.shift(covBounds.left, covBounds.top) ?? covBounds;
+      return contentKey([
+        'covGated',
+        frameKeyOf(canonFrame),
+        strokes,
+        gate,
+        canonKey(gateGuideOn(abs, canonFrame.width, canonFrame.height)),
+        [for (final s in _strokesFor(c, rect)) refKey(s)],
+      ]);
+    }
     final n = _refine[c.id];
     if (n == null) return contentKey(['cov', frameKeyOf(canonFrame), strokes]);
     return contentKey([

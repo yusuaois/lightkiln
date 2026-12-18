@@ -22,6 +22,7 @@ import '../../develop_uniforms.dart';
 import '../../dither.dart';
 import '../../float32.dart';
 import '../../raster/live_stroke_tracker.dart';
+import '../../raster/stroke_gate.dart';
 import '../../raster/stroke_rasterizer.dart';
 import '../../tiles/region_assembler.dart';
 import '../../tiles/stroke_index.dart';
@@ -397,6 +398,10 @@ class DocRenderExecutor {
   /// 有多少次退回整幅覆盖率（测试用）
   @visibleForTesting
   int debugCoverageRegionsDrawn = 0;
+
+  /// 自动蒙版的参照色取的那一层读回了几次（测试用）
+  @visibleForTesting
+  int debugRefLevelReads = 0;
   @visibleForTesting
   int debugCoverageWholeFallbacks = 0;
 
@@ -758,7 +763,8 @@ class DocRenderExecutor {
     for (final l in probed.locals) {
       if (l.isPlaceholder) continue;
       for (final c in l.components) {
-        if (c is! BrushComponent || !DocGraphBuilder.refines(c) || c.strokes.isEmpty) continue;
+        if (c is! BrushComponent || c.strokes.isEmpty) continue;
+        if (!DocGraphBuilder.refines(c) && !DocGraphBuilder.gates(c)) continue;
         if (c.strokes.last.id == probeId) return '画进带边缘感知的组件的一笔不走实时会话';
         if (c.enabled) refined = true;
       }
@@ -773,7 +779,9 @@ class DocRenderExecutor {
   }
 
   /// 画笔组件 [c] 的覆盖率在缓存里按它整理（[TileCache.markPainting]、`putCoverage` 的 lineage）
-  static int coverageLineage(BrushComponent c) => contentKey(['covLineage', c.id.value]);
+  static int coverageLineage(BrushComponent c) => DocGraphBuilder.gates(c)
+      ? contentKey(['covLineage', c.id.value, 'gate'])
+      : contentKey(['covLineage', c.id.value]);
 
   /// 预加载（阶段 6 子步骤 h）：局部调整 [local] 的画笔组件在 [tiles] 合起来要读的那一块区域上的覆盖率，画好放进
   /// 缓存，并把这些组件记成「正在画的」（它们的覆盖率最后淘汰）。用户选中一个带画笔的局部调整时调用：之后在它
@@ -1763,6 +1771,31 @@ class _RectCheckpoints {
 /// 只由那个对象和取它时给的那一组值决定，不带任何一次渲染的状态。
 ///
 /// 只有最近用过的几个对象的留着（历史里的每一份文档都活着，都留的话各带一份按矩形记的表）；每个对象留最近的几组
+/// 一笔的参照色（自动蒙版；`strokeRefColors`），按参照色的键（`TileKeyer.refKey`）记在笔画对象上：最近的两份
+final class _StrokeRefs {
+  static final _memo = Expando<_StrokeRefs>('autoMaskRefs');
+
+  int _k0 = 0, _k1 = 0;
+  Uint8List? _r0, _r1;
+
+  static Uint8List? find(Stroke s, int key) {
+    final m = _memo[s];
+    if (m == null) return null;
+    if (m._r0 != null && m._k0 == key) return m._r0;
+    if (m._r1 != null && m._k1 == key) return m._r1;
+    return null;
+  }
+
+  static void put(Stroke s, int key, Uint8List refs) {
+    final m = _memo[s] ??= _StrokeRefs();
+    m
+      .._k1 = m._k0
+      .._r1 = m._r0
+      .._k0 = key
+      .._r0 = refs;
+  }
+}
+
 final class _DocDerived {
   static final _memo = Expando<_DocDerived>('docDerived');
   static final _recent = <_DocDerived>[];
@@ -1849,6 +1882,7 @@ final class _DocDerived {
         a.salt != b.salt ||
         a.developDithers != b.developDithers ||
         a.refineGrid != b.refineGrid ||
+        !identical(a.refLevel, b.refLevel) ||
         a.nodes.length != b.nodes.length ||
         !_samePlan(a.plan, b.plan)) {
       return false;
@@ -2205,6 +2239,7 @@ class _Run {
         salt: salt,
         developDithers: developDithers,
         refineGrid: edgeRefineGridFor(_canonLevel ?? 0),
+        refLevel: _refKeys,
       );
     }
 
@@ -2227,6 +2262,7 @@ class _Run {
       _canonLevel,
       nodes.length,
       retouchPieceLimits,
+      _refKeys,
     ), build);
   }();
 
@@ -2571,7 +2607,11 @@ class _Run {
           if (canon != null &&
               _canonRect == null &&
               _guideMemo == null &&
-              nodes.skip(i + 1).any((m) => m is EdgeRefineNode && (maskTap == null || m.local == maskTap))) {
+              nodes.skip(i + 1).any((m) => switch (m) {
+                EdgeRefineNode(:final local) => maskTap == null || local == maskTap,
+                CoverageRasterNode(:final local, gate: _?) => maskTap == null || local == maskTap,
+                _ => false,
+              })) {
             _guideMemo = (image: canon.clone(), rect: TileRect(0, 0, canonFrame.width, canonFrame.height));
           }
           _setCanon(null);
@@ -4284,13 +4324,16 @@ class _Run {
     // 缓存按组件整理覆盖率的块（版本数、被包住的小块、是不是正在画的组件）：组件的身份和它现在的笔画数，
     // 都不进内容键
     final who = (lineage: DocRenderExecutor.coverageLineage(c), total: c.strokes.length);
-    final result = checkpoints ? await _coverageFromCache(now, need, who) : null;
+    final gate = keys.gateOf(c);
+    final result = checkpoints ? await _coverageFromCache(now, need, who, gate: gate) : null;
     final ({ui.Image image, TileRect rect}) out;
     if (result != null) {
       out = result;
     } else {
-      var img = await _drawTail(now, 0, need, who);
-      if (checkpoints && storeIntermediates && storeCoverage) img = await _keepCoverage(now, need, img, who);
+      var img = await _drawTail(now, 0, need, who, gate: gate);
+      if (checkpoints && storeIntermediates && storeCoverage) {
+        img = await _keepCoverage(now, need, img, who, gate: gate);
+      }
       out = (image: img, rect: need);
     }
     _covMemo[memoKey] = (image: out.image.clone(), rect: out.rect);
@@ -4301,6 +4344,111 @@ class _Run {
   /// 备忘是给一次渲染里读同一块的几个矩形用的，留到会话结束就是一份不在缓存预算里的纹理
   void forgetCoverage(BrushComponent c, TileRect need) {
     _covMemo.remove((c.id.value, need))?.image.dispose();
+  }
+
+  // ── 颜色门（自动蒙版；`raster/stroke_gate.dart`）──
+
+  /// 这次渲染的图里有没有带颜色门的画笔组件
+  late final bool _gated = nodes.any((n) => n is CoverageRasterNode && n.gate != null);
+
+  /// 参照色取的那一层的 frame
+  late final RasterFrame _refFrame = DocRenderExecutor.levelFrame(
+    doc.source,
+    autoMaskRefLevel(doc.source.width, doc.source.height),
+  );
+
+  /// 渲染那一层的请求：这份文档修饰层之后的规范层。继承这次请求（是不是拖动途中、取消、让路），
+  /// 降噪的做法因此按同一条规则定
+  DocRenderRequest get _refRequest => DocRenderRequest(
+    document: doc,
+    purpose: DocPurpose.historySnapshot,
+    source: source,
+    canonicalFrame: _refFrame,
+    transient: transient,
+    isCancelled: cancelled,
+    pause: pause,
+    yielding: yieldAtSteps,
+  );
+
+  /// 那一层的键的计算器；图里没有带颜色门的组件时为 null
+  late final TileKeyer? _refKeys = () {
+    if (!_gated) return null;
+    final p = ex._plan(_refRequest, doc, source: source, cache: null);
+    try {
+      return p.run.keys;
+    } finally {
+      p.run.disposeAll();
+    }
+  }();
+
+  Uint8List? _refBytes;
+
+  /// 那一层的 RGBA8。按整层的内容键留在缓存里；没有时这次渲染自己渲染那一层、读回（不等别的渲染）
+  Future<Uint8List> _refLevelBytes() async {
+    final kept = _refBytes;
+    if (kept != null) return kept;
+    final key = _refKeys!.canonKey(null);
+    final hit = cache?.refLevelBytes(key);
+    if (hit != null) return _refBytes = hit;
+    final r = await ex._render(cache: batched ? null : cache, priority: priority, _refRequest);
+    final Uint8List bytes;
+    try {
+      final data = await r.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (data == null) throw StateError('参照色那一层读不回来');
+      bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } finally {
+      r.image.dispose();
+    }
+    ex.debugRefLevelReads++;
+    cache?.putRefLevelBytes(key, bytes);
+    return _refBytes = bytes;
+  }
+
+  /// 画 [strokes] 之前把它们的参照色备在手上（记在笔画对象上）。有缺的才取那一层的字节，取到之后图里带门的组件的
+  /// 笔画一起算
+  Future<void> _ensureRefs(List<Stroke> strokes) async {
+    if (strokes.every((s) => _StrokeRefs.find(s, keys.refKey(s)) != null)) return;
+    final bytes = await _refLevelBytes();
+    for (final n in nodes) {
+      if (n is! CoverageRasterNode || n.gate == null) continue;
+      for (final s in n.component.strokes) {
+        final k = keys.refKey(s);
+        if (_StrokeRefs.find(s, k) == null) _StrokeRefs.put(s, k, strokeRefColors(s.points, _refFrame, bytes));
+      }
+    }
+  }
+
+  /// 带门的覆盖率区域还依赖的内容：容差、规范层在 [rect]（钳进层内）上的内容
+  int _gateKey(double gate, TileRect rect) => contentKey([
+    'covGate',
+    gate,
+    keys.canonKey(TileKeyer.gateGuideOn(rect, canonFrame.width, canonFrame.height)),
+  ]);
+
+  /// 带颜色门地光栅化 [strokes] 在 [rect] 上的覆盖率（容差 [tolerance]）
+  Future<ui.Image> _drawGated(List<Stroke> strokes, TileRect rect, double tolerance, ui.Image? base) async {
+    assert(!deferPasses, '带颜色门的覆盖率不在实时会话每帧的执行状态里画');
+    await _ensureRefs(strokes);
+    final w = canonFrame.width, h = canonFrame.height;
+    final g = await _guideOn(TileKeyer.gateGuideOn(rect, w, h));
+    try {
+      return await ex._raster.rasterizeGated(
+        canonFrame,
+        strokes,
+        StrokeGate(
+          guide: g.image,
+          guideRect: g.rect.toRect(),
+          layerRect: ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+          tolerance: tolerance,
+          refsOf: (s) => _StrokeRefs.find(s, keys.refKey(s))!,
+        ),
+        base: base,
+        region: rect.toRect(),
+        checkpoint: step,
+      );
+    } finally {
+      g.image.dispose();
+    }
   }
 
   // ── 边缘感知（`edge_refine.dart`）──
@@ -4389,10 +4537,21 @@ class _Run {
     return g;
   }
 
-  /// 这一批合用的覆盖率区域（[_covGroup]）里，带边缘感知的组件要读的导向图矩形的并；没有时为 null
+  /// 这一批合用的覆盖率区域（[_covGroup]）里，带边缘感知、带颜色门的组件要读的导向图矩形的并；没有时为 null
   TileRect? _guideUnion(List<DocNode> nodes) {
     TileRect? u;
     for (final n in nodes) {
+      if (n is CoverageRasterNode && n.gate != null) {
+        final group = _covGroup[n.local];
+        if (group == null) continue;
+        final g = TileKeyer.gateGuideOn(
+          group.shift(_covBounds.left, _covBounds.top),
+          canonFrame.width,
+          canonFrame.height,
+        );
+        u = u == null ? g : u.expandToInclude(g);
+        continue;
+      }
       if (n is! EdgeRefineNode) continue;
       final group = _covGroup[n.local];
       if (group == null) continue;
@@ -4417,29 +4576,33 @@ class _Run {
     TileRect rect,
     ({int lineage, int total}) who, {
     ui.Image? base,
+    double? gate,
   }) async {
     const step = TileCache.coverageAnchorStep;
     final n = now.length;
     final anchor = checkpoints && rect == _covBounds ? (n - 1) ~/ step * step : 0;
     if (anchor > from && anchor < n) {
-      var mid = await _drawCoverage(now.sublist(from, anchor), rect, base: base);
-      if (storeIntermediates && storeCoverage) mid = await _keepCoverage(now.sublist(0, anchor), rect, mid, who);
+      var mid = await _drawCoverage(now.sublist(from, anchor), rect, base: base, gate: gate);
+      if (storeIntermediates && storeCoverage) {
+        mid = await _keepCoverage(now.sublist(0, anchor), rect, mid, who, gate: gate);
+      }
       try {
-        return await _drawCoverage(now.sublist(anchor), rect, base: mid);
+        return await _drawCoverage(now.sublist(anchor), rect, base: mid, gate: gate);
       } finally {
         mid.dispose();
       }
     }
-    return _drawCoverage(now.sublist(from), rect, base: base);
+    return _drawCoverage(now.sublist(from), rect, base: base, gate: gate);
   }
 
-  /// 光栅化 [strokes] 在 [rect] 上的覆盖率（[base]：前面那些笔画的结果，接着画）
-  Future<ui.Image> _drawCoverage(List<Stroke> strokes, TileRect rect, {ui.Image? base}) {
+  /// 光栅化 [strokes] 在 [rect] 上的覆盖率（[base]：前面那些笔画的结果，接着画；[gate]：带颜色门时的容差）
+  Future<ui.Image> _drawCoverage(List<Stroke> strokes, TileRect rect, {ui.Image? base, double? gate}) {
     if (strokes.isNotEmpty) {
       ex.debugCoverageRegionsDrawn++;
       ex.debugStrokesDrawn += strokes.length;
       _drawnSinceSettle += strokes.length;
     }
+    if (gate != null && strokes.isNotEmpty) return _drawGated(strokes, rect, gate, base);
     // 几百笔的覆盖率按帧限量切成几段提交：段与段之间可以让路、取消
     return ex._raster.rasterize(canonFrame, strokes, base: base, region: rect.toRect(), checkpoint: step);
   }
@@ -4449,8 +4612,9 @@ class _Run {
     List<Stroke> strokes,
     TileRect rect,
     ui.Image image,
-    ({int lineage, int total}) who,
-  ) async {
+    ({int lineage, int total}) who, {
+    double? gate,
+  }) async {
     // 缓存的覆盖率要留到以后的渲染：另存成独立的图，否则每次「接着画」都把之前的图一张张串在后面
     final img = await detachImage(image);
     // 落笔前的备料：这一次自己光栅化了不少笔时，等 GPU 做完才放进缓存（见 [settleStored]）
@@ -4459,6 +4623,8 @@ class _Run {
       await GpuPacer.whenDone(img);
     }
     final frameKey = contentKey(['covFrame', ...TileKeyer.frameKeyOf(canonFrame)]);
+    final gateKey = gate == null ? 0 : _gateKey(gate, rect);
+    final refs = gate == null ? null : [for (final s in strokes) keys.refKey(s)];
     final key = contentKey([
       'coverage',
       frameKey,
@@ -4467,8 +4633,19 @@ class _Run {
       rect.right,
       rect.bottom,
       [for (final s in strokes) s.fp],
+      if (refs != null) ...[gateKey, refs],
     ]);
-    cache!.putCoverage(key, frameKey, who.lineage, rect, strokes, img.clone(), total: who.total);
+    cache!.putCoverage(
+      key,
+      frameKey,
+      who.lineage,
+      rect,
+      strokes,
+      img.clone(),
+      total: who.total,
+      gate: gateKey,
+      refs: refs,
+    );
     return img;
   }
 
@@ -4477,8 +4654,9 @@ class _Run {
   Future<({ui.Image image, TileRect rect})?> _coverageFromCache(
     List<Stroke> now,
     TileRect need,
-    ({int lineage, int total}) who,
-  ) async {
+    ({int lineage, int total}) who, {
+    double? gate,
+  }) async {
     final frameKey = contentKey(['covFrame', ...TileKeyer.frameKeyOf(canonFrame)]);
     final order = Map<Stroke, int>.identity();
     for (var i = 0; i < now.length; i++) {
@@ -4492,6 +4670,8 @@ class _Run {
     for (final e in cache!.coverageRegions(frameKey, who.lineage)) {
       final sub = e.rect.intersect(need);
       if (sub.isEmpty) continue;
+      // 带颜色门：容差、这一块规范层的内容要与画它的时候相同
+      if (gate != null && e.gate != _gateKey(gate, e.rect)) continue;
       final q = _strokeQueryRect(sub);
       bool touches(Stroke s) {
         final b = s.bounds;
@@ -4501,9 +4681,15 @@ class _Run {
       final nowSub = [for (final s in now) if (touches(s)) s];
       var matched = 0;
       var ok = true;
-      for (final s in e.strokes) {
+      for (var i = 0; i < e.strokes.length; i++) {
+        final s = e.strokes[i];
         if (!touches(s)) continue;
         if (matched >= nowSub.length || !same(s, nowSub[matched])) {
+          ok = false;
+          break;
+        }
+        // 带颜色门：同一笔的参照色也要相同
+        if (gate != null && e.refs?[i] != keys.refKey(nowSub[matched])) {
           ok = false;
           break;
         }
@@ -4567,19 +4753,19 @@ class _Run {
             if (s.bounds case final b? when b.left <= q.right && b.right >= q.left && b.top <= q.bottom && b.bottom >= q.top)
               s,
         ];
-        parts.add((await _drawCoverage(strokes, r), r));
+        parts.add((await _drawCoverage(strokes, r, gate: gate), r));
       }
       // 先画的在下面：没盖住的条带先画，缓存的块按面积从小到大盖上去（重叠的地方内容相同）。只有一块、它的矩形
       // 就是 need（画完一笔之后在同一块上补画这一笔）：不用另拼一张，直接拿它当底
       final whole = parts.length == 1 && parts.single.$2 == need;
       ui.Image img = whole ? parts.single.$1.clone() : await assembleRegion(need, parts.reversed);
       if (cut < now.length) {
-        final next = await _drawTail(now, cut, need, who, base: img);
+        final next = await _drawTail(now, cut, need, who, base: img, gate: gate);
         img.dispose();
         img = next;
       }
       return (
-        image: storeIntermediates && storeCoverage ? await _keepCoverage(now, need, img, who) : img,
+        image: storeIntermediates && storeCoverage ? await _keepCoverage(now, need, img, who, gate: gate) : img,
         rect: need,
       );
     } finally {
