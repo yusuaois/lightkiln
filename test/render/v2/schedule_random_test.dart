@@ -109,6 +109,7 @@ void main() {
     bool maskSeed = false,
     bool maskDragSeed = false,
     bool maskPanSeed = false,
+    bool gateSeed = false,
   }) async {
     // 先跑一遍：进程里共用、不释放的东西（占位的 sampler 图……）不算泄漏
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
@@ -139,7 +140,8 @@ void main() {
       draggingEdge: 70,
       fullSource: !raw,
     );
-    final s = RandomEditSession(seed, start(), w: _w, h: _h);
+    // gateSeed：画笔组件带自动蒙版的参数（调用方打开 `DocGraphBuilder.debugAutoMask`）
+    final s = RandomEditSession(seed, gateSeed ? withAutoMask(start()) : start(), w: _w, h: _h);
     final rnd = math.Random(seed * 7919 + 1);
     // 实时的一笔后来加的几样（带不带显示坐标、蒙版提示的槽、松手后等不等）另用一个随机序列：原来那一串操作不变
     final rnd2 = math.Random(seed * 104729 + 7);
@@ -631,6 +633,17 @@ void main() {
     ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
     await session(17, maskSeed: true, maskPanSeed: true);
   }, timeout: const Timeout(Duration(minutes: 30)));
+
+  for (final (seed, masks) in [(9, false), (13, true)]) {
+    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，画笔组件带颜色门${masks ? '，蒙版提示随机地开关' : ''}）：'
+        '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+      ViewportRenderNotifier.dragCoarserTiles = true;
+      ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
+      DocGraphBuilder.debugAutoMask = true;
+      addTearDown(() => DocGraphBuilder.debugAutoMask = false);
+      await session(seed, maskSeed: masks, gateSeed: true);
+    }, timeout: const Timeout(Duration(minutes: 30)));
+  }
 
   test('随机的编辑 / 缩放 / 平移，中途打断（种子 6，修饰笔画，源图像 RAW：全尺寸的像素在一笔修饰的中途才挂上）：'
       '静止后的画面 ≡ 冷渲染，没有泄漏', () async {

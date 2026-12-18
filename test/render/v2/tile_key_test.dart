@@ -276,6 +276,110 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 30)));
   });
 
+  group('① 字段审计（自动蒙版的颜色门打开）', () {
+    setUp(() => DocGraphBuilder.debugAutoMask = true);
+    tearDown(() => DocGraphBuilder.debugAutoMask = false);
+
+    // 颜色门打开时改了键也不变的字段
+    const inertWithGate = {'.refine.edgeStrength.': '颜色门不读强度（字段留着）'};
+
+    test('画笔组件（refine、笔画）和修饰层的字段：不影响渲染的不改键，其余的至少改一个键；键没变的 tile 渲染出来逐位相同', () async {
+      final base = auditDocument();
+      final baseVariants = variants(base);
+      final baseBags = <(int, int), List<int>>{};
+      List<int> baseBag(int v, int g) => baseBags[(v, g)] ??= keyGroups(baseVariants[v]())[g]();
+      bool keysChanged(EditDocument mutated) {
+        final vs = variants(mutated);
+        for (var v = 0; v < vs.length; v++) {
+          final groups = keyGroups(vs[v]());
+          for (var g = 0; g < groups.length; g++) {
+            if (!listEquals(groups[g](), baseBag(v, g))) return true;
+          }
+        }
+        return false;
+      }
+
+      final renderBase = _activate(base, forRender: true);
+      final layer = DocRenderExecutor.outputLayer(renderBase, DocPurpose.viewport, _lod);
+      Future<Map<TileId, Uint8List>> render(EditDocument d, Iterable<TileId> ids) async {
+        final images = <TileId, ui.Image>{};
+        await DocRenderExecutor(shaders).renderTiles(
+          req(d, DocPurpose.viewport, lod: _lod),
+          ids,
+          (id, img) => images[id] = img,
+        );
+        final out = <TileId, Uint8List>{};
+        for (final e in images.entries) {
+          out[e.key] = await _pixels(e.value);
+          e.value.dispose();
+        }
+        return out;
+      }
+
+      Map<TileId, int> finalKeys(EditDocument d) {
+        final keys = ex.debugKeys(req(d, DocPurpose.viewport, lod: _lod));
+        return {for (final t in layer.tiles) t: keys['final:$t']!};
+      }
+
+      final basePixels = await render(renderBase, layer.tiles);
+      final baseFinal = finalKeys(renderBase);
+
+      final mutations = <(List<Object>, FpKind, String, EditDocument)>[];
+      auditCodecFields(
+        onAccepted: (path, kind, key, doc) {
+          final p = '${path.join('.')}.';
+          final brush = p.contains('.components.') && (p.contains('.refine.') || p.contains('.strokes.'));
+          if (brush || p.startsWith('document.retouch.')) mutations.add((path, kind, key, doc));
+        },
+      );
+      expect(mutations.where((m) => m.$1.contains('refine')).length, greaterThanOrEqualTo(2));
+
+      final renderedKinds = <(FpKind, String)>{};
+      final violations = <String>[];
+      final inertSeen = <String>{};
+      var rendered = 0, comparedTiles = 0;
+      for (final (path, kind, key, mutated) in mutations) {
+        final where = '${path.join('.')}（${kind.name}.$key）';
+        final p = '${path.join('.')}.';
+        final irrelevant = renderIrrelevant[kind]?.contains(key) ?? false;
+        final changed = keysChanged(mutated);
+        final reason = _inertReason(path) ?? inertWithGate.entries.where((e) => p.contains(e.key)).firstOrNull?.value;
+        if (irrelevant) {
+          if (changed) violations.add('$where：不影响渲染的字段，改它却改变了键');
+        } else if (!changed) {
+          if (reason == null) {
+            violations.add('$where：改它不改变任何键，也不在不进键的表里');
+          } else {
+            inertSeen.add(reason);
+          }
+        }
+        final renderDoc = _activate(mutated, forRender: true);
+        if (DocRenderExecutor.outputLayer(renderDoc, DocPurpose.viewport, _lod) != layer) continue;
+        final f = finalKeys(renderDoc);
+        final same = [for (final t in layer.tiles) if (f[t] == baseFinal[t]) t];
+        if (same.isEmpty) continue;
+        if (!renderedKinds.add((kind, key)) && changed) continue;
+        rendered++;
+        final px = await render(renderDoc, same);
+        for (final t in same) {
+          comparedTiles++;
+          if (!listEquals(px[t], basePixels[t])) {
+            violations.add('$where：$t 的键没变，渲染出来的像素却变了');
+            break;
+          }
+        }
+      }
+      // ignore: avoid_print
+      print(
+        '字段审计（颜色门）：${mutations.length} 个改动，$rendered 个渲染出来核对了 $comparedTiles 个键没变的 tile；'
+        '不进键的原因：${inertSeen.join('；')}',
+      );
+      expect(violations, isEmpty, reason: violations.join('\n'));
+      expect(inertSeen, contains(inertWithGate.values.single));
+      expect(rendered, greaterThan(5));
+    }, timeout: const Timeout(Duration(minutes: 30)));
+  });
+
   group('② 局部性', () {
     const w = 768, h = 512;
     final docs = sampleDocs(w, h);
