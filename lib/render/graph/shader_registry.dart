@@ -14,6 +14,7 @@ extension type const ShaderId(String asset) {
   static const pyramidDown = ShaderId('assets/shaders/core/pyramid_down.frag');
   static const localApply = ShaderId('assets/shaders/core/local_apply.frag');
   static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
+  static const dabCoverageGated = ShaderId('assets/shaders/raster/dab_coverage_gated.frag');
   static const maskCompose = ShaderId('assets/shaders/mask/mask_compose.frag');
   static const edgeRefineCoeff = ShaderId('assets/shaders/mask/edge_refine_coeff.frag');
   static const edgeRefineMean = ShaderId('assets/shaders/mask/edge_refine_mean.frag');
@@ -35,6 +36,7 @@ extension type const ShaderId(String asset) {
     geometryWarp,
     localApply,
     dabCoverage,
+    dabCoverageGated,
     maskCompose,
     edgeRefineCoeff,
     edgeRefineMean,
@@ -65,6 +67,7 @@ const _floatCounts = <String, int>{
   'assets/shaders/core/pyramid_down.frag': 13,
   'assets/shaders/core/local_apply.frag': 245,
   'assets/shaders/raster/dab_coverage.frag': 1360,
+  'assets/shaders/raster/dab_coverage_gated.frag': 1436,
   'assets/shaders/mask/mask_compose.frag': 106,
   'assets/shaders/mask/edge_refine_coeff.frag': 16,
   'assets/shaders/mask/edge_refine_mean.frag': 8,

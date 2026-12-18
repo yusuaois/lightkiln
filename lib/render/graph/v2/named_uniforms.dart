@@ -184,6 +184,10 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.dabCoverage: const [
     'uPts', 'uGroups', 'uChunkBox', 'uChunk', 'uLast', 'uTip', 'uOut', 'uPrevRect', 'uPrev',
   ],
+  ShaderId.dabCoverageGated: const [
+    'uPts', 'uGroups', 'uChunkBox', 'uChunk', 'uLast', 'uTip', 'uOut', 'uPrevRect', //
+    'uGate', 'uGuideRect', 'uGuideValid', 'uLastRef', 'uRefs', 'uPrev', 'uGuide',
+  ],
   ShaderId.maskCompose: const [
     'uOutput', 'uMask', 'uCompOp', 'uCompA', 'uCompB', 'uSize', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped',
   ],
@@ -231,6 +235,7 @@ const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.sharpenBlur: ['uImage'],
   ShaderId.geometryWarp: ['uInput'],
   ShaderId.dabCoverage: ['uPrev'],
+  ShaderId.dabCoverageGated: ['uPrev', 'uGuide'],
   ShaderId.maskCompose: ['uCov0', 'uCov1', 'uCov2', 'uDeveloped'],
   ShaderId.edgeRefineCoeff: ['uGuide', 'uCov'],
   ShaderId.edgeRefineMean: ['uCoeff'],

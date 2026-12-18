@@ -147,6 +147,11 @@ const _uniformDivisionAllowed = <String, Map<String, String>>{
     // 离纹素的边半个纹素；除法差一个末位是 size·2^-24 个纹素（size ≤ 16384：不到千分之一）
     'vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);': '只做最近邻取样的纹理坐标',
   },
+  // 带颜色门的那一份是 dab_coverage.frag 加上门：这两行与它相同，理由相同
+  'assets/shaders/raster/dab_coverage_gated.frag': {
+    'vec2 dir = ab / len;': '方向放不进 uniform 块；误差不乘层的坐标',
+    'vec2 uv = clamp((p - uPrevRect.xy) / size, 0.5 / size, 1.0 - 0.5 / size);': '只做最近邻取样的纹理坐标',
+  },
 };
 
 /// 读系统时间
@@ -434,6 +439,17 @@ void main() {
     expect(array('uGroups'), kStrokeChunksPerDraw * constant('CHUNK_GROUPS'));
     expect(array('uChunkBox'), kStrokeChunksPerDraw);
     expect(array('uChunk'), kStrokeChunksPerDraw);
+    // 带颜色门的那一份：一次 draw 的块数有自己的常量，别的布局与 dab_coverage.frag 相同；参照色每块 8 个 vec4、多一个不读的
+    final gated = File('assets/shaders/raster/dab_coverage_gated.frag').readAsStringSync();
+    int gc(String name) => int.parse(RegExp('const int $name = (\\d+);').firstMatch(gated)!.group(1)!);
+    int ga(String name) => int.parse(RegExp('uniform vec4 $name\\[(\\d+)\\];').firstMatch(gated)!.group(1)!);
+    expect(gc('MAX_CHUNKS'), kStrokeGatedChunksPerDraw);
+    expect(gc('CHUNK_PTS'), kStrokeChunkPoints);
+    expect(ga('uPts'), kStrokeGatedChunksPerDraw * kStrokeChunkPoints);
+    expect(ga('uGroups'), kStrokeGatedChunksPerDraw * gc('CHUNK_GROUPS'));
+    expect(ga('uChunkBox'), kStrokeGatedChunksPerDraw);
+    expect(ga('uChunk'), kStrokeGatedChunksPerDraw);
+    expect(ga('uRefs'), kStrokeGatedChunksPerDraw * gc('CHUNK_GROUPS') + 1);
     // impellerc 对 runtime stage（Vulkan）的 uniform 缓冲有 6208 字节的上限，超过时编译失败
     for (final id in ShaderId.all) {
       expect(id.floatCount * 4, lessThanOrEqualTo(6208), reason: id.asset);
