@@ -6,7 +6,8 @@ import '../../state/providers.dart';
 /// 主预览的基层：把 [viewportRenderProvider] 的整图（`ViewportRenderState.base`）画满。
 ///
 /// 渲染不在这里：`ViewportRenderNotifier` 统一调度基层、盖在上面的 tile 和预加载（阶段 6 子步骤 h）。这个 widget
-/// 只负责告诉它「主预览在画面上」（挂上 / 卸下），第一帧出来之前显示转圈
+/// 只负责告诉它「主预览在画面上」（挂上 / 卸下）。第一张整图出来之前留空、不放会动的东西：画面上有一处在动，
+/// 栅格线程每帧都要把整个界面重新编码一遍，第一张预览的渲染只能排在这些帧后面
 class ViewportBaseLayer extends ConsumerStatefulWidget {
   const ViewportBaseLayer({super.key});
 
@@ -50,15 +51,7 @@ class _ViewportBaseLayerState extends ConsumerState<ViewportBaseLayer> {
   Widget build(BuildContext context) {
     // 涂抹中（只有基层时）显示实时的那一张（阶段 7b）
     final base = ref.watch(viewportRenderProvider.select((s) => s.liveBase ?? s.base));
-    if (base == null) {
-      return const Center(
-        child: SizedBox(
-          width: 24,
-          height: 24,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-      );
-    }
+    if (base == null) return const SizedBox.expand();
     final q = ViewportBaseLayer.debugFilterQuality;
     return SizedBox.expand(
       child: q == null ? RawImage(image: base, fit: BoxFit.fill) : RawImage(image: base, fit: BoxFit.fill, filterQuality: q),
