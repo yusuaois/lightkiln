@@ -1,0 +1,335 @@
+// 恢复历史画面在渲染缓存里的档。设备上也跑（设备套件的 cache 组）：
+//   flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=cache
+//
+// ① 快照子图新放进缓存的中间结果按 bulk 存，快照的画面那一层照这次请求的档；与当前文档共用的条目档不变；
+//    没有恢复历史画面的文档照旧；
+// ② 拖动途中存的快照的画面被正式的渲染取用之后是 normal；
+// ③ 最终 tile 被取用、显示着的被 touch 时，它读的那一块快照的画面也记为刚用过（嵌套时连同里层的那一块）；
+// ④ 快照的画面带位置：视口外的先于视口里的淘汰；
+// ⑤ 预加载的一圈只存最终 tile：快照的画面、子图的中间结果都不存；
+// ⑥ 粗一层的备料（prewarmIntermediates）带上快照的画面：返回的键里有它，之后同一种拖动途中的请求子图一个矩形
+//    都不算；快照的画面被挤掉时那些 tile 重新备。
+
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/render_helpers.dart';
+
+const int _w = 768, _h = 512;
+const _snap = NodeId('h_c'), _early = NodeId('h_e'), _restore = NodeId('l_c');
+
+BrushComponent _brush(String id, List<Vec2> pts, {double radius = 60}) =>
+    BrushComponent(id: NodeId(id), strokes: [strokeOf('s_$id', pts, radius: radius)]);
+
+final RetouchStack _clone = EditDocument(source: sourceOf(_w, _h))
+    .appendRetouchStroke(
+      RetouchStroke(
+        stroke: strokeOf('s_clone', const [Vec2(300, 200), Vec2(380, 240)], radius: 30, hardness: 0.7),
+        toolId: 'clone',
+        toolVersion: 1,
+        data: const OffsetToolData(Vec2(140, 40)),
+      ),
+      newLayerId: const NodeId('r_clone'),
+    )
+    .retouch;
+
+/// 当前文档：调色、一笔仿制、一个恢复历史画面（画笔盖住中间一大片）。快照：自己的调色、同一笔仿制、一个参数局部
+/// 调整。[denoise]：快照还带降噪（修饰结果、warp 不再与当前文档共用）。[nested]：快照里还有一个恢复历史画面，
+/// 引用更早的快照。[restore] 为 false 时那个局部调整换成参数的（蒙版相同：当前文档自己的条目的对照）
+EditDocument _doc({bool denoise = false, bool nested = false, bool restore = true}) {
+  final comps = [_brush('c_r', const [Vec2(120, 150), Vec2(650, 380)], radius: 110)];
+  return EditDocument(
+    source: sourceOf(_w, _h),
+    develop: const DevelopParams(exposure: 0.3),
+    retouch: _clone,
+    locals: [
+      restore
+          ? LocalAdjustment(id: _restore, components: comps, effect: const HistoryRestoreEffect(_snap))
+          : localOf(_restore.value, comps, const {'exposure': 0.5}),
+    ],
+    snapshots: {
+      _snap: HistorySnapshot(
+        label: 'c',
+        at: DateTime.utc(2026, 3, 1),
+        fromRevision: 2,
+        develop: DevelopParams(exposure: -0.8, contrast: 30, denoiseLuma: denoise ? 30 : 0),
+        retouch: _clone,
+        locals: [
+          localOf('l_s', [_brush('c_s', const [Vec2(60, 260), Vec2(700, 240)], radius: 50)], const {'saturation': 60}),
+          if (nested)
+            LocalAdjustment(
+              id: const NodeId('l_n'),
+              components: [_brush('c_n', const [Vec2(100, 100), Vec2(700, 420)], radius: 130)],
+              effect: const HistoryRestoreEffect(_early),
+            ),
+        ],
+      ),
+      if (nested)
+        _early: HistorySnapshot(
+          label: 'e',
+          at: DateTime.utc(2026, 1, 1),
+          fromRevision: 1,
+          develop: const DevelopParams(exposure: -1.5, saturation: -40),
+        ),
+    },
+  );
+}
+
+void main() {
+  late ShaderRegistry shaders;
+  late ui.Image image;
+  late CanonicalSource source;
+
+  setUpAll(() async {
+    shaders = await loadShaderRegistry();
+    image = await photoLikeSource(_w, _h, sensorNoise: 4);
+    source = CanonicalSource(image, sourceOf(_w, _h));
+  });
+
+  setUp(() {
+    TileLayer.debugTileEdge = 160;
+    TileLayer.debugSingleTileMaxEdge = 256;
+  });
+
+  tearDown(() {
+    TileLayer.debugTileEdge = null;
+    TileLayer.debugSingleTileMaxEdge = null;
+  });
+
+  tearDownAll(() => image.dispose());
+
+  DocRenderRequest request(EditDocument d, {int lod = 0, bool transient = false, bool prefetch = false}) =>
+      DocRenderRequest(
+        document: d,
+        purpose: DocPurpose.viewport,
+        source: source,
+        outputLod: lod,
+        transient: transient,
+        prefetch: prefetch,
+      );
+
+  Future<void> tiles(DocRenderExecutor ex, EditDocument d, Iterable<TileId> ids, {int lod = 0, bool transient = false}) async {
+    final images = <ui.Image>[];
+    await ex.renderTiles(request(d, lod: lod, transient: transient), ids, (_, img) => images.add(img));
+    for (final img in images) {
+      img.dispose();
+    }
+  }
+
+  List<TileId> layerTiles(EditDocument d, {int lod = 0}) =>
+      DocRenderExecutor.outputLayer(d, DocPurpose.viewport, lod).tiles.toList();
+
+  TileCache cacheOf() => TileCache(availableMemory: () => null);
+
+  List<CachePriority> snapshotTiers(TileCache c) => c.prioritiesOf(CacheKind.snapshot);
+
+  test('① 子图新放的中间结果按 bulk 存，快照的画面照这次请求的档；与当前文档共用的条目档不变', () async {
+    for (final denoise in [false, true]) {
+      final ids = layerTiles(_doc());
+      // 当前文档自己的条目：同样的 tile、那个局部调整换成蒙版相同的参数局部调整渲染一遍
+      final control = cacheOf();
+      await tiles(DocRenderExecutor(shaders, cache: control), _doc(denoise: denoise, restore: false), ids);
+      final own = {for (final e in control.debugEntries) (e.kind, e.key): e.priority};
+      for (final e in control.debugEntries) {
+        if (e.kind == CacheKind.coverage || e.kind == CacheKind.sourceLevel) continue;
+        expect(e.priority, CachePriority.normal, reason: '没有恢复历史画面的文档：${e.kind} 照旧是 normal');
+      }
+      final cache = cacheOf();
+      await tiles(DocRenderExecutor(shaders, cache: cache), _doc(denoise: denoise), ids);
+      var fromSub = 0;
+      for (final e in cache.debugEntries) {
+        final mine = own[(e.kind, e.key)];
+        final why = '${e.kind}（快照带降噪：$denoise）';
+        if (mine != null) {
+          expect(e.priority, mine, reason: '与当前文档共用的 $why 档不变');
+        } else if (e.kind == CacheKind.finalTile || e.kind == CacheKind.snapshot) {
+          expect(e.priority, CachePriority.normal, reason: why);
+        } else if (e.kind != CacheKind.sourceLevel) {
+          // 子图自己的：warp 的结果、蒙版、覆盖率、修饰的补丁和膜、修饰结果、降噪的区域
+          expect(e.priority, CachePriority.bulk, reason: '子图新放的 $why');
+          fromSub++;
+        }
+      }
+      expect(fromSub, greaterThan(0));
+      expect(snapshotTiers(cache), isNotEmpty);
+      if (denoise) {
+        expect(
+          cache.debugEntries.where((e) => e.kind == CacheKind.warped && e.priority == CachePriority.bulk),
+          isNotEmpty,
+          reason: '快照带降噪时子图的 warp 结果是它自己的',
+        );
+      }
+      control.clear();
+      cache.clear();
+    }
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('② 拖动途中存的快照的画面被正式的渲染取用之后是 normal', () async {
+    final d = _doc();
+    final ids = layerTiles(d);
+    final cache = cacheOf();
+    addTearDown(cache.clear);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    await tiles(ex, d, ids, transient: true);
+    expect(snapshotTiers(cache), isNotEmpty);
+    expect(snapshotTiers(cache), everyElement(CachePriority.transient));
+    // 松手：曝光是拖到的值，最终 tile 的键变了，快照的画面从缓存取
+    final rects = ex.debugSnapshotRects;
+    await tiles(ex, d.copyWith(develop: d.develop.copyWith(exposure: 0.7)), ids);
+    expect(ex.debugSnapshotRects, rects, reason: '快照的画面从缓存取');
+    expect(snapshotTiers(cache), everyElement(CachePriority.normal));
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  for (final nested in [false, true]) {
+    test('③ 最终 tile 被取用、显示着的被 touch：它读的那一块快照的画面也记为刚用过${nested ? '（嵌套：连同里层的）' : ''}', () async {
+      final d = _doc(nested: nested);
+      final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+      final ids = layer.tiles.toList();
+      final cache = cacheOf();
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      await tiles(ex, d, ids);
+      final finals = await ex.tileKeys(request(d), ids);
+      // 有快照的画面的 tile：它那一块（嵌套时两块：外层的和它读的里层的）的位置就是这个 tile
+      List<({int key, int lastUse})> regionsAt(TileId id) {
+        final r = layer.rectOf(id);
+        final at = ui.Rect.fromLTRB(r.left * 1.0, r.top * 1.0, r.right * 1.0, r.bottom * 1.0);
+        return [
+          for (final e in cache.debugEntries)
+            if (e.kind == CacheKind.snapshot && e.at == at) (key: e.key, lastUse: e.lastUse),
+        ];
+      }
+
+      final restored = [for (final id in ids) if (regionsAt(id).isNotEmpty) id];
+      expect(restored.length, greaterThan(1));
+      if (nested) expect(restored.where((id) => regionsAt(id).length == 2), isNotEmpty);
+      // 别的工作把时钟往前推
+      await tiles(ex, _doc(restore: false), ids);
+      int lastUseOfFinal(TileId id) =>
+          cache.debugEntries.firstWhere((e) => e.kind == CacheKind.finalTile && e.key == finals[id]).lastUse;
+
+      // 显示着的 tile 被 touch
+      final shown = restored.first;
+      final others = {for (final id in restored.skip(1)) id: regionsAt(id)};
+      cache.touch(CacheKind.finalTile, finals[shown]!, keep: CachePriority.normal);
+      final t = lastUseOfFinal(shown);
+      expect(regionsAt(shown).map((r) => r.lastUse), everyElement(t));
+      for (final e in others.entries) {
+        expect(regionsAt(e.key), e.value, reason: '别的 tile 读的那几块不动');
+      }
+      // 再按 tile 渲染一遍：都命中最终 tile，每一块快照的画面都跟着刷新
+      final rects = ex.debugSnapshotRects;
+      await tiles(ex, d, ids);
+      expect(ex.debugSnapshotRects, rects);
+      for (final id in restored) {
+        expect(regionsAt(id).map((r) => r.lastUse), everyElement(lastUseOfFinal(id)), reason: '$id');
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  }
+
+  test('④ 快照的画面带位置：视口外的先于视口里的淘汰', () async {
+    final d = _doc();
+    final ids = layerTiles(d);
+    final cache = cacheOf();
+    addTearDown(cache.clear);
+    await tiles(DocRenderExecutor(shaders, cache: cache), d, ids);
+    final regions = [for (final e in cache.debugEntries) if (e.kind == CacheKind.snapshot) e];
+    expect(regions.every((e) => e.at != null), isTrue);
+    const focus = ui.Rect.fromLTRB(0, 0, _w / 3, _h * 1.0);
+    cache.setFocus(focus);
+    bool near(ui.Rect at) =>
+        !(at.left > focus.right || focus.left > at.right || at.top > focus.bottom || focus.top > at.bottom);
+    final nearKeys = {for (final e in regions) if (near(e.at!)) e.key};
+    final farKeys = {for (final e in regions) if (!near(e.at!)) e.key};
+    expect(nearKeys, isNotEmpty);
+    expect(farKeys, isNotEmpty);
+    // 一个一个淘汰：视口里的第一块被淘汰时，视口外的已经都没有了
+    var evictedNear = false;
+    while (cache.length > 0 && !evictedNear) {
+      cache.trimTo(cache.bytes - 1);
+      final left = {for (final e in cache.debugEntries) if (e.kind == CacheKind.snapshot) e.key};
+      if (nearKeys.any((k) => !left.contains(k))) {
+        evictedNear = true;
+        expect(farKeys.where(left.contains), isEmpty, reason: '视口外的快照的画面先淘汰');
+      }
+    }
+    expect(evictedNear, isTrue);
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('⑤ 预加载的一圈只存最终 tile：快照的画面、子图的中间结果都不存', () async {
+    final ids = layerTiles(_doc());
+    final seen = ids.take(ids.length ~/ 2).toList(), ahead = ids.skip(ids.length ~/ 2).toList();
+    // 对照：没有恢复历史画面的文档走同样的两步，当前文档自己会放进去的条目
+    final control = cacheOf();
+    addTearDown(control.clear);
+    final cx = DocRenderExecutor(shaders, cache: control);
+    await tiles(cx, _doc(denoise: true, restore: false), seen);
+    await cx.prefetchTiles(request(_doc(denoise: true, restore: false), prefetch: true), ahead);
+    final own = {for (final e in control.debugEntries) (e.kind, e.key)};
+
+    final d = _doc(denoise: true);
+    final cache = cacheOf();
+    addTearDown(cache.clear);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    await tiles(ex, d, seen);
+    final before = {for (final e in cache.debugEntries) (e.kind, e.key)};
+    final rects = ex.debugSnapshotRects;
+    expect(await ex.prefetchTiles(request(d, prefetch: true), ahead), ahead.length);
+    expect(ex.debugSnapshotRects, greaterThan(rects), reason: '预加载的 tile 里有恢复到的');
+    var finals = 0;
+    for (final e in cache.debugEntries) {
+      if (before.contains((e.kind, e.key))) continue;
+      if (e.kind == CacheKind.finalTile) {
+        expect(e.priority, CachePriority.prefetch);
+        finals++;
+      } else {
+        expect(own.contains((e.kind, e.key)), isTrue, reason: '预加载新放的 ${e.kind} 不是当前文档自己的');
+      }
+    }
+    expect(finals, ahead.length);
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('⑥ 粗一层的备料带上快照的画面；之后拖动途中的请求子图一个矩形都不算；快照的画面被挤掉时重新备', () async {
+    final d = _doc(denoise: true);
+    const lod = 1;
+    final ids = layerTiles(d, lod: lod);
+    final cache = cacheOf();
+    addTearDown(cache.clear);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    final drag = request(d, lod: lod, transient: true);
+    final warmed = await ex.prewarmIntermediates(drag, ids);
+    expect(warmed.rendered, ids.length);
+    final snaps = {for (final k in warmed.keys) if (k.$1 == CacheKind.snapshot) k.$2};
+    expect(snaps, isNotEmpty);
+    for (final k in snaps) {
+      expect(cache.contains(CacheKind.snapshot, k), isTrue);
+    }
+    expect(snapshotTiers(cache), everyElement(CachePriority.normal), reason: '备料照普通条目存');
+    // 拖动途中（当前的曝光在变）：快照的画面从缓存取
+    final rects = ex.debugSnapshotRects;
+    await tiles(ex, d.copyWith(develop: d.develop.copyWith(exposure: 0.8)), ids, lod: lod, transient: true);
+    expect(ex.debugSnapshotRects, rects);
+    // 都备好了：再备一次什么都不画，返回的键里仍有快照的画面
+    final again = await ex.prewarmIntermediates(drag, ids);
+    expect(again.rendered, 0);
+    expect({for (final k in again.keys) if (k.$1 == CacheKind.snapshot) k.$2}, snaps);
+    // 快照的画面被挤掉：读它的 tile 重新备
+    cache.clearKind(CacheKind.snapshot);
+    final refilled = await ex.prewarmIntermediates(drag, ids);
+    expect(refilled.rendered, greaterThan(0));
+    expect(refilled.rendered, lessThanOrEqualTo(ids.length));
+    expect(ex.debugSnapshotRects, greaterThan(rects));
+    expect(snapshotTiers(cache), isNotEmpty);
+  }, timeout: const Timeout(Duration(minutes: 10)));
+}

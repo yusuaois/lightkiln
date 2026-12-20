@@ -293,6 +293,12 @@ final class TileCache {
   @visibleForTesting
   List<(CacheKind, ui.Image)> get debugImages => [for (final e in _map.values) (e.kind, e.image)];
 
+  /// 测试：现在的各个条目（种类、键、优先级、输出 L0 里的位置、上一次用过的时刻）
+  @visibleForTesting
+  List<({CacheKind kind, int key, CachePriority priority, ui.Rect? at, int lastUse})> get debugEntries => [
+    for (final e in _map.values) (kind: e.kind, key: e.key, priority: e.priority, at: e.at, lastUse: e.lastUse),
+  ];
+
   /// [kind] 这一类的条目现在各自的优先级（测试用）
   @visibleForTesting
   List<CachePriority> prioritiesOf(CacheKind kind) => [
@@ -864,33 +870,42 @@ final class TileCache {
       kind == CacheKind.denoised || kind == CacheKind.sourceLevel || kind == CacheKind.snapshot;
 
   /// 内容键为 [layerKey] 的层（整层是一个确定的函数，例如某份源图在某一层上降噪的结果）里包住 [need] 的一块：
-  /// 图（调用方释放）和它在层里的矩形。没有时为 null
+  /// 图（调用方释放）和它在层里的矩形。没有时为 null。[keep]、[guest] 同 [get]
   ({ui.Image image, TileRect rect, int key})? findRegion(
     CacheKind kind,
     int layerKey,
     TileRect need, {
+    CachePriority? keep,
     bool guest = false,
   }) {
+    final best = _regionOf(kind, layerKey, need);
+    if (best == null) {
+      misses[kind] = missesOf(kind) + 1;
+      return null;
+    }
+    final image = get(kind, best.key, keep: keep, guest: guest)!;
+    if (kind == CacheKind.sourceLevel) _capSourceRegions();
+    return (image: image, rect: best.rect, key: best.key);
+  }
+
+  /// [findRegion] 会取的那一块的键，不取图、不记为用过；没有时为 null
+  int? regionKeyOf(CacheKind kind, int layerKey, TileRect need) => _regionOf(kind, layerKey, need)?.key;
+
+  _RegionMeta? _regionOf(CacheKind kind, int layerKey, TileRect need) {
     assert(_byRegion(kind));
     _RegionMeta? best;
     for (final m in _regions.values) {
       if (m.kind != kind || m.layerKey != layerKey || !m.rect.contains(need)) continue;
       if (best == null || m.rect.area < best.rect.area) best = m;
     }
-    if (best == null) {
-      misses[kind] = missesOf(kind) + 1;
-      return null;
-    }
-    final image = get(kind, best.key, guest: guest)!;
-    if (kind == CacheKind.sourceLevel) _capSourceRegions();
-    return (image: image, rect: best.rect, key: best.key);
+    return best;
   }
 
   /// 层 [layerKey] 有没有任何一块在缓存里
   bool hasRegionOf(CacheKind kind, int layerKey) =>
       _regions.values.any((m) => m.kind == kind && m.layerKey == layerKey);
 
-  /// 存层 [layerKey] 的一块（[image] 归缓存）。被它包住的旧块随之去掉
+  /// 存层 [layerKey] 的一块（[image] 归缓存）。被它包住的旧块随之去掉。[at] 同 [put]
   bool putRegion(
     CacheKind kind,
     int key,
@@ -898,10 +913,11 @@ final class TileCache {
     TileRect rect,
     ui.Image image, {
     CachePriority priority = CachePriority.normal,
+    ui.Rect? at,
     bool guest = false,
   }) {
     assert(_byRegion(kind));
-    final ok = put(kind, key, image, priority: priority, guest: guest);
+    final ok = put(kind, key, image, priority: priority, at: at, guest: guest);
     if (!ok) return false;
     for (final m in _regions.values.toList()) {
       if (m.key != key && m.kind == kind && m.layerKey == layerKey && rect.contains(m.rect)) {

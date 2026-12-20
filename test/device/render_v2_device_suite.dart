@@ -80,6 +80,7 @@ import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/heal_reference_test.dart' as heal_reference;
 import '../render/v2/history_apply_reference_test.dart' as history_apply_reference;
 import '../render/v2/history_restore_render_test.dart' as history_restore;
+import '../render/v2/history_restore_cache_test.dart' as history_restore_cache;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_accum_capability_test.dart' as live_accum;
 import '../render/v2/live_cancel_test.dart' as live_cancel;
@@ -232,6 +233,8 @@ void _cache() {
   group('invalidation', tile_invalidation.main);
   group('coverage', coverage_cache.main);
   group('tileCache', tile_cache.main);
+  // 恢复历史画面：快照子图的中间结果、快照的画面的档、来源、位置、预加载、粗一层的备料
+  group('historyRestore', history_restore_cache.main);
 }
 
 void _seam() {

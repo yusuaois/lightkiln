@@ -445,6 +445,10 @@ class DocRenderExecutor {
   @visibleForTesting
   int debugSnapshotRuns = 0;
 
+  /// 恢复历史画面：快照的子图在多少个矩形上算过它的画面（没有从缓存取到快照的画面；测试用，只增不减）
+  @visibleForTesting
+  int debugSnapshotRects = 0;
+
   /// 测试：恢复历史画面在大矩形上按多大的格子找蒙版不为 0 的外包（[kHistoryCropCell]）。不改变像素
   @visibleForTesting
   static int? debugHistoryCropCell;
@@ -689,7 +693,8 @@ class DocRenderExecutor {
   }
 
   /// 把 [tiles] 的**不随调色变的中间结果**备进缓存（阶段 6 子步骤 h 的收尾）：`warp` 之后的图、各个局部调整的
-  /// 蒙版，连同算它们要用的覆盖率、修饰层的补丁、源图的区域。这些已经都在缓存里的 tile 不动。返回画了几个，
+  /// 蒙版、恢复历史画面读的快照的画面，连同算它们要用的覆盖率、修饰层的补丁、源图的区域。这些已经都在缓存里的
+  /// tile 不动。返回画了几个，
   /// 和这些 tile 的中间结果在缓存里的键（调用方在别的渲染进行时用 `TileCache.touch` 把它们记成刚用过：它们要等到
   /// 拖滑块才被取用，这之前每一次修改都往缓存里放东西，不这样它们会慢慢排到最久没用的一头被淘汰）。
   /// 没有缓存时什么都不做。
@@ -724,6 +729,11 @@ class DocRenderExecutor {
       final hasWarp = p.nodes.any((n) => n is GeometryWarpNode);
       final todo = <TileRect>[];
       final keys = <(CacheKind, int)>[];
+      // 恢复历史画面读的快照的画面也与滑块无关：缓存里包住要的范围的那一块
+      List<int?> snapshotsOn(TileRect rect) => [
+        for (final (layerKey, need) in run.snapshotNeeds(p.nodes, rect))
+          cache!.regionKeyOf(CacheKind.snapshot, layerKey, need),
+      ];
       for (final id in tiles) {
         final tile = layer.rectOf(id);
         final rect = run.withHalo(p.nodes, tile, layer.bounds);
@@ -732,9 +742,11 @@ class DocRenderExecutor {
           ...run.coverageKeysOn(p.nodes, p.tap, rect),
         ];
         keys.addAll(mine);
-        if (mine.every((k) => cache!.contains(k.$1, k.$2))) {
+        final snaps = snapshotsOn(rect);
+        if (mine.every((k) => cache!.contains(k.$1, k.$2)) && !snaps.contains(null)) {
           // 已经备好的：算刚用过，下面给别的 tile 放东西时不先挤掉它们
-          for (final k in mine) {
+          for (final k in [...mine, for (final s in snaps) (CacheKind.snapshot, s!)]) {
+            if (k.$1 == CacheKind.snapshot) keys.add(k);
             cache!.touch(k.$1, k.$2);
           }
         } else {
@@ -747,6 +759,9 @@ class DocRenderExecutor {
       for (final tile in todo) {
         await run.step();
         (await run.renderRect(p.nodes, p.tap, tile, layer.bounds)).dispose();
+        for (final s in snapshotsOn(run.withHalo(p.nodes, tile, layer.bounds))) {
+          if (s != null) keys.add((CacheKind.snapshot, s));
+        }
       }
       return (rendered: todo.length, keys: keys);
     } finally {
@@ -2115,7 +2130,8 @@ class _Run {
     _canonDerived.clear();
   }
 
-  /// 最终结果 [key] 的来源：同一个矩形的 `warp` 结果和各个带纹理的组件在输出空间的覆盖率
+  /// 最终结果 [key] 的来源：同一个矩形的 `warp` 结果、各个带纹理的组件在输出空间的覆盖率、恢复历史画面读的
+  /// 快照的画面（[_snapRead]）
   void linkOutput(CacheKind kind, int key, List<DocNode> nodes, DocTap tap, TileRect tile, TileRect layer) {
     final rect = withHalo(nodes, tile, layer);
     cache!.link(
@@ -2125,8 +2141,10 @@ class _Run {
         if (kind == CacheKind.finalTile && nodes.any((n) => n is GeometryWarpNode))
           (CacheKind.warped, keys.warpedKey(rect)),
         ...coverageKeysOn(nodes, tap, rect),
+        ..._snapRead,
       ],
     );
+    _snapRead.clear();
   }
 
   // ── 局部调整在一个矩形上要不要算（6i：覆盖率处处为 0 的不算）──
@@ -2177,15 +2195,36 @@ class _Run {
   void store(CacheKind kind, int key, ui.Image image, {TileRect? at, CachePriority? priority}) {
     if (_canonKinds.contains(kind)) _canonUsed.add((kind, key));
     if (kind == CacheKind.warped || kind == CacheKind.retouched) _canonDerived.add((kind, key));
+    if (_subKeepsOut(kind, key, image)) return;
+    cache!.put(kind, key, image, priority: _tier(priority ?? this.priority), at: _atL0(at), guest: guest);
+  }
+
+  /// 按区域放进缓存（[image] 归缓存，见 `TileCache.putRegion`）
+  void storeRegion(CacheKind kind, int key, int layerKey, TileRect rect, ui.Image image) {
+    if (_subKeepsOut(kind, key, image)) return;
+    cache!.putRegion(kind, key, layerKey, rect, image, priority: _tier(CachePriority.normal), guest: guest);
+  }
+
+  /// 输出层（LOD [k]）里的矩形 [at] 在输出 L0 像素里的位置
+  ui.Rect? _atL0(TileRect? at) {
+    if (at == null) return null;
     final s = lodScale;
-    cache!.put(
-      kind,
-      key,
-      image,
-      priority: priority ?? this.priority,
-      at: at == null ? null : ui.Rect.fromLTRB(at.left * s, at.top * s, at.right * s, at.bottom * s),
-      guest: guest,
-    );
+    return ui.Rect.fromLTRB(at.left * s, at.top * s, at.right * s, at.bottom * s);
+  }
+
+  /// 放进缓存的档。子执行状态（恢复历史画面的快照子图）新放的中间结果在正式的渲染里按 [CachePriority.bulk]：
+  /// 要留的是快照的画面那一层，子图的中间结果只在那一层不在缓存里时才用得上。拖动途中的照旧
+  CachePriority _tier(CachePriority p) => _outer != null && p == CachePriority.normal ? CachePriority.bulk : p;
+
+  /// 子执行状态不放这个条目（放掉 [image]，返回 true）：预加载（只留最终的 tile）；缓存里已经有同一个键（与当前
+  /// 文档共用的条目）——只记为刚用过，不改它的档，也不改覆盖率区域记在哪个组件下
+  bool _subKeepsOut(CacheKind kind, int key, ui.Image image) {
+    if (_outer == null) return false;
+    final shared = cache!.contains(kind, key);
+    if (storeIntermediates && !shared) return false;
+    if (shared) cache!.touch(kind, key);
+    image.dispose();
+    return true;
   }
 
   // ── 键 ──
@@ -2377,6 +2416,7 @@ class _Run {
   /// 与按 tile 渲染一个矩形是同一条路，用完就放掉只属于这个矩形的中间结果
   Future<ui.Image> renderOwnRect(TileRect rect) async {
     assert(_outer != null);
+    ex.debugSnapshotRects++;
     final t = tap!, layer = _outputLayer;
     try {
       planRects(nodes, t, [rect], layer);
@@ -2388,13 +2428,16 @@ class _Run {
   }
 
   /// 快照 [id] 的画面在输出矩形 [need] 上的图（归调用方）：先在缓存里找这一层包住它的一块（[CacheKind.snapshot]，
-  /// 按区域存，条目属于哪一层由子图在这一层上的整体内容定），没有就让子执行状态在这个矩形上算，再按区域存
+  /// 按区域存，条目属于哪一层由子图在这一层上的整体内容定），没有就让子执行状态在这个矩形上算，再按区域存。
+  /// 取用拖动途中存的一块时照这次请求的档提上来；存的时候带位置（视口外的先让），档照这次请求（子执行状态里的
+  /// 照 [_tier]）。取用、存下的那一块记进 [_snapRead]
   Future<ui.Image> _snapshotLayer(NodeId id, TileRect need) async {
     final sub = subRun(id);
     final layerKey = checkpoints ? keys.snapshotLayerKey(id) : 0;
     if (checkpoints) {
-      final found = cache!.findRegion(CacheKind.snapshot, layerKey, need, guest: guest);
+      final found = cache!.findRegion(CacheKind.snapshot, layerKey, need, keep: priority, guest: guest);
       if (found != null) {
+        _snapRead.add((CacheKind.snapshot, found.key));
         if (found.rect == need) return found.image;
         try {
           return await cropRegion(found.image, found.rect, need, deferred: deferPasses);
@@ -2407,10 +2450,37 @@ class _Run {
     if (checkpoints && storeIntermediates) {
       img = await detachImage(img);
       final key = contentKey(['snapshotRegion', layerKey, need.left, need.top, need.right, need.bottom]);
-      cache!.putRegion(CacheKind.snapshot, key, layerKey, need, img.clone(), priority: priority, guest: guest);
+      final stored = cache!.putRegion(
+        CacheKind.snapshot,
+        key,
+        layerKey,
+        need,
+        img.clone(),
+        priority: _tier(priority),
+        at: _atL0(need),
+        guest: guest,
+      );
+      if (stored) {
+        // 这一块是从子执行状态这次读的更早的快照的画面算出来的（嵌套）
+        if (sub._snapRead.isNotEmpty) cache!.link([(CacheKind.snapshot, key)], [...sub._snapRead]);
+        _snapRead.add((CacheKind.snapshot, key));
+      }
     }
+    sub._snapRead.clear();
     return img;
   }
+
+  /// 这次渲染在当前的矩形上取用、存下的快照的画面（[_snapshotLayer]），还没有记成哪个条目的来源：最外层的记给
+  /// 这个矩形的最终结果（[linkOutput]），子执行状态的记给它算出来的那一块快照的画面。每个矩形开始时清空（[_runRect]）
+  final _snapRead = <(CacheKind, int)>[];
+
+  /// 恢复历史画面在输出矩形 [rect]（外扩 halo 之后）上要读的快照的画面：（快照那一层的键，要的范围）。蒙版在那里
+  /// 处处为 0 的不读（与 [_runRect]、[_historyApply] 同一个判断）
+  List<(int, TileRect)> snapshotNeeds(List<DocNode> nodes, TileRect rect) => [
+    for (final n in nodes)
+      if (n is HistoryApplyNode && _snapshotIds.contains(n.snapshotId) && !maskIsZeroOn(n.local.id, rect))
+        if (_historyBounds(n.local.id, rect) case final need?) (keys.snapshotLayerKey(n.snapshotId), need),
+  ];
 
   /// 局部调整 [local] 的蒙版在 [rect] 上可能不为 0 的范围（[rect] 之内）：边长不超过两格的矩形就是它自己；更大的
   /// （整图渲染、导出的块）按格子问 [maskIsZeroOn]，取不为 0 的格子的外包。每一格都处处为 0 时为 null
@@ -2770,6 +2840,7 @@ class _Run {
     final rect = withHalo(nodes, tile, layer);
     final whole = rect == layer;
     final ck = _ck.remove(rect);
+    _snapRead.clear();
     final maskTap = tap.kind == DocTapKind.mask ? tap.local : null;
     final maskHasRange = maskTap != null && nodes.any((n) => n is RangeMaskNode && n.local == maskTap);
     final rr = _RectRun(
@@ -3169,7 +3240,7 @@ class _Run {
     if (checkpoints) {
       final key = contentKey(['levelRegion', levelKey, r.left, r.top, r.right, r.bottom]);
       _canonUsed.add((CacheKind.sourceLevel, key));
-      cache!.putRegion(CacheKind.sourceLevel, key, levelKey, r, img.clone(), guest: guest);
+      storeRegion(CacheKind.sourceLevel, key, levelKey, r, img.clone());
     }
     return (image: img, rect: r);
   }
@@ -3235,7 +3306,7 @@ class _Run {
                 finer = await detachImage(finer);
                 final key = contentKey(['denoised', layerKey, part.left, part.top, part.right, part.bottom]);
                 _canonUsed.add((CacheKind.denoised, key));
-                cache!.putRegion(CacheKind.denoised, key, layerKey, part, finer.clone(), guest: guest);
+                storeRegion(CacheKind.denoised, key, layerKey, part, finer.clone());
               } catch (_) {
                 finer?.dispose();
                 rethrow;
@@ -3290,7 +3361,7 @@ class _Run {
             img = await detachImage(img!);
             final key = contentKey(['denoised', layerKey, part.left, part.top, part.right, part.bottom]);
             _canonUsed.add((CacheKind.denoised, key));
-            cache!.putRegion(CacheKind.denoised, key, layerKey, part, img.clone(), guest: guest);
+            storeRegion(CacheKind.denoised, key, layerKey, part, img.clone());
           }
           parts.add((img!, part));
         }
@@ -3305,7 +3376,7 @@ class _Run {
         result = await detachImage(result);
         final key = contentKey(['denoised', layerKey, out.left, out.top, out.right, out.bottom]);
         _canonUsed.add((CacheKind.denoised, key));
-        cache!.putRegion(CacheKind.denoised, key, layerKey, out, result.clone(), guest: guest);
+        storeRegion(CacheKind.denoised, key, layerKey, out, result.clone());
       }
       return result;
     } finally {
@@ -3820,7 +3891,7 @@ class _Run {
             img = await detachImage(img);
             final regionKey = contentKey(['denoised', plan.baseKey, dr.left, dr.top, dr.right, dr.bottom]);
             _canonUsed.add((CacheKind.denoised, regionKey));
-            cache!.putRegion(CacheKind.denoised, regionKey, plan.baseKey, dr, img.clone(), guest: guest);
+            storeRegion(CacheKind.denoised, regionKey, plan.baseKey, dr, img.clone());
           }
           base = img;
           baseRect = dr;
@@ -4725,7 +4796,10 @@ class _Run {
       rect.bottom,
       [for (final s in strokes) s.fp],
     ]);
-    cache!.putCoverage(key, frameKey, who.lineage, rect, strokes, img.clone(), total: who.total);
+    final copy = img.clone();
+    if (!_subKeepsOut(CacheKind.coverage, key, copy)) {
+      cache!.putCoverage(key, frameKey, who.lineage, rect, strokes, copy, total: who.total);
+    }
     return img;
   }
 
