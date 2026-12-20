@@ -349,7 +349,11 @@ final class LocalApplyNode extends DocNode {
 final class HistoryApplyNode extends DocNode {
   final LocalAdjustment local;
   final HistoryRestoreEffect effect;
-  const HistoryApplyNode(this.local, this.effect);
+
+  /// 快照和比它早的快照的指纹（子文档带的那些）：快照的内容变了，这个节点的结果也变
+  final List<int> snapshotFps;
+
+  const HistoryApplyNode(this.local, this.effect, {this.snapshotFps = const []});
 
   NodeId get snapshotId => effect.snapshotId;
   @override
@@ -357,9 +361,9 @@ final class HistoryApplyNode extends DocNode {
   @override
   DocNodeKind get kind => DocNodeKind.historyApply;
 
-  /// 快照 id 和局部调整自己的数量、反相（组件在 [MaskComposeNode] 里；快照的内容按区域进键）
+  /// 快照 id、快照的内容（[snapshotFps]）和局部调整自己的数量、反相（组件在 [MaskComposeNode] 里）
   @override
-  int get fp => Object.hash(effect.snapshotId, local.amount, local.invert);
+  int get fp => Object.hash(effect.snapshotId, local.amount, local.invert, Object.hashAll(snapshotFps));
   @override
   Set<ShaderId> get shaders => const {ShaderId.historyApply, ShaderId.maskCompose};
 }
@@ -513,6 +517,17 @@ abstract final class DocGraphBuilder {
   /// 快照缺失时一样不进图，界面上当成中性的
   static bool historyRestoreEnabled = false;
 
+  /// 快照 [id] 和比它早的、读得懂的快照的指纹（它的子文档带的就是这些）
+  static List<int> _snapshotFps(EditDocument doc, NodeId id) {
+    final snap = doc.snapshots[id];
+    if (snap is! HistorySnapshot) return const [];
+    return [
+      snap.fp,
+      for (final e in doc.snapshots.values)
+        if (e is HistorySnapshot && e.at.isBefore(snap.at)) e.fp,
+    ];
+  }
+
   /// 局部调整的生效位置只在这里决定（现在：develop 之后、锐化之前，`LocalStage.postDevelop`）
   static void _placeLocals(
     EditDocument doc,
@@ -561,7 +576,7 @@ abstract final class DocGraphBuilder {
         case final ParamsEffect e:
           nodes.add(LocalApplyNode(local, e));
         case final HistoryRestoreEffect e:
-          nodes.add(HistoryApplyNode(local, e));
+          nodes.add(HistoryApplyNode(local, e, snapshotFps: _snapshotFps(doc, e.snapshotId)));
         case UnknownEffect():
           break;
       }

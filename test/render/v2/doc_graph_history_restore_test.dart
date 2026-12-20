@@ -2,13 +2,14 @@
 // - 开关打开：HistoryApply 紧跟在这个局部调整的 MaskCompose 之后（与 LocalApply 同一处），在局部调整的列表里按顺序；
 //   截断点 localsApplied = 锐化之前的全部节点；用途 historyRestoreSource 截到那里；
 // - 快照的状态：能用（ok）才进图；不存在、读不懂的不进图；在快照的子文档里，嵌套的引用不早于所在快照时是缺失，不进图；
-// - 节点的指纹随快照 id 和局部调整的数量、反相变，组件、名字、快照的内容、当前的调色都不改变它；
+// - 节点的指纹随快照 id、快照和更早的快照的内容、局部调整的数量、反相变，组件、名字、当前的调色都不改变它；
 // - 开关关着（产品）：带恢复历史画面的文档的节点清单与去掉它时相同（界面上当成中性），蒙版显示照旧有它的蒙版节点。
 // 纯 Dart：只看清单，不执行
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
@@ -124,20 +125,53 @@ void main() {
       expect(ids, isNot(contains('compose:l_in_late')));
     });
 
-    test('指纹随快照 id、数量、反相变；组件、名字、快照的内容、当前的调色都不改变它', () {
+    test('指纹随快照 id、数量、反相、快照的内容、更早的快照变；组件、名字、当前的调色、更晚的快照都不改变它', () {
       int fp(EditDocument doc) => DocGraphBuilder.build(doc).nodes.whereType<HistoryApplyNode>().single.fp;
-      final snaps = {_snapId: _snap(5), const NodeId('h_other'): _snap(6)};
+      const early = NodeId('h_early'), other = NodeId('h_other');
+      final spot = RetouchStroke(
+        stroke: strokeOf('s_spot', [const Vec2(200, 200)], radius: 6),
+        toolId: 'spotHeal',
+        toolVersion: 1,
+        data: SpotHealData.pending,
+      );
+      final withSpot = EditDocument(source: sourceOf(600, 400)).appendRetouchStroke(spot, newLayerId: const NodeId('r_s'));
+      final snap = _snap(5).withRetouch(withSpot.retouch);
+      final snaps = <NodeId, Snapshot>{_snapId: snap, early: _snap(3), other: _snap(6)};
       final base = _restore('l_b', _snapId);
-      final f0 = fp(_doc(b: base, snapshots: snaps));
-      expect(fp(_doc(b: _restore('l_b', const NodeId('h_other')), snapshots: snaps)), isNot(f0));
+      final d = _doc(b: base, snapshots: snaps);
+      final f0 = fp(d);
+      expect(fp(_doc(b: _restore('l_b', other), snapshots: snaps)), isNot(f0));
       expect(fp(_doc(b: _restore('l_b', _snapId, amount: 0.5), snapshots: snaps)), isNot(f0));
       expect(fp(_doc(b: _restore('l_b', _snapId, invert: true), snapshots: snaps)), isNot(f0));
+      // 快照的调色、修饰层、局部调整
+      HistorySnapshot edited({DevelopParams? develop, RetouchStack? retouch, List<LocalAdjustment>? locals}) =>
+          HistorySnapshot(
+            label: snap.label,
+            at: snap.at,
+            fromRevision: snap.fromRevision,
+            develop: develop ?? snap.develop,
+            retouch: retouch ?? snap.retouch,
+            locals: locals ?? snap.locals,
+          );
+      expect(fp(_doc(b: base, snapshots: {...snaps, _snapId: edited(develop: const DevelopParams(exposure: -2))})), isNot(f0));
+      expect(fp(_doc(b: base, snapshots: {...snaps, _snapId: edited(retouch: RetouchStack.empty)})), isNot(f0));
+      expect(
+        fp(_doc(b: base, snapshots: {...snaps, _snapId: edited(locals: [localOf('l_s', [_brush('c_s')], {'exposure': 1})])})),
+        isNot(f0),
+      );
+      // 快照里一笔污点修复写回：同一个 id 下快照换了内容
+      final written = d.withSpotHealOffset(spot.id, const Vec2(40, 0));
+      expect(written.snapshots[_snapId], isNot(same(snap)));
+      expect(fp(written), isNot(f0));
+      // 更早的快照变、多出一个更早的
+      expect(fp(_doc(b: base, snapshots: {...snaps, early: _snap(3, exposure: 1)})), isNot(f0));
+      expect(fp(_doc(b: base, snapshots: {...snaps, const NodeId('h_early2'): _snap(2)})), isNot(f0));
       // 不变的
       expect(fp(_doc(b: base.copyWith(components: [_brush('c_other', x: 250)]), snapshots: snaps)), f0);
       expect(fp(_doc(b: base.copyWith(name: '别的名字'), snapshots: snaps)), f0);
-      expect(fp(_doc(b: base, snapshots: {...snaps, _snapId: _snap(5, exposure: -2)})), f0);
-      final d = _doc(b: base, snapshots: snaps);
       expect(fp(d.copyWith(develop: d.develop.copyWith(exposure: 1.5))), f0);
+      expect(fp(_doc(b: base, snapshots: {...snaps, other: _snap(6, exposure: 1)})), f0);
+      expect(fp(_doc(b: base, snapshots: {...snaps, const NodeId('h_late'): _snap(9)})), f0);
     });
   });
 
