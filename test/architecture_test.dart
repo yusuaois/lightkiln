@@ -513,8 +513,12 @@ void main() {
     }
   });
 
-  test('蒙版折叠：mask_compose.frag 与 local_apply.frag 的实现逐字相同，容量与 Dart 的常量一致（阶段 6 子步骤 i）', () {
-    const assets = ['assets/shaders/mask/mask_compose.frag', 'assets/shaders/core/local_apply.frag'];
+  test('蒙版折叠：mask_compose.frag、local_apply.frag、history_apply.frag 的实现逐字相同，容量与 Dart 的常量一致', () {
+    const assets = [
+      'assets/shaders/mask/mask_compose.frag',
+      'assets/shaders/core/local_apply.frag',
+      'assets/shaders/core/history_apply.frag',
+    ];
     String block(String asset) {
       final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
       final a = src.indexOf('// ---- 蒙版折叠：');
@@ -525,7 +529,9 @@ void main() {
     }
 
     final ref = block(assets.first);
-    expect(block(assets.last), ref);
+    for (final asset in assets.skip(1)) {
+      expect(block(asset), ref, reason: asset);
+    }
     expect(ref, contains('const int MASK_COMPONENTS = $kMaskFoldComponents;'));
     for (final asset in assets) {
       final src = File(asset).readAsStringSync();
@@ -542,13 +548,14 @@ void main() {
     expect(File('assets/shaders/mask/range_mask.frag').existsSync(), isFalse);
   });
 
-  test('8 位量化的抖动：五个写图像的 shader 里的实现逐字相同，输出都经过它（阶段 6 子步骤 i）', () {
+  test('8 位量化的抖动：写图像的六个 shader 里的实现逐字相同，输出都经过它', () {
     const assets = [
       'assets/shaders/denoise.frag',
       'assets/shaders/core/pyramid_down.frag',
       'assets/shaders/core/geometry_warp.frag',
       'assets/shaders/develop.frag',
       'assets/shaders/core/local_apply.frag',
+      'assets/shaders/core/history_apply.frag',
     ];
     String block(String src, String asset) {
       final a = src.indexOf('// ---- 8 位量化的抖动：');

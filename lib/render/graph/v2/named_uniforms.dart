@@ -209,6 +209,10 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uCov2',
     'uDeveloped',
   ],
+  ShaderId.historyApply: const [
+    'uSize', 'uOutput', 'uMask', 'uCompOp', 'uCompA', 'uCompB', 'uDither', //
+    'uInput', 'uSnapshot', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped',
+  ],
   ShaderId.retouchClone: const [
     'uOffset', 'uCovFrame', 'uSrcLimit', 'uInRect', 'uValidRect', 'uInput', 'uCoverage',
   ],
@@ -236,6 +240,7 @@ const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.edgeRefineMean: ['uCoeff'],
   ShaderId.edgeRefineApply: ['uGuide', 'uCov', 'uCoeff'],
   ShaderId.localApply: ['uInput', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped'],
+  ShaderId.historyApply: ['uInput', 'uSnapshot', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped'],
   ShaderId.retouchClone: ['uInput', 'uCoverage'],
   ShaderId.retouchHeal: ['uInput', 'uCoverage', 'uMembrane', 'uSourceMembrane'],
   ShaderId.retouchHistory: ['uSnapshot', 'uCoverage'],

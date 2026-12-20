@@ -361,7 +361,7 @@ final class HistoryApplyNode extends DocNode {
   @override
   int get fp => Object.hash(effect.snapshotId, local.amount, local.invert);
   @override
-  Set<ShaderId> get shaders => const {ShaderId.maskCompose};
+  Set<ShaderId> get shaders => const {ShaderId.historyApply, ShaderId.maskCompose};
 }
 
 /// 锐化（在 O 里，最后）。半径按 LOD 缩放（§3.5.10）

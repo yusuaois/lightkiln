@@ -64,7 +64,7 @@ uniform sampler2D uDeveloped;
 
 out vec4 fragColor;
 
-// ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply 逐字相同（architecture test 核对），
+// ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply / history_apply 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/dither.dart ----
 // 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
 // （随机取整）：v 落在两级之间时取上面一级的概率 ≈ 它离下面一级的距离，所以一片像素的均值不随量化变（降噪之后的平滑
@@ -94,7 +94,7 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
 }
 // ---- 8 位量化的抖动（结束） ----
 
-// ---- 蒙版折叠：mask_compose.frag 与 local_apply.frag 逐字相同（architecture test 核对），
+// ---- 蒙版折叠：mask_compose.frag、local_apply.frag 与 history_apply.frag 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/graph/v2/mask_fold.dart ----
 const int MASK_COMPONENTS = 8;
 

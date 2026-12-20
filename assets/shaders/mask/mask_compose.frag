@@ -59,7 +59,7 @@ uniform sampler2D uDeveloped;
 
 out vec4 fragColor;
 
-// ---- 蒙版折叠：mask_compose.frag 与 local_apply.frag 逐字相同（architecture test 核对），
+// ---- 蒙版折叠：mask_compose.frag、local_apply.frag 与 history_apply.frag 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/graph/v2/mask_fold.dart ----
 const int MASK_COMPONENTS = 8;
 
