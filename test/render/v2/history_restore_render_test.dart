@@ -1,0 +1,521 @@
+// 恢复历史画面的渲染（HistoryApply 和快照的子执行状态）。设备上也跑（设备套件的 consistency 组）：
+//   flutter run test/device/render_v2_device_suite.dart -d <android 设备> --dart-define=SUITE=consistency
+//
+// ① 蒙版恒为 1 的地方 ≡ 快照的子文档截到局部调整之后（用途 historyRestoreSource）在那里的像素，逐位；当前文档
+//    带锐化时 ≡ 「快照的子文档 + 当前的锐化」的最终结果。
+// ② 几何（裁剪、旋转、拉直、翻转、透视、镜头）下 ① 仍成立，按 tile 渲染 ≡ 整层。
+// ③ 蒙版在一个 tile 上处处为 0：这个 tile 上子图的节点一个都不跑，键里没有 `snap:`。
+// ⑤ 引用不存在、读不懂、嵌套里不早于所在快照的快照：不进图，像素与去掉这个局部调整时逐位相同。
+// 另外：嵌套（快照里的恢复历史画面引用更早的快照）；同一次渲染里一个快照只建一个子执行状态；整图渲染只在蒙版
+// 不为 0 的外包上算快照的画面，结果与不裁时逐位相同；执行器的其余入口碰到这样的文档都能走通。
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/models/lens_correction_params.dart';
+import 'package:e4pix/core/models/perspective_params.dart';
+import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/tiles/tile_cache.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/render_helpers.dart';
+
+const int _w = 768, _h = 512;
+const _a = NodeId('h_a'), _e = NodeId('h_e');
+const _restoreId = NodeId('l_restore');
+
+Future<Uint8List> _bytes(ui.Image image) async =>
+    (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+
+/// 蒙版在整幅画面上恒为 1 的组件：整条在画面左边之外的线性渐变（终点之后是 1）
+LinearGradientComponent _everywhere(String id) => LinearGradientComponent(
+  id: NodeId(id),
+  start: const Vec2(-600, _h / 2),
+  end: const Vec2(-300, _h / 2),
+);
+
+BrushComponent _brush(String id, List<Vec2> pts, {double radius = 50, double hardness = 0.6}) => BrushComponent(
+  id: NodeId(id),
+  strokes: [strokeOf('s_$id', pts, radius: radius, hardness: hardness)],
+);
+
+LocalAdjustment _restore(NodeId snapshot, List<MaskComponent> comps, {NodeId id = _restoreId, double amount = 1}) =>
+    LocalAdjustment(id: id, amount: amount, components: comps, effect: HistoryRestoreEffect(snapshot));
+
+RetouchStack _cloneStack(String id, Vec2 at) => EditDocument(source: sourceOf(_w, _h))
+    .appendRetouchStroke(
+      RetouchStroke(
+        stroke: strokeOf('s_$id', [at, at + const Vec2(60, 30)], radius: 30, hardness: 0.7),
+        toolId: 'clone',
+        toolVersion: 1,
+        data: const OffsetToolData(Vec2(140, 40)),
+      ),
+      newLayerId: NodeId('r_$id'),
+    )
+    .retouch;
+
+/// 快照 A：调色、降噪、一笔仿制、一个参数局部调整都与当前文档不同；自己带锐化（不恢复）
+HistorySnapshot _snapA({List<LocalAdjustment> more = const [], double exposure = 0.8}) => HistorySnapshot(
+  label: 'a',
+  at: DateTime.utc(2026, 1, 5),
+  fromRevision: 5,
+  develop: DevelopParams(exposure: exposure, contrast: 20, denoiseLuma: 30, sharpenAmount: 40),
+  retouch: _cloneStack('ca', const Vec2(300, 200)),
+  locals: [
+    localOf('l_sa', [_brush('c_sa', const [Vec2(200, 300), Vec2(520, 260)])], {'exposure': -1.2}),
+    ...more,
+  ],
+);
+
+/// 更早的快照 E
+HistorySnapshot _snapE() => HistorySnapshot(
+  label: 'e',
+  at: DateTime.utc(2026, 1, 2),
+  fromRevision: 2,
+  develop: const DevelopParams(exposure: -1.5, saturation: -40),
+);
+
+EditDocument _doc({
+  required List<LocalAdjustment> locals,
+  Map<NodeId, Snapshot>? snapshots,
+  DocumentGeometry geometry = DocumentGeometry.identity,
+  double sharpen = 0,
+}) => EditDocument(
+  source: sourceOf(_w, _h),
+  develop: DevelopParams(exposure: -0.3, saturation: 20, sharpenAmount: sharpen),
+  geometry: geometry,
+  locals: locals,
+  snapshots: snapshots ?? {_a: _snapA()},
+);
+
+/// 当前文档自己的参数局部调整
+LocalAdjustment _own(String id, {double x = 150}) =>
+    localOf(id, [_brush('c_$id', [Vec2(x, 120), Vec2(x + 200, 160)])], {'exposure': 0.9});
+
+void main() {
+  late ShaderRegistry shaders;
+  late ui.Image image;
+  late CanonicalSource source;
+
+  setUpAll(() async {
+    shaders = await loadShaderRegistry();
+    image = await photoLikeSource(_w, _h, sensorNoise: 4);
+    source = CanonicalSource(image, sourceOf(_w, _h));
+    DocGraphBuilder.historyRestoreEnabled = true;
+  });
+
+  setUp(() {
+    TileLayer.debugTileEdge = 160;
+    TileLayer.debugSingleTileMaxEdge = 256;
+  });
+
+  tearDown(() {
+    TileLayer.debugTileEdge = null;
+    TileLayer.debugSingleTileMaxEdge = null;
+    DocRenderExecutor.debugHistoryCropCell = null;
+  });
+
+  tearDownAll(() {
+    image.dispose();
+    DocGraphBuilder.historyRestoreEnabled = false;
+  });
+
+  DocRenderRequest request(EditDocument doc, DocPurpose purpose, {int lod = 0, NodeId? mask}) =>
+      DocRenderRequest(document: doc, purpose: purpose, source: source, outputLod: lod, maskLocal: mask);
+
+  Future<(Uint8List, int, int)> whole(
+    EditDocument doc, {
+    DocPurpose purpose = DocPurpose.viewport,
+    int lod = 0,
+    DocRenderExecutor? executor,
+    NodeId? mask,
+  }) async {
+    final r = await (executor ?? DocRenderExecutor(shaders)).render(request(doc, purpose, lod: lod, mask: mask));
+    try {
+      return (await _bytes(r.image), r.image.width, r.image.height);
+    } finally {
+      r.dispose();
+    }
+  }
+
+  /// 快照的画面：它的子文档截到局部调整之后
+  Future<(Uint8List, int, int)> snapshotOf(EditDocument doc, NodeId id, {int lod = 0}) =>
+      whole(doc.snapshotDocumentWithLocals(id)!, purpose: DocPurpose.historyRestoreSource, lod: lod);
+
+  Future<Map<TileId, Uint8List>> tiles(EditDocument doc, {int lod = 0, DocRenderExecutor? executor, List<TileId>? ids}) async {
+    final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, lod);
+    final images = <TileId, ui.Image>{};
+    try {
+      await (executor ?? DocRenderExecutor(shaders)).renderTiles(
+        request(doc, DocPurpose.viewport, lod: lod),
+        ids ?? layer.tiles,
+        (id, img) => images[id] = img,
+      );
+      return {for (final e in images.entries) e.key: await _bytes(e.value)};
+    } finally {
+      for (final img in images.values) {
+        img.dispose();
+      }
+    }
+  }
+
+  /// 各个 tile 与整层在那里的像素不同的个数
+  int tileDiff((Uint8List, int, int) w, TileLayer layer, Map<TileId, Uint8List> t) {
+    final (wb, ww, _) = w;
+    var differing = 0;
+    for (final e in t.entries) {
+      final r = layer.rectOf(e.key);
+      for (var y = 0; y < r.height; y++) {
+        for (var x = 0; x < r.width; x++) {
+          final i = (y * r.width + x) * 4, j = ((r.top + y) * ww + r.left + x) * 4;
+          if (e.value[i] != wb[j] || e.value[i + 1] != wb[j + 1] || e.value[i + 2] != wb[j + 2]) differing++;
+        }
+      }
+    }
+    return differing;
+  }
+
+  int diff(Uint8List a, Uint8List b) {
+    expect(a.length, b.length);
+    var n = 0;
+    for (var i = 0; i < a.length; i += 4) {
+      if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) n++;
+    }
+    return n;
+  }
+
+  group('① 恢复的地方 ≡ 快照的画面', () {
+    test('蒙版恒为 1：整幅 ≡ 快照的子文档截到局部调整之后（它前面还有别的局部调整也一样）', () async {
+      for (final locals in [
+        [_restore(_a, [_everywhere('c_all')])],
+        [_own('l_own'), _restore(_a, [_everywhere('c_all')])],
+      ]) {
+        final doc = _doc(locals: locals);
+        final got = await whole(doc), want = await snapshotOf(doc, _a);
+        expect((got.$2, got.$3), (want.$2, want.$3));
+        expect(diff(got.$1, want.$1), 0);
+        // 确实不是当前文档自己的画面
+        final plain = await whole(_doc(locals: const []));
+        expect(diff(got.$1, plain.$1), greaterThan(got.$2 * got.$3 ~/ 2));
+      }
+    });
+
+    test('硬边画笔的内部 ≡ 快照的画面；后面还有局部调整（这个 pass 带抖动）时也一样', () async {
+      const p0 = Vec2(380, 250);
+      final restore = _restore(_a, [_brush('c_h', const [p0, Vec2(440, 260)], radius: 60, hardness: 1)]);
+      for (final locals in [
+        [restore],
+        [restore, _own('l_far', x: 20)],
+      ]) {
+        final doc = _doc(locals: locals);
+        final got = await whole(doc), want = await snapshotOf(doc, _a);
+        var differing = 0, checked = 0;
+        for (var y = p0.y.toInt() - 25; y < p0.y.toInt() + 25; y++) {
+          for (var x = p0.x.toInt() - 25; x < p0.x.toInt() + 25; x++) {
+            final i = (y * _w + x) * 4;
+            checked++;
+            if (got.$1[i] != want.$1[i] || got.$1[i + 1] != want.$1[i + 1] || got.$1[i + 2] != want.$1[i + 2]) differing++;
+          }
+        }
+        expect(differing, 0, reason: '$checked 个像素里');
+      }
+    });
+
+    test('当前文档带锐化：≡ 快照的子文档加当前的锐化的最终结果（快照自己的锐化不恢复）', () async {
+      final doc = _doc(locals: [_restore(_a, [_everywhere('c_all')])], sharpen: 60);
+      final sub = doc.snapshotDocumentWithLocals(_a)!;
+      final ref = sub.copyWith(
+        develop: sub.develop.copyWith(
+          sharpenAmount: doc.develop.sharpenAmount,
+          sharpenRadius: doc.develop.sharpenRadius,
+          sharpenMasking: doc.develop.sharpenMasking,
+        ),
+      );
+      final got = await whole(doc), want = await whole(ref);
+      expect(diff(got.$1, want.$1), 0);
+      final t = await tiles(doc);
+      expect(tileDiff(got, DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0), t), 0);
+    });
+  });
+
+  group('② 几何', () {
+    const geometries = <String, DocumentGeometry>{
+      '裁剪 + 旋转 + 拉直': DocumentGeometry(
+        orient: OrientGeometry(quarterTurns: 1, straighten: 3),
+        crop: CropBox(x: 0.1037, y: 0.0731, width: 0.8, height: 0.82),
+      ),
+      '翻转': DocumentGeometry(orient: OrientGeometry(flipH: true, straighten: -2)),
+      '透视': DocumentGeometry(perspective: PerspectiveParams(topLeftX: 0.06, topRightX: -0.06)),
+      '镜头': DocumentGeometry(
+        lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08, enabled: true),
+      ),
+    };
+    for (final g in geometries.entries) {
+      test('${g.key}：整幅 ≡ 快照的画面，tile ≡ 整层', () async {
+        for (final lod in [0, 1]) {
+          final doc = _doc(locals: [_own('l_own'), _restore(_a, [_everywhere('c_all')])], geometry: g.value);
+          final got = await whole(doc, lod: lod), want = await snapshotOf(doc, _a, lod: lod);
+          expect((got.$2, got.$3), (want.$2, want.$3));
+          expect(diff(got.$1, want.$1), 0, reason: 'lod $lod');
+          // 画笔蒙版：按 tile ≡ 整层
+          final brushed = _doc(
+            locals: [
+              _own('l_own'),
+              _restore(_a, [_brush('c_r', const [Vec2(250, 180), Vec2(560, 330)], radius: 70)]),
+              _own('l_after', x: 300),
+            ],
+            geometry: g.value,
+            sharpen: 30,
+          );
+          final w = await whole(brushed, lod: lod);
+          final t = await tiles(brushed, lod: lod);
+          expect(tileDiff(w, DocRenderExecutor.outputLayer(brushed, DocPurpose.viewport, lod), t), 0, reason: 'lod $lod');
+        }
+      });
+    }
+  });
+
+  test('③ 蒙版处处为 0 的 tile：子图的节点一个都不跑，键里没有 snap:', () async {
+    final doc = _doc(
+      locals: [_restore(_a, [_brush('c_r', const [Vec2(60, 60), Vec2(110, 90)], radius: 30)])],
+    );
+    final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+    final ex = DocRenderExecutor(shaders, cache: TileCache());
+    final req = request(doc, DocPurpose.viewport);
+    final keys = ex.debugKeys(req);
+    final touched = [for (final id in layer.tiles) if (keys.containsKey('snap:${_restoreId.value}:$id')) id];
+    final far = [for (final id in layer.tiles) if (!touched.contains(id)) id];
+    expect(touched, isNotEmpty);
+    expect(far.length, greaterThan(touched.length));
+    expect(keys.keys.where((k) => k.startsWith('snapLayer:')), hasLength(1));
+
+    final w = await whole(doc);
+    final t = await tiles(doc, executor: ex, ids: far);
+    expect(tileDiff(w, layer, t), 0);
+    expect(ex.debugRunsOf(DocNodeKind.historyApply), 0);
+    expect(ex.debugRunsOf(DocNodeKind.geometryWarp), far.length, reason: '每个 tile 只有当前文档的 warp');
+    expect(ex.debugRunsOf(DocNodeKind.develop), far.length);
+    expect(ex.debugRunsOf(DocNodeKind.localApply), 0, reason: '快照里的局部调整没有跑');
+    expect(ex.debugRunsOf(DocNodeKind.coverageWarp), 0);
+    expect(ex.cache!.sizesOf(CacheKind.snapshot), isEmpty);
+
+    // 碰到的 tile：快照的子图在那里跑，结果按区域存进缓存
+    final t2 = await tiles(doc, executor: ex, ids: touched);
+    expect(tileDiff(w, layer, t2), 0);
+    expect(ex.debugRunsOf(DocNodeKind.historyApply), touched.length);
+    expect(ex.cache!.sizesOf(CacheKind.snapshot), hasLength(touched.length));
+  });
+
+  group('⑤ 不能用的引用不进图', () {
+    Future<void> sameAsWithout(EditDocument withBad, EditDocument without) async {
+      final a = await whole(withBad), b = await whole(without);
+      expect(diff(a.$1, b.$1), 0);
+      final ex = DocRenderExecutor(shaders);
+      final t = await tiles(withBad, executor: ex);
+      expect(tileDiff(b, DocRenderExecutor.outputLayer(without, DocPurpose.viewport, 0), t), 0);
+    }
+
+    test('快照不存在、读不懂：像素与去掉这个局部调整时逐位相同', () async {
+      final bad = _restore(const NodeId('h_none'), [_everywhere('c_all')]);
+      await sameAsWithout(_doc(locals: [_own('l_own'), bad]), _doc(locals: [_own('l_own')]));
+      final unreadable = <NodeId, Snapshot>{_a: UnknownSnapshot(RawJson(const {'future': 1}))};
+      await sameAsWithout(
+        _doc(locals: [_own('l_own'), _restore(_a, [_everywhere('c_all')])], snapshots: unreadable),
+        _doc(locals: [_own('l_own')], snapshots: unreadable),
+      );
+    });
+
+    test('嵌套的引用不早于所在的快照（自己、更晚的）：在快照的子图里不进图', () async {
+      const late = NodeId('h_late');
+      final lateSnap = HistorySnapshot(
+        label: 'late',
+        at: DateTime.utc(2026, 1, 9),
+        fromRevision: 9,
+        develop: const DevelopParams(exposure: 2),
+      );
+      final outer = _restore(_a, [_everywhere('c_all')]);
+      for (final target in [_a, late]) {
+        final nested = _restore(target, [_everywhere('c_n')], id: const NodeId('l_nested'));
+        await sameAsWithout(
+          _doc(locals: [outer], snapshots: {_a: _snapA(more: [nested]), late: lateSnap}),
+          _doc(locals: [outer], snapshots: {_a: _snapA(), late: lateSnap}),
+        );
+      }
+    });
+  });
+
+  group('嵌套', () {
+    /// 快照 A 里有一个恢复历史画面引用更早的 E；当前文档有两个局部调整引用 A、一个直接引用 E
+    EditDocument nestedDoc({double sharpen = 0}) {
+      final nested = _restore(
+        _e,
+        [_brush('c_n', const [Vec2(420, 150), Vec2(600, 380)], radius: 60)],
+        id: const NodeId('l_nested'),
+      );
+      return _doc(
+        locals: [
+          _restore(_a, [_brush('c_r1', const [Vec2(300, 120), Vec2(640, 300)], radius: 80)]),
+          _own('l_own'),
+          _restore(_a, [_brush('c_r2', const [Vec2(100, 400), Vec2(500, 420)], radius: 50)], id: const NodeId('l_r2')),
+          _restore(_e, [_brush('c_r3', const [Vec2(650, 60), Vec2(720, 200)], radius: 40)], id: const NodeId('l_r3')),
+        ],
+        snapshots: {_a: _snapA(more: [nested]), _e: _snapE()},
+        sharpen: sharpen,
+      );
+    }
+
+    test('快照里的恢复历史画面引用更早的快照：生效；整幅 ≡ 快照的画面；tile ≡ 整层', () async {
+      final all = _doc(
+        locals: [_restore(_a, [_everywhere('c_all')])],
+        snapshots: nestedDoc().snapshots,
+      );
+      final got = await whole(all), want = await snapshotOf(all, _a);
+      expect(diff(got.$1, want.$1), 0);
+      // 嵌套的那一个确实生效
+      final flat = await whole(_doc(locals: all.locals));
+      expect(diff(got.$1, flat.$1), greaterThan(1000));
+
+      for (final sharpen in [0.0, 40.0]) {
+        final doc = nestedDoc(sharpen: sharpen);
+        final w = await whole(doc);
+        final t = await tiles(doc);
+        expect(tileDiff(w, DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0), t), 0);
+      }
+    });
+
+    test('同一次渲染里一个快照只建一个子执行状态（两个局部调整引用同一个、嵌套的引用同一个更早的）', () async {
+      final doc = nestedDoc();
+      final ex = DocRenderExecutor(shaders);
+      (await ex.render(request(doc, DocPurpose.viewport))).dispose();
+      expect(ex.debugSnapshotRuns, 2);
+      await tiles(doc, executor: ex);
+      expect(ex.debugSnapshotRuns, 4);
+    });
+  });
+
+  test('整图渲染只在蒙版不为 0 的外包上算快照的画面：与不裁时逐位相同，存下的区域比整层小', () async {
+    final doc = _doc(
+      locals: [
+        _own('l_own'),
+        _restore(_a, [_brush('c_r', const [Vec2(500, 300), Vec2(620, 380)], radius: 40)]),
+        _restore(_e, [_everywhere('c_all')], id: const NodeId('l_all'), amount: 0.3),
+      ],
+      snapshots: {_a: _snapA(), _e: _snapE()},
+      sharpen: 30,
+    );
+    DocRenderExecutor.debugHistoryCropCell = 1 << 20;
+    final uncropped = await whole(doc);
+    DocRenderExecutor.debugHistoryCropCell = 64;
+    final ex = DocRenderExecutor(shaders, cache: TileCache());
+    final cropped = await whole(doc, executor: ex);
+    expect(diff(cropped.$1, uncropped.$1), 0);
+    final regions = ex.cache!.sizesOf(CacheKind.snapshot);
+    expect(regions, hasLength(2));
+    final areas = [for (final r in regions) r.width * r.height]..sort();
+    expect(areas.last, _w * _h, reason: '蒙版恒为 1 的那一个要整层');
+    expect(areas.first, lessThan(_w * _h ~/ 4));
+    // 第二次：快照的画面从缓存取，子图不再跑
+    final before = Map.of(ex.debugNodeRuns);
+    final again = await whole(doc.copyWith(develop: doc.develop.copyWith(exposure: 0.1)), executor: ex);
+    expect(again.$2, _w);
+    expect(ex.debugRunsOf(DocNodeKind.historyApply) - (before[DocNodeKind.historyApply] ?? 0), 2);
+    expect(ex.debugRunsOf(DocNodeKind.geometryWarp), before[DocNodeKind.geometryWarp], reason: '当前的 warp 和子图的都命中');
+    expect(ex.debugRunsOf(DocNodeKind.develop) - (before[DocNodeKind.develop] ?? 0), 1, reason: '只有当前文档的调色');
+  });
+
+  group('执行器的其余入口', () {
+    final doc = _doc(
+      locals: [
+        _own('l_own'),
+        _restore(_a, [_brush('c_r', const [Vec2(250, 180), Vec2(560, 330)], radius: 70)]),
+        _own('l_after', x: 300),
+      ],
+      snapshots: {
+        _a: _snapA(more: [_restore(_e, [_everywhere('c_n')], id: const NodeId('l_nested'), amount: 0.5)]),
+        _e: _snapE(),
+      },
+      sharpen: 30,
+    );
+
+    test('蒙版显示（它自己的、排在它后面的局部调整的）、调色之后的图、清单、键', () async {
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.maskView, 0);
+      for (final local in [_restoreId, const NodeId('l_after')]) {
+        final ex = DocRenderExecutor(shaders, cache: TileCache());
+        final w = await whole(doc, purpose: DocPurpose.maskView, mask: local, executor: ex);
+        expect((w.$2, w.$3), (layer.bounds.width, layer.bounds.height));
+        expect(ex.debugRunsOf(DocNodeKind.historyApply), 0, reason: '蒙版显示只跑被显示的那个局部调整的蒙版');
+        expect(ex.debugSnapshotRuns, 0);
+        expect(ex.debugKeys(request(doc, DocPurpose.maskView, mask: local)), isNotEmpty);
+      }
+      final m = DocRenderExecutor.plan(doc, DocPurpose.viewport, outputLod: 0);
+      expect(m.nodes.where((n) => n.kind == DocNodeKind.historyApply), hasLength(1));
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      final ids = layer.tiles.toList();
+      final keys = await ex.tileKeys(request(doc, DocPurpose.viewport), ids);
+      final dbg = ex.debugKeys(request(doc, DocPurpose.viewport));
+      for (final id in ids) {
+        expect(keys[id], dbg['final:$id']);
+      }
+    });
+
+    test('预加载、备料、备源图、备覆盖率：都走得通，之后按 tile 渲染 ≡ 整层', () async {
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+      final ids = layer.tiles.toList();
+      final req = request(doc, DocPurpose.viewport);
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      await ex.prewarmSource(req, layer.bounds);
+      await ex.prewarmCoverage(req, ids, _restoreId);
+      final warmed = await ex.prewarmIntermediates(req, ids.take(4));
+      expect(warmed.rendered, greaterThan(0));
+      final ahead = DocRenderRequest(
+        document: doc,
+        purpose: DocPurpose.viewport,
+        source: source,
+        outputLod: 0,
+        prefetch: true,
+      );
+      expect(await ex.prefetchTiles(ahead, ids.skip(4).take(3)), 3);
+      final w = await whole(doc);
+      final t = await tiles(doc, executor: ex);
+      expect(tileDiff(w, layer, t), 0);
+    });
+
+    test('导出的路（按区域分批）：能完成，清单与视口的相同，像素 ≡ 视口的整层', () async {
+      final ex = DocRenderExecutor(shaders);
+      final view = await ex.render(request(doc, DocPurpose.viewport));
+      final wb = await _bytes(view.image);
+      final layer = TileRect(0, 0, view.image.width, view.image.height);
+      final blocks = [
+        TileRect(0, 0, 400, layer.bottom),
+        TileRect(400, 0, layer.right, 256),
+        TileRect(400, 256, layer.right, layer.bottom),
+      ];
+      var differing = 0;
+      final manifest = await DocRenderExecutor(shaders).renderRegions(
+        DocRenderRequest(document: doc, purpose: DocPurpose.export, source: source),
+        [for (final b in blocks) [b]],
+        (rect, img) async {
+          final bytes = await _bytes(img);
+          for (var y = 0; y < rect.height; y++) {
+            for (var x = 0; x < rect.width; x++) {
+              final i = (y * rect.width + x) * 4, j = ((rect.top + y) * layer.width + rect.left + x) * 4;
+              if (bytes[i] != wb[j] || bytes[i + 1] != wb[j + 1] || bytes[i + 2] != wb[j + 2]) differing++;
+            }
+          }
+        },
+      );
+      expect(manifest.sameGraphAs(view.manifest), isTrue);
+      expect(differing, 0);
+      view.dispose();
+    });
+  });
+}

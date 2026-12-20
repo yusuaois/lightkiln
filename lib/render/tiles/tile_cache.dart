@@ -37,6 +37,10 @@ enum CacheKind {
 
   /// 降噪后的底图在规范层的一块区域（按区域存，见 [TileCache.findRegion]）
   denoised,
+
+  /// 恢复历史画面用的快照的画面（快照的子文档截到局部调整之后）在输出层的一块区域（按区域存，见
+  /// [TileCache.findRegion]）
+  snapshot,
 }
 
 /// 淘汰的先后：数值小的先淘汰
@@ -533,7 +537,7 @@ final class TileCache {
     _bytes -= e.bytes;
     e.image.dispose();
     if (e.kind == CacheKind.coverage) _coverage.remove(e.key);
-    if (e.kind == CacheKind.denoised || e.kind == CacheKind.sourceLevel) _regions.remove(e.key);
+    if (_byRegion(e.kind)) _regions.remove(e.key);
   }
 
   /// 把总量降到 [bytes] 以下（内存紧张时由持有者调用）
@@ -854,7 +858,10 @@ final class TileCache {
   @visibleForTesting
   Set<(CacheKind, int)> get debugHeldEntries => {for (final s in _heldEntries.values) ...s};
 
-  // ── 逐像素的层（降噪后的底图）：按区域存，按「包住」查 ──
+  // ── 逐像素的层（降噪后的底图、源图的层、快照的画面）：按区域存，按「包住」查 ──
+
+  static bool _byRegion(CacheKind kind) =>
+      kind == CacheKind.denoised || kind == CacheKind.sourceLevel || kind == CacheKind.snapshot;
 
   /// 内容键为 [layerKey] 的层（整层是一个确定的函数，例如某份源图在某一层上降噪的结果）里包住 [need] 的一块：
   /// 图（调用方释放）和它在层里的矩形。没有时为 null
@@ -864,7 +871,7 @@ final class TileCache {
     TileRect need, {
     bool guest = false,
   }) {
-    assert(kind == CacheKind.denoised || kind == CacheKind.sourceLevel);
+    assert(_byRegion(kind));
     _RegionMeta? best;
     for (final m in _regions.values) {
       if (m.kind != kind || m.layerKey != layerKey || !m.rect.contains(need)) continue;
@@ -893,7 +900,7 @@ final class TileCache {
     CachePriority priority = CachePriority.normal,
     bool guest = false,
   }) {
-    assert(kind == CacheKind.denoised || kind == CacheKind.sourceLevel);
+    assert(_byRegion(kind));
     final ok = put(kind, key, image, priority: priority, guest: guest);
     if (!ok) return false;
     for (final m in _regions.values.toList()) {

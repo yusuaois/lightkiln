@@ -41,8 +41,6 @@ const int _lod = 5;
 /// 改了键也不变的字段（路径的前缀或后缀匹配）和原因。除了这里列出的和 renderIrrelevant，每个字段都必须进键。
 /// 列在这里的字段同样要过「键没变 ⇒ 像素没变」的渲染核对
 const _inert = <String, String>{
-  // H2「恢复历史画面」的局部调整还没有渲染节点（阶段 6 之后），整个局部调整不进图
-  'document.locals.2.': 'HistoryRestoreEffect 的局部调整不渲染（H2 在阶段 6 之后）',
   // 没有历史画笔引用的快照
   'document.snapshots.h_snap2.': '没有被任何历史画笔引用的快照',
   // H1 的历史画笔只用快照的降噪和修饰层；快照的键取的是整份快照的指纹（偏保守），这里只有局部调整不进
@@ -97,6 +95,7 @@ void main() {
   late ui.Image proxy;
 
   setUpAll(() async {
+    DocGraphBuilder.historyRestoreEnabled = true;
     shaders = await loadShaderRegistry();
     ex = DocRenderExecutor(shaders);
     proxy = await photoLikeSource(_pw, _ph);
@@ -104,6 +103,7 @@ void main() {
     TileLayer.debugSingleTileMaxEdge = 40;
   });
   tearDownAll(() {
+    DocGraphBuilder.historyRestoreEnabled = false;
     TileLayer.debugTileEdge = null;
     TileLayer.debugSingleTileMaxEdge = null;
     proxy.dispose();

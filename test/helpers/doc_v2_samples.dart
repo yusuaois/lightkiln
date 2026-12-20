@@ -124,6 +124,97 @@ RasterComponent halfRaster(String id, SourceInfo src, {int w = 64, int h = 48}) 
   );
 }
 
+/// 带恢复历史画面的样例文档（宽 [w]、高 [h]）：
+/// - `restore`：几何不是恒等（旋转、拉直、裁剪）；快照的调色、降噪、修饰层、局部调整都与当前文档不同；恢复历史
+///   画面排在两个参数局部调整中间，蒙版是画笔减去一条线性渐变；当前文档带锐化；
+/// - `nested`：两层嵌套——当前文档恢复 `h_r2`，它里面的恢复历史画面引用更早的 `h_r1`，`h_r1` 里的又引用最早的
+///   `h_r0`；另有一个局部调整直接引用 `h_r1`（同一个快照两处用）。几何带透视
+Map<String, EditDocument> historyRestoreDocs(int w, int h) {
+  final src = sourceOf(w, h);
+  final cx = w / 2, cy = h / 2;
+  BrushComponent brush(String id, List<Vec2> pts, {double radius = 50, double hardness = 0.6}) => BrushComponent(
+    id: NodeId(id),
+    strokes: [strokeOf('s_$id', pts, radius: radius, hardness: hardness)],
+  );
+  LocalAdjustment restore(String id, String snapshot, List<MaskComponent> comps, {double amount = 1}) =>
+      LocalAdjustment(id: NodeId(id), amount: amount, components: comps, effect: HistoryRestoreEffect(NodeId(snapshot)));
+  HistorySnapshot snap(int day, DevelopParams develop, {RetouchStack retouch = RetouchStack.empty, List<LocalAdjustment> locals = const []}) =>
+      HistorySnapshot(
+        label: 'd$day',
+        at: DateTime.utc(2026, 11, day),
+        fromRevision: day,
+        develop: develop,
+        retouch: retouch,
+        locals: locals,
+      );
+  final cloned = EditDocument(source: src)
+      .appendRetouchStroke(
+        RetouchStroke(
+          stroke: strokeOf('s_hr_clone', [Vec2(cx - 80, cy - 40), Vec2(cx + 10, cy - 10)], radius: 30, hardness: 0.7),
+          toolId: 'clone',
+          toolVersion: 1,
+          data: OffsetToolData(Vec2(cx * 0.4, cy * 0.2)),
+        ),
+        newLayerId: const NodeId('r_hr'),
+      )
+      .retouch;
+  final r0 = snap(1, const DevelopParams(exposure: -1.2, saturation: -40));
+  final r1 = snap(
+    2,
+    const DevelopParams(exposure: 0.9, contrast: 20, denoiseLuma: 40, sharpenAmount: 50),
+    retouch: cloned,
+    locals: [
+      localOf('l_r1_own', [brush('c_r1_own', [Vec2(cx - 160, cy + 40), Vec2(cx + 150, cy + 10)])], {'exposure': -1.0}),
+      restore('l_r1_n', 'h_r0', [brush('c_r1_n', [Vec2(cx + 40, cy - 110), Vec2(cx + 120, cy + 90)], radius: 45)]),
+    ],
+  );
+  final r2 = snap(
+    3,
+    const DevelopParams(temperature: 7500, shadows: 30),
+    locals: [
+      restore('l_r2_n', 'h_r1', [brush('c_r2_n', [Vec2(cx - 120, cy - 60), Vec2(cx + 160, cy + 60)], radius: 70)]),
+      localOf('l_r2_own', [brush('c_r2_own', [Vec2(cx - 200, cy), Vec2(cx - 60, cy + 90)], radius: 35)], {'saturation': 40}),
+    ],
+  );
+  final own = localOf('l_hr_a', [brush('c_hr_a', [Vec2(cx - 220, cy - 100), Vec2(cx - 20, cy - 70)], radius: 45)], {'exposure': 0.8});
+  final after = localOf('l_hr_c', [brush('c_hr_c', [Vec2(cx + 20, cy + 20), Vec2(cx + 200, cy + 100)], radius: 40)], {'contrast': 40});
+  return {
+    'restore': EditDocument(
+      source: src,
+      develop: const DevelopParams(exposure: -0.3, saturation: 20, sharpenAmount: 40),
+      geometry: const DocumentGeometry(
+        orient: OrientGeometry(quarterTurns: 1, straighten: 3),
+        crop: CropBox(x: 0.1037, y: 0.0731, width: 0.8, height: 0.82),
+      ),
+      locals: [
+        own,
+        restore('l_hr', 'h_r1', [
+          brush('c_hr', [Vec2(cx - 150, cy - 30), Vec2(cx + 30, cy + 50), Vec2(cx + 170, cy - 20)], radius: 60),
+          LinearGradientComponent(
+            id: const NodeId('c_hr_g'),
+            op: MaskOp.subtract,
+            start: Vec2(cx + 60, cy),
+            end: Vec2(cx + 200, cy + 40),
+          ),
+        ]),
+        after,
+      ],
+      snapshots: {const NodeId('h_r0'): r0, const NodeId('h_r1'): r1},
+    ),
+    'nested': EditDocument(
+      source: src,
+      develop: const DevelopParams(exposure: 0.2, contrast: 10),
+      geometry: const DocumentGeometry(perspective: PerspectiveParams(topLeftX: 0.06, topRightX: -0.06)),
+      locals: [
+        restore('l_hn', 'h_r2', [brush('c_hn', [Vec2(cx - 180, cy - 20), Vec2(cx + 180, cy + 30)], radius: 90)]),
+        own,
+        restore('l_hn1', 'h_r1', [brush('c_hn1', [Vec2(cx - 60, cy + 110), Vec2(cx + 140, cy + 120)], radius: 30)], amount: 0.6),
+      ],
+      snapshots: {const NodeId('h_r0'): r0, const NodeId('h_r1'): r1, const NodeId('h_r2'): r2},
+    ),
+  };
+}
+
 /// 一系列文档：名字 → 文档。[w]×[h] 是源图尺寸
 Map<String, EditDocument> sampleDocs(int w, int h) {
   final src = sourceOf(w, h);

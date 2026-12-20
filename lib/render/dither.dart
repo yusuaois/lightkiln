@@ -45,7 +45,7 @@ abstract final class DitherSalt {
   static const double warp = 3;
   static const double develop = 4;
 
-  /// 第 [index] 个生效的局部调整（渲染图里 `LocalApply` 节点的次序）
+  /// 第 [index] 个生效的局部调整（渲染图里 `LocalApply` / `HistoryApply` 节点合在一起的次序）
   static double local(int index) => 16.0 + index;
 }
 

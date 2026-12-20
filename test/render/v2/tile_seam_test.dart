@@ -195,6 +195,20 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
 
+    // 恢复历史画面：快照的画面由它的子文档在各个 tile 上算（几何不是恒等、快照的修饰和降噪与当前不同、排在局部
+    // 调整中间、两层嵌套）
+    final restoring = historyRestoreDocs(_w, _h);
+    for (final name in restoring.keys) {
+      test('恢复历史画面：$name', () async {
+        DocGraphBuilder.historyRestoreEnabled = true;
+        addTearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
+        expect(DocGraphBuilder.build(restoring[name]!).nodes.whereType<HistoryApplyNode>(), isNotEmpty);
+        for (final k in [0, 1]) {
+          await expectIdentical(name, restoring[name]!, k);
+        }
+      }, timeout: const Timeout(Duration(minutes: 10)));
+    }
+
     test('只渲染一部分 tile、倒着渲染：每个 tile 的结果与别的 tile 无关', () async {
       final doc = docs['everything']!;
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);

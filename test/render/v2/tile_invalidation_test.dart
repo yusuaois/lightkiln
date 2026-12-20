@@ -27,6 +27,7 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/retouch_tools.dart';
+import 'package:e4pix/core/registry/spot_heal_edits.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
@@ -475,4 +476,96 @@ void main() {
     final cleared = await step(ex, '清空之后', base, lod: 1);
     expect(cleared.runs[DocNodeKind.geometryWarp], n);
   }, timeout: const Timeout(Duration(minutes: 10)));
+  // 恢复历史画面：快照的画面按区域存在缓存里，键按内容
+  group('恢复历史画面', () {
+    const snapId = NodeId('h_s'), spotId = NodeId('s_inv_spot'), local = NodeId('l_h');
+    setUp(() => DocGraphBuilder.historyRestoreEnabled = true);
+    tearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
+
+    /// 当前文档只有调色和一个恢复历史画面（画笔盖住左半边的一部分）；快照有自己的调色、一个参数局部调整和一笔
+    /// 还没有源点的污点修复
+    EditDocument doc() {
+      final src = sourceOf(kW, kH);
+      final spot = RetouchStroke(
+        stroke: strokeOf(spotId.value, [const Vec2(180, 200)], radius: 10),
+        toolId: 'spotHeal',
+        toolVersion: 1,
+        data: SpotHealData.pending,
+      );
+      BrushComponent brush(String id, List<Vec2> pts, double radius) =>
+          BrushComponent(id: NodeId(id), strokes: [strokeOf('s_$id', pts, radius: radius)]);
+      return EditDocument(
+        source: src,
+        develop: const DevelopParams(exposure: 0.3),
+        locals: [
+          LocalAdjustment(
+            id: local,
+            components: [brush('c_h', const [Vec2(120, 150), Vec2(300, 330)], 70)],
+            effect: const HistoryRestoreEffect(snapId),
+          ),
+        ],
+        snapshots: {
+          snapId: HistorySnapshot(
+            label: 's',
+            at: DateTime.utc(2026, 3, 1),
+            fromRevision: 1,
+            develop: const DevelopParams(exposure: -0.8, contrast: 30),
+            retouch: EditDocument(source: src).appendRetouchStroke(spot, newLayerId: const NodeId('r_inv')).retouch,
+            locals: [localOf('l_s', [brush('c_s', const [Vec2(60, 260), Vec2(420, 240)], 50)], {'saturation': 60})],
+          ),
+        },
+      );
+    }
+
+    Set<TileId> restored(DocRenderExecutor ex, EditDocument d) => {
+      for (final id in DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0).tiles)
+        if (ex.debugKeys(req(d), tiles: [id]).containsKey('snap:${local.value}:$id')) id,
+    };
+
+    test('蒙版处处为 0 的 tile 不碰快照的子图；改当前的调色不重算快照的画面', () async {
+      final ex = cached();
+      final d = doc();
+      final all = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0).tiles.length;
+      final h = restored(ex, d).length;
+      expect(h, inExclusiveRange(0, all));
+      final first = await step(ex, '第一次', d);
+      expect(first.runs[DocNodeKind.historyApply], h);
+      expect(first.runs[DocNodeKind.geometryWarp], all, reason: '快照的修饰、降噪与当前相同：warp 的结果共用');
+      expect(first.runs[DocNodeKind.develop], all + h, reason: '快照的子图只在恢复到的 tile 上跑');
+      expect(ex.cache!.sizesOf(CacheKind.snapshot), hasLength(h));
+
+      final graded = await step(ex, '改当前的曝光', d.copyWith(develop: d.develop.copyWith(exposure: 0.9)));
+      expect(graded.runs[DocNodeKind.historyApply], h);
+      expect(graded.runs[DocNodeKind.geometryWarp], 0);
+      expect(graded.runs[DocNodeKind.develop], all, reason: '只有当前文档的调色');
+      expect(graded.runs[DocNodeKind.localApply], 0, reason: '快照里的局部调整没有重跑');
+      expect(graded.runs[DocNodeKind.coverageWarp], 0);
+      expect(ex.cache!.sizesOf(CacheKind.snapshot), hasLength(h));
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('快照里一笔污点修复写回：只重算它碰到的 tile', () async {
+      final ex = cached();
+      final d = doc();
+      final h = restored(ex, d);
+      final before = await step(ex, '写回之前', d);
+      final k0 = ex.debugKeys(req(d));
+      final written = d.withSpotHealOffset(spotId, const Vec2(90, 20));
+      expect(written.snapshots[snapId], isNot(same(d.snapshots[snapId])));
+      final k1 = ex.debugKeys(req(written));
+      final moved = {
+        for (final id in DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0).tiles)
+          if (k0['final:$id'] != k1['final:$id']) id,
+      };
+      expect(moved, isNotEmpty);
+      expect(h.containsAll(moved), isTrue);
+      expect(moved.length, lessThan(h.length), reason: '恢复到的 tile 里只有碰到那一笔的键变了');
+      expect(k0['snapLayer:${local.value}'], isNot(k1['snapLayer:${local.value}']), reason: '快照的画面整体换了内容');
+
+      final after = await step(ex, '写回之后', written);
+      expect(changed(before.tiles, after.tiles), moved, reason: '像素变了的 tile 就是键变了的');
+      expect(after.runs[DocNodeKind.historyApply], moved.length);
+      expect(after.runs[DocNodeKind.geometryWarp], moved.length, reason: '只有快照的子图在那几个 tile 上重算');
+      expect(after.runs[DocNodeKind.develop], 2 * moved.length, reason: '快照的调色，加上当前文档在这几个 tile 上的');
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  });
 }

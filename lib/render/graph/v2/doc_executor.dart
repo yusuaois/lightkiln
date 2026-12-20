@@ -441,6 +441,17 @@ class DocRenderExecutor {
 
   void _ran(DocNodeKind kind) => debugNodeRuns[kind] = (debugNodeRuns[kind] ?? 0) + 1;
 
+  /// 恢复历史画面：建过多少个快照的子执行状态（一次渲染里一个快照只建一个；测试用，只增不减）
+  @visibleForTesting
+  int debugSnapshotRuns = 0;
+
+  /// 测试：恢复历史画面在大矩形上按多大的格子找蒙版不为 0 的外包（[kHistoryCropCell]）。不改变像素
+  @visibleForTesting
+  static int? debugHistoryCropCell;
+
+  /// 恢复历史画面：边长超过两格的矩形（整图渲染、导出的块）只在蒙版可能不为 0 的那些格子的外包上算快照的画面
+  static const int kHistoryCropCell = kTileEdge;
+
   /// 降噪画过的规范层矩形（按区域降噪时不是整层；测试用，debug 下记最近 64 个）
   @visibleForTesting
   final List<TileRect> debugDenoiseRects = [];
@@ -746,7 +757,8 @@ class DocRenderExecutor {
   /// [apply] 把一笔放进 [document] 之后，这一笔开不了实时会话的原因；能开时为 null。这样的一笔涂抹中只出笔迹，
   /// 松手后照常渲染（[beginLive] 对它抛 [UnsupportedError]）：
   /// - 画进带边缘感知的画笔组件：新画的地方周围一圈的精修结果都要变，每帧的脏矩形不是这一笔的外包；
-  /// - 修饰笔画，而文档里有带边缘感知的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点
+  /// - 修饰笔画，而文档里有带边缘感知的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点；
+  /// - 文档里有生效的恢复历史画面（[DocGraphBuilder.localApplies]）：会话不备快照的画面，任何一笔都不开
   static String? liveUnsupported(EditDocument document, LiveStrokeApply apply) {
     const probeId = NodeId('s_live_probe');
     final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
@@ -755,6 +767,11 @@ class DocRenderExecutor {
 
   /// [probed]：放进探测笔画 [probeId] 之后的文档（放法把它接在组件 / 修饰层的末尾）
   static String? _liveUnsupportedIn(EditDocument probed, NodeId probeId) {
+    for (final l in probed.locals) {
+      if (!l.isPlaceholder && l.effect is HistoryRestoreEffect && DocGraphBuilder.localApplies(l, probed)) {
+        return '文档里有生效的恢复历史画面时不走实时会话';
+      }
+    }
     var refined = false;
     for (final l in probed.locals) {
       if (l.isPlaceholder) continue;
@@ -774,7 +791,10 @@ class DocRenderExecutor {
   }
 
   /// 画笔组件 [c] 的覆盖率在缓存里按它整理（[TileCache.markPainting]、`putCoverage` 的 lineage）
-  static int coverageLineage(BrushComponent c) => contentKey(['covLineage', c.id.value]);
+  /// [snapshot]：这个组件是哪个快照的子文档里的（恢复历史画面）。快照里的组件与当前文档里同 id 的那个笔画数可以
+  /// 不同，各按各的整理
+  static int coverageLineage(BrushComponent c, {NodeId? snapshot}) =>
+      contentKey(['covLineage', c.id.value, if (snapshot != null) snapshot.value]);
 
   /// 预加载（阶段 6 子步骤 h）：局部调整 [local] 的画笔组件在 [tiles] 合起来要读的那一块区域上的覆盖率，画好放进
   /// 缓存，并把这些组件记成「正在画的」（它们的覆盖率最后淘汰）。用户选中一个带画笔的局部调整时调用：之后在它
@@ -1321,15 +1341,21 @@ class DocRenderExecutor {
     }
 
     // 开始前检查图里所有节点的 shader：缺一个整次渲染失败，不跳过任何 pass
-    final missing = shaders.missing(p.graph.shadersFor(p.tap));
+    // 恢复历史画面引用的快照各有一个子执行状态（连同嵌套的）：它们的 shader 一起查
+    final subs = p.run.prepareSubRuns();
+    final missing = shaders.missing({...p.graph.shadersFor(p.tap), for (final s in subs) ...s._subShaders});
     if (missing.isNotEmpty) {
       p.run.disposeAll();
       throw ShaderNotReady(missing);
     }
     try {
-      // 调色用的纹理先装好：LUT 的装载序号要进键
+      // 调色用的纹理先装好：LUT 的装载序号要进键（快照的子文档各有各的调色）
       final develop = p.nodes.whereType<DocDevelopNode>().firstOrNull;
       if (develop != null) await p.run._developAssets(develop.params);
+      for (final s in subs) {
+        final d = s.nodes.whereType<DocDevelopNode>().firstOrNull;
+        if (d != null) await s._developAssets(d.params);
+      }
     } catch (_) {
       p.run.disposeAll();
       rethrow;
@@ -1386,7 +1412,7 @@ class DocRenderExecutor {
       cancelled: req.isCancelled,
       pause: req.pause,
       // 整张图里的（不是截断点之前的）：蒙版显示、developed 截断点的调色要与出效果时逐位相同
-      applyNodes: [for (final n in graph.nodes) if (n is LocalApplyNode) n],
+      applyNodes: _Run.localChainOf(graph.nodes),
       tap: tap,
     )..yieldAtSteps = req.prefetch || req.yielding;
     return _Prepared(graph, tap, nodes, k, canonFrame, run);
@@ -1395,7 +1421,9 @@ class DocRenderExecutor {
   /// 测试、字段审计用：不渲染、不碰 GPU，给出 [req] 下各个缓存条目的内容键——
   /// 每个 tile 的最终结果（`final:<tile>`）、`warp` 之后的图（`warped:<tile>`）、各个局部调整的蒙版的内容
   /// （`mask:<局部调整>:<tile>`：蒙版显示的结果按它存，出效果时它只是最终结果的键的一部分）、带纹理的组件在输出
-  /// 空间的覆盖率（`covO:<局部调整>:<组件>:<tile>`，只列这个 tile 上要用的：蒙版在这里处处为 0 的局部调整不执行）；
+  /// 空间的覆盖率（`covO:<局部调整>:<组件>:<tile>`，只列这个 tile 上要用的：蒙版在这里处处为 0 的局部调整不执行）、
+  /// 恢复历史画面读的快照的画面（`snap:<局部调整>:<tile>`，同样只列要用的；`snapLayer:<局部调整>` 是它在这一层上
+  /// 的整体内容，按区域存的条目属于它）；
   /// 规范空间的截断点只有 `final`。[tiles] 不给时是这一层的全部 tile。
   /// 还没有源点的污点修复不解析（它不进渲染图），LUT 的装载序号按 0 算
   @visibleForTesting
@@ -1415,6 +1443,10 @@ class DocRenderExecutor {
           if (n is MaskComposeNode) out['mask:${n.local.id.value}:$id'] = run.keys.maskKey(n, rect);
           if (n is CoverageWarpNode && (p.tap.kind == DocTapKind.mask || !run.maskIsZeroOn(n.local, rect))) {
             out['covO:${n.local.value}:${n.component.id.value}:$id'] = run.keys.covOKey(n.component, rect);
+          }
+          if (n is HistoryApplyNode && run._snapshotIds.contains(n.snapshotId) && !run.maskIsZeroOn(n.local.id, rect)) {
+            out['snap:${n.local.id.value}:$id'] = run.keys.snapshotKey(n.snapshotId, rect);
+            out['snapLayer:${n.local.id.value}'] = run.keys.snapshotLayerKey(n.snapshotId);
           }
         }
       }
@@ -1851,8 +1883,13 @@ final class _DocDerived {
         a.developDithers != b.developDithers ||
         a.refineGrid != b.refineGrid ||
         a.nodes.length != b.nodes.length ||
+        a.snapshotKeyers.length != b.snapshotKeyers.length ||
         !_samePlan(a.plan, b.plan)) {
       return false;
+    }
+    for (final e in a.snapshotKeyers.entries) {
+      final other = b.snapshotKeyers[e.key];
+      if (other == null || !_sameKeyer(e.value, other)) return false;
     }
     for (var i = 0; i < a.nodes.length; i++) {
       if (a.nodes[i].runtimeType != b.nodes[i].runtimeType) return false;
@@ -1896,15 +1933,21 @@ class _Run {
   /// 中间结果（`warp` 之后的图、蒙版、画笔覆盖率的区域）要不要放进缓存。预加载视口外的 tile 时不放
   /// （`DocRenderExecutor.prefetchTiles`）：只留最终的 tile（1 MB；连中间结果是它的五六倍，一圈 tile 就把看过的
   /// 内容挤出缓存了）。平移过去直接显示；之后在那里改参数时中间结果照常现算
-  bool storeIntermediates = true;
+  bool get storeIntermediates => (_outer ?? this)._storeIntermediates;
+  set storeIntermediates(bool v) => _storeIntermediates = v;
+  bool _storeIntermediates = true;
 
   /// 这次渲染光栅化出来的画笔覆盖率区域要不要放进缓存（[storeIntermediates] 关着时本来就不放）。
   /// `DocRenderExecutor.prewarmIntermediates` 关掉它
-  bool storeCoverage = true;
+  bool get storeCoverage => (_outer ?? this)._storeCoverage;
+  set storeCoverage(bool v) => _storeCoverage = v;
+  bool _storeCoverage = true;
 
   /// 这次渲染是预先备料（`DocRenderExecutor.prewarmIntermediates`）：往缓存里放、从缓存里取都按客人的规矩
   /// （`TileCache.put` / `get` 的 `guest`）
-  bool guest = false;
+  bool get guest => (_outer ?? this)._guest;
+  set guest(bool v) => _guest = v;
+  bool _guest = false;
 
   /// 光栅化出来的画笔覆盖率等 GPU 做完才放进缓存（`DocRenderExecutor.prewarmCoverage`：落笔之前的备料）。
   /// Impeller 上 pass 返回时命令只是提交了；实时会话按「缓存里有没有」判断备没备好，不等的话「备好」成立的那一刻
@@ -1914,7 +1957,9 @@ class _Run {
   /// **只在这一次自己画了不少笔（[kSettleMinStrokes]）时等**。等一次是一次读回，一帧上下、GPU 上还有别的活时更久；
   /// 连着画时每一笔之后的备料只补画那一笔，每次都等的话下一笔落下之前它做不完（手机上间隔 150 ms 连着画：落笔时
   /// 备好的笔 10 笔里 3 笔 → 0 笔）。按「GPU 上积压多不多」定也不行：刚松手时晋升、补齐的活本来就积着
-  bool settleStored = false;
+  bool get settleStored => (_outer ?? this)._settleStored;
+  set settleStored(bool v) => _settleStored = v;
+  bool _settleStored = false;
 
   /// [settleStored]：上一次等过之后这个执行状态光栅化了多少笔；达到这么多才等
   int _drawnSinceSettle = 0;
@@ -1922,11 +1967,31 @@ class _Run {
 
   /// 输出空间的 pass 不等提交（`rasterizePass` 的 `deferred`）：实时会话每帧执行节点用的那个执行状态
   /// （[LiveSession]）。这样的执行状态不往缓存里放东西（[storeIntermediates] 关着）
-  bool deferPasses = false;
+  bool get deferPasses => (_outer ?? this)._deferPasses;
+  set deferPasses(bool v) => _deferPasses = v;
+  bool _deferPasses = false;
 
-  /// 整张渲染图里的 `LocalApply` 节点，按顺序。一个节点的下标是它量化时抖动的盐；调色和它们这一串里最后一个
-  /// pass 不抖动（`dither.dart`）
-  final List<LocalApplyNode> applyNodes;
+  /// 整张渲染图里局部调整的效果节点（`LocalApply`、`HistoryApply`），按顺序。一个节点的下标是它量化时抖动的盐；
+  /// 调色和它们这一串里最后一个 pass 不抖动（`dither.dart`）
+  final List<DocNode> applyNodes;
+
+  static List<DocNode> localChainOf(List<DocNode> nodes) => [
+    for (final n in nodes)
+      if (n is LocalApplyNode || n is HistoryApplyNode) n,
+  ];
+
+  /// 恢复历史画面：这个执行状态算的是哪个快照的子文档（在 [_outer] 那次渲染里）；一次渲染自己的执行状态为 null
+  final NodeId? snapshotOf;
+
+  /// 这次渲染最外层的执行状态；自己就是时为 null。子执行状态与它是同一次请求：源图、规范层、输出层、缓存、档、
+  /// 取消、让路都是它的，检查点也在它那里（[step]）
+  final _Run? _outer;
+
+  /// 各个快照的子执行状态（按快照 id；嵌套的也记在最外层上，一个快照只建一个）
+  final _subs = <NodeId, _Run>{};
+
+  /// 子执行状态：它的图要用的 shader
+  Set<ShaderId> _subShaders = const {};
 
   /// [nodes] 是这份文档的图在哪个截断点之前的节点（不给时 [keys] 不与别的渲染共用）
   final DocTap? tap;
@@ -1954,7 +2019,10 @@ class _Run {
     this.pause,
     this.applyNodes = const [],
     this.tap,
-  }) : pixels = source.pixels {
+    this.snapshotOf,
+    _Run? outer,
+  }) : pixels = source.pixels,
+       _outer = outer {
     pixels?.retain();
     DocRenderExecutor.debugLiveRuns++;
   }
@@ -1992,6 +2060,8 @@ class _Run {
   /// 检查点（节点之间、tile 之间、块之间）：取消了就抛；有优先级更高的渲染在进行时在这里等它们结束
   /// （`DocRenderRequest.pause`），醒来再查一次取消
   Future<void> step() async {
+    final outer = _outer;
+    if (outer != null) return outer.step();
     // 预加载：每个检查点让出一次事件循环（不只是微任务）——等着的输入、帧、可见的渲染的回调先走，再看自己是不是
     // 已经过时。不让的话，从一个 pass 返回到提交下一个 pass 之间的准备工作（规划、算键、录笔画）接连占着界面线程，
     // 这时平移回看过的地方，本来 20 ms 能补上的 tile 要多等一两帧
@@ -2206,6 +2276,7 @@ class _Run {
         salt: salt,
         developDithers: developDithers,
         refineGrid: edgeRefineGridFor(_canonLevel ?? 0),
+        snapshotKeyers: {for (final id in _snapshotIds) id: subRun(id).keys},
       );
     }
 
@@ -2228,8 +2299,186 @@ class _Run {
       _canonLevel,
       nodes.length,
       retouchPieceLimits,
+      _subsKey,
     ), build);
   }();
+
+  // ── 恢复历史画面：快照的子执行状态 ──
+
+  /// 这次渲染执行、算键时会碰到的快照（[nodes] 里的 `HistoryApply`）。截断点在局部调整之前（调色之后的图、
+  /// 蒙版显示）时不碰
+  late final Set<NodeId> _snapshotIds = () {
+    final t = tap?.kind;
+    if (t != null && t != DocTapKind.localsApplied && t != DocTapKind.full) return const <NodeId>{};
+    return {
+      for (final n in nodes)
+        if (n is HistoryApplyNode) n.snapshotId,
+    };
+  }();
+
+  /// 文档之外决定各个子执行状态的键的东西（它们的 LUT 装载序号、节点数，连同嵌套的）
+  late final int _subsKey = _snapshotIds.isEmpty
+      ? 0
+      : contentKey([
+          for (final id in _snapshotIds)
+            () {
+              final s = subRun(id);
+              return [id.value, s._devAssets?.lutSerialA ?? 0, s._devAssets?.lutSerialB ?? 0, s.nodes.length, s._subsKey];
+            }(),
+        ]);
+
+  /// 快照 [id] 的子执行状态：它的子文档（`snapshotDocumentWithLocals`，在最外层渲染的那份文档上取）的图截到局部
+  /// 调整之后，别的都与这次渲染相同。记在最外层上，这次渲染里只建一个
+  _Run subRun(NodeId id) {
+    final root = _outer ?? this;
+    final hit = root._subs[id];
+    if (hit != null) return hit;
+    final sub = root.doc.snapshotDocumentWithLocals(id) ?? (throw StateError('快照 ${id.value} 不能渲染'));
+    final graph = DocGraphBuilder.build(sub);
+    ex.debugSnapshotRuns++;
+    return root._subs[id] =
+        _Run(
+            ex,
+            sub,
+            root.chain,
+            root.source,
+            root.canonFrame,
+            root.k,
+            root.supersample,
+            graph.nodesFor(DocTap.localsApplied),
+            cache: root.cache,
+            batched: root.batched,
+            priority: root.priority,
+            transient: root.transient,
+            cancelled: root.cancelled,
+            pause: root.pause,
+            applyNodes: localChainOf(graph.nodes),
+            tap: DocTap.localsApplied,
+            snapshotOf: id,
+            outer: root,
+          )
+          .._subShaders = graph.shadersFor(DocTap.localsApplied);
+  }
+
+  /// 这次渲染要用的子执行状态都建好（连同嵌套的），返回它们。在最外层上调
+  List<_Run> prepareSubRuns() {
+    assert(_outer == null);
+    void walk(_Run r) {
+      for (final id in r._snapshotIds) {
+        if (!_subs.containsKey(id)) walk(subRun(id));
+      }
+    }
+
+    walk(this);
+    return _subs.values.toList();
+  }
+
+  /// 这个子执行状态在输出矩形 [rect] 上的结果（快照的画面在那里的内容），与整层渲染在那里的像素逐位相同。
+  /// 与按 tile 渲染一个矩形是同一条路，用完就放掉只属于这个矩形的中间结果
+  Future<ui.Image> renderOwnRect(TileRect rect) async {
+    assert(_outer != null);
+    final t = tap!, layer = _outputLayer;
+    try {
+      planRects(nodes, t, [rect], layer);
+      await prepareCanonRegion(nodes, rectsNeedingCanon(nodes, [rect], layer), layer);
+      return await _runRect(nodes, t, rect, layer);
+    } finally {
+      endBatch();
+    }
+  }
+
+  /// 快照 [id] 的画面在输出矩形 [need] 上的图（归调用方）：先在缓存里找这一层包住它的一块（[CacheKind.snapshot]，
+  /// 按区域存，条目属于哪一层由子图在这一层上的整体内容定），没有就让子执行状态在这个矩形上算，再按区域存
+  Future<ui.Image> _snapshotLayer(NodeId id, TileRect need) async {
+    final sub = subRun(id);
+    final layerKey = checkpoints ? keys.snapshotLayerKey(id) : 0;
+    if (checkpoints) {
+      final found = cache!.findRegion(CacheKind.snapshot, layerKey, need, guest: guest);
+      if (found != null) {
+        if (found.rect == need) return found.image;
+        try {
+          return await cropRegion(found.image, found.rect, need, deferred: deferPasses);
+        } finally {
+          found.image.dispose();
+        }
+      }
+    }
+    var img = await sub.renderOwnRect(need);
+    if (checkpoints && storeIntermediates) {
+      img = await detachImage(img);
+      final key = contentKey(['snapshotRegion', layerKey, need.left, need.top, need.right, need.bottom]);
+      cache!.putRegion(CacheKind.snapshot, key, layerKey, need, img.clone(), priority: priority, guest: guest);
+    }
+    return img;
+  }
+
+  /// 局部调整 [local] 的蒙版在 [rect] 上可能不为 0 的范围（[rect] 之内）：边长不超过两格的矩形就是它自己；更大的
+  /// （整图渲染、导出的块）按格子问 [maskIsZeroOn]，取不为 0 的格子的外包。每一格都处处为 0 时为 null
+  TileRect? _historyBounds(NodeId local, TileRect rect) {
+    final cell = DocRenderExecutor.debugHistoryCropCell ?? DocRenderExecutor.kHistoryCropCell;
+    if (rect.width <= 2 * cell && rect.height <= 2 * cell) return rect;
+    TileRect? bounds;
+    for (var y = rect.top - rect.top % cell; y < rect.bottom; y += cell) {
+      for (var x = rect.left - rect.left % cell; x < rect.right; x += cell) {
+        final c = TileRect(x, y, x + cell, y + cell).intersect(rect);
+        if (maskIsZeroOn(local, c)) continue;
+        bounds = bounds == null ? c : bounds.expandToInclude(c);
+      }
+    }
+    return bounds;
+  }
+
+  /// 恢复历史画面：`history_apply` 一个 pass，蒙版 [mask] 的组件当场折叠（与 [_apply] 相同）。快照的画面只在蒙版
+  /// 可能不为 0 的范围上取（[_historyBounds]）：范围之外蒙版恰好是 0，shader 在那里原样输出输入、不读快照。
+  /// [index]、[dither] 同 [_apply]
+  Future<ui.Image> _historyApply(
+    HistoryApplyNode n,
+    MaskComposeNode mask,
+    TileRect rect,
+    ui.Image input,
+    ui.Image? developed,
+    Map<CoverageWarpNode, ui.Image> covO, {
+    required int index,
+    bool dither = true,
+  }) async {
+    final need = _historyBounds(n.local.id, rect);
+    if (need == null) return input;
+    ex._ran(n.kind);
+    var snap = await _snapshotLayer(n.snapshotId, need);
+    try {
+      if (need != rect) {
+        final placed = await assembleRegion(rect, [(snap, need)], deferred: deferPasses);
+        snap.dispose();
+        snap = placed;
+      }
+      final fold = await _foldItems(mask, rect, input, developed, covO);
+      try {
+        final u = NamedUniforms.of(shaders, ShaderId.historyApply);
+        u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
+        bindMaskFold(
+          u,
+          items: fold.items,
+          rect: rect,
+          lodScale: lodScale,
+          amount: mask.local.amount,
+          invert: mask.local.invert,
+          placeholder: input,
+          developed: developed,
+        );
+        bindDither(u, DitherSalt.local(index), originX: rect.left, originY: rect.top, enabled: dither);
+        u.sampler('uInput', input);
+        u.sampler('uSnapshot', snap);
+        u.debugExpectAll(shaderUniformNames[ShaderId.historyApply]!);
+        return await passToImage(u, input.width, input.height, deferred: deferPasses);
+      } finally {
+        for (final img in fold.owned) {
+          img.dispose();
+        }
+      }
+    } finally {
+      snap.dispose();
+    }
+  }
 
   /// 规范空间的结果：整层（[prepareCanon]），或者层里 [_canonRect] 那一块（[prepareCanonRegion]）
   ui.Image? _canon;
@@ -2289,8 +2538,11 @@ class _Run {
     _ => null,
   };
 
-  /// [n] 属于哪个局部调整（蒙版的节点和它的 `LocalApply`）；别的节点为 null
-  static NodeId? _localOf(DocNode n) => n is LocalApplyNode ? n.local.id : _maskLocalOf(n);
+  /// [n] 属于哪个局部调整（蒙版的节点和它的 `LocalApply` / `HistoryApply`）；别的节点为 null
+  static NodeId? _localOf(DocNode n) => switch (n) {
+    LocalApplyNode(:final local) || HistoryApplyNode(:final local) => local.id,
+    _ => _maskLocalOf(n),
+  };
 
   /// 修饰层及之前的节点（源图、降噪、修饰段）的个数
   static int _retouchPrefix(List<DocNode> nodes) {
@@ -2728,6 +2980,10 @@ class _Run {
       if (!_held) DocRenderExecutor.debugLiveRuns--;
     }
     linkStored();
+    for (final s in _subs.values) {
+      s.disposeAll();
+    }
+    _subs.clear();
     if (!_pixelsReleased) {
       _pixelsReleased = true;
       pixels?.release();
@@ -4284,7 +4540,7 @@ class _Run {
     final now = _strokesIn(c, need);
     // 缓存按组件整理覆盖率的块（版本数、被包住的小块、是不是正在画的组件）：组件的身份和它现在的笔画数，
     // 都不进内容键
-    final who = (lineage: DocRenderExecutor.coverageLineage(c), total: c.strokes.length);
+    final who = (lineage: DocRenderExecutor.coverageLineage(c, snapshot: snapshotOf), total: c.strokes.length);
     final result = checkpoints ? await _coverageFromCache(now, need, who) : null;
     final ({ui.Image image, TileRect rect}) out;
     if (result != null) {
@@ -4927,8 +5183,20 @@ class _RectRun {
           ),
         );
       case HistoryApplyNode():
-        // 只在 DocGraphBuilder.historyRestoreEnabled 打开时进图
-        throw StateError('恢复历史画面的节点还没有执行路径：$n');
+        // 蒙版的组件在这个 pass 里当场折叠；快照的画面由它的子执行状态在这个矩形上算，或从缓存取
+        final index = run.applyNodes.indexOf(n);
+        _setImage(
+          await run._historyApply(
+            n,
+            _compose[n.local.id]!,
+            rect,
+            image!,
+            developed,
+            covO,
+            index: index,
+            dither: run.applyDithers(index),
+          ),
+        );
       case DocSharpenNode():
         // 读 [rect]（带 halo），只画 [outRect]
         run.ex._ran(n.kind);

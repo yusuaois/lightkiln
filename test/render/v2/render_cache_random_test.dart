@@ -26,6 +26,7 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/retouch_tools.dart';
+import 'package:e4pix/core/registry/spot_heal_edits.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
@@ -244,6 +245,114 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
+
+  // 恢复历史画面：新建 / 删掉、换快照、改当前的调色、往它的画笔里加一笔、快照里一笔污点修复写回、撤销重做，
+  // 拖动途中和正式的渲染交替——每一步带缓存的渲染（tile 和整层）≡ 冷渲染
+  group('恢复历史画面', () {
+    const hr = NodeId('l_hr'), spotId = NodeId('s_hr_spot');
+    setUp(() => DocGraphBuilder.historyRestoreEnabled = true);
+    tearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
+
+    EditDocument first() {
+      final d = historyRestoreDocs(_w, _h)['restore']!;
+      const id = NodeId('h_r1');
+      final snap = d.snapshots[id]! as HistorySnapshot;
+      final spot = RetouchStroke(
+        stroke: strokeOf(spotId.value, [const Vec2(_w / 2 + 20, _h / 2 + 10)], radius: 9),
+        toolId: 'spotHeal',
+        toolVersion: 1,
+        data: SpotHealData.pending,
+      );
+      final retouch = EditDocument(source: d.source, retouch: snap.retouch).appendRetouchStroke(spot).retouch;
+      return d.copyWith(snapshots: {...d.snapshots, id: snap.withRetouch(retouch)});
+    }
+
+    for (final seed in [1, 2, 3]) {
+      test('随机编辑序列（种子 $seed）：带缓存的渲染 ≡ 冷渲染', () async {
+        final rnd = math.Random(seed);
+        final cache = TileCache();
+        final warm = DocRenderExecutor(shaders, cache: cache);
+        final history = [first()];
+        var at = 0;
+        final removed = <LocalAdjustment>[];
+        var strokes = 0;
+        for (var step = 0; step < 24; step++) {
+          var d = history[at];
+          final op = rnd.nextInt(7);
+          final i = d.locals.indexWhere((l) => l.id == hr);
+          EditDocument mapHr(LocalAdjustment Function(LocalAdjustment l) f) =>
+              d.copyWith(locals: [for (final l in d.locals) l.id == hr ? f(l) : l]);
+          switch (op) {
+            case 0: // 删掉 / 放回（排在中间）
+              if (i >= 0) {
+                removed.add(d.locals[i]);
+                d = d.copyWith(locals: [...d.locals]..removeAt(i));
+              } else if (removed.isNotEmpty) {
+                d = d.copyWith(locals: [...d.locals]..insert(1, removed.removeLast()));
+              }
+            case 1: // 换快照
+              if (i >= 0) {
+                final cur = (d.locals[i].effect as HistoryRestoreEffect).snapshotId.value;
+                d = mapHr((l) => l.copyWith(effect: HistoryRestoreEffect(NodeId(cur == 'h_r1' ? 'h_r0' : 'h_r1'))));
+              }
+            case 2: // 改当前的调色
+              d = d.copyWith(develop: d.develop.copyWith(exposure: rnd.nextDouble() * 2 - 1));
+            case 3: // 往它的画笔里加一笔
+              if (i >= 0) {
+                final p = Vec2(rnd.nextDouble() * _w, rnd.nextDouble() * _h);
+                final stroke = strokeOf('s_hr_x${strokes++}', [p, p + const Vec2(40, 25)], radius: 20 + rnd.nextDouble() * 30);
+                d = mapHr((l) {
+                  final b = l.components.first as BrushComponent;
+                  return l.copyWith(components: [b.copyWith(strokes: [...b.strokes, stroke]), ...l.components.skip(1)]);
+                });
+              }
+            case 4: // 快照里那一笔污点修复写回（只有第一次有东西可写）
+              d = d.withSpotHealOffset(spotId, const Vec2(60, -30));
+            case 5: // 撤销
+              if (at > 0) at--;
+              d = history[at];
+            case 6: // 重做
+              if (at < history.length - 1) at++;
+              d = history[at];
+          }
+          if (!identical(d, history[at])) {
+            history
+              ..removeRange(at + 1, history.length)
+              ..add(d);
+            at = history.length - 1;
+          }
+          final transient = rnd.nextInt(4) == 0;
+          DocRenderRequest req(DocPurpose purpose, int lod) =>
+              DocRenderRequest(document: d, purpose: purpose, source: source, outputLod: lod, transient: transient);
+          final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+          final ids = [for (final t in layer.tiles) if (rnd.nextInt(3) > 0) t];
+          Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor ex) async {
+            final out = <TileId, Uint8List>{};
+            final images = <TileId, ui.Image>{};
+            await ex.renderTiles(req(DocPurpose.viewport, 0), ids, (id, img) => images[id] = img);
+            for (final e in images.entries) {
+              out[e.key] = await _pixels(e.value);
+              e.value.dispose();
+            }
+            return out;
+          }
+
+          final a = await tiles(warm), b = await tiles(DocRenderExecutor(shaders));
+          expect(a.keys.toSet(), b.keys.toSet());
+          for (final id in ids) {
+            expect(a[id], b[id], reason: '种子 $seed 第 $step 步（操作 $op，transient $transient）tile $id');
+          }
+          final wa = await warm.render(req(DocPurpose.viewport, 1));
+          final wb = await DocRenderExecutor(shaders).render(req(DocPurpose.viewport, 1));
+          expect(await _pixels(wa.image), await _pixels(wb.image), reason: '种子 $seed 第 $step 步（操作 $op）整层');
+          wa.dispose();
+          wb.dispose();
+        }
+        expect(cache.sizesOf(CacheKind.snapshot), isNotEmpty);
+        cache.clear();
+      }, timeout: const Timeout(Duration(minutes: 10)));
+    }
+  });
 
   // ── 影响像素、却不在键里的请求属性（阶段 6 审查的收尾，第 4 项）──
   //

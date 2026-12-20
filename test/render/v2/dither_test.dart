@@ -665,6 +665,72 @@ void main() {
     });
   });
 
+  test('⑦ 恢复历史画面在局部调整的链里：有它调色就抖动；它后面还有局部调整时自己抖动，是最后一个时不抖动；盐按链里的下标', () async {
+    DocGraphBuilder.historyRestoreEnabled = true;
+    addTearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
+    const w = 256, h = 192;
+    final image = await photoLikeSource(w, h);
+    addTearDown(image.dispose);
+    final source = CanonicalSource(image, sourceOf(w, h));
+    const snapId = NodeId('h_d');
+    // 蒙版处处为 0（渐变在画面右边之外）、处处为 1（在左边之外）的组件
+    LinearGradientComponent zero(String id) =>
+        LinearGradientComponent(id: NodeId(id), start: const Vec2(w + 4000.0, 0), end: const Vec2(w + 5000.0, 0));
+    LinearGradientComponent one(String id) =>
+        LinearGradientComponent(id: NodeId(id), start: const Vec2(-600, 0), end: const Vec2(-300, 0));
+    LocalAdjustment far(String id) => localOf(id, [zero('c_$id')], {'exposure': 0.5});
+    LocalAdjustment restore(String id, MaskComponent c, {double amount = 1}) =>
+        LocalAdjustment(id: NodeId(id), amount: amount, components: [c], effect: const HistoryRestoreEffect(snapId));
+    EditDocument doc(List<LocalAdjustment> locals) => EditDocument(
+      source: sourceOf(w, h),
+      develop: const DevelopParams(exposure: 0.37),
+      locals: locals,
+      snapshots: {
+        snapId: HistorySnapshot(
+          label: 'd',
+          at: DateTime.utc(2026, 2, 1),
+          fromRevision: 1,
+          develop: const DevelopParams(exposure: 1.1, saturation: 30),
+        ),
+      },
+    );
+
+    // 调色带抖动的输出：后面有一个不改像素的参数局部调整
+    final developed = (await whole(doc([far('l_f')]), source)).$1;
+    expect(developed, isNot((await whole(doc(const []), source)).$1), reason: '调色不是最后一个 pass 时抖动');
+    expect((await whole(doc([restore('l_h', zero('c_z'))]), source)).$1, developed, reason: '链里只有恢复历史画面时调色同样抖动');
+
+    final sub = doc(const []).snapshotDocumentWithLocals(snapId)!;
+    final r = await DocRenderExecutor(shaders).render(request(sub, source, purpose: DocPurpose.historyRestoreSource));
+    final snap = await _bytes(r.image);
+    r.dispose();
+
+    /// 离没有取整的 mix(调色的输出, 快照, 0.3) 最远多少级
+    double worst(Uint8List out) {
+      var m = 0.0;
+      for (var i = 0; i < out.length; i += 4) {
+        for (var c = 0; c < 3; c++) {
+          m = math.max(m, (out[i + c] - (0.7 * developed[i + c] + 0.3 * snap[i + c])).abs());
+        }
+      }
+      return m;
+    }
+
+    final last = (await whole(doc([restore('l_h', one('c_o'), amount: 0.3)]), source)).$1;
+    expect(worst(last), lessThanOrEqualTo(0.5 + 0.13), reason: '最后一个 pass 不抖动：就是四舍五入');
+    final mid = (await whole(doc([restore('l_h', one('c_o'), amount: 0.3), far('l_f')]), source)).$1;
+    expect(worst(mid), inExclusiveRange(0.5 + 0.13, 1.0), reason: '后面还有局部调整：带抖动');
+    final second = (await whole(doc([far('l_f0'), restore('l_h', one('c_o'), amount: 0.3), far('l_f')]), source)).$1;
+    expect(worst(second), inExclusiveRange(0.5 + 0.13, 1.0));
+    expect(second, isNot(mid), reason: '排第二个时用的是另一个盐');
+
+    // 排在它后面的参数局部调整的下标把它也数进去：与前面换成一个参数局部调整时逐位相同
+    final everywhere = localOf('l_p', [one('c_p')], {'exposure': 0.5});
+    final afterRestore = (await whole(doc([restore('l_h', zero('c_z')), everywhere, far('l_f')]), source)).$1;
+    final afterParams = (await whole(doc([far('l_f0'), everywhere, far('l_f')]), source)).$1;
+    expect(afterRestore, afterParams);
+  });
+
   test('⑥ 开关进键：开着和关着的键不同', () async {
     const w = 384, h = 256;
     final image = await photoLikeSource(w, h);

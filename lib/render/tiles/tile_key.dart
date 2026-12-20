@@ -71,6 +71,9 @@ final class TileKeyer {
   /// 边缘感知在这个规范层上的粗网格（`edgeRefineGridFor`）
   final EdgeRefineGrid refineGrid;
 
+  /// 恢复历史画面引用的各个快照的子文档的键的计算器（按快照 id；截到局部调整之后，同一个源图、规范层、输出层）
+  final Map<NodeId, TileKeyer> snapshotKeyers;
+
   TileKeyer({
     required this.sourceKey,
     required this.canonFrame,
@@ -90,6 +93,7 @@ final class TileKeyer {
     this.salt = 0,
     this.developDithers = false,
     this.refineGrid = const EdgeRefineGrid(1, kEdgeRefineRadius),
+    this.snapshotKeyers = const {},
   }) {
     for (final n in nodes) {
       switch (n) {
@@ -355,6 +359,20 @@ final class TileKeyer {
     _covStrokes.removeWhere((k, _) => k.$2 == rect);
   }
 
+  /// 快照 [id] 的画面（它的子文档截到局部调整之后）在输出矩形 [rect] 上的内容
+  int snapshotKey(NodeId id, TileRect rect) => _snapshotKeyer(id).finalKey(DocTap.localsApplied, rect, rect);
+
+  /// 快照 [id] 的画面在这一层上的整体内容（与矩形无关）：按区域存的那些条目属于哪一层
+  int snapshotLayerKey(NodeId id) => _snapshotLayer[id] ??= contentKey([
+    'snapshotLayer',
+    _snapshotKeyer(id).finalKey(DocTap.localsApplied, outputLayer, outputLayer),
+  ]);
+
+  final _snapshotLayer = <NodeId, int>{};
+
+  TileKeyer _snapshotKeyer(NodeId id) =>
+      snapshotKeyers[id] ?? (throw ArgumentError('没有快照 ${id.value} 的键的计算器'));
+
   /// 截断点 [tap] 在 [outRect] 上的结果。[rect]：锐化之前的节点执行的矩形（[outRect] 外扩 halo，没有锐化时
   /// 就是 [outRect]）
   int finalKey(DocTap tap, TileRect rect, TileRect outRect) {
@@ -372,8 +390,7 @@ final class TileKeyer {
           if (n is LocalApplyNode) {
             s = contentKey(['apply', s, applyKeyOf(n), maskKey(composeOf(n.local.id), rect)]);
           } else if (n is HistoryApplyNode) {
-            // 只在 DocGraphBuilder.historyRestoreEnabled 打开时进图；不能当它不存在
-            throw StateError('恢复历史画面的节点还没有键：${n.id}');
+            s = contentKey(['history', s, snapshotKey(n.snapshotId, rect), maskKey(composeOf(n.local.id), rect)]);
           } else if (n is DocSharpenNode) {
             final halo = debugSharpenHaloLimit ?? kSharpenHaloLimit;
             s = contentKey(['sharpen', s, n.amount, n.radius, n.masking, _rect(outRect), halo.base, halo.rel]);
