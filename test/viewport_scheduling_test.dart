@@ -919,6 +919,36 @@ void main() {
       await h.expectShowsCurrent('松手之后');
     });
 
+    test('带恢复历史画面：空闲时备好的粗一层带上快照的画面；拖动中、松手后细一层到齐时子图一个矩形都不算', () async {
+      final h = await harness();
+      final d = historyRestoreDocs(_w, _h)['restore']!;
+      h.setDoc(d);
+      h.view(zoomFor(h, d, 0));
+      await h.quiet(what: '放大，空闲');
+      expect(h.state.levels, {0});
+      expect(h.notifier.debugCoarsePrewarm.tiles, greaterThan(0), reason: '空闲时备了粗一层');
+      final ex = h.notifier.debugExecutor!;
+      final rects = ex.debugSnapshotRects;
+      expect(rects, greaterThan(0));
+      h.setDragging(true);
+      EditDocument? last;
+      for (var i = 1; i <= 5; i++) {
+        last = exposed(d, 0.1 * i);
+        h.setDoc(last);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+      }
+      expect(await until(() => identical(h.state.shownDoc, last)), isTrue);
+      expect(h.state.levels, {1});
+      expect(ex.debugSnapshotRects, rects, reason: '拖动中快照的画面都从缓存取');
+      // 松手：细一层到齐时还没有空闲下来（预加载的一圈不存快照的画面，它之后会再算）
+      h.setDoc(exposed(d, 0.55));
+      h.setDragging(false);
+      expect(await until(() => h.state.complete && h.state.levels.length == 1 && h.state.levels.contains(0)), isTrue);
+      expect(ex.debugSnapshotRects, rects, reason: '细一层的快照的画面也从缓存取');
+      await h.quiet(what: '松手之后');
+      await h.expectShowsCurrent('松手之后');
+    });
+
     test('备粗一层是客人（第 10 项 a）：缓存满的时候不挤掉不在画的组件的覆盖率，不提升预加载的条目', () async {
       // 执行器层面：一份带两个画笔局部调整的文档，先正式画一遍 LOD 0（缓存里有两个组件的覆盖率），把预算收到
       // 刚好放满，再按拖动途中的请求备 LOD 1 的中间结果

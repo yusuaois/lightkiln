@@ -12,6 +12,8 @@
 //    平移回去时从渲染缓存里取，不重新渲染（子步骤 g）；
 // 4. 文档变了不逐出（子步骤 g）：旧的 tile 留在画面上，只重画内容变了的 tile，新的一批就绪后一起换；
 //    拖滑块途中也照这样跟着画；输出的几何变了才全部逐出。
+// 5. 带恢复历史画面的文档：可见的一批到齐时 ≡ 冷渲染，换显示的层也是；实时的一笔只出笔迹（不开会话），提交后
+//    ≡ 冷渲染。
 //
 // 基层固定在 LOD 2（预览边长 400，不按屏幕补），tile 的层是 1 和 0。1、2 里整张图都在视口里、每层不超过
 // 2048²，所以每层就是一个 tile (0, 0)；3、4 用测试钩子把 tile 调小。预加载关着（只看可见的 tile 的行为）。
@@ -38,7 +40,9 @@ import 'package:e4pix/render/hi_res/hi_res_tiles.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
-import 'helpers/viewport_harness.dart' show slowRendersTo;
+import 'helpers/doc_v2_samples.dart' show historyRestoreDocs, strokeOf;
+import 'helpers/live_strokes.dart' show placeInto, strokeCommitted, strokePrefix;
+import 'helpers/viewport_harness.dart' show pumpFrame, slowRendersTo;
 
 const int kW = 1600, kH = 1200;
 const kDisplay = Size(100, 75);
@@ -533,5 +537,101 @@ void main() {
       final t = await settledTiles(level);
       expect(t, isNotEmpty);
     }, timeout: const Timeout(Duration(minutes: 3)));
+  });
+
+  group('带恢复历史画面', () {
+    setUp(() {
+      TileLayer.debugTileEdge = 128;
+      TileLayer.debugSingleTileMaxEdge = 256;
+      addTearDown(() {
+        TileLayer.debugTileEdge = null;
+        TileLayer.debugSingleTileMaxEdge = null;
+      });
+    });
+
+    /// 选中 [d] 的输出层 [level] 的缩放
+    double zoomOf(EditDocument d, int level) {
+      final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+      final out = d.chain.outputSize;
+      final view = ViewTransform(outputSize: Size(out.width.toDouble(), out.height.toDouble()), displaySize: kDisplay);
+      for (var z = 0.25; z <= 64; z *= 1.25) {
+        if (view.displayLod(zoom: z, dpr: dpr) == level) return z;
+      }
+      fail('找不到选中 LOD $level 的缩放');
+    }
+
+    Future<Map<TileId, ui.Image>> show(EditDocument d, int level) async {
+      container.read(_testParams.notifier).set(d);
+      container.read(hiResViewportSizeProvider.notifier).set(kDisplay);
+      container.read(zoomScaleProvider.notifier).set(zoomOf(d, level));
+      return settledTiles(level);
+    }
+
+    /// 每个 tile 与按 [d] 冷渲染的整层在那里逐像素相同
+    Future<void> expectCold(Map<TileId, ui.Image> tiles, EditDocument d, int level, String what) async {
+      final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, level);
+      final whole = await direct(d, level);
+      try {
+        final wb = await _rgba(whole);
+        for (final e in tiles.entries) {
+          final r = layer.rectOf(e.key);
+          final tb = await _rgba(e.value);
+          var differing = 0;
+          for (var y = 0; y < r.height; y++) {
+            for (var x = 0; x < r.width; x++) {
+              final a = ((r.top + y) * whole.width + r.left + x) * 4, b = (y * r.width + x) * 4;
+              if (tb[b] != wb[a] || tb[b + 1] != wb[a + 1] || tb[b + 2] != wb[a + 2]) differing++;
+            }
+          }
+          expect(differing, 0, reason: '$what：${e.key}');
+        }
+      } finally {
+        whole.dispose();
+      }
+    }
+
+    test('可见的一批到齐时 ≡ 冷渲染；换显示的层也是', () async {
+      final d = historyRestoreDocs(kW, kH)['restore']!;
+      for (final level in [1, 0]) {
+        final t = await show(d, level);
+        expect(t.length, greaterThan(1));
+        await expectCold(t, d, level, 'LOD $level');
+      }
+    }, timeout: const Timeout(Duration(minutes: 5)));
+
+    test('实时的一笔只出笔迹、不开会话；提交后 ≡ 冷渲染', () async {
+      final d = historyRestoreDocs(kW, kH)['nested']!;
+      const level = 1;
+      await show(d, level);
+      final n = container.read(viewportRenderProvider.notifier);
+      final p = n.liveStart(LiveBrushIntent(placeInto(const NodeId('l_hr_a'), const NodeId('c_hr_a'))));
+      final s = strokeOf('s_live', const [Vec2(500, 400), Vec2(700, 520), Vec2(900, 560), Vec2(1100, 600)], radius: 60);
+      for (var k = 1; k <= s.points.length; k++) {
+        // 像 overlay 那样连同显示坐标交上去（笔迹画在显示坐标里；这里不看画在哪里）
+        final part = strokePrefix(s, k);
+        const c2d = 0.05;
+        n.liveUpdate(
+          part,
+          display: [for (var j = 0; j < part.points.length; j++) Offset(part.points[j].x * c2d, part.points[j].y * c2d)],
+          displayWidth: 2 * part.radius * c2d,
+        );
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+      expect(n.debugLiveSession, isNull, reason: '有生效的恢复历史画面：不开会话');
+      expect(container.read(viewportRenderProvider).liveTraces, isNotEmpty, reason: '只出笔迹');
+      final fin = strokeCommitted(s);
+      n.liveCommit(fin);
+      final committed = p.apply(d, fin);
+      container.read(_testParams.notifier).set(committed);
+      final t = await settledTiles(level);
+      for (var i = 0; i < 100 && container.read(viewportRenderProvider).liveTraces.isNotEmpty; i++) {
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(container.read(viewportRenderProvider).liveTraces, isEmpty, reason: '画面上的文档有了这一笔，笔迹撤掉');
+      expect(identical(container.read(viewportRenderProvider).shownDoc, committed), isTrue);
+      await expectCold(t, committed, level, '提交后');
+    }, timeout: const Timeout(Duration(minutes: 5)));
   });
 }
