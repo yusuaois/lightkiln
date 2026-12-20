@@ -9,6 +9,8 @@
 // ⑥ 几个局部调整各有画笔组件：它们在同一层、同一个矩形上的覆盖率互不挤占（版本数的上限、「被包住的小块去掉」
 //    都按组件算），给哪一个画一笔都只补画一笔——整图和按 tile 都是；
 // ⑦ 在缓存的同一块上补画一笔之后存回去的那一块：键和像素与从头画的相同；
+// ⑧ 恢复历史画面：快照里有与当前文档里正在画的组件同 id、笔画数不同的组件，渲染时正在画的还是当前的那个，快照
+//    子图里那个组件的覆盖率记在带快照 id 的那一份下；
 // 每一步的结果都与不带缓存的执行器逐字节相同。
 // 设备上（Impeller）同样的判据在 test/device/render_v2_device_suite.dart 的 cache 组
 import 'dart:math' as math;
@@ -425,5 +427,91 @@ void main() {
       // 只有这一笔碰到的 tile 重画；它们合起来的区域不一定在第一次那一块里（那时是整层），所以是 1 笔
       expect(drawn, 1, reason: '按 tile：给第 $i 个局部调整画一笔');
     }
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('⑧ 恢复历史画面：快照里同 id、笔画数不同的组件不把当前文档里正在画的组件挤下来', () async {
+    TileLayer.debugTileEdge = 128;
+    TileLayer.debugSingleTileMaxEdge = 128;
+    addTearDown(() {
+      TileLayer.debugTileEdge = null;
+      TileLayer.debugSingleTileMaxEdge = null;
+    });
+    const snapId = NodeId('h_cov'), comp = NodeId('c_a');
+    final mine = randomStrokes(14, seed: 41, prefix: 'a'), theirs = randomStrokes(5, seed: 42, prefix: 'b');
+    final snapshot = HistorySnapshot(
+      label: 'h',
+      at: DateTime.utc(2026, 2, 1),
+      fromRevision: 1,
+      develop: const DevelopParams(exposure: -0.7),
+      locals: [localOf('l_a', [BrushComponent(id: comp, strokes: theirs)], const {'saturation': 50})],
+    );
+    // 当前文档：画笔指着的 l_a（组件 c_a）；恢复历史画面盖住大半幅，快照里的 l_a 也有一个 c_a（笔画数不同）
+    EditDocument doc(int n) => EditDocument(
+      source: sourceOf(kW, kH),
+      locals: [
+        localOf('l_a', [BrushComponent(id: comp, strokes: mine.sublist(0, n))], const {'exposure': 1.2}),
+        LocalAdjustment(
+          id: const NodeId('l_h'),
+          components: [
+            BrushComponent(
+              id: const NodeId('c_h'),
+              strokes: [strokeOf('s_h', const [Vec2(40, 60), Vec2(340, 190)], radius: 90)],
+            ),
+          ],
+          effect: const HistoryRestoreEffect(snapId),
+        ),
+      ],
+      snapshots: {snapId: snapshot},
+    );
+    final cache = TileCache(availableMemory: () => null);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    addTearDown(cache.clear);
+    final frameKey = contentKey(['covFrame', ...TileKeyer.frameKeyOf(frame)]);
+    final current = DocRenderExecutor.coverageLineage(BrushComponent(id: comp, strokes: mine));
+    final inSnapshot = DocRenderExecutor.coverageLineage(BrushComponent(id: comp, strokes: theirs), snapshot: snapId);
+    expect(inSnapshot, isNot(current));
+    List<CachePriority> priorities(int lineage) => [
+      for (final r in cache.coverageRegions(frameKey, lineage)) cache.priorityOf(CacheKind.coverage, r.key)!,
+    ];
+    void expectPainting(String when) {
+      expect(priorities(current), isNotEmpty, reason: when);
+      expect(priorities(current), everyElement(CachePriority.pinned), reason: '$when：正在画的还是当前的 c_a');
+      for (final r in cache.coverageRegions(frameKey, current)) {
+        expect(r.strokes.every((s) => s.id.value.startsWith('a_')), isTrue, reason: '$when：当前的 c_a 那里只有它自己的笔画');
+      }
+      expect(priorities(inSnapshot), isNotEmpty, reason: '$when：快照子图里的 c_a 记在带快照 id 的那一份下');
+      expect(priorities(inSnapshot), everyElement(CachePriority.bulk), reason: when);
+      for (final r in cache.coverageRegions(frameKey, inSnapshot)) {
+        expect(r.strokes.every((s) => s.id.value.startsWith('b_')), isTrue, reason: when);
+      }
+    }
+
+    final layer = DocRenderExecutor.outputLayer(doc(12), DocPurpose.viewport, 0);
+    final ids = layer.tiles.toList();
+    expect(ids.length, greaterThan(1));
+    // 画笔指着 l_a：选中时备好它的覆盖率，它成为正在画的组件
+    await ex.prewarmCoverage(req(doc(12)), ids, const NodeId('l_a'));
+    expect(priorities(current), everyElement(CachePriority.pinned));
+    // 按 tile 渲染带恢复历史画面的文档（快照子图里的 c_a 是 5 笔）
+    final images = <ui.Image>[];
+    await ex.renderTiles(req(doc(12)), ids, (_, img) => images.add(img));
+    expect(images, hasLength(ids.length));
+    for (final img in images) {
+      img.dispose();
+    }
+    expectPainting('按 tile 渲染之后');
+    // 当前的 c_a 加一笔、整层渲染：正在画的仍是它
+    final whole = await ex.render(req(doc(13)));
+    whole.dispose();
+    expectPainting('整层渲染之后');
+    // 再按 tile 加一笔：当前的 c_a 只补画这一笔（快照的画面已经在缓存里）
+    final drawn = ex.debugStrokesDrawn;
+    final more = <ui.Image>[];
+    await ex.renderTiles(req(doc(14)), ids, (_, img) => more.add(img));
+    for (final img in more) {
+      img.dispose();
+    }
+    expect(ex.debugStrokesDrawn - drawn, 1, reason: '正在画的组件的覆盖率还在');
+    expectPainting('再画一笔之后');
   }, timeout: const Timeout(Duration(minutes: 10)));
 }

@@ -14,6 +14,7 @@
 //   污点修复的源点两步之后才「搜回来」，这期间接着画下一笔）；第六个的源图像 RAW，像素在一笔修饰的中途挂上。
 //   第七、八个种子随机地开关蒙版提示、换显示哪个局部调整的（7d）；种子 16 也是，而且拖滑块那一步拖的是显示着蒙版提示的
 //   那个局部调整的强度（7d 第二个会话：拖动中改到了蒙版，蒙版提示只按整图显示，松手之后蒙版 tile 整批到齐再换上）。
+//   种子 20、21 的文档带恢复历史画面（21 是两层嵌套的快照）：编辑里一半是它自己的几种，快照里一笔污点修复写回。
 // 每一步之后随机地：不等（上一步还没渲染完就做下一步）、等一小会儿（渲染到一半）、或者等到全部静止。
 // 断言：
 //   ① 静止之后的画面（基层 + 视口里的 tile）与不带缓存的冷渲染**逐位相同**——被打断、过时的结果没有上屏，
@@ -22,7 +23,7 @@
 //   ③ 收场之后没有泄漏的图句柄、没有没结束的渲染、调度器里没有任务、节流器没有悬着的标记。
 // 前三个种子各用一种配置（阶段 6 子步骤 h 的收尾）：拖滑块途中 tile 粗一层（Android 上默认开）开 / 关，
 // 预加载「tile 太贵就不画视口外那一圈」按默认的上限 / 不设上限。
-// 种子固定（失败时报种子、第几步、做了什么，能原样重放）。步数：SCHEDULE_STEPS（默认 45）× 6 个种子；
+// 种子固定（失败时报种子、第几步、做了什么，能原样重放）。步数：SCHEDULE_STEPS（默认 45）× 6 个种子（恢复历史画面的两个种子各两倍）；
 // 主机、Windows GPU、手机（设备套件的 sched 组）都跑。真机上按帧限量默认开着，这里也就连它一起测了。
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -54,6 +55,9 @@ const int _steps = int.fromEnvironment('SCHEDULE_STEPS', defaultValue: 45);
 /// 显示尺寸：缩放 1 时画面占 120×80 个物理像素上下（基层 LOD 2 正好够），放大 2 倍要 LOD 1，4 倍要 LOD 0
 const _display = Size(40, 80 / 3);
 
+/// 恢复历史画面的种子：快照里那一笔还没有源点的污点修复
+const _restoreSpot = NodeId('s_hr_spot');
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late ui.Image image;
@@ -76,7 +80,23 @@ void main() {
     image.dispose();
   });
 
-  EditDocument start() {
+  /// 恢复历史画面的种子从这份开始：`historyRestoreDocs` 的 [name]，快照 `h_r1` 里多一笔还没有源点的污点修复
+  EditDocument restoreStart(String name) {
+    final d = historyRestoreDocs(_w, _h)[name]!;
+    const id = NodeId('h_r1');
+    final snap = d.snapshots[id]! as HistorySnapshot;
+    final spot = RetouchStroke(
+      stroke: strokeOf(_restoreSpot.value, [const Vec2(_w / 2 + 20, _h / 2 + 10)], radius: 9),
+      toolId: 'spotHeal',
+      toolVersion: 1,
+      data: SpotHealData.pending,
+    );
+    final retouch = EditDocument(source: d.source, retouch: snap.retouch).appendRetouchStroke(spot).retouch;
+    return d.copyWith(snapshots: {...d.snapshots, id: snap.withRetouch(retouch)});
+  }
+
+  EditDocument start({String? restore}) {
+    if (restore != null) return restoreStart(restore);
     final d = sampleDocs(_w, _h)['locals']!;
     return d.copyWith(
       retouch: RetouchStack(
@@ -109,10 +129,12 @@ void main() {
     bool maskSeed = false,
     bool maskDragSeed = false,
     bool maskPanSeed = false,
+    String? restore,
+    int steps = _steps,
   }) async {
     // 先跑一遍：进程里共用、不释放的东西（占位的 sampler 图……）不算泄漏
     final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
-    warm.setDoc(start());
+    warm.setDoc(start(restore: restore));
     warm.view(2);
     await warm.quiet(what: '预热');
     SourcePixels? px;
@@ -139,7 +161,7 @@ void main() {
       draggingEdge: 70,
       fullSource: !raw,
     );
-    final s = RandomEditSession(seed, start(), w: _w, h: _h);
+    final s = RandomEditSession(seed, start(restore: restore), w: _w, h: _h);
     final rnd = math.Random(seed * 7919 + 1);
     // 实时的一笔后来加的几样（带不带显示坐标、蒙版提示的槽、松手后等不等）另用一个随机序列：原来那一串操作不变
     final rnd2 = math.Random(seed * 104729 + 7);
@@ -149,6 +171,8 @@ void main() {
     // 平移 → 撤销 → 拖滑块的种子：它那几步的等待另用一个随机序列
     final rnd4 = math.Random(seed * 32452843 + 13);
     var panBacks = 0;
+    // 恢复历史画面的种子：静止时核对的画面里有几次带着生效的恢复历史画面
+    var restoreChecks = 0;
     var zoom = 1.0;
     var center = const Offset(0.5, 0.5);
     var interrupted = 0, checked = 0, maxTiles = 0, lives = 0;
@@ -221,6 +245,9 @@ void main() {
       await h.quiet(what: where(i));
       expect(violation, isNull, reason: where(i));
       await h.expectShowsCurrent(where(i));
+      if (s.doc.locals.any((l) => l.effect is HistoryRestoreEffect && DocGraphBuilder.localApplies(l, s.doc))) {
+        restoreChecks++;
+      }
       // 蒙版提示的种子：显示着的蒙版提示 ≡ 当前文档的冷渲染；那个局部调整没有可显示的蒙版（删了、组件全关）时一张都没有
       final ml = h.state.maskLocal;
       if (maskSeed && ml != null) {
@@ -467,13 +494,73 @@ void main() {
       return true;
     }
 
-    for (var i = 1; i <= _steps; i++) {
+    // 恢复历史画面的种子：一半的编辑换成它自己的几种（与渲染缓存的随机测试「恢复历史画面」一组相同），另用一个随机序列
+    final rnd5 = math.Random(seed * 49979687 + 17);
+    final removedRestores = <LocalAdjustment>[];
+    var restoreEdits = 0, restoreStrokes = 0;
+    var spotWritten = false;
+    void writeSnapshotSpot() {
+      spotWritten = true;
+      s.commit('快照里的污点修复写回', s.doc.withSpotHealOffset(_restoreSpot, const Vec2(60, -30)));
+    }
+
+    void restoreEdit() {
+      restoreEdits++;
+      final d = s.doc;
+      final mine = [for (final l in d.locals) if (l.effect is HistoryRestoreEffect) l.id];
+      final target = mine.isEmpty ? null : mine[rnd5.nextInt(mine.length)];
+      EditDocument mapTarget(LocalAdjustment Function(LocalAdjustment l) f) =>
+          d.copyWith(locals: [for (final l in d.locals) l.id == target ? f(l) : l]);
+      switch (rnd5.nextInt(7)) {
+        case 0: // 删掉 / 放回（排在中间）
+          if (target != null && rnd5.nextBool()) {
+            removedRestores.add(d.localById(target)!);
+            s.commit('删掉恢复历史画面 ${target.value}', d.removeLocal(target));
+          } else if (removedRestores.isNotEmpty) {
+            final l = removedRestores.removeLast();
+            s.commit('放回恢复历史画面 ${l.id.value}', d.copyWith(locals: [...d.locals]..insert(math.min(1, d.locals.length), l)));
+          }
+        case 1: // 换快照
+          if (target != null) {
+            final snaps = [for (final e in d.snapshots.entries) if (e.value is HistorySnapshot) e.key];
+            final next = snaps[rnd5.nextInt(snaps.length)];
+            s.commit('换快照 ${target.value} → ${next.value}', mapTarget((l) => l.copyWith(effect: HistoryRestoreEffect(next))));
+          }
+        case 2: // 改当前的调色
+          s.commit('改当前的曝光', d.copyWith(develop: d.develop.copyWith(exposure: rnd5.nextDouble() * 2 - 1)));
+        case 3: // 往它的画笔里加一笔
+          if (target != null) {
+            final p = Vec2(rnd5.nextDouble() * _w, rnd5.nextDouble() * _h);
+            final stroke = strokeOf('s_hr_x${restoreStrokes++}', [p, p + const Vec2(40, 25)], radius: 20 + rnd5.nextDouble() * 30);
+            s.commit(
+              '往 ${target.value} 的画笔里加一笔',
+              mapTarget((l) {
+                final i = l.components.indexWhere((c) => c is BrushComponent);
+                if (i < 0) return l.addComponent(BrushComponent(id: NodeId('c_hr_x$restoreStrokes'), strokes: [stroke]));
+                final b = l.components[i] as BrushComponent;
+                return l.updateComponent(b.id, (_) => b.copyWith(strokes: [...b.strokes, stroke]));
+              }),
+            );
+          }
+        case 4: // 快照里那一笔污点修复写回（只有第一次有东西可写）
+          writeSnapshotSpot();
+        case 5 || 6: // 撤销 / 重做
+          s.undoRedo();
+      }
+    }
+
+    for (var i = 1; i <= steps; i++) {
       stepNow = i;
       resolveSpots();
+      // 恢复历史画面的种子：走到一半时快照里那一笔还没写回过就写回
+      if (restore != null && !spotWritten && i == steps ~/ 2) {
+        writeSnapshotSpot();
+        h.setDoc(s.doc);
+      }
       if (maskPanSeed && i % 5 == 3 && await panUndoDrag(i)) continue;
       final n = rnd.nextInt(100);
       // 像素还没有挂上：走过三分之一之后的第一笔，在它的中途挂上（这份文档没有画笔组件时等下一步）
-      final attachNow = !attached && i > _steps ~/ 3;
+      final attachNow = !attached && i > steps ~/ 3;
       // 修饰的种子：三步里两步是一笔（其余的步照原来的比例）
       final liveNow = retouchSeed ? n % 3 != 0 : n < 12;
       // 上一步是污点修复、源点还没有搜回来：这一步照常做（搜索还没回来就接着做下一步）
@@ -490,7 +577,11 @@ void main() {
         // 实时的一笔
       } else if (n < 52) {
         final before = s.doc;
-        s.step();
+        if (restore != null && rnd5.nextBool()) {
+          restoreEdit();
+        } else {
+          s.step();
+        }
         if (!identical(s.doc, before)) h.setDoc(s.doc);
       } else if (n < 67) {
         zoom = const [1.0, 1.4, 2.0, 2.6, 4.0, 5.0][rnd.nextInt(6)];
@@ -546,13 +637,18 @@ void main() {
         await check(i);
       }
     }
-    await check(_steps);
+    await check(steps);
     if (raw) expect(attachedInStroke, isTrue, reason: '种子 $seed：全尺寸的像素没有在一笔的中途挂上（这份文档一直没有画笔组件？）');
     if (maskSeed) {
       expect(maskToggles, greaterThanOrEqualTo(8), reason: '种子 $seed：只开关了 $maskToggles 次蒙版提示');
       expect(maskViewsChecked, greaterThanOrEqualTo(3), reason: '种子 $seed：静止时只核对了 $maskViewsChecked 次蒙版提示');
     }
     if (maskDragSeed) expect(maskDrags, greaterThanOrEqualTo(2), reason: '种子 $seed：只拖了 $maskDrags 次蒙版');
+    if (restore != null) {
+      expect(restoreEdits, greaterThanOrEqualTo(5), reason: '种子 $seed：恢复历史画面的编辑只做了 $restoreEdits 次');
+      expect(restoreChecks, greaterThanOrEqualTo(3), reason: '种子 $seed：带生效的恢复历史画面只核对了 $restoreChecks 次');
+      expect(spotWritten, isTrue);
+    }
     if (maskPanSeed) expect(panBacks, greaterThanOrEqualTo(3), reason: '种子 $seed：「平移、撤销、拖滑块、平移回去」只做了 $panBacks 次');
     if (retouchSeed) {
       for (final (name, n) in [('仿制', clones), ('历史画笔', histories), ('修复', heals), ('污点修复', spots)]) {
@@ -576,7 +672,7 @@ void main() {
     expect(live.created, greaterThan(100));
     expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放（一共建过 ${live.created} 个）\n${live.describe()}');
     // ignore: avoid_print
-    print('种子 $seed：$_steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（仿制 $clones 笔，历史画笔 $histories 笔，修复 $heals 笔，污点修复 $spots 笔：源点写回 $spotsResolved、搜不到 $spotsGone，'
+    print('种子 $seed：$steps 步（实时的一笔提交了 $lives 次：其中修饰笔画开了 $retouches 笔（仿制 $clones 笔，历史画笔 $histories 笔，修复 $heals 笔，污点修复 $spots 笔：源点写回 $spotsResolved、搜不到 $spotsGone，'
         '源点搜回来之前接着做了 $spotsThenNext 步，写回时历史快照里也有它 $spotsInSnapshots 笔）；带显示坐标 $withDisplay 笔、出了 $traceFrames 帧笔迹、松手时留着笔迹 '
         '$keptTraces 次；带蒙版提示 $withMask 笔、比了 $masksChecked 张；开关蒙版提示 $maskToggles 次、静止时核对蒙版提示 $maskViewsChecked 次'
         '${maskDragSeed ? '、拖动中改蒙版 $maskDrags 次' : ''}；'
@@ -638,4 +734,16 @@ void main() {
     ViewportRenderNotifier.prefetchMaxTileMs = double.infinity;
     await session(6, raw: true, retouchSeed: true);
   }, timeout: const Timeout(Duration(minutes: 30)));
+
+  // 恢复历史画面：一半的编辑是它自己的几种（新建 / 删、换快照、改当前的调色、往它的画笔里加一笔、快照里一笔污点修复
+  // 写回、撤销重做），其余照旧（缩放、平移、拖滑块、预加载、实时的一笔——文档里有生效的恢复历史画面时只出笔迹，
+  // 松手后照常渲染）。种子 21 用两层嵌套的快照
+  for (final (seed, doc, coarse) in [(20, 'restore', true), (21, 'nested', false)]) {
+    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，恢复历史画面「$doc」，拖动降层 ${coarse ? '开' : '关'}）：'
+        '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
+      ViewportRenderNotifier.dragCoarserTiles = coarse;
+      ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
+      await session(seed, restore: doc, steps: 2 * _steps);
+    }, timeout: const Timeout(Duration(minutes: 30)));
+  }
 }
