@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
+import '../../core/registry/snapshot_closure.dart';
 import '../../render/thumbnail_renderer.dart';
 import '../providers.dart';
 
@@ -21,7 +22,11 @@ class HistoryBrushSource {
   final NodeId snapshotId;
   final HistorySnapshot snapshot;
 
-  const HistoryBrushSource(this.entryId, this.snapshotId, this.snapshot);
+  /// [snapshot] 传递地引用的快照（从那条历史的文档里取，`snapshotClosure`）：与它一起写进文档——当前文档可能在
+  /// 另一条分支上，没有这些快照
+  final Map<NodeId, Snapshot> referenced;
+
+  const HistoryBrushSource(this.entryId, this.snapshotId, this.snapshot, {this.referenced = const {}});
 }
 
 @immutable
@@ -53,18 +58,20 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
     final d = entry.doc;
     final existing = state.brushSource;
     if (existing != null && existing.entryId == entry.id) return;
+    final snapshot = HistorySnapshot(
+      label: entry.labelKeys.join(','),
+      at: DateTime.now().toUtc(),
+      fromRevision: d.revision,
+      develop: d.develop,
+      retouch: d.retouch,
+      locals: d.locals,
+    );
     state = HistoryPanelState(
       brushSource: HistoryBrushSource(
         entry.id,
         NodeId.generate(NodeId.snapshot),
-        HistorySnapshot(
-          label: entry.labelKeys.join(','),
-          at: DateTime.now().toUtc(),
-          fromRevision: d.revision,
-          develop: d.develop,
-          retouch: d.retouch,
-          locals: d.locals,
-        ),
+        snapshot,
+        referenced: d.snapshotClosure(snapshot),
       ),
     );
   }

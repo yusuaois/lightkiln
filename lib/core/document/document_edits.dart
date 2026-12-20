@@ -1,3 +1,5 @@
+import '../geometry/source_info.dart';
+import 'document_geometry.dart';
 import 'edit_document.dart';
 import 'local_adjustment.dart';
 import 'mask_component.dart';
@@ -118,6 +120,56 @@ extension EditDocumentEdits on EditDocument {
       retouch: snap.retouch,
       snapshots: earlier,
     );
+  }
+
+  /// 快照 [id] 连同它的局部调整的子文档（恢复历史画面渲染的就是它）：源图、这份文档的几何、快照的 develop、修饰层和
+  /// 局部调整，加上比它早的快照（读不懂的不带，与 [snapshotDocument] 相同）。在被渲染的那份文档（用途派生之后的）上
+  /// 取，几何跟着它。快照缺失、读不懂时为 null。
+  ///
+  /// 记在快照对象上：同一个快照在同一组几何、源图、快照表对象上再取，得到的是同一个对象
+  EditDocument? snapshotDocumentWithLocals(NodeId id) {
+    final snap = snapshots[id];
+    if (snap is! HistorySnapshot) return null;
+    return _SnapshotDocMemo.of(snap, this);
+  }
+}
+
+/// [EditDocumentEdits.snapshotDocumentWithLocals] 的记忆：记在快照对象上，按几何、源图、快照表对象取；每个快照留最近的
+/// 几组（同一个快照在历史里的各份文档、各个用途下都会用到）
+final class _SnapshotDocMemo {
+  static final _memo = Expando<_SnapshotDocMemo>('snapshotDocumentWithLocals');
+  static const _kEach = 4;
+
+  final _entries = <(DocumentGeometry, SourceInfo, Map<NodeId, Snapshot>, EditDocument)>[];
+
+  static EditDocument of(HistorySnapshot snap, EditDocument doc) {
+    final m = _memo[snap] ??= _SnapshotDocMemo();
+    final entries = m._entries;
+    for (var i = 0; i < entries.length; i++) {
+      final e = entries[i];
+      if (identical(e.$1, doc.geometry) && identical(e.$2, doc.source) && identical(e.$3, doc.snapshots)) {
+        if (i != entries.length - 1) {
+          entries
+            ..removeAt(i)
+            ..add(e);
+        }
+        return e.$4;
+      }
+    }
+    final sub = EditDocument(
+      source: doc.source,
+      develop: snap.develop,
+      geometry: doc.geometry,
+      retouch: snap.retouch,
+      locals: snap.locals,
+      snapshots: {
+        for (final e in doc.snapshots.entries)
+          if (e.value case final HistorySnapshot h when h.at.isBefore(snap.at)) e.key: h,
+      },
+    );
+    entries.add((doc.geometry, doc.source, doc.snapshots, sub));
+    if (entries.length > _kEach) entries.removeAt(0);
+    return sub;
   }
 }
 

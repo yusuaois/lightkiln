@@ -496,9 +496,14 @@ LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {V
       key: key,
       apply: (d, stroke) {
         var next = d;
-        // 历史画笔：第一次用这个源时把快照写进文档（§3.5.2；与这一笔是同一次编辑）
-        if (source != null && !d.snapshots.containsKey(source.snapshotId)) {
-          next = next.withSnapshot(source.snapshotId, source.snapshot);
+        // 历史画笔：第一次用这个源时把快照和它引用的快照写进文档（§3.5.2；与这一笔是同一次编辑）。文档里已有的同 id
+        // 快照不换：那一份可能更新（污点修复的写回）
+        if (source != null) {
+          final add = <NodeId, Snapshot>{
+            for (final e in {source.snapshotId: source.snapshot, ...source.referenced}.entries)
+              if (!d.snapshots.containsKey(e.key)) e.key: e.value,
+          };
+          if (add.isNotEmpty) next = next.copyWith(snapshots: {...d.snapshots, ...add});
         }
         return next.appendRetouchStroke(
           RetouchStroke(stroke: stroke, toolId: tool.toolId, toolVersion: version, data: data),

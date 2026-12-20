@@ -7,7 +7,9 @@
 //    liveStart 返回的放法放进去的那一条（取样偏移 = 源 − 落点）；overlay 自己不画示意；
 // ② 提前备：取样之后、第一笔之前偏移还没有定，不报（那一笔落笔时现开）；对齐之后报，之后每一笔用的是同一个偏移；
 //    重新取样又不报（修复与仿制共用取样：同样不报）；历史画笔选了历史源就报；overlay 卸载时收回；
-// ③ 历史画笔：第一次用这个源时放法把快照一起写进文档（与涂抹中每帧的画面同一份文档）；
+// ③ 历史画笔：第一次用这个源时放法把快照一起写进文档（与涂抹中每帧的画面同一份文档）；源快照引用的快照（从那条
+//    历史的文档里传递地找）一起写进去：跳回去之后选后面一条作源时，源快照里的历史画笔也能用；撤销一次连笔带快照
+//    一起撤掉；当前文档里已有的同 id 快照不换；
 // ④ 修复（7c 第二个会话）也走实时会话，只是结果不逐帧（放法之外带着 `lags` 和估的外圈 `retouchReach`）；
 //    对齐之后提前报。污点修复（第三个会话）同样逐点交给预览区，但只出笔迹（`traceOnly`），提交没有源点的一笔；
 // ⑤ 放弃（认定之前第二根手指、指针取消）→ liveCancel，不提交；画到一半被卸载 / 换了工具 → 认定了的照样
@@ -329,6 +331,82 @@ void main() {
     expect(again.snapshots.keys, [source.snapshotId]);
     expect(again.retouch.layers.single.id, doc().retouch.layers.single.id, reason: '新建的那一层的 id 是放法里定好的');
     expect(c.read(documentProvider).history.last.labelKeys, [RetouchToolKind.history.titleKey]);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWithDir('③b 历史画笔：跳回去之后选后面一条作源，第一笔把源快照引用的快照一起写进文档；撤销一次一起撤掉', (tester) async {
+    await open(tester);
+    const hx = NodeId('h_x');
+    final x = HistorySnapshot(label: 'x', at: DateTime.utc(2000), fromRevision: 0, develop: const DevelopParams(exposure: -0.5));
+    final ref = RetouchStroke(
+      stroke: Stroke(id: const NodeId('s_hx'), radius: 10, points: StrokePoints.fromVecs(const [Vec2(10, 10), Vec2(60, 10)])),
+      toolId: 'history',
+      toolVersion: 1,
+      data: const HistoryToolData(snapshotId: hx),
+    );
+    // 一条：一笔历史画笔，源是文档里的快照 h_x；再一条：改曝光
+    final start = c.read(documentProvider).index;
+    c.read(documentProvider.notifier).apply((d) => d.withSnapshot(hx, x).appendRetouchStroke(ref));
+    c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.5)));
+    final last = c.read(documentProvider).index;
+    // 跳回开头（后面的条目还在），选最后一条作源：当前文档里没有 h_x
+    c.read(historyPanelProvider.notifier).revertTo(start);
+    expect(doc().snapshots, isEmpty);
+    c.read(historyPanelProvider.notifier).selectBrushSource(last);
+    final source = c.read(historyPanelProvider).brushSource!;
+    expect(source.referenced.keys, [hx]);
+    final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.history);
+    await tester.pumpWidget(_host(c, tool));
+    await tester.pump();
+    final g = await begin(tester);
+    await g.up();
+    await tester.pump();
+    final d = doc();
+    expect(d.snapshots.keys, [source.snapshotId, hx]);
+    expect(identical(d.snapshots[hx], x), isTrue);
+    // 源快照里那一笔历史画笔的引用能用了（文档里、源快照的子文档里）
+    expect(source.snapshot.retouch.readableStrokes.single.data, const HistoryToolData(snapshotId: hx));
+    expect(d.snapshotRefStatus(hx), SnapshotRefStatus.ok);
+    expect(d.snapshotDocument(source.snapshotId)!.snapshotRefStatus(hx), SnapshotRefStatus.ok);
+    // 第二笔：快照都在了，不再写
+    final g2 = await begin(tester, at: const Offset(60, 220), pointer: 2);
+    await g2.up();
+    await tester.pump();
+    expect(identical(doc().snapshots, d.snapshots), isTrue);
+    // 撤销两次：两笔和两个快照一起撤掉，回到跳回去的那一条
+    c.read(documentProvider.notifier).undo();
+    expect(doc().snapshots.keys, [source.snapshotId, hx]);
+    c.read(documentProvider.notifier).undo();
+    expect(doc().snapshots, isEmpty);
+    expect(doc().retouchStrokes, isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWithDir('③c 历史画笔：当前文档里已有同 id 的快照时不换（那一份可能更新）', (tester) async {
+    await open(tester);
+    const hx = NodeId('h_x');
+    final x = HistorySnapshot(label: 'x', at: DateTime.utc(2000), fromRevision: 0, develop: const DevelopParams(exposure: -0.5));
+    final ref = RetouchStroke(
+      stroke: Stroke(id: const NodeId('s_hx'), radius: 10, points: StrokePoints.fromVecs(const [Vec2(10, 10), Vec2(60, 10)])),
+      toolId: 'history',
+      toolVersion: 1,
+      data: const HistoryToolData(snapshotId: hx),
+    );
+    c.read(documentProvider.notifier).apply((d) => d.withSnapshot(hx, x).appendRetouchStroke(ref));
+    c.read(historyPanelProvider.notifier).selectBrushSource(c.read(documentProvider).index);
+    // 当前文档里的 h_x 换成更新的一份（选源之后）
+    final newer = HistorySnapshot(label: 'x', at: DateTime.utc(2000), fromRevision: 1, develop: const DevelopParams(exposure: -0.4));
+    c.read(documentProvider.notifier).apply((d) => d.withSnapshot(hx, newer));
+    final source = c.read(historyPanelProvider).brushSource!;
+    expect(identical(source.referenced[hx], x), isTrue);
+    final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.history);
+    await tester.pumpWidget(_host(c, tool));
+    await tester.pump();
+    final g = await begin(tester);
+    await g.up();
+    await tester.pump();
+    expect(doc().snapshots.keys, [hx, source.snapshotId]);
+    expect(identical(doc().snapshots[hx], newer), isTrue);
     await tester.pump(const Duration(seconds: 1));
   });
 
