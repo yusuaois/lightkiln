@@ -8,10 +8,12 @@
 // ⑤ 引用不存在、读不懂、嵌套里不早于所在快照的快照：不进图，像素与去掉这个局部调整时逐位相同。
 // 另外：嵌套（快照里的恢复历史画面引用更早的快照）；同一次渲染里一个快照只建一个子执行状态；整图渲染只在蒙版
 // 不为 0 的外包上算快照的画面，结果与不裁时逐位相同；执行器的其余入口碰到这样的文档都能走通；快照的画面按格子
-// 拆开算（Skia 上的做法）与一次算完逐位相同。
+// 拆开算（Skia 上的做法）与一次算完逐位相同；导出时蒙版处处为 0 的块子图一个节点都不跑，别的块 ≡ 视口的整层
+// （块边穿过格子线，拆、不拆）；带恢复历史画面的历史条目的缩略图 ≡ 冷渲染。
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
@@ -25,8 +27,11 @@ import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/thumbnail_renderer.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:e4pix/state/providers.dart'
+    show DecodedImageState, ImageNotifier, imageNotifierProvider, renderCacheProvider, shaderRegistryProvider;
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
@@ -98,6 +103,14 @@ EditDocument _doc({
   locals: locals,
   snapshots: snapshots ?? {_a: _snapA()},
 );
+
+class _FixedImage extends ImageNotifier {
+  _FixedImage(this.value);
+  final DecodedImageState value;
+
+  @override
+  Future<DecodedImageState?> build() async => value;
+}
 
 /// 当前文档自己的参数局部调整
 LocalAdjustment _own(String id, {double x = 150}) =>
@@ -472,6 +485,121 @@ void main() {
       expect(diff(w0.$1, wa.$1), 0, reason: '$name：默认的');
       for (var i = 0; i < ba.length; i++) {
         expect(diff(ba[i], bb[i]), 0, reason: '$name：导出的第 $i 块');
+      }
+    }
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('导出的块：蒙版处处为 0 的块子图一个节点都不跑；别的块 ≡ 视口的整层（块边穿过格子线，拆、不拆）', () async {
+    final doc = _doc(
+      locals: [_restore(_a, [_brush('c_r', const [Vec2(380, 160), Vec2(700, 360)], radius: 60)])],
+      sharpen: 30,
+    );
+    // 参照：视口的整层，不裁外包、不拆
+    DocRenderExecutor.debugHistoryCropCell = 1 << 20;
+    DocRenderExecutor.debugSplitSnapshot = false;
+    final (wb, ww, wh) = await whole(doc);
+    expect((ww, wh), (_w, _h));
+    DocRenderExecutor.debugSplitSnapshot = null;
+    DocRenderExecutor.debugHistoryCropCell = 96;
+
+    int differing(TileRect rect, Uint8List bytes) {
+      var n = 0;
+      for (var y = 0; y < rect.height; y++) {
+        for (var x = 0; x < rect.width; x++) {
+          final i = (y * rect.width + x) * 4, j = ((rect.top + y) * ww + rect.left + x) * 4;
+          if (bytes[i] != wb[j] || bytes[i + 1] != wb[j + 1] || bytes[i + 2] != wb[j + 2]) n++;
+        }
+      }
+      return n;
+    }
+
+    Future<DocRenderExecutor> export(EditDocument d, List<TileRect> blocks, {bool check = true}) async {
+      final ex = DocRenderExecutor(shaders);
+      final done = <TileRect>[];
+      await ex.renderRegions(
+        DocRenderRequest(document: d, purpose: DocPurpose.export, source: source),
+        [for (final b in blocks) [b]],
+        (rect, img) async {
+          if (check) expect(differing(rect, await _bytes(img)), 0, reason: '$rect');
+          done.add(rect);
+        },
+      );
+      expect(done, unorderedEquals(blocks));
+      return ex;
+    }
+
+    // 蒙版处处为 0 的块：跑的节点与没有这个局部调整的文档一样，子图一个矩形都不算
+    const zero = TileRect(0, 0, 230, _h);
+    final mine = await export(doc, [zero]);
+    final control = await export(_doc(locals: const [], sharpen: 30), [zero], check: false);
+    expect(mine.debugSnapshotRects, 0);
+    expect(mine.debugRunsOf(DocNodeKind.historyApply), 0);
+    expect(mine.debugNodeRuns, control.debugNodeRuns);
+    // 别的块：边不在 96 的格子线上，每块都比一格加两倍 halo 大
+    const blocks = [TileRect(230, 0, 530, 200), TileRect(230, 200, 530, _h), TileRect(530, 0, _w, _h)];
+    for (final split in [false, true]) {
+      DocRenderExecutor.debugSplitSnapshot = split;
+      final ex = await export(doc, blocks);
+      expect(ex.debugSnapshotRects, greaterThan(0));
+      expect(ex.debugSnapshotSplits > 0, split, reason: '拆 $split');
+    }
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('历史缩略图：带恢复历史画面的历史条目画得出来（后台一档、transient、渲染缓存），≡ 冷渲染', () async {
+    final c = ProviderContainer(
+      overrides: [
+        imageNotifierProvider.overrideWith(
+          () => _FixedImage(
+            DecodedImageState(
+              path: 'a.jpg',
+              uiImage: image,
+              width: _w,
+              height: _h,
+              bitsPerChannel: 8,
+              decodeTime: Duration.zero,
+              convertTime: Duration.zero,
+            ),
+          ),
+        ),
+        shaderRegistryProvider.overrideWith((ref) async => shaders),
+      ],
+    );
+    // 不 dispose 容器（同 monotonic_clock_test）：缩略图、缓存在这里放掉
+    await c.read(imageNotifierProvider.future);
+    await c.read(shaderRegistryProvider.future);
+    c.listen(thumbnailRendererProvider, (_, _) {});
+    final thumbs = c.read(thumbnailRendererProvider.notifier);
+    addTearDown(() {
+      thumbs.removeNamespace('history');
+      c.read(renderCacheProvider).clear();
+    });
+    final docs = historyRestoreDocs(_w, _h);
+    for (final e in docs.entries) {
+      thumbs.requestFull('history', e.key, e.value);
+    }
+    final sw = Stopwatch()..start();
+    while (c.read(thumbnailRendererProvider).thumbs.length < docs.length) {
+      if (sw.elapsed > const Duration(minutes: 2)) fail('缩略图没有画出来：${c.read(thumbnailRendererProvider).rendering}');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    final tiers = c.read(renderCacheProvider).prioritiesOf(CacheKind.snapshot);
+    expect(tiers, isNotEmpty);
+    expect(tiers, everyElement(CachePriority.transient));
+    for (final e in docs.entries) {
+      final got = c.read(thumbnailRendererProvider).thumbs['history:${e.key}']!;
+      final cold = await DocRenderExecutor(shaders).render(
+        DocRenderRequest(
+          document: e.value,
+          purpose: DocPurpose.thumbnail,
+          source: CanonicalSource(image, e.value.source),
+          transient: true,
+        ),
+      );
+      try {
+        expect((got.width, got.height), (cold.image.width, cold.image.height), reason: e.key);
+        expect(diff(await _bytes(got), await _bytes(cold.image)), 0, reason: '${e.key}：缩略图 ≡ 冷渲染');
+      } finally {
+        cold.dispose();
       }
     }
   }, timeout: const Timeout(Duration(minutes: 10)));

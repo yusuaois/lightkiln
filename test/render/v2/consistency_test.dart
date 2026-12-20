@@ -4,7 +4,7 @@
 //
 // ① 结构：同一份文档在 viewport / export / thumbnail / histogram / colorPicker / aiInput 下的清单除 LOD
 //    外完全相同；真正执行的节点与清单相同；截断点只截掉末尾。缺一个 shader 时整次渲染以
-//    ShaderNotReady 失败（不跳过 pass）。
+//    ShaderNotReady 失败（不跳过 pass）。①②③ 都带上两份恢复历史画面的样例文档（historyRestoreDocs）。
 // ② 同 LOD：同一份源图（含去马赛克质量）、同一文档、同一 LOD，export 与 viewport 的 8-bit 像素
 //    |Δ| ≤ 1 的占比 ≥ 99.99%、max |Δ| ≤ 2。渲染节点只用 none / low 采样（architecture test），
 //    所以 Android（Impeller）上也应当成立（S8 里只有 FilterQuality.high 的裁剪 pass 不满足）。
@@ -56,6 +56,8 @@ void main() {
   late ui.Image noisyImage;
   late CanonicalSource source;
   final docs = sampleDocs(kW, kH);
+  // 加上带恢复历史画面的两份
+  final all = {...docs, ...historyRestoreDocs(kW, kH)};
 
   setUpAll(() async {
     shaders = await loadShaderRegistry();
@@ -102,7 +104,7 @@ void main() {
     ];
 
     test('同一份文档在 6 种 full 用途下的清单除 LOD 外完全相同', () {
-      for (final e in docs.entries) {
+      for (final e in all.entries) {
         final base = DocRenderExecutor.plan(e.value, DocPurpose.viewport);
         for (final p in fullPurposes) {
           expect(DocRenderExecutor.plan(e.value, p).sameGraphAs(base), isTrue, reason: '${e.key} / $p');
@@ -128,8 +130,8 @@ void main() {
     });
 
     test('真正执行的节点 = 清单；各用途渲染出的清单相同', () async {
-      for (final name in ['everything', 'denoise', 'sharpen']) {
-        final doc = docs[name]!;
+      for (final name in ['everything', 'denoise', 'sharpen', 'restore', 'nested']) {
+        final doc = all[name]!;
         final v = await render(doc, DocPurpose.viewport, lod: 2);
         final x = await render(doc, DocPurpose.export, debugLod: 2);
         final hst = await render(doc, DocPurpose.histogram);
@@ -155,6 +157,16 @@ void main() {
       expect(full.sublist(0, g.length), g);
       expect(g.last.kind, DocNodeKind.retouchSegment);
       expect(g.any((n) => n.kind == DocNodeKind.geometryWarp), isFalse);
+      // 恢复历史画面的蒙版显示同样只截掉末尾
+      for (final name in ['restore', 'nested']) {
+        final d = all[name]!;
+        final f = DocRenderExecutor.plan(d, DocPurpose.viewport).nodes;
+        for (final l in d.locals) {
+          final m = DocRenderExecutor.plan(d, DocPurpose.maskView, maskLocal: l.id).nodes;
+          expect(f.sublist(0, m.length), m, reason: '$name / ${l.id.value}');
+          expect(m.last.kind, DocNodeKind.maskCompose);
+        }
+      }
     });
 
     test('缺 shader 时以 ShaderNotReady 失败，不跳过 pass', () async {
@@ -181,11 +193,11 @@ void main() {
   });
 
   group('② 同 LOD：export ≡ viewport', () {
-    for (final name in sampleDocs(kW, kH).keys) {
+    for (final name in all.keys) {
       test(name, () async {
         for (final k in [0, 2]) {
-          final v = await render(docs[name]!, DocPurpose.viewport, lod: k);
-          final x = await render(docs[name]!, DocPurpose.export, debugLod: k);
+          final v = await render(all[name]!, DocPurpose.viewport, lod: k);
+          final x = await render(all[name]!, DocPurpose.export, debugLod: k);
           final (ratio, maxD) = sameLod(await readback(v.image), await readback(x.image));
           v.dispose();
           x.dispose();
@@ -217,9 +229,10 @@ void main() {
       return (down.crop(0, 0, w, h), lod.crop(0, 0, w, h));
     }
 
-    for (final name in crossLodDocs) {
+    // 带恢复历史画面的两份开着锐化（快照里还有降噪），在这张源图上同样满足这几条
+    for (final name in [...crossLodDocs, 'restore', 'nested']) {
       test('$name：PSNR ≥ 38 dB，ΔE00 均值 ≤ 1.0、p99 ≤ 5.0，位移 ≤ 0.25 LOD 像素', () async {
-        final (ref, lods) = await ladder(docs[name]!);
+        final (ref, lods) = await ladder(all[name]!);
         for (var i = 0; i < lods.length; i++) {
           final k = i + 1;
           final (a, b) = pair(ref, lods[i], k);
