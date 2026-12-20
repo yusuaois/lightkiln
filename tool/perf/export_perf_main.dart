@@ -16,7 +16,8 @@
 // 文档（几何为恒等）：
 //   neutral  空文档；
 //   ds       降噪 50 / 50 + 锐化 60 / 1.2；
-//   n<N>     tool/perf/synthetic_doc.dart 的合成文档：N 条局部画笔笔画（3 个局部调整）+ 100 笔仿制。
+//   n<N>     tool/perf/synthetic_doc.dart 的合成文档：N 条局部画笔笔画（3 个局部调整）+ 100 笔仿制；
+//   n<N>@A   n<N> 的快照 A / B / C（synthetic_doc.dart 的 syntheticSnapshot，第 0 次）的快照子文档的代理（snapshotSubDocument）。
 // EXPORT_WATERMARK=true：每项再带默认的水印 / 边框（模糊背景）导出一次。EXPORT_WM_ASPECT=9_16：水印的画布比例用 9:16
 // （横图配竖长的画布，画布的高超过图宽的 1.78 倍：45MP 以上时超过 16384，用来验证输出超过最大纹理边长）。
 // PNG 的结果里另记输出的宽高（outW / outH，读文件头）。
@@ -136,6 +137,12 @@ Future<void> probe() async {
     });
 
     EditDocument docOf(String label) {
+      final at = label.indexOf('@');
+      if (at > 0) {
+        final cur = docOf(label.substring(0, at));
+        final kind = SyntheticSnapshotKind.values.byName(label.substring(at + 1).toLowerCase());
+        return snapshotSubDocument(cur, syntheticSnapshot(cur, kind, 0), 'export');
+      }
       if (label == 'neutral') return EditDocument(source: info);
       if (label == 'ds') {
         return EditDocument(

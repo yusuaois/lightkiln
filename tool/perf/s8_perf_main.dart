@@ -57,10 +57,11 @@ import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
 import 'package:e4pix/persistence/sidecar_envelope.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart' show debugPassTrace;
 import 'package:e4pix/render/graph/v2/doc_executor.dart'
-    show CanonicalSource, DocRenderExecutor, DocRenderRequest, LiveSession;
+    show CanonicalSource, DocRenderExecutor, DocRenderRequest, LiveSession, TileBatchStats;
 import 'package:e4pix/render/graph/v2/doc_lod.dart' show wholeImageLod;
 import 'package:e4pix/render/graph/v2/doc_purposes.dart' show DocPurpose;
-import 'package:e4pix/render/tiles/tile_cache.dart' show CacheKind;
+import 'package:e4pix/render/hi_res/hi_res_tiles.dart' show visibleTiles;
+import 'package:e4pix/render/tiles/tile_cache.dart' show CacheKind, TileCache;
 import 'package:e4pix/render/tiles/tile_id.dart' show TileId, TileLayer;
 import 'package:image/image.dart' as img;
 import 'package:e4pix/utils/monotonic.dart';
@@ -79,6 +80,7 @@ import 'synthetic_doc.dart';
 
 part 's7_brush_scenarios.dart';
 part 'rec_scenes.dart';
+part 's8_snapshot_prep.dart';
 
 const _work = String.fromEnvironment('S8_WORK');
 
@@ -1428,6 +1430,11 @@ Future<void> runFor(String label) async {
 
   if (_heal40 || _panOnly) {
     if (label != 'empty') out({'n': label, ...await sPanNew(), ...?cacheStats(c)});
+    return;
+  }
+  // 快照子文档在可见区域上冷算（s8_snapshot_prep.dart）
+  if (_snapshotPrep) {
+    if (label != 'empty') await runSnapshotPrep(label);
     return;
   }
   // 阶段 7 的基线（s7_brush_scenarios.dart）

@@ -944,6 +944,43 @@ bool _noMaskApi = false;
 /// 各留 15 %、上下各留 20 %，错开的量远小于它：笔仍在可见的区域里，仍在落笔前备好的那一块里
 Offset _readyShift(int k) => Offset(3.0 * k, 2.0 * k);
 
+/// `"s7OverLocals": 1` / `2`：备好的笔落笔之前，给排在第一个画笔局部调整后面的这么多个局部调整各加一笔（不计时），
+/// 盖住备好的笔要走的那一片：这一笔的补丁上压着这么多个别的局部调整。每个视图（1:1、适应窗口）各加一次
+final int _s7OverLocals = (_cfg['s7OverLocals'] as int?) ?? 0;
+
+/// 备好的笔走可画区域宽度的 15–85 %、上下 ±0.3 高度的正弦（[_strokeOnce]），之后几笔再错开 [_readyShift]：
+/// 沿中线从 10 % 到 90 % 画一笔，半径是 0.45 个区域高度
+Future<Map<String, Object?>> _overReadyPath() async {
+  final arm = await _armTool(S7Tool.local);
+  if (arm == null) return {'error': 'overlay not found'};
+  final area = arm.area;
+  final pts = <Vec2>[
+    for (var i = 0; i <= 32; i++)
+      ?_globalToCanon(arm.paint, Offset(area.left + area.width * (0.1 + 0.8 * i / 32), area.center.dy + 7)),
+  ];
+  final mid = _globalToCanon(arm.paint, area.center);
+  final top = _globalToCanon(arm.paint, Offset(area.center.dx, area.center.dy - 0.45 * area.height));
+  _disarmTool(arm.toolBefore);
+  await frames(2);
+  if (pts.length < 2 || mid == null || top == null) return {'error': 'path outside the image'};
+  final radius = mid.distanceTo(top);
+  final added = <String>[];
+  for (var k = 1; k <= _s7OverLocals; k++) {
+    final local = _brushLocal(k);
+    if (local == null) break;
+    final stroke = Stroke(id: NodeId.generate(NodeId.stroke), radius: radius, points: StrokePoints.fromVecs(pts));
+    c.read(documentProvider.notifier).apply((d) => d.updateLocal(local, (l) {
+      final b = l.components.whereType<BrushComponent>().first;
+      return l.updateComponent(b.id, (_) => b.copyWith(strokes: [...b.strokes, stroke]));
+    }));
+    added.add(local.value);
+  }
+  await frames(2);
+  await waitFor(() => _hiResReady() || c.read(viewportRenderProvider).tiles.isEmpty, timeoutMs: 60000);
+  await sleep(2000);
+  return {'overLocals': added, 'overRadiusC': _r(radius), 'overPoints': pts.length};
+}
+
 /// 等「备好」最多等多久：局部画笔 30 s（N 大的时候备已提交的覆盖率要几秒）；修饰工具 3 s——备的只是一张合成图，
 /// 而 7c 之前的代码里它没有实时会话、永远等不到。等不到过一次之后只等 300 ms（基线的轮次里每一笔都要等）
 int _readyTimeoutMs(S7Tool tool) => tool == S7Tool.local ? 30000 : (_retouchNeverReady ? 300 : 3000);
@@ -3441,6 +3478,7 @@ Future<void> runS7(String label) async {
   if (_s7Has('ready')) {
     // 稳定下来的笔（1:1）：选中之后等会话备好再落笔，每份 8 笔（s7ReadyStrokes）
     await recenter();
+    if (_s7OverLocals > 0) out({'n': label, 'event': 'overLocals', 'view': '1to1', ...await _overReadyPath()});
     await run(() => s7ReadyStrokes(suffix: '_ready'));
     await sleep(1500);
   }
@@ -3542,6 +3580,7 @@ Future<void> runS7(String label) async {
   if (_s7Has('ready')) {
     // 适应窗口：稳定下来的笔（等会话备好）、连着画的笔（只报：第 2–10 笔的落笔 → 第一帧）
     await sleep(1200);
+    if (_s7OverLocals > 0) out({'n': label, 'event': 'overLocals', 'view': 'fit', ...await _overReadyPath()});
     await run(() => s7ReadyStrokes(suffix: '_ready_fit'));
     await sleep(1500);
     await run(() => s7Multi(S7Tool.local, suffix: '_fit'));

@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Offset;
 
 import 'package:e4pix/brushes/clone_stamp/clone_stamp_model.dart';
+import 'package:e4pix/core/document/document.dart' as v2;
 import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/core/models/local_adjustment.dart';
 import 'package:e4pix/core/models/local_params.dart';
@@ -211,3 +212,91 @@ BrushStroke syntheticStroke(List<Offset> srcPx, int srcW, int srcH, {double radi
       points: [for (final p in srcPx) Offset(p.dx / srcW, p.dy / srcH)],
       radius: radiusPx / srcW,
     );
+
+// ── 快照（迁移之后的 v2 文档上）──
+
+/// 合成文档的三种历史快照，都不带锐化差别：
+/// - a：只差调色（曝光 −0.5；修饰、降噪、局部调整与当前相同）；
+/// - b：调色和降噪都不同（a 再加降噪 30 / 20）；
+/// - c：只差笔画（去掉每个画笔组件最后 10 % 的笔画和最后 10 笔修饰；调色相同）。
+enum SyntheticSnapshotKind { a, b, c }
+
+/// [kind] 的第 [rep] 次（从 0 起），从迁移后的 v2 文档 [doc] 派生。每次曝光多差 0.01，b 的降噪每次各加 1，
+/// c 每次多去掉 1 笔：各次的结果和快照自己的中间结果（降噪的区域、覆盖率、补丁）都不按内容命中别的一次
+v2.HistorySnapshot syntheticSnapshot(v2.EditDocument doc, SyntheticSnapshotKind kind, int rep) {
+  final d = doc.develop;
+  var develop = d.copyWith(exposure: d.exposure + 0.01 * rep + (kind == SyntheticSnapshotKind.c ? 0 : -0.5));
+  if (kind == SyntheticSnapshotKind.b) develop = develop.copyWith(denoiseLuma: 30.0 + rep, denoiseColor: 20.0 + rep);
+  var retouch = doc.retouch;
+  var locals = doc.locals;
+  if (kind == SyntheticSnapshotKind.c) {
+    retouch = _dropLastRetouch(doc.retouch, 10 + rep);
+    locals = [
+      for (final l in doc.locals)
+        l.isPlaceholder
+            ? l
+            : l.copyWith(
+                components: [
+                  for (final c in l.components)
+                    if (c is v2.BrushComponent && c.strokes.isNotEmpty)
+                      c.copyWith(
+                        strokes: c.strokes.sublist(0, math.max(0, c.strokes.length - (c.strokes.length + 9) ~/ 10 - rep)),
+                      )
+                    else
+                      c,
+                ],
+              ),
+    ];
+  }
+  return v2.HistorySnapshot(
+    label: 'perf ${kind.name}$rep',
+    at: DateTime.utc(2026, 12, 1).add(Duration(minutes: kind.index * 100 + rep)),
+    fromRevision: doc.revision,
+    develop: develop,
+    retouch: retouch,
+    locals: locals,
+  );
+}
+
+/// 修饰层去掉按文档顺序的最后 [k] 笔
+v2.RetouchStack _dropLastRetouch(v2.RetouchStack s, int k) {
+  final layers = [...s.layers];
+  for (var i = layers.length - 1; i >= 0 && k > 0; i--) {
+    final l = layers[i];
+    if (l.unparsed != null || l.strokes.isEmpty) continue;
+    final drop = math.min(k, l.strokes.length);
+    layers[i] = l.copyWith(strokes: l.strokes.sublist(0, l.strokes.length - drop));
+    k -= drop;
+  }
+  return v2.RetouchStack(layers: layers, extras: s.extras);
+}
+
+/// 快照子文档的代理：快照的调色（去掉锐化）、修饰层、局部调整，套 [doc] 的源图和几何。画笔组件的 id 后面加上
+/// [tag]：覆盖率按组件整理时与当前文档的分开（组件的身份不进内容键，与当前相同的笔画仍按内容共用）
+v2.EditDocument snapshotSubDocument(v2.EditDocument doc, v2.HistorySnapshot snap, String tag) => v2.EditDocument(
+  source: doc.source,
+  develop: snap.develop.copyWith(sharpenAmount: 0),
+  geometry: doc.geometry,
+  retouch: snap.retouch,
+  locals: [
+    for (final l in snap.locals)
+      l.isPlaceholder
+          ? l
+          : l.copyWith(
+              components: [
+                for (final c in l.components)
+                  if (c is v2.BrushComponent)
+                    v2.BrushComponent(
+                      id: v2.NodeId('${c.id.value}@$tag'),
+                      op: c.op,
+                      enabled: c.enabled,
+                      opacity: c.opacity,
+                      strokes: c.strokes,
+                      refine: c.refine,
+                    )
+                  else
+                    c,
+              ],
+            ),
+  ],
+);
