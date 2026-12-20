@@ -7,7 +7,8 @@
 // ③ 蒙版在一个 tile 上处处为 0：这个 tile 上子图的节点一个都不跑，键里没有 `snap:`。
 // ⑤ 引用不存在、读不懂、嵌套里不早于所在快照的快照：不进图，像素与去掉这个局部调整时逐位相同。
 // 另外：嵌套（快照里的恢复历史画面引用更早的快照）；同一次渲染里一个快照只建一个子执行状态；整图渲染只在蒙版
-// 不为 0 的外包上算快照的画面，结果与不裁时逐位相同；执行器的其余入口碰到这样的文档都能走通。
+// 不为 0 的外包上算快照的画面，结果与不裁时逐位相同；执行器的其余入口碰到这样的文档都能走通；快照的画面按格子
+// 拆开算（Skia 上的做法）与一次算完逐位相同。
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -19,6 +20,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
@@ -121,6 +123,7 @@ void main() {
     TileLayer.debugTileEdge = null;
     TileLayer.debugSingleTileMaxEdge = null;
     DocRenderExecutor.debugHistoryCropCell = null;
+    DocRenderExecutor.debugSplitSnapshot = null;
   });
 
   tearDownAll(() {
@@ -428,6 +431,49 @@ void main() {
     expect(ex.debugRunsOf(DocNodeKind.historyApply) - (before[DocNodeKind.historyApply] ?? 0), 2);
     expect(ex.debugRunsOf(DocNodeKind.geometryWarp), before[DocNodeKind.geometryWarp], reason: '当前的 warp 和子图的都命中');
     expect(ex.debugRunsOf(DocNodeKind.develop) - (before[DocNodeKind.develop] ?? 0), 1, reason: '只有当前文档的调色');
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('按格子算快照的画面（Skia 上的做法）：拆 ≡ 不拆，逐位（整图、导出的块；几何非恒等、快照的降噪与当前不同、两层嵌套）', () async {
+    // 主机的 flutter_test 走 Skia（GpuPacer.enabled 为假）：默认就拆；设备上（Impeller）默认不拆。两种都强制走一遍
+    expect(DocRenderExecutor.debugSplitSnapshot, isNull);
+    DocRenderExecutor.debugHistoryCropCell = 128;
+    for (final name in ['restore', 'nested']) {
+      final doc = historyRestoreDocs(_w, _h)[name]!;
+      final byDefault = DocRenderExecutor(shaders);
+      final w0 = await whole(doc, executor: byDefault);
+      expect(byDefault.debugSnapshotSplits > 0, !GpuPacer.enabled, reason: '$name：默认按后端');
+      Future<((Uint8List, int, int), List<Uint8List>)> run(bool split) async {
+        DocRenderExecutor.debugSplitSnapshot = split;
+        try {
+          final ex = DocRenderExecutor(shaders);
+          final w = await whole(doc, executor: ex);
+          final layer = TileRect(0, 0, w.$2, w.$3);
+          final blocks = [
+            TileRect(0, 0, 300, layer.bottom),
+            TileRect(300, 0, layer.right, 200),
+            TileRect(300, 200, layer.right, layer.bottom),
+          ];
+          final got = <TileRect, Uint8List>{};
+          await ex.renderRegions(
+            DocRenderRequest(document: doc, purpose: DocPurpose.export, source: source),
+            [for (final b in blocks) [b]],
+            (rect, img) async => got[rect] = await _bytes(img),
+          );
+          expect(ex.debugSnapshotSplits > 0, split, reason: '$name：拆 $split');
+          return (w, [for (final b in blocks) got[b]!]);
+        } finally {
+          DocRenderExecutor.debugSplitSnapshot = null;
+        }
+      }
+
+      final (wa, ba) = await run(false);
+      final (wb, bb) = await run(true);
+      expect(diff(wa.$1, wb.$1), 0, reason: '$name：整图');
+      expect(diff(w0.$1, wa.$1), 0, reason: '$name：默认的');
+      for (var i = 0; i < ba.length; i++) {
+        expect(diff(ba[i], bb[i]), 0, reason: '$name：导出的第 $i 块');
+      }
+    }
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   group('执行器的其余入口', () {

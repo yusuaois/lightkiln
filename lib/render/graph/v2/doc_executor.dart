@@ -446,12 +446,22 @@ class DocRenderExecutor {
   int debugSnapshotRuns = 0;
 
   /// 恢复历史画面：快照的子图在多少个矩形上算过它的画面（没有从缓存取到快照的画面；测试用，只增不减）
+  /// 按格子拆开算的，每一块算一个
   @visibleForTesting
   int debugSnapshotRects = 0;
 
   /// 测试：恢复历史画面在大矩形上按多大的格子找蒙版不为 0 的外包（[kHistoryCropCell]）。不改变像素
   @visibleForTesting
   static int? debugHistoryCropCell;
+
+  /// 测试：快照的画面按格子拆开算（true）、一次算完（false）；null = 按后端（Skia 上拆，`_Run._snapshotOn`）。
+  /// 不改变像素
+  @visibleForTesting
+  static bool? debugSplitSnapshot;
+
+  /// 恢复历史画面：快照的画面按格子拆开算过几次（测试用，只增不减）
+  @visibleForTesting
+  int debugSnapshotSplits = 0;
 
   /// 恢复历史画面：边长超过两格的矩形（整图渲染、导出的块）只在蒙版可能不为 0 的那些格子的外包上算快照的画面
   static const int kHistoryCropCell = kTileEdge;
@@ -2446,7 +2456,7 @@ class _Run {
         }
       }
     }
-    var img = await sub.renderOwnRect(need);
+    var img = await _snapshotOn(sub, need);
     if (checkpoints && storeIntermediates) {
       img = await detachImage(img);
       final key = contentKey(['snapshotRegion', layerKey, need.left, need.top, need.right, need.bottom]);
@@ -2468,6 +2478,37 @@ class _Run {
     }
     sub._snapRead.clear();
     return img;
+  }
+
+  /// 子执行状态 [sub] 在 [need] 上现算快照的画面。Skia 上（[GpuPacer.enabled] 为假：交给栅格线程的活停不下来）
+  /// 比一个 tile 加上它的 halo 大的矩形按格子（[DocRenderExecutor.kHistoryCropCell] 对齐）逐块算、块之间让路
+  /// （[step]），再拼成一张；每一块与整个矩形上算的在那里逐位相同。Impeller 上一次算完
+  Future<ui.Image> _snapshotOn(_Run sub, TileRect need) async {
+    final cell = DocRenderExecutor.debugHistoryCropCell ?? DocRenderExecutor.kHistoryCropCell;
+    final unit = cell + 2 * haloOf(nodes);
+    final split = DocRenderExecutor.debugSplitSnapshot ?? !GpuPacer.enabled;
+    if (!split || (need.width <= unit && need.height <= unit)) return sub.renderOwnRect(need);
+    final parts = <(ui.Image, TileRect)>[];
+    final read = <(CacheKind, int)>[];
+    try {
+      for (var y = need.top - need.top % cell; y < need.bottom; y += cell) {
+        for (var x = need.left - need.left % cell; x < need.right; x += cell) {
+          final c = TileRect(x, y, x + cell, y + cell).intersect(need);
+          if (parts.isNotEmpty) await step();
+          parts.add((await sub.renderOwnRect(c), c));
+          read.addAll(sub._snapRead);
+        }
+      }
+      ex.debugSnapshotSplits++;
+      return await assembleRegion(need, parts, deferred: deferPasses);
+    } finally {
+      for (final (img, _) in parts) {
+        img.dispose();
+      }
+      sub._snapRead
+        ..clear()
+        ..addAll(read);
+    }
   }
 
   /// 这次渲染在当前的矩形上取用、存下的快照的画面（[_snapshotLayer]），还没有记成哪个条目的来源：最外层的记给
