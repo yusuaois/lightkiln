@@ -241,7 +241,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
             visible: read(maskOverlayVisibleProvider),
             isPresetItem: widget.isPresetItem,
           ) ??
-          (DocGraphBuilder.localApplies(local) ? null : local.id);
+          (DocGraphBuilder.localApplies(local, doc) ? null : local.id);
     }
     return LiveBrushIntent(p, mask: mask == null ? null : LiveMaskTarget(mask));
   }

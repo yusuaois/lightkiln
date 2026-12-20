@@ -16,6 +16,7 @@ enum DocPurpose {
   samGuide,
   smartRegionGuide,
   historySnapshot,
+  historyRestoreSource,
   cropEditor,
   compareBefore,
 }
@@ -157,6 +158,15 @@ const Map<DocPurpose, DocPurposeSpec> docPurposeTable = {
     document: _same,
     space: GeoSpace.canonical,
     lod: CanonByCaller(),
+  ),
+  // 恢复历史画面的源：快照的子文档截到局部调整之后（锐化之前），区域和 LOD 跟着请求方。执行器在请求它的那次渲染里
+  // 按矩形算快照的画面，不另起请求；这一行给参照渲染和键的调试用
+  DocPurpose.historyRestoreSource: DocPurposeSpec(
+    tap: DocTapKind.localsApplied,
+    document: _same,
+    space: GeoSpace.output,
+    lod: OutLodByCaller(),
+    tiles: true,
   ),
   DocPurpose.cropEditor: DocPurposeSpec(
     tap: DocTapKind.full,

@@ -16,7 +16,7 @@ import '../shader_registry.dart';
 /// 规范空间 C：Source → Denoise? → RetouchSegment… ══ Tap.retouched
 /// 输出空间 O：GeometryWarp → Develop ══ Tap.developed →
 ///   每个局部调整：组件（CoverageRaster → EdgeRefine? → CoverageWarp | AnalyticMask | RangeMask）→ MaskCompose
-///   ══ Tap.mask(id) → LocalApply → … → Sharpen? ══ Tap.full
+///   ══ Tap.mask(id) → LocalApply | HistoryApply → … ══ Tap.localsApplied → Sharpen? ══ Tap.full
 enum DocNodeKind {
   source,
   denoise,
@@ -30,6 +30,7 @@ enum DocNodeKind {
   rangeMask,
   maskCompose,
   localApply,
+  historyApply,
   sharpen,
 }
 
@@ -45,6 +46,7 @@ final class DocTap {
 
   static const retouched = DocTap._(DocTapKind.retouched);
   static const developed = DocTap._(DocTapKind.developed);
+  static const localsApplied = DocTap._(DocTapKind.localsApplied);
   static const full = DocTap._(DocTapKind.full);
   const DocTap.mask(NodeId local) : this._(DocTapKind.mask, local);
 
@@ -62,7 +64,7 @@ final class DocTap {
   String toString() => local == null ? kind.name : '${kind.name}(${local!.value})';
 }
 
-enum DocTapKind { retouched, developed, mask, full }
+enum DocTapKind { retouched, developed, mask, localsApplied, full }
 
 /// 渲染图里的一个节点：只是描述（参数和指纹），执行在 `doc_executor.dart` 里按种类穷尽地 switch。
 /// 是否出现只由文档决定（[DocGraphBuilder]）
@@ -342,6 +344,26 @@ final class LocalApplyNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.localApply, ShaderId.maskCompose};
 }
 
+/// 恢复历史画面：out = mix(in, 快照的画面, 蒙版)。快照的画面是它的子文档（`snapshotDocumentWithLocals`）在同一矩形上
+/// 截到 [DocTap.localsApplied] 的结果；蒙版的组件与 [LocalApplyNode] 一样在这个 pass 里当场折叠
+final class HistoryApplyNode extends DocNode {
+  final LocalAdjustment local;
+  final HistoryRestoreEffect effect;
+  const HistoryApplyNode(this.local, this.effect);
+
+  NodeId get snapshotId => effect.snapshotId;
+  @override
+  String get id => 'history:${local.id.value}';
+  @override
+  DocNodeKind get kind => DocNodeKind.historyApply;
+
+  /// 快照 id 和局部调整自己的数量、反相（组件在 [MaskComposeNode] 里；快照的内容按区域进键）
+  @override
+  int get fp => Object.hash(effect.snapshotId, local.amount, local.invert);
+  @override
+  Set<ShaderId> get shaders => const {ShaderId.maskCompose};
+}
+
 /// 锐化（在 O 里，最后）。半径按 LOD 缩放（§3.5.10）
 final class DocSharpenNode extends DocNode {
   /// 0..1
@@ -376,7 +398,10 @@ final class DocGraph {
   /// [DocTap.mask] 截到第几个节点（不含）：这个局部调整的 MaskCompose 之后
   final Map<NodeId, int> maskEnd;
 
-  const DocGraph(this.doc, this.nodes, this.retouchedEnd, this.developedEnd, this.maskEnd);
+  /// [DocTap.localsApplied] 截到第几个节点（不含）：锐化之前
+  final int localsEnd;
+
+  const DocGraph(this.doc, this.nodes, this.retouchedEnd, this.developedEnd, this.maskEnd, this.localsEnd);
 
   /// 截断点之前（含）要执行的节点：只截掉末尾一段
   List<DocNode> nodesFor(DocTap tap) => switch (tap.kind) {
@@ -387,6 +412,7 @@ final class DocGraph {
       maskEnd[tap.local] ??
           (throw ArgumentError('文档里没有生效的局部调整 ${tap.local?.value}')),
     ),
+    DocTapKind.localsApplied => nodes.sublist(0, localsEnd),
     DocTapKind.full => nodes,
   };
 
@@ -421,6 +447,7 @@ abstract final class DocGraphBuilder {
 
     final maskEnd = <NodeId, int>{};
     _placeLocals(doc, chain, nodes, maskEnd, maskLocal);
+    final localsEnd = nodes.length;
 
     if (d.sharpenAmount > kParamEpsilon) {
       nodes.add(
@@ -431,7 +458,7 @@ abstract final class DocGraphBuilder {
         ),
       );
     }
-    return DocGraph(doc, List.unmodifiable(nodes), retouchedEnd, developedEnd, maskEnd);
+    return DocGraph(doc, List.unmodifiable(nodes), retouchedEnd, developedEnd, maskEnd, localsEnd);
   }
 
   /// 修饰层：每层按依赖分段（§3.1.8）。读不懂的笔画、未知工具、不能渲染的笔画（快照缺失的历史画笔、
@@ -468,13 +495,23 @@ abstract final class DocGraphBuilder {
   static bool _renderable(RetouchStroke s, EditDocument doc) =>
       retouchRuntimeFor(s.toolId)?.canRender(s, doc) ?? false;
 
-  /// [local] 的效果进不进渲染图：开着、数量大于 0、是参数效果而且参数不全是中性的。不进图的局部调整画上去画面
-  /// 逐位不变（它的蒙版只在蒙版显示时渲染）——「这个局部调整现在是不是中性的」只有这一个判断，界面也用它
-  /// （阶段 7b：效果是中性的时候涂抹中临时显示蒙版提示）
-  static bool localApplies(LocalAdjustment local) {
-    final effect = local.effect;
-    return local.enabled && local.amount > 0 && effect is ParamsEffect && !effect.params.isNeutral;
+  /// [local] 的效果进不进渲染图：开着、数量大于 0，而且是参数不全是中性的参数效果，或是快照在 [doc] 里能用
+  /// （[EditDocument.snapshotRefStatus] 为 ok）的恢复历史画面（[historyRestoreEnabled] 打开时）。不进图的局部调整画上去
+  /// 画面逐位不变（它的蒙版只在蒙版显示时渲染）——「这个局部调整现在是不是中性的」只有这一个判断，界面也用它
+  /// （效果是中性的时候涂抹中临时显示蒙版提示）
+  static bool localApplies(LocalAdjustment local, EditDocument doc) {
+    if (!local.enabled || local.amount <= 0) return false;
+    return switch (local.effect) {
+      ParamsEffect(:final params) => !params.isNeutral,
+      HistoryRestoreEffect(:final snapshotId) =>
+        historyRestoreEnabled && doc.snapshotRefStatus(snapshotId) == SnapshotRefStatus.ok,
+      UnknownEffect() => false,
+    };
   }
+
+  /// 恢复历史画面的局部调整进不进渲染图（[localApplies]）。执行器还不执行 [HistoryApplyNode]：产品里关着，这时它们与
+  /// 快照缺失时一样不进图，界面上当成中性的
+  static bool historyRestoreEnabled = false;
 
   /// 局部调整的生效位置只在这里决定（现在：develop 之后、锐化之前，`LocalStage.postDevelop`）
   static void _placeLocals(
@@ -487,9 +524,7 @@ abstract final class DocGraphBuilder {
     for (final local in doc.locals) {
       if (local.isPlaceholder) continue;
       final shown = local.id == maskLocal;
-      // 5b 只有参数效果；H2（HistoryRestoreEffect）的节点在阶段 6b，读不懂的效果禁用
-      final effect = local.effect;
-      final applies = localApplies(local);
+      final applies = localApplies(local, doc);
       if (!applies && !shown) continue;
       final enabled = [
         for (final c in local.components)
@@ -520,7 +555,16 @@ abstract final class DocGraphBuilder {
       }
       nodes.add(MaskComposeNode(local, comps));
       maskEnd[local.id] = nodes.length;
-      if (applies && effect is ParamsEffect) nodes.add(LocalApplyNode(local, effect));
+      if (!applies) continue;
+      // 效果按种类放节点；读不懂的效果不生效（localApplies 为 false）
+      switch (local.effect) {
+        case final ParamsEffect e:
+          nodes.add(LocalApplyNode(local, e));
+        case final HistoryRestoreEffect e:
+          nodes.add(HistoryApplyNode(local, e));
+        case UnknownEffect():
+          break;
+      }
     }
   }
 

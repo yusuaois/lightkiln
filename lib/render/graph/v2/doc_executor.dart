@@ -611,6 +611,7 @@ class DocRenderExecutor {
   static DocTap _tapOf(DocPurposeSpec spec, NodeId? maskLocal) => switch (spec.tap) {
     DocTapKind.retouched => DocTap.retouched,
     DocTapKind.developed => DocTap.developed,
+    DocTapKind.localsApplied => DocTap.localsApplied,
     DocTapKind.full => DocTap.full,
     DocTapKind.mask => DocTap.mask(
       maskLocal ?? (throw ArgumentError('maskView 需要 maskLocal')),
@@ -4925,6 +4926,9 @@ class _RectRun {
             dither: run.applyDithers(index),
           ),
         );
+      case HistoryApplyNode():
+        // 只在 DocGraphBuilder.historyRestoreEnabled 打开时进图
+        throw StateError('恢复历史画面的节点还没有执行路径：$n');
       case DocSharpenNode():
         // 读 [rect]（带 halo），只画 [outRect]
         run.ex._ran(n.kind);
@@ -4941,7 +4945,7 @@ class _RectRun {
         final out = composed!;
         composed = null;
         return out;
-      case DocTapKind.developed || DocTapKind.full:
+      case DocTapKind.developed || DocTapKind.localsApplied || DocTapKind.full:
         final out = image!;
         image = null;
         return out;

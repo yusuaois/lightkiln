@@ -3,8 +3,8 @@ import '../document/node_id.dart';
 import 'json_support.dart';
 import 'local_params.dart';
 
-/// 扩展点 ⑤（§3.5.2）：一种局部效果。阶段 5a 只有数据侧（类型 id、版本、编解码）；
-/// 求值节点、依赖的截断点、shader 和效果区 UI 在 5b（`params`）/ 6b（`historyRestore`）加
+/// 扩展点 ⑤（§3.5.2）：一种局部效果的数据侧（类型 id、版本、编解码）。求值节点在渲染图里按效果的种类放
+/// （`DocGraphBuilder._placeLocals` 的穷尽 switch），shader 在 `ShaderRegistry`
 abstract class LocalEffectType<E extends LocalEffect> {
   const LocalEffectType();
 

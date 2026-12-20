@@ -365,11 +365,15 @@ final class TileKeyer {
         return developedKey(rect);
       case DocTapKind.mask:
         return maskKey(composeOf(tap.local!), rect);
-      case DocTapKind.full:
+      case DocTapKind.localsApplied || DocTapKind.full:
+        // 截到 localsApplied 时 [nodes] 里没有锐化
         var s = developedKey(rect);
         for (final n in nodes) {
           if (n is LocalApplyNode) {
             s = contentKey(['apply', s, applyKeyOf(n), maskKey(composeOf(n.local.id), rect)]);
+          } else if (n is HistoryApplyNode) {
+            // 只在 DocGraphBuilder.historyRestoreEnabled 打开时进图；不能当它不存在
+            throw StateError('恢复历史画面的节点还没有键：${n.id}');
           } else if (n is DocSharpenNode) {
             final halo = debugSharpenHaloLimit ?? kSharpenHaloLimit;
             s = contentKey(['sharpen', s, n.amount, n.radius, n.masking, _rect(outRect), halo.base, halo.rel]);
