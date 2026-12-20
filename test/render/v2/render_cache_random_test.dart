@@ -250,8 +250,6 @@ void main() {
   // 拖动途中和正式的渲染交替——每一步带缓存的渲染（tile 和整层）≡ 冷渲染
   group('恢复历史画面', () {
     const hr = NodeId('l_hr'), spotId = NodeId('s_hr_spot');
-    setUp(() => DocGraphBuilder.historyRestoreEnabled = true);
-    tearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
 
     EditDocument first() {
       final d = historyRestoreDocs(_w, _h)['restore']!;

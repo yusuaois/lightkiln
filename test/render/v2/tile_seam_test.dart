@@ -200,8 +200,6 @@ void main() {
     final restoring = historyRestoreDocs(_w, _h);
     for (final name in restoring.keys) {
       test('恢复历史画面：$name', () async {
-        DocGraphBuilder.historyRestoreEnabled = true;
-        addTearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
         expect(DocGraphBuilder.build(restoring[name]!).nodes.whereType<HistoryApplyNode>(), isNotEmpty);
         for (final k in [0, 1]) {
           await expectIdentical(name, restoring[name]!, k);

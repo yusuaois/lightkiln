@@ -2311,8 +2311,6 @@ void main() {
     );
 
     test('H① 文档里有生效的恢复历史画面：参数画笔、蒙版提示、修饰笔画都不开会话，涂抹中是笔迹，松手后画面 ≡ 冷渲染', () async {
-      DocGraphBuilder.historyRestoreEnabled = true;
-      addTearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
       const tint = ui.Color(0x402196F3);
       final docH = withRestore('h_live');
       expect(DocGraphBuilder.build(docH).nodes.whereType<HistoryApplyNode>(), hasLength(1));
@@ -2352,8 +2350,6 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 20)));
 
     test('H② 恢复历史画面不生效（快照不在文档里）：照常开会话，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档', () async {
-      DocGraphBuilder.historyRestoreEnabled = true;
-      addTearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
       final docH = withRestore('h_missing');
       expect(DocGraphBuilder.build(docH).nodes.whereType<HistoryApplyNode>(), isEmpty);
       for (final fit in [false, true]) {

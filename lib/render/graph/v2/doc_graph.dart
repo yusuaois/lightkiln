@@ -500,7 +500,7 @@ abstract final class DocGraphBuilder {
       retouchRuntimeFor(s.toolId)?.canRender(s, doc) ?? false;
 
   /// [local] 的效果进不进渲染图：开着、数量大于 0，而且是参数不全是中性的参数效果，或是快照在 [doc] 里能用
-  /// （[EditDocument.snapshotRefStatus] 为 ok）的恢复历史画面（[historyRestoreEnabled] 打开时）。不进图的局部调整画上去
+  /// （[EditDocument.snapshotRefStatus] 为 ok）的恢复历史画面。不进图的局部调整画上去
   /// 画面逐位不变（它的蒙版只在蒙版显示时渲染）——「这个局部调整现在是不是中性的」只有这一个判断，界面也用它
   /// （效果是中性的时候涂抹中临时显示蒙版提示）
   static bool localApplies(LocalAdjustment local, EditDocument doc) {
@@ -508,14 +508,10 @@ abstract final class DocGraphBuilder {
     return switch (local.effect) {
       ParamsEffect(:final params) => !params.isNeutral,
       HistoryRestoreEffect(:final snapshotId) =>
-        historyRestoreEnabled && doc.snapshotRefStatus(snapshotId) == SnapshotRefStatus.ok,
+        doc.snapshotRefStatus(snapshotId) == SnapshotRefStatus.ok,
       UnknownEffect() => false,
     };
   }
-
-  /// 恢复历史画面的局部调整进不进渲染图（[localApplies]）。执行器还不执行 [HistoryApplyNode]：产品里关着，这时它们与
-  /// 快照缺失时一样不进图，界面上当成中性的
-  static bool historyRestoreEnabled = false;
 
   /// 快照 [id] 和比它早的、读得懂的快照的指纹（它的子文档带的就是这些）
   static List<int> _snapshotFps(EditDocument doc, NodeId id) {

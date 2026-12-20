@@ -479,8 +479,6 @@ void main() {
   // 恢复历史画面：快照的画面按区域存在缓存里，键按内容
   group('恢复历史画面', () {
     const snapId = NodeId('h_s'), spotId = NodeId('s_inv_spot'), local = NodeId('l_h');
-    setUp(() => DocGraphBuilder.historyRestoreEnabled = true);
-    tearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
 
     /// 当前文档只有调色和一个恢复历史画面（画笔盖住左半边的一部分）；快照有自己的调色、一个参数局部调整和一笔
     /// 还没有源点的污点修复

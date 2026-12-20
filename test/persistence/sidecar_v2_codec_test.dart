@@ -262,6 +262,36 @@ void main() {
       expect(decodeV2Bytes(encodeV2Bytes(f)).document, f.document);
     });
 
+    test('快照里的恢复历史画面：效果连同它引用的快照 id 往返；与当前文档同一笔的笔画写成引用', () {
+      final d = sampleDocument();
+      final restore = d.locals.firstWhere((l) => l.effect is HistoryRestoreEffect);
+      final snap3 = HistorySnapshot(
+        label: '快照 3',
+        at: DateTime.utc(2026, 11, 3),
+        fromRevision: 20,
+        develop: d.develop,
+        retouch: d.retouch,
+        locals: d.locals,
+      );
+      final f = SidecarV2(document: d.withSnapshot(const NodeId('h_snap3'), snap3));
+      final j = _json(f);
+      final locals = j['document']['snapshots']['h_snap3']['locals'] as List;
+      final written = locals.firstWhere((l) => l['id'] == restore.id.value) as Map;
+      expect(written['effect']['type'], 'historyRestore');
+      expect(written['effect']['snapshot'], (restore.effect as HistoryRestoreEffect).snapshotId.value);
+      for (final c in written['components'] as List) {
+        for (final st in (c['strokes'] as List? ?? const [])) {
+          expect((st as Map).keys.toList(), ['ref', 'fp']);
+        }
+      }
+      final back = decodeV2Bytes(encodeV2Bytes(f)).document;
+      expect(back, f.document);
+      final again = back.snapshots[const NodeId('h_snap3')]! as HistorySnapshot;
+      expect(again.locals.firstWhere((l) => l.id == restore.id).effect, restore.effect);
+      // 这个快照的子文档里，嵌套的引用（更早的快照）能用
+      expect(back.snapshotDocumentWithLocals(const NodeId('h_snap3'))!.snapshotRefStatus(const NodeId('h_snap1')), SnapshotRefStatus.ok);
+    });
+
     test('当前文档删掉一笔以后，快照里的这一笔自动内联；改过的同 id 笔画也内联', () {
       final f = sampleFile();
       final d = f.document;

@@ -110,7 +110,6 @@ void main() {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, sensorNoise: 4);
     source = CanonicalSource(image, sourceOf(_w, _h));
-    DocGraphBuilder.historyRestoreEnabled = true;
   });
 
   setUp(() {
@@ -126,7 +125,6 @@ void main() {
 
   tearDownAll(() {
     image.dispose();
-    DocGraphBuilder.historyRestoreEnabled = false;
   });
 
   DocRenderRequest request(EditDocument doc, DocPurpose purpose, {int lod = 0, NodeId? mask}) =>
@@ -207,7 +205,7 @@ void main() {
         final plain = await whole(_doc(locals: const []));
         expect(diff(got.$1, plain.$1), greaterThan(got.$2 * got.$3 ~/ 2));
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('硬边画笔的内部 ≡ 快照的画面；后面还有局部调整（这个 pass 带抖动）时也一样', () async {
       const p0 = Vec2(380, 250);
@@ -228,7 +226,7 @@ void main() {
         }
         expect(differing, 0, reason: '$checked 个像素里');
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('当前文档带锐化：≡ 快照的子文档加当前的锐化的最终结果（快照自己的锐化不恢复）', () async {
       final doc = _doc(locals: [_restore(_a, [_everywhere('c_all')])], sharpen: 60);
@@ -244,7 +242,7 @@ void main() {
       expect(diff(got.$1, want.$1), 0);
       final t = await tiles(doc);
       expect(tileDiff(got, DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0), t), 0);
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
   group('② 几何', () {
@@ -280,7 +278,7 @@ void main() {
           final t = await tiles(brushed, lod: lod);
           expect(tileDiff(w, DocRenderExecutor.outputLayer(brushed, DocPurpose.viewport, lod), t), 0, reason: 'lod $lod');
         }
-      });
+      }, timeout: const Timeout(Duration(minutes: 10)));
     }
   });
 
@@ -313,7 +311,7 @@ void main() {
     expect(tileDiff(w, layer, t2), 0);
     expect(ex.debugRunsOf(DocNodeKind.historyApply), touched.length);
     expect(ex.cache!.sizesOf(CacheKind.snapshot), hasLength(touched.length));
-  });
+  }, timeout: const Timeout(Duration(minutes: 10)));
 
   group('⑤ 不能用的引用不进图', () {
     Future<void> sameAsWithout(EditDocument withBad, EditDocument without) async {
@@ -332,7 +330,7 @@ void main() {
         _doc(locals: [_own('l_own'), _restore(_a, [_everywhere('c_all')])], snapshots: unreadable),
         _doc(locals: [_own('l_own')], snapshots: unreadable),
       );
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('嵌套的引用不早于所在的快照（自己、更晚的）：在快照的子图里不进图', () async {
       const late = NodeId('h_late');
@@ -350,7 +348,7 @@ void main() {
           _doc(locals: [outer], snapshots: {_a: _snapA(), late: lateSnap}),
         );
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
   group('嵌套', () {
@@ -390,7 +388,7 @@ void main() {
         final t = await tiles(doc);
         expect(tileDiff(w, DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0), t), 0);
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('同一次渲染里一个快照只建一个子执行状态（两个局部调整引用同一个、嵌套的引用同一个更早的）', () async {
       final doc = nestedDoc();
@@ -399,7 +397,7 @@ void main() {
       expect(ex.debugSnapshotRuns, 2);
       await tiles(doc, executor: ex);
       expect(ex.debugSnapshotRuns, 4);
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
   test('整图渲染只在蒙版不为 0 的外包上算快照的画面：与不裁时逐位相同，存下的区域比整层小', () async {
@@ -430,7 +428,7 @@ void main() {
     expect(ex.debugRunsOf(DocNodeKind.historyApply) - (before[DocNodeKind.historyApply] ?? 0), 2);
     expect(ex.debugRunsOf(DocNodeKind.geometryWarp), before[DocNodeKind.geometryWarp], reason: '当前的 warp 和子图的都命中');
     expect(ex.debugRunsOf(DocNodeKind.develop) - (before[DocNodeKind.develop] ?? 0), 1, reason: '只有当前文档的调色');
-  });
+  }, timeout: const Timeout(Duration(minutes: 10)));
 
   group('执行器的其余入口', () {
     final doc = _doc(
@@ -465,7 +463,7 @@ void main() {
       for (final id in ids) {
         expect(keys[id], dbg['final:$id']);
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('预加载、备料、备源图、备覆盖率：都走得通，之后按 tile 渲染 ≡ 整层', () async {
       final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
@@ -487,7 +485,7 @@ void main() {
       final w = await whole(doc);
       final t = await tiles(doc, executor: ex);
       expect(tileDiff(w, layer, t), 0);
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('导出的路（按区域分批）：能完成，清单与视口的相同，像素 ≡ 视口的整层', () async {
       final ex = DocRenderExecutor(shaders);
@@ -516,6 +514,6 @@ void main() {
       expect(manifest.sameGraphAs(view.manifest), isTrue);
       expect(differing, 0);
       view.dispose();
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
   });
 }

@@ -1,9 +1,9 @@
-// 恢复历史画面进图的规则（DocGraphBuilder.localApplies / _placeLocals，开关 DocGraphBuilder.historyRestoreEnabled）：
-// - 开关打开：HistoryApply 紧跟在这个局部调整的 MaskCompose 之后（与 LocalApply 同一处），在局部调整的列表里按顺序；
+// 恢复历史画面进图的规则（DocGraphBuilder.localApplies / _placeLocals）：
+// - HistoryApply 紧跟在这个局部调整的 MaskCompose 之后（与 LocalApply 同一处），在局部调整的列表里按顺序；
 //   截断点 localsApplied = 锐化之前的全部节点；用途 historyRestoreSource 截到那里；
 // - 快照的状态：能用（ok）才进图；不存在、读不懂的不进图；在快照的子文档里，嵌套的引用不早于所在快照时是缺失，不进图；
 // - 节点的指纹随快照 id、快照和更早的快照的内容、局部调整的数量、反相变，组件、名字、当前的调色都不改变它；
-// - 开关关着（产品）：带恢复历史画面的文档的节点清单与去掉它时相同（界面上当成中性），蒙版显示照旧有它的蒙版节点。
+// - 蒙版显示照旧有它的蒙版节点、没有 HistoryApply；界面判「中性」的那一处把生效的恢复历史画面当成不中性。
 // 纯 Dart：只看清单，不执行
 import 'package:flutter_test/flutter_test.dart';
 
@@ -55,11 +55,7 @@ EditDocument _doc({LocalAdjustment? b, Map<NodeId, Snapshot>? snapshots, bool sh
 List<(DocNodeKind, String)> _nodes(List<DocNode> nodes) => [for (final n in nodes) (n.kind, n.id)];
 
 void main() {
-  tearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
-
-  group('开关打开', () {
-    setUp(() => DocGraphBuilder.historyRestoreEnabled = true);
-
+  group('进图的规则', () {
     test('HistoryApply 紧跟在它的 MaskCompose 之后，在局部调整的列表里按顺序', () {
       final g = DocGraphBuilder.build(_doc(b: _restore('l_b', _snapId)));
       final ids = [for (final n in g.nodes) n.id];
@@ -175,27 +171,17 @@ void main() {
     });
   });
 
-  group('开关关着（产品）', () {
-    test('带恢复历史画面的文档：节点清单、图的指纹与去掉它时相同；界面上当成中性', () {
-      final b = _restore('l_b', _snapId);
-      final doc = _doc(b: b);
-      final without = _doc();
-      for (final p in [DocPurpose.viewport, DocPurpose.export, DocPurpose.thumbnail]) {
-        final a = DocRenderExecutor.plan(doc, p), w = DocRenderExecutor.plan(without, p);
-        expect([for (final n in a.nodes) (n.kind, n.id, n.fp)], [for (final n in w.nodes) (n.kind, n.id, n.fp)], reason: '$p');
-        expect(a.graphFp, w.graphFp, reason: '$p');
-      }
-      expect(DocGraphBuilder.localApplies(b, doc), isFalse);
-      expect(DocGraphBuilder.build(doc).nodes.whereType<HistoryApplyNode>(), isEmpty);
-    });
-
-    test('蒙版显示：照旧有它的蒙版节点，没有 HistoryApply', () {
-      final doc = _doc(b: _restore('l_b', _snapId));
-      final kinds = [
-        for (final n in DocRenderExecutor.plan(doc, DocPurpose.maskView, maskLocal: const NodeId('l_b')).nodes) n.kind,
-      ];
-      expect(kinds.last, DocNodeKind.maskCompose);
-      expect(kinds, isNot(contains(DocNodeKind.historyApply)));
-    });
+  test('蒙版显示：有它的蒙版节点，截到 MaskCompose；界面上生效的恢复历史画面不是中性的，快照缺失的是', () {
+    final restore = _restore('l_b', _snapId);
+    final doc = _doc(b: restore);
+    final shown = DocGraphBuilder.build(doc, maskLocal: restore.id).nodesFor(DocTap.mask(restore.id));
+    expect(shown.last, isA<MaskComposeNode>());
+    expect(shown.whereType<HistoryApplyNode>(), isEmpty);
+    expect(DocGraphBuilder.localApplies(restore, doc), isTrue);
+    final missing = _restore('l_b', const NodeId('h_none'));
+    final without = _doc(b: missing);
+    expect(DocGraphBuilder.localApplies(missing, without), isFalse);
+    expect(DocGraphBuilder.build(without, maskLocal: missing.id).nodesFor(DocTap.mask(missing.id)).last, isA<MaskComposeNode>());
+    expect(_nodes(DocGraphBuilder.build(without).nodes), _nodes(DocGraphBuilder.build(_doc()).nodes));
   });
 }

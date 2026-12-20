@@ -95,7 +95,6 @@ void main() {
   late ui.Image proxy;
 
   setUpAll(() async {
-    DocGraphBuilder.historyRestoreEnabled = true;
     shaders = await loadShaderRegistry();
     ex = DocRenderExecutor(shaders);
     proxy = await photoLikeSource(_pw, _ph);
@@ -103,7 +102,6 @@ void main() {
     TileLayer.debugSingleTileMaxEdge = 40;
   });
   tearDownAll(() {
-    DocGraphBuilder.historyRestoreEnabled = false;
     TileLayer.debugTileEdge = null;
     TileLayer.debugSingleTileMaxEdge = null;
     proxy.dispose();

@@ -666,8 +666,6 @@ void main() {
   });
 
   test('⑦ 恢复历史画面在局部调整的链里：有它调色就抖动；它后面还有局部调整时自己抖动，是最后一个时不抖动；盐按链里的下标', () async {
-    DocGraphBuilder.historyRestoreEnabled = true;
-    addTearDown(() => DocGraphBuilder.historyRestoreEnabled = false);
     const w = 256, h = 192;
     final image = await photoLikeSource(w, h);
     addTearDown(image.dispose);

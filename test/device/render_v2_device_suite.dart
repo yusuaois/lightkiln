@@ -79,6 +79,7 @@ import '../render/v2/heal_color_test.dart' as heal_color;
 import '../render/v2/heal_membrane_test.dart' as heal_membrane;
 import '../render/v2/heal_reference_test.dart' as heal_reference;
 import '../render/v2/history_apply_reference_test.dart' as history_apply_reference;
+import '../render/v2/history_restore_render_test.dart' as history_restore;
 import '../render/v2/hsl_saturation_weight_test.dart' as hsl;
 import '../render/v2/live_accum_capability_test.dart' as live_accum;
 import '../render/v2/live_cancel_test.dart' as live_cancel;
@@ -126,7 +127,7 @@ const _groups = <String, void Function()>{
   'sampler': sampler.main,
   'raster': _raster,
   'retouch': _retouch,
-  'consistency': consistency.main,
+  'consistency': _consistency,
   'alignment': _alignment,
   'crop': crop.main,
   'cache': _cache,
@@ -166,6 +167,12 @@ void _sr() {
 void _export() {
   group('blocks', export_blocks.main);
   group('watermark', watermark_tiles.main);
+}
+
+void _consistency() {
+  consistency.main();
+  // 恢复历史画面：≡ 快照的画面、几何、蒙版处处为 0 的 tile、嵌套、执行器的其余入口
+  group('historyRestore', history_restore.main);
 }
 
 void _alignment() {

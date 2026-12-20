@@ -115,7 +115,7 @@ void main() {
         for (final d in docs.values)
           for (final n in DocRenderExecutor.plan(d, DocPurpose.viewport).nodes) n.kind,
       };
-      // 恢复历史画面只在开关打开时进图
+      // 样例文档里没有恢复历史画面：另加一个
       expect(kinds, DocNodeKind.values.toSet().difference({DocNodeKind.historyApply}));
       final everything = docs['everything']!;
       final restore = LocalAdjustment(
@@ -123,13 +123,8 @@ void main() {
         components: everything.locals.firstWhere((l) => l.components.isNotEmpty).components,
         effect: HistoryRestoreEffect(everything.snapshots.keys.first),
       );
-      DocGraphBuilder.historyRestoreEnabled = true;
-      try {
-        final plan = DocRenderExecutor.plan(everything.copyWith(locals: [...everything.locals, restore]), DocPurpose.viewport);
-        expect(plan.nodes.map((n) => n.kind), contains(DocNodeKind.historyApply));
-      } finally {
-        DocGraphBuilder.historyRestoreEnabled = false;
-      }
+      final plan = DocRenderExecutor.plan(everything.copyWith(locals: [...everything.locals, restore]), DocPurpose.viewport);
+      expect(plan.nodes.map((n) => n.kind), contains(DocNodeKind.historyApply));
     });
 
     test('真正执行的节点 = 清单；各用途渲染出的清单相同', () async {

@@ -11,7 +11,6 @@ import 'gpu_limits.dart';
 import 'graph/intermediate_format.dart';
 import 'graph/shader_registry.dart';
 import 'graph/v2/doc_executor.dart';
-import 'graph/v2/doc_graph.dart';
 import 'graph/v2/doc_purposes.dart';
 
 const _src = SourceInfo(64, 64);
@@ -105,7 +104,7 @@ final List<(String, EditDocument)> _warmupDocs = [
   ),
 ];
 
-/// 恢复历史画面：快照的子图和 `history_apply.frag`。只在它进渲染图时预热（[DocGraphBuilder.historyRestoreEnabled]）
+/// 恢复历史画面：快照的子图和 `history_apply.frag`
 final (String, EditDocument) _historyRestoreWarmup = (
   'historyRestore',
   EditDocument(
@@ -147,7 +146,7 @@ List<(String, Future<void> Function())> buildWarmupTasks({
   return [
     // 最大纹理边长（dart:ui 没有查询接口，建几张 1 像素高的图探测）：之后分配渲染目标时按它检查
     ('gpuLimits', () async => GpuLimits.probe()),
-    for (final (name, doc) in [..._warmupDocs, if (DocGraphBuilder.historyRestoreEnabled) _historyRestoreWarmup])
+    for (final (name, doc) in [..._warmupDocs, _historyRestoreWarmup])
       (
         name,
         () async {
