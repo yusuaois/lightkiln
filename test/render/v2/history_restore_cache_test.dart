@@ -8,7 +8,9 @@
 // ④ 快照的画面带位置：视口外的先于视口里的淘汰；
 // ⑤ 预加载的一圈只存最终 tile：快照的画面、子图的中间结果都不存；
 // ⑥ 粗一层的备料（prewarmIntermediates）带上快照的画面：返回的键里有它，之后同一种拖动途中的请求子图一个矩形
-//    都不算；快照的画面被挤掉时那些 tile 重新备。
+//    都不算；快照的画面被挤掉时那些 tile 重新备；
+// ⑦ 源图按区域上传时：快照子图读到的新的源图区域是 bulk、不占当前文档那一份（预算的 1/8），当前文档的那一块
+//    照旧；当前文档取用子图那一块之后它才算进那一份。
 
 import 'dart:ui' as ui;
 
@@ -20,6 +22,8 @@ import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pixels.dart';
+import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
@@ -331,5 +335,92 @@ void main() {
     expect(refilled.rendered, lessThanOrEqualTo(ids.length));
     expect(ex.debugSnapshotRects, greaterThan(rects));
     expect(snapshotTiers(cache), isNotEmpty);
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('⑦ 快照子图读到的新的源图区域是 bulk、不占当前文档那一份；当前文档取用之后才算进去', () async {
+    // 宽图，源图按区域上传（缩小图 + 全尺寸的像素）；快照带降噪：子图要的源图范围比当前文档的大
+    const w = 1536, h = 512;
+    final full = await photoLikeSource(w, h, sensorNoise: 4);
+    final bd = await full.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final px = SourcePixels.copyOf(bd!.buffer.asUint8List(), w, h);
+    final l1 = await pyramidDown(shaders, full);
+    final l2 = await pyramidDown(shaders, l1);
+    l1.dispose();
+    full.dispose();
+    addTearDown(() {
+      l2.dispose();
+      px.release();
+    });
+    final src = CanonicalSource(l2, sourceOf(w, h), pixels: px);
+    final d = EditDocument(
+      source: sourceOf(w, h),
+      develop: const DevelopParams(exposure: 0.3),
+      locals: [
+        LocalAdjustment(
+          id: _restore,
+          components: [_brush('c_r', const [Vec2(950, 250), Vec2(1400, 250)], radius: 150)],
+          effect: const HistoryRestoreEffect(_snap),
+        ),
+      ],
+      snapshots: {
+        _snap: HistorySnapshot(
+          label: 'c',
+          at: DateTime.utc(2026, 3, 1),
+          fromRevision: 2,
+          develop: const DevelopParams(exposure: -0.8, denoiseLuma: 30),
+        ),
+      },
+    );
+    final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+    TileId at(int left, int top) => layer.tiles.firstWhere((id) {
+      final r = layer.rectOf(id);
+      return r.left == left && r.top == top;
+    });
+    // 一块源图区域 1024×512 是 2 MB：当前文档那一份（预算的 1/8）放得下一块、放不下两块
+    final cache = TileCache(budgetBytes: 24 << 20, availableMemory: () => null);
+    addTearDown(cache.clear);
+    final ex = DocRenderExecutor(shaders, cache: cache);
+    Future<void> one(TileId id) async {
+      final images = <ui.Image>[];
+      await ex.renderTiles(
+        DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: src, outputLod: 0),
+        [id],
+        (_, img) => images.add(img),
+      );
+      for (final img in images) {
+        img.dispose();
+      }
+    }
+
+    Map<int, ({CachePriority priority, TileRect region, bool forSnapshot})> regions() => {
+      for (final e in cache.debugEntries)
+        if (e.kind == CacheKind.sourceLevel && e.region != null)
+          e.key: (priority: e.priority, region: e.region!, forSnapshot: e.forSnapshot),
+    };
+
+    // 蒙版在这个 tile 上处处为 0：只有当前文档读源图，跨过 512 的线，那一块是 [0, 1024)
+    await one(at(480, 0));
+    expect(ex.debugSnapshotRects, 0);
+    final mine = regions().keys.single;
+    expect(regions()[mine]!.region, const TileRect(0, 0, 1024, 512));
+    // 恢复到的 tile：当前文档要的在那一块里；子图降噪要的跨过 1024，读到新的一块，它不包住当前文档那一块
+    await one(at(800, 160));
+    expect(ex.debugSnapshotRects, greaterThan(0));
+    var now = regions();
+    final sub = now.keys.where((k) => k != mine).toList();
+    expect(sub, hasLength(1), reason: '${[for (final r in now.values) r.region]}');
+    expect(now[mine]!.region, const TileRect(0, 0, 1024, 512));
+    expect(now[sub.single]!.region.contains(now[mine]!.region), isFalse);
+    expect(now[sub.single]!.forSnapshot, isTrue);
+    expect(now[sub.single]!.priority, CachePriority.bulk);
+    expect(now[mine]!.forSnapshot, isFalse);
+    expect(now[mine]!.priority, CachePriority.normal, reason: '当前文档的那一块仍在那一份里');
+    // 当前文档要的只在子图那一块里：取用之后它算当前文档的、最近用的，更早的那一块放不进那一份了
+    await one(at(1120, 160));
+    now = regions();
+    expect(now.keys.toSet(), {mine, sub.single});
+    expect(now[sub.single]!.forSnapshot, isFalse);
+    expect(now[sub.single]!.priority, CachePriority.normal);
+    expect(now[mine]!.priority, CachePriority.bulk);
   }, timeout: const Timeout(Duration(minutes: 10)));
 }

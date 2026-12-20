@@ -948,6 +948,62 @@ void main() {
     expect(small.prioritiesOf(CacheKind.sourceLevel), [CachePriority.bulk, CachePriority.normal]);
   });
 
+  test('源图的区域：快照子图放的一律 bulk、不占 1/8，当前文档取用之后才算；包住当前文档旧块的新块算当前文档的', () {
+    // 一块 1 KB。预算 16 KB：1/8 是 2 KB
+    final c = cache(budget: 16 * _kb);
+    TileRect at(int i) => TileRect(100 * i, 0, 100 * i + 16, 16);
+    ({CachePriority priority, bool forSnapshot, TileRect? region, int bytes}) entry(int key) {
+      final e = c.debugEntries.firstWhere((e) => e.kind == CacheKind.sourceLevel && e.key == key);
+      return (priority: e.priority, forSnapshot: e.forSnapshot, region: e.region, bytes: e.bytes);
+    }
+
+    const n = CachePriority.normal, b = CachePriority.bulk;
+    c.putRegion(CacheKind.sourceLevel, 100, 7, at(0), _tile());
+    c.putRegion(CacheKind.sourceLevel, 101, 7, at(1), _tile());
+    // 快照子图放的两块最新，但不占那一份：当前文档的两块照旧
+    c.putRegion(CacheKind.sourceLevel, 102, 7, at(2), _tile(), forSnapshot: true);
+    c.putRegion(CacheKind.sourceLevel, 103, 7, at(3), _tile(), forSnapshot: true);
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [n, n, b, b]);
+    expect(entry(102).forSnapshot, isTrue);
+    expect(entry(102).region, at(2));
+    expect(entry(102).bytes, _kb);
+    expect(entry(100).forSnapshot, isFalse);
+    // 快照子图自己取用：还是它的
+    c.findRegion(CacheKind.sourceLevel, 7, at(2), forSnapshot: true)!.image.dispose();
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [n, n, b, b]);
+    // 当前文档取用 102：它成了当前文档最近用的，最久没用的 100 降级
+    c.findRegion(CacheKind.sourceLevel, 7, at(2))!.image.dispose();
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [b, n, n, b]);
+    expect(entry(102).forSnapshot, isFalse);
+    expect(entry(103).forSnapshot, isTrue);
+    // 快照子图放的一块包住了当前文档的 101、102：算当前文档的
+    const both = TileRect(100, 0, 216, 16);
+    c.putRegion(CacheKind.sourceLevel, 104, 7, both, _tile(), forSnapshot: true);
+    expect(c.contains(CacheKind.sourceLevel, 101), isFalse);
+    expect(c.contains(CacheKind.sourceLevel, 102), isFalse);
+    expect(entry(104).forSnapshot, isFalse);
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [n, b, n], reason: '100、103、104');
+    // 同一个键再由快照子图放：还是当前文档的
+    c.putRegion(CacheKind.sourceLevel, 104, 7, both, _tile(), forSnapshot: true);
+    expect(entry(104).forSnapshot, isFalse);
+    // 包住的只有快照子图的块：新块还是快照子图的
+    c.putRegion(CacheKind.sourceLevel, 105, 7, const TileRect(300, 0, 400, 16), _tile(), forSnapshot: true);
+    expect(c.contains(CacheKind.sourceLevel, 103), isFalse);
+    expect(entry(105).forSnapshot, isTrue);
+    expect(c.prioritiesOf(CacheKind.sourceLevel), [n, n, b], reason: '100、104、105');
+    // 别的按区域存的种类不记
+    c.putRegion(CacheKind.denoised, 300, 9, at(0), _tile(), forSnapshot: true);
+    expect(c.prioritiesOf(CacheKind.denoised), [n]);
+    expect(c.debugEntries.firstWhere((e) => e.kind == CacheKind.denoised).forSnapshot, isFalse);
+    // 缓存满了：快照子图放的先走
+    for (var i = 0; i < 13; i++) {
+      c.put(CacheKind.finalTile, i, _tile());
+    }
+    expect(c.contains(CacheKind.sourceLevel, 105), isFalse);
+    expect(c.contains(CacheKind.sourceLevel, 100), isTrue);
+    expect(c.contains(CacheKind.sourceLevel, 104), isTrue);
+  });
+
   test('按区域存的层：包住要的区域的那一块；被包住的旧块去掉；别的层不相干', () async {
     final c = cache(budget: 1 << 20);
     const layer = 7;

@@ -2212,7 +2212,16 @@ class _Run {
   /// 按区域放进缓存（[image] 归缓存，见 `TileCache.putRegion`）
   void storeRegion(CacheKind kind, int key, int layerKey, TileRect rect, ui.Image image) {
     if (_subKeepsOut(kind, key, image)) return;
-    cache!.putRegion(kind, key, layerKey, rect, image, priority: _tier(CachePriority.normal), guest: guest);
+    cache!.putRegion(
+      kind,
+      key,
+      layerKey,
+      rect,
+      image,
+      priority: _tier(CachePriority.normal),
+      guest: guest,
+      forSnapshot: _outer != null,
+    );
   }
 
   /// 输出层（LOD [k]）里的矩形 [at] 在输出 L0 像素里的位置
@@ -3263,7 +3272,7 @@ class _Run {
     final levelKey = DocRenderExecutor._levelKey(source, layer.width, layer.height);
     if (checkpoints) {
       if (cache!.contains(CacheKind.sourceLevel, levelKey)) return (image: await _sourceLevel(), rect: layer);
-      final found = cache!.findRegion(CacheKind.sourceLevel, levelKey, need, guest: guest);
+      final found = cache!.findRegion(CacheKind.sourceLevel, levelKey, need, guest: guest, forSnapshot: _outer != null);
       if (found != null) {
         _canonUsed.add((CacheKind.sourceLevel, found.key));
         return (image: found.image, rect: found.rect);
@@ -4156,7 +4165,7 @@ class _Run {
     final levelKey = DocRenderExecutor._levelKey(source, layer.width, layer.height);
     final level = fetch(CacheKind.sourceLevel, levelKey);
     if (level != null) return _CanonImage(level, layer, (CacheKind.sourceLevel, levelKey));
-    final found = cache!.findRegion(CacheKind.sourceLevel, levelKey, d, guest: guest);
+    final found = cache!.findRegion(CacheKind.sourceLevel, levelKey, d, guest: guest, forSnapshot: _outer != null);
     if (found == null) return null;
     _canonUsed.add((CacheKind.sourceLevel, found.key));
     return _CanonImage(found.image, found.rect, (CacheKind.sourceLevel, found.key));

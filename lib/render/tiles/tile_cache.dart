@@ -49,8 +49,8 @@ enum CachePriority {
   transient,
 
   /// 不在画的画笔组件的覆盖率：蒙版算出来之后它只是「以后也许接着画」的底，又占得多（整图预览的一张就是一整层）。
-  /// 正在画的那个组件的在 [pinned]。源图的区域里不是最近用的那些也在这一级（[TileCache.sourceRegionShare]）：
-  /// 重新上传很便宜
+  /// 正在画的那个组件的在 [pinned]。源图的区域里不是最近用的那些、快照子图放的那些也在这一级
+  /// （[TileCache.sourceRegionShare]）：重新上传很便宜
   bulk,
 
   /// 预加载（源图细一层的层级 `DocRenderExecutor.prewarmFinerLevel`；视口外一圈的 tile，
@@ -293,11 +293,39 @@ final class TileCache {
   @visibleForTesting
   List<(CacheKind, ui.Image)> get debugImages => [for (final e in _map.values) (e.kind, e.image)];
 
-  /// 测试：现在的各个条目（种类、键、优先级、输出 L0 里的位置、上一次用过的时刻）
+  /// 测试 / 性能脚本：现在的各个条目（种类、键、优先级、输出 L0 里的位置、上一次用过的时刻、字节数；按区域存的
+  /// 还有它在层里的矩形 [region]，[forSnapshot]：快照子图放的、当前文档还没有取用过的，见 [putRegion]）
   @visibleForTesting
-  List<({CacheKind kind, int key, CachePriority priority, ui.Rect? at, int lastUse})> get debugEntries => [
-    for (final e in _map.values) (kind: e.kind, key: e.key, priority: e.priority, at: e.at, lastUse: e.lastUse),
+  List<
+    ({
+      CacheKind kind,
+      int key,
+      CachePriority priority,
+      ui.Rect? at,
+      int lastUse,
+      int bytes,
+      TileRect? region,
+      bool forSnapshot,
+    })
+  >
+  get debugEntries => [
+    for (final e in _map.values)
+      (
+        kind: e.kind,
+        key: e.key,
+        priority: e.priority,
+        at: e.at,
+        lastUse: e.lastUse,
+        bytes: e.bytes,
+        region: _regionMetaOf(e)?.rect,
+        forSnapshot: _regionMetaOf(e)?.forSnapshot ?? false,
+      ),
   ];
+
+  _RegionMeta? _regionMetaOf(_Entry e) {
+    final m = _regions[e.key];
+    return m != null && m.kind == e.kind ? m : null;
+  }
 
   /// [kind] 这一类的条目现在各自的优先级（测试用）
   @visibleForTesting
@@ -870,13 +898,15 @@ final class TileCache {
       kind == CacheKind.denoised || kind == CacheKind.sourceLevel || kind == CacheKind.snapshot;
 
   /// 内容键为 [layerKey] 的层（整层是一个确定的函数，例如某份源图在某一层上降噪的结果）里包住 [need] 的一块：
-  /// 图（调用方释放）和它在层里的矩形。没有时为 null。[keep]、[guest] 同 [get]
+  /// 图（调用方释放）和它在层里的矩形。没有时为 null。[keep]、[guest] 同 [get]。
+  /// [forSnapshot]：取用它的是恢复历史画面的快照子图；为 false（当前文档取用）时这一块不再算快照子图的（[putRegion]）
   ({ui.Image image, TileRect rect, int key})? findRegion(
     CacheKind kind,
     int layerKey,
     TileRect need, {
     CachePriority? keep,
     bool guest = false,
+    bool forSnapshot = false,
   }) {
     final best = _regionOf(kind, layerKey, need);
     if (best == null) {
@@ -884,6 +914,7 @@ final class TileCache {
       return null;
     }
     final image = get(kind, best.key, keep: keep, guest: guest)!;
+    if (!forSnapshot) best.forSnapshot = false;
     if (kind == CacheKind.sourceLevel) _capSourceRegions();
     return (image: image, rect: best.rect, key: best.key);
   }
@@ -905,7 +936,11 @@ final class TileCache {
   bool hasRegionOf(CacheKind kind, int layerKey) =>
       _regions.values.any((m) => m.kind == kind && m.layerKey == layerKey);
 
-  /// 存层 [layerKey] 的一块（[image] 归缓存）。被它包住的旧块随之去掉。[at] 同 [put]
+  /// 存层 [layerKey] 的一块（[image] 归缓存）。被它包住的旧块随之去掉。[at] 同 [put]。
+  ///
+  /// [forSnapshot]：放它的是恢复历史画面的快照子图。这样的源图区域（[CacheKind.sourceLevel]；别的种类不记）
+  /// 一律 [CachePriority.bulk]、不占 [sourceRegionShare] 那一份（[_capSourceRegions]），直到当前文档取用它
+  /// （[findRegion]）；它代替了当前文档的块（同一个键，或者包住了当前文档的旧块）时算当前文档的
   bool putRegion(
     CacheKind kind,
     int key,
@@ -915,17 +950,21 @@ final class TileCache {
     CachePriority priority = CachePriority.normal,
     ui.Rect? at,
     bool guest = false,
+    bool forSnapshot = false,
   }) {
     assert(_byRegion(kind));
+    final old = _regions[key];
     final ok = put(kind, key, image, priority: priority, at: at, guest: guest);
     if (!ok) return false;
+    var mark = forSnapshot && kind == CacheKind.sourceLevel && (old == null || old.kind != kind || old.forSnapshot);
     for (final m in _regions.values.toList()) {
       if (m.key != key && m.kind == kind && m.layerKey == layerKey && rect.contains(m.rect)) {
+        if (!m.forSnapshot) mark = false;
         final e = _map[(kind, m.key)];
         if (e != null) _remove(e);
       }
     }
-    _regions[key] = _RegionMeta(kind, key, layerKey, rect);
+    _regions[key] = _RegionMeta(kind, key, layerKey, rect, forSnapshot: mark);
     if (kind == CacheKind.sourceLevel) _capSourceRegions();
     return true;
   }
@@ -940,10 +979,18 @@ final class TileCache {
   static const int sourceRegionShare = 8;
 
   void _capSourceRegions() {
-    final mine = [
-      for (final m in _regions.values)
-        if (m.kind == CacheKind.sourceLevel) _map[(m.kind, m.key)]!,
-    ]..sort((a, b) => b.lastUse.compareTo(a.lastUse));
+    final mine = <_Entry>[];
+    for (final m in _regions.values) {
+      if (m.kind != CacheKind.sourceLevel) continue;
+      final e = _map[(m.kind, m.key)]!;
+      // 快照子图放的、当前文档没有用过的：不占这一份
+      if (m.forSnapshot) {
+        e.priority = CachePriority.bulk;
+      } else {
+        mine.add(e);
+      }
+    }
+    mine.sort((a, b) => b.lastUse.compareTo(a.lastUse));
     final cap = budgetBytes ~/ sourceRegionShare;
     var bytes = 0;
     for (final e in mine) {
@@ -1002,5 +1049,9 @@ final class _RegionMeta {
   final int key;
   final int layerKey;
   final TileRect rect;
-  const _RegionMeta(this.kind, this.key, this.layerKey, this.rect);
+
+  /// 恢复历史画面的快照子图放的、当前文档还没有取用过（[TileCache.putRegion]）
+  bool forSnapshot;
+
+  _RegionMeta(this.kind, this.key, this.layerKey, this.rect, {this.forSnapshot = false});
 }
