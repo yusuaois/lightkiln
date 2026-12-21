@@ -472,6 +472,11 @@ class DocRenderExecutor {
   @visibleForTesting
   static bool? debugSplitSnapshot;
 
+  /// 测试：恢复历史画面的快照子图（子执行状态）往缓存里放的条目带 `keepHigher`（不为它们淘汰更优先的条目，
+  /// 腾不出地方就不存）。默认关
+  @visibleForTesting
+  static bool debugSubKeepHigher = false;
+
   /// 恢复历史画面：快照的画面按格子拆开算过几次（测试用，只增不减）
   @visibleForTesting
   int debugSnapshotSplits = 0;
@@ -2237,8 +2242,19 @@ class _Run {
     if (_canonKinds.contains(kind)) _canonUsed.add((kind, key));
     if (kind == CacheKind.warped || kind == CacheKind.retouched) _canonDerived.add((kind, key));
     if (_subKeepsOut(kind, key, image)) return;
-    cache!.put(kind, key, image, priority: _tier(priority ?? this.priority), at: _atL0(at), guest: guest);
+    cache!.put(
+      kind,
+      key,
+      image,
+      priority: _tier(priority ?? this.priority),
+      at: _atL0(at),
+      guest: guest,
+      keepHigher: _keepHigher,
+    );
   }
+
+  /// [DocRenderExecutor.debugSubKeepHigher]：子执行状态的放入不为它淘汰更优先的条目
+  bool get _keepHigher => _outer != null && DocRenderExecutor.debugSubKeepHigher;
 
   /// 按区域放进缓存（[image] 归缓存，见 `TileCache.putRegion`）
   void storeRegion(CacheKind kind, int key, int layerKey, TileRect rect, ui.Image image) {
@@ -2252,6 +2268,7 @@ class _Run {
       priority: _tier(CachePriority.normal),
       guest: guest,
       forSnapshot: _outer != null,
+      keepHigher: _keepHigher,
     );
   }
 
@@ -2510,6 +2527,7 @@ class _Run {
         priority: _tier(priority),
         at: _atL0(need),
         guest: guest,
+        keepHigher: _keepHigher,
       );
       if (stored) {
         // 这一块是从子执行状态这次读的更早的快照的画面算出来的（嵌套）
@@ -4882,7 +4900,7 @@ class _Run {
     ]);
     final copy = img.clone();
     if (!_subKeepsOut(CacheKind.coverage, key, copy)) {
-      cache!.putCoverage(key, frameKey, who.lineage, rect, strokes, copy, total: who.total);
+      cache!.putCoverage(key, frameKey, who.lineage, rect, strokes, copy, total: who.total, keepHigher: _keepHigher);
     }
     return img;
   }

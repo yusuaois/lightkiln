@@ -387,6 +387,8 @@ final class TileCache {
   /// [guest]：预先备料的工作放进来的（`DocRenderExecutor.prewarmIntermediates`：按 [priority] 存，通常是普通
   /// 条目）。和预加载一样是客人（§3.5.28 第 7 条）：**不为它淘汰画笔覆盖率**（不在画的组件的覆盖率排在最先淘汰
   /// 的一档，可重画一次是几百笔），腾不出地方就不存；也不把已有的预加载条目提上来
+  ///
+  /// [keepHigher]：不为它淘汰比它优先的旧条目，腾不出地方就不存（[refusedKeepHigher]）
   bool put(
     CacheKind kind,
     int key,
@@ -394,6 +396,7 @@ final class TileCache {
     CachePriority priority = CachePriority.normal,
     ui.Rect? at,
     bool guest = false,
+    bool keepHigher = false,
   }) {
     final size = _sizeOf(image);
     final k = (kind, key);
@@ -444,11 +447,13 @@ final class TileCache {
           size,
           limit,
           priority,
-          keepHigher: overShare,
+          keepHigher: overShare || keepHigher,
           spare: isPrefetch && !overShare ? CachePriority.prefetch : null,
           keepCoverage: isPrefetch || guest,
         )) {
-      if ((isPrefetch || guest) && limit >= budgetBytes) {
+      if (keepHigher && !overShare && limit >= budgetBytes) {
+        refusedKeepHigher++;
+      } else if ((isPrefetch || guest) && limit >= budgetBytes) {
         refusedPrefetch++;
       } else {
         refusedByMemory++;
@@ -518,6 +523,9 @@ final class TileCache {
 
   /// 客人（预加载、备料）因为超出预加载的份额、或者只剩画笔覆盖率可以淘汰，又没有空地方而没有存的次数
   int refusedPrefetch = 0;
+
+  /// 带 `keepHigher` 的放入因为只剩比它优先的条目可以淘汰而没有存的次数
+  int refusedKeepHigher = 0;
 
   int _bytesAt(CachePriority p) {
     var n = 0;
@@ -632,13 +640,20 @@ final class TileCache {
     List<Stroke> strokes,
     ui.Image image, {
     required int total,
+    bool keepHigher = false,
   }) {
     final known = _lineageTotals.remove(lineage);
     _lineageTotals[lineage] = total; // 重新放到末尾：最近见过的在后
     if (_lineageTotals.length > 256) _lineageTotals.remove(_lineageTotals.keys.first);
     if (known != null && known != total && !_activeLineages.contains(lineage)) _setActiveLineages({lineage});
     final active = _activeLineages.contains(lineage);
-    final ok = put(CacheKind.coverage, key, image, priority: active ? CachePriority.pinned : CachePriority.bulk);
+    final ok = put(
+      CacheKind.coverage,
+      key,
+      image,
+      priority: active ? CachePriority.pinned : CachePriority.bulk,
+      keepHigher: keepHigher,
+    );
     if (!ok) return false;
     _coverage[key] = CoverageRegion(key, frameKey, lineage, rect, List.unmodifiable(strokes));
     final versions = <_Entry>[];
@@ -951,10 +966,11 @@ final class TileCache {
     ui.Rect? at,
     bool guest = false,
     bool forSnapshot = false,
+    bool keepHigher = false,
   }) {
     assert(_byRegion(kind));
     final old = _regions[key];
-    final ok = put(kind, key, image, priority: priority, at: at, guest: guest);
+    final ok = put(kind, key, image, priority: priority, at: at, guest: guest, keepHigher: keepHigher);
     if (!ok) return false;
     var mark = forSnapshot && kind == CacheKind.sourceLevel && (old == null || old.kind != kind || old.forSnapshot);
     for (final m in _regions.values.toList()) {
