@@ -11,16 +11,25 @@
 //    都不算；快照的画面被挤掉时那些 tile 重新备；
 // ⑦ 源图按区域上传时：快照子图读到的新的源图区域是 bulk、不占当前文档那一份（预算的 1/8），当前文档的那一块
 //    照旧；当前文档取用子图那一块之后它才算进那一份。
+//
+// 子图在比最外层小的矩形上（整层渲染里蒙版的外包、按格子算的每一格）：warp 的结果、组件覆盖率的键与当前文档在
+// 同一个矩形上的键相同时从当前文档整层的条目裁，结果与不经过缓存的渲染逐位相同——
+// ⑧ ⑨ 只差调色的快照：子图不跑 warp、不算覆盖率、不放新的中间结果；⑩ 降噪不同：warp 照算，覆盖率照裁；
+// ⑪ 快照少一笔仿制和一笔画笔：只有碰到它们的格子照算；⑫ 包住它的条目不在缓存里：照算；⑬ 嵌套；
+// ⑭ 比键不动当前文档的计算器记着的东西。
 
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
@@ -90,6 +99,115 @@ EditDocument _doc({bool denoise = false, bool nested = false, bool restore = tru
   );
 }
 
+const _hist = NodeId('h_s'), _histLocal = NodeId('l_h');
+
+/// 整幅画面上恒为 1 的蒙版：整条在画面左边之外的线性渐变
+const _everywhere = LinearGradientComponent(
+  id: NodeId('c_all'),
+  start: Vec2(-600, _h / 2),
+  end: Vec2(-300, _h / 2),
+);
+
+/// 层中间的一个圆
+const _circle = RadialGradientComponent(id: NodeId('c_circle'), center: Vec2(_w / 2, _h / 2), rx: 80, ry: 80);
+
+/// 子图新放进缓存的中间结果的种类
+const _intermediates = {
+  CacheKind.warped,
+  CacheKind.mask,
+  CacheKind.coverage,
+  CacheKind.patch,
+  CacheKind.membrane,
+  CacheKind.retouched,
+  CacheKind.denoised,
+  CacheKind.sourceLevel,
+};
+
+RetouchStroke _cloneStroke(String id, List<Vec2> pts, Vec2 offset, {double radius = 30}) => RetouchStroke(
+  stroke: strokeOf(id, pts, radius: radius, hardness: 0.7),
+  toolId: 'clone',
+  toolVersion: 1,
+  data: OffsetToolData(offset),
+);
+
+/// 几何非恒等的文档：调色、两笔仿制、一个带两笔画笔的参数局部调整。[restore]：再加一个恢复历史画面（蒙版 [mask]），
+/// 引用的快照 [kind]——a 只差调色；b 还带降噪；c 少第二笔仿制和画笔组件的第二笔。[nested]：快照里还有一个恢复
+/// 历史画面，引用更早的快照。[first]：恢复历史画面排在参数局部调整之前
+EditDocument _sharing(
+  String kind,
+  MaskComponent mask, {
+  bool restore = true,
+  bool nested = false,
+  bool first = false,
+}) {
+  final src = sourceOf(_w, _h);
+  RetouchStack retouch(bool both) {
+    var d = EditDocument(source: src).appendRetouchStroke(
+      _cloneStroke('s_k1', const [Vec2(300, 200), Vec2(380, 240)], const Vec2(140, 40)),
+      newLayerId: const NodeId('r_clone'),
+    );
+    if (both) {
+      d = d.appendRetouchStroke(
+        _cloneStroke('s_k2', const [Vec2(620, 400), Vec2(660, 420)], const Vec2(-90, -60), radius: 20),
+      );
+    }
+    return d.retouch;
+  }
+
+  LocalAdjustment own(bool both) => localOf('l_p', [
+    BrushComponent(
+      id: const NodeId('c_p'),
+      strokes: [
+        strokeOf('s_p1', const [Vec2(60, 260), Vec2(700, 240)], radius: 50),
+        if (both) strokeOf('s_p2', const [Vec2(100, 200), Vec2(140, 220)], radius: 25),
+      ],
+    ),
+  ], const {'saturation': 60});
+  final history = LocalAdjustment(id: _histLocal, components: [mask], effect: const HistoryRestoreEffect(_hist));
+  final all = kind != 'c';
+  return EditDocument(
+    source: src,
+    develop: const DevelopParams(exposure: 0.3),
+    geometry: const DocumentGeometry(orient: OrientGeometry(straighten: 2)),
+    retouch: retouch(true),
+    locals: [if (restore && first) history, own(true), if (restore && !first) history],
+    snapshots: {
+      _hist: HistorySnapshot(
+        label: 's',
+        at: DateTime.utc(2026, 3, 1),
+        fromRevision: 2,
+        develop: DevelopParams(exposure: -0.2, denoiseLuma: kind == 'b' ? 30 : 0),
+        retouch: retouch(all),
+        locals: [
+          own(all),
+          if (nested)
+            LocalAdjustment(
+              id: const NodeId('l_n'),
+              components: [_brush('c_n', const [Vec2(100, 100), Vec2(700, 420)], radius: 130)],
+              effect: const HistoryRestoreEffect(_early),
+            ),
+        ],
+      ),
+      if (nested)
+        _early: HistorySnapshot(
+          label: 'e',
+          at: DateTime.utc(2026, 1, 1),
+          fromRevision: 1,
+          develop: const DevelopParams(exposure: -1.5, saturation: -40),
+        ),
+    },
+  );
+}
+
+int _differing(Uint8List a, Uint8List b) {
+  expect(a.length, b.length);
+  var n = 0;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) n++;
+  }
+  return n;
+}
+
 void main() {
   late ShaderRegistry shaders;
   late ui.Image image;
@@ -109,6 +227,9 @@ void main() {
   tearDown(() {
     TileLayer.debugTileEdge = null;
     TileLayer.debugSingleTileMaxEdge = null;
+    DocRenderExecutor.debugHistoryCropCell = null;
+    DocRenderExecutor.debugSplitSnapshot = null;
+    DocRenderExecutor.debugDocMemo = true;
   });
 
   tearDownAll(() => image.dispose());
@@ -423,4 +544,139 @@ void main() {
     expect(now[sub.single]!.priority, CachePriority.normal);
     expect(now[mine]!.priority, CachePriority.bulk);
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  group('子图在比最外层小的矩形上：键相同的 warp 结果、组件覆盖率从最外层包住它的条目裁', () {
+    const tenMinutes = Timeout(Duration(minutes: 10));
+
+    Future<Uint8List> whole(DocRenderExecutor ex, EditDocument d) async {
+      final r = await ex.render(request(d));
+      try {
+        return (await r.image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+      } finally {
+        r.dispose();
+      }
+    }
+
+    /// 同一个执行器先整层渲染 [d0]（可以没有）、再整层渲染 [d1]：第二次各种节点跑了几次、新放了哪些种类的条目。
+    /// 第二次的结果与不经过缓存、快照的画面整层一次算的渲染逐位相同
+    Future<({DocRenderExecutor ex, int Function(DocNodeKind) ran, Set<CacheKind> added})> second(
+      EditDocument? d0,
+      EditDocument d1, {
+      TileCache? cache,
+    }) async {
+      final c = cache ?? cacheOf();
+      addTearDown(c.clear);
+      final ex = DocRenderExecutor(shaders, cache: c);
+      if (d0 != null) await whole(ex, d0);
+      final had = {for (final e in c.debugEntries) (e.kind, e.key)};
+      final runs = Map.of(ex.debugNodeRuns);
+      final got = await whole(ex, d1);
+      final added = {
+        for (final e in c.debugEntries)
+          if (!had.contains((e.kind, e.key))) e.kind,
+      };
+      final cell = DocRenderExecutor.debugHistoryCropCell, split = DocRenderExecutor.debugSplitSnapshot;
+      DocRenderExecutor.debugHistoryCropCell = 1 << 20;
+      DocRenderExecutor.debugSplitSnapshot = false;
+      final cold = await whole(DocRenderExecutor(shaders), d1);
+      DocRenderExecutor.debugHistoryCropCell = cell;
+      DocRenderExecutor.debugSplitSnapshot = split;
+      expect(_differing(got, cold), 0, reason: '与不经过缓存的渲染逐位相同');
+      return (ex: ex, ran: (DocNodeKind k) => ex.debugRunsOf(k) - (runs[k] ?? 0), added: added);
+    }
+
+    test('⑧ 只差调色的快照、蒙版是层中间的一个圆：子图不跑 warp、不算覆盖率，不放新的中间结果', () async {
+      DocRenderExecutor.debugHistoryCropCell = 64;
+      DocRenderExecutor.debugSplitSnapshot = false;
+      final r = await second(_sharing('a', _circle, restore: false), _sharing('a', _circle));
+      expect(r.ex.debugSnapshotRects, 1);
+      final region = r.ex.cache!.sizesOf(CacheKind.snapshot).single;
+      expect(region.width * region.height, lessThan(_w * _h ~/ 2), reason: '快照的画面只在圆的外包上算');
+      expect(r.ran(DocNodeKind.geometryWarp), 0);
+      expect(r.ran(DocNodeKind.coverageWarp), 0);
+      expect(r.ex.debugSnapshotCrops, 2, reason: 'warp 的结果和那个画笔组件的覆盖率');
+      expect(r.added.intersection(_intermediates), isEmpty);
+    }, timeout: tenMinutes);
+
+    test('⑨ 只差调色的快照、蒙版盖满、按格子算：每一格都不跑 warp、不算覆盖率', () async {
+      DocRenderExecutor.debugHistoryCropCell = 128;
+      DocRenderExecutor.debugSplitSnapshot = true;
+      final r = await second(_sharing('a', _everywhere, restore: false), _sharing('a', _everywhere));
+      expect(r.ex.debugSnapshotSplits, 1);
+      expect(r.ex.debugSnapshotRects, greaterThan(4));
+      expect(r.ran(DocNodeKind.geometryWarp), 0);
+      expect(r.ran(DocNodeKind.coverageWarp), 0);
+      expect(r.ex.debugSnapshotCrops, greaterThan(r.ex.debugSnapshotRects), reason: '每一格的 warp 结果，加上覆盖率');
+      expect(r.added.intersection(_intermediates), isEmpty);
+    }, timeout: tenMinutes);
+
+    test('⑩ 快照的降噪与当前不同：warp 的结果是子图自己的，组件覆盖率照裁', () async {
+      DocRenderExecutor.debugHistoryCropCell = 64;
+      DocRenderExecutor.debugSplitSnapshot = false;
+      final r = await second(_sharing('b', _circle, restore: false), _sharing('b', _circle));
+      expect(r.ran(DocNodeKind.geometryWarp), 1);
+      expect(r.ran(DocNodeKind.coverageWarp), 0);
+      expect(r.ex.debugSnapshotCrops, 1);
+      expect(r.added, contains(CacheKind.warped));
+      expect(r.added, isNot(contains(CacheKind.mask)));
+      expect(r.added, isNot(contains(CacheKind.coverage)));
+    }, timeout: tenMinutes);
+
+    test('⑪ 快照少一笔仿制和一笔画笔、按格子算：碰到它们的格子照算，别的格子裁', () async {
+      DocRenderExecutor.debugHistoryCropCell = 128;
+      DocRenderExecutor.debugSplitSnapshot = true;
+      final r = await second(_sharing('c', _everywhere, restore: false), _sharing('c', _everywhere));
+      final cells = r.ex.debugSnapshotRects;
+      expect(cells, greaterThan(8));
+      expect(r.ran(DocNodeKind.geometryWarp), inExclusiveRange(0, cells ~/ 2));
+      expect(r.ran(DocNodeKind.coverageWarp), inExclusiveRange(0, cells ~/ 2));
+      expect(r.ex.debugSnapshotCrops, greaterThan(cells));
+    }, timeout: tenMinutes);
+
+    test('⑫ 包住它的条目不在缓存里：照算', () async {
+      DocRenderExecutor.debugHistoryCropCell = 64;
+      DocRenderExecutor.debugSplitSnapshot = false;
+      // 恢复历史画面排在前面：它执行时最外层还没有算后面那个局部调整的覆盖率
+      final r = await second(null, _sharing('a', _circle, first: true));
+      expect(r.ran(DocNodeKind.geometryWarp), 1, reason: '只有最外层的');
+      expect(r.ran(DocNodeKind.coverageWarp), 2, reason: '最外层的和子图的');
+      expect(r.ex.debugSnapshotCrops, 1);
+      // 什么都存不下的缓存
+      final none = await second(
+        null,
+        _sharing('a', _circle),
+        cache: TileCache(budgetBytes: 1, availableMemory: () => null),
+      );
+      expect(none.ran(DocNodeKind.geometryWarp), 2);
+      expect(none.ran(DocNodeKind.coverageWarp), 2);
+      expect(none.ex.debugSnapshotCrops, 0);
+    }, timeout: tenMinutes);
+
+    test('⑬ 快照里还有恢复历史画面、按格子算', () async {
+      DocRenderExecutor.debugHistoryCropCell = 128;
+      DocRenderExecutor.debugSplitSnapshot = true;
+      final r = await second(
+        _sharing('a', _everywhere, restore: false, nested: true),
+        _sharing('a', _everywhere, nested: true),
+      );
+      // 里层快照没有修饰：修饰单元没碰到的格子上它的 warp 结果也与当前文档的相同
+      expect(r.ran(DocNodeKind.geometryWarp), inExclusiveRange(0, r.ex.debugSnapshotRects ~/ 4));
+      expect(r.ex.debugSnapshotCrops, greaterThan(r.ex.debugSnapshotRects));
+    }, timeout: tenMinutes);
+
+    test('⑭ 比键不动当前文档的计算器记着的东西：之后它按 tile 的键与新建的计算器算的相同', () async {
+      // 格子与 tile 对齐：子图算过的矩形就是当前文档的 tile
+      DocRenderExecutor.debugHistoryCropCell = 160;
+      DocRenderExecutor.debugSplitSnapshot = true;
+      // 恢复历史画面排在前面、缓存是空的：子图要那个组件的覆盖率时比过键、没有可裁的条目
+      final d1 = _sharing('c', _everywhere, first: true);
+      final r = await second(null, d1);
+      final ids = layerTiles(d1);
+      final memo = r.ex.debugKeys(request(d1), tiles: ids);
+      DocRenderExecutor.debugDocMemo = false;
+      final fresh = DocRenderExecutor(shaders).debugKeys(request(d1), tiles: ids);
+      expect(memo.keys.where((k) => k.startsWith('covO:')), isNotEmpty);
+      expect(memo, fresh);
+    }, timeout: tenMinutes);
+  });
 }

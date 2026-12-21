@@ -472,6 +472,10 @@ class DocRenderExecutor {
   @visibleForTesting
   static bool? debugSplitSnapshot;
 
+  /// 恢复历史画面：快照的子图有多少个检查点是从最外层的条目裁出来的（`_Run._pinFromHost`；测试用，只增不减）
+  @visibleForTesting
+  int debugSnapshotCrops = 0;
+
   /// 恢复历史画面：快照的画面按格子拆开算过几次（测试用，只增不减）
   @visibleForTesting
   int debugSnapshotSplits = 0;
@@ -2469,11 +2473,57 @@ class _Run {
     ex.debugSnapshotRects++;
     final t = tap!, layer = _outputLayer;
     try {
+      if (checkpoints) await _pinFromHost(nodes, t, rect, layer);
       planRects(nodes, t, [rect], layer);
       await prepareCanonRegion(nodes, rectsNeedingCanon(nodes, [rect], layer), layer);
       return await _runRect(nodes, t, rect, layer);
     } finally {
       endBatch();
+    }
+  }
+
+  /// 最外层正在执行恢复历史画面的矩形（外扩 halo 之后）；不在执行时为 null。记在最外层上
+  TileRect? _hostRect;
+
+  /// 这次渲染的图里各个组件的 `CoverageWarp` 节点（按组件 id）
+  late final Map<NodeId, CoverageWarpNode> _covWarps = {
+    for (final n in nodes)
+      if (n is CoverageWarpNode) n.component.id: n,
+  };
+
+  /// 子执行状态在 [tile] 上的检查点：`warp` 的结果、组件覆盖率按自己的键没有命中，而它在这个矩形上的键与最外层
+  /// 在同一个矩形上的键相同时，从最外层正在画的矩形（[_hostRect]，包住它）上的那一条裁出来——tile 与整层逐位相同。
+  /// 裁出来的只当这个矩形的检查点，不另存。比键时各用各自图里的组件（计算器按组件 id 记着与矩形相交的笔画），
+  /// 最外层的图里没有的组件不比
+  Future<void> _pinFromHost(List<DocNode> nodes, DocTap tap, TileRect tile, TileRect layer) async {
+    final root = _outer!, host = root._hostRect;
+    final rect = _pin(nodes, tap, tile, layer: layer);
+    if (host == null || host == rect || !host.contains(rect)) return;
+    final c = _ck[rect]!;
+    Future<ui.Image?> cut(CacheKind kind, int key) async {
+      final hit = fetch(kind, key);
+      if (hit == null) return null;
+      try {
+        final part = await cropRegion(hit, host, rect, deferred: deferPasses);
+        ex.debugSnapshotCrops++;
+        return part;
+      } finally {
+        hit.dispose();
+      }
+    }
+
+    if (c.warped == null &&
+        nodes.any((n) => n is GeometryWarpNode) &&
+        root.nodes.any((n) => n is GeometryWarpNode) &&
+        keys.warpedKey(rect) == root.keys.warpedKey(rect)) {
+      c.warped = await cut(CacheKind.warped, root.keys.warpedKey(host));
+    }
+    for (final n in nodes) {
+      if (n is! CoverageWarpNode || c.covO.containsKey(n) || maskIsZeroOn(n.local, rect)) continue;
+      final mine = root._covWarps[n.component.id]?.component;
+      if (mine == null || keys.covOKey(n.component, rect) != root.keys.covOKey(mine, rect)) continue;
+      final part = await cut(CacheKind.mask, root.keys.covOKey(mine, host));
+      if (part != null) c.covO[n] = part;
     }
   }
 
@@ -2596,7 +2646,13 @@ class _Run {
     final need = _historyBounds(n.local.id, rect);
     if (need == null) return input;
     ex._ran(n.kind);
-    var snap = await _snapshotLayer(n.snapshotId, need);
+    if (_outer == null) _hostRect = rect;
+    ui.Image snap;
+    try {
+      snap = await _snapshotLayer(n.snapshotId, need);
+    } finally {
+      if (_outer == null) _hostRect = null;
+    }
     try {
       if (need != rect) {
         final placed = await assembleRegion(rect, [(snap, need)], deferred: deferPasses);

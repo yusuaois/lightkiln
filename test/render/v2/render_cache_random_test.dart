@@ -265,8 +265,17 @@ void main() {
       return d.copyWith(snapshots: {...d.snapshots, id: snap.withRetouch(retouch)});
     }
 
-    for (final seed in [1, 2, 3]) {
-      test('随机编辑序列（种子 $seed）：带缓存的渲染 ≡ 冷渲染', () async {
+    // [cells]：快照的画面按小格子算（子图的矩形比当前文档的小，键相同的检查点从当前文档的条目裁）
+    for (final (seed, cells) in [(1, false), (2, false), (3, false), (4, true), (5, true)]) {
+      test('随机编辑序列（种子 $seed${cells ? '，快照的画面按格子算' : ''}）：带缓存的渲染 ≡ 冷渲染', () async {
+        if (cells) {
+          DocRenderExecutor.debugHistoryCropCell = 32;
+          DocRenderExecutor.debugSplitSnapshot = true;
+          addTearDown(() {
+            DocRenderExecutor.debugHistoryCropCell = null;
+            DocRenderExecutor.debugSplitSnapshot = null;
+          });
+        }
         final rnd = math.Random(seed);
         final cache = TileCache();
         final warm = DocRenderExecutor(shaders, cache: cache);
@@ -347,6 +356,7 @@ void main() {
           wb.dispose();
         }
         expect(cache.sizesOf(CacheKind.snapshot), isNotEmpty);
+        if (cells) expect(warm.debugSnapshotCrops, greaterThan(0));
         cache.clear();
       }, timeout: const Timeout(Duration(minutes: 10)));
     }
