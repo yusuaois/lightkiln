@@ -9,6 +9,7 @@ import 'dart:ui' show Offset;
 
 import 'package:e4pix/brushes/clone_stamp/clone_stamp_model.dart';
 import 'package:e4pix/core/document/document.dart' as v2;
+import 'package:e4pix/core/geometry/vec.dart' show Vec2;
 import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/core/models/local_adjustment.dart';
 import 'package:e4pix/core/models/local_params.dart';
@@ -298,5 +299,48 @@ v2.EditDocument snapshotSubDocument(v2.EditDocument doc, v2.HistorySnapshot snap
                     c,
               ],
             ),
+  ],
+);
+
+// ── 文档里真放一个恢复历史画面（迁移之后的 v2 文档上）──
+
+/// 局部调整的蒙版：[cover] = 1 时盖满整幅（一条起止都在画面左边之外的线性渐变，处处为 1）；否则是画面正中一个圆，
+/// 不为 0 的面积是整幅的 [cover]（羽化 0.2）
+List<v2.MaskComponent> restoreMask(v2.EditDocument doc, double cover, String tag) {
+  final w = doc.source.width.toDouble(), h = doc.source.height.toDouble();
+  if (cover >= 1) {
+    return [v2.LinearGradientComponent(id: v2.NodeId('c_full_$tag'), start: Vec2(-2 * w, 0), end: Vec2(-w, 0))];
+  }
+  final r = math.sqrt(cover * w * h / math.pi);
+  return [
+    v2.RadialGradientComponent(id: v2.NodeId('c_circle_$tag'), center: Vec2(w / 2, h / 2), rx: r, ry: r, feather: 0.2),
+  ];
+}
+
+/// [doc] 的局部调整末尾加一个恢复历史画面，引用快照 [snap]（以 id [snapId] 写进文档的快照表），蒙版见 [restoreMask]
+v2.EditDocument withHistoryRestore(v2.EditDocument doc, v2.HistorySnapshot snap, String snapId, {double cover = 1}) {
+  final id = v2.NodeId(snapId);
+  return doc.copyWith(
+    locals: [
+      ...doc.locals,
+      v2.LocalAdjustment(
+        id: v2.NodeId('l_$snapId'),
+        components: restoreMask(doc, cover, snapId),
+        effect: v2.HistoryRestoreEffect(id),
+      ),
+    ],
+    snapshots: {...doc.snapshots, id: snap},
+  );
+}
+
+/// 对照：[doc] 的局部调整末尾加一个同样蒙版的参数局部调整（曝光 [exposure]）
+v2.EditDocument withExposureLocal(v2.EditDocument doc, double exposure, String tag, {double cover = 1}) => doc.copyWith(
+  locals: [
+    ...doc.locals,
+    v2.LocalAdjustment(
+      id: v2.NodeId('l_exp_$tag'),
+      components: restoreMask(doc, cover, tag),
+      effect: v2.ParamsEffect(v2.LocalParamValues({'exposure': exposure})),
+    ),
   ],
 );

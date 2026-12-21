@@ -18,6 +18,8 @@
 //   ds       降噪 50 / 50 + 锐化 60 / 1.2；
 //   n<N>     tool/perf/synthetic_doc.dart 的合成文档：N 条局部画笔笔画（3 个局部调整）+ 100 笔仿制；
 //   n<N>@A   n<N> 的快照 A / B / C（synthetic_doc.dart 的 syntheticSnapshot，第 0 次）的快照子文档的代理（snapshotSubDocument）。
+//   n<N>r<P>@A  n<N> 里真放一个恢复历史画面，引用快照 A / B / C 的第 0 次（synthetic_doc.dart 的 withHistoryRestore）：
+//            P = 100 蒙版盖满整幅，否则是画面正中一个面积占 P % 的圆。结果里另记每个请求准备子执行状态的时间（subPrep）。
 // EXPORT_WATERMARK=true：每项再带默认的水印 / 边框（模糊背景）导出一次。EXPORT_WM_ASPECT=9_16：水印的画布比例用 9:16
 // （横图配竖长的画布，画布的高超过图宽的 1.78 倍：45MP 以上时超过 16384，用来验证输出超过最大纹理边长）。
 // PNG 的结果里另记输出的宽高（outW / outH，读文件头）。
@@ -46,6 +48,7 @@ import 'package:e4pix/render/gpu_warmup.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 
+import 'exec_trace.dart';
 import 'synthetic_doc.dart';
 
 var _sources = const String.fromEnvironment('EXPORT_SOURCES');
@@ -118,6 +121,9 @@ Future<void> probe() async {
   if (shaders.failures.isNotEmpty) throw StateError('shader 加载失败：${shaders.failures}');
   final outDir = Directory.systemTemp.createTempSync('e4pix_export_perf_');
   final libraw = SourceProbe.librawVersion();
+  // 每个带恢复历史画面的请求准备子执行状态的时间：同步的、全部的微秒，读没读快照的画面
+  final subPrep = <List<Object>>[];
+  final traced = installExecTrace(subRuns: (sync, total, subs, used) => subPrep.add([sync, total, used ? 1 : 0]));
 
   for (final path in _sources.split(';').where((s) => s.trim().isNotEmpty)) {
     final meta = await RawBridge.readMetadata(path);
@@ -137,6 +143,13 @@ Future<void> probe() async {
     });
 
     EditDocument docOf(String label) {
+      final restore = RegExp(r'^(n\d+)r(\d+)@([abc])$', caseSensitive: false).firstMatch(label);
+      if (restore != null) {
+        final cur = docOf(restore.group(1)!);
+        final kind = SyntheticSnapshotKind.values.byName(restore.group(3)!.toLowerCase());
+        final cover = int.parse(restore.group(2)!) / 100;
+        return withHistoryRestore(cur, syntheticSnapshot(cur, kind, 0), 'h_export', cover: cover);
+      }
       final at = label.indexOf('@');
       if (at > 0) {
         final cur = docOf(label.substring(0, at));
@@ -180,6 +193,7 @@ Future<void> probe() async {
             // 阶段名 → 第一次出现的时刻（毫秒）
             final stages = <String, int>{};
             final wallStart = DateTime.now().millisecondsSinceEpoch;
+            final sp0 = subPrep.length;
             final t = Stopwatch()..start();
             try {
               final file = await Exporter.exportDocument(
@@ -220,6 +234,7 @@ Future<void> probe() async {
                 if (before != null) 'memMinMB': minMem,
                 'wallStart': wallStart,
                 'wallEnd': DateTime.now().millisecondsSinceEpoch,
+                if (traced && subPrep.length > sp0) 'subPrep': subPrep.sublist(sp0),
               });
               file.deleteSync();
             } on ExportCancelledException {

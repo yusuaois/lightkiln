@@ -61,7 +61,7 @@ import 'package:e4pix/render/graph/v2/doc_executor.dart'
 import 'package:e4pix/render/graph/v2/doc_lod.dart' show wholeImageLod;
 import 'package:e4pix/render/graph/v2/doc_purposes.dart' show DocPurpose;
 import 'package:e4pix/render/hi_res/hi_res_tiles.dart' show visibleTiles;
-import 'package:e4pix/render/tiles/tile_cache.dart' show CacheKind, TileCache;
+import 'package:e4pix/render/tiles/tile_cache.dart' show CacheKind, CachePriority, TileCache;
 import 'package:e4pix/render/tiles/tile_id.dart' show TileId, TileLayer;
 import 'package:image/image.dart' as img;
 import 'package:e4pix/utils/monotonic.dart';
@@ -74,12 +74,14 @@ import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 import 'package:e4pix/widgets/preview/viewport_base_layer.dart';
 
+import 'exec_trace.dart';
 import 's8_cache_stats.dart';
 import 'spot_probe.dart';
 import 'synthetic_doc.dart';
 
 part 's7_brush_scenarios.dart';
 part 'rec_scenes.dart';
+part 's8_restore_prep.dart';
 part 's8_snapshot_prep.dart';
 
 const _work = String.fromEnvironment('S8_WORK');
@@ -1435,6 +1437,11 @@ Future<void> runFor(String label) async {
   // 快照子文档在可见区域上冷算（s8_snapshot_prep.dart）
   if (_snapshotPrep) {
     if (label != 'empty') await runSnapshotPrep(label);
+    return;
+  }
+  // 文档里真放一个恢复历史画面（s8_restore_prep.dart）
+  if (_restorePrep) {
+    if (label != 'empty') await runRestorePrep(label);
     return;
   }
   // 阶段 7 的基线（s7_brush_scenarios.dart）
