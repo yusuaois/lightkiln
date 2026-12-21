@@ -6,9 +6,6 @@
 // `"restoreCold": "0,500"`（默认）：这些 N 上另用新的执行器和空的缓存（同样的预算）把 D0、D1（快照 a / b；适应窗口
 // 盖满和 10 % 的圆，1:1 盖满）各冷算 3 次。
 // `"restoreKinds"`（默认 `a,b,c`）、`"restoreViews"`（默认 `fit,1to1`）只量其中几项。
-// `"restoreKeepHigher": true`：快照子图的放入带 `keepHigher`（执行器的测试开关，默认关）。
-// `"restoreAgain": true`：每格第一次的 D1 之后紧接着再渲染一次只把快照的曝光多加 0.005 的 D1——快照的画面要重算，
-// 子图在两次之间共用的条目（降噪、补丁、warp、覆盖率）存下了就能用上。
 part of 's8_perf_main.dart';
 
 final bool _restorePrep = (_cfg['restorePrep'] as bool?) ?? false;
@@ -17,17 +14,6 @@ Set<String> _cfgSet(String key, String def) =>
 final Set<String> _restoreCold = _cfgSet('restoreCold', '0,500');
 final Set<String> _restoreKinds = _cfgSet('restoreKinds', 'a,b,c');
 final Set<String> _restoreViews = _cfgSet('restoreViews', 'fit,1to1');
-final bool _restoreKeepHigher = (_cfg['restoreKeepHigher'] as bool?) ?? false;
-final bool _restoreAgain = (_cfg['restoreAgain'] as bool?) ?? false;
-
-/// 带 `keepHigher` 的放入没有存的次数（没有这个计数的版本上为 null）
-int? _refusedKeepHigher(TileCache cache) {
-  try {
-    return (cache as dynamic).refusedKeepHigher as int;
-  } on NoSuchMethodError {
-    return null;
-  }
-}
 
 typedef _Ent = ({CachePriority priority, int bytes, bool forSnapshot});
 
@@ -67,7 +53,6 @@ bool _installRestoreHooks() => installExecTrace(
     if (_stepTracing) _stepEvents.add((us, what, snap));
   },
   subRuns: (sync, total, subs, used) => _subPrep.add((sync, total, subs, used)),
-  subKeepHigher: _restoreKeepHigher,
 );
 
 /// [t0, tEnd] 里相邻两个检查点（最外层的 `step`）之间的各段：最长的一段，和超过 200 ms 的各段（最多 5 段），各自
@@ -282,7 +267,6 @@ Future<void> runRestorePrep(String label) async {
       final idle = await _waitRenderIdle();
       final before = _entriesOf(cache);
       final ev0 = cache.evictions;
-      final kh0 = _refusedKeepHigher(cache);
       final res = await _restoreRender(ex, d, src!, lod, tiles);
       // ignore: invalid_use_of_visible_for_testing_member
       final idleAfter = vpn.debugIdle && c.read(renderSchedulerProvider).debugActiveTasks == 0;
@@ -340,7 +324,6 @@ Future<void> runRestorePrep(String label) async {
         ),
         'goneBaselineMB': _mb(_bytesOf(gone.where((e) => baseline.containsKey(e.key)))),
         'evictions': cache.evictions - ev0,
-        if (kh0 != null) 'refusedKeepHigher': _refusedKeepHigher(cache)! - kh0,
         'cacheMB': _mb(cache.bytes),
         'budgetMB': _mb(cache.budgetBytes),
       };
@@ -355,19 +338,7 @@ Future<void> runRestorePrep(String label) async {
         final snap = syntheticSnapshot(doc, kind, rep);
         final d1 = withHistoryRestore(doc, snap, 'h_${kind.name}$rep');
         final ctl = withExposureLocal(doc, 0.5 + 0.01 * (kind.index * 10 + rep), '${kind.name}$rep');
-        final again = withHistoryRestore(
-          doc,
-          HistorySnapshot(
-            label: snap.label,
-            at: snap.at,
-            fromRevision: snap.fromRevision,
-            develop: snap.develop.copyWith(exposure: snap.develop.exposure + 0.005),
-            retouch: snap.retouch,
-            locals: snap.locals,
-          ),
-          'h_${kind.name}$rep',
-        );
-        for (final (what, d) in [('d1', d1), if (_restoreAgain && r == 0) ('again', again), ('ctl', ctl)]) {
+        for (final (what, d) in [('d1', d1), ('ctl', ctl)]) {
           out({
             'n': label,
             'scenario': 'restore_prep',
