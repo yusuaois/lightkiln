@@ -1875,6 +1875,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   @visibleForTesting
   Map<TileId, int> get debugMaskKeys => Map.unmodifiable(_maskKeys);
 
+  /// 性能脚本：画面上的 tile 和基层在缓存里的键（[CacheKind.finalTile]）
+  @visibleForTesting
+  ({Map<TileId, int> tiles, int? base}) get debugShownKeys => (tiles: Map.unmodifiable(_keys), base: _baseKey);
+
   /// 显示的 / 要画的蒙版提示可能变了：状态跟着换，要画的变了就按它画（不是它的 tile、整图放掉）
   void _maskChanged() {
     final local = _maskRenderLocal;

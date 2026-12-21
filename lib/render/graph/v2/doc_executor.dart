@@ -439,7 +439,20 @@ class DocRenderExecutor {
   @visibleForTesting
   int debugRunsOf(DocNodeKind kind) => debugNodeRuns[kind] ?? 0;
 
-  void _ran(DocNodeKind kind) => debugNodeRuns[kind] = (debugNodeRuns[kind] ?? 0) + 1;
+  void _ran(DocNodeKind kind) {
+    debugNodeRuns[kind] = (debugNodeRuns[kind] ?? 0) + 1;
+    debugStepTrace?.call(Timeline.now, kind.name, null);
+  }
+
+  /// 性能脚本用的跟踪钩子（平时为 null）：最外层的执行状态每到一个检查点（[_Run.step]）报一次 `step`，子执行状态
+  /// 的检查点在那之前先报一次 `sub`（[snapshot] 是它的快照 id）；每执行一个节点报一次节点种类的名字。时间是
+  /// `Timeline.now`（微秒）
+  static void Function(int us, String what, String? snapshot)? debugStepTrace;
+
+  /// 性能脚本用的跟踪钩子（平时为 null）：带恢复历史画面的请求结束时报一次准备时建子执行状态、给子图装调色纹理
+  /// 用了多久：[syncUs] 界面线程上同步的部分，[totalUs] 连 await 在内（微秒）；[subs] 子执行状态的个数；[used]
+  /// 这次请求读过快照的画面
+  static void Function(int syncUs, int totalUs, int subs, bool used)? debugSubRunsTrace;
 
   /// 恢复历史画面：建过多少个快照的子执行状态（一次渲染里一个快照只建一个；测试用，只增不减）
   @visibleForTesting
@@ -1367,20 +1380,30 @@ class DocRenderExecutor {
 
     // 开始前检查图里所有节点的 shader：缺一个整次渲染失败，不跳过任何 pass
     // 恢复历史画面引用的快照各有一个子执行状态（连同嵌套的）：它们的 shader 一起查
+    final trace = DocRenderExecutor.debugSubRunsTrace != null;
+    final t0 = trace ? Timeline.now : 0;
     final subs = p.run.prepareSubRuns();
     final missing = shaders.missing({...p.graph.shadersFor(p.tap), for (final s in subs) ...s._subShaders});
     if (missing.isNotEmpty) {
       p.run.disposeAll();
       throw ShaderNotReady(missing);
     }
+    var syncUs = trace ? Timeline.now - t0 : 0;
     try {
       // 调色用的纹理先装好：LUT 的装载序号要进键（快照的子文档各有各的调色）
       final develop = p.nodes.whereType<DocDevelopNode>().firstOrNull;
       if (develop != null) await p.run._developAssets(develop.params);
+      final t1 = trace ? Timeline.now : 0;
       for (final s in subs) {
         final d = s.nodes.whereType<DocDevelopNode>().firstOrNull;
-        if (d != null) await s._developAssets(d.params);
+        if (d != null) {
+          final ts = trace ? Timeline.now : 0;
+          final assets = s._developAssets(d.params);
+          if (trace) syncUs += Timeline.now - ts;
+          await assets;
+        }
       }
+      if (trace && subs.isNotEmpty) p.run._subPrepUs = (syncUs, syncUs + Timeline.now - t1);
     } catch (_) {
       p.run.disposeAll();
       rethrow;
@@ -2018,6 +2041,10 @@ class _Run {
   /// 子执行状态：它的图要用的 shader
   Set<ShaderId> _subShaders = const {};
 
+  /// [DocRenderExecutor.debugSubRunsTrace]：准备子执行状态用的（同步的、全部的）微秒；这次请求读过快照的画面
+  (int, int)? _subPrepUs;
+  bool _snapUsed = false;
+
   /// [nodes] 是这份文档的图在哪个截断点之前的节点（不给时 [keys] 不与别的渲染共用）
   final DocTap? tap;
 
@@ -2086,7 +2113,11 @@ class _Run {
   /// （`DocRenderRequest.pause`），醒来再查一次取消
   Future<void> step() async {
     final outer = _outer;
-    if (outer != null) return outer.step();
+    if (outer != null) {
+      DocRenderExecutor.debugStepTrace?.call(Timeline.now, 'sub', snapshotOf?.value);
+      return outer.step();
+    }
+    DocRenderExecutor.debugStepTrace?.call(Timeline.now, 'step', null);
     // 预加载：每个检查点让出一次事件循环（不只是微任务）——等着的输入、帧、可见的渲染的回调先走，再看自己是不是
     // 已经过时。不让的话，从一个 pass 返回到提交下一个 pass 之间的准备工作（规划、算键、录笔画）接连占着界面线程，
     // 这时平移回看过的地方，本来 20 ms 能补上的 tile 要多等一两帧
@@ -2451,6 +2482,7 @@ class _Run {
   /// 取用拖动途中存的一块时照这次请求的档提上来；存的时候带位置（视口外的先让），档照这次请求（子执行状态里的
   /// 照 [_tier]）。取用、存下的那一块记进 [_snapRead]
   Future<ui.Image> _snapshotLayer(NodeId id, TileRect need) async {
+    (_outer ?? this)._snapUsed = true;
     final sub = subRun(id);
     final layerKey = checkpoints ? keys.snapshotLayerKey(id) : 0;
     if (checkpoints) {
@@ -3099,6 +3131,8 @@ class _Run {
     if (!_disposed) {
       _disposed = true;
       if (!_held) DocRenderExecutor.debugLiveRuns--;
+      final prep = _subPrepUs;
+      if (prep != null) DocRenderExecutor.debugSubRunsTrace?.call(prep.$1, prep.$2, _subs.length, _snapUsed);
     }
     linkStored();
     for (final s in _subs.values) {
