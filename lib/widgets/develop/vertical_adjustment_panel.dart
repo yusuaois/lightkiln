@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,7 +15,8 @@ import '../../state/providers.dart';
 import 'develop_sections.dart';
 import 'tool_icons.dart';
 
-/// 手机布局下的底部工具面板
+/// 手机布局下的底部工具面板。现在是哪个工具只看 [developToolProvider]（与横向布局同一个）：点 tab、左右滑停下之后写它，
+/// 别处改了它，tab 跟着走
 class VerticalAdjustmentPanel extends ConsumerStatefulWidget {
   final ValueChanged<AdjustmentParams> onChanged;
   const VerticalAdjustmentPanel({super.key, required this.onChanged});
@@ -26,27 +29,27 @@ class VerticalAdjustmentPanel extends ConsumerStatefulWidget {
 class _VerticalAdjustmentPanelState
     extends ConsumerState<VerticalAdjustmentPanel>
     with TickerProviderStateMixin {
-  int get _totalTabs => kDevelopToolOrder.length;
-
   late final TabController _tabController;
-  int _prevIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: _totalTabs, vsync: this);
+    _tabController = TabController(
+      length: kDevelopToolOrder.length,
+      initialIndex: _indexOf(ref.read(developToolProvider)),
+      vsync: this,
+    );
     _tabController.addListener(_onTabChanged);
   }
 
-  void _onTabChanged() {
-    if (_tabController.indexIsChanging) return;
-    final prev = _toolForIndex(_prevIndex);
-    final next = _toolForIndex(_tabController.index);
-    exitToolOnChange(ref, prev: prev, next: next);
-    _prevIndex = _tabController.index;
-  }
+  /// [tool] 的 tab；这里没有的（曲线页只有横向布局有）按第一个
+  static int _indexOf(DevelopTool tool) => math.max(0, kDevelopToolOrder.indexOf(tool));
 
-  DevelopTool _toolForIndex(int index) => kDevelopToolOrder[index];
+  void _onTabChanged() {
+    final index = _tabController.index;
+    if (_indexOf(ref.read(developToolProvider)) == index) return;
+    ref.read(developToolProvider.notifier).set(kDevelopToolOrder[index]);
+  }
 
   @override
   void dispose() {
@@ -57,6 +60,11 @@ class _VerticalAdjustmentPanelState
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(developToolProvider, (prev, next) {
+      exitToolOnChange(ref, prev: prev, next: next);
+      final index = _indexOf(next);
+      if (index != _tabController.index) _tabController.animateTo(index);
+    });
     // 文档只在 TabBarView 那一块里读：改一次参数只重建当前页，tab 行不跟着重建
     final overlay = ref.watch(activeOverlayProvider);
     final microBar = overlay.buildMicroBar(
