@@ -15,7 +15,7 @@
 // 另外：渲染图的结构因为这一笔而变（空的画笔组件第一次有笔画、新建的组件）时整块重画一次；效果是中性的局部调整
 // 不出补丁；蒙版提示（maskView）的会话；目标没有图 / 图是别的文档的；笔画伸出目标之外；补丁确实只是一小块。
 //
-// 恢复历史画面（文件末尾那一组）：画进它的蒙版（单个画笔、画笔和明亮度范围相交、反相）、这一笔新建它、在带它的
+// 恢复历史画面（文件末尾那一组）：画进它的蒙版（单个画笔、画笔和明亮度范围相交、反相、要分组折叠）、这一笔新建它、在带它的
 // 文档里画参数画笔和修饰笔画——①②③⑤ 照旧；
 // 快照的画面是会话拿着的检查点：不在手上时不算备好，备好之后每一帧不建子执行状态、子图一个矩形都不算；按矩形
 // 记的备忘不随帧数长；补丁上每压一个别的恢复历史画面，每帧比压一个同样蒙版的参数局部调整多一个 pass；快照的调色
@@ -41,6 +41,7 @@ import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/graph/v2/mask_fold.dart' show maskFoldGroups;
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
@@ -3470,6 +3471,77 @@ void main() {
         executor: hook.executor,
         onFrame: hook.onFrame,
       );
+    }, timeout: twenty);
+
+    test('蒙版多到要分组折叠（相减的画笔、第四张覆盖率、明亮度范围在第一组）：画进它自己，tile，L0', () async {
+      BrushComponent more(String id, List<Vec2> pts, {MaskOp op = MaskOp.add, double opacity = 1}) =>
+          BrushComponent(id: NodeId(id), op: op, opacity: opacity, strokes: [strokeOf('s_$id', pts, radius: 30)]);
+      final base = doc('c', range: true).updateLocal(
+        _local,
+        (l) => l.copyWith(
+          components: [
+            ...l.components,
+            more('c_m1', [Vec2(cx + 20, cy - 40), Vec2(cx + 160, cy + 40)]),
+            more('c_m2', [Vec2(cx - 120, cy - 40), Vec2(cx + 80, cy - 20)], op: MaskOp.subtract, opacity: 0.7),
+            more('c_m3', [Vec2(cx + 60, cy + 60), Vec2(cx + 200, cy + 90)]),
+          ],
+        ),
+      );
+      expect(maskFoldGroups(base.localById(_local)!.components), hasLength(2));
+      await expectRanged(base, 0);
+      final hook = noSubGraph();
+      await scenario(
+        '分组折叠',
+        base: base,
+        stroke: _walk(38, Vec2(cx + 10, cy - 40), radius: 24),
+        lod: 0,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('涂抹中视口变了：另开的会话从缓存取快照的画面、接着出，每一段 ≡ 冷渲染', () async {
+      final base = doc('c');
+      final put = _into();
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final stroke = _walk(39, Vec2(cx - 60, cy - 20), radius: 18);
+      LiveSession? session;
+      _Screen? screen;
+      Future<void> segment(int lod, bool Function(TileId t) pick, int from, int to) async {
+        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+        final ids = [for (final t in layer.tiles) if (pick(t)) t];
+        final tiles = await tilesOf(ex, base, lod, ids);
+        final shown = screen = _Screen({for (final id in ids) layer.rectOf(id): tiles[id]!.image});
+        final s = session = await ex.beginLive(req(base, lod), apply: put, targets: [
+          for (final id in ids) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+        ]);
+        for (var have = from; have <= to; have += 3) {
+          shown.show(await s.update(_prefix(stroke, have)));
+        }
+        expectSame(await shown.pixels(), await cold(put(base, _prefix(stroke, to)), lod, shown.targets.keys), '到第 $to 个点');
+      }
+
+      try {
+        await segment(0, (t) => t.ix <= 3, 3, 30);
+        session!.cancel();
+        screen!.dispose();
+        await segment(1, (_) => true, 33, 60);
+        session!.cancel();
+        screen!.dispose();
+        // 回到看过的那一层：快照的画面都在缓存里
+        final rects = ex.debugSnapshotRects;
+        await segment(0, (t) => t.ix <= 3, 63, 90);
+        expect(ex.debugSnapshotRects, rects);
+        final promo = await session!.commit(_committed(stroke));
+        await promo.coverageStored;
+        expect(promo.finals, isNotEmpty);
+        promo.dispose();
+      } finally {
+        session?.cancel();
+        screen?.dispose();
+        cache.clear();
+      }
     }, timeout: twenty);
 
     /// 前提：反相之后大半个画面在蒙版里，画笔盖满的地方是 0
