@@ -60,7 +60,7 @@ final class BrushToolPreset {
 }
 
 /// 内置预设。减淡 / 加深：`[Brush(add), LuminanceRange(intersect, 范围)] + exposure ±EV`；
-/// 海绵：`[Brush(add)] + saturation ±`；H2：`[Brush(add)] + historyRestore`（§3.5.2）
+/// 海绵：`[Brush(add)] + saturation ±`；恢复历史画面：`[Brush(add)] + historyRestore`
 const brushToolPresets = <BrushToolPreset>[
   BrushToolPreset(
     id: BrushToolPreset.dodgeId,
@@ -91,7 +91,7 @@ const brushToolPresets = <BrushToolPreset>[
   ),
   BrushToolPreset(
     id: BrushToolPreset.historyRestoreId,
-    titleKey: 'history',
+    titleKey: 'historyRestoreTitle',
     defaultNameKey: 'localPresetHistoryName',
     recipe: [ComponentRecipe('brush', MaskOp.add)],
     effectTypeId: 'historyRestore',

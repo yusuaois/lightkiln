@@ -15,6 +15,7 @@ const kDevelopToolOrder = <DevelopTool>[
   DevelopTool.local,
   DevelopTool.dodgeBurn,
   DevelopTool.sponge,
+  DevelopTool.historyRestore,
   DevelopTool.spotRemove,
   DevelopTool.healing,
   DevelopTool.spotHeal,
@@ -32,6 +33,7 @@ String developToolTitle(DevelopTool t) {
     DevelopTool.lut => 'LUT',
     DevelopTool.dodgeBurn => tr('dodgeBurnTitle'),
     DevelopTool.sponge => tr('spongeTitle'),
+    DevelopTool.historyRestore => tr('historyRestoreTitle'),
     DevelopTool.sr => tr('superResolution'),
     _ => tr(t.name),
   };
@@ -49,6 +51,7 @@ IconData developToolIcon(DevelopTool t) => switch (t) {
   DevelopTool.local => Icons.brush_outlined,
   DevelopTool.dodgeBurn => Icons.tonality_outlined,
   DevelopTool.sponge => Icons.water_drop_outlined,
+  DevelopTool.historyRestore => Icons.settings_backup_restore_outlined,
   DevelopTool.spotRemove => Icons.approval_outlined,
   DevelopTool.healing => Icons.healing_outlined,
   DevelopTool.spotHeal => Icons.auto_fix_high_outlined,

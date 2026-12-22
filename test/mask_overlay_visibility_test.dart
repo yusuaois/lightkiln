@@ -86,6 +86,6 @@ void main() {
         expect(c.read(maskOverlayVisibleProvider), before, reason: tool.name);
       }
     }
-    expect(kMaskOverlayTools, {DevelopTool.local, DevelopTool.dodgeBurn, DevelopTool.sponge});
+    expect(kMaskOverlayTools, {DevelopTool.local, DevelopTool.dodgeBurn, DevelopTool.sponge, DevelopTool.historyRestore});
   });
 }

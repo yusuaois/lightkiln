@@ -116,12 +116,12 @@ class LocalAdjustmentActions {
 
   LocalAdjustment _newLocal(
     List<MaskComponent> components, {
-    LocalParamValues? params,
+    LocalEffect? effect,
     String? presetId,
   }) => LocalAdjustment(
     id: NodeId.generate(NodeId.local),
     components: components,
-    effect: ParamsEffect(params ?? LocalParamValues(const {})),
+    effect: effect ?? ParamsEffect(LocalParamValues(const {})),
     presetId: presetId,
   );
 
@@ -191,12 +191,13 @@ class LocalAdjustmentActions {
     Stroke? firstStroke,
   }) => _add(_presetLocal(preset, paramValue: paramValue, range: range, firstStroke: firstStroke));
 
-  /// 预设 [preset] 的一个新的局部调整（还没有放进文档；id 是新取的）
+  /// 预设 [preset] 的一个新的局部调整（还没有放进文档；id 是新取的）。[effect] 不给时是参数效果
   LocalAdjustment _presetLocal(
     BrushToolPreset preset, {
     double paramValue = 0,
     LumPreset? range,
     Stroke? firstStroke,
+    LocalEffect? effect,
   }) {
     final components = <MaskComponent>[
       for (final r in preset.recipe)
@@ -216,32 +217,50 @@ class LocalAdjustmentActions {
     final key = preset.paramKey;
     return _newLocal(
       components,
-      params: LocalParamValues({
-        if (key != null && paramValue != 0) key: paramValue,
-      }),
+      effect: effect ??
+          ParamsEffect(
+            LocalParamValues({
+              if (key != null && paramValue != 0) key: paramValue,
+            }),
+          ),
       presetId: preset.id,
     );
   }
 
   /// 落笔时按预设 [preset] 新建一个局部调整、这一笔放进它的画笔组件——作为一个放法（[BrushStrokePlacement]）。
   /// 新的局部调整和它的组件的 id 现在就取好：涂抹中每帧算出来的文档与提交的是同一份
-  BrushStrokePlacement presetPlacement(BrushToolPreset preset, {double paramValue = 0, LumPreset? range}) {
-    final fresh = _presetLocal(preset, paramValue: paramValue, range: range);
-    return BrushStrokePlacement(
-      local: fresh.id,
-      labelKeys: const ['local'],
-      selectsLocal: true,
-      key: ('preset', preset.id, paramValue, range),
-      apply: (d, stroke) => d.addLocal(
-        fresh.copyWith(
-          components: [
-            for (final c in fresh.components)
-              if (c is BrushComponent) c.copyWith(strokes: [stroke]) else c,
-          ],
-        ),
+  BrushStrokePlacement presetPlacement(BrushToolPreset preset, {double paramValue = 0, LumPreset? range}) =>
+      _freshPlacement(
+        _presetLocal(preset, paramValue: paramValue, range: range),
+        key: ('preset', preset.id, paramValue, range),
+      );
+
+  /// 落笔时用源 [source] 新建一个恢复历史画面（同 [presetPlacement]）：源的快照和它引用的快照与这一笔一起写进文档
+  BrushStrokePlacement historyRestorePlacement(BrushToolPreset preset, HistoryBrushSource source) => _freshPlacement(
+    _presetLocal(preset, effect: HistoryRestoreEffect(source.snapshotId)),
+    key: ('preset', preset.id, source.snapshotId),
+    prepare: source.writeInto,
+  );
+
+  /// 新建 [fresh]、第一笔放进它的画笔组件。[prepare]：同一次编辑里先对文档做的事
+  static BrushStrokePlacement _freshPlacement(
+    LocalAdjustment fresh, {
+    required Object key,
+    EditDocument Function(EditDocument d)? prepare,
+  }) => BrushStrokePlacement(
+    local: fresh.id,
+    labelKeys: const ['local'],
+    selectsLocal: true,
+    key: key,
+    apply: (d, stroke) => (prepare?.call(d) ?? d).addLocal(
+      fresh.copyWith(
+        components: [
+          for (final c in fresh.components)
+            if (c is BrushComponent) c.copyWith(strokes: [stroke]) else c,
+        ],
       ),
-    );
-  }
+    ),
+  );
 
   /// 给 [id] 追加一笔（C 坐标）。落到选中的画笔组件；没有选中时落到最后一个画笔组件，
   /// 没有画笔组件时新建一个（add）

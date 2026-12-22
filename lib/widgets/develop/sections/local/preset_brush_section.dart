@@ -11,17 +11,19 @@ import '../shared.dart';
 import 'local_controls.dart';
 import 'local_section.dart';
 
-/// 减淡 / 加深 / 海绵：局部调整的画笔预设（D4、§3.1.5 ③）。
+/// 减淡 / 加深 / 海绵 / 恢复历史画面：局部调整的画笔预设（D4、§3.1.5 ③）。
 ///
 /// LR 式（2026-11-08 决定）：落笔时如果选中的不是同一预设（同一方向）生成的局部调整，就新建一个并选中；
-/// 强度和范围改的是当前这一项（它的所有笔画一起变，多涂只会让蒙版趋近 100%）；「新建」另起一项
-enum PresetBrush { dodge, burn, saturate, desaturate }
+/// 强度和范围改的是当前这一项（它的所有笔画一起变，多涂只会让蒙版趋近 100%）；「新建」另起一项。
+/// 恢复历史画面新建时用历史面板里设的源，没有源不能画（[presetStrokePlacement]）
+enum PresetBrush { dodge, burn, saturate, desaturate, restore }
 
 extension PresetBrushSpec on PresetBrush {
   BrushToolPreset get preset => switch (this) {
     PresetBrush.dodge => _presetById(BrushToolPreset.dodgeId),
     PresetBrush.burn => _presetById(BrushToolPreset.burnId),
     PresetBrush.saturate || PresetBrush.desaturate => _presetById(BrushToolPreset.spongeId),
+    PresetBrush.restore => _presetById(BrushToolPreset.historyRestoreId),
   };
 
   /// 参数的正负：减淡 +EV，加深 −EV；海绵加饱和 +，降饱和 −
@@ -75,12 +77,13 @@ class PresetBrushNotifier extends Notifier<PresetBrushState> {
 final presetBrushProvider =
     NotifierProvider<PresetBrushNotifier, PresetBrushState>(PresetBrushNotifier.new);
 
-/// 当前工具对应的预设画笔（减淡 / 加深页、海绵页）；其他工具为 null
+/// 当前工具对应的预设画笔（减淡 / 加深页、海绵页、恢复历史画面页）；其他工具为 null
 final activePresetBrushProvider = Provider<PresetBrush?>((ref) {
   final st = ref.watch(presetBrushProvider);
   return switch (ref.watch(developToolProvider)) {
     DevelopTool.dodgeBurn => st.dodgeBurn,
     DevelopTool.sponge => st.sponge,
+    DevelopTool.historyRestore => PresetBrush.restore,
     _ => null,
   };
 });
@@ -96,9 +99,11 @@ PresetBrush? presetBrushOf(LocalAdjustment l, {required bool sponge}) {
   return null;
 }
 
-/// [l] 是不是 [b] 这支预设画笔（同一预设、同一方向）生成的
+/// [l] 是不是 [b] 这支预设画笔（同一预设、同一方向）生成的。恢复历史画面按效果类型认
 bool isPresetLocal(LocalAdjustment l, PresetBrush b) {
-  if (l.isPlaceholder || l.presetId != b.preset.id) return false;
+  if (l.isPlaceholder) return false;
+  if (b == PresetBrush.restore) return l.effect is HistoryRestoreEffect;
+  if (l.presetId != b.preset.id) return false;
   final key = b.preset.paramKey;
   final v = key == null ? 0.0 : (l.paramValues?.valueOf(key) ?? 0);
   // 海绵：加饱和 / 降饱和是同一个预设，按参数的正负区分
@@ -117,14 +122,27 @@ void commitPresetStrokeWith(ProviderReader read, PresetBrush b, Stroke stroke) {
 }
 
 /// 预设画笔 [b] 现在画一笔会落在哪里：选中的是同一预设生成的局部调整就加到它里面，否则新建一个（带着这一笔，
-/// 同一次编辑）并选中。没有文档时为 null。涂抹中的画面和提交用同一个放法（阶段 7b）
+/// 同一次编辑）并选中。没有文档时为 null。涂抹中的画面和提交用同一个放法（阶段 7b）。
+///
+/// 恢复历史画面：选中的那一个的快照能用就画进它，不看现在的源是哪一个；否则用源（[HistoryPanelState.brushSource]）的
+/// 快照新建，快照和它引用的在同一次编辑里写进文档；没有源时为 null，不能画
 BrushStrokePlacement? presetStrokePlacement(ProviderReader read, PresetBrush b) {
   final doc = read(documentProvider).doc;
   if (doc == null) return null;
   final actions = LocalAdjustmentActions.reading(read);
   final selected = read(selectedLocalIdProvider);
   final cur = selected == null ? null : doc.localById(selected);
-  if (cur != null && isPresetLocal(cur, b)) return actions.placementFor(cur.id);
+  if (cur != null && isPresetLocal(cur, b)) {
+    final usable = switch (cur.effect) {
+      HistoryRestoreEffect(:final snapshotId) => doc.snapshotRefStatus(snapshotId) == SnapshotRefStatus.ok,
+      _ => true,
+    };
+    if (usable) return actions.placementFor(cur.id);
+  }
+  if (b == PresetBrush.restore) {
+    final source = read(historyPanelProvider).brushSource;
+    return source == null ? null : actions.historyRestorePlacement(b.preset, source);
+  }
   final st = read(presetBrushProvider);
   return actions.presetPlacement(
     b.preset,

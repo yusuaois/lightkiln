@@ -43,12 +43,12 @@ enum _Handle {
 /// （实时会话，逐帧与松手后的结果相同）。蒙版提示开着时它也跟着逐帧更新；关着、而这个局部调整的效果还是中性的
 /// （画上去看不出来）时，涂抹期间临时显示蒙版提示，松手后收起。
 ///
-/// [presetPlacement] 不为 null 时是减淡 / 加深 / 海绵的预设画笔（§3.1.5 ③）：一笔落在它给的地方——选中的不是
-/// 同一预设生成的局部调整时新建一个
+/// [presetPlacement] 不为 null 时是预设画笔（减淡 / 加深、海绵、恢复历史画面）：一笔落在它给的地方——选中的不是
+/// 同一预设生成的局部调整时新建一个；它给不出地方时（恢复历史画面没有源）落笔不收
 class LocalMaskOverlay extends ConsumerStatefulWidget {
   final Size imageDisplaySize;
 
-  /// 预设画笔：现在画一笔会落在哪里（必要时新建局部调整）；没有文档时为 null。[read] 是控件的 `ref.read`，
+  /// 预设画笔：现在画一笔会落在哪里（必要时新建局部调整）；没有文档、没有可用的历史源时为 null。[read] 是控件的 `ref.read`，
   /// 或者 `ProviderContainer.read`（画到一半 overlay 被卸载时）
   final BrushStrokePlacement? Function(ProviderReader read)? presetPlacement;
 
@@ -211,7 +211,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   }
 
   /// 画笔工具现在指着哪里（[read] 是 `ref.read`）：这一笔的放法，和涂抹中要逐帧更新的蒙版提示。没有可画的
-  /// 地方（没有文档、没有选中的局部调整）时为 null。
+  /// 地方（没有文档、没有选中的局部调整、恢复历史画面没有源）时为 null。
   ///
   /// 蒙版提示（你 2026-11-25 定的三种情况）：① 开着——显示的那一个逐帧更新；② 关着、效果不是中性的——没有，
   /// 只看真实效果；③ 关着、效果是中性的（画上去逐位不变，`DocGraphBuilder.localApplies`：渲染里的同一个判断）
@@ -232,7 +232,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     }
     if (p == null) return null;
     final at = p.local;
-    final local = at == null ? null : (doc.localById(at) ?? _probedLocal(p, doc, at));
+    var local = at == null ? null : doc.localById(at), within = doc;
+    if (at != null && local == null) (local, within) = _probedLocal(p, doc, at);
     NodeId? mask;
     if (local != null && !local.isPlaceholder) {
       mask =
@@ -241,16 +242,17 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
             visible: read(maskOverlayVisibleProvider),
             isPresetItem: widget.isPresetItem,
           ) ??
-          (DocGraphBuilder.localApplies(local, doc) ? null : local.id);
+          (DocGraphBuilder.localApplies(local, within) ? null : local.id);
     }
     return LiveBrushIntent(p, mask: mask == null ? null : LiveMaskTarget(mask));
   }
 
   /// 放法 [p] 这一笔才新建的局部调整 [id]（预设画笔的第一笔）：把一笔探测用的笔画放进 [doc] 之后的那一个（与实时会话
-  /// 定截断点的办法相同，`DocRenderExecutor.beginLive`）
-  static LocalAdjustment? _probedLocal(BrushStrokePlacement p, EditDocument doc, NodeId id) {
+  /// 定截断点的办法相同，`DocRenderExecutor.beginLive`），连同放进之后的文档——新建的恢复历史画面的快照只在那一份里
+  static (LocalAdjustment?, EditDocument) _probedLocal(BrushStrokePlacement p, EditDocument doc, NodeId id) {
     final probe = Stroke(id: const NodeId('s_overlay_probe'), radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
-    return p.apply(doc, probe).localById(id);
+    final after = p.apply(doc, probe);
+    return (after.localById(id), after);
   }
 
   /// 把「画笔工具现在指着哪里」报给预览区（它趁空闲把实时会话备好）。build 里调用：变了才报，延后一拍
@@ -526,8 +528,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   // ── 画笔的一笔（StrokeInputRegion 的回调）──
 
   /// 指针落下：这一笔从落点开始攒点、马上交给预览区显示（手指的路程没过拖动阈值之前是「待定」，见
-  /// [_strokeGiveUp]）
+  /// [_strokeGiveUp]）。没有可画的地方时不收：不攒点、不出笔迹、不提交
   void _strokeStart(GeometryChain chain, PointerDownEvent e) {
+    // 这一笔会落在哪里现在就定；预览区按它出涂抹中的画面
+    final intent = _intent(ref.read);
+    if (intent == null) return;
     _stroke = StrokeInputSampler(toCanonical: (d) => _toC(chain, d))..add(e);
     _strokeConfirmed = false;
     _strokeChain = chain;
@@ -540,9 +545,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     _setStroking(true);
     _cursorScreen = e.localPosition;
     _penCursor.seen(e.kind);
-    // 这一笔会落在哪里现在就定；预览区按它出涂抹中的画面
-    final intent = _intent(ref.read);
-    _strokePlacement = intent == null ? null : _viewport.liveStart(intent);
+    _strokePlacement = _viewport.liveStart(intent);
     _feedLive();
     setState(() {});
   }
@@ -645,8 +648,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final zoomScale = ref.watch(zoomScaleProvider);
     final presetMode = widget.presetPlacement != null;
     final maskVisible = ref.watch(maskOverlayVisibleProvider);
-    // 这一笔落在哪个组件上跟着选中的组件走（备好的实时会话要跟着换）
+    // 这一笔落在哪个组件上跟着选中的组件走，恢复历史画面新建时跟着历史源走（备好的实时会话要跟着换）
     ref.watch(selectedComponentIdProvider);
+    ref.watch(historyPanelProvider.select((s) => s.brushSource?.snapshotId));
     final selectedHasBrush = selected != null &&
         (selected.components.any((c) => c is BrushComponent) ||
             selected.components.isEmpty);

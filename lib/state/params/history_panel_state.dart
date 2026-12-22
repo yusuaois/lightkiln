@@ -12,7 +12,7 @@ import '../providers.dart';
 /// 5c 起 app 不再写它：历史画笔（H1）的源是文档里的快照（[HistoryPanelNotifier.brushSource]）
 final historyBrushSnapshot = ValueNotifier<ui.Image?>(null);
 
-/// 历史画笔的源：某条历史生成的快照（§3.5.2：develop + 修饰层 + 局部调整，不含几何）
+/// 历史记录画笔和恢复历史画面共用的源：某条历史生成的快照（develop + 修饰层 + 局部调整，不含几何）
 @immutable
 class HistoryBrushSource {
   /// 来自哪条历史（[DocHistoryEntry.id]）
@@ -27,6 +27,16 @@ class HistoryBrushSource {
   final Map<NodeId, Snapshot> referenced;
 
   const HistoryBrushSource(this.entryId, this.snapshotId, this.snapshot, {this.referenced = const {}});
+
+  /// 把快照和它引用的快照写进 [d]（用这个源的第一笔、换成它时，与那次修改是同一次编辑）。[d] 里已有的同 id 快照不换：
+  /// 那一份可能更新（污点修复的写回）。都有了时返回 [d] 自己
+  EditDocument writeInto(EditDocument d) {
+    final add = <NodeId, Snapshot>{
+      for (final e in {snapshotId: snapshot, ...referenced}.entries)
+        if (!d.snapshots.containsKey(e.key)) e.key: e.value,
+    };
+    return add.isEmpty ? d : d.copyWith(snapshots: {...d.snapshots, ...add});
+  }
 }
 
 @immutable
@@ -50,14 +60,18 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
   void revertTo(int index) =>
       ref.read(documentProvider.notifier).jumpTo(index);
 
-  /// 设为历史画笔源：从这条历史的文档生成快照（不含几何，渲染时套用当前几何）
+  /// 设为两种历史画笔的源：从这条历史的文档生成快照（不含几何，渲染时套用当前几何）。选中的恢复历史画面用的是别的
+  /// 快照时取消选中——下一笔用这个源新建；在局部调整页上不动选中的项
   void selectBrushSource(int index) {
     final doc = ref.read(documentProvider);
     if (index < 0 || index >= doc.history.length) return;
     final entry = doc.history[index];
     final d = entry.doc;
     final existing = state.brushSource;
-    if (existing != null && existing.entryId == entry.id) return;
+    if (existing != null && existing.entryId == entry.id) {
+      _deselectOther(existing.snapshotId);
+      return;
+    }
     HistorySnapshot taken(DateTime at) => HistorySnapshot(
       label: entry.labelKeys.join(','),
       at: at,
@@ -73,9 +87,17 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
       final after = s.at.add(const Duration(milliseconds: 1));
       if (after.isAfter(at)) at = after;
     }
-    state = HistoryPanelState(
-      brushSource: HistoryBrushSource(entry.id, NodeId.generate(NodeId.snapshot), taken(at), referenced: referenced),
-    );
+    final source = HistoryBrushSource(entry.id, NodeId.generate(NodeId.snapshot), taken(at), referenced: referenced);
+    state = HistoryPanelState(brushSource: source);
+    _deselectOther(source.snapshotId);
+  }
+
+  void _deselectOther(NodeId source) {
+    if (ref.read(developToolProvider) == DevelopTool.local) return;
+    final effect = ref.read(selectedLocalProvider)?.effect;
+    if (effect is HistoryRestoreEffect && effect.snapshotId != source) {
+      ref.read(selectedLocalIdProvider.notifier).set(null);
+    }
   }
 
   void clearBrushSource() => state = const HistoryPanelState();

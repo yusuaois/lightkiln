@@ -511,7 +511,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWithDir('会画东西的页照旧不平移：局部调整、减淡 / 加深、海绵、仿制；没有选中的局部调整页、裁剪编辑时平移', (tester) async {
+    testWithDir('会画东西的页照旧不平移：局部调整、减淡 / 加深、海绵、恢复历史画面、修饰工具；没有选中的局部调整页、裁剪编辑时平移', (tester) async {
       await at(tester, DevelopTool.local, const SizedBox.expand(), stylus: false);
       for (final page in DevelopTool.values) {
         c.read(developToolProvider.notifier).set(page);
@@ -519,6 +519,7 @@ void main() {
         final paints = page == DevelopTool.local ||
             page == DevelopTool.dodgeBurn ||
             page == DevelopTool.sponge ||
+            page == DevelopTool.historyRestore ||
             RetouchToolKind.ofTool(page) != null;
         expect(viewer(tester).panEnabled, !paints, reason: page.name);
       }

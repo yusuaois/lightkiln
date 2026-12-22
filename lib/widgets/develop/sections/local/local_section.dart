@@ -115,8 +115,9 @@ class _AddButtons extends StatelessWidget {
   }
 }
 
-/// 局部调整的图标：按预设，否则按第一个组件类型
+/// 局部调整的图标：恢复历史画面按效果类型，别的按预设，否则按第一个组件类型
 IconData localIcon(LocalAdjustment l) {
+  if (l.effect is HistoryRestoreEffect) return Icons.settings_backup_restore_outlined;
   switch (l.presetId) {
     case BrushToolPreset.dodgeId:
       return Icons.wb_sunny_outlined;

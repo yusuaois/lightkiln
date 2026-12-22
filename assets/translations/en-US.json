@@ -627,6 +627,7 @@
   "localBrushAutoMaskPending": "Saved with the stroke; not applied yet (coming in a later version)",
   "historyBrushRetouchOnly": "Restores only clone, heal and other retouching from the chosen history state, not color adjustments",
   "historyBrushSourceLabel": "Source: {}",
+  "historyRestoreTitle": "Restore from History",
   "localPresetNew": "New",
   "localPresetNextNew": "The next stroke starts a new adjustment with these settings",
   "localPresetEditsCurrent": "Strength and range change the selected adjustment (all its strokes)",
