@@ -464,17 +464,13 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       );
     }
 
-    final selectedLocalId = ref.watch(selectedLocalIdProvider);
-    final cropEditMode = ref.watch(cropEditModeProvider);
-
     final retouchTool = ref.watch(activeRetouchToolProvider);
     final presetBrush = ref.watch(activePresetBrushProvider);
-    final onLocalPage = ref.watch(developToolProvider) == DevelopTool.local;
+    final overlay = ref.watch(_toolOverlayProvider);
 
-    // 修饰工具（工具栏选中时）优先；减淡 / 加深 / 海绵页是预设画笔；局部调整页上选中一个局部调整时
-    // 显示它的 overlay（手柄、画笔、主体 / 智能选区、蒙版）。别的页面不显示，切走时蒙版提示随之消失
+    // 局部调整的 overlay：手柄、画笔、主体 / 智能选区、蒙版。切走时蒙版提示随之消失
     Widget result = content;
-    if (retouchTool != null && !cropEditMode) {
+    if (overlay == _ToolOverlay.retouch && retouchTool != null) {
       result = Stack(
         fit: StackFit.expand,
         children: [
@@ -484,7 +480,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           ),
         ],
       );
-    } else if (presetBrush != null && !cropEditMode) {
+    } else if (overlay == _ToolOverlay.presetBrush && presetBrush != null) {
       // 减淡 / 加深 / 海绵：局部调整的预设画笔，一笔落在 presetStrokePlacement 给的地方
       result = Stack(
         fit: StackFit.expand,
@@ -500,7 +496,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           ),
         ],
       );
-    } else if (onLocalPage && selectedLocalId != null && !cropEditMode) {
+    } else if (overlay == _ToolOverlay.local) {
       result = Stack(
         fit: StackFit.expand,
         children: [
@@ -762,6 +758,19 @@ class _CenterMessage extends ConsumerWidget {
   }
 }
 
+/// 主预览上会画东西的 overlay
+enum _ToolOverlay { retouch, presetBrush, local }
+
+/// 画面上现在放着哪一个：修饰工具优先；预设画笔的页（减淡 / 加深、海绵……）；局部调整页上选中一个局部调整时。别的页、
+/// 裁剪编辑时没有——选中的局部调整切到别的页时留着，那时画面上没有画笔。放哪个 overlay 和「画笔在手」都只看它
+final _toolOverlayProvider = Provider<_ToolOverlay?>((ref) {
+  if (ref.watch(cropEditModeProvider)) return null;
+  if (ref.watch(activeRetouchToolProvider) != null) return _ToolOverlay.retouch;
+  if (ref.watch(activePresetBrushProvider) != null) return _ToolOverlay.presetBrush;
+  final onLocalPage = ref.watch(developToolProvider) == DevelopTool.local;
+  return onLocalPage && ref.watch(selectedLocalIdProvider) != null ? _ToolOverlay.local : null;
+});
+
 /// 预览区的缩放和平移（InteractiveViewer）。
 ///
 /// 缩放和平移在这个控件的控制器里，`zoomScaleProvider` / `viewportTransformProvider` 是它发布出去的值：
@@ -841,13 +850,6 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsB
   bool _quiet = false;
 
   double get _scale => _tc.value.getMaxScaleOnAxis();
-
-  /// 单指在画面上画东西的工具（局部调整、修饰工具）激活时，单指不平移（双指缩放照常）；触控笔模式下手指不画，
-  /// 单指照常平移
-  bool get _brushToolActive =>
-      ref.read(selectedLocalIdProvider) != null ||
-      ref.read(activeRetouchToolProvider) != null ||
-      ref.read(activePresetBrushProvider) != null;
 
   // ── 先落的手掌（触控笔模式、画笔工具激活时）──
   //
@@ -1036,7 +1038,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsB
   @override
   Widget build(BuildContext context) {
     final stylusMode = ref.watch(stylusModeProvider.select((s) => s.enabled));
-    final brushTool = _brushToolActive;
+    // 画面上放着会画东西的 overlay 时，单指、鼠标左键不平移（双指缩放照常）；触控笔模式下手指不画，单指照常平移
+    final brushTool = ref.watch(_toolOverlayProvider) != null;
     _syncPalmRoute(stylusMode && brushTool);
     return LayoutBuilder(
       builder: (context, constraints) {

@@ -88,6 +88,7 @@ void main() {
         ],
       ),
     );
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_localId);
   }
 

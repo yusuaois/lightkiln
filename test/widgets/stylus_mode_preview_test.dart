@@ -5,6 +5,7 @@
 //   ④ 修饰工具（仿制）：手指点一下不取样、拖动不画；笔点一下取样、再画是一笔；
 //   ⑤ 先落的手掌：手指拖动 / 捏合之后笔的事件来了，变换退回手指落下之前，平移 / 缩放停掉；手指全部抬起、并且
 //      300 ms 没有笔的事件之后恢复。笔模式关、没有画笔工具时不处理。
+//   ⑦ 选中的局部调整切到别的页时留着，那时画面上没有画笔：鼠标左键、单指平移，单击进全屏，不处理手掌。
 
 import 'dart:io';
 import 'dart:math' as math;
@@ -164,6 +165,7 @@ void main() {
 
   testWithDir('① 局部画笔、笔模式开：手指单指平移、双指缩放，都不留笔画；笔落下即画；鼠标照常画', (tester) async {
     await open(tester, stylus: true);
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
     await tester.pump();
@@ -201,6 +203,7 @@ void main() {
 
   testWithDir('② 笔模式开、画笔工具激活、放大后手指双击：复位成适应窗口，不留点', (tester) async {
     await open(tester, stylus: true);
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
     await tester.pump();
@@ -215,6 +218,7 @@ void main() {
 
   testWithDir('② 对照：笔模式关时放大后手指双击是两个点（预览区收不到双击）', (tester) async {
     await open(tester, stylus: false);
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
     await tester.pump();
@@ -227,6 +231,7 @@ void main() {
 
   testWithDir('③ 渐变手柄、笔模式开：手指拖不动手柄、点空白处不取消选中；笔照常拖手柄、点空白处取消选中', (tester) async {
     await open(tester, stylus: true);
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_gradLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
     await tester.pump();
@@ -286,6 +291,7 @@ void main() {
 
   testWithDir('⑤ 先落的手掌：笔的事件来了，变换退回手掌落下之前、平移缩放停掉；手掌抬起、300 ms 没有笔的事件之后恢复', (tester) async {
     await open(tester, stylus: true);
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
     await tester.pump();
@@ -330,6 +336,7 @@ void main() {
 
   testWithDir('⑤ 补：两点的手掌带着缩放、笔落下就画：缩放退回，笔照常画一笔；手掌还按着时一直停着', (tester) async {
     await open(tester, stylus: true);
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
     await tester.pump();
@@ -358,6 +365,7 @@ void main() {
   testWithDir('⑤ 补：笔模式关、或者没有画笔工具时不处理手掌（照旧）', (tester) async {
     // 笔模式关、局部画笔：两指缩放之后笔悬停，缩放留着
     await open(tester, stylus: false);
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
     await tester.pump();
@@ -400,6 +408,7 @@ void main() {
 
   testWithDir('⑥ 笔模式开、画笔工具激活、适应窗口：手指单击不进全屏；手掌先落、笔悬停、手掌抬起之后也不进', (tester) async {
     await open(tester, stylus: true);
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
     await tester.pump();
@@ -437,6 +446,7 @@ void main() {
     expect(previewTaps, 1, reason: '没有画笔工具：进全屏');
 
     await c.read(stylusModeProvider.notifier).set(false);
+    c.read(developToolProvider.notifier).set(DevelopTool.local);
     c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
     await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _display)));
     await tester.pump();
@@ -445,5 +455,84 @@ void main() {
     expect(previewTaps, 1, reason: '笔模式关：单击是画一个点');
     expect(strokes(), hasLength(1));
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  group('⑦ 选中一项局部调整之后切到别的页（选中留着，画面上没有画笔）', () {
+    Future<void> at(WidgetTester tester, DevelopTool page, Widget overlay, {required bool stylus}) async {
+      await open(tester, stylus: stylus);
+      c.read(developToolProvider.notifier).set(page);
+      c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+      await tester.pumpWidget(host(overlay));
+      await tester.pump();
+    }
+
+    for (final stylus in [false, true]) {
+      testWithDir('光照页、放大、笔模式${stylus ? '开' : '关'}：鼠标左键、单指都拖得动画面', (tester) async {
+        await at(tester, DevelopTool.light, const SizedBox.expand(), stylus: stylus);
+        await zoomAt(tester, const Offset(200, 200), 2);
+        for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+          final before = controller(tester).getTranslation();
+          await drag(tester, const Offset(200, 200), const Offset(-60, -40), kind, 1);
+          final after = controller(tester).getTranslation();
+          expect(after.x, lessThan(before.x - 30), reason: '$kind');
+          expect(after.y, lessThan(before.y - 20), reason: '$kind');
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(c.read(selectedLocalIdProvider), _brushLocal, reason: '选中留着');
+        expect(strokes(), isEmpty);
+      });
+    }
+
+    testWithDir('光照页、笔模式开、适应窗口：手指单击进全屏', (tester) async {
+      await at(tester, DevelopTool.light, const SizedBox.expand(), stylus: true);
+      await tapAt(tester, const Offset(200, 200), PointerDeviceKind.touch, 1);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(previewTaps, 1);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWithDir('光照页、笔模式开：手掌的处理不登记（手指平移之后笔悬停，平移留着）', (tester) async {
+      await at(tester, DevelopTool.light, const SizedBox.expand(), stylus: true);
+      await zoomAt(tester, const Offset(200, 200), 2);
+      final before = controller(tester).clone();
+      final f = await tester.startGesture(const Offset(200, 200), kind: PointerDeviceKind.touch, pointer: 5);
+      await tester.pump();
+      for (var i = 0; i < 10; i++) {
+        await f.moveBy(const Offset(-6, -4));
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      final panned = controller(tester).clone();
+      expect(panned, isNot(before));
+      final pen = await hoverPen(tester, const Offset(300, 300));
+      expect(controller(tester), panned);
+      expect(viewer(tester).panEnabled, isTrue);
+      await f.up();
+      await pen.removePointer();
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWithDir('会画东西的页照旧不平移：局部调整、减淡 / 加深、海绵、仿制；没有选中的局部调整页、裁剪编辑时平移', (tester) async {
+      await at(tester, DevelopTool.local, const SizedBox.expand(), stylus: false);
+      for (final page in DevelopTool.values) {
+        c.read(developToolProvider.notifier).set(page);
+        await tester.pump();
+        final paints = page == DevelopTool.local ||
+            page == DevelopTool.dodgeBurn ||
+            page == DevelopTool.sponge ||
+            RetouchToolKind.ofTool(page) != null;
+        expect(viewer(tester).panEnabled, !paints, reason: page.name);
+      }
+      c.read(developToolProvider.notifier).set(DevelopTool.local);
+      c.read(selectedLocalIdProvider.notifier).set(null);
+      await tester.pump();
+      expect(viewer(tester).panEnabled, isTrue, reason: '没有选中');
+      c.read(selectedLocalIdProvider.notifier).set(_brushLocal);
+      await tester.pump();
+      expect(viewer(tester).panEnabled, isFalse);
+      c.read(cropEditModeProvider.notifier).set(true);
+      await tester.pump();
+      expect(viewer(tester).panEnabled, isTrue, reason: '裁剪编辑时画面上没有画笔');
+      await tester.pump(const Duration(seconds: 1));
+    });
   });
 }
