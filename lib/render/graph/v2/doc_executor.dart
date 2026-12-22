@@ -1835,15 +1835,6 @@ class _RectCheckpoints {
   }
 }
 
-/// 一次渲染的执行状态。图像的所有权：每个字段持有自己那张图，换掉时释放旧的。
-///
-/// 规范空间的节点（源图、降噪、修饰层）在这里执行：整层（[prepareCanon]），或者只算要读的那一块
-/// （[prepareCanonRegion]）；输出空间的节点在 [_RectRun] 里对一个矩形执行：整图渲染（[execute]）的矩形是整层，
-/// [renderRect] 的矩形是一个 tile（带锐化时外扩 halo）
-/// 记在文档（或它的修饰层）对象上的派生结果（它们不可变）：键的计算器记在文档上，修饰层的计划记在修饰层上。
-/// 只由那个对象和取它时给的那一组值决定，不带任何一次渲染的状态。
-///
-/// 只有最近用过的几个对象的留着（历史里的每一份文档都活着，都留的话各带一份按矩形记的表）；每个对象留最近的几组
 /// 恢复历史画面：一个快照的子文档的图里与哪一次渲染无关的部分——截到局部调整之后的节点、其中局部调整的效果
 /// 节点、要用的 shader、降噪和调色的节点、它里面的恢复历史画面引用的快照
 final class _SnapshotGraph {
@@ -1879,6 +1870,10 @@ final class _SnapshotGraph {
   }
 }
 
+/// 记在文档（或它的修饰层）对象上的派生结果（它们不可变）：键的计算器记在文档上，修饰层的计划记在修饰层上。
+/// 只由那个对象和取它时给的那一组值决定，不带任何一次渲染的状态。
+///
+/// 只有最近用过的几个对象的留着（历史里的每一份文档都活着，都留的话各带一份按矩形记的表）；每个对象留最近的几组
 final class _DocDerived {
   static final _memo = Expando<_DocDerived>('docDerived');
   static final _recent = <_DocDerived>[];
@@ -1995,6 +1990,11 @@ final class _DocDerived {
   }
 }
 
+/// 一次渲染的执行状态。图像的所有权：每个字段持有自己那张图，换掉时释放旧的。
+///
+/// 规范空间的节点（源图、降噪、修饰层）在这里执行：整层（[prepareCanon]），或者只算要读的那一块
+/// （[prepareCanonRegion]）；输出空间的节点在 [_RectRun] 里对一个矩形执行：整图渲染（[execute]）的矩形是整层，
+/// [renderRect] 的矩形是一个 tile（带锐化时外扩 halo）
 class _Run {
   final DocRenderExecutor ex;
   final EditDocument doc;
