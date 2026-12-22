@@ -15,7 +15,8 @@
 // 另外：渲染图的结构因为这一笔而变（空的画笔组件第一次有笔画、新建的组件）时整块重画一次；效果是中性的局部调整
 // 不出补丁；蒙版提示（maskView）的会话；目标没有图 / 图是别的文档的；笔画伸出目标之外；补丁确实只是一小块。
 //
-// 恢复历史画面（文件末尾那一组）：画进它的蒙版、这一笔新建它、在带它的文档里画参数画笔和修饰笔画——①②③⑤ 照旧；
+// 恢复历史画面（文件末尾那一组）：画进它的蒙版（单个画笔、画笔和明亮度范围相交、反相）、这一笔新建它、在带它的
+// 文档里画参数画笔和修饰笔画——①②③⑤ 照旧；
 // 快照的画面是会话拿着的检查点：不在手上时不算备好，备好之后每一帧不建子执行状态、子图一个矩形都不算；按矩形
 // 记的备忘不随帧数长；补丁上每压一个别的恢复历史画面，每帧比压一个同样蒙版的参数局部调整多一个 pass；快照的调色
 // 用了 LUT 文件时晋升的键照样对得上。
@@ -3171,13 +3172,16 @@ void main() {
     );
 
     /// 当前文档：调色、两笔仿制、一个参数局部调整、恢复历史画面的局部调整 [_local]（画笔组件 [_comp]，已经有一笔）。
-    /// [restore] 为 false：没有那个局部调整，快照也还不在文档里
+    /// [restore] 为 false：没有那个局部调整，快照也还不在文档里。[range]：那个局部调整的画笔后面再加一个相交的
+    /// 明亮度范围；[invert]：那个局部调整反相
     EditDocument doc(
       String kind, {
       bool nested = false,
       DocumentGeometry? geometry,
       double sharpen = 0,
       bool restore = true,
+      bool range = false,
+      bool invert = false,
     }) => EditDocument(
       source: sourceOf(kW, kH),
       develop: DevelopParams(exposure: 0.3, sharpenAmount: sharpen, sharpenRadius: 1.2),
@@ -3193,12 +3197,41 @@ void main() {
                 id: _comp,
                 strokes: [strokeOf('s_h1', [Vec2(cx - 150, cy - 60), Vec2(cx - 60, cy + 10)], radius: 40)],
               ),
+              if (range)
+                const LuminanceRangeComponent(
+                  id: NodeId('c_lum'),
+                  op: MaskOp.intersect,
+                  curve: LumCustomCurve(lo: 0.52, hi: 0.57, feather: 0.05),
+                ),
             ],
+            invert: invert,
             effect: const HistoryRestoreEffect(hist),
           ),
       ],
       snapshots: restore ? {hist: snapshot(kind, nested: nested), if (nested) early: earlier} : const {},
     );
+
+    /// [d] 的恢复历史画面的蒙版（整层，每像素一个字节）
+    Future<Uint8List> maskOf(EditDocument d, int lod) async {
+      final bounds = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, lod).bounds;
+      final px = (await cold(d, lod, [bounds], mask: _local))[bounds]!;
+      return Uint8List.fromList([for (var i = 0; i < px.length; i += 4) px[i]]);
+    }
+
+    /// 前提：画笔盖满的地方，明亮度范围让蒙版取到 0、中间值、1
+    Future<void> expectRanged(EditDocument d, int lod) async {
+      final mask = await maskOf(d, lod);
+      final brush = await maskOf(
+        d.updateLocal(_local, (l) => l.copyWith(components: [...l.components.whereType<BrushComponent>()])),
+        lod,
+      );
+      var zero = 0, mid = 0, one = 0;
+      for (var i = 0; i < mask.length; i++) {
+        if (brush[i] != 255) continue;
+        mask[i] == 0 ? zero++ : (mask[i] == 255 ? one++ : mid++);
+      }
+      expect([zero, mid, one], everyElement(greaterThan(100)), reason: '蒙版里 0 / 中间值 / 1 的像素数');
+    }
 
     /// 第一帧之后（那时检查点都备好了）的每一帧：不建子执行状态，子图一个矩形都不算
     ({void Function(DocRenderExecutor) executor, Future<void> Function(int, LiveSession) onFrame}) noSubGraph() {
@@ -3325,6 +3358,105 @@ void main() {
         lod: 0,
         apply: _clone(const Vec2(90, -40)),
         retouch: true,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('蒙版是画笔和明亮度范围相交：画它前面的参数画笔，tile，L0', () async {
+      final base = doc('a', range: true);
+      final stroke = _walk(31, Vec2(cx - 130, cy - 50), radius: 20);
+      await expectRanged(_into(param, paramComp)(base, stroke), 0);
+      final hook = noSubGraph();
+      await scenario(
+        '明亮度范围，参数画笔',
+        base: base,
+        stroke: stroke,
+        lod: 0,
+        apply: _into(param, paramComp),
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('蒙版是画笔和明亮度范围相交：画仿制，蒙版每帧跟着变，只有基层，L1', () async {
+      DocRenderExecutor.debugHistoryCropCell = 64;
+      DocRenderExecutor.debugSplitSnapshot = true;
+      final base = doc('c', range: true);
+      final put = _clone(const Vec2(170, 90));
+      final stroke = _walk(32, Vec2(cx - 140, cy - 40), radius: 18, points: 60);
+      final after = put(base, stroke);
+      await expectRanged(after, 1);
+      final before = await maskOf(base, 1), then = await maskOf(after, 1);
+      expect([for (var i = 0; i < then.length; i++) if (then[i] != before[i]) i].length, greaterThan(100),
+          reason: '这一笔应当改了蒙版');
+      final hook = noSubGraph();
+      await scenario(
+        '明亮度范围，仿制',
+        base: base,
+        stroke: stroke,
+        lod: 1,
+        whole: true,
+        apply: put,
+        retouch: true,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('蒙版是画笔和明亮度范围相交：画进它自己，tile，L0', () async {
+      final base = doc('b', range: true);
+      final stroke = _walk(33, Vec2(cx + 40, cy - 30), radius: 18);
+      await expectRanged(_into()(base, stroke), 0);
+      final hook = noSubGraph();
+      await scenario(
+        '明亮度范围，画进自己',
+        base: base,
+        stroke: stroke,
+        lod: 0,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    /// 前提：反相之后大半个画面在蒙版里，画笔盖满的地方是 0
+    Future<void> expectInverted(EditDocument d, int lod) async {
+      final mask = await maskOf(d, lod);
+      expect(mask.where((v) => v == 255).length, greaterThan(mask.length ~/ 2));
+      expect(mask.where((v) => v == 0).length, greaterThan(100));
+    }
+
+    test('反相：画仿制，没有画笔的 tile 也读快照的画面，tile，L0', () async {
+      // 比 tile 小的格子：外包按格子找
+      DocRenderExecutor.debugHistoryCropCell = 32;
+      final base = doc('a', invert: true);
+      final put = _clone(const Vec2(90, -40));
+      final stroke = _walk(34, Vec2(cx - 140, cy - 30), radius: 14, points: 60);
+      await expectInverted(put(base, stroke), 0);
+      final hook = noSubGraph();
+      await scenario(
+        '反相，仿制',
+        base: base,
+        stroke: stroke,
+        lod: 0,
+        apply: put,
+        retouch: true,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('反相：画进它自己，只有基层，L1', () async {
+      final base = doc('c', invert: true);
+      final stroke = _walk(35, Vec2(cx + 40, cy + 20), radius: 20);
+      await expectInverted(_into()(base, stroke), 1);
+      final hook = noSubGraph();
+      await scenario(
+        '反相，画进自己',
+        base: base,
+        stroke: stroke,
+        lod: 1,
+        whole: true,
         executor: hook.executor,
         onFrame: hook.onFrame,
       );
