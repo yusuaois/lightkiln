@@ -58,21 +58,23 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
     final d = entry.doc;
     final existing = state.brushSource;
     if (existing != null && existing.entryId == entry.id) return;
-    final snapshot = HistorySnapshot(
+    HistorySnapshot taken(DateTime at) => HistorySnapshot(
       label: entry.labelKeys.join(','),
-      at: DateTime.now().toUtc(),
+      at: at,
       fromRevision: d.revision,
       develop: d.develop,
       retouch: d.retouch,
       locals: d.locals,
     );
+    // 快照里只有比它早的引用才用得上：一定晚于它引用的那些（时钟往回调过、文档在时钟快的设备上改过时，它们可能比现在晚）
+    var at = DateTime.now().toUtc();
+    final referenced = d.snapshotClosure(taken(at));
+    for (final s in referenced.values.whereType<HistorySnapshot>()) {
+      final after = s.at.add(const Duration(milliseconds: 1));
+      if (after.isAfter(at)) at = after;
+    }
     state = HistoryPanelState(
-      brushSource: HistoryBrushSource(
-        entry.id,
-        NodeId.generate(NodeId.snapshot),
-        snapshot,
-        referenced: d.snapshotClosure(snapshot),
-      ),
+      brushSource: HistoryBrushSource(entry.id, NodeId.generate(NodeId.snapshot), taken(at), referenced: referenced),
     );
   }
 

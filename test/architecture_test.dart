@@ -196,7 +196,7 @@ const _wallClockAllowed = <String, Map<String, String>>{
     'time: DateTime.now(),': '历史记录条目的时间（历史面板显示「多久以前」）',
   },
   'lib/state/params/history_panel_state.dart': {
-    'at: DateTime.now().toUtc(),': '快照的创建时间（写进 sidecar）',
+    'var at = DateTime.now().toUtc();': '快照的创建时间（写进 sidecar）',
   },
   'lib/state/tether/tether_state.dart': {
     'lastShotAt: DateTime.now()': '联机拍摄：最近一张的时间（界面显示「多久以前」）',

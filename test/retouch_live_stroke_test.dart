@@ -48,7 +48,9 @@ import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/input/stroke_gestures.dart' show StrokeOwnership;
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart' show DocGraphBuilder;
 import 'package:e4pix/retouch/retouch_overlay.dart';
+import 'package:e4pix/retouch/retouch_runtime.dart' show retouchRuntimeFor;
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
@@ -408,6 +410,63 @@ void main() {
     expect(doc().snapshots.keys, [hx, source.snapshotId]);
     expect(identical(doc().snapshots[hx], newer), isTrue);
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  group('③d 快照的早晚', () {
+    const hx = NodeId('h_x'), hy = NodeId('h_y');
+    final painted = RetouchStroke(
+      stroke: Stroke(id: const NodeId('s_hx'), radius: 10, points: StrokePoints.fromVecs(const [Vec2(10, 10), Vec2(60, 10)])),
+      toolId: 'history',
+      toolVersion: 1,
+      data: const HistoryToolData(snapshotId: hx),
+    );
+    const restored = LocalAdjustment(id: NodeId('l_hy'), effect: HistoryRestoreEffect(hy));
+    HistorySnapshot snap(DateTime at) =>
+        HistorySnapshot(label: 'x', at: at, fromRevision: 0, develop: const DevelopParams(exposure: -0.5));
+
+    testWithDir('源引用的快照比现在晚（时钟往回调过、别的设备上改的）：新快照晚于它们，写进文档之后引用都能用', (tester) async {
+      await open(tester);
+      final later = DateTime.now().toUtc().add(const Duration(hours: 1));
+      c.read(documentProvider.notifier).apply(
+        (d) => d
+            .withSnapshot(hx, snap(later.subtract(const Duration(minutes: 5))))
+            .withSnapshot(hy, snap(later))
+            .appendRetouchStroke(painted)
+            .copyWith(locals: [restored]),
+      );
+      c.read(historyPanelProvider.notifier).selectBrushSource(c.read(documentProvider).index);
+      final source = c.read(historyPanelProvider).brushSource!;
+      expect(source.referenced.keys, unorderedEquals([hx, hy]));
+      expect(source.snapshot.at, later.add(const Duration(milliseconds: 1)));
+
+      final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.history);
+      await tester.pumpWidget(_host(c, tool));
+      await tester.pump();
+      final g = await begin(tester);
+      await g.up();
+      await tester.pump();
+      final d = doc();
+      expect(d.snapshots.keys, unorderedEquals([hx, hy, source.snapshotId]));
+      final sub = d.snapshotDocumentWithLocals(source.snapshotId)!;
+      expect(sub.snapshots.keys, unorderedEquals([hx, hy]));
+      expect(DocGraphBuilder.localApplies(sub.locals.single, sub), isTrue, reason: '里面的恢复历史画面');
+      expect(retouchRuntimeFor('history')!.canRender(sub.retouchStrokes.single, sub), isTrue, reason: '里面的历史记录画笔');
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWithDir('引用的都比现在早、没有引用：就是现在', (tester) async {
+      await open(tester);
+      c.read(documentProvider.notifier).apply((d) => d.withSnapshot(hx, snap(DateTime.utc(2000))).appendRetouchStroke(painted));
+      final panel = c.read(historyPanelProvider.notifier);
+      for (final index in [c.read(documentProvider).index, 0]) {
+        final before = DateTime.now().toUtc();
+        panel.selectBrushSource(index);
+        final at = c.read(historyPanelProvider).brushSource!.snapshot.at;
+        expect(at.isBefore(before), isFalse);
+        expect(at.isAfter(DateTime.now().toUtc()), isFalse);
+      }
+      await tester.pump(const Duration(seconds: 1));
+    });
   });
 
   testWithDir('④ 修复走实时会话（结果不逐帧：lags，带着估的外圈），对齐之后提前报；污点修复只出笔迹（traceOnly）、提交没有源点的一笔', (tester) async {
