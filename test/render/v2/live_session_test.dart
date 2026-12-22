@@ -17,22 +17,28 @@
 //
 // 恢复历史画面（文件末尾那一组）：画进它的蒙版、这一笔新建它、在带它的文档里画参数画笔和修饰笔画——①②③⑤ 照旧；
 // 快照的画面是会话拿着的检查点：不在手上时不算备好，备好之后每一帧不建子执行状态、子图一个矩形都不算；按矩形
-// 记的备忘不随帧数长；补丁上每压一个别的恢复历史画面，每帧比压一个同样蒙版的参数局部调整多一个 pass。
+// 记的备忘不随帧数长；补丁上每压一个别的恢复历史画面，每帧比压一个同样蒙版的参数局部调整多一个 pass；快照的调色
+// 用了 LUT 文件时晋升的键照样对得上。
 //
 // 也在真机上跑（设备套件的 live 组）：`fvm flutter run test/render/v2/live_session_test.dart -d <设备>`
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
+import 'package:e4pix/render/cache/lut_texture_cache.dart';
 import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
@@ -3472,6 +3478,56 @@ void main() {
         expect([for (var i = 1; i < 80; i++) h.passes[i] - q.passes[i]], everyElement(1));
       }, timeout: twenty);
     }
+
+    test('快照的调色用了 LUT 文件，当前文档没有：晋升的键对得上', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      // 主机上没有 path_provider 的实现，指到临时目录；设备上替身不起作用，用它自己的目录
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final temp = await Directory.systemTemp.createTemp('e4pix_live_lut_');
+      messenger.setMockMethodCallHandler(channel, (_) async => temp.path);
+      final name = 'e4pix_test_${DateTime.now().microsecondsSinceEpoch}';
+      final luts = Directory(p.join((await getApplicationSupportDirectory()).path, 'luts'));
+      final made = !luts.existsSync();
+      final file = File(p.join(luts.path, '$name.cube'));
+      addTearDown(() async {
+        LutTextureCache.instance.clear();
+        messenger.setMockMethodCallHandler(channel, null);
+        if (file.existsSync()) file.deleteSync();
+        if (made && luts.existsSync() && luts.listSync().isEmpty) luts.deleteSync();
+        if (temp.existsSync()) temp.deleteSync(recursive: true);
+      });
+      luts.createSync(recursive: true);
+      // 红、蓝对调，再压暗一点
+      file.writeAsStringSync(
+        [
+          'LUT_3D_SIZE 2',
+          for (var b = 0; b < 2; b++)
+            for (var g = 0; g < 2; g++)
+              for (var r = 0; r < 2; r++) '${b * 0.9} ${g * 0.8} ${r * 0.7}',
+        ].join('\n'),
+      );
+
+      final plain = snapshot('a');
+      final snap = HistorySnapshot(
+        label: plain.label,
+        at: plain.at,
+        fromRevision: plain.fromRevision,
+        develop: plain.develop.copyWith(lutNameA: name),
+        retouch: plain.retouch,
+        locals: plain.locals,
+      );
+      final hook = noSubGraph();
+      await scenario(
+        '带 LUT 的快照',
+        base: doc('a').withSnapshot(hist, snap),
+        stroke: _walk(17, Vec2(cx + 40, cy - 30)),
+        lod: 0,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+      expect(LutTextureCache.instance.peek(name), isNotNull, reason: '没有装上这个 LUT');
+    }, timeout: twenty);
   });
 
   test('透视文档的 PerspectiveParams 在样例里（核对用到的几何确实不是恒等）', () {
