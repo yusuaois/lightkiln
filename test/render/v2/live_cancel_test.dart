@@ -3,7 +3,8 @@
 // 进行中的那一次调用不抛异常**（`update` 交出 null，`commit` 交出空的晋升）。
 //
 // ① 备料途中、「还没出过帧就松手」的 commit 途中 cancel：缓存是空的（刚平移到没看过的区域），检查点、已提交的覆盖率
-//    都要现备，是真的等待；样例文档带一个栅格组件（它的资产图由执行状态留着）。
+//    都要现备，是真的等待；样例文档带一个栅格组件（它的资产图由执行状态留着）。带恢复历史画面的两条：源图挂着
+//    全尺寸的像素，安静下来之后没有执行状态留着它；另有几次放弃一定落在子图正在算快照的画面的检查点上。
 // ② `update` 停在 `_settle` 的另存（`detachImage`）上时 cancel：整层的目标（按格子定）、tile 的目标各一个。另存只在
 //    Skia 的 GPU 后端上是真的等待（一次读回）：主机的软件光栅化上它在定时器事件之前就完成、Impeller 上原样返回，
 //    那里这一条只是走一遍；**在 `-d windows` 上它必须真的停在 `_settle` 里**（设备套件的 live 组）。
@@ -23,6 +24,8 @@ import 'package:e4pix/render/graph/intermediate_format.dart' show debugDetachCou
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pixels.dart';
+import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
@@ -51,6 +54,8 @@ void main() {
   tearDown(() {
     LiveSession.debugSettleAfter = null;
     LiveSession.debugWaitForCoverage = false;
+    DocRenderExecutor.debugStepDelay = null;
+    DocRenderExecutor.debugStepTrace = null;
     TileLayer.debugTileEdge = null;
     TileLayer.debugSingleTileMaxEdge = null;
   });
@@ -65,8 +70,14 @@ void main() {
     tearDownAll(() => image.dispose());
 
     // 视口那样开会话：请求带着 isCancelled（`_LiveGroup.cancelled`），放弃时先置位、再 cancel。
-    // [restore]：文档里加一个恢复历史画面的局部调整，这一笔画进它的蒙版（检查点里多了快照的画面，要现算子图）
-    Future<void> run({required bool viaCommit, required List<int> delaysMs, bool restore = false}) async {
+    // [restore]：文档里加一个恢复历史画面的局部调整，这一笔画进它的蒙版（检查点里多了快照的画面，要现算子图），
+    // 源图是一张缩小图、挂着全尺寸的像素。[subSteps]：再各放弃一次，落在子图的第几个检查点上
+    Future<void> run({
+      required bool viaCommit,
+      required List<int> delaysMs,
+      bool restore = false,
+      List<int> subSteps = const [],
+    }) async {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 128;
       final plain = docs['crop']!.copyWith(develop: docs['locals']!.develop, locals: docs['locals']!.locals);
@@ -99,7 +110,16 @@ void main() {
       final apply = restore ? placeInto(_restore, _restoreComp).apply : into;
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
-      final source = CanonicalSource(image, sourceOf(w, h));
+      SourcePixels? px;
+      var shown = image;
+      if (restore) {
+        final full = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        px = SourcePixels.copyOf(full!.buffer.asUint8List(), w, h);
+        shown = await pyramidDown(shaders, image);
+        SourcePixels.attach(shown, px);
+      }
+      final source = CanonicalSource(shown, sourceOf(w, h));
+      final running = DocRenderExecutor.debugLiveRuns;
       DocRenderRequest rq(EditDocument d, {bool Function()? isCancelled}) => DocRenderRequest(
         document: d,
         purpose: DocPurpose.viewport,
@@ -135,7 +155,7 @@ void main() {
       var busyAtCancel = 0;
       final live = LiveImages(traces: true);
       try {
-        for (final ms in delaysMs) {
+        for (final (ms, nth) in [for (final ms in delaysMs) (ms, 0), for (final n in subSteps) (0, n)]) {
           // 缓存是空的：检查点、已提交的覆盖率都要现备
           cache.clear();
           var cancelled = false;
@@ -161,15 +181,32 @@ void main() {
           }
           var done = false;
           busy.then((_) => done = true, onError: (Object _) => done = true);
-          await Future<void>.delayed(Duration(milliseconds: ms));
-          if (!done) busyAtCancel++;
+          if (nth == 0) {
+            await Future<void>.delayed(Duration(milliseconds: ms));
+          } else {
+            // 子图的检查点：先报一声 `sub`，紧接着问最外层的检查点
+            var inSub = false, seen = 0;
+            DocRenderExecutor.debugStepTrace = (_, what, _) => inSub = what == 'sub' || (inSub && what == 'step');
+            DocRenderExecutor.debugStepDelay = () async {
+              if (!inSub) return;
+              inSub = false;
+              if (++seen != nth) return;
+              cancelled = true;
+              session.cancel();
+            };
+            await busy.catchError((Object _) {});
+            DocRenderExecutor.debugStepDelay = null;
+            DocRenderExecutor.debugStepTrace = null;
+            expect(cancelled, isTrue, reason: '备料里没有算到子图的第 $nth 个检查点');
+          }
+          if (!done || nth > 0) busyAtCancel++;
           // 放弃（第二根手指、指针取消、松手时还是笔迹、换图）
           cancelled = true;
           session.cancel();
           try {
             await busy;
           } catch (e) {
-            errors.add('等 $ms ms 后 cancel：抛出 ${e.runtimeType}: $e');
+            errors.add('${nth > 0 ? '子图的第 $nth 个检查点上' : '等 $ms ms 后'} cancel：抛出 ${e.runtimeType}: $e');
           }
           expect(await session.update(stroke), isNull, reason: '放弃之后不再出东西');
         }
@@ -177,6 +214,9 @@ void main() {
         cache.clear();
         await live.settle();
         expect(DocRenderExecutor.debugLiveSessions, 0);
+        expect(DocRenderExecutor.debugLiveRuns, running, reason: '还有没有放掉的执行状态');
+        px?.release();
+        expect(px?.isFreed ?? true, isTrue, reason: '还有执行状态留着全尺寸的像素');
         expect(busyAtCancel, greaterThan(0), reason: '没有一次落在进行当中：这条用例没有测到东西');
         expect(errors, isEmpty, reason: errors.join('\n'));
         expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe(frames: 12)}');
@@ -186,6 +226,11 @@ void main() {
           img.dispose();
         }
         cache.clear();
+        if (px != null) {
+          SourcePixels.attach(shown, null);
+          if (!px.isFreed) px.release();
+          shown.dispose();
+        }
       }
     }
 
@@ -198,11 +243,21 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('恢复历史画面：后台备料（现算快照的画面）途中 cancel', () async {
-      await run(viaCommit: false, restore: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12, 20, 32]);
+      await run(
+        viaCommit: false,
+        restore: true,
+        delaysMs: [0, 1, 2, 3, 4, 6, 8, 12, 20, 32],
+        subSteps: [1, 2, 3, 5, 8],
+      );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('恢复历史画面：松手时还没出过帧（commit 里现备）途中 cancel', () async {
-      await run(viaCommit: true, restore: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12, 20, 32]);
+      await run(
+        viaCommit: true,
+        restore: true,
+        delaysMs: [0, 1, 2, 3, 4, 6, 8, 12, 20, 32],
+        subSteps: [1, 2, 3, 5, 8],
+      );
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
