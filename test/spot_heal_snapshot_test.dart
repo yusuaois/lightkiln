@@ -17,12 +17,14 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/export/exporter.dart';
@@ -466,6 +468,22 @@ void main() {
       expect(diffIn(preview, withoutFix, 332, 242, 349, 259), greaterThan(50), reason: '恢复历史画面那一块用上了快照里修好的 s_2');
     } finally {
       exported.pixels.dispose();
+    }
+    // 几何非恒等时也一样
+    const turned = DocumentGeometry(
+      orient: OrientGeometry(quarterTurns: 1, straighten: 3),
+      crop: CropBox(x: 0.05, y: 0.04, width: 0.9, height: 0.9),
+    );
+    final after = await render(doc().copyWith(geometry: turned));
+    final out = await Exporter.renderPixels(
+      shaders: shaders,
+      document: pendingDoc.copyWith(geometry: turned),
+      source: source,
+    );
+    try {
+      expect(listEquals(out.pixels.bytes, after), isTrue, reason: '几何非恒等：导出 ≡ 解析之后的预览');
+    } finally {
+      out.pixels.dispose();
     }
   });
 
