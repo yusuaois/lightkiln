@@ -272,6 +272,10 @@ RetouchToolKind _kindOf(S7Tool t) => switch (t) {
 int _retouchCount(EditDocument? d) => d == null ? -1 : d.retouchStrokes.length;
 
 int _localStrokes(EditDocument? d, NodeId id) {
+  if (id == _byTool) {
+    final made = _madeByTool(d);
+    return made == null ? 0 : _localStrokes(d, made);
+  }
   final l = d?.localById(id);
   if (l == null) return -1;
   return l.components.whereType<BrushComponent>().fold(0, (n, b) => n + b.strokes.length);
@@ -323,10 +327,17 @@ Future<({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefo
   final toolBefore = c.read(developToolProvider);
   NodeId? local;
   if (_paintsLocal(tool)) {
-    local = tool == S7Tool.restore || _placeParamsNext ? _placeLocal(tool) : _brushLocal(localIndex);
-    if (local == null) return null;
-    c.read(developToolProvider.notifier).set(DevelopTool.local);
-    c.read(selectedLocalIdProvider.notifier).set(local);
+    final page = tool == S7Tool.restore && _placeByToolNext ? _restoreTool : null;
+    if (page != null) {
+      local = _sourceForTool();
+      c.read(developToolProvider.notifier).set(page);
+      c.read(selectedLocalIdProvider.notifier).set(null);
+    } else {
+      local = tool == S7Tool.restore || _placeParamsNext ? _placeLocal(tool) : _brushLocal(localIndex);
+      if (local == null) return null;
+      c.read(developToolProvider.notifier).set(DevelopTool.local);
+      c.read(selectedLocalIdProvider.notifier).set(local);
+    }
   } else {
     if (tool == S7Tool.history) _ensureHistorySource();
     c.read(developToolProvider.notifier).set(_kindOf(tool).tool);
@@ -2186,18 +2197,30 @@ Future<Map<String, Object?>> s7Multi(
 
 // ── 恢复历史画面的画笔（`"s7Only"` 里点名 `restore`）──
 //
-// 脚本自己把它放进文档：一次编辑里在最后面加一个局部调整（一个空的画笔组件），效果是恢复历史画面时连同它引用的
+// 刚设源后的第一笔（`s7_stroke_restore`、`_2`、`_3`）由工具自己放：历史里留一条曝光不同的，设成源、切到工具的页面，
+// 没有选中就落笔（`placedBy: tool`）；没有这个工具的旧代码里照下面的办法（`placedBy: script`）。
+//
+// 别的各组脚本自己把它放进文档：一次编辑里在最后面加一个局部调整（一个空的画笔组件），效果是恢复历史画面时连同它引用的
 // 快照一起写进去（合成的快照 a：当前文档、曝光 −0.5；每次都是新的快照、曝光各差 0.01，没有备过）。之后与局部画笔
 // 是同一条路。对照是同样放法、效果换成曝光 +0.5 的参数局部调整。每一组量完回到放它之前的那一条历史。
 // 各组整笔错开一点（`shift` / `base`）：画笔的覆盖率按内容记键，同样的一笔会命中别的组存下的那一份
 
-/// `"s7RestoreFirst": true`：每个视图里恢复历史画面备好的笔先跑、对照后跑（默认对照先）
+/// `"s7RestoreFirst": true`：有对照紧挨着的各组里恢复历史画面先跑、对照后跑（默认对照先）
 final bool _s7RestoreFirst = (_cfg['s7RestoreFirst'] as bool?) ?? false;
 
 /// 下一次选局部画笔（[_armTool]）时先放一个参数局部调整、选中它（对照）
 bool _placeParamsNext = false;
 
-/// 现在放着的局部调整和放它之前的历史下标、文档
+/// 工具栏上的「恢复历史画面」；旧代码里没有
+final DevelopTool? _restoreTool = DevelopTool.values.where((t) => t.name == 'historyRestore').firstOrNull;
+
+/// 下一次选恢复历史画面（[_armTool]）时由工具自己放，不由脚本放；没有这个工具时不起作用
+bool _placeByToolNext = false;
+
+/// 代表「工具用第一笔新建的那一个」：它的 id 到提交才有（[_madeByTool]）
+const _byTool = NodeId('l_by_tool');
+
+/// 现在放着的局部调整（[_byTool]：工具放的）和放它之前的历史下标、文档
 ({NodeId local, int index, EditDocument before})? _placed;
 var _placedSnapshots = 0;
 
@@ -2232,14 +2255,42 @@ NodeId _placeLocal(S7Tool tool, {List<Stroke> strokes = const []}) {
   return id;
 }
 
-/// 回到放它之前的那一条历史，等画面换回来。返回文档是不是原来的那一个对象
+/// 工具新建的那一个（放它之前的文档里没有的第一个）；还没有提交时是 null
+NodeId? _madeByTool(EditDocument? d) {
+  final before = _placed?.before;
+  if (d == null || before == null) return null;
+  for (final l in d.locals) {
+    if (before.localById(l.id) == null) return l.id;
+  }
+  return null;
+}
+
+/// 历史里留一条曝光 −0.5 的（每次再差 0.01）、当前文档改回来，把那一条设成源。两次编辑在同一段同步代码里，画面不重算
+NodeId _sourceForTool() {
+  _placeByToolNext = false;
+  final st = c.read(documentProvider);
+  final doc = st.doc!;
+  _placedSnapshots++;
+  _placedFirstUse = true;
+  final develop = syntheticSnapshot(doc, SyntheticSnapshotKind.a, _placedSnapshots).develop;
+  _placed = (local: _byTool, index: st.index, before: doc);
+  final docs = c.read(documentProvider.notifier);
+  docs.apply((d) => d.copyWith(develop: develop));
+  final at = c.read(documentProvider).index;
+  docs.apply((d) => d.copyWith(develop: doc.develop));
+  c.read(historyPanelProvider.notifier).selectBrushSource(at);
+  return _byTool;
+}
+
+/// 回到放它之前的那一条历史，等画面换回来；工具放的那一种连源也清掉。返回文档是不是原来的那一个对象
 Future<bool> _unplace() async {
   final p = _placed;
   if (p == null) return false;
   _placed = null;
   final docs = c.read(documentProvider.notifier);
   if (c.read(documentProvider).index != p.index) docs.jumpTo(p.index);
-  await _whenShown((d) => d.localById(p.local) == null, timeoutMs: 30000);
+  if (p.local == _byTool) c.read(historyPanelProvider.notifier).clearBrushSource();
+  await _whenShown((d) => d.locals.every((l) => p.before.localById(l.id) != null), timeoutMs: 30000);
   if (tileState(c).tiles.isNotEmpty) await waitFor(_hiResReady, timeoutMs: 30000);
   await sleep(1500);
   return identical(c.read(documentProvider).doc, p.before);
@@ -2305,14 +2356,17 @@ Future<void> _restoreReadyPair(String fit, _RunRow run) async {
   }
 }
 
-/// 1:1：刚放好、选中 4 帧后的第一笔 3 次；备好的笔（对照、恢复历史画面）；连画 10 笔；恢复历史画面的蒙版盖住备好的笔
+/// 1:1：刚设源（或刚放好、选中）4 帧后的第一笔 3 次；备好的笔（对照、恢复历史画面）；连画 10 笔；恢复历史画面的蒙版盖住备好的笔
 /// 要走的那一片时原来的局部画笔备好的笔（`s7_stroke_local_ready_over`）
 Future<void> _restore1to1(String label, _RunRow run) => _restoreGroup(label, '1to1', () async {
   for (var k = 1; k <= 3; k++) {
     await run(() async {
+      _placeByToolNext = true;
       final row = await s7Stroke(S7Tool.restore,
           seconds: 2, span: 0.7, suffix: k == 1 ? '' : '_$k', shift: Offset(0, -1.0 * k));
-      return {...row, 'docBack': await _unplace()};
+      _placeByToolNext = false;
+      final by = _placed?.local == _byTool ? 'tool' : 'script';
+      return {...row, 'placedBy': by, 'docBack': await _unplace()};
     });
   }
   await _restoreReadyPair('', run);
@@ -2335,13 +2389,18 @@ Future<void> _restore1to1(String label, _RunRow run) => _restoreGroup(label, '1t
   });
 });
 
-/// 适应窗口：备好的笔（对照、恢复历史画面）、连画 10 笔
+/// 适应窗口：备好的笔、连画 10 笔，各有对照（`s7_multi_local_x10_new_fit`）紧挨着
 Future<void> _restoreFit(String label, _RunRow run) => _restoreGroup(label, 'fit', () async {
   await _restoreReadyPair('_fit', run);
-  await run(() async {
-    final row = await s7Multi(S7Tool.restore, suffix: '_fit', shift: const Offset(0, 1));
-    return {...row, 'docBack': await _unplace()};
-  });
+  for (final restore in [_s7RestoreFirst, !_s7RestoreFirst]) {
+    await run(() async {
+      _placeParamsNext = !restore;
+      final row = restore
+          ? await s7Multi(S7Tool.restore, suffix: '_fit', shift: const Offset(0, 1))
+          : await s7Multi(S7Tool.local, suffix: '_new_fit', shift: const Offset(1, 0));
+      return {...row, 'docBack': await _unplace()};
+    });
+  }
 });
 
 /// 按住撤销：每 33 ms 撤销一次、共 [count] 次（不等画面），再同样重做。每一步：这一步的文档（或更后面的）多久上屏
