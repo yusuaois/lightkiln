@@ -7,7 +7,8 @@
 // ③ 蒙版在一个 tile 上处处为 0：这个 tile 上子图的节点一个都不跑，键里没有 `snap:`。
 // ⑤ 引用不存在、读不懂、嵌套里不早于所在快照的快照：不进图，像素与去掉这个局部调整时逐位相同。
 // 另外：嵌套（快照里的恢复历史画面引用更早的快照）；同一次渲染里一个快照只建一个子执行状态；整图渲染只在蒙版
-// 不为 0 的外包上算快照的画面，结果与不裁时逐位相同；执行器的其余入口碰到这样的文档都能走通；快照的画面按格子
+// 不为 0 的外包上算快照的画面，结果与不裁时逐位相同（镜头校正下的渐变蒙版，整层、按 tile 也一样）；执行器的其余
+// 入口碰到这样的文档都能走通；快照的画面按格子
 // 拆开算（Skia 上的做法）与一次算完逐位相同；导出时蒙版处处为 0 的块子图一个节点都不跑，别的块 ≡ 视口的整层
 // （块边穿过格子线，拆、不拆）；带恢复历史画面的历史条目的缩略图 ≡ 冷渲染。
 import 'dart:typed_data';
@@ -445,6 +446,55 @@ void main() {
     expect(ex.debugRunsOf(DocNodeKind.geometryWarp), before[DocNodeKind.geometryWarp], reason: '当前的 warp 和子图的都命中');
     expect(ex.debugRunsOf(DocNodeKind.develop) - (before[DocNodeKind.develop] ?? 0), 1, reason: '只有当前文档的调色');
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  for (final (name, mask) in [
+    (
+      '径向',
+      const RadialGradientComponent(
+        id: NodeId('c_g'),
+        center: Vec2(640, 420),
+        rx: 100,
+        ry: 45,
+        rotation: 0.5,
+        feather: 0.05,
+      ),
+    ),
+    ('线性', const LinearGradientComponent(id: NodeId('c_g'), start: Vec2(640, 150), end: Vec2(655, 125))),
+  ]) {
+    test('镜头校正 + $name渐变的蒙版：按小格子裁外包 ≡ 不裁，整层、按 tile', () async {
+      final doc = _doc(
+        locals: [_own('l_own'), _restore(_a, [mask])],
+        geometry: const DocumentGeometry(
+          lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3, enabled: true),
+        ),
+      );
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+      final all = layer.bounds.area;
+      Future<((Uint8List, int, int), Map<TileId, Uint8List>, int, int)> run(int cell) async {
+        DocRenderExecutor.debugHistoryCropCell = cell;
+        int stored(DocRenderExecutor ex) =>
+            ex.cache!.sizesOf(CacheKind.snapshot).fold(0, (a, r) => a + r.width * r.height);
+        final a = DocRenderExecutor(shaders, cache: TileCache()), b = DocRenderExecutor(shaders, cache: TileCache());
+        return (await whole(doc, executor: a), await tiles(doc, executor: b), stored(a), stored(b));
+      }
+
+      final (w0, t0, area0, tileArea0) = await run(1 << 20);
+      final (w1, t1, area1, tileArea1) = await run(32);
+      expect(area0, all);
+      expect(area1, lessThan(all ~/ 2), reason: '整层：存下的只是外包');
+      expect(tileArea1, lessThan(tileArea0), reason: '按 tile：存下的只是各个 tile 上的外包');
+      expect(tileArea1, greaterThan(0));
+      expect(diff(w1.$1, w0.$1), 0, reason: '整层');
+      expect(t1.keys.toSet(), t0.keys.toSet());
+      for (final id in t0.keys) {
+        expect(diff(t1[id]!, t0[id]!), 0, reason: '${layer.rectOf(id)}');
+      }
+      expect(tileDiff(w0, layer, t1), 0);
+      // 蒙版不为 0 的地方确实恢复了
+      final without = await whole(doc.copyWith(locals: [doc.locals.first]));
+      expect(diff(w0.$1, without.$1), greaterThan(4000));
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  }
 
   test('按格子算快照的画面（Skia 上的做法）：拆 ≡ 不拆，逐位（整图、导出的块；几何非恒等、快照的降噪与当前不同、两层嵌套）', () async {
     // 主机的 flutter_test 走 Skia（GpuPacer.enabled 为假）：默认就拆；设备上（Impeller）默认不拆。两种都强制走一遍
