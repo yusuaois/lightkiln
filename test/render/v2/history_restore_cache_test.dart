@@ -20,6 +20,7 @@
 //
 // ⑮ 子执行状态按需建：蒙版处处为 0 的 tile、快照的画面在缓存里的 tile 的请求都不建；要现算时一个快照建一个。
 // ⑯ 先整层渲染、再按 tile 渲染：各个 tile 从整层存下的那一块快照的画面裁，与不经过缓存的渲染逐位相同。
+// ⑰ 只有快照的调色用的 LUT 文件换了内容、重新装载：带缓存的渲染不再用旧的条目。
 
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -41,6 +42,7 @@ import 'package:e4pix/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
+import '../../helpers/test_lut.dart';
 
 const int _w = 768, _h = 512;
 const _snap = NodeId('h_c'), _early = NodeId('h_e'), _restore = NodeId('l_c');
@@ -721,6 +723,55 @@ void main() {
       }
     }, timeout: tenMinutes);
   });
+
+  test('⑰ 只有快照的调色用了 LUT 文件：文件换了内容、重新装载之后带缓存的渲染 ≡ 冷渲染，整层、按 tile', () async {
+    final lut = await TestLut.create();
+    final base = _doc();
+    final s = base.snapshots[_snap]! as HistorySnapshot;
+    final d = base.withSnapshot(
+      _snap,
+      HistorySnapshot(
+        label: s.label,
+        at: s.at,
+        fromRevision: s.fromRevision,
+        develop: s.develop.copyWith(lutNameA: lut.name),
+        retouch: s.retouch,
+        locals: s.locals,
+      ),
+    );
+    expect(d.develop.lutNameA, isEmpty);
+    final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+    Future<Uint8List> bytes(ui.Image img) async {
+      final b = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+      img.dispose();
+      return b;
+    }
+
+    Future<List<Uint8List>> whole(DocRenderExecutor ex) async => [await bytes((await ex.render(request(d))).image)];
+    Future<List<Uint8List>> byTile(DocRenderExecutor ex) async {
+      final images = <TileId, ui.Image>{};
+      await ex.renderTiles(request(d), layer.tiles, (id, img) => images[id] = img);
+      return [for (final id in layer.tiles) await bytes(images[id]!)];
+    }
+
+    for (final (name, draw) in [('整层', whole), ('按 tile', byTile)]) {
+      lut.replace((0.9, 0.8, 0.7));
+      final cache = cacheOf();
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final before = await draw(ex);
+      expect(lut.loaded, isTrue);
+      lut.replace((0.4, 0.9, 1.0));
+      final after = await draw(ex);
+      final cold = await draw(DocRenderExecutor(shaders));
+      var changed = 0;
+      for (var i = 0; i < cold.length; i++) {
+        expect(_differing(after[i], cold[i]), 0, reason: '$name，第 $i 张');
+        changed += _differing(after[i], before[i]);
+      }
+      expect(changed, greaterThan(1000), reason: '$name：换了内容应当看得出来');
+    }
+  }, timeout: const Timeout(Duration(minutes: 10)));
 
   for (final nested in [false, true]) {
     test('⑮ 子执行状态按需建：蒙版处处为 0 的 tile、快照的画面在缓存里的 tile 都不建${nested ? '（嵌套）' : ''}', () async {

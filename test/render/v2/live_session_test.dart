@@ -23,23 +23,18 @@
 //
 // 也在真机上跑（设备套件的 live 组）：`fvm flutter run test/render/v2/live_session_test.dart -d <设备>`
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
-import 'package:e4pix/render/cache/lut_texture_cache.dart';
 import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
@@ -54,6 +49,7 @@ import 'package:e4pix/retouch/retouch_runtime.dart' show healHaloForRadius;
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/render_helpers.dart';
+import '../../helpers/test_lut.dart';
 import '../../helpers/viewport_harness.dart' show LiveImages;
 
 const int kW = 768, kH = 512;
@@ -3164,6 +3160,19 @@ void main() {
       ],
     );
 
+    /// 快照 a，调色多用一个 LUT 文件
+    HistorySnapshot withLut(TestLut lut) {
+      final plain = snapshot('a');
+      return HistorySnapshot(
+        label: plain.label,
+        at: plain.at,
+        fromRevision: plain.fromRevision,
+        develop: plain.develop.copyWith(lutNameA: lut.name),
+        retouch: plain.retouch,
+        locals: plain.locals,
+      );
+    }
+
     final earlier = HistorySnapshot(
       label: 'e',
       at: DateTime.utc(2026, 1, 1),
@@ -3656,53 +3665,17 @@ void main() {
     }
 
     test('快照的调色用了 LUT 文件，当前文档没有：晋升的键对得上', () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      // 主机上没有 path_provider 的实现，指到临时目录；设备上替身不起作用，用它自己的目录
-      const channel = MethodChannel('plugins.flutter.io/path_provider');
-      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final temp = await Directory.systemTemp.createTemp('e4pix_live_lut_');
-      messenger.setMockMethodCallHandler(channel, (_) async => temp.path);
-      final name = 'e4pix_test_${DateTime.now().microsecondsSinceEpoch}';
-      final luts = Directory(p.join((await getApplicationSupportDirectory()).path, 'luts'));
-      final made = !luts.existsSync();
-      final file = File(p.join(luts.path, '$name.cube'));
-      addTearDown(() async {
-        LutTextureCache.instance.clear();
-        messenger.setMockMethodCallHandler(channel, null);
-        if (file.existsSync()) file.deleteSync();
-        if (made && luts.existsSync() && luts.listSync().isEmpty) luts.deleteSync();
-        if (temp.existsSync()) temp.deleteSync(recursive: true);
-      });
-      luts.createSync(recursive: true);
-      // 红、蓝对调，再压暗一点
-      file.writeAsStringSync(
-        [
-          'LUT_3D_SIZE 2',
-          for (var b = 0; b < 2; b++)
-            for (var g = 0; g < 2; g++)
-              for (var r = 0; r < 2; r++) '${b * 0.9} ${g * 0.8} ${r * 0.7}',
-        ].join('\n'),
-      );
-
-      final plain = snapshot('a');
-      final snap = HistorySnapshot(
-        label: plain.label,
-        at: plain.at,
-        fromRevision: plain.fromRevision,
-        develop: plain.develop.copyWith(lutNameA: name),
-        retouch: plain.retouch,
-        locals: plain.locals,
-      );
+      final lut = await TestLut.create();
       final hook = noSubGraph();
       await scenario(
         '带 LUT 的快照',
-        base: doc('a').withSnapshot(hist, snap),
+        base: doc('a').withSnapshot(hist, withLut(lut)),
         stroke: _walk(17, Vec2(cx + 40, cy - 30)),
         lod: 0,
         executor: hook.executor,
         onFrame: hook.onFrame,
       );
-      expect(LutTextureCache.instance.peek(name), isNotNull, reason: '没有装上这个 LUT');
+      expect(lut.loaded, isTrue, reason: '没有装上这个 LUT');
     }, timeout: twenty);
   });
 
