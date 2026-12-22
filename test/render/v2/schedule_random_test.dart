@@ -656,6 +656,7 @@ void main() {
       expect(restoreEdits, greaterThanOrEqualTo(5), reason: '种子 $seed：恢复历史画面的编辑只做了 $restoreEdits 次');
       expect(restoreChecks, greaterThanOrEqualTo(3), reason: '种子 $seed：带生效的恢复历史画面只核对了 $restoreChecks 次');
       expect(restoreSessions, greaterThanOrEqualTo(3), reason: '种子 $seed：带生效的恢复历史画面只开出了 $restoreSessions 次实时会话');
+      expect(restoreOwn, greaterThanOrEqualTo(1), reason: '种子 $seed：没有一笔实时画进恢复历史画面自己的蒙版');
       // ignore: avoid_print
       print('种子 $seed：带生效的恢复历史画面开出实时会话 $restoreSessions 笔，其中画进它的蒙版 $restoreOwn 笔');
       expect(spotWritten, isTrue);
