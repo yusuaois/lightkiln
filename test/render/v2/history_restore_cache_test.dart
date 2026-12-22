@@ -19,6 +19,7 @@
 // ⑭ 比键不动当前文档的计算器记着的东西。
 //
 // ⑮ 子执行状态按需建：蒙版处处为 0 的 tile、快照的画面在缓存里的 tile 的请求都不建；要现算时一个快照建一个。
+// ⑯ 先整层渲染、再按 tile 渲染：各个 tile 从整层存下的那一块快照的画面裁，与不经过缓存的渲染逐位相同。
 
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -679,6 +680,45 @@ void main() {
       final fresh = DocRenderExecutor(shaders).debugKeys(request(d1), tiles: ids);
       expect(memo.keys.where((k) => k.startsWith('covO:')), isNotEmpty);
       expect(memo, fresh);
+    }, timeout: tenMinutes);
+
+    test('⑯ 先整层渲染、再用同一个执行器按 tile 渲染：快照的画面从存下的那一块裁，tile ≡ 冷渲染', () async {
+      DocRenderExecutor.debugHistoryCropCell = 64;
+      DocRenderExecutor.debugSplitSnapshot = false;
+      final d = _sharing('b', _circle);
+      expect(d.chain.resamples, isTrue);
+      final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, 0);
+      Future<Map<TileId, Uint8List>> byTile(DocRenderExecutor ex) async {
+        final images = <TileId, ui.Image>{};
+        await ex.renderTiles(request(d), layer.tiles, (id, img) => images[id] = img);
+        final out = <TileId, Uint8List>{};
+        for (final e in images.entries) {
+          out[e.key] = (await e.value.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+          e.value.dispose();
+        }
+        return out;
+      }
+
+      final cache = cacheOf();
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      await whole(ex, d);
+      final stored = cache.debugEntries.where((e) => e.kind == CacheKind.snapshot).single.region!;
+      expect(stored.area, lessThan(layer.bounds.area ~/ 2), reason: '整层渲染只算了蒙版的外包');
+      final touched = [for (final id in layer.tiles) if (layer.rectOf(id).overlaps(stored)) layer.rectOf(id)];
+      expect(touched.length, greaterThan(1));
+      expect(touched.where((r) => r.contains(stored)), isEmpty, reason: '每个 tile 只要那一块的一部分');
+      final rects = ex.debugSnapshotRects, runs = ex.debugSnapshotRuns;
+      final applied = ex.debugRunsOf(DocNodeKind.historyApply);
+      final got = await byTile(ex);
+      expect(ex.debugRunsOf(DocNodeKind.historyApply) - applied, greaterThan(1), reason: '不止一个 tile 读快照的画面');
+      expect(ex.debugSnapshotRects, rects);
+      expect(ex.debugSnapshotRuns, runs);
+      final cold = await byTile(DocRenderExecutor(shaders));
+      expect(got.keys.toSet(), layer.tiles.toSet());
+      for (final id in layer.tiles) {
+        expect(_differing(got[id]!, cold[id]!), 0, reason: '${layer.rectOf(id)}');
+      }
     }, timeout: tenMinutes);
   });
 
