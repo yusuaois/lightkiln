@@ -299,36 +299,46 @@ void main() {
     }
   });
 
-  test('③ 蒙版处处为 0 的 tile：子图的节点一个都不跑，键里没有 snap:', () async {
-    final doc = _doc(
-      locals: [_restore(_a, [_brush('c_r', const [Vec2(60, 60), Vec2(110, 90)], radius: 30)])],
-    );
-    final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
-    final ex = DocRenderExecutor(shaders, cache: TileCache());
-    final req = request(doc, DocPurpose.viewport);
-    final keys = ex.debugKeys(req);
-    final touched = [for (final id in layer.tiles) if (keys.containsKey('snap:${_restoreId.value}:$id')) id];
-    final far = [for (final id in layer.tiles) if (!touched.contains(id)) id];
-    expect(touched, isNotEmpty);
-    expect(far.length, greaterThan(touched.length));
-    expect(keys.keys.where((k) => k.startsWith('snapLayer:')), hasLength(1));
+  for (final (name, mask, geometry) in [
+    ('', _brush('c_r', const [Vec2(60, 60), Vec2(110, 90)], radius: 30), DocumentGeometry.identity),
+    (
+      '（径向渐变，镜头校正 + 拉直）',
+      const RadialGradientComponent(id: NodeId('c_g'), center: Vec2(120, 110), rx: 70, ry: 40),
+      const DocumentGeometry(
+        lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.12, enabled: true),
+        orient: OrientGeometry(straighten: 2),
+      ),
+    ),
+  ]) {
+    test('③ 蒙版处处为 0 的 tile$name：子图的节点一个都不跑，键里没有 snap:', () async {
+      final doc = _doc(locals: [_restore(_a, [mask])], geometry: geometry);
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+      final ex = DocRenderExecutor(shaders, cache: TileCache());
+      final req = request(doc, DocPurpose.viewport);
+      final keys = ex.debugKeys(req);
+      final touched = [for (final id in layer.tiles) if (keys.containsKey('snap:${_restoreId.value}:$id')) id];
+      final far = [for (final id in layer.tiles) if (!touched.contains(id)) id];
+      expect(touched, isNotEmpty);
+      expect(far.length, greaterThan(touched.length));
+      expect(keys.keys.where((k) => k.startsWith('snapLayer:')), hasLength(1));
 
-    final w = await whole(doc);
-    final t = await tiles(doc, executor: ex, ids: far);
-    expect(tileDiff(w, layer, t), 0);
-    expect(ex.debugRunsOf(DocNodeKind.historyApply), 0);
-    expect(ex.debugRunsOf(DocNodeKind.geometryWarp), far.length, reason: '每个 tile 只有当前文档的 warp');
-    expect(ex.debugRunsOf(DocNodeKind.develop), far.length);
-    expect(ex.debugRunsOf(DocNodeKind.localApply), 0, reason: '快照里的局部调整没有跑');
-    expect(ex.debugRunsOf(DocNodeKind.coverageWarp), 0);
-    expect(ex.cache!.sizesOf(CacheKind.snapshot), isEmpty);
+      final w = await whole(doc);
+      final t = await tiles(doc, executor: ex, ids: far);
+      expect(tileDiff(w, layer, t), 0);
+      expect(ex.debugRunsOf(DocNodeKind.historyApply), 0);
+      expect(ex.debugRunsOf(DocNodeKind.geometryWarp), far.length, reason: '每个 tile 只有当前文档的 warp');
+      expect(ex.debugRunsOf(DocNodeKind.develop), far.length);
+      expect(ex.debugRunsOf(DocNodeKind.localApply), 0, reason: '快照里的局部调整没有跑');
+      expect(ex.debugRunsOf(DocNodeKind.coverageWarp), 0);
+      expect(ex.cache!.sizesOf(CacheKind.snapshot), isEmpty);
 
-    // 碰到的 tile：快照的子图在那里跑，结果按区域存进缓存
-    final t2 = await tiles(doc, executor: ex, ids: touched);
-    expect(tileDiff(w, layer, t2), 0);
-    expect(ex.debugRunsOf(DocNodeKind.historyApply), touched.length);
-    expect(ex.cache!.sizesOf(CacheKind.snapshot), hasLength(touched.length));
-  }, timeout: const Timeout(Duration(minutes: 10)));
+      // 碰到的 tile：快照的子图在那里跑，结果按区域存进缓存
+      final t2 = await tiles(doc, executor: ex, ids: touched);
+      expect(tileDiff(w, layer, t2), 0);
+      expect(ex.debugRunsOf(DocNodeKind.historyApply), touched.length);
+      expect(ex.cache!.sizesOf(CacheKind.snapshot), hasLength(touched.length));
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  }
 
   group('⑤ 不能用的引用不进图', () {
     Future<void> sameAsWithout(EditDocument withBad, EditDocument without) async {
