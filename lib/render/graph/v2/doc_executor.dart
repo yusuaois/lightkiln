@@ -449,9 +449,9 @@ class DocRenderExecutor {
   /// `Timeline.now`（微秒）
   static void Function(int us, String what, String? snapshot)? debugStepTrace;
 
-  /// 性能脚本用的跟踪钩子（平时为 null）：带恢复历史画面的请求结束时报一次准备时建子执行状态、给子图装调色纹理
-  /// 用了多久：[syncUs] 界面线程上同步的部分，[totalUs] 连 await 在内（微秒）；[subs] 子执行状态的个数；[used]
-  /// 这次请求读过快照的画面
+  /// 性能脚本用的跟踪钩子（平时为 null）：带恢复历史画面的请求结束时报一次为快照做准备用了多久——走子文档的图、
+  /// 给子图装调色纹理、算键（各个快照的键的计算器，连同为它建的子执行状态）：[syncUs] 界面线程上同步的部分，
+  /// [totalUs] 连 await 在内（微秒）；[subs] 子执行状态的个数；[used] 这次请求读过快照的画面
   static void Function(int syncUs, int totalUs, int subs, bool used)? debugSubRunsTrace;
 
   /// 恢复历史画面：建过多少个快照的子执行状态（一次渲染里一个快照只建一个；测试用，只增不减）
@@ -2101,6 +2101,24 @@ class _Run {
   (int, int)? _subPrepUs;
   bool _snapUsed = false;
 
+  /// [DocRenderExecutor.debugSubRunsTrace]：为快照算键同步用的微秒（[_timedForSnapshots]，记在最外层上）
+  int _subKeysUs = 0;
+  bool _timingSubKeys = false;
+
+  /// 把 [body]（为快照算键的一段）用的时间记进 [_subKeysUs]；套在里面的不另记。只在钩子装着时调
+  T _timedForSnapshots<T>(T Function() body) {
+    final root = _outer ?? this;
+    if (root._timingSubKeys) return body();
+    root._timingSubKeys = true;
+    final t0 = Timeline.now;
+    try {
+      return body();
+    } finally {
+      root._subKeysUs += Timeline.now - t0;
+      root._timingSubKeys = false;
+    }
+  }
+
   /// [nodes] 是这份文档的图在哪个截断点之前的节点（不给时 [keys] 不与别的渲染共用）
   final DocTap? tap;
 
@@ -2424,7 +2442,10 @@ class _Run {
         salt: salt,
         developDithers: developDithers,
         refineGrid: edgeRefineGridFor(_canonLevel ?? 0),
-        snapshotKeyers: {for (final id in _snapshotIds) id: _subKeys(id)},
+        snapshotKeyers: {
+          for (final id in _snapshotIds)
+            id: DocRenderExecutor.debugSubRunsTrace == null ? _subKeys(id) : _timedForSnapshots(() => _subKeys(id)),
+        },
       );
     }
 
@@ -2488,7 +2509,9 @@ class _Run {
   }();
 
   /// 文档之外决定各个子执行状态的键的东西（它们的 LUT 装载序号、节点数，连同嵌套的）
-  late final int _subsKey = _subsKeyOf(_snapshotIds);
+  late final int _subsKey = DocRenderExecutor.debugSubRunsTrace == null
+      ? _subsKeyOf(_snapshotIds)
+      : _timedForSnapshots(() => _subsKeyOf(_snapshotIds));
 
   int _subsKeyOf(Set<NodeId> ids) {
     if (ids.isEmpty) return 0;
@@ -3366,7 +3389,14 @@ class _Run {
       _disposed = true;
       if (!_held) DocRenderExecutor.debugLiveRuns--;
       final prep = _subPrepUs;
-      if (prep != null) DocRenderExecutor.debugSubRunsTrace?.call(prep.$1, prep.$2, _subs.length, _snapUsed);
+      if (prep != null) {
+        DocRenderExecutor.debugSubRunsTrace?.call(
+          prep.$1 + _subKeysUs,
+          prep.$2 + _subKeysUs,
+          _subs.length,
+          _snapUsed,
+        );
+      }
     }
     linkStored();
     for (final s in _subs.values) {
