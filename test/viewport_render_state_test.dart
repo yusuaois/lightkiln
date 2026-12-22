@@ -12,7 +12,7 @@
 //    平移回去时从渲染缓存里取，不重新渲染（子步骤 g）；
 // 4. 文档变了不逐出（子步骤 g）：旧的 tile 留在画面上，只重画内容变了的 tile，新的一批就绪后一起换；
 //    拖滑块途中也照这样跟着画；输出的几何变了才全部逐出。
-// 5. 带恢复历史画面的文档：可见的一批到齐时 ≡ 冷渲染，换显示的层也是；实时的一笔只出笔迹（不开会话），提交后
+// 5. 带恢复历史画面的文档：可见的一批到齐时 ≡ 冷渲染，换显示的层也是；实时的一笔照常开会话，提交后
 //    ≡ 冷渲染。
 //
 // 基层固定在 LOD 2（预览边长 400，不按屏幕补），tile 的层是 1 和 0。1、2 里整张图都在视口里、每层不超过
@@ -599,7 +599,7 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 5)));
 
-    test('实时的一笔只出笔迹、不开会话；提交后 ≡ 冷渲染', () async {
+    test('实时的一笔照常开会话（落笔时现开）；提交后 ≡ 冷渲染', () async {
       final d = historyRestoreDocs(kW, kH)['nested']!;
       const level = 1;
       await show(d, level);
@@ -618,8 +618,11 @@ void main() {
         await pumpFrame();
         await Future<void>.delayed(const Duration(milliseconds: 30));
       }
-      expect(n.debugLiveSession, isNull, reason: '有生效的恢复历史画面：不开会话');
-      expect(container.read(viewportRenderProvider).liveTraces, isNotEmpty, reason: '只出笔迹');
+      for (var i = 0; i < 100 && n.debugLiveSession == null; i++) {
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+      expect(n.debugLiveSession, isNotNull, reason: '有生效的恢复历史画面：照常开会话');
       final fin = strokeCommitted(s);
       n.liveCommit(fin);
       final committed = p.apply(d, fin);
