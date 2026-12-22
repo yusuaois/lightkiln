@@ -96,12 +96,9 @@ void main() {
     await shots.addFiles(paths);
     final active = c.read(activeShotPathProvider)!;
     final other = paths.firstWhere((e) => e != active);
-    final src = EditDocument(
-      source: _grid,
-      locals: [_params('l_1'), _restore('l_2', _a)],
-      snapshots: {_a: _snap()},
+    c.read(documentProvider.notifier).apply(
+      (d) => d.copyWith(locals: [_params('l_1'), _restore('l_2', _a)], snapshots: {_a: _snap()}),
     );
-    c.read(documentProvider.notifier).applyLoaded(src);
 
     await shots.syncToPaths(paths.toSet(), c.read(documentProvider).doc!, {SyncItem.locals});
     expect(_ids(c.read(documentProvider).doc!), ['l_1', 'l_2']);
