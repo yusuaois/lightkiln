@@ -17,6 +17,8 @@
 // ⑧ ⑨ 只差调色的快照：子图不跑 warp、不算覆盖率、不放新的中间结果；⑩ 降噪不同：warp 照算，覆盖率照裁；
 // ⑪ 快照少一笔仿制和一笔画笔：只有碰到它们的格子照算；⑫ 包住它的条目不在缓存里：照算；⑬ 嵌套；
 // ⑭ 比键不动当前文档的计算器记着的东西。
+//
+// ⑮ 子执行状态按需建：蒙版处处为 0 的 tile、快照的画面在缓存里的 tile 的请求都不建；要现算时一个快照建一个。
 
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -679,4 +681,47 @@ void main() {
       expect(memo, fresh);
     }, timeout: tenMinutes);
   });
+
+  for (final nested in [false, true]) {
+    test('⑮ 子执行状态按需建：蒙版处处为 0 的 tile、快照的画面在缓存里的 tile 都不建${nested ? '（嵌套）' : ''}', () async {
+      final d = _sharing('a', _circle, nested: nested);
+      final ids = layerTiles(d);
+      // 蒙版处处为 0 的 tile：不带缓存逐个渲染，恢复历史画面那个节点没有执行的
+      final probe = DocRenderExecutor(shaders);
+      final zero = <TileId>[];
+      for (final id in ids) {
+        final ran = probe.debugRunsOf(DocNodeKind.historyApply);
+        await tiles(probe, d, [id]);
+        if (probe.debugRunsOf(DocNodeKind.historyApply) == ran) zero.add(id);
+      }
+      expect(zero, isNotEmpty);
+      expect(zero.length, lessThan(ids.length));
+      final touched = [for (final id in ids) if (!zero.contains(id)) id];
+
+      final cache = cacheOf();
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      // 每次请求换一份文档对象（改当前的调色）：键的计算器重新建，快照的子文档还是同一个
+      var exposure = 0.3;
+      EditDocument next() => d.copyWith(develop: d.develop.copyWith(exposure: exposure += 0.1));
+      await tiles(ex, next(), zero);
+      expect(ex.debugSnapshotRuns, 0, reason: '蒙版处处为 0 的 tile');
+      expect(ex.debugSnapshotRects, 0);
+      await tiles(ex, next(), touched);
+      final each = nested ? 2 : 1;
+      expect(ex.debugSnapshotRuns, each, reason: '快照的画面不在缓存里：一个快照建一个');
+      final rects = ex.debugSnapshotRects;
+      expect(rects, greaterThan(0));
+      await tiles(ex, next(), ids);
+      expect(ex.debugSnapshotRuns, each, reason: '快照的画面在缓存里');
+      expect(ex.debugSnapshotRects, rects);
+      // 不带缓存：每次请求都要现算
+      await tiles(probe, next(), touched);
+      final before = probe.debugSnapshotRuns;
+      await tiles(probe, next(), zero);
+      expect(probe.debugSnapshotRuns, before);
+      await tiles(probe, next(), touched);
+      expect(probe.debugSnapshotRuns, before + each);
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  }
 }

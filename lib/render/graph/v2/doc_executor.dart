@@ -1383,11 +1383,11 @@ class DocRenderExecutor {
     }
 
     // 开始前检查图里所有节点的 shader：缺一个整次渲染失败，不跳过任何 pass
-    // 恢复历史画面引用的快照各有一个子执行状态（连同嵌套的）：它们的 shader 一起查
+    // 恢复历史画面引用的快照（连同嵌套的）的子图要用的 shader 一起查；子执行状态到要算快照的画面时才建
     final trace = DocRenderExecutor.debugSubRunsTrace != null;
     final t0 = trace ? Timeline.now : 0;
-    final subs = p.run.prepareSubRuns();
-    final missing = shaders.missing({...p.graph.shadersFor(p.tap), for (final s in subs) ...s._subShaders});
+    final subs = p.run.snapshotGraphs();
+    final missing = shaders.missing({...p.graph.shadersFor(p.tap), for (final g in subs.values) ...g.shaders});
     if (missing.isNotEmpty) {
       p.run.disposeAll();
       throw ShaderNotReady(missing);
@@ -1398,14 +1398,14 @@ class DocRenderExecutor {
       final develop = p.nodes.whereType<DocDevelopNode>().firstOrNull;
       if (develop != null) await p.run._developAssets(develop.params);
       final t1 = trace ? Timeline.now : 0;
-      for (final s in subs) {
-        final d = s.nodes.whereType<DocDevelopNode>().firstOrNull;
-        if (d != null) {
-          final ts = trace ? Timeline.now : 0;
-          final assets = s._developAssets(d.params);
-          if (trace) syncUs += Timeline.now - ts;
-          await assets;
-        }
+      // 快照的调色用了 LUT 文件：装载序号要进键，这样的快照现在就建子执行状态、装好
+      for (final e in subs.entries.toList()) {
+        final d = e.value.develop;
+        if (d == null || !e.value.usesLut) continue;
+        final ts = trace ? Timeline.now : 0;
+        final assets = p.run.subRun(e.key)._developAssets(d.params);
+        if (trace) syncUs += Timeline.now - ts;
+        await assets;
       }
       if (trace && subs.isNotEmpty) p.run._subPrepUs = (syncUs, syncUs + Timeline.now - t1);
     } catch (_) {
@@ -1848,6 +1848,41 @@ class _RectCheckpoints {
 /// 只由那个对象和取它时给的那一组值决定，不带任何一次渲染的状态。
 ///
 /// 只有最近用过的几个对象的留着（历史里的每一份文档都活着，都留的话各带一份按矩形记的表）；每个对象留最近的几组
+/// 恢复历史画面：一个快照的子文档的图里与哪一次渲染无关的部分——截到局部调整之后的节点、其中局部调整的效果
+/// 节点、要用的 shader、降噪和调色的节点、它里面的恢复历史画面引用的快照
+final class _SnapshotGraph {
+  final List<DocNode> nodes;
+  final List<DocNode> applyNodes;
+  final Set<ShaderId> shaders;
+  final DocDenoiseNode? denoise;
+  final DocDevelopNode? develop;
+  final Set<NodeId> snapshotIds;
+
+  _SnapshotGraph._(this.nodes, this.applyNodes, this.shaders, this.denoise, this.develop, this.snapshotIds);
+
+  factory _SnapshotGraph.of(EditDocument sub) {
+    final graph = DocGraphBuilder.build(sub);
+    final nodes = graph.nodesFor(DocTap.localsApplied);
+    return _SnapshotGraph._(
+      nodes,
+      _Run.localChainOf(graph.nodes),
+      graph.shadersFor(DocTap.localsApplied),
+      nodes.sublist(0, _Run._retouchPrefix(nodes)).whereType<DocDenoiseNode>().firstOrNull,
+      nodes.whereType<DocDevelopNode>().firstOrNull,
+      {
+        for (final n in nodes)
+          if (n is HistoryApplyNode) n.snapshotId,
+      },
+    );
+  }
+
+  /// 快照的调色用了 LUT 文件（它的装载序号进键）
+  bool get usesLut {
+    final p = develop?.params;
+    return p != null && (p.lutNameA.isNotEmpty || p.lutNameB.isNotEmpty);
+  }
+}
+
 final class _DocDerived {
   static final _memo = Expando<_DocDerived>('docDerived');
   static final _recent = <_DocDerived>[];
@@ -1866,10 +1901,12 @@ final class _DocDerived {
 
   final _plans = <Object, RetouchPlan>{};
   final _keyers = <Object, TileKeyer>{};
+  final _graphs = <Object, _SnapshotGraph>{};
 
   void _clear() {
     _plans.clear();
     _keyers.clear();
+    _graphs.clear();
   }
 
   static T? _take<T>(Map<Object, T> m, Object sig) {
@@ -1894,6 +1931,18 @@ final class _DocDerived {
     _put(_plans, sig, v);
     return v;
   }
+
+  /// 快照的子文档的图（[_SnapshotGraph]）。[sig]：文档之外决定它的东西
+  _SnapshotGraph snapshotGraph(Object sig, _SnapshotGraph Function() build) {
+    final hit = _take(_graphs, sig);
+    if (hit != null) return hit;
+    final v = build();
+    _put(_graphs, sig, v);
+    return v;
+  }
+
+  /// 记着的键的计算器；没有记着时为 null（不建）
+  TileKeyer? peekKeyer(Object sig) => _take(_keyers, sig);
 
   TileKeyer keyer(Object sig, TileKeyer Function() build) {
     final hit = _take(_keyers, sig);
@@ -2039,11 +2088,11 @@ class _Run {
   /// 取消、让路都是它的，检查点也在它那里（[step]）
   final _Run? _outer;
 
-  /// 各个快照的子执行状态（按快照 id；嵌套的也记在最外层上，一个快照只建一个）
+  /// 各个快照的子执行状态（按快照 id；嵌套的也记在最外层上，一个快照只建一个）。要算快照的画面时才建（[subRun]）
   final _subs = <NodeId, _Run>{};
 
-  /// 子执行状态：它的图要用的 shader
-  Set<ShaderId> _subShaders = const {};
+  /// 各个快照的子文档的图（按快照 id；记在最外层上）
+  final _subGraphs = <NodeId, _SnapshotGraph>{};
 
   /// [DocRenderExecutor.debugSubRunsTrace]：准备子执行状态用的（同步的、全部的）微秒；这次请求读过快照的画面
   (int, int)? _subPrepUs;
@@ -2369,7 +2418,7 @@ class _Run {
         salt: salt,
         developDithers: developDithers,
         refineGrid: edgeRefineGridFor(_canonLevel ?? 0),
-        snapshotKeyers: {for (final id in _snapshotIds) id: subRun(id).keys},
+        snapshotKeyers: {for (final id in _snapshotIds) id: _subKeys(id)},
       );
     }
 
@@ -2377,24 +2426,47 @@ class _Run {
     if (t == null || !DocRenderExecutor.debugDocMemo) return build();
     // 文档之外决定这个计算器的东西都在这里：截断点、规范层、输出层、底图（源图身份、降噪的做法）、LUT 的装载
     // 序号、影响像素的调试开关、节点数（边缘感知开着时图里多出节点）、修饰补丁切块的门槛
-    return _DocDerived.of(doc).keyer((
-      t,
-      canonFrame,
-      k,
-      supersample,
-      sourceKey,
-      baseKey,
-      denoiseMode,
-      lutA,
-      lutB,
-      salt,
-      developDithers,
-      _canonLevel,
-      nodes.length,
-      retouchPieceLimits,
-      _subsKey,
-    ), build);
+    return _DocDerived.of(doc).keyer(
+      _keyerSig(
+        t,
+        baseKey: baseKey,
+        lutA: lutA,
+        lutB: lutB,
+        developDithers: developDithers,
+        nodeCount: nodes.length,
+        subsKey: _subsKey,
+      ),
+      build,
+    );
   }();
+
+  /// [_DocDerived.keyer] 的签名。子执行状态的规范层、输出层、源图、降噪的做法都是最外层的，所以它的签名在
+  /// 最外层或任何一个子执行状态上算都一样（[_subKeys]）
+  Object _keyerSig(
+    DocTap t, {
+    required int baseKey,
+    required int lutA,
+    required int lutB,
+    required bool developDithers,
+    required int nodeCount,
+    required int subsKey,
+  }) => (
+    t,
+    canonFrame,
+    k,
+    supersample,
+    sourceKey,
+    baseKey,
+    denoiseMode,
+    lutA,
+    lutB,
+    DocRenderExecutor._debugSalt,
+    developDithers,
+    _canonLevel,
+    nodeCount,
+    retouchPieceLimits,
+    subsKey,
+  );
 
   // ── 恢复历史画面：快照的子执行状态 ──
 
@@ -2410,60 +2482,102 @@ class _Run {
   }();
 
   /// 文档之外决定各个子执行状态的键的东西（它们的 LUT 装载序号、节点数，连同嵌套的）
-  late final int _subsKey = _snapshotIds.isEmpty
-      ? 0
-      : contentKey([
-          for (final id in _snapshotIds)
-            () {
-              final s = subRun(id);
-              return [id.value, s._devAssets?.lutSerialA ?? 0, s._devAssets?.lutSerialB ?? 0, s.nodes.length, s._subsKey];
-            }(),
-        ]);
+  late final int _subsKey = _subsKeyOf(_snapshotIds);
 
-  /// 快照 [id] 的子执行状态：它的子文档（`snapshotDocumentWithLocals`，在最外层渲染的那份文档上取）的图截到局部
-  /// 调整之后，别的都与这次渲染相同。记在最外层上，这次渲染里只建一个
+  int _subsKeyOf(Set<NodeId> ids) {
+    if (ids.isEmpty) return 0;
+    final root = _outer ?? this;
+    return contentKey([
+      for (final id in ids)
+        () {
+          final g = _subGraph(id);
+          // 调色用了 LUT 文件的快照，子执行状态在渲染开始前就建好、装好了；别的快照序号是 0
+          final assets = root._subs[id]?._devAssets;
+          return [
+            id.value,
+            assets?.lutSerialA ?? 0,
+            assets?.lutSerialB ?? 0,
+            g.nodes.length,
+            _subsKeyOf(g.snapshotIds),
+          ];
+        }(),
+    ]);
+  }
+
+  /// 快照 [id] 的子文档（`snapshotDocumentWithLocals`，在最外层渲染的那份文档上取）
+  EditDocument _subDoc(NodeId id) =>
+      (_outer ?? this).doc.snapshotDocumentWithLocals(id) ?? (throw StateError('快照 ${id.value} 不能渲染'));
+
+  /// 快照 [id] 的子文档的图。记在子文档对象上：同一个快照在各次渲染里只建一次
+  _SnapshotGraph _subGraph(NodeId id) => (_outer ?? this)._subGraphs[id] ??= () {
+    final sub = _subDoc(id);
+    if (!DocRenderExecutor.debugDocMemo) return _SnapshotGraph.of(sub);
+    return _DocDerived.of(sub).snapshotGraph(DocGraphBuilder.structureSig, () => _SnapshotGraph.of(sub));
+  }();
+
+  /// 快照 [id] 的子执行状态：它的子文档的图截到局部调整之后，别的都与这次渲染相同。要算快照的画面时才建；
+  /// 记在最外层上，这次渲染里一个快照只建一个
   _Run subRun(NodeId id) {
     final root = _outer ?? this;
     final hit = root._subs[id];
     if (hit != null) return hit;
-    final sub = root.doc.snapshotDocumentWithLocals(id) ?? (throw StateError('快照 ${id.value} 不能渲染'));
-    final graph = DocGraphBuilder.build(sub);
+    final g = _subGraph(id);
     ex.debugSnapshotRuns++;
-    return root._subs[id] =
-        _Run(
-            ex,
-            sub,
-            root.chain,
-            root.source,
-            root.canonFrame,
-            root.k,
-            root.supersample,
-            graph.nodesFor(DocTap.localsApplied),
-            cache: root.cache,
-            batched: root.batched,
-            priority: root.priority,
-            transient: root.transient,
-            cancelled: root.cancelled,
-            pause: root.pause,
-            applyNodes: localChainOf(graph.nodes),
-            tap: DocTap.localsApplied,
-            snapshotOf: id,
-            outer: root,
-          )
-          .._subShaders = graph.shadersFor(DocTap.localsApplied);
+    return root._subs[id] = _Run(
+      ex,
+      _subDoc(id),
+      root.chain,
+      root.source,
+      root.canonFrame,
+      root.k,
+      root.supersample,
+      g.nodes,
+      cache: root.cache,
+      batched: root.batched,
+      priority: root.priority,
+      transient: root.transient,
+      cancelled: root.cancelled,
+      pause: root.pause,
+      applyNodes: g.applyNodes,
+      tap: DocTap.localsApplied,
+      snapshotOf: id,
+      outer: root,
+    );
   }
 
-  /// 这次渲染要用的子执行状态都建好（连同嵌套的），返回它们。在最外层上调
-  List<_Run> prepareSubRuns() {
+  /// 快照 [id] 的子执行状态的键的计算器。子执行状态建了就是它的；没建时取记在子文档上的那一个（算键不必建
+  /// 子执行状态），没有记着才建
+  TileKeyer _subKeys(NodeId id) {
+    final root = _outer ?? this;
+    final built = root._subs[id];
+    if (built != null || !DocRenderExecutor.debugDocMemo) return (built ?? subRun(id)).keys;
+    final g = _subGraph(id);
+    final hit = _DocDerived.of(_subDoc(id)).peekKeyer(
+      _keyerSig(
+        DocTap.localsApplied,
+        baseKey: TileKeyer.baseKeyOf(sourceKey, canonFrame, g.denoise, denoiseMode: denoiseMode),
+        lutA: 0,
+        lutB: 0,
+        developDithers: debugDitherLastPass || g.applyNodes.isNotEmpty,
+        nodeCount: g.nodes.length,
+        subsKey: _subsKeyOf(g.snapshotIds),
+      ),
+    );
+    return hit ?? subRun(id).keys;
+  }
+
+  /// 这次渲染会碰到的快照的子文档的图（连同嵌套的），按快照 id。在最外层上调
+  Map<NodeId, _SnapshotGraph> snapshotGraphs() {
     assert(_outer == null);
-    void walk(_Run r) {
-      for (final id in r._snapshotIds) {
-        if (!_subs.containsKey(id)) walk(subRun(id));
+    final seen = <NodeId>{};
+    void walk(Set<NodeId> ids) {
+      for (final id in ids) {
+        if (seen.add(id)) walk(_subGraph(id).snapshotIds);
       }
     }
 
-    walk(this);
-    return _subs.values.toList();
+    walk(_snapshotIds);
+    return _subGraphs;
   }
 
   /// 这个子执行状态在输出矩形 [rect] 上的结果（快照的画面在那里的内容），与整层渲染在那里的像素逐位相同。
@@ -2533,7 +2647,6 @@ class _Run {
   /// 照 [_tier]）。取用、存下的那一块记进 [_snapRead]
   Future<ui.Image> _snapshotLayer(NodeId id, TileRect need) async {
     (_outer ?? this)._snapUsed = true;
-    final sub = subRun(id);
     final layerKey = checkpoints ? keys.snapshotLayerKey(id) : 0;
     if (checkpoints) {
       final found = cache!.findRegion(CacheKind.snapshot, layerKey, need, keep: priority, guest: guest);
@@ -2547,6 +2660,7 @@ class _Run {
         }
       }
     }
+    final sub = subRun(id);
     var img = await _snapshotOn(sub, need);
     if (checkpoints && storeIntermediates) {
       img = await detachImage(img);
