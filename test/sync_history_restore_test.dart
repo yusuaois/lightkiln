@@ -1,0 +1,113 @@
+// 同步设置与「恢复历史画面」：它的快照是源照片的，不跟着过去——目标里它的快照能用（目标就是这张照片）才带；
+// 别的局部调整、别的同步项不受影响；同步到另一张照片不留下指着不存在的快照的项。
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/models/sync_options.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+
+const _grid = SourceInfo(800, 600);
+const _a = NodeId('h_a'), _u = NodeId('h_u');
+
+LocalAdjustment _restore(String id, NodeId snapshot) => LocalAdjustment(
+  id: NodeId(id),
+  components: [BrushComponent(id: NodeId('c_$id'))],
+  effect: HistoryRestoreEffect(snapshot),
+);
+
+LocalAdjustment _params(String id) => LocalAdjustment(
+  id: NodeId(id),
+  components: [BrushComponent(id: NodeId('c_$id'))],
+  effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+);
+
+HistorySnapshot _snap() => HistorySnapshot(label: 'exposure', at: DateTime.utc(2026), fromRevision: 1);
+
+EditDocument _source(SourceInfo grid) => EditDocument(
+  source: grid,
+  develop: const DevelopParams(exposure: 0.5),
+  locals: [_params('l_1'), _restore('l_2', _a), _restore('l_u', _u), _params('l_3')],
+  snapshots: {_a: _snap(), _u: UnknownSnapshot(RawJson(const {'v': 9}))},
+);
+
+List<String> _ids(EditDocument d) => [for (final l in d.locals) l.id.value];
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('mergeDocument', () {
+    for (final (name, grid) in [('网格相同', _grid), ('网格不同', const SourceInfo(1600, 1200))]) {
+      test('另一张照片（$name）：恢复历史画面不带，别的局部调整照带、次序不变；快照不写过去', () {
+        final target = EditDocument(source: grid, locals: [_params('l_old')]);
+        final out = mergeDocument(target, _source(_grid), {SyncItem.locals});
+        expect(_ids(out), ['l_1', 'l_3']);
+        expect(out.snapshots, isEmpty);
+        expect(out.develop, target.develop);
+      });
+    }
+
+    test('目标里它的快照能用才带：同一张照片的能用的留着，读不懂的不带', () {
+      final src = _source(_grid);
+      final out = mergeDocument(src, src, {SyncItem.locals});
+      expect(_ids(out), ['l_1', 'l_2', 'l_3']);
+      expect(out.snapshots, src.snapshots);
+    });
+
+    test('没选局部调整：目标的局部调整原样，它自己的恢复历史画面不动', () {
+      final target = EditDocument(source: _grid, locals: [_restore('l_t', _a)], snapshots: {_a: _snap()});
+      final out = mergeDocument(target, _source(_grid), {SyncItem.tone});
+      expect(_ids(out), ['l_t']);
+      expect(out.snapshots.keys, [_a]);
+      expect(out.develop.exposure, 0.5);
+    });
+  });
+
+  test('同步到选中的照片：当前这张也在目标里时它的项还在，另一张没有', () async {
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    final dir = Directory.systemTemp.createTempSync('e4pix_sync_restore_');
+    final c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
+      ],
+    );
+    addTearDown(() {
+      SourceProbe.debugOverride = null;
+      c.dispose();
+      try {
+        dir.deleteSync(recursive: true);
+      } on FileSystemException catch (_) {}
+    });
+    c.listen(documentProvider, (_, _) {});
+    final paths = [
+      for (final n in ['a.jpg', 'b.jpg']) p.join(dir.path, n),
+    ];
+    for (final path in paths) {
+      File(path).writeAsBytesSync([0, 1, 2, 3]);
+    }
+    final shots = c.read(shotsNotifierProvider.notifier);
+    await shots.addFiles(paths);
+    final active = c.read(activeShotPathProvider)!;
+    final other = paths.firstWhere((e) => e != active);
+    final src = EditDocument(
+      source: _grid,
+      locals: [_params('l_1'), _restore('l_2', _a)],
+      snapshots: {_a: _snap()},
+    );
+    c.read(documentProvider.notifier).applyLoaded(src);
+
+    await shots.syncToPaths(paths.toSet(), c.read(documentProvider).doc!, {SyncItem.locals});
+    expect(_ids(c.read(documentProvider).doc!), ['l_1', 'l_2']);
+    expect(c.read(documentProvider).doc!.snapshots.keys, [_a]);
+    final synced = c.read(shotsNotifierProvider).firstWhere((s) => s.path == other).document!;
+    expect(_ids(synced), ['l_1']);
+    expect(synced.snapshots, isEmpty);
+  });
+}

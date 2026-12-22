@@ -303,6 +303,7 @@
   "syncLocals": "局部调整",
   "syncCrop": "裁剪",
   "syncLocalsWarn": "蒙版按坐标定位，同步到不同构图可能错位",
+  "syncSkipsHistoryRestore": "「恢复历史画面」不同步",
   "detail": "细节",
   "sharpenSection": "锐化",
   "sharpenAmount": "锐化数量",

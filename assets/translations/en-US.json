@@ -303,6 +303,7 @@
   "syncLocals": "Local Adjustments",
   "syncCrop": "Crop",
   "syncLocalsWarn": "Masks are positioned by coordinates; syncing to different compositions may cause misalignment.",
+  "syncSkipsHistoryRestore": "Restore from History is not synced",
   "detail": "Details",
   "sharpenSection": "Sharpen",
   "sharpenAmount": "Sharpen Amount",

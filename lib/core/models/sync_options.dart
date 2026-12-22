@@ -64,7 +64,8 @@ AdjustmentParams mergeParams(
 
 /// 文档版的 [mergeParams]：全局参数按分组合并（经 v1 全局视图，分组规则不变）；
 /// 选了局部调整时，用 [src] 的局部调整替换 [target] 的，坐标按 [target] 的网格 retarget
-/// （§3.1.4；纵横比不同时只能近似，由调用方提示）。修饰层不同步（v1 的画笔 marks 也不同步）
+/// （§3.1.4；纵横比不同时只能近似，由调用方提示）。修饰层不同步（v1 的画笔 marks 也不同步）。
+/// 恢复历史画面的快照是 [src] 那张照片的，不跟着过去：[target] 里它的快照能用（同步到同一张照片）才带这一项
 EditDocument mergeDocument(
   EditDocument target,
   EditDocument src,
@@ -77,7 +78,11 @@ EditDocument mergeDocument(
     final locals = src.source == target.source
         ? src.locals
         : src.retarget(target.source).locals;
-    out = out.copyWith(locals: locals);
+    bool usable(LocalAdjustment l) => switch (l.effect) {
+      HistoryRestoreEffect(:final snapshotId) => target.snapshotRefStatus(snapshotId) == SnapshotRefStatus.ok,
+      _ => true,
+    };
+    out = out.copyWith(locals: [for (final l in locals) if (usable(l)) l]);
   }
   return out;
 }

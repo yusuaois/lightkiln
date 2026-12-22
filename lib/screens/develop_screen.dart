@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image/image.dart' as img_pkg;
 import 'package:path/path.dart' as p;
 
+import '../core/document/document.dart';
 import '../core/constants/hdr_constants.dart';
 import '../core/constants/raw_formats.dart';
 import '../core/models/adjustment_params.dart';
@@ -987,7 +988,10 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
                     ),
                     subtitle: item == SyncItem.locals
                         ? Text(
-                            tr('syncLocalsWarn'),
+                            [
+                              tr('syncLocalsWarn'),
+                              if (src.locals.any((l) => l.effect is HistoryRestoreEffect)) tr('syncSkipsHistoryRestore'),
+                            ].join('\n'),
                             style: AppTypography.labelMedium.copyWith(
                               color: AppColors.semanticWarning.withValues(
                                 alpha: 0.8,
