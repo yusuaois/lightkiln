@@ -564,7 +564,8 @@ class DocRenderExecutor {
   }
 
   /// [req] 的结果会不会因为有没有全尺寸的像素而不同：规范层比源图带的那张图细（要重采样的文档读细一层、屏幕
-  /// 要的像素比那张图多），或者带降噪（正式的渲染在全尺寸上降噪再缩小）。从解码缓存取回来的 RAW 没有像素，
+  /// 要的像素比那张图多），或者带降噪（正式的渲染在全尺寸上降噪再缩小）：文档自己的，以及进图的历史记录画笔、恢复
+  /// 历史画面引用的快照的（连同那些快照的子文档里再用到的）。从解码缓存取回来的 RAW 没有像素，
   /// 这样的渲染出现时不等空闲、马上把它解码出来（`ImageNotifier.requestFullSource`）
   static bool benefitsFromFullSource(DocRenderRequest req) {
     final img = req.source.image;
@@ -574,7 +575,29 @@ class DocRenderExecutor {
     final m = doc.chain.warpSourceLodFor(k);
     final frame = levelFrame(doc.source, m);
     if (frame.width > img.width || frame.height > img.height) return true;
-    return m >= 1 && DocGraphBuilder.build(doc).nodesFor(DocTap.full).any((n) => n is DocDenoiseNode);
+    if (m < 1) return false;
+    // 看过的快照：历史记录画笔只用快照的规范空间部分，恢复历史画面连局部调整一起用，两种分开记
+    final retouched = <NodeId>{}, restored = <NodeId>{};
+    bool denoises(EditDocument? d, DocTap tap) {
+      if (d == null) return false;
+      final nodes = DocGraphBuilder.build(d).nodesFor(tap);
+      if (nodes.any((n) => n is DocDenoiseNode)) return true;
+      for (final n in nodes) {
+        if (n is HistoryApplyNode) {
+          final id = n.snapshotId;
+          if (restored.add(id) && denoises(d.snapshotDocumentWithLocals(id), DocTap.localsApplied)) return true;
+        } else if (n is RetouchSegmentNode) {
+          for (final s in n.strokes) {
+            if (s.data case HistoryToolData(snapshotId: final id?)) {
+              if (retouched.add(id) && denoises(d.snapshotDocument(id), DocTap.retouched)) return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    return denoises(doc, DocTap.full);
   }
 
   /// 预先算好 [source] 比它带着的缩小图**细一层**的层级，放进缓存（[CachePriority.prefetch]）。

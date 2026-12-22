@@ -689,5 +689,84 @@ void main() {
       expect(differing, 0);
       view.dispose();
     }, timeout: const Timeout(Duration(minutes: 10)));
+
+    // 从解码缓存取回来的 RAW 没有内存里的像素：答「要」才马上解码，不然等空闲
+    group('要不要马上有全尺寸的像素', () {
+      const plain = DevelopParams(exposure: -0.3, saturation: 20);
+      const noisy = DevelopParams(exposure: 0.4, denoiseLuma: 30);
+      HistorySnapshot snap(int day, DevelopParams develop, {RetouchStack? retouch, List<LocalAdjustment>? locals}) =>
+          HistorySnapshot(
+            label: 'd$day',
+            at: DateTime.utc(2026, 1, day),
+            fromRevision: day,
+            develop: develop,
+            retouch: retouch ?? RetouchStack.empty,
+            locals: locals ?? const [],
+          );
+      RetouchStack painted(String id, NodeId? snapshot) => EditDocument(source: sourceOf(_w, _h))
+          .appendRetouchStroke(
+            RetouchStroke(
+              stroke: strokeOf('s_$id', const [Vec2(200, 200), Vec2(320, 240)], radius: 30),
+              toolId: 'history',
+              toolVersion: 1,
+              data: HistoryToolData(snapshotId: snapshot),
+            ),
+            newLayerId: NodeId('r_$id'),
+          )
+          .retouch;
+      EditDocument at(DevelopParams develop, Map<NodeId, Snapshot> snapshots, {RetouchStack? retouch, List<LocalAdjustment>? locals}) =>
+          EditDocument(
+            source: sourceOf(_w, _h),
+            develop: develop,
+            retouch: retouch ?? RetouchStack.empty,
+            locals: locals ?? const [],
+            snapshots: snapshots,
+          );
+      List<LocalAdjustment> restore(NodeId id, {bool enabled = true}) => [
+        _restore(id, [_brush('c_r', const [Vec2(250, 180), Vec2(560, 330)])]).copyWith(enabled: enabled),
+      ];
+      // 输出 LOD 1 读规范层的第 1 层：比源图带的那张图粗，只有降噪让结果随像素不同
+      bool wants(EditDocument doc) {
+        expect(doc.chain.warpSourceLodFor(1), 1);
+        return DocRenderExecutor.benefitsFromFullSource(
+          DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: source, outputLod: 1),
+        );
+      }
+
+      test('当前文档带降噪：要；哪里都不带：不要', () {
+        expect(wants(at(noisy, const {})), isTrue);
+        expect(wants(at(plain, {_a: snap(5, plain)}, locals: restore(_a), retouch: painted('p', _a))), isFalse);
+      });
+
+      test('恢复历史画面引用的快照带降噪：要；关掉、快照缺失、没有引用它：不要', () {
+        expect(wants(at(plain, {_a: snap(5, noisy)}, locals: restore(_a))), isTrue);
+        expect(wants(at(plain, {_a: snap(5, noisy)}, locals: restore(_a, enabled: false))), isFalse);
+        expect(wants(at(plain, {_a: snap(5, noisy)}, locals: restore(_e))), isFalse);
+        expect(wants(at(plain, {_a: snap(5, noisy)})), isFalse);
+      });
+
+      test('历史记录画笔引用的快照带降噪：要；快照缺失、没有源的：不要', () {
+        expect(wants(at(plain, {_a: snap(5, noisy)}, retouch: painted('p', _a))), isTrue);
+        expect(wants(at(plain, {_a: snap(5, noisy)}, retouch: painted('p', _e))), isFalse);
+        expect(wants(at(plain, {_a: snap(5, noisy)}, retouch: painted('p', null))), isFalse);
+      });
+
+      test('带降噪的快照嵌套在另一个快照里：要；不早于外层的那一个不进图，不要', () {
+        final viaLocal = snap(5, plain, locals: restore(_e));
+        final viaStroke = snap(5, plain, retouch: painted('n', _e));
+        for (final outer in [viaLocal, viaStroke]) {
+          expect(wants(at(plain, {_a: outer, _e: snap(2, noisy)}, locals: restore(_a))), isTrue);
+          expect(wants(at(plain, {_a: outer, _e: snap(8, noisy)}, locals: restore(_a))), isFalse);
+        }
+        expect(wants(at(plain, {_a: viaStroke, _e: snap(2, noisy)}, retouch: painted('p', _a))), isTrue);
+        // 历史记录画笔只取快照的修饰层，快照里的局部调整不算
+        expect(wants(at(plain, {_a: viaLocal, _e: snap(2, noisy)}, retouch: painted('p', _a))), isFalse);
+        // 同一个快照先被历史记录画笔、再被恢复历史画面引用：后者连局部调整一起看
+        expect(
+          wants(at(plain, {_a: viaLocal, _e: snap(2, noisy)}, retouch: painted('p', _a), locals: restore(_a))),
+          isTrue,
+        );
+      });
+    });
   });
 }
