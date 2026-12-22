@@ -16,8 +16,8 @@
 // 不出补丁；蒙版提示（maskView）的会话；目标没有图 / 图是别的文档的；笔画伸出目标之外；补丁确实只是一小块。
 //
 // 恢复历史画面（文件末尾那一组）：画进它的蒙版、这一笔新建它、在带它的文档里画参数画笔和修饰笔画——①②③⑤ 照旧；
-// 快照的画面是会话拿着的检查点：不在手上时不算备好，备好之后每一帧不建子执行状态、子图一个矩形都不算；键的
-// 计算器按矩形记的备忘不随帧数长。
+// 快照的画面是会话拿着的检查点：不在手上时不算备好，备好之后每一帧不建子执行状态、子图一个矩形都不算；按矩形
+// 记的备忘不随帧数长；补丁上每压一个别的恢复历史画面，每帧比压一个同样蒙版的参数局部调整多一个 pass。
 //
 // 也在真机上跑（设备套件的 live 组）：`fvm flutter run test/render/v2/live_session_test.dart -d <设备>`
 import 'dart:async';
@@ -3418,6 +3418,60 @@ void main() {
         cache.clear();
       }
     }, timeout: twenty);
+
+    /// 只有基层的会话里把 [stroke] 分 80 帧喂完：第 10、40、80 帧之后按矩形记着的项数，每一帧画了几个 pass
+    Future<({List<int> memo, List<int> passes})> eightyFrames(
+      EditDocument base,
+      LiveStrokeApply apply,
+      Stroke stroke,
+    ) async {
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final shown = await ex.render(req(base, 0));
+      final session = await ex.beginLive(
+        req(base, 0),
+        apply: apply,
+        targets: [LiveTarget(layer.bounds, image: shown.image)],
+      );
+      final memo = <int>[], passes = <int>[];
+      try {
+        await session.prepareAhead();
+        for (var frame = 1; frame <= 80; frame++) {
+          final before = debugPassCount;
+          (await session.update(_prefix(stroke, 2 * frame)))?.dispose();
+          passes.add(debugPassCount - before);
+          if (frame == 10 || frame == 40 || frame == 80) memo.add(session.debugKeyerRectMemo);
+        }
+        expect(session.debugPatches, greaterThan(40));
+      } finally {
+        session.cancel();
+        shown.dispose();
+        cache.clear();
+      }
+      return (memo: memo, passes: passes);
+    }
+
+    for (final (name, apply) in [('参数画笔', _into(param, paramComp)), ('仿制', _clone(const Vec2(150, 90)))]) {
+      test('大笔画$name，补丁宽过两格：备忘不随帧数长，别的恢复历史画面每帧只多裁快照的那一个 pass', () async {
+        DocRenderExecutor.debugHistoryCropCell = 64;
+        final base = doc('c');
+        final other = base.updateLocal(_local, (l) => localOf(l.id.value, l.components, const {'saturation': 40}));
+        // 一直在恢复历史画面的蒙版上来回画
+        final stroke = _walk(
+          31,
+          Vec2(cx - 110, cy - 30),
+          points: 160,
+          radius: 70,
+          within: ui.Rect.fromLTRB(cx - 170, cy - 80, cx - 40, cy + 30),
+        );
+        final h = await eightyFrames(base, apply, stroke);
+        expect(h.memo, everyElement(h.memo.first), reason: '第 10、40、80 帧之后');
+        final q = await eightyFrames(other, apply, stroke);
+        expect(q.memo, everyElement(q.memo.first));
+        expect([for (var i = 1; i < 80; i++) h.passes[i] - q.passes[i]], everyElement(1));
+      }, timeout: twenty);
+    }
   });
 
   test('透视文档的 PerspectiveParams 在样例里（核对用到的几何确实不是恒等）', () {

@@ -1820,7 +1820,8 @@ final class LiveSession {
   @visibleForTesting
   List<TileRect> get debugUsedCoverage => List.unmodifiable(_usedCov);
 
-  /// 测试：会话用的键的计算器（落笔前的文档的、放进这一笔之后的，连同各个快照的）按矩形记着的东西一共多少项
+  /// 测试：会话用的两个执行状态（落笔前的文档的、放进这一笔之后的）按矩形记着的东西一共多少项：键的计算器（连同
+  /// 各个快照的）和「蒙版处处为 0」的备忘
   @visibleForTesting
   int get debugKeyerRectMemo {
     final seen = Set<TileKeyer>.identity();
@@ -1830,7 +1831,7 @@ final class LiveSession {
 
     walk(_base.run.keys);
     walk(_run.keys);
-    return seen.fold(0, (n, k) => n + k.debugRectEntries);
+    return seen.fold(_base.run._zeroMemo.length + _run._zeroMemo.length, (n, k) => n + k.debugRectEntries);
   }
 
   /// 测试：现在手头的那一块已提交覆盖率（[_baseCov]）在它核对过的范围上，与把这个组件已提交的笔画在整个覆盖率层上

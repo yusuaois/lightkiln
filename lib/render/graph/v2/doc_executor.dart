@@ -2804,7 +2804,8 @@ class _Run {
 
   /// 恢复历史画面：`history_apply` 一个 pass，蒙版 [mask] 的组件当场折叠（与 [_apply] 相同）。快照的画面只在蒙版
   /// 可能不为 0 的范围上取（[_historyBounds]）：范围之外蒙版恰好是 0，shader 在那里原样输出输入、不读快照。
-  /// [index]、[dither] 同 [_apply]
+  /// 实时会话的帧（[liveSnapshot]）要整个 [rect]：会话的检查点已经盖住蒙版可能不为 0 的地方，只裁一次；按格子问的话，
+  /// 格子跟着每帧的矩形变，按矩形记的备忘会越攒越多。[index]、[dither] 同 [_apply]
   Future<ui.Image> _historyApply(
     HistoryApplyNode n,
     MaskComposeNode mask,
@@ -2815,10 +2816,10 @@ class _Run {
     required int index,
     bool dither = true,
   }) async {
-    final need = _historyBounds(n.local.id, rect);
+    final live = _outer == null ? liveSnapshot : null;
+    final need = live != null ? rect : _historyBounds(n.local.id, rect);
     if (need == null) return input;
     ex._ran(n.kind);
-    final live = _outer == null ? liveSnapshot : null;
     ui.Image snap;
     if (live != null) {
       snap = await live(n, need);
