@@ -165,6 +165,7 @@ class _VerticalAdjustmentPanelState
       DevelopTool.local => LazyBuild(builder: (_) => const LocalPanel()),
       DevelopTool.dodgeBurn => LazyBuild(builder: (_) => const PresetBrushSection(sponge: false)),
       DevelopTool.sponge => LazyBuild(builder: (_) => const PresetBrushSection(sponge: true)),
+      DevelopTool.historyRestore => LazyBuild(builder: (_) => const HistoryRestoreSection()),
       DevelopTool.lens => LazyBuild(builder: (_) => const LensSection()),
       DevelopTool.sr => LazyBuild(builder: (_) => SrSection(params: params, onChanged: widget.onChanged)),
       DevelopTool.watermark => LazyBuild(builder: (_) => const WatermarkSection()),

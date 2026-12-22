@@ -60,6 +60,8 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
         return const PresetBrushSection(sponge: false);
       case DevelopTool.sponge:
         return const PresetBrushSection(sponge: true);
+      case DevelopTool.historyRestore:
+        return const HistoryRestoreSection();
       case DevelopTool.watermark:
         return const WatermarkSection();
       case DevelopTool.lens:

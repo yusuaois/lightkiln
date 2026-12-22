@@ -31,7 +31,7 @@ final class BrushToolPreset {
   /// 翻译键（工具栏上的名字）
   final String titleKey;
 
-  /// 用这支画笔建的局部调整名字为空时，界面显示的默认名的翻译键（带一个序号参数 `{}`），
+  /// 用这支画笔建的局部调整名字为空时，界面显示的默认名的翻译键（带一个参数 `{}`：序号，恢复历史画面是快照的名字），
   /// 见 `display_names.dart`（§3.5.11 决定 3）
   final String defaultNameKey;
   final List<ComponentRecipe> recipe;
@@ -92,7 +92,7 @@ const brushToolPresets = <BrushToolPreset>[
   BrushToolPreset(
     id: BrushToolPreset.historyRestoreId,
     titleKey: 'historyRestoreTitle',
-    defaultNameKey: 'localPresetHistoryName',
+    defaultNameKey: 'localHistoryRestoreName',
     recipe: [ComponentRecipe('brush', MaskOp.add)],
     effectTypeId: 'historyRestore',
   ),

@@ -137,6 +137,7 @@ class SectionTags {
   static const local = 'LOCAL';
   static const dodgeBurn = 'DODGE & BURN';
   static const sponge = 'SPONGE';
+  static const historyRestore = 'RESTORE FROM HISTORY';
   static const cloneStamp = 'CLONE STAMP';
   static const healingBrush = 'HEALING BRUSH';
   static const spotHeal = 'SPOT HEAL';

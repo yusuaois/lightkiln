@@ -364,6 +364,20 @@ class LocalAdjustmentActions {
     _doc.edit((d) => d.updateLocal(id, f), labelKeys: const ['local']);
   }
 
+  /// 恢复历史画面 [id] 换成快照 [snapshotId]（一步历史）。换成的是还没有进文档的源时，它的快照和引用的一起写进去
+  void setHistorySnapshot(NodeId id, NodeId snapshotId) {
+    final effect = _current?.localById(id)?.effect;
+    if (effect is! HistoryRestoreEffect || effect.snapshotId == snapshotId) return;
+    final source = _read(historyPanelProvider).brushSource;
+    _doc.apply(
+      (d) => (source?.snapshotId == snapshotId ? source!.writeInto(d) : d).updateLocal(
+        id,
+        (l) => l.copyWith(effect: HistoryRestoreEffect(snapshotId, extras: effect.extras)),
+      ),
+      labelKeys: const ['historyRestoreTitle'],
+    );
+  }
+
   void deleteLocal(NodeId id) {
     _doc.apply((d) => d.removeLocal(id), labelKeys: const ['local']);
     if (_read(selectedLocalIdProvider) == id) {

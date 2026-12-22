@@ -2,6 +2,7 @@ import '../document/document_edits.dart';
 import '../document/edit_document.dart';
 import '../document/local_adjustment.dart';
 import '../document/node_id.dart';
+import '../document/retouch.dart';
 import '../document/snapshot.dart';
 import 'retouch_tools.dart';
 
@@ -23,15 +24,26 @@ extension SnapshotClosure on EditDocument {
     }
     return out;
   }
+
+  /// 这份文档直接引用、而且能用的快照（修饰层里历史记录画笔的源、局部调整里恢复历史画面的快照），按 [snapshots] 的次序
+  Map<NodeId, HistorySnapshot> get referencedSnapshots {
+    final ids = _refs(retouch, locals).toSet();
+    return {
+      for (final e in snapshots.entries)
+        if (e.value case final HistorySnapshot s when ids.contains(e.key)) e.key: s,
+    };
+  }
 }
 
 /// 快照 [s] 直接引用的快照 id（按文档顺序，可能重复）：修饰层里历史记录画笔的源、局部调整里恢复历史画面的快照。
 /// 读不懂的笔画、读不懂的局部调整不看
-Iterable<NodeId> snapshotRefsOf(HistorySnapshot s) sync* {
-  for (final stroke in s.retouch.readableStrokes) {
+Iterable<NodeId> snapshotRefsOf(HistorySnapshot s) => _refs(s.retouch, s.locals);
+
+Iterable<NodeId> _refs(RetouchStack retouch, List<LocalAdjustment> locals) sync* {
+  for (final stroke in retouch.readableStrokes) {
     if (stroke.data case HistoryToolData(:final snapshotId?)) yield snapshotId;
   }
-  for (final l in s.locals) {
+  for (final l in locals) {
     if (l.effect case HistoryRestoreEffect(:final snapshotId)) yield snapshotId;
   }
 }

@@ -2,6 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/registry/registry.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../render/thumbnail_renderer.dart';
@@ -247,9 +248,7 @@ class _HistoryRow extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            entry.labelKeys.isEmpty
-                ? tr('historyInitial')
-                : entry.labelKeys.map((k) => tr(k)).join(', '),
+            historyStateName(entry.labelKeys, tr),
             style: AppTypography.label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

@@ -12,6 +12,7 @@ import '../../../../services/local/sam_session.dart';
 import '../../../../state/providers.dart';
 import '../../tracked_slider.dart';
 import '../shared.dart';
+import 'history_restore_section.dart';
 import 'local_controls.dart';
 
 /// 局部调整面板（5c，文档 v2）：局部调整列表；选中项的蒙版（数量、反相、组件列表：加 / 减 / 交）
@@ -59,7 +60,10 @@ class LocalPanel extends ConsumerWidget {
             const MaskOverlayToggle(),
             LocalMaskControls(local: selected, readOnly: readOnly),
             const Divider(height: 1, color: AppColors.hairline),
-            LocalParamsControls(local: selected, readOnly: readOnly),
+            if (selected.effect is HistoryRestoreEffect)
+              HistoryRestoreControls(local: selected, readOnly: readOnly)
+            else
+              LocalParamsControls(local: selected, readOnly: readOnly),
             const SizedBox(height: 8),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -144,7 +148,7 @@ IconData localIcon(LocalAdjustment l) {
 }
 
 /// 局部调整列表的一行：图标、名字（空名按默认名显示）、改名、显隐、删除。局部调整面板和减淡 / 加深、
-/// 海绵面板共用
+/// 海绵、恢复历史画面的面板共用。恢复历史画面的快照缺失、读不懂时图标换成提醒
 class LocalRow extends ConsumerWidget {
   final List<LocalAdjustment> locals;
   final int index;
@@ -166,9 +170,18 @@ class LocalRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final local = locals[index];
     final placeholder = local.isPlaceholder;
+    final effect = local.effect;
+    final snapshot = effect is HistoryRestoreEffect
+        ? ref.watch(documentProvider.select((s) => s.doc?.snapshots[effect.snapshotId]))
+        : null;
+    final missing = effect is HistoryRestoreEffect && snapshot is! HistorySnapshot;
     final name = placeholder
         ? tr('localUnknownItem')
-        : localDisplayName(locals, index).resolve((k, a) => tr(k, args: a));
+        : localDisplayName(
+            locals,
+            index,
+            historyName: (_) => snapshot is HistorySnapshot ? snapshotName(snapshot, tr) : null,
+          ).resolve((k, a) => tr(k, args: a));
     final color = isSelected ? AppColors.text : AppColors.text2;
     final primary = Theme.of(context).colorScheme.primary;
     return Material(
@@ -193,9 +206,9 @@ class LocalRow extends ConsumerWidget {
           child: Row(
             children: [
               Icon(
-                placeholder ? Icons.help_outline : localIcon(local),
+                placeholder ? Icons.help_outline : (missing ? Icons.warning_amber_rounded : localIcon(local)),
                 size: 14,
-                color: color,
+                color: missing ? AppColors.warning : color,
               ),
               const SizedBox(width: 8),
               Expanded(

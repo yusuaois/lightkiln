@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/document/document.dart';
+import '../core/registry/registry.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../state/providers.dart';
@@ -83,7 +84,7 @@ class RetouchSection extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
               child: Text(
-                tr('historyBrushSourceLabel', args: [_sourceLabel(historySource)]),
+                tr('historyBrushSourceLabel', args: [snapshotName(historySource.snapshot, tr)]),
                 style: AppTypography.caption.copyWith(color: AppColors.text2),
               ),
             ),
@@ -130,10 +131,5 @@ class RetouchSection extends ConsumerWidget {
         ],
       ),
     );
-  }
-
-  static String _sourceLabel(HistoryBrushSource s) {
-    final keys = s.snapshot.label.split(',').where((k) => k.isNotEmpty);
-    return keys.isEmpty ? tr('historyInitial') : keys.map((k) => tr(k)).join(', ');
   }
 }
