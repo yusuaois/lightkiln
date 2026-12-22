@@ -17,6 +17,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
@@ -492,26 +493,41 @@ void main() {
     // 画笔指着 l_a：选中时备好它的覆盖率，它成为正在画的组件
     await ex.prewarmCoverage(req(doc(12)), ids, const NodeId('l_a'));
     expect(priorities(current), everyElement(CachePriority.pinned));
-    // 按 tile 渲染带恢复历史画面的文档（快照子图里的 c_a 是 5 笔）
-    final images = <ui.Image>[];
-    await ex.renderTiles(req(doc(12)), ids, (_, img) => images.add(img));
-    expect(images, hasLength(ids.length));
-    for (final img in images) {
-      img.dispose();
+    Future<Map<TileId, Uint8List>> byTile(DocRenderExecutor e, int n) async {
+      final images = <TileId, ui.Image>{};
+      await e.renderTiles(req(doc(n)), ids, (id, img) => images[id] = img);
+      final out = <TileId, Uint8List>{};
+      for (final i in images.entries) {
+        out[i.key] = await _pixels(i.value);
+        i.value.dispose();
+      }
+      return out;
     }
+
+    Future<void> expectCold(Map<TileId, Uint8List> got, int n) async {
+      expect(got.keys.toSet(), ids.toSet());
+      final cold = await byTile(DocRenderExecutor(shaders), n);
+      for (final id in ids) {
+        expect(listEquals(got[id], cold[id]), isTrue, reason: '$n 笔，${layer.rectOf(id)} ≡ 冷渲染');
+      }
+    }
+
+    // 按 tile 渲染带恢复历史画面的文档（快照子图里的 c_a 是 5 笔）
+    final first = await byTile(ex, 12);
     expectPainting('按 tile 渲染之后');
+    await expectCold(first, 12);
     // 当前的 c_a 加一笔、整层渲染：正在画的仍是它
     final whole = await ex.render(req(doc(13)));
-    whole.dispose();
     expectPainting('整层渲染之后');
+    final cold = await DocRenderExecutor(shaders).render(req(doc(13)));
+    expect(listEquals(await _pixels(whole.image), await _pixels(cold.image)), isTrue, reason: '整层 ≡ 冷渲染');
+    whole.dispose();
+    cold.dispose();
     // 再按 tile 加一笔：当前的 c_a 只补画这一笔（快照的画面已经在缓存里）
     final drawn = ex.debugStrokesDrawn;
-    final more = <ui.Image>[];
-    await ex.renderTiles(req(doc(14)), ids, (_, img) => more.add(img));
-    for (final img in more) {
-      img.dispose();
-    }
+    final more = await byTile(ex, 14);
     expect(ex.debugStrokesDrawn - drawn, 1, reason: '正在画的组件的覆盖率还在');
     expectPainting('再画一笔之后');
+    await expectCold(more, 14);
   }, timeout: const Timeout(Duration(minutes: 10)));
 }

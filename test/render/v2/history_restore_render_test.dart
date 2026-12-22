@@ -440,11 +440,13 @@ void main() {
     expect(areas.first, lessThan(_w * _h ~/ 4));
     // 第二次：快照的画面从缓存取，子图不再跑
     final before = Map.of(ex.debugNodeRuns);
-    final again = await whole(doc.copyWith(develop: doc.develop.copyWith(exposure: 0.1)), executor: ex);
-    expect(again.$2, _w);
+    final brighter = doc.copyWith(develop: doc.develop.copyWith(exposure: 0.1));
+    final again = await whole(brighter, executor: ex);
     expect(ex.debugRunsOf(DocNodeKind.historyApply) - (before[DocNodeKind.historyApply] ?? 0), 2);
     expect(ex.debugRunsOf(DocNodeKind.geometryWarp), before[DocNodeKind.geometryWarp], reason: '当前的 warp 和子图的都命中');
     expect(ex.debugRunsOf(DocNodeKind.develop) - (before[DocNodeKind.develop] ?? 0), 1, reason: '只有当前文档的调色');
+    DocRenderExecutor.debugHistoryCropCell = 1 << 20;
+    expect(diff(again.$1, (await whole(brighter)).$1), 0, reason: '≡ 不带缓存、不裁的渲染');
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   for (final (name, mask) in [
