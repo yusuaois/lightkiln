@@ -6,7 +6,8 @@
 //   ④ Windows 上笔落下那个事件的压力不可信：第一个点用第一个 move 的压力，落下时不交点，交出去的各个版本是提交的
 //      那一笔的前缀；点一下、没有 move：提交一个点、压力 1；
 //   ⑤ 修饰工具：仿制大小、流量都用；污点修复只用大小；Windows 上笔点一下同样提交一个点；
-//   ⑥ 修复和污点修复一样只用大小：笔落下的修复笔画、涂抹中交给预览区的每个版本都不带流量；只开着流量时是 none。
+//   ⑥ 修复和污点修复一样只用大小：笔落下的修复笔画、涂抹中交给预览区的每个版本都不带流量；只开着流量时是 none；
+//   ⑦ 恢复历史画面的画笔与局部画笔一样：大小、流量都用，新建的那一笔也带着；手指、鼠标的是 none、压力 1。
 //
 // 显示坐标 × 2 = C 坐标（没有几何）。
 
@@ -27,6 +28,7 @@ import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
 
 import 'helpers/fake_viewport.dart';
 
@@ -354,5 +356,37 @@ void main() {
     expect(retouched().last.stroke.pressure, PressureMapping.none);
     expect(identical(retouched().first, heal), isTrue, reason: '已经画的那一笔原样');
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('⑦ 恢复历史画面的画笔：笔带压力（新建的那一笔也是），手指、鼠标不带', (tester) async {
+    await open(tester, local: false);
+    await options(both);
+    c.read(developToolProvider.notifier).set(DevelopTool.historyRestore);
+    c.read(historyPanelProvider.notifier).selectBrushSource(0);
+    await tester.pumpWidget(
+      _host(
+        c,
+        LocalMaskOverlay(
+          imageDisplaySize: _size,
+          presetPlacement: (read) => presetStrokePlacement(read, PresetBrush.restore),
+          isPresetItem: (l) => isPresetLocal(l, PresetBrush.restore),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await stroke(tester, pointer: 3);
+    await stroke(tester, pointer: 4, kind: PointerDeviceKind.touch, at: const Offset(100, 60));
+    await stroke(tester, pointer: 5, kind: PointerDeviceKind.mouse, at: const Offset(100, 240));
+    final created = c.read(documentProvider).doc!.locals.single;
+    expect(created.effect, isA<HistoryRestoreEffect>());
+    final [pen, finger, mouse] = (created.components.single as BrushComponent).strokes;
+    expect(pen.pressure, bothMap);
+    expect(pen.points.pressure, [102, 51, 128, 204, 128, 51]);
+    expect(vp.strokes.first.updates.map((u) => u.pressure).toSet(), {bothMap});
+    for (final s in [finger, mouse]) {
+      expect(s.pressure, PressureMapping.none);
+      expect(s.points.pressure.toSet(), {255});
+    }
   });
 }
