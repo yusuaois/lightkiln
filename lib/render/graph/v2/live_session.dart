@@ -452,6 +452,15 @@ class _LiveTarget {
   ui.Image? warped;
   final covO = <CoverageWarpNode, ui.Image>{};
 
+  /// 检查点：恢复历史画面要的快照的画面（按局部调整的 id）——缓存里包住要的范围的那一条，连同它在输出层里的
+  /// 矩形。这一笔画进去的那个局部调整的盖住 [rectH]；别的只盖住蒙版可能不为 0 的范围，处处为 0 的没有。
+  /// [snapKeys]：它们在缓存里的键
+  final snaps = <NodeId, ({ui.Image image, TileRect rect})>{};
+  final snapKeys = <NodeId, int>{};
+
+  /// 最近一次 [LiveSession._pin] 现算出来的快照的画面（[snaps] 里的一张）
+  ui.Image? snapComputed;
+
   /// 检查点备好了
   bool pinned = false;
 
@@ -470,9 +479,11 @@ class _LiveTarget {
     warped?.dispose();
     covUnder?.dispose();
     underlay = shown = warped = covUnder = null;
-    for (final img in [...covO.values, ...cells.values, ...covCells.values]) {
+    for (final img in [...covO.values, ...cells.values, ...covCells.values, for (final s in snaps.values) s.image]) {
       img.dispose();
     }
+    snaps.clear();
+    snapComputed = null;
     covO.clear();
     cells.clear();
     covCells.clear();
@@ -522,8 +533,10 @@ final class LiveSession {
     this._covRegion,
     this._props,
     this._retouch,
+    this._probed,
   ) : _tracker = LiveStrokeTracker(_live.run.canonFrame) {
     DocRenderExecutor.debugLiveSessions++;
+    if (_live.run._snapshotIds.isNotEmpty) _live.run.liveSnapshot = _snapshotFor;
     final have = _baseCov;
     if (have != null) _usedCov.add(have.valid);
   }
@@ -546,6 +559,9 @@ final class LiveSession {
   /// 这一笔是修饰笔画（仿制、历史画笔，阶段 7c）时它用的东西；null = 不是，或者不影响这个截断点（那一层关着、
   /// 蒙版显示又不读图像……）。与 [_liveNode] 至多有一个
   final _LiveRetouch? _retouch;
+
+  /// 落笔前的文档放进探测笔画之后的那一份（[_live] 渲染的就是它）
+  final EditDocument _probed;
 
   /// 落笔前的文档里收这一笔的组件（新建的组件为 null）
   final BrushComponent? _baseComp;
@@ -694,8 +710,31 @@ final class LiveSession {
     ];
   }
 
-  /// [LiveSession] 的检查点：目标 [t] 外扩 halo 的矩形上 `warp` 之后的图、别的组件在输出空间的覆盖率。先从缓存取；
-  /// 缺的在落笔前的文档的执行状态上现算（照常等、照常放进缓存）
+  /// 目标 [t] 的检查点里要哪些快照的画面：（恢复历史画面的局部调整、快照、要盖住的范围）。这一笔画进去的那个
+  /// 局部调整要整个 [_LiveTarget.rectH]（这一笔画到哪里都要读）；别的只要蒙版可能不为 0 的范围，处处为 0 的不要。
+  /// 蒙版显示不读快照的画面
+  static List<({NodeId local, NodeId snapshot, TileRect need})> _wantedSnapshots(
+    _Prepared live,
+    CoverageWarpNode? liveNode,
+    _LiveTarget t,
+  ) {
+    final run = live.run;
+    if (run._snapshotIds.isEmpty) return const [];
+    return [
+      for (final n in live.nodes)
+        if (n is HistoryApplyNode)
+          if (n.local.id == liveNode?.local)
+            (local: n.local.id, snapshot: n.snapshotId, need: t.rectH)
+          else if (!run.maskIsZeroOn(n.local.id, t.rectH))
+            if (run._historyBounds(n.local.id, t.rectH) case final need?)
+              (local: n.local.id, snapshot: n.snapshotId, need: need),
+    ];
+  }
+
+  /// [LiveSession] 的检查点：目标 [t] 外扩 halo 的矩形上 `warp` 之后的图、别的组件在输出空间的覆盖率，恢复历史画面
+  /// 要的快照的画面（[_wantedSnapshots]）。先从缓存取；缺的现算（照常等、照常放进缓存）：前两样在落笔前的文档的
+  /// 执行状态上，快照的画面在 [snapRun] 上（放进探测笔画之后的文档：这一笔新建的恢复历史画面、新写进去的快照都
+  /// 在里面）
   ///
   /// [cacheOnly]：只从缓存取；缺的不现算，目标留着没备好（开会话时：平移之后 tile 都还没画出来，现算就是一整批
   /// tile 的活，会话开出来之前一帧都出不了。缺的由后台的备料现算，这期间画面显示笔迹，7b 第四段）
@@ -711,26 +750,48 @@ final class LiveSession {
     bool cacheOnly = false,
     bool canonReady = false,
     bool liveWarp = false,
+    _Run? snapRun,
   }) async {
     final run = base.run;
-    final layer = live.run._outputLayer;
+    final lrun = live.run;
+    final layer = lrun._outputLayer;
     // [liveWarp]：这一笔是修饰笔画——`warp` 之后的图每帧从规范层现算，检查点里不要它
     final needWarped = !liveWarp && _needsWarped(live);
     final wanted = _wantedCoverage(live, liveNode, t);
-    // 键按落笔前的文档算：这些东西与这一笔无关，两份文档的键相同
-    if (run.checkpoints) {
+    final snaps = _wantedSnapshots(live, liveNode, t);
+    t.snapComputed = null;
+    // 键按落笔前的文档算：这些东西与这一笔无关，两份文档的键相同。快照的画面：现算时存的那一条的键，加上取到的
+    // 那一条的（包住要的范围的一条可以更大）
+    void setKeys() {
+      if (!run.checkpoints) return;
       t.keys = [
         if (needWarped) (CacheKind.warped, run.keys.warpedKey(t.rectH)),
         for (final n in wanted) (CacheKind.mask, run.keys.covOKey(n.component, t.rectH)),
+        for (final s in snaps)
+          (CacheKind.snapshot, _Run.snapshotRegionKey(lrun.keys.snapshotLayerKey(s.snapshot), s.need)),
+        for (final k in t.snapKeys.values) (CacheKind.snapshot, k),
       ];
+    }
+
+    setKeys();
+    if (run.checkpoints) {
       if (needWarped) t.warped ??= run.fetch(CacheKind.warped, run.keys.warpedKey(t.rectH));
       for (final n in wanted) {
         final hit = t.covO[n] ?? run.fetch(CacheKind.mask, run.keys.covOKey(n.component, t.rectH));
         if (hit != null) t.covO[n] = hit;
       }
+      for (final s in snaps) {
+        if (t.snaps.containsKey(s.local)) continue;
+        final hit = lrun.cachedSnapshotRegion(s.snapshot, s.need);
+        if (hit == null) continue;
+        t.snaps[s.local] = (image: hit.image, rect: hit.rect);
+        t.snapKeys[s.local] = hit.key;
+      }
+      setKeys();
     }
     final missing = [for (final n in wanted) if (!t.covO.containsKey(n)) n];
-    if (cacheOnly && ((needWarped && t.warped == null) || missing.isNotEmpty)) return false;
+    final missingSnaps = [for (final s in snaps) if (!t.snaps.containsKey(s.local)) s];
+    if (cacheOnly && ((needWarped && t.warped == null) || missing.isNotEmpty || missingSnaps.isNotEmpty)) return false;
     var computed = false;
     if ((needWarped && t.warped == null) || missing.isNotEmpty) {
       computed = true;
@@ -760,15 +821,82 @@ final class LiveSession {
         rr.dispose();
       }
     }
+    // 快照的画面排在后面：子图在比 [t.rectH] 小的矩形上算时，键相同的 `warp` 结果、组件覆盖率从上面备好的那两样裁
+    for (final s in missingSnaps) {
+      await run.step();
+      final got = await snapRun!.computeSnapshotRegion(s.snapshot, s.need, host: t.rectH);
+      t.snaps[s.local] = (image: got.image, rect: got.rect);
+      final key = got.key;
+      if (key != null) t.snapKeys[s.local] = key;
+      t.snapComputed = got.image;
+      computed = true;
+    }
+    if (missingSnaps.isNotEmpty) setKeys();
     t.pinned = true;
     return computed;
+  }
+
+  /// 现算快照的画面用的执行状态：放进探测笔画之后的文档，照常等、照常往缓存里放（每帧用的那一个不等提交、
+  /// 不存）。要现算时才建，留到会话结束
+  Future<_Run> _snapshotRun() => _snapPrep ??= () async {
+    try {
+      final p = await _ex._prepare(
+        DocRenderRequest(
+          document: _probed,
+          purpose: _req.purpose,
+          source: _live.run.source,
+          outputLod: _req.outputLod,
+          maskLocal: _req.maskLocal,
+          canonicalFrame: _req.canonicalFrame,
+          debugOutputLod: _req.debugOutputLod,
+          isCancelled: _req.isCancelled,
+          transient: _req.transient,
+          pause: _req.pause,
+        ),
+        cache: _ex.cache,
+      );
+      if (_released) {
+        p.run.disposeAll();
+        throw const DocRenderCancelled();
+      }
+      p.run.heldBySession();
+      return _snapRun = p.run;
+    } catch (_) {
+      _snapPrep = null;
+      rethrow;
+    }
+  }();
+
+  Future<_Run>? _snapPrep;
+  _Run? _snapRun;
+
+  /// 每帧执行恢复历史画面的节点时要的快照的画面：从各个目标拿着的检查点里取 [need] 那一块（[_Run.liveSnapshot]）。
+  /// 没有检查点盖住的地方是透明的：那里蒙版处处为 0，不读它
+  Future<ui.Image> _snapshotFor(HistoryApplyNode n, TileRect need) {
+    final parts = <(ui.Image, TileRect)>[];
+    for (final t in _targets) {
+      final s = t.snaps[n.local.id];
+      if (s == null || !t.pinned || !s.rect.overlaps(need)) continue;
+      if (s.rect == need) return Future.value(s.image.clone());
+      if (s.rect.contains(need)) {
+        parts
+          ..clear()
+          ..add((s.image, s.rect));
+        break;
+      }
+      parts.add((s.image, s.rect));
+    }
+    return assembleRegion(need, parts, deferred: true);
   }
 
   /// 各个目标的检查点都备完之后：落笔前的文档的那个执行状态里只属于这一次备料的图放掉——现算 `warp` 时的规范层
   /// 区域、别的组件在规范层的覆盖率（[_Run._covMemo]）、快照的区域。它们算出来的检查点已经在各个目标上、在缓存里
   /// 了；这个执行状态留到会话结束，留在它里面的图不算在缓存的预算里（一个目标一份，手机上可见 9 个 tile、平板 16 个）。
   /// 整批备完才放，不是一个目标放一次：读整幅覆盖率的几个目标合用备忘里的那一份
-  void _dropPrepLeftovers() => _base.run.endBatch();
+  void _dropPrepLeftovers() {
+    _base.run.endBatch();
+    _snapRun?.endBatch();
+  }
 
   /// 检查点还没备好的目标一起备（落笔前的备料、落笔后的备料、等着出一帧的 [_update] 共用）。先各自从缓存取；还缺
   /// 的合成一批算：规范层里它们合起来要读的那一块只拼一次，每个局部调整的画笔覆盖率在它们合起来要读的区域上只
@@ -789,6 +917,10 @@ final class LiveSession {
     ui.Image? last;
     if (missing.isNotEmpty && !_closed) {
       final run = _base.run;
+      _Run? snapRun;
+      if (missing.any((t) => _wantedSnapshots(_live, _liveNode, t).any((s) => !t.snaps.containsKey(s.local)))) {
+        snapRun = await _snapshotRun();
+      }
       var canonReady = false;
       if (missing.length > 1 && run.checkpoints) {
         final byLocal = <NodeId, List<TileRect>>{};
@@ -810,8 +942,8 @@ final class LiveSession {
       try {
         for (final t in missing) {
           if (_closed) break;
-          if (await _pin(_base, _live, _liveNode, t, canonReady: canonReady, liveWarp: liveWarp)) {
-            last = t.warped ?? t.covO.values.lastOrNull ?? last;
+          if (await _pin(_base, _live, _liveNode, t, canonReady: canonReady, liveWarp: liveWarp, snapRun: snapRun)) {
+            last = t.snapComputed ?? t.warped ?? t.covO.values.lastOrNull ?? last;
           }
         }
       } finally {
@@ -1688,6 +1820,19 @@ final class LiveSession {
   @visibleForTesting
   List<TileRect> get debugUsedCoverage => List.unmodifiable(_usedCov);
 
+  /// 测试：会话用的键的计算器（落笔前的文档的、放进这一笔之后的，连同各个快照的）按矩形记着的东西一共多少项
+  @visibleForTesting
+  int get debugKeyerRectMemo {
+    final seen = Set<TileKeyer>.identity();
+    void walk(TileKeyer k) {
+      if (seen.add(k)) k.snapshotKeyers.values.forEach(walk);
+    }
+
+    walk(_base.run.keys);
+    walk(_run.keys);
+    return seen.fold(0, (n, k) => n + k.debugRectEntries);
+  }
+
   /// 测试：现在手头的那一块已提交覆盖率（[_baseCov]）在它核对过的范围上，与把这个组件已提交的笔画在整个覆盖率层上
   /// 从头画（不经过缓存）的那一份裁出来的有几个字节不同；手头没有时为 null
   @visibleForTesting
@@ -2153,16 +2298,7 @@ final class LiveSession {
       BrushComponent? comp;
       List<TileRect>? regions;
       try {
-        final assets = _run._devAssets;
-        pc.run._devAssets = _DevelopAssets(
-          null,
-          0,
-          null,
-          0,
-          null,
-          lutSerialA: assets?.lutSerialA ?? 0,
-          lutSerialB: assets?.lutSerialB ?? 0,
-        );
+        pc.run.adoptLutSerials(_run);
         final crun = pc.run;
         final kind = pc.tap.kind == DocTapKind.mask ? CacheKind.mask : CacheKind.finalTile;
         final node = _liveNode == null
@@ -2211,6 +2347,10 @@ final class LiveSession {
             finals[t.rect] = (image: under.clone(), key: key);
             if (crun.checkpoints) {
               crun.store(kind, key, under.clone(), at: t.rect);
+              // 这个目标读的快照的画面记成它的来源（照常渲染时也是）
+              for (final k in t.snapKeys.values) {
+                if (crun.cache!.contains(CacheKind.snapshot, k)) crun._snapRead.add((CacheKind.snapshot, k));
+              }
               crun.linkOutput(kind, key, pc.nodes, pc.tap, t.rect, _layer);
             }
           }
@@ -2474,8 +2614,10 @@ final class LiveSession {
     _baseCov?.image.dispose();
     _baseCov = null;
     _retouch?.dispose();
+    _live.run.liveSnapshot = null;
     _live.run.disposeAll();
     _base.run.disposeAll();
+    _snapRun?.disposeAll();
   }
 }
 

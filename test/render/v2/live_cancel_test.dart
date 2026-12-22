@@ -32,6 +32,7 @@ import '../../helpers/render_helpers.dart';
 import '../../helpers/viewport_harness.dart' show LiveImages;
 
 const _local = NodeId('l_brush'), _comp = NodeId('c_brush');
+const _restore = NodeId('l_restore'), _restoreComp = NodeId('c_restore');
 
 /// 另存（`detachImage`）在这个后端上是不是一次 `Picture.toImage`（Skia；Impeller 上原样返回）
 bool get _detachCounts => !ui.ImageFilter.isShaderFilterSupported;
@@ -41,7 +42,8 @@ bool get _detachWaits => !ui.ImageFilter.isShaderFilterSupported && !Platform.en
 
 void main() {
   late ShaderRegistry shaders;
-  final apply = placeInto(_local, _comp).apply;
+  final into = placeInto(_local, _comp).apply;
+  final apply = into;
 
   setUpAll(() async {
     shaders = await loadShaderRegistry();
@@ -62,11 +64,39 @@ void main() {
     setUpAll(() async => image = await photoLikeSource(w, h));
     tearDownAll(() => image.dispose());
 
-    // 视口那样开会话：请求带着 isCancelled（`_LiveGroup.cancelled`），放弃时先置位、再 cancel
-    Future<void> run({required bool viaCommit, required List<int> delaysMs}) async {
+    // 视口那样开会话：请求带着 isCancelled（`_LiveGroup.cancelled`），放弃时先置位、再 cancel。
+    // [restore]：文档里加一个恢复历史画面的局部调整，这一笔画进它的蒙版（检查点里多了快照的画面，要现算子图）
+    Future<void> run({required bool viaCommit, required List<int> delaysMs, bool restore = false}) async {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 128;
-      final base = docs['crop']!.copyWith(develop: docs['locals']!.develop, locals: docs['locals']!.locals);
+      final plain = docs['crop']!.copyWith(develop: docs['locals']!.develop, locals: docs['locals']!.locals);
+      final base = !restore
+          ? plain
+          : plain.copyWith(
+              locals: [
+                ...plain.locals,
+                LocalAdjustment(
+                  id: _restore,
+                  components: [
+                    BrushComponent(
+                      id: _restoreComp,
+                      strokes: [strokeOf('s_h', const [Vec2(w / 2 - 150, h / 2 - 60), Vec2(w / 2, h / 2 + 20)], radius: 40)],
+                    ),
+                  ],
+                  effect: const HistoryRestoreEffect(NodeId('h_s')),
+                ),
+              ],
+              snapshots: {
+                const NodeId('h_s'): HistorySnapshot(
+                  label: 's',
+                  at: DateTime.utc(2026, 3, 1),
+                  fromRevision: 1,
+                  develop: const DevelopParams(exposure: -0.8, contrast: 30, denoiseLuma: 20),
+                  locals: plain.locals,
+                ),
+              },
+            );
+      final apply = restore ? placeInto(_restore, _restoreComp).apply : into;
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
       final source = CanonicalSource(image, sourceOf(w, h));
@@ -165,6 +195,14 @@ void main() {
 
     test('松手时还没出过帧（commit 里现备）途中 cancel', () async {
       await run(viaCommit: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12]);
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('恢复历史画面：后台备料（现算快照的画面）途中 cancel', () async {
+      await run(viaCommit: false, restore: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12, 20, 32]);
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('恢复历史画面：松手时还没出过帧（commit 里现备）途中 cancel', () async {
+      await run(viaCommit: true, restore: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12, 20, 32]);
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 

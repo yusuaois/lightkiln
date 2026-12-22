@@ -799,8 +799,7 @@ class DocRenderExecutor {
   /// [apply] 把一笔放进 [document] 之后，这一笔开不了实时会话的原因；能开时为 null。这样的一笔涂抹中只出笔迹，
   /// 松手后照常渲染（[beginLive] 对它抛 [UnsupportedError]）：
   /// - 画进带边缘感知的画笔组件：新画的地方周围一圈的精修结果都要变，每帧的脏矩形不是这一笔的外包；
-  /// - 修饰笔画，而文档里有带边缘感知的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点；
-  /// - 文档里有生效的恢复历史画面（[DocGraphBuilder.localApplies]）：会话不备快照的画面，任何一笔都不开
+  /// - 修饰笔画，而文档里有带边缘感知的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点
   static String? liveUnsupported(EditDocument document, LiveStrokeApply apply) {
     const probeId = NodeId('s_live_probe');
     final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
@@ -809,11 +808,6 @@ class DocRenderExecutor {
 
   /// [probed]：放进探测笔画 [probeId] 之后的文档（放法把它接在组件 / 修饰层的末尾）
   static String? _liveUnsupportedIn(EditDocument probed, NodeId probeId) {
-    for (final l in probed.locals) {
-      if (!l.isPlaceholder && l.effect is HistoryRestoreEffect && DocGraphBuilder.localApplies(l, probed)) {
-        return '文档里有生效的恢复历史画面时不走实时会话';
-      }
-    }
     var refined = false;
     for (final l in probed.locals) {
       if (l.isPlaceholder) continue;
@@ -971,6 +965,7 @@ class DocRenderExecutor {
         final c = n is CoverageWarpNode ? n.component : null;
         if (c is BrushComponent && c.strokes.any((s) => s.id == probeId)) liveNode = n as CoverageWarpNode;
       }
+      lrun.liveLocal = liveNode?.local;
       final baseLocal = liveNode == null ? null : base.graph.doc.localById(liveNode.local);
       final baseAt = liveNode == null ? null : baseLocal?.componentById(liveNode.component.id);
       final baseComp = baseAt is BrushComponent ? baseAt : null;
@@ -1053,6 +1048,7 @@ class DocRenderExecutor {
         region,
         props,
         retouch,
+        probed,
       );
     } catch (_) {
       retouch?.dispose();
@@ -2081,6 +2077,13 @@ class _Run {
       if (n is LocalApplyNode || n is HistoryApplyNode) n,
   ];
 
+  /// 实时会话每帧执行节点用的执行状态：这一笔画进去的局部调整。它的蒙版每帧在变，这份文档里的不是它现在的
+  NodeId? liveLocal;
+
+  /// 实时会话每帧执行节点用的执行状态：恢复历史画面要的快照的画面由会话从它拿着的检查点里裁（[need]：输出层里
+  /// 要的范围；图归调用方）
+  Future<ui.Image> Function(HistoryApplyNode n, TileRect need)? liveSnapshot;
+
   /// 恢复历史画面：这个执行状态算的是哪个快照的子文档（在 [_outer] 那次渲染里）；一次渲染自己的执行状态为 null
   final NodeId? snapshotOf;
 
@@ -2143,6 +2146,9 @@ class _Run {
     if (_disposed || _held) return;
     _held = true;
     DocRenderExecutor.debugLiveRuns--;
+    for (final s in _subs.values) {
+      s.heldBySession();
+    }
   }
 
   /// 拖滑块途中的渲染（`DocRenderRequest.transient`）
@@ -2504,6 +2510,18 @@ class _Run {
     ]);
   }
 
+  /// 这个执行状态只用来算键：调色用的纹理不装，LUT 的装载序号照 [from] 的（同一份调色、同一批快照；连同它建好
+  /// 的子执行状态的）
+  void adoptLutSerials(_Run from) {
+    _DevelopAssets like(_DevelopAssets? a) =>
+        _DevelopAssets(null, 0, null, 0, null, lutSerialA: a?.lutSerialA ?? 0, lutSerialB: a?.lutSerialB ?? 0);
+    _devAssets = like(from._devAssets);
+    for (final e in from._subs.entries) {
+      final a = e.value._devAssets;
+      if (a != null && (a.lutSerialA != 0 || a.lutSerialB != 0)) subRun(e.key)._devAssets = like(a);
+    }
+  }
+
   /// 快照 [id] 的子文档（`snapshotDocumentWithLocals`，在最外层渲染的那份文档上取）
   EditDocument _subDoc(NodeId id) =>
       (_outer ?? this).doc.snapshotDocumentWithLocals(id) ?? (throw StateError('快照 ${id.value} 不能渲染'));
@@ -2523,7 +2541,7 @@ class _Run {
     if (hit != null) return hit;
     final g = _subGraph(id);
     ex.debugSnapshotRuns++;
-    return root._subs[id] = _Run(
+    final sub = root._subs[id] = _Run(
       ex,
       _subDoc(id),
       root.chain,
@@ -2543,6 +2561,8 @@ class _Run {
       snapshotOf: id,
       outer: root,
     );
+    if (root._held) sub.heldBySession();
+    return sub;
   }
 
   /// 快照 [id] 的子执行状态的键的计算器。子执行状态建了就是它的；没建时取记在子文档上的那一个（算键不必建
@@ -2664,7 +2684,7 @@ class _Run {
     var img = await _snapshotOn(sub, need);
     if (checkpoints && storeIntermediates) {
       img = await detachImage(img);
-      final key = contentKey(['snapshotRegion', layerKey, need.left, need.top, need.right, need.bottom]);
+      final key = snapshotRegionKey(layerKey, need);
       final stored = cache!.putRegion(
         CacheKind.snapshot,
         key,
@@ -2683,6 +2703,42 @@ class _Run {
     }
     sub._snapRead.clear();
     return img;
+  }
+
+  /// 层 [layerKey]（[TileKeyer.snapshotLayerKey]）的快照的画面在 [need] 上现算之后按区域存进缓存的那一条的键
+  static int snapshotRegionKey(int layerKey, TileRect need) =>
+      contentKey(['snapshotRegion', layerKey, need.left, need.top, need.right, need.bottom]);
+
+  /// 实时会话的检查点：缓存里快照 [id] 的画面包住 [need] 的那一条——图（归调用方）、它在输出层里的矩形、键。
+  /// 没有时为 null。在最外层上调
+  ({ui.Image image, TileRect rect, int key})? cachedSnapshotRegion(NodeId id, TileRect need) {
+    assert(_outer == null);
+    if (!checkpoints) return null;
+    return cache!.findRegion(CacheKind.snapshot, keys.snapshotLayerKey(id), need, keep: priority, guest: guest);
+  }
+
+  /// 实时会话的检查点：现算快照 [id] 的画面在 [need] 上的那一块（照常存进缓存；存不进去时键为 null），图是独立的、
+  /// 归调用方。[host]：最外层在这个矩形上备着 `warp` 的结果和组件覆盖率，子图键相同的从那里裁（[_pinFromHost]）。
+  /// 在最外层上调
+  Future<({ui.Image image, TileRect rect, int? key})> computeSnapshotRegion(
+    NodeId id,
+    TileRect need, {
+    TileRect? host,
+  }) async {
+    assert(_outer == null && !deferPasses);
+    final hit = cachedSnapshotRegion(id, need);
+    if (hit != null) return hit;
+    _hostRect = host;
+    ui.Image img;
+    try {
+      img = await _snapshotLayer(id, need);
+    } finally {
+      _hostRect = null;
+      _snapRead.clear();
+    }
+    if (!(checkpoints && storeIntermediates)) return (image: await detachImage(img), rect: need, key: null);
+    final key = snapshotRegionKey(keys.snapshotLayerKey(id), need);
+    return (image: img, rect: need, key: cache!.contains(CacheKind.snapshot, key) ? key : null);
   }
 
   /// 子执行状态 [sub] 在 [need] 上现算快照的画面。Skia 上（[GpuPacer.enabled] 为假：交给栅格线程的活停不下来）
@@ -2733,6 +2789,8 @@ class _Run {
   TileRect? _historyBounds(NodeId local, TileRect rect) {
     final cell = DocRenderExecutor.debugHistoryCropCell ?? DocRenderExecutor.kHistoryCropCell;
     if (rect.width <= 2 * cell && rect.height <= 2 * cell) return rect;
+    // 涂抹中这一笔画进去的局部调整：蒙版问不得，整个矩形都要
+    if (_outer == null && local == liveLocal) return rect;
     TileRect? bounds;
     for (var y = rect.top - rect.top % cell; y < rect.bottom; y += cell) {
       for (var x = rect.left - rect.left % cell; x < rect.right; x += cell) {
@@ -2760,12 +2818,17 @@ class _Run {
     final need = _historyBounds(n.local.id, rect);
     if (need == null) return input;
     ex._ran(n.kind);
-    if (_outer == null) _hostRect = rect;
+    final live = _outer == null ? liveSnapshot : null;
     ui.Image snap;
-    try {
-      snap = await _snapshotLayer(n.snapshotId, need);
-    } finally {
-      if (_outer == null) _hostRect = null;
+    if (live != null) {
+      snap = await live(n, need);
+    } else {
+      if (_outer == null) _hostRect = rect;
+      try {
+        snap = await _snapshotLayer(n.snapshotId, need);
+      } finally {
+        if (_outer == null) _hostRect = null;
+      }
     }
     try {
       if (need != rect) {

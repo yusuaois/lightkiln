@@ -359,6 +359,19 @@ final class TileKeyer {
     _covStrokes.removeWhere((k, _) => k.$2 == rect);
   }
 
+  /// 测试：按矩形记着的东西一共多少项（输入区域、与矩形相交的笔画、键）
+  int get debugRectEntries =>
+      _canonInput.length +
+      _covInput.length +
+      _refineInput.length +
+      _canon.length +
+      _warped.length +
+      _developed.length +
+      _mask.length +
+      _cov.length +
+      _covO.length +
+      _covStrokes.length;
+
   /// 快照 [id] 的画面（它的子文档截到局部调整之后）在输出矩形 [rect] 上的内容
   int snapshotKey(NodeId id, TileRect rect) => _snapshotKeyer(id).finalKey(DocTap.localsApplied, rect, rect);
 

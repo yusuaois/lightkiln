@@ -12,7 +12,8 @@
 //    overlay 卸载时收回（已经有另一个 overlay 接手时不收）；
 // ⑤ 放弃（认定之前第二根手指、指针取消）→ liveCancel，不提交；画到一半被卸载 → 认定了的照样 liveCommit + 提交；
 // ⑥ 预设画笔（减淡）：第一笔新建局部调整——涂抹中用的放法和提交的是同一个（新建的那个局部调整 id 相同）；
-// ⑦ 提交被拒绝（只读……文档没有变）→ liveCancelCommitted。
+// ⑦ 提交被拒绝（只读……文档没有变）→ liveCancelCommitted；
+// ⑩ 画笔指着恢复历史画面的局部调整：与参数局部调整同一条路（提前备、逐帧交给预览区、提交），这一笔开得了实时会话。
 //
 // 真实控件、真实手势、真实 DocumentNotifier；预览区的调度换成只记调用的替身（helpers/fake_viewport.dart）。
 // 显示坐标 × 2 = C 坐标（没有几何时）。
@@ -32,6 +33,8 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/input/stroke_gestures.dart' show StrokeOwnership;
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
@@ -113,6 +116,8 @@ void main() {
     Map<String, double> params = const {'exposure': 1},
     DocumentGeometry geometry = DocumentGeometry.identity,
     bool select = true,
+    LocalEffect? effect,
+    Map<NodeId, Snapshot> snapshots = const {},
   }) async {
     await tester.runAsync(() async {
       final path = p.join(dir.path, 'a.jpg');
@@ -127,9 +132,10 @@ void main() {
           LocalAdjustment(
             id: _localId,
             components: const [BrushComponent(id: NodeId('c_brush'))],
-            effect: ParamsEffect(LocalParamValues(params)),
+            effect: effect ?? ParamsEffect(LocalParamValues(params)),
           ),
         ],
+        snapshots: snapshots,
       ),
     );
     if (select) c.read(selectedLocalIdProvider.notifier).set(_localId);
@@ -513,6 +519,44 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       c.read(zoomScaleProvider.notifier).set(1);
     }
+  });
+
+  testWithDir('⑩ 画笔指着恢复历史画面的局部调整：照常提前备、逐帧交给预览区，这一笔开得了实时会话，提交进它的画笔组件', (tester) async {
+    const snap = NodeId('h_s');
+    await open(
+      tester,
+      effect: const HistoryRestoreEffect(snap),
+      snapshots: {
+        snap: HistorySnapshot(
+          label: 's',
+          at: DateTime.utc(2026, 3, 1),
+          fromRevision: 1,
+          develop: const DevelopParams(exposure: -0.8),
+        ),
+      },
+    );
+    await tester.pumpWidget(_host(c));
+    await tester.pump();
+    expect(vp.armed, isNotNull);
+    expect(vp.armed!.placement.local, _localId);
+    expect(vp.armed!.traceOnly, isFalse);
+    final before = c.read(documentProvider).doc!;
+    expect(DocRenderExecutor.liveUnsupported(before, vp.armed!.placement.apply), isNull);
+
+    final g = await begin(tester);
+    final live = vp.strokes.single;
+    expect(live.intent.traceOnly, isFalse);
+    expect(live.intent.traceColor, isNull, reason: '没备好时的笔迹用蒙版的颜色，与参数局部调整的画笔相同');
+    expect(live.updates, hasLength(9));
+    await g.up();
+    await tester.pump();
+    final s = strokes().single;
+    expect(vp.log.where((e) => e == 'commit'), hasLength(1));
+    expect(identical(live.committed, s), isTrue);
+    final doc = c.read(documentProvider).doc!;
+    expect(doc.localById(_localId)!.effect, isA<HistoryRestoreEffect>());
+    expect(DocGraphBuilder.build(doc).nodes.whereType<HistoryApplyNode>(), hasLength(1), reason: '有了这一笔，它生效了');
+    await tester.pump(const Duration(seconds: 1));
   });
 
   test('⑨ 笔迹的画法：折线经过的点上是蒙版提示的颜色，离折线超过半个宽度的地方没有；擦除只描轮廓', () async {

@@ -2310,11 +2310,20 @@ void main() {
       },
     );
 
-    test('H① 文档里有生效的恢复历史画面：参数画笔、蒙版提示、修饰笔画都不开会话，涂抹中是笔迹，松手后画面 ≡ 冷渲染', () async {
+    test('H① 文档里有生效的恢复历史画面：参数画笔、画进它的蒙版、蒙版提示、修饰笔画都照常开会话，落笔前备好，'
+        '每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档', () async {
       const tint = ui.Color(0x402196F3);
+      const own = NodeId('l_live_h'), ownComp = NodeId('c_live_h');
       final docH = withRestore('h_live');
       expect(DocGraphBuilder.build(docH).nodes.whereType<HistoryApplyNode>(), hasLength(1));
-      for (final (fit, kind) in [(false, 'brush'), (true, 'brush'), (true, 'mask'), (false, 'retouch')]) {
+      for (final (fit, kind) in [
+        (false, 'brush'),
+        (true, 'brush'),
+        (false, 'own'),
+        (true, 'own'),
+        (true, 'mask'),
+        (false, 'retouch'),
+      ]) {
         final where = 'fit=$fit，$kind';
         final h = await harness();
         h.setDoc(docH);
@@ -2325,26 +2334,92 @@ void main() {
         final intent = switch (kind) {
           'retouch' => LiveBrushIntent(placeClone(const Vec2(40, -30)), traceColor: tint),
           'mask' => LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local)),
+          'own' => LiveBrushIntent(placeInto(own, ownComp)),
           _ => LiveBrushIntent(placeInto(_local, _comp)),
         };
         h.notifier.liveArm(intent);
         await h.quiet(what: '选中');
-        expect(h.notifier.debugLiveSession, isNull, reason: '落笔前不备会话（$where）');
-        final sessions = DocRenderExecutor.debugLiveSessions;
+        expect(h.notifier.debugLiveArmed, isTrue, reason: '落笔前照常备会话（$where）');
+        // 修饰笔画的规范空间检查点、画笔的已提交覆盖率各有各的备料：这里只看它最后备好了
+        expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: '没有备好（$where）');
         final p = h.notifier.liveStart(intent);
         final s = walk(kind == 'retouch' ? 76 : 75, fit ? 1.6 : zoom, id: 's_hr');
-        await paint(h, s, const [1, 6, 14], p, trace: true);
-        expect(h.notifier.debugLiveSession, isNull, reason: '不开实时会话（$where）');
-        expect(DocRenderExecutor.debugLiveSessions, sessions, reason: where);
-        expect(h.state.liveTraces, hasLength(1), reason: '涂抹中画面上是这一笔的笔迹（$where）');
+        await paint(h, s, const [1, 6, 14], p, on: docH, where: 'H①（$where）', trace: true);
+        expect(h.notifier.debugLiveSession, isNotNull, reason: '开了实时会话（$where）');
+        expect(h.state.liveTraces, isEmpty, reason: '涂抹中是真实结果，不是笔迹（$where）');
+        expect(h.notifier.debugTraceFrames, 0, reason: '备好了的一笔一帧笔迹都不出（$where）');
         final fin = strokeCommitted(strokePrefix(s, 14));
         final committed = p.apply(docH, fin);
         h.notifier.liveCommit(fin);
         h.setDoc(committed);
         await h.quiet(what: '提交');
         expect(identical(h.state.shownDoc, committed), isTrue);
-        expect(h.state.liveTraces, isEmpty, reason: '画面上的文档有这一笔了：笔迹收掉（$where）');
-        await h.expectShowsCurrent('H① 松手之后（$where）');
+        await h.expectLiveShows(committed, 'H① 松手之后（$where）');
+        h.notifier.liveArm(null);
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('H③ 这一笔新建恢复历史画面的局部调整、把快照一起写进文档：落笔前备好，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档；'
+        '下一笔画进同一个局部调整', () async {
+      const id = NodeId('l_new_h'), comp = NodeId('c_new_h'), snapId = NodeId('h_new');
+      final snap = HistorySnapshot(
+        label: 'new',
+        at: DateTime.utc(2020, 1, 1),
+        fromRevision: 0,
+        develop: const DevelopParams(exposure: 1.2, saturation: -30),
+      );
+      final place = BrushStrokePlacement(
+        local: id,
+        labelKeys: const ['historyBrushTitle'],
+        key: ('restore', snapId),
+        apply: (d, s) {
+          final next = d.snapshots.containsKey(snapId) ? d : d.withSnapshot(snapId, snap);
+          if (next.localById(id) != null) {
+            return next.updateLocal(
+              id,
+              (l) => l.updateComponent(comp, (c) => (c as BrushComponent).copyWith(strokes: [...c.strokes, s])),
+            );
+          }
+          return next.addLocal(
+            LocalAdjustment(
+              id: id,
+              components: [BrushComponent(id: comp, strokes: [s])],
+              effect: const HistoryRestoreEffect(snapId),
+            ),
+          );
+        },
+      );
+      for (final fit in [false, true]) {
+        final h = await harness();
+        var doc = docR;
+        h.setDoc(doc);
+        final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        final intent = LiveBrushIntent(place);
+        for (final (n, seed) in [(1, 78), (2, 79)]) {
+          final where = 'fit=$fit，第 $n 笔';
+          h.notifier.liveArm(intent);
+          await h.quiet(what: '选中');
+          expect(h.notifier.debugLiveArmed, isTrue, reason: '落笔前照常备会话（$where）');
+          expect(await _until(() => h.notifier.debugLiveReady, timeoutMs: 8000), isTrue, reason: '没有备好（$where）');
+          final traces = h.notifier.debugTraceFrames;
+          final p = h.notifier.liveStart(intent);
+          final s = walk(seed, fit ? 1.6 : zoom, id: 's_new$n');
+          await paint(h, s, const [1, 6, 14], p, on: doc, where: 'H③（$where）', trace: true);
+          expect(h.notifier.debugLiveSession, isNotNull, reason: '开了实时会话（$where）');
+          expect(h.state.liveTraces, isEmpty, reason: '涂抹中是真实结果，不是笔迹（$where）');
+          expect(h.notifier.debugTraceFrames, traces, reason: '备好了的一笔一帧笔迹都不出（$where）');
+          final fin = strokeCommitted(strokePrefix(s, 14));
+          final committed = p.apply(doc, fin);
+          expect(DocGraphBuilder.build(committed).nodes.whereType<HistoryApplyNode>(), hasLength(1));
+          h.notifier.liveCommit(fin);
+          h.setDoc(committed);
+          await h.quiet(what: '提交');
+          expect(identical(h.state.shownDoc, committed), isTrue);
+          await h.expectLiveShows(committed, 'H③ 松手之后（$where）');
+          doc = committed;
+        }
         h.notifier.liveArm(null);
       }
     }, timeout: const Timeout(Duration(minutes: 20)));

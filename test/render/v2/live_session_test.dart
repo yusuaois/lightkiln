@@ -15,6 +15,10 @@
 // 另外：渲染图的结构因为这一笔而变（空的画笔组件第一次有笔画、新建的组件）时整块重画一次；效果是中性的局部调整
 // 不出补丁；蒙版提示（maskView）的会话；目标没有图 / 图是别的文档的；笔画伸出目标之外；补丁确实只是一小块。
 //
+// 恢复历史画面（文件末尾那一组）：画进它的蒙版、这一笔新建它、在带它的文档里画参数画笔和修饰笔画——①②③⑤ 照旧；
+// 快照的画面是会话拿着的检查点：不在手上时不算备好，备好之后每一帧不建子执行状态、子图一个矩形都不算；键的
+// 计算器按矩形记的备忘不随帧数长。
+//
 // 也在真机上跑（设备套件的 live 组）：`fvm flutter run test/render/v2/live_session_test.dart -d <设备>`
 import 'dart:async';
 import 'dart:math' as math;
@@ -300,10 +304,12 @@ void main() {
     Future<void> Function(int frame, LiveSession s)? onFrame,
     bool retouch = false,
     bool canonPromoted = true,
+    void Function(DocRenderExecutor ex)? executor,
   }) async {
     final put = apply ?? _into();
     final cache = newCache();
     final ex = DocRenderExecutor(shaders, cache: cache);
+    executor?.call(ex);
     final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
     final tileIds = whole ? const <TileId>[] : (ids?.call(layer) ?? layer.tiles);
     final liveTargets = <LiveTarget>[];
@@ -3083,6 +3089,335 @@ void main() {
         expect(DocRenderExecutor.debugLiveSessions, 0);
       }, timeout: const Timeout(Duration(minutes: 20)));
     }
+  });
+
+  group('恢复历史画面：途中 ≡ 前缀的冷渲染，最后一帧 ≡ 提交后，晋升之后全部命中；快照的画面是会话拿着的检查点', () {
+    const hist = NodeId('h_s'), early = NodeId('h_e');
+    const param = NodeId('l_p'), paramComp = NodeId('c_p');
+    const twenty = Timeout(Duration(minutes: 20));
+
+    tearDown(() {
+      DocRenderExecutor.debugHistoryCropCell = null;
+      DocRenderExecutor.debugSplitSnapshot = null;
+    });
+
+    RetouchStroke cloneOf(String id, List<Vec2> pts, Vec2 offset, {double radius = 24}) => RetouchStroke(
+      stroke: strokeOf(id, pts, radius: radius, hardness: 0.7),
+      toolId: 'clone',
+      toolVersion: 1,
+      data: OffsetToolData(offset),
+    );
+
+    RetouchStack retouch(bool both) {
+      var d = EditDocument(source: sourceOf(kW, kH)).appendRetouchStroke(
+        cloneOf('s_k1', const [Vec2(300, 200), Vec2(380, 240)], const Vec2(140, 40)),
+        newLayerId: const NodeId('r_clone'),
+      );
+      if (both) {
+        d = d.appendRetouchStroke(
+          cloneOf('s_k2', const [Vec2(560, 380), Vec2(600, 400)], const Vec2(-90, -60), radius: 18),
+        );
+      }
+      return d.retouch;
+    }
+
+    LocalAdjustment own(bool both) => localOf(param.value, [
+      BrushComponent(
+        id: paramComp,
+        strokes: [
+          strokeOf('s_p1', const [Vec2(60, 260), Vec2(700, 240)], radius: 50),
+          if (both) strokeOf('s_p2', const [Vec2(100, 200), Vec2(140, 220)], radius: 25),
+        ],
+      ),
+    ], const {'saturation': 60});
+
+    final retouchBoth = retouch(true), retouchOne = retouch(false);
+
+    /// 快照 [kind]：a 只差调色；b 还带降噪；c 少第二笔仿制、参数局部调整少第二笔。[nested]：快照里还有一个恢复
+    /// 历史画面，引用更早的快照
+    HistorySnapshot snapshot(String kind, {bool nested = false}) => HistorySnapshot(
+      label: 's',
+      at: DateTime.utc(2026, 3, 1),
+      fromRevision: 2,
+      develop: DevelopParams(exposure: -0.4, contrast: 20, denoiseLuma: kind == 'b' ? 30 : 0),
+      retouch: kind == 'c' ? retouchOne : retouchBoth,
+      locals: [
+        own(kind != 'c'),
+        if (nested)
+          LocalAdjustment(
+            id: const NodeId('l_n'),
+            components: [
+              BrushComponent(
+                id: const NodeId('c_n'),
+                strokes: [strokeOf('s_n', const [Vec2(100, 100), Vec2(700, 420)], radius: 130)],
+              ),
+            ],
+            effect: const HistoryRestoreEffect(early),
+          ),
+      ],
+    );
+
+    final earlier = HistorySnapshot(
+      label: 'e',
+      at: DateTime.utc(2026, 1, 1),
+      fromRevision: 1,
+      develop: const DevelopParams(exposure: -1.5, saturation: -40),
+    );
+
+    /// 当前文档：调色、两笔仿制、一个参数局部调整、恢复历史画面的局部调整 [_local]（画笔组件 [_comp]，已经有一笔）。
+    /// [restore] 为 false：没有那个局部调整，快照也还不在文档里
+    EditDocument doc(
+      String kind, {
+      bool nested = false,
+      DocumentGeometry? geometry,
+      double sharpen = 0,
+      bool restore = true,
+    }) => EditDocument(
+      source: sourceOf(kW, kH),
+      develop: DevelopParams(exposure: 0.3, sharpenAmount: sharpen, sharpenRadius: 1.2),
+      geometry: geometry ?? const DocumentGeometry(),
+      retouch: retouchBoth,
+      locals: [
+        own(true),
+        if (restore)
+          LocalAdjustment(
+            id: _local,
+            components: [
+              BrushComponent(
+                id: _comp,
+                strokes: [strokeOf('s_h1', [Vec2(cx - 150, cy - 60), Vec2(cx - 60, cy + 10)], radius: 40)],
+              ),
+            ],
+            effect: const HistoryRestoreEffect(hist),
+          ),
+      ],
+      snapshots: restore ? {hist: snapshot(kind, nested: nested), if (nested) early: earlier} : const {},
+    );
+
+    /// 第一帧之后（那时检查点都备好了）的每一帧：不建子执行状态，子图一个矩形都不算
+    ({void Function(DocRenderExecutor) executor, Future<void> Function(int, LiveSession) onFrame}) noSubGraph() {
+      late DocRenderExecutor ex;
+      var runs = 0, rects = 0;
+      return (
+        executor: (e) => ex = e,
+        onFrame: (frame, s) async {
+          if (frame > 1) {
+            expect(ex.debugSnapshotRuns, runs, reason: '第 $frame 帧建了子执行状态');
+            expect(ex.debugSnapshotRects, rects, reason: '第 $frame 帧算了快照的画面');
+          }
+          runs = ex.debugSnapshotRuns;
+          rects = ex.debugSnapshotRects;
+        },
+      );
+    }
+
+    test('只差调色的快照，tile，L0：画进恢复历史画面的蒙版', () async {
+      final hook = noSubGraph();
+      final r = await scenario(
+        '只差调色',
+        base: doc('a'),
+        stroke: _walk(3, Vec2(cx + 40, cy - 30)),
+        lod: 0,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+      expect(r.frames, greaterThan(10));
+    }, timeout: twenty);
+
+    test('快照带降噪，只有基层，L1：擦', () async {
+      final hook = noSubGraph();
+      await scenario(
+        '带降噪',
+        base: doc('b'),
+        stroke: _walk(5, Vec2(cx - 120, cy - 40), mode: StrokeMode.erase, radius: 18),
+        lod: 1,
+        whole: true,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('快照少一笔仿制和一笔画笔，拉直 + 锐化，tile，L0', () async {
+      final hook = noSubGraph();
+      await scenario(
+        '少两笔',
+        base: doc('c', geometry: const DocumentGeometry(orient: OrientGeometry(straighten: 2)), sharpen: 60),
+        stroke: _walk(8, Vec2(cx + 150, cy + 80), radius: 16),
+        lod: 0,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('快照里还有恢复历史画面，tile，L1', () async {
+      final hook = noSubGraph();
+      await scenario(
+        '嵌套',
+        base: doc('a', nested: true),
+        stroke: _walk(9, Vec2(cx - 40, cy + 70)),
+        lod: 1,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('这一笔新建恢复历史画面的局部调整、把快照一起写进文档：第一帧整块重画，之后照常', () async {
+      final snap = snapshot('c');
+      final hook = noSubGraph();
+      await scenario(
+        '新建',
+        base: doc('c', restore: false),
+        stroke: _walk(12, Vec2(cx - 60, cy - 10)),
+        lod: 0,
+        expectRebase: true,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+        apply: (d, s) {
+          final next = d.snapshots.containsKey(hist) ? d : d.withSnapshot(hist, snap);
+          if (next.localById(_local) != null) return _into()(next, s);
+          return next.addLocal(
+            LocalAdjustment(
+              id: _local,
+              components: [BrushComponent(id: _comp, strokes: [s])],
+              effect: const HistoryRestoreEffect(hist),
+            ),
+          );
+        },
+        afterFrames: (s) async {
+          expect(s.debugFullTargets, greaterThan(0));
+          expect(s.debugPatches, greaterThan(10), reason: '第一帧之后是补丁');
+        },
+      );
+    }, timeout: twenty);
+
+    for (final whole in [false, true]) {
+      test('带恢复历史画面的文档里画参数画笔（${whole ? '只有基层、快照的画面按格子算' : 'tile'}）', () async {
+        if (whole) {
+          DocRenderExecutor.debugHistoryCropCell = 64;
+          DocRenderExecutor.debugSplitSnapshot = true;
+        }
+        final hook = noSubGraph();
+        await scenario(
+          '参数画笔',
+          base: doc('c', sharpen: whole ? 0 : 40),
+          stroke: _walk(14, Vec2(cx - 130, cy - 50), radius: 20),
+          lod: whole ? 1 : 0,
+          whole: whole,
+          apply: _into(param, paramComp),
+          executor: hook.executor,
+          onFrame: hook.onFrame,
+        );
+      }, timeout: twenty);
+    }
+
+    test('带恢复历史画面的文档里画仿制', () async {
+      final hook = noSubGraph();
+      await scenario(
+        '仿制',
+        base: doc('a'),
+        stroke: _walk(15, Vec2(cx - 140, cy - 30), radius: 14, points: 60),
+        lod: 0,
+        apply: _clone(const Vec2(90, -40)),
+        retouch: true,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('快照的画面不在手上时不算备好；备好之后留在缓存里，重开的会话只从缓存取', () async {
+      final base = doc('c');
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final tiles = await tilesOf(ex, base, 0, layer.tiles);
+      final targets = [
+        for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+      ];
+      final running = DocRenderExecutor.debugLiveRuns;
+      final session = await ex.beginLive(req(base, 0), apply: _into(), targets: targets);
+      LiveSession? again;
+      try {
+        // 已有的那一笔没有碰到的 tile 上没有算过快照的画面
+        expect(session.debugUnpinnedTargets, inExclusiveRange(0, targets.length));
+        expect(session.readyToStart, isFalse);
+        expect(session.needsPrepare, isTrue);
+        final rects = ex.debugSnapshotRects;
+        await session.prepareAhead();
+        expect(ex.debugSnapshotRects, greaterThan(rects));
+        expect(session.debugUnpinnedTargets, 0);
+        expect(session.needsPrepare, isFalse);
+        final held = [for (final k in session.checkpointKeys) if (k.$1 == CacheKind.snapshot) k];
+        expect(held.where((k) => cache.contains(k.$1, k.$2)).length, greaterThanOrEqualTo(targets.length));
+        expect(session.debugRunLeftovers, 0);
+        expect(DocRenderExecutor.debugLiveRuns, running, reason: '备好了等落笔的会话（连同它的子执行状态）不算在进行的渲染');
+
+        final runs = ex.debugSnapshotRuns, before = ex.debugSnapshotRects;
+        final stroke = _walk(21, Vec2(cx + 150, cy + 90));
+        final screen = _Screen({for (final t in targets) t.rect: t.image!.clone()});
+        try {
+          for (var have = 3; have <= stroke.points.length; have += 3) {
+            screen.show(await session.update(_prefix(stroke, have)));
+          }
+          expect(session.realShown, isTrue);
+          expectSame(
+            await screen.pixels(),
+            await cold(_into()(base, stroke), 0, screen.targets.keys),
+            '备好之后画的一笔',
+          );
+        } finally {
+          screen.dispose();
+        }
+        expect(ex.debugSnapshotRuns, runs);
+        expect(ex.debugSnapshotRects, before);
+        session.cancel();
+
+        again = await ex.beginLive(req(base, 0), apply: _into(), targets: [for (final t in targets) LiveTarget(t.rect)]);
+        expect(again.debugUnpinnedTargets, 0, reason: '重开的会话只从缓存取');
+        expect(ex.debugSnapshotRects, before);
+      } finally {
+        session.cancel();
+        again?.cancel();
+        for (final t in tiles.values) {
+          t.image.dispose();
+        }
+        cache.clear();
+      }
+      expect(DocRenderExecutor.debugLiveSessions, 0);
+      expect(DocRenderExecutor.debugLiveRuns, running);
+    }, timeout: twenty);
+
+    test('键的计算器按矩形记的备忘不随帧数长', () async {
+      final base = doc('c', nested: true, sharpen: 40);
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final tiles = await tilesOf(ex, base, 0, layer.tiles);
+      final session = await ex.beginLive(
+        req(base, 0),
+        apply: _into(),
+        targets: [for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key)],
+      );
+      try {
+        final stroke = _walk(23, Vec2(cx - 100, cy + 40), points: 160);
+        final sizes = <int>[];
+        var frames = 0;
+        for (var have = 2; have <= stroke.points.length; have += 2) {
+          (await session.update(_prefix(stroke, have)))?.dispose();
+          frames++;
+          if (frames == 10 || frames == 40 || frames == 80) sizes.add(session.debugKeyerRectMemo);
+        }
+        expect(frames, 80);
+        expect(session.debugPatches, greaterThan(40));
+        expect(sizes[1], sizes[0], reason: '第 10 帧和第 40 帧之后');
+        expect(sizes[2], sizes[0], reason: '第 10 帧和第 80 帧之后');
+      } finally {
+        session.cancel();
+        for (final t in tiles.values) {
+          t.image.dispose();
+        }
+        cache.clear();
+      }
+    }, timeout: twenty);
   });
 
   test('透视文档的 PerspectiveParams 在样例里（核对用到的几何确实不是恒等）', () {

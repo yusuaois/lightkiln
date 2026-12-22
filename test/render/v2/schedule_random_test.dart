@@ -173,6 +173,8 @@ void main() {
     var panBacks = 0;
     // 恢复历史画面的种子：静止时核对的画面里有几次带着生效的恢复历史画面
     var restoreChecks = 0;
+    // 恢复历史画面的种子：带着生效的恢复历史画面开出了实时会话的笔数，其中画进它自己的蒙版的
+    var restoreSessions = 0, restoreOwn = 0;
     var zoom = 1.0;
     var center = const Offset(0.5, 0.5);
     var interrupted = 0, checked = 0, maxTiles = 0, lives = 0;
@@ -384,6 +386,12 @@ void main() {
           s.commit('涂抹中改调色', s.doc.copyWith(develop: s.doc.develop.copyWith(exposure: s.doc.develop.exposure + 0.07)));
           h.setDoc(s.doc);
         }
+      }
+      if (restore != null &&
+          (h.notifier.debugLiveSession?.affects ?? false) &&
+          s.doc.locals.any((l) => l.effect is HistoryRestoreEffect && DocGraphBuilder.localApplies(l, s.doc))) {
+        restoreSessions++;
+        if (!retouch && s.doc.localById(at!.local)?.effect is HistoryRestoreEffect) restoreOwn++;
       }
       final end = rnd.nextInt(10);
       if (end < 2) {
@@ -647,6 +655,9 @@ void main() {
     if (restore != null) {
       expect(restoreEdits, greaterThanOrEqualTo(5), reason: '种子 $seed：恢复历史画面的编辑只做了 $restoreEdits 次');
       expect(restoreChecks, greaterThanOrEqualTo(3), reason: '种子 $seed：带生效的恢复历史画面只核对了 $restoreChecks 次');
+      expect(restoreSessions, greaterThanOrEqualTo(3), reason: '种子 $seed：带生效的恢复历史画面只开出了 $restoreSessions 次实时会话');
+      // ignore: avoid_print
+      print('种子 $seed：带生效的恢复历史画面开出实时会话 $restoreSessions 笔，其中画进它的蒙版 $restoreOwn 笔');
       expect(spotWritten, isTrue);
     }
     if (maskPanSeed) expect(panBacks, greaterThanOrEqualTo(3), reason: '种子 $seed：「平移、撤销、拖滑块、平移回去」只做了 $panBacks 次');
@@ -736,8 +747,8 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 30)));
 
   // 恢复历史画面：一半的编辑是它自己的几种（新建 / 删、换快照、改当前的调色、往它的画笔里加一笔、快照里一笔污点修复
-  // 写回、撤销重做），其余照旧（缩放、平移、拖滑块、预加载、实时的一笔——文档里有生效的恢复历史画面时只出笔迹，
-  // 松手后照常渲染）。种子 21 用两层嵌套的快照
+  // 写回、撤销重做），其余照旧（缩放、平移、拖滑块、预加载、实时的一笔——参数画笔、画进恢复历史画面的蒙版、修饰
+  // 笔画都照常开会话）。种子 21 用两层嵌套的快照
   for (final (seed, doc, coarse) in [(20, 'restore', true), (21, 'nested', false)]) {
     test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，恢复历史画面「$doc」，拖动降层 ${coarse ? '开' : '关'}）：'
         '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
