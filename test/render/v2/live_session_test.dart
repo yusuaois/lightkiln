@@ -3363,6 +3363,50 @@ void main() {
       );
     }, timeout: twenty);
 
+    test('带恢复历史画面的文档里画修复', () async {
+      final hook = noSubGraph();
+      await scenario(
+        '修复',
+        base: doc('a'),
+        stroke: _walk(36, Vec2(cx - 140, cy - 30), radius: 14, points: 60),
+        lod: 0,
+        apply: _heal(const Vec2(90, -40)),
+        retouch: true,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
+    test('带恢复历史画面的文档里画历史记录画笔，两样用同一个快照', () async {
+      // 快照里没有第二笔仿制：历史记录画笔在那里画得出东西；恢复历史画面的蒙版也盖着那里
+      final base = _into()(
+        doc('c'),
+        strokeOf('s_h2', const [Vec2(540, 360), Vec2(620, 410)], radius: 30, hardness: 0.5),
+      );
+      final put = _history(hist, null);
+      final stroke = _walk(37, const Vec2(560, 380), radius: 14, points: 60);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      expect(
+        listEquals(
+          (await cold(base, 0, [layer.bounds]))[layer.bounds],
+          (await cold(put(base, stroke), 0, [layer.bounds]))[layer.bounds],
+        ),
+        isFalse,
+        reason: '这一笔应当看得出来',
+      );
+      final hook = noSubGraph();
+      await scenario(
+        '历史记录画笔',
+        base: base,
+        stroke: stroke,
+        lod: 0,
+        apply: put,
+        retouch: true,
+        executor: hook.executor,
+        onFrame: hook.onFrame,
+      );
+    }, timeout: twenty);
+
     test('蒙版是画笔和明亮度范围相交：画它前面的参数画笔，tile，L0', () async {
       final base = doc('a', range: true);
       final stroke = _walk(31, Vec2(cx - 130, cy - 50), radius: 20);
