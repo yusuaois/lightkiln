@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer' show Timeline;
 import 'dart:io' show Platform;
 import 'dart:math' as math;
@@ -2585,6 +2586,7 @@ class _Run {
     final root = _outer ?? this;
     final hit = root._subs[id];
     if (hit != null) return hit;
+    assert(!root._disposed, '最外层的执行状态已经释放，不能再建快照的子执行状态');
     final g = _subGraph(id);
     ex.debugSnapshotRuns++;
     final sub = root._subs[id] = _Run(

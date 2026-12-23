@@ -3649,6 +3649,108 @@ void main() {
       expect(DocRenderExecutor.debugLiveRuns, running);
     }, timeout: twenty);
 
+    test('松手补帧正在备检查点时又叫了 prepareAhead：等同一次，每样只算一遍', () async {
+      final base = doc('c');
+      final stroke = _walk(40, Vec2(cx - 60, cy - 10), points: 40);
+      final committed = _committed(stroke);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final want = await cold(_into()(base, committed), 0, [for (final id in layer.tiles) layer.rectOf(id)]);
+
+      /// 检查点一样都没备就松手；[again]：补帧的备料走到第一个检查点时再叫一次 prepareAhead
+      Future<({Map<DocNodeKind, int> runs, int rects, int strokes, bool? preparing})> release({required bool again}) async {
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final tiles = await tilesOf(ex, base, 0, layer.tiles);
+        cache.clear();
+        final live = LiveImages(traces: true);
+        bool? preparing;
+        Future<void>? second;
+        try {
+          final session = await ex.beginLive(req(base, 0), apply: _into(), targets: [
+            for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+          ]);
+          expect(session.debugUnpinnedTargets, layer.tiles.length, reason: '前提：检查点都还没备');
+          final runs = Map.of(ex.debugNodeRuns), rects = ex.debugSnapshotRects, strokes = ex.debugStrokesDrawn;
+          if (again) {
+            DocRenderExecutor.debugStepDelay = () async {
+              if (second != null) return;
+              preparing = session.preparing;
+              // 不在这里等它：它等的就是正停在这个检查点上的那一次
+              second = session.prepareAhead();
+            };
+          }
+          final promo = await session.commit(committed);
+          DocRenderExecutor.debugStepDelay = null;
+          await second;
+          await promo.coverageStored;
+          for (final e in promo.finals.entries) {
+            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '晋升的 ${e.key} ≡ 冷渲染');
+          }
+          expect(promo.finals, isNotEmpty);
+          promo.dispose();
+          cache.clear();
+          await live.settle();
+          expect(live.count, 0, reason: live.describe());
+          return (
+            runs: {for (final e in ex.debugNodeRuns.entries) e.key: e.value - (runs[e.key] ?? 0)},
+            rects: ex.debugSnapshotRects - rects,
+            strokes: ex.debugStrokesDrawn - strokes,
+            preparing: preparing,
+          );
+        } finally {
+          DocRenderExecutor.debugStepDelay = null;
+          live.stop();
+          for (final t in tiles.values) {
+            t.image.dispose();
+          }
+          cache.clear();
+        }
+      }
+
+      final once = await release(again: false);
+      expect(once.rects, greaterThan(0));
+      final twice = await release(again: true);
+      expect(twice.preparing, isTrue, reason: '补帧的备料应当算作正在备');
+      expect(twice.runs, once.runs);
+      expect(twice.rects, once.rects);
+      expect(twice.strokes, once.strokes);
+      expect(DocRenderExecutor.debugLiveSessions, 0);
+    }, timeout: twenty);
+
+    test('松手补帧的备料出错：错从 commit 出来，等同一次的 prepareAhead 不带错', () async {
+      final base = doc('a');
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final live = LiveImages(traces: true);
+      Future<void>? second;
+      addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+      try {
+        final session = await ex.beginLive(req(base, 0), apply: _into(), targets: [
+          for (final id in layer.tiles) LiveTarget(layer.rectOf(id)),
+        ]);
+        expect(session.needsPrepare, isTrue);
+        DocRenderExecutor.debugStepDelay = () async {
+          if (second != null) return;
+          second = session.prepareAhead();
+          throw StateError('备料出错');
+        };
+        await expectLater(session.commit(_walk(41, Vec2(cx, cy), points: 10)), throwsStateError);
+        DocRenderExecutor.debugStepDelay = null;
+        expect(second, isNotNull);
+        await second;
+        expect(session.preparing, isFalse);
+        expect(session.prepareFailed, isFalse);
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+        cache.clear();
+        await live.settle();
+        expect(live.count, 0, reason: live.describe());
+      } finally {
+        live.stop();
+        cache.clear();
+      }
+    }, timeout: twenty);
+
     test('键的计算器按矩形记的备忘不随帧数长', () async {
       final base = doc('c', nested: true, sharpen: 40);
       final cache = newCache();

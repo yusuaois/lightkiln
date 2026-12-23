@@ -1046,7 +1046,15 @@ final class LiveSession {
       if (_closed) return null;
     }
     if (_unpinned) {
-      await _pinMissing();
+      // 也登记成正在备的：这期间来的 [prepare]、[prepareAhead] 等同一次。错从这里出去，等着的不带错
+      final pinned = Completer<void>();
+      _preparing = pinned.future;
+      try {
+        await _pinMissing();
+      } finally {
+        _preparing = null;
+        pinned.complete();
+      }
       if (_closed) return null;
     }
     final fresh = [for (final t in _targets) if (t.underlay == null) t];
@@ -1209,7 +1217,8 @@ final class LiveSession {
   /// 出过笔迹：下一次出真实结果时把到目前为止的整笔画一遍
   bool _resync = false;
 
-  /// 后台正在备的（[prepare]）
+  /// 正在备的那一次（[prepare]、[prepareAhead]，或者 [_update] 里现备检查点的那一段）：两次备料不同时做，它们用的是
+  /// 同一个执行状态
   Future<void>? _preparing;
 
   /// 测试：没备好时不出「没备好」，照 7b 第三段的做法在 [update] 里等（缺的已提交覆盖率在笔尖周围备块）。核对每一帧
@@ -1323,7 +1332,7 @@ final class LiveSession {
     return mine;
   }
 
-  /// 后台正在备（[prepare]）
+  /// 正在备（[_preparing]）
   bool get preparing => _preparing != null;
 
   /// 最近一次 [prepare] 出了错（不是被放弃）：调用方不要立刻再叫一次
