@@ -64,7 +64,7 @@ class LivePromotion {
   /// 这个组件提交后的覆盖率放进缓存时完成（下一笔在它上面接着画）；没有可放的时马上完成
   final Future<void> coverageStored;
 
-  /// false = 会话的结果没有按提交后的文档的键交出来（请求的属性与开会话时对不上，[LiveSession.commit]）：
+  /// false = 会话的结果没有按提交后的文档的键交出来（请求的属性、快照的 LUT 与开会话时对不上，[LiveSession.commit]）：
   /// [finals] 是空的，而提交后的内容与落笔前不同——调用方手里这一笔的最后一帧要留到正常的渲染出来。
   /// true 而 [finals] 是空的：这一笔没有改变任何目标的内容
   final bool promoted;
@@ -860,6 +860,7 @@ final class LiveSession {
         throw const DocRenderCancelled();
       }
       p.run.heldBySession();
+      _snapshotLutsChanged = p.run._subsKey != _run._subsKey;
       return _snapRun = p.run;
     } catch (_) {
       _snapPrep = null;
@@ -869,6 +870,10 @@ final class LiveSession {
 
   Future<_Run>? _snapPrep;
   _Run? _snapRun;
+
+  /// 会话开出来之后快照的调色用的 LUT 重新装载过：现算的快照的画面用的是新的内容，晋升的键却按每帧用的执行状态的
+  /// 装载序号算（[_Run.adoptLutSerials]），两边对不上——这一笔不晋升
+  bool _snapshotLutsChanged = false;
 
   /// 每帧执行恢复历史画面的节点时要的快照的画面：从各个目标拿着的检查点里取 [need] 那一块（[_Run.liveSnapshot]）。
   /// 没有检查点盖住的地方是透明的：那里蒙版处处为 0，不读它
@@ -2298,8 +2303,8 @@ final class LiveSession {
       final pc = _ex._plan(creq, doc, cache: _ex.cache);
       // 这个执行状态只用来算提交后的键，像素是会话开着的时候算的。请求里影响像素的属性在这期间变了（全尺寸的像素
       // 挂到了源图上：比那张图细的规范层、降噪的做法跟着变；调试开关变了）：键是「现在」的，像素是「那时」的，
-      // 放进去就是键相同、像素不同。不晋升，提交后的文档照常渲染
-      if (pc.run.pixelProps != _props) {
+      // 放进去就是键相同、像素不同。不晋升，提交后的文档照常渲染。快照的 LUT 换过（[_snapshotLutsChanged]）也一样
+      if (pc.run.pixelProps != _props || _snapshotLutsChanged) {
         pc.run.disposeAll();
         debugUnpromoted++;
         return LivePromotion(const {}, Future.value(), promoted: false);

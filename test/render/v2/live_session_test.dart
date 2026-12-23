@@ -3851,6 +3851,53 @@ void main() {
       );
       expect(lut.loaded, isTrue, reason: '没有装上这个 LUT');
     }, timeout: twenty);
+
+    test('会话开出来之后、快照的画面还没算的时候，快照用的 LUT 文件换了内容：这一笔不晋升，之后的渲染 ≡ 冷渲染', () async {
+      final lut = await TestLut.create();
+      final base = doc('a').withSnapshot(hist, withLut(lut));
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final rects = [for (final id in layer.tiles) layer.rectOf(id)];
+      final stroke = _walk(42, Vec2(cx + 40, cy - 30), points: 40);
+      for (final change in [false, true]) {
+        final tiles = await tilesOf(ex, base, 0, layer.tiles);
+        cache.clear();
+        final session = await ex.beginLive(req(base, 0), apply: _into(), targets: [
+          for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+        ]);
+        try {
+          expect(lut.loaded, isTrue);
+          final computed = ex.debugSnapshotRects;
+          if (change) lut.replace((0.3, 1.0, 0.5));
+          for (var have = 5; have <= stroke.points.length; have += 5) {
+            (await session.update(_prefix(stroke, have)))?.dispose();
+          }
+          expect(ex.debugSnapshotRects, greaterThan(computed), reason: '前提：快照的画面是会话开着的时候算的');
+          final fin = _committed(stroke);
+          final committed = _into()(base, fin);
+          final promo = await session.commit(fin);
+          await promo.coverageStored;
+          expect(promo.promoted, !change);
+          expect(promo.finals.isEmpty, change);
+          promo.dispose();
+          final after = await tilesOf(ex, committed, 0, layer.tiles);
+          final got = <TileRect, Uint8List>{};
+          for (final id in layer.tiles) {
+            got[layer.rectOf(id)] = await _pixels(after[id]!.image);
+            after[id]!.image.dispose();
+          }
+          expectSame(got, await cold(committed, 0, rects), change ? '换了内容' : '没有换');
+        } finally {
+          session.cancel();
+          for (final t in tiles.values) {
+            t.image.dispose();
+          }
+          cache.clear();
+        }
+      }
+      expect(DocRenderExecutor.debugLiveSessions, 0);
+    }, timeout: twenty);
   });
 
   test('透视文档的 PerspectiveParams 在样例里（核对用到的几何确实不是恒等）', () {
