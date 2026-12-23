@@ -238,7 +238,7 @@ class LocalAdjustmentActions {
   /// 落笔时用源 [source] 新建一个恢复历史画面（同 [presetPlacement]）：源的快照和它引用的快照与这一笔一起写进文档
   BrushStrokePlacement historyRestorePlacement(BrushToolPreset preset, HistoryBrushSource source) => _freshPlacement(
     _presetLocal(preset, effect: HistoryRestoreEffect(source.snapshotId)),
-    key: ('preset', preset.id, source.snapshotId),
+    key: ('preset', preset.id, source),
     prepare: source.writeInto,
   );
 

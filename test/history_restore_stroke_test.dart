@@ -3,7 +3,8 @@
 //   ② 选中的恢复历史画面的快照能用：画进它，不看现在的源；缺失、读不懂：有源新建，没有源不收。
 //   ③ 没有源、没有能画的：落笔不收，不出笔迹、不提交；没有备好的东西。
 //   ④ 历史面板里设源：选中的用的是别的快照时取消选中（点已经设着的那一条也算），局部调整页上不动。
-//   ⑤ 涂抹：第一笔新建时蒙版提示按开关，关着时不临时显示；换源后重新备好；松手后与涂抹中的放法一致。
+//   ⑤ 涂抹：第一笔新建时蒙版提示按开关，关着时不临时显示；换源、源被改写（污点修复的写回，快照的 id 不变）后重新
+//      备好；松手后与涂抹中的放法一致。
 // 真实控件、真实手势、真实 DocumentNotifier；预览区的调度换成只记调用的替身（helpers/fake_viewport.dart）。
 import 'dart:io';
 
@@ -15,6 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
@@ -399,11 +401,38 @@ void main() {
       await tester.pump();
       final b = vp.armed!.placement.key;
       expect(b, isNot(a));
-      expect(b, ('preset', BrushToolPreset.historyRestoreId, source()!.snapshotId));
+      expect(b, ('preset', BrushToolPreset.historyRestoreId, source()!));
       c.read(historyPanelProvider.notifier).clearBrushSource();
       await tester.pump();
       await tester.pump();
       expect(vp.armed, isNull);
+    });
+
+    testWithDir('备好之后源被改写了：重新报，这一笔写进文档的是改写后的快照', (tester) async {
+      await open(tester);
+      final spot = RetouchStroke(
+        stroke: Stroke(id: const NodeId('s_spot'), radius: 10, points: StrokePoints.fromVecs(const [Vec2(10, 10), Vec2(20, 10)])),
+        toolId: 'spotHeal',
+        toolVersion: 1,
+        data: SpotHealData.pending,
+      );
+      final start = c.read(documentProvider).index;
+      c.read(documentProvider.notifier).apply((d) => d.appendRetouchStroke(spot));
+      setSource(c.read(documentProvider).index);
+      c.read(historyPanelProvider.notifier).revertTo(start);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      final old = source()!, arms = vp.arms;
+      c.read(historyPanelProvider.notifier).followRewrite((d) => d.withSpotHealOffset(spot.id, const Vec2(30, 0)), const {});
+      await tester.pump();
+      await tester.pump();
+      final now = source()!;
+      expect(now.snapshotId, old.snapshotId);
+      expect(now.snapshot, isNot(old.snapshot));
+      expect(vp.arms, arms + 1);
+      await paint(tester);
+      expect(snapshotOf(doc().locals.single.id), now.snapshotId);
+      expect(doc().snapshots[now.snapshotId], now.snapshot);
     });
   });
 }

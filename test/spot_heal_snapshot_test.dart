@@ -11,7 +11,9 @@
 // ④ 搜回来之前撤销、之后重做：重做回来的那一条历史的快照里也有源点；之后再撤销 / 重做不再搜；
 // ⑤ 用这种快照的历史记录画笔、恢复历史画面：导出带着 pending 快照的文档 ≡ 解析之后的文档的预览（同一 LOD，逐位）；导出前的解析把快照也填上，
 //    两块都用上了快照里修好的那一笔；同一笔在当前修饰层里已经有源点时直接用它、不搜（导出和界面两侧）；
-// ⑥ 快照里带着 pending 笔的文档存盘、再打开 → 自动解析、写回快照、存盘。
+// ⑥ 快照里带着 pending 笔的文档存盘、再打开 → 自动解析、写回快照、存盘；
+// ⑦ 搜回来之前把带着这一笔的历史设成历史画笔的源（这一笔在源的快照里，或者只在它引用的快照里）：源跟着那一条历史
+//    改写，之后用它画不再搜；搜不到时源里也撤掉，不再搜、不再提示。
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -486,6 +488,99 @@ void main() {
       out.pixels.dispose();
     }
   });
+
+  for (final (where, referenced) in [('源的快照里', false), ('源引用的快照里', true)]) {
+    /// 画一笔污点修复，搜回来之前把最后一条历史设成源（[referenced]：那一条里这一笔所在的层换成了历史画笔 [history]
+    /// 的一层，它只在 [history] 引用的快照 h_1 里）。返回放开之前的源
+    HistoryBrushSource drawAndSelect(RetouchStroke spot, RetouchStroke history) {
+      gate = Completer<void>();
+      draw(spot);
+      if (referenced) {
+        docs().apply(
+          (d) => d
+              .withSnapshot(const NodeId('h_1'), _snapOf(d))
+              .copyWith(retouch: RetouchStack(layers: [RetouchLayer(id: const NodeId('r_hist'), strokes: [history])])),
+          labelKeys: const ['historyBrushTitle'],
+        );
+      }
+      c.read(historyPanelProvider.notifier).selectBrushSource(st().index);
+      return c.read(historyPanelProvider).brushSource!;
+    }
+
+    /// 源里（它的快照和引用的）出现 [id] 的各处
+    List<SpotHealData> inSource(String id) {
+      final s = c.read(historyPanelProvider).brushSource!;
+      return [
+        for (final snap in [s.snapshot, ...s.referenced.values.whereType<HistorySnapshot>()])
+          for (final l in snap.retouch.layers)
+            for (final r in l.strokes)
+              if (r is RetouchStroke && r.id == NodeId(id)) r.data as SpotHealData,
+      ];
+    }
+
+    /// 跳回打开时的那一条，用现在的源画一笔历史画笔 [h]
+    Future<void> paintFromStart(List<Vec2> pts, {double radius = 20}) async {
+      docs().jumpTo(0);
+      expect(doc().snapshots, isEmpty);
+      final s = c.read(historyPanelProvider).brushSource!;
+      docs().apply(
+        (d) => s.writeInto(d).appendRetouchStroke(_h1('s_new', pts, s.snapshotId.value, radius: radius)),
+        labelKeys: const ['historyBrushTitle'],
+      );
+      expect(_pendingAnywhere(doc()), isEmpty, reason: '写进文档的快照里没有还没源点的笔');
+      await settle();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(rs().idle, isTrue);
+    }
+
+    test('⑦ 搜回来之前设成源（这一笔在$where）：搜到之后源里也有源点，标记跟着那一条，用它画不再搜', () async {
+      await open('a.jpg');
+      final before = drawAndSelect(
+        _spot('s_1', const [Vec2(240, 180), Vec2(252, 186)]),
+        _h1('s_h1a', const [Vec2(238, 179), Vec2(254, 187)], 'h_1'),
+      );
+      expect(inSource('s_1').map((d) => d.isPending), [true]);
+      final entry = st().index;
+      gate!.complete();
+      await until(() => _pendingAnywhere(doc()).isEmpty, what: '写回');
+      await settle();
+      final o = searched.single.$2!;
+      expect(inSource('s_1').map((d) => d.offset), [o], reason: '源里那一笔有同一个源点');
+      final now = c.read(historyPanelProvider).brushSource!;
+      expect(now.snapshotId, before.snapshotId);
+      expect(now.entryId, st().history[entry].id, reason: '指着那一条现在的 id');
+      c.read(historyPanelProvider.notifier).selectBrushSource(entry);
+      expect(identical(c.read(historyPanelProvider).brushSource, now), isTrue, reason: '再选同一条：还是这个源');
+      await paintFromStart(const [Vec2(238, 179), Vec2(254, 187)]);
+      expect(searched, hasLength(1), reason: '不再搜');
+      expect(notices, isEmpty);
+    });
+
+    test('⑦ 搜回来之前设成源（这一笔在$where）：搜不到时源里也撤掉，标记指到留下的那一条，用它画不再搜、不再提示', () async {
+      SourceProbe.debugOverride = (_) async => sourceOf(64, 48);
+      c.read(_gridProvider.notifier).set(sourceOf(64, 48));
+      await open('tiny.jpg', img: small);
+      final before = drawAndSelect(
+        _spot('s_1', const [Vec2(10, 24), Vec2(54, 24)], radius: 14),
+        _h1('s_h1a', const [Vec2(30, 24)], 'h_1', radius: 8),
+      );
+      expect(inSource('s_1').map((d) => d.isPending), [true]);
+      final entries = st().history.length;
+      gate!.complete();
+      await until(() => searched.isNotEmpty, what: '搜索回来');
+      expect(searched.single.$2, isNull);
+      await settle();
+      expect(st().history.length, lessThan(entries), reason: '前提：画这一笔的那一条被去掉了');
+      expect(inSource('s_1'), isEmpty);
+      final now = c.read(historyPanelProvider).brushSource!;
+      expect(now.snapshotId, before.snapshotId);
+      expect(now.entryId, st().history.last.id, reason: '指着那一条现在的 id（被去掉了的话是前面内容相同的那一条）');
+      expect(now.snapshot.retouch, st().history.last.doc.retouch);
+      await paintFromStart(const [Vec2(30, 24)], radius: 8);
+      expect(searched, hasLength(1), reason: '不再搜');
+      expect(notices, [EditNoticeKind.spotHealNoSource], reason: '一共提示一次');
+    });
+  }
 
   test('⑤ 补：导出前的解析——同一笔在当前修饰层里已经有源点、快照里还是 pending：直接用那个源点，不搜', () async {
     final src = sourceOf(_w, _h);

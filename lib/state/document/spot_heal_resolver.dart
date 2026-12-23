@@ -247,9 +247,16 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     _queuePump();
   }
 
+  /// 用 [f] 改写当前修饰层、每一条历史和它们的每个快照，历史面板里设着的源跟着改；现在不能改时什么都不做，返回 false
+  bool _rewrite(EditDocument Function(EditDocument d) f) {
+    final moved = <int, int>{};
+    if (!ref.read(documentProvider.notifier).rewriteHistory(f, moved: moved)) return false;
+    ref.read(historyPanelProvider.notifier).followRewrite(f, moved);
+    return true;
+  }
+
   /// 把搜完的结果写进文档（现在能写）。按搜的先后；哪一笔写不进去（文档这时又不能改了）就停在那里
   void _flush() {
-    final docs = ref.read(documentProvider.notifier);
     for (final id in [..._results.keys]) {
       final found = _results[id]!;
       final st = ref.read(documentProvider);
@@ -264,11 +271,10 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
       final offset = doc.spotHealOffsetOf(id) ?? found.offset;
       final bool ok;
       if (offset != null) {
-        // 写进当前修饰层、每一条历史，和它们的每个快照
-        ok = docs.rewriteHistory((d) => d.withSpotHealOffset(id, offset));
+        ok = _rewrite((d) => d.withSpotHealOffset(id, offset));
       } else {
         final layer = _layerAddedWith(st.history, id);
-        ok = docs.rewriteHistory((d) => d.withoutPendingSpotHeal(id, layer: layer));
+        ok = _rewrite((d) => d.withoutPendingSpotHeal(id, layer: layer));
         if (ok) EditNotices.add(EditNoticeKind.spotHealNoSource);
       }
       if (!ok) return;

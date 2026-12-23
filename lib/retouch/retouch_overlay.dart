@@ -367,7 +367,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     final st = ref.watch(retouchToolProvider);
     final zoom = ref.watch(zoomScaleProvider);
     // 修饰工具现在指着哪里（仿制：对齐之后；历史画笔：选了历史源）：预览区趁空闲把实时会话备好
-    ref.watch(historyPanelProvider.select((s) => s.brushSource?.snapshotId));
+    ref.watch(historyPanelProvider.select((s) => s.brushSource));
     // 污点修复没有可备的（不开会话，涂抹中只有笔迹）
     _arm(
       readOnly || widget.tool == RetouchToolKind.spotHeal
@@ -481,7 +481,7 @@ LiveBrushIntent? retouchLiveIntent(ProviderReader read, RetouchToolKind tool, {V
       snap = read(historyPanelProvider).brushSource;
       if (snap == null) return null;
       data = HistoryToolData(snapshotId: snap.snapshotId);
-      key = ('retouch', tool.toolId, snap.snapshotId);
+      key = ('retouch', tool.toolId, snap);
     case RetouchToolKind.spotHeal:
       // 源点松手之后才搜（`SpotHealResolver`）：提交的是没有源点的一笔，涂抹中、搜到之前画面上是它的笔迹
       data = SpotHealData.pending;

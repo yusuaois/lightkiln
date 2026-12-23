@@ -650,7 +650,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     final maskVisible = ref.watch(maskOverlayVisibleProvider);
     // 这一笔落在哪个组件上跟着选中的组件走，恢复历史画面新建时跟着历史源走（备好的实时会话要跟着换）
     ref.watch(selectedComponentIdProvider);
-    ref.watch(historyPanelProvider.select((s) => s.brushSource?.snapshotId));
+    ref.watch(historyPanelProvider.select((s) => s.brushSource));
     final selectedHasBrush = selected != null &&
         (selected.components.any((c) => c is BrushComponent) ||
             selected.components.isEmpty);

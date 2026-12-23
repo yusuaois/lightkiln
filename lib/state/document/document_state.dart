@@ -326,8 +326,9 @@ class DocumentNotifier extends Notifier<DocumentState> {
   ///
   /// 事务开着、只读、没有文档时什么都不改，返回 false：**调用方要留着结果，等能改的时候再来**（事务结束、
   /// 只读解除时这里的状态会变）。以前的 `amend` 在这两种情况下静默地什么都不做，污点修复的源点就丢了。
-  /// 能改时返回 true（哪一条都没有变也是 true）
-  bool rewriteHistory(EditDocument Function(EditDocument doc) f) {
+  /// 能改时返回 true（哪一条都没有变也是 true）。[moved]：改过的条目的旧 id → 现在的 id 记在这里（去掉的那一条是它
+  /// 前面那一条的）
+  bool rewriteHistory(EditDocument Function(EditDocument doc) f, {Map<int, int>? moved}) {
     final path = state.path, cur = state.doc;
     if (path == null || cur == null || state.readOnly || state.inTransaction) return false;
     final old = state.history;
@@ -345,6 +346,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
         if (next.isEmpty || !_sameContent(next.last.doc, d)) {
           next.add(DocHistoryEntry(id: _entryCounter++, doc: d, labelKeys: e.labelKeys, time: e.time));
         }
+        moved?[e.id] = next.last.id;
       }
       if (i == state.index) index = next.length - 1;
     }

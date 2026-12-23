@@ -9,7 +9,7 @@
 //    重新取样又不报（修复与仿制共用取样：同样不报）；历史画笔选了历史源就报；overlay 卸载时收回；
 // ③ 历史画笔：第一次用这个源时放法把快照一起写进文档（与涂抹中每帧的画面同一份文档）；源快照引用的快照（从那条
 //    历史的文档里传递地找）一起写进去：跳回去之后选后面一条作源时，源快照里的历史画笔也能用；撤销一次连笔带快照
-//    一起撤掉；当前文档里已有的同 id 快照不换；
+//    一起撤掉；当前文档里已有的同 id 快照不换；备好之后源被改写了（污点修复的写回）就重新报，这一笔写进文档的是改写后的；
 // ④ 修复（7c 第二个会话）也走实时会话，只是结果不逐帧（放法之外带着 `lags` 和估的外圈 `retouchReach`）；
 //    对齐之后提前报。污点修复（第三个会话）同样逐点交给预览区，但只出笔迹（`traceOnly`），提交没有源点的一笔；
 // ⑤ 放弃（认定之前第二根手指、指针取消）→ liveCancel，不提交；画到一半被卸载 / 换了工具 → 认定了的照样
@@ -299,8 +299,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(vp.armed, isNotNull);
-    final snapId = c.read(historyPanelProvider).brushSource!.snapshotId;
-    expect(vp.armed!.placement.key, ('retouch', 'history', snapId));
+    expect(vp.armed!.placement.key, ('retouch', 'history', c.read(historyPanelProvider).brushSource));
 
     // 卸载：收回
     tool.value = null;
@@ -381,6 +380,44 @@ void main() {
     c.read(documentProvider.notifier).undo();
     expect(doc().snapshots, isEmpty);
     expect(doc().retouchStrokes, isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWithDir('③d 历史画笔：备好之后源被改写了（快照的 id 不变）：重新报，这一笔写进文档的是改写后的快照', (tester) async {
+    await open(tester);
+    final spot = RetouchStroke(
+      stroke: Stroke(id: const NodeId('s_spot'), radius: 10, points: StrokePoints.fromVecs(const [Vec2(10, 10), Vec2(20, 10)])),
+      toolId: 'spotHeal',
+      toolVersion: 1,
+      data: SpotHealData.pending,
+    );
+    final start = c.read(documentProvider).index;
+    c.read(documentProvider.notifier).apply((d) => d.appendRetouchStroke(spot));
+    c.read(historyPanelProvider.notifier).selectBrushSource(c.read(documentProvider).index);
+    c.read(historyPanelProvider.notifier).revertTo(start);
+    final source = c.read(historyPanelProvider).brushSource!;
+    final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.history);
+    await tester.pumpWidget(_host(c, tool));
+    await tester.pump();
+    final arms = vp.arms;
+    c.read(historyPanelProvider.notifier).followRewrite((d) => d.withSpotHealOffset(spot.id, const Vec2(30, 0)), const {});
+    await tester.pump();
+    await tester.pump();
+    final now = c.read(historyPanelProvider).brushSource!;
+    expect(now.snapshotId, source.snapshotId);
+    expect(now.snapshot, isNot(source.snapshot));
+    expect(vp.arms, arms + 1);
+    final g = await begin(tester);
+    await g.up();
+    await tester.pump();
+    expect(doc().snapshots[source.snapshotId], now.snapshot);
+    // 没有改到源的改写：不重新报
+    final after = vp.arms;
+    c.read(historyPanelProvider.notifier).followRewrite((d) => d.withSpotHealOffset(spot.id, const Vec2(9, 0)), const {});
+    await tester.pump();
+    await tester.pump();
+    expect(identical(c.read(historyPanelProvider).brushSource, now), isTrue);
+    expect(vp.arms, after);
     await tester.pump(const Duration(seconds: 1));
   });
 

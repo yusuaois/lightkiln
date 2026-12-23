@@ -12,7 +12,8 @@ import '../providers.dart';
 /// 5c 起 app 不再写它：历史画笔（H1）的源是文档里的快照（[HistoryPanelNotifier.brushSource]）
 final historyBrushSnapshot = ValueNotifier<ui.Image?>(null);
 
-/// 历史记录画笔和恢复历史画面共用的源：某条历史生成的快照（develop + 修饰层 + 局部调整，不含几何）
+/// 历史记录画笔和恢复历史画面共用的源：某条历史生成的快照（develop + 修饰层 + 局部调整，不含几何）。按对象认：内容
+/// 改写过（[HistoryPanelNotifier.followRewrite]，`snapshotId` 不变）就是另一个源，备好的实时会话要重新备
 @immutable
 class HistoryBrushSource {
   /// 来自哪条历史（[DocHistoryEntry.id]）
@@ -90,6 +91,25 @@ class HistoryPanelNotifier extends Notifier<HistoryPanelState> {
     final source = HistoryBrushSource(entry.id, NodeId.generate(NodeId.snapshot), taken(at), referenced: referenced);
     state = HistoryPanelState(brushSource: source);
     _deselectOther(source.snapshotId);
+  }
+
+  /// 历史刚用 [f] 不进历史地改写过（`DocumentNotifier.rewriteHistory`，[moved] 是它给的）：源是其中一条的拷贝，内容
+  /// 照样改写，指着那一条现在的 id。`snapshotId` 不变；内容和 id 都没变时源还是原来的对象
+  void followRewrite(EditDocument Function(EditDocument d) f, Map<int, int> moved) {
+    final s = state.brushSource, doc = ref.read(documentProvider).doc;
+    if (s == null || doc == null) return;
+    final held = EditDocument(source: doc.source, snapshots: {s.snapshotId: s.snapshot, ...s.referenced});
+    final next = f(held);
+    final entryId = moved[s.entryId] ?? s.entryId;
+    if (identical(next, held) && entryId == s.entryId) return;
+    state = HistoryPanelState(
+      brushSource: HistoryBrushSource(
+        entryId,
+        s.snapshotId,
+        next.snapshots[s.snapshotId]! as HistorySnapshot,
+        referenced: {for (final id in s.referenced.keys) id: next.snapshots[id]!},
+      ),
+    );
   }
 
   void _deselectOther(NodeId source) {
