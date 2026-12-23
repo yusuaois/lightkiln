@@ -230,6 +230,10 @@ final bool _panOnly = (_cfg['panOnly'] as bool?) ?? false;
 /// 原场景前让画笔工具指着局部调整：`"on"` / `"off"`（蒙版提示开 / 关），null = 不（7b 第四段）
 final String? _armLocal = _cfg['armLocal'] as String?;
 
+/// 原场景前在文档最后加一个局部调整，圆形蒙版占一成：`"restore"` 恢复历史画面（快照的调色和降噪都不同）、
+/// `"exposure"` 同样蒙版的曝光，null = 不加
+final String? _withLocal = _cfg['withLocal'] as String?;
+
 List<RetouchItem> _heal40Strokes(int sw, int sh) {
   final r = SyntheticRng(77);
   final out = <RetouchItem>[];
@@ -1450,6 +1454,19 @@ Future<void> runFor(String label) async {
     return;
   }
   final skip = _skip.split(',').where((e) => e.isNotEmpty).toSet();
+  if (_withLocal != null && label != 'empty') {
+    final g = _gen;
+    final cur = c.read(documentProvider).doc!;
+    c.read(documentProvider.notifier).applyLoaded(switch (_withLocal) {
+      'restore' => withHistoryRestore(cur, syntheticSnapshot(cur, SyntheticSnapshotKind.b, 0), 'h_perf', cover: 0.1),
+      'exposure' => withExposureLocal(cur, 0.5, 'perf', cover: 0.1),
+      _ => throw ArgumentError.value(_withLocal, 'withLocal'),
+    });
+    await nextPreview(g);
+    await sleep(3000);
+    out({'n': label, 'event': 'withLocal', 'withLocal': _withLocal,
+      'locals': c.read(documentProvider).doc?.locals.length, ...?cacheStats(c)});
+  }
   // 7b 第四段：原场景前先让画笔工具指着第一个带画笔的局部调整（`"armLocal": "on"` 蒙版提示开、`"off"` 关），
   // 量画笔工具指着时缓存里留着的覆盖率对平移回看、撤销、滑块拖回来的影响
   if (_armLocal != null && label != 'empty') {
