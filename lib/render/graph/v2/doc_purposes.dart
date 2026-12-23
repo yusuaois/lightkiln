@@ -4,7 +4,7 @@ import '../../../core/document/document.dart';
 import '../../../core/geometry/geometry_chain.dart';
 import 'doc_graph.dart';
 
-/// 新管线的用途（§3.1.6 用途表）。阶段 5b 只有测试和黄金样本对比在用；5c 合并进 `Purpose`
+/// 渲染的用途（§3.1.6 用途表）：只决定从图的哪里取（tap）和用哪一层（LOD），算法不分用途
 enum DocPurpose {
   viewport,
   export,

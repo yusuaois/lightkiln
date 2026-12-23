@@ -49,8 +49,9 @@ enum CachePriority {
   transient,
 
   /// 不在画的画笔组件的覆盖率：蒙版算出来之后它只是「以后也许接着画」的底，又占得多（整图预览的一张就是一整层）。
-  /// 正在画的那个组件的在 [pinned]。源图的区域里不是最近用的那些、快照子图放的那些也在这一级
-  /// （[TileCache.sourceRegionShare]）：重新上传很便宜
+  /// 正在画的那个组件的在 [pinned]。源图的区域里不是最近用的那些也在这一级（[TileCache.sourceRegionShare]）：重新
+  /// 上传很便宜。恢复历史画面的快照子图放的中间结果（源图的区域、降噪块、补丁、膜、`warp` 结果）也在这一级：不都
+  /// 便宜，但快照的画面在缓存里时用不上它们
   bulk,
 
   /// 预加载（源图细一层的层级 `DocRenderExecutor.prewarmFinerLevel`；视口外一圈的 tile，

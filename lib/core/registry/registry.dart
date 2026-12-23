@@ -1,5 +1,6 @@
 /// 扩展点注册表（§3.1.5、§3.5.2）：局部参数、蒙版组件类型、局部效果类型、画笔预设、
-/// 修饰工具插件。阶段 5a 只登记数据侧（类型 id、版本、编解码）；渲染节点、shader、UI 在 5b 起加
+/// 修饰工具插件。这里只有数据侧（类型 id、版本、编解码）；渲染节点和 shader 在 `lib/render/graph/v2/`、
+/// `lib/retouch/retouch_runtime.dart`
 library;
 
 export 'brush_presets.dart';

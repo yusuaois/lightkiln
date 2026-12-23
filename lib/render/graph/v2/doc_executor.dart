@@ -459,8 +459,8 @@ class DocRenderExecutor {
   @visibleForTesting
   int debugSnapshotRuns = 0;
 
-  /// 恢复历史画面：快照的子图在多少个矩形上算过它的画面（没有从缓存取到快照的画面；测试用，只增不减）
-  /// 按格子拆开算的，每一块算一个
+  /// 恢复历史画面：快照的子图在多少个矩形上算过它的画面（没有从缓存取到快照的画面，按格子拆开算的每一块算一个；
+  /// 测试用，只增不减）
   @visibleForTesting
   int debugSnapshotRects = 0;
 
@@ -745,9 +745,9 @@ class DocRenderExecutor {
 
   /// 把 [tiles] 的**不随调色变的中间结果**备进缓存（阶段 6 子步骤 h 的收尾）：`warp` 之后的图、各个局部调整的
   /// 蒙版、恢复历史画面读的快照的画面，连同算它们要用的覆盖率、修饰层的补丁、源图的区域。这些已经都在缓存里的
-  /// tile 不动。返回画了几个，
-  /// 和这些 tile 的中间结果在缓存里的键（调用方在别的渲染进行时用 `TileCache.touch` 把它们记成刚用过：它们要等到
-  /// 拖滑块才被取用，这之前每一次修改都往缓存里放东西，不这样它们会慢慢排到最久没用的一头被淘汰）。
+  /// tile 不动。返回画了几个，和这些 tile 的中间结果在缓存里的键（调用方在别的渲染进行时用 `TileCache.touch` 把
+  /// 它们记成刚用过：它们要等到拖滑块才被取用，这之前每一次修改都往缓存里放东西，不这样它们会慢慢排到最久没用的
+  /// 一头被淘汰）。
   /// 没有缓存时什么都不做。
   ///
   /// 拖滑块时 tile 改画粗一层（`ViewportRenderNotifier.dragCoarserTiles`）：那一层的这些东西平时没有人算过，
@@ -2367,8 +2367,9 @@ class _Run {
   /// 要留的是快照的画面那一层，子图的中间结果只在那一层不在缓存里时才用得上。拖动途中的照旧
   CachePriority _tier(CachePriority p) => _outer != null && p == CachePriority.normal ? CachePriority.bulk : p;
 
-  /// 子执行状态不放这个条目（放掉 [image]，返回 true）：预加载（只留最终的 tile）；缓存里已经有同一个键（与当前
-  /// 文档共用的条目）——只记为刚用过，不改它的档，也不改覆盖率区域记在哪个组件下
+  /// 子执行状态不放这个条目（放掉 [image]，返回 true）：预加载时什么都不放（最外层在预加载里仍然存源图的
+  /// 区域、降噪块、补丁、膜，不存 `warp` 之后的图、蒙版、覆盖率）；缓存里已经有同一个键（与当前文档共用的条目）——
+  /// 只记为刚用过，不改它的档，也不改覆盖率区域记在哪个组件下
   bool _subKeepsOut(CacheKind kind, int key, ui.Image image) {
     if (_outer == null) return false;
     final shared = cache!.contains(kind, key);
