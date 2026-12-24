@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/document/document.dart';
@@ -285,10 +284,6 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     return o == null ? null : _view(chain).outputToDisplay(o);
   }
 
-  bool get _altPressed =>
-      HardwareKeyboard.instance.isAltPressed ||
-      HardwareKeyboard.instance.logicalKeysPressed.contains(LogicalKeyboardKey.altLeft);
-
   /// 指针落下（StrokeInputRegion 的 onStart）：取样，或者一笔从落点开始攒点、马上交给预览区。手指的路程没过拖动阈值
   /// 之前是「待定」（见 [_giveUp]）
   void _begin(GeometryChain chain, PointerDownEvent e) {
@@ -296,7 +291,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     final st = ref.read(retouchToolProvider);
     _penCursor.seen(e.kind);
     _downPos = pos;
-    _sampleThis = _samples(st) || widget.tool.needsSource && _altPressed;
+    _sampleThis = _samples(st) || widget.tool.needsSource && ref.read(altHeldProvider);
     if (_sampleThis) {
       setState(() => _cursor = pos);
       return;

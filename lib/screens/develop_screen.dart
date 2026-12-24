@@ -108,7 +108,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   /// 切走窗口之后，正按着的键松开时这里收不到
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) releaseHeldActions(ref);
+    if (state == AppLifecycleState.resumed) return;
+    releaseHeldActions(ref);
+    ref.read(altHeldProvider.notifier).appLeft();
   }
 
   /// 打开对话框、别的页面时同样

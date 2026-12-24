@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/geometry/preview_zoom.dart';
@@ -126,3 +127,36 @@ class PreviewPanHoldNotifier extends Notifier<bool> {
 }
 
 final previewPanHoldProvider = NotifierProvider<PreviewPanHoldNotifier, bool>(PreviewPanHoldNotifier.new);
+
+/// Alt 按着（取样、擦除这些「按住 Alt」的操作都看它）。Ctrl 一起按着的不算：有的键盘上 AltGr 就是 Ctrl + Alt。
+///
+/// 不靠界面上的焦点：对话框开着时按下、松开的也认得。应用离开过之后，松开的那一下可能没有收到：
+/// 再收到 Alt 的按下或重复之前都算松开
+class AltHeldNotifier extends Notifier<bool> {
+  bool _left = false;
+
+  @override
+  bool build() {
+    HardwareKeyboard.instance.addHandler(_onKey);
+    ref.onDispose(() => HardwareKeyboard.instance.removeHandler(_onKey));
+    return _held;
+  }
+
+  bool get _held =>
+      !_left && HardwareKeyboard.instance.isAltPressed && !HardwareKeyboard.instance.isControlPressed;
+
+  bool _onKey(KeyEvent event) {
+    final alt = event.logicalKey == LogicalKeyboardKey.altLeft || event.logicalKey == LogicalKeyboardKey.altRight;
+    if (alt && event is! KeyUpEvent) _left = false;
+    state = _held;
+    return false;
+  }
+
+  /// 应用离开了前台
+  void appLeft() {
+    _left = true;
+    state = false;
+  }
+}
+
+final altHeldProvider = NotifierProvider<AltHeldNotifier, bool>(AltHeldNotifier.new);
