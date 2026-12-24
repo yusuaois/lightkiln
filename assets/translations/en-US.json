@@ -645,6 +645,7 @@
   "keyActPanHold": "Hold to Pan",
   "keyActBrushSmaller": "Smaller Brush",
   "keyActBrushLarger": "Larger Brush",
+  "keyBrushHint": "Add Shift to change hardness. Hold Alt to erase.",
   "zoomFit": "Fit to Window",
   "localComponentLumRangeHint": "Only affects pixels in the selected brightness range",
   "pressureSize": "Pressure controls size",

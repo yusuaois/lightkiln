@@ -645,6 +645,7 @@
   "keyActPanHold": "按住移动画面",
   "keyActBrushSmaller": "画笔变小",
   "keyActBrushLarger": "画笔变大",
+  "keyBrushHint": "加按 Shift 改硬度；按住 Alt 画是擦除",
   "zoomFit": "适应窗口",
   "localComponentLumRangeHint": "只影响选定亮度范围内的像素",
   "pressureSize": "压力控制大小",

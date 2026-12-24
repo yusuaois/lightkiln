@@ -55,12 +55,13 @@ class DevelopHarness {
   /// 列表里的两张照片；开着的是 [a]
   final String a, b;
 
-  /// 摆出开发页。[size] 是窗口的逻辑尺寸，[source] 是照片的尺寸
+  /// 摆出开发页。[size] 是窗口的逻辑尺寸，[source] 是照片的尺寸，[viewport] 是主预览的替身
   static Future<DevelopHarness> pump(
     WidgetTester tester, {
     Size size = const Size(1400, 900),
     SourceInfo source = const SourceInfo(6000, 4000),
     Map<String, Object> prefs = const {},
+    ViewportRenderNotifier Function() viewport = _NoRender.new,
   }) async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false, ...prefs});
     SourceProbe.debugClear();
@@ -98,7 +99,7 @@ class DevelopHarness {
             ),
           ),
         ),
-        viewportRenderProvider.overrideWith(_NoRender.new),
+        viewportRenderProvider.overrideWith(viewport),
         cameraNotifierProvider.overrideWith(_NoCamera.new),
         shaderRegistryProvider.overrideWith((ref) async => ShaderRegistry.of(const {})),
       ],

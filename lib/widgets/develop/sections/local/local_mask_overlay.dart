@@ -324,6 +324,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   /// 手里是画笔，不是智能选区、主体的点选（只在局部调整页上有）
   bool _paints(BrushSettings brush) => widget.presetPlacement != null || brush.mode == BrushMode.paint;
 
+  /// 现在落笔的话是擦除：面板上选了擦除，或者按着 Alt。落笔时定下来，画到一半不变
+  bool _erases(BrushSettings brush) => brush.erase || ref.read(altHeldProvider);
+
   BrushSettings get _brush => ref.read(brushSettingsProvider);
   BrushSettingsNotifier get _brushNotifier => ref.read(brushSettingsProvider.notifier);
 
@@ -586,12 +589,15 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     // 这一笔会落在哪里现在就定；预览区按它出涂抹中的画面
     final intent = _intent(ref.read);
     if (intent == null) return;
+    final brush = ref.read(brushSettingsProvider), erase = _erases(brush);
+    // 要新建一项的擦除：新的一项里没有可擦的，不收
+    if (erase && intent.placement.selectsLocal) return;
     _stroke = StrokeInputSampler(toCanonical: (d) => _toC(chain, d))..add(e);
     _strokeConfirmed = false;
     _strokeChain = chain;
     _strokePath = ref.read(documentProvider).path;
     _strokeId = NodeId.generate(NodeId.stroke);
-    _strokeBrush = ref.read(brushSettingsProvider);
+    _strokeBrush = brush.copyWith(erase: erase);
     _strokePressure = ref.read(pressureOptionsProvider).mappingFor(pen: StrokeInputSampler.isPen(e));
     _strokeZoom = ref.read(zoomScaleProvider);
     _strokeRadius = null;
@@ -699,6 +705,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final selected = selectedId == null ? null : doc.localById(selectedId);
     final brush = ref.watch(brushSettingsProvider);
     final zoomScale = ref.watch(zoomScaleProvider);
+    // 光标上的减号跟着 Alt 的按下、松开（[_erases]）
+    ref.watch(altHeldProvider);
     final presetMode = widget.presetPlacement != null;
     final maskVisible = ref.watch(maskOverlayVisibleProvider);
     // 这一笔落在哪个组件上跟着选中的组件走，恢复历史画面新建时跟着历史源走（备好的实时会话要跟着换）
@@ -766,6 +774,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
             : LocalCursorStyle.brushRing,
         // 主体的排除点：十字中心是红点
         negativePoint: isSubject && brush.samNegative,
+        erases: _stroke != null ? _strokeBrush!.erase : _erases(brush),
         markScale: 1 / zoomScale,
       ),
     );
@@ -912,6 +921,28 @@ void drawBrushRingTicks(Canvas canvas, Offset c, double radius, {double scale = 
   }
 }
 
+/// 这一笔是擦除时光标上的减号的半长（屏幕上的逻辑像素）。圈的半径不到 [kBrushMinusInside] 时放不下，画在圈外右下
+const double kBrushMinusArm = 4, kBrushMinusInside = 8;
+
+/// 擦除的减号：横着一条，黑边白线，与点选十字同样的线。[scale] 与 [drawPointCrosshair] 相同
+void drawBrushMinus(Canvas canvas, BrushTip tip, {double scale = 1}) {
+  var c = tip.at;
+  if (tip.screenRadius(scale) < kBrushMinusInside) {
+    final ring = tip.circle ?? math.max(tip.bounds.width, tip.bounds.height) / 2;
+    c += const Offset(1, 1) * (ring * math.sqrt1_2 + (kBrushMinusArm + kBrushRingTickGap) * scale);
+  }
+  final arm = Offset(kBrushMinusArm * scale, 0);
+  for (final (width, color) in [(2.5, Colors.black54), (1.2, Colors.white)]) {
+    canvas.drawLine(
+      c - arm,
+      c + arm,
+      Paint()
+        ..color = color
+        ..strokeWidth = width * scale,
+    );
+  }
+}
+
 /// 局部调整 overlay 的画面：渐变手柄、光标（字段公开给测试看）。涂抹中的笔迹不在这里（阶段 7b：画面上是真实的
 /// 效果）；蒙版提示也不在这里（7d：预览的 `MaskHintLayer` 画视口渲染的那几张）
 class LocalMaskOverlayPainter extends CustomPainter {
@@ -932,6 +963,9 @@ class LocalMaskOverlayPainter extends CustomPainter {
   /// 十字中心画成红点（主体的排除点）
   final bool negativePoint;
 
+  /// 这一笔（正在画的，或者现在落笔的话）是擦除：圈上加一个减号
+  final bool erases;
+
   /// 屏幕上 1 个逻辑像素在 overlay 本地坐标里有多长（= 1 / 缩放）。overlay 在 `InteractiveViewer` 里面：光标圈和
   /// 十字的线宽、十字的臂长、渐变手柄的圆点和连线乘上它，在屏幕上才是固定的大小。[paintRadius] 代表笔的大小，不乘。
   /// 手柄的命中半径不在这里（[LocalMaskOverlay.kHandleHitTouch] / [LocalMaskOverlay.kHandleHitPointer]，同样是屏幕上的大小）
@@ -948,6 +982,7 @@ class LocalMaskOverlayPainter extends CustomPainter {
     required this.cursor,
     required this.cursorStyle,
     this.negativePoint = false,
+    this.erases = false,
     this.markScale = 1,
   });
 
@@ -1014,6 +1049,7 @@ class LocalMaskOverlayPainter extends CustomPainter {
           if (t.screenRadius(markScale) < kBrushRingTickBelow) {
             drawBrushRingTicks(canvas, t.at, t.circle ?? math.max(t.bounds.width, t.bounds.height) / 2, scale: markScale);
           }
+          if (erases) drawBrushMinus(canvas, t, scale: markScale);
         case LocalCursorStyle.crosshair:
           drawPointCrosshair(canvas, cur, negativePoint ? Colors.redAccent : primary, scale: markScale);
       }

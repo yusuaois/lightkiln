@@ -4,12 +4,15 @@ import 'dart:convert';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
+import 'package:e4pix/screens/keybinding_settings_screen.dart';
 import 'package:e4pix/state/providers.dart';
 
 import '../helpers/develop_harness.dart';
@@ -355,6 +358,20 @@ void main() {
     expect(await press(h, LogicalKeyboardKey.digit0, held: [_ctrl, _altRight], character: '0'), isFalse);
     expect(h.c.read(activeShotProvider)?.rating, 3);
     await h.settle();
+  });
+
+  testWidgets('设置页的画笔一组：两个键和下面的说明', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(900, 4000);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(const ProviderScope(child: MaterialApp(home: KeybindingSettingsScreen())));
+    await tester.pump();
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(top('画笔'), lessThan(top('加按 Shift 改硬度；按住 Alt 画是擦除')));
+    expect(top('加按 Shift 改硬度；按住 Alt 画是擦除'), lessThan(top('画笔变小')));
+    for (final (label, key) in [('画笔变小', '['), ('画笔变大', ']')]) {
+      expect(find.descendant(of: find.widgetWithText(ListTile, label), matching: find.text(key)), findsOneWidget);
+    }
   });
 
   testWidgets('在文字框里打字：方括号是文字框的', (tester) async {

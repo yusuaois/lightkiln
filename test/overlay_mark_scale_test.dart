@@ -321,4 +321,67 @@ void main() {
     // 画笔工具还指着这一项：缩放变了之后预览区隔 100 ms 重新备实时会话（没有图，什么都不做）。让那个定时器走完
     await tester.pump(const Duration(milliseconds: 150));
   });
+
+  testWidgets('⑤ 局部画笔选着擦除：圈的正中有减号，圈放不下时在圈外右下；屏幕上的大小不随缩放变', (tester) async {
+    const localId = NodeId('l_minus');
+    await open(
+      tester,
+      EditDocument(
+        source: _grid,
+        locals: [
+          LocalAdjustment(
+            id: localId,
+            components: const [BrushComponent(id: NodeId('c_brush'))],
+            effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+          ),
+        ],
+      ),
+    );
+    c.read(selectedLocalIdProvider.notifier).set(localId);
+    c.read(maskOverlayVisibleProvider.notifier).set(false);
+    final brush = c.read(brushSettingsProvider.notifier)..setHardness(1);
+    await tester.pumpWidget(host(const LocalMaskOverlay(imageDisplaySize: _size)));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(10, 10));
+    addTearDown(mouse.removePointer);
+    const cursor = Offset(200, 220);
+
+    Future<_Shot> shot(double radius, double zoom, {required bool erase}) async {
+      c.read(zoomScaleProvider.notifier).set(zoom);
+      brush
+        ..setRadius(radius)
+        ..setErase(erase);
+      await mouse.moveTo(cursor + const Offset(1, 0));
+      await mouse.moveTo(cursor);
+      await tester.pump();
+      return _shoot(tester, painterOf(tester, LocalMaskOverlay), zoom, cursor);
+    }
+
+    // 半长 4、黑边 2.5（54%）上面白线 1.2 → 竖着量 1.2 + 1.3 × 0.54 ≈ 1.9；横着量线上的不透明度 0.8 上下
+    const arm = kBrushMinusArm;
+    final shots = [for (final zoom in [1.0, 8.0]) await shot(_brushRadius, zoom, erase: true)];
+    double long(_Shot s, int dx, int dy) => s.rowSum(_half + dy, _half + dx - 10, _half + dx + 10);
+    double thick(_Shot s, int dx, int dy) => s.colSum(_half + dx + 2, _half + dy - 8, _half + dy + 8);
+    expectSame('减号的长', long(shots[0], 0, 0), long(shots[1], 0, 0), 2 * arm * 0.82, tol: 0.9);
+    expectSame('减号的粗', thick(shots[0], 0, 0), thick(shots[1], 0, 0), 1.9, tol: 0.4);
+    expect(shots[0].colSum(_half + arm.toInt() + 2, _half - 10, _half + 10), closeTo(0, 0.05), reason: '只有这么长');
+    for (final zoom in [1.0, 8.0]) {
+      final s = await shot(_brushRadius, zoom, erase: false);
+      expect(long(s, 0, 0), closeTo(0, 0.05), reason: '不是擦除：没有减号');
+    }
+
+    // 圈的半径 2、5 px：正中没有，右下有；不碰圈，也不碰四条短线
+    for (final r in [2.0, 5.0]) {
+      final at = (r * 0.7071 + arm + 3).round();
+      final small = [for (final zoom in [1.0, 8.0]) await shot(r / 400, zoom, erase: true)];
+      final plain = await shot(r / 400, 1, erase: false);
+      for (final s in small) {
+        expect(thick(s, at, at), closeTo(1.9, 0.5), reason: '半径 $r px：右下');
+        expect(s.colSum(_half, _half - 1, _half + 1), closeTo(plain.colSum(_half, _half - 1, _half + 1), 0.1));
+        expect(s.rowSum(_half, _half, _half + 12), closeTo(plain.rowSum(_half, _half, _half + 12), 0.4), reason: '右边没有变');
+      }
+      expect(thick(plain, at, at), closeTo(0, 0.05));
+    }
+    await tester.pump(const Duration(milliseconds: 150));
+  });
 }

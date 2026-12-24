@@ -32,6 +32,9 @@ class KeybindingSettingsScreen extends ConsumerWidget {
     'brush': [AppAction.brushSmaller, AppAction.brushLarger],
   };
 
+  /// 标题下面的说明：不能改绑的那几样
+  static const _hints = {'brush': 'keyBrushHint'};
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final st = ref.watch(keybindingServiceProvider);
@@ -91,6 +94,11 @@ class KeybindingSettingsScreen extends ConsumerWidget {
               style: AppTypography.title.copyWith(color: AppColors.text),
             ),
           ),
+          if (_hints[entry.key] case final hint?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Text(tr(hint), style: AppTypography.label.copyWith(color: AppColors.text3)),
+            ),
           for (final action in entry.value)
             ListTile(
               dense: true,
