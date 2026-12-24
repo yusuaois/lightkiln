@@ -21,6 +21,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/preview_zoom.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
@@ -232,7 +233,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWithDir('视口大小变了（进出全屏）：倍率不变，视口正中仍是画面上的同一点，不出界', (tester) async {
+  testWithDir('视口大小变了（进出全屏）：画面在屏幕上的大小不变，视口正中仍是画面上的同一点，不出界', (tester) async {
     tester.view.physicalSize = const Size(1200, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -250,7 +251,7 @@ void main() {
     );
     await tester.pump();
     final big = controller(tester);
-    expect(big.getMaxScaleOnAxis(), closeTo(3, 1e-6));
+    expect(big.getMaxScaleOnAxis(), closeTo(1.5, 1e-6), reason: '适应窗口的画面大了一倍，倍数是原来的一半');
     final atBig = centerOnImage(big, bigViewport, bigDisplay);
     expect(atBig.dx, closeTo(at.dx, 1e-6));
     expect(atBig.dy, closeTo(at.dy, 1e-6));
@@ -268,6 +269,8 @@ void main() {
   });
 
   test('换到另一个视口：平移收在边界之内（放大后的内容盖住视口）', () {
+    PreviewFrame frame(Size viewport, Size display) => PreviewFrame(viewport: viewport, display: display, dpr: 3);
+    final from = frame(_viewport, _display);
     // 小视口里平移到最右下角
     const s = 4.0;
     final m = Matrix4.identity()
@@ -278,27 +281,16 @@ void main() {
       (const Size(300, 700), const Size(300, 225)),
       (const Size(400, 400), const Size(400, 300)),
     ]) {
-      final r = PreviewZoomView.refit(
-        m,
-        fromViewport: _viewport,
-        fromDisplay: _display,
-        viewport: viewport,
-        display: display,
-      );
-      expect(r.getMaxScaleOnAxis(), closeTo(s, 1e-9));
+      final r = frame(viewport, display).refit(m, from);
+      final z = r.getMaxScaleOnAxis();
+      expect(z * display.width, closeTo(s * _display.width, 1e-9), reason: '画面在屏幕上的大小不变');
       final t = r.getTranslation();
-      expect(t.x, inInclusiveRange(-(s - 1) * viewport.width - 1e-9, 0), reason: '$viewport');
-      expect(t.y, inInclusiveRange(-(s - 1) * viewport.height - 1e-9, 0), reason: '$viewport');
+      expect(t.x, inInclusiveRange(-(z - 1) * viewport.width - 1e-9, 0), reason: '$viewport');
+      expect(t.y, inInclusiveRange(-(z - 1) * viewport.height - 1e-9, 0), reason: '$viewport');
     }
     // 没有放大：就是适应窗口
     expect(
-      PreviewZoomView.refit(
-        Matrix4.identity(),
-        fromViewport: _viewport,
-        fromDisplay: _display,
-        viewport: const Size(900, 500),
-        display: const Size(666, 500),
-      ),
+      frame(const Size(900, 500), const Size(666, 500)).refit(Matrix4.identity(), from),
       Matrix4.identity(),
     );
   });

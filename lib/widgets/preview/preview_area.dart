@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/raw_formats.dart';
 import '../../core/geometry/geometry_chain.dart';
+import '../../core/geometry/preview_zoom.dart';
 import '../../core/geometry/vec.dart';
 import '../../core/geometry/view_transform.dart';
 import '../../core/document/document.dart';
@@ -323,6 +324,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
           viewKey: ('view', state.path, out.width, out.height),
           enableHiResTiles: true,
           viewportSize: constraints.biggest,
+          outputSize: out,
         );
       },
     );
@@ -449,6 +451,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     bool enableHiResTiles = false,
     bool zoomEnabled = true,
     Size? viewportSize,
+    Size? outputSize,
   }) {
     // 高清瓦片层：底图之上、画笔 overlay 之下
     if (enableHiResTiles && viewportSize != null) {
@@ -525,6 +528,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       onTapNoZoom: () => ref.read(fullscreenPreviewProvider.notifier).set(true),
       viewKey: viewKey,
       displaySize: displaySize,
+      outputSize: outputSize,
       zoomEnabled: zoomEnabled,
       child: Center(
         child: SizedBox.fromSize(size: displaySize, child: contentChild),
@@ -783,8 +787,11 @@ final _toolOverlayProvider = Provider<_ToolOverlay?>((ref) {
 /// 新的控制器不能自顾自从适应窗口开始而把上一个控件发布的值留在 provider 里（阶段 6 审查的收尾，第 2 项：
 /// 放大后换图，屏幕是适应窗口、provider 还是 3×）。规则：
 /// - **同一个画面**（[viewKey]：同一张照片、同样的输出尺寸）之内的重建——PPG → AHD 换图、开关取色器 / 全屏、
-///   进出对比 / 水印预览——保留缩放和平移：从 provider 里接着用（视口大小变了时换算，[refit]）；
-/// - **换了画面**（换照片、提交裁剪之后输出尺寸变了、进出裁剪编辑）：复位成适应窗口，并把新值发布出去。
+///   进出对比 / 水印预览——保留缩放和平移：从 provider 里接着用；
+/// - **换了画面**（换照片、提交裁剪之后输出尺寸变了、进出裁剪编辑）：复位成适应窗口，并把新值发布出去；
+/// - **预览区变了**（大小、屏幕的缩放比例）：画面在屏幕上的大小不变，正中仍是同一点（[PreviewFrame.refit]）。
+///
+/// 停在 1:1 的整数倍时平移取整，画面的原点落在整的物理像素上（[PreviewFrame.align]）：拖动、预览区的变化停下之后做
 class PreviewZoomView extends ConsumerStatefulWidget {
   final Widget child;
   final VoidCallback onTapNoZoom; // 未缩放时单击 → 全屏
@@ -795,6 +802,9 @@ class PreviewZoomView extends ConsumerStatefulWidget {
   /// 画面按 BoxFit.contain 摆在视口里的显示尺寸（[child] 把它居中）
   final Size displaySize;
 
+  /// 输出的像素尺寸：1:1、上限按它算；null 时没有百分比
+  final Size? outputSize;
+
   /// 能不能缩放、平移（裁剪编辑不能）
   final bool zoomEnabled;
 
@@ -804,60 +814,130 @@ class PreviewZoomView extends ConsumerStatefulWidget {
     required this.onTapNoZoom,
     required this.viewKey,
     required this.displaySize,
+    this.outputSize,
     this.zoomEnabled = true,
   });
-
-  /// 把在另一个视口里定的变换 [m] 换到这个视口：倍率不变，视口正中仍是画面上的同一点，然后把平移收进
-  /// 边界（放大后的内容要盖住视口：InteractiveViewer 的 child 与视口一样大，平移在 [−(s − 1)·视口, 0] 里）。
-  /// 没有放大时就是适应窗口
-  @visibleForTesting
-  static Matrix4 refit(
-    Matrix4 m, {
-    required Size fromViewport,
-    required Size fromDisplay,
-    required Size viewport,
-    required Size display,
-  }) {
-    final s = m.getMaxScaleOnAxis();
-    if (s <= 1 + 1e-6) return Matrix4.identity();
-    if (fromViewport == viewport && fromDisplay == display) return m.clone();
-    final t = m.getTranslation();
-    double axis(double t0, double v0, double d0, double v1, double d1) {
-      // 视口正中看到的是画面上的哪一点（0..1，相对显示的画面；画面在 child 里居中）
-      final n = d0 <= 0 ? 0.5 : ((v0 / 2 - t0) / s - (v0 - d0) / 2) / d0;
-      final t1 = v1 / 2 - s * ((v1 - d1) / 2 + n * d1);
-      return t1.clamp(-(s - 1) * v1, 0.0);
-    }
-
-    return Matrix4.identity()
-      ..translateByDouble(
-        axis(t.x, fromViewport.width, fromDisplay.width, viewport.width, display.width),
-        axis(t.y, fromViewport.height, fromDisplay.height, viewport.height, display.height),
-        0,
-        1,
-      )
-      ..scaleByDouble(s, s, 1, 1);
-  }
 
   @override
   ConsumerState<PreviewZoomView> createState() => _PreviewZoomViewState();
 }
 
-class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsBindingObserver {
+class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final _tc = TransformationController();
-  static const _min = 1.0;
-  static const _max = 8.0;
 
-  /// 上一次布局时视口的大小
-  Size? _viewport;
+  /// 上一次布局时的预览区
+  PreviewFrame? _frame;
 
   /// 控制器已经按 [PreviewZoomView.viewKey] 定过初值（接着用，或者复位）。[viewKey] 变了就重新定
   bool _adopted = false;
+
+  /// 见 [PreviewViewAnchor.base]
+  Matrix4 _base = Matrix4.identity();
+  PreviewFrame? _baseFrame;
 
   /// 正在 build 里改控制器：不同步发布（build 期间不能改 provider），由 [_adopt] 延后一拍发布
   bool _quiet = false;
 
   double get _scale => _tc.value.getMaxScaleOnAxis();
+
+  // ── 锁住、停下 ──
+  //
+  // 松开拖动之后 InteractiveViewer 还会滑一小段：每帧把平移设成旧的绝对值，从外面停不掉。这时由别处定了变换（换了
+  // 预览区、取整）就锁在那里，把惯性写进来的改回去，到画面停下、或者下一次手势、滚轮开始为止
+
+  Matrix4? _lock;
+
+  /// InteractiveViewer 自己可能还在改变换：从手指、鼠标的手势开始，到抬起之后惯性也停了
+  bool _viewerMoving = false;
+
+  /// 连着这么多帧没有动才算停下（松手后的第一帧惯性还没有走）
+  static const _stillFrames = 3;
+  late final Ticker _settle;
+  int _still = 0;
+  bool _moved = false;
+
+  /// 停下之后，在整数倍时取整一次
+  bool _alignWhenStill = false;
+
+  /// 取整之后要不要当作用户定的（[_base]）：手势停下是，预览区变了不是
+  bool _alignIsUser = false;
+
+  /// 按在预览区里的指针
+  final _down = <int>{};
+
+  void _watchSettle({bool align = false, bool user = false}) {
+    if (align) {
+      _alignWhenStill = true;
+      _alignIsUser = user;
+    }
+    _still = 0;
+    _moved = false;
+    // 还按着的时候不看，抬起时再开始
+    if (_down.isEmpty && !_settle.isActive) _settle.start();
+  }
+
+  void _onSettleFrame(Duration _) {
+    if (_moved) {
+      _moved = false;
+      _still = 0;
+      return;
+    }
+    if (++_still < _stillFrames) return;
+    _settle.stop();
+    _lock = null;
+    final m = _alignWhenStill && !ref.read(renderSchedulerProvider).interacting ? _aligned(_tc.value) : null;
+    _alignWhenStill = false;
+    if (m == null || m == _tc.value) {
+      _viewerMoving = false;
+      return;
+    }
+    // 惯性可能还没有走完（停在边界上）：[_place] 锁住，再等它过去
+    _place(m, user: _alignIsUser);
+    if (_viewerMoving) _watchSettle();
+  }
+
+  /// [m] 在 1:1 的整数倍时取整之后的；别的倍数原样
+  Matrix4 _aligned(Matrix4 m) {
+    final frame = _frame, box = context.findRenderObject();
+    if (frame == null || box is! RenderBox || !box.hasSize || !frame.isWholeRatio(m.getMaxScaleOnAxis())) return m;
+    return frame.align(m, box.localToGlobal(Offset.zero));
+  }
+
+  /// 把变换定在 [m]。[user]：算作用户定的（[_base]）
+  void _place(Matrix4 m, {required bool user}) {
+    _lock = _viewerMoving ? m : null;
+    final base = _base, baseFrame = _baseFrame;
+    _tc.value = m.clone();
+    _base = user ? m : base;
+    _baseFrame = user ? _frame : baseFrame;
+    _publish();
+  }
+
+  void _onPointerDown(PointerDownEvent e) {
+    _down.add(e.pointer);
+    _settle.stop();
+  }
+
+  void _onPointerGone(PointerEvent e) {
+    if (!_down.remove(e.pointer) || _down.isNotEmpty) return;
+    if (_alignWhenStill || _viewerMoving) _watchSettle();
+  }
+
+  void _onInteractionStart(ScaleStartDetails d) {
+    _lock = null;
+    _alignWhenStill = false;
+    // 滚轮不停掉惯性，也没有指针
+    if (d.pointerCount == 0) return;
+    _settle.stop();
+    _viewerMoving = true;
+  }
+
+  void _onInteractionEnd(ScaleEndDetails d) {
+    // 「双击复位」「单击进全屏」看的是放没放大
+    setState(() {});
+    if (_viewerMoving) _watchSettle(align: true, user: true);
+  }
 
   // ── 先落的手掌（触控笔模式、画笔工具激活时）──
   //
@@ -887,6 +967,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsB
   @override
   void initState() {
     super.initState();
+    _settle = createTicker(_onSettleFrame);
     _tc.addListener(_onZoomChanged);
     WidgetsBinding.instance.addObserver(this);
   }
@@ -973,27 +1054,51 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsB
   /// 应用离开（失去焦点、进后台）：还按着的触摸指针可能再也等不到抬起，手掌的状态清掉
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed || (!_palm && _touches.isEmpty)) return;
+    if (state == AppLifecycleState.resumed) return;
+    _down.clear();
+    if (!_palm && _touches.isEmpty) return;
     final wasPalm = _palm;
     _palmReset();
     if (wasPalm && mounted) setState(() {});
   }
 
-  /// 布局时（知道了视口的大小）给控制器定初值：provider 里的变换是这个画面的就接着用，不是就复位
+  /// 布局时（知道了预览区的大小）给控制器定值：provider 里的变换是这个画面的就接着用，预览区变了就换算，不是这个
+  /// 画面的就复位
   void _adopt(Size viewport) {
-    _viewport = viewport;
-    if (_adopted) return;
+    final frame = PreviewFrame(
+      viewport: viewport,
+      display: widget.displaySize,
+      output: widget.outputSize,
+      // 与 ViewportRenderNotifier 选层用的是同一个值
+      dpr: ui.PlatformDispatcher.instance.views.first.devicePixelRatio,
+    );
+    if (_adopted && frame == _frame) return;
     _adopted = true;
+    _frame = frame;
     final anchor = ref.read(viewportTransformProvider.notifier).anchor;
-    final m = anchor != null && anchor.owner == widget.viewKey
-        ? PreviewZoomView.refit(
-            ref.read(viewportTransformProvider),
-            fromViewport: anchor.viewport,
-            fromDisplay: anchor.display,
-            viewport: viewport,
-            display: widget.displaySize,
-          )
-        : Matrix4.identity();
+    final Matrix4 m;
+    _lock = null;
+    if (anchor == null || anchor.owner != widget.viewKey) {
+      _alignWhenStill = false;
+      m = Matrix4.identity();
+      _base = m.clone();
+      _baseFrame = frame;
+    } else {
+      _base = anchor.base;
+      _baseFrame = anchor.baseFrame;
+      if (anchor.frame == frame) {
+        m = ref.read(viewportTransformProvider);
+      } else {
+        m = frame.refit(anchor.base, anchor.baseFrame);
+        // 手指还按着时不锁：下一次移动按画面上的那一点接着拖
+        if (_viewerMoving && _down.isEmpty) _lock = m;
+        if (_palmLock != null) _palmLock = m;
+        if (_beforeTouches != null) _beforeTouches = m.clone();
+        // 取整要知道预览区在屏幕上的位置，布局时还不知道；连着变的时候等它停下
+        _watchSettle(align: true);
+        _moved = true;
+      }
+    }
     if (_tc.value != m) {
       _quiet = true;
       _tc.value = m;
@@ -1005,22 +1110,26 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsB
   }
 
   void _onZoomChanged() {
-    // 手掌停掉平移 / 缩放之后，这一帧重建之前已经交给 InteractiveViewer 的移动还会改变换：改回去
-    final lock = _palmLock;
+    _moved = true;
+    // 手掌停掉平移 / 缩放之后，这一帧重建之前已经交给 InteractiveViewer 的移动还会改变换：改回去。惯性同样（[_lock]）
+    final lock = _palmLock ?? _lock;
     if (lock != null && _tc.value != lock) {
       _tc.value = lock.clone();
       return;
     }
-    if (!_quiet) _publish();
+    if (_quiet) return;
+    _base = _tc.value.clone();
+    _baseFrame = _frame;
+    _publish();
   }
 
   /// 把控制器现在的值发布出去，并记下它是哪一个画面的。值没变时不动 provider（重建之后接着用同一个
   /// 变换时，不让监听的人以为视口变了）
   void _publish() {
     final notifier = ref.read(viewportTransformProvider.notifier);
-    final viewport = _viewport;
-    if (viewport != null) {
-      notifier.anchor = PreviewViewAnchor(widget.viewKey, viewport, widget.displaySize);
+    final frame = _frame, baseFrame = _baseFrame;
+    if (frame != null && baseFrame != null) {
+      notifier.anchor = PreviewViewAnchor(widget.viewKey, frame, _base, baseFrame);
     }
     final scale = _scale;
     if (ref.read(zoomScaleProvider) != scale) ref.read(zoomScaleProvider.notifier).set(scale);
@@ -1039,6 +1148,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsB
     WidgetsBinding.instance.removeObserver(this);
     if (_palmRoute) GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPalmPointer);
     _penQuietTimer?.cancel();
+    _settle.dispose();
     _tc.dispose();
     super.dispose();
   }
@@ -1049,24 +1159,30 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsB
     // 画面上放着会画东西的 overlay 时，单指、鼠标左键不平移（双指缩放照常）；触控笔模式下手指不画，单指照常平移
     final brushTool = ref.watch(_toolOverlayProvider) != null;
     _syncPalmRoute(stylusMode && brushTool);
+    // 换到缩放比例不同的显示器时重算（[_adopt]）
+    MediaQuery.maybeDevicePixelRatioOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         _adopt(constraints.biggest);
-        return GestureDetector(
-          onDoubleTap: _scale > 1.01 ? _reset : null, // 放大状态双击复位
-          // 未放大进全屏；触控笔模式下画笔工具激活时手指单击不进（先落的手掌轻碰一下与单击分不开）
-          onTap: _scale <= 1.01 && !(stylusMode && brushTool) ? widget.onTapNoZoom : null,
-          child: InteractiveViewer(
-            transformationController: _tc,
-            minScale: _min,
-            maxScale: _max,
-            panEnabled: widget.zoomEnabled && !_palm && (stylusMode || !brushTool),
-            scaleEnabled: widget.zoomEnabled && !_palm,
-            clipBehavior: Clip.hardEdge,
-            onInteractionEnd: (_) => setState(() {
-              /* rebuild */
-            }),
-            child: widget.child,
+        return Listener(
+          onPointerDown: _onPointerDown,
+          onPointerUp: _onPointerGone,
+          onPointerCancel: _onPointerGone,
+          child: GestureDetector(
+            onDoubleTap: _scale > kFitZoomTolerance ? _reset : null, // 放大状态双击复位
+            // 未放大进全屏；触控笔模式下画笔工具激活时手指单击不进（先落的手掌轻碰一下与单击分不开）
+            onTap: _scale <= kFitZoomTolerance && !(stylusMode && brushTool) ? widget.onTapNoZoom : null,
+            child: InteractiveViewer(
+              transformationController: _tc,
+              minScale: 1,
+              maxScale: _frame!.maxZoom,
+              panEnabled: widget.zoomEnabled && !_palm && (stylusMode || !brushTool),
+              scaleEnabled: widget.zoomEnabled && !_palm,
+              clipBehavior: Clip.hardEdge,
+              onInteractionStart: _onInteractionStart,
+              onInteractionEnd: _onInteractionEnd,
+              child: widget.child,
+            ),
           ),
         );
       },

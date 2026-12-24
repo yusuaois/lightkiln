@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/geometry/preview_zoom.dart';
+
 /// 用户是否正在拖滑块（也用于渐变手柄、裁剪框）。
 ///
 /// 这个标志从 true 变 false 就是「松手」：`DocumentNotifier` 在那一刻提交事务，直方图、预加载、
@@ -75,13 +77,20 @@ class ViewportTransformNotifier extends Notifier<Matrix4> {
   PreviewViewAnchor? anchor;
 }
 
-/// 预览区的缩放 / 平移属于哪一个画面（[owner]：照片 + 输出尺寸），是在多大的视口、多大的显示尺寸下定的
+/// 预览区的缩放 / 平移属于哪一个画面（[owner]：照片 + 输出尺寸），是在什么样的预览区里定的
 @immutable
 class PreviewViewAnchor {
   final Object owner;
-  final Size viewport;
-  final Size display;
-  const PreviewViewAnchor(this.owner, this.viewport, this.display);
+
+  /// 发布出去的变换所在的预览区
+  final PreviewFrame frame;
+
+  /// 用户最后一次定的变换和那时的预览区。预览区变了以后一律从它换算，不从上一次换算的结果接着算：连着变很多次
+  /// 误差不累加，中途缩到适应窗口、碰到边界，变回来还是原来的
+  final Matrix4 base;
+  final PreviewFrame baseFrame;
+
+  const PreviewViewAnchor(this.owner, this.frame, this.base, this.baseFrame);
 }
 
 final viewportTransformProvider =
