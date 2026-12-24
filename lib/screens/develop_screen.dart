@@ -63,7 +63,7 @@ class DevelopScreen extends ConsumerStatefulWidget {
   ConsumerState<DevelopScreen> createState() => _DevelopScreenState();
 }
 
-class _DevelopScreenState extends ConsumerState<DevelopScreen> {
+class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindingObserver {
   Offset _histogramPosition = const Offset(8, 8);
   bool _immersiveOn = false;
   static const _miniHistogramW = 140.0;
@@ -94,6 +94,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_keepKeysFocused);
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _silentUpdateCheck());
   }
 
@@ -104,8 +105,20 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     if (scope != null && FocusManager.instance.primaryFocus == scope) _keysNode.requestFocus();
   }
 
+  /// 切走窗口之后，正按着的键松开时这里收不到
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) releaseHeldActions(ref);
+  }
+
+  /// 打开对话框、别的页面时同样
+  void _onKeysFocusChange(bool focused) {
+    if (!focused && mounted) releaseHeldActions(ref);
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeListener(_keepKeysFocused);
     _keysNode.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -434,7 +447,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     final isFullscreen = ref.watch(fullscreenPreviewProvider);
     final keys = ref.watch(keybindingServiceProvider);
     _setupListeners(ref);
-    if (isFullscreen) return _buildFullscreen();
+    if (isFullscreen) return _buildFullscreen(keys);
     return _buildScaffold(context, ref, isVertical, keys);
   }
 
@@ -559,6 +572,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
       child: Focus(
         focusNode: _keysNode,
         autofocus: true,
+        onFocusChange: _onKeysFocusChange,
         onKeyEvent: (node, event) => handleDevelopKeyEvent(ref, event, keys),
         child: Scaffold(
           body: SafeArea(
@@ -572,7 +586,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
     );
   }
 
-  Widget _buildFullscreen() {
+  Widget _buildFullscreen(KeybindingState keys) {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
@@ -582,14 +596,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
       child: Focus(
         focusNode: _keysNode,
         autofocus: true,
-        onKeyEvent: (node, event) {
-          if (event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.escape) {
-            ref.read(fullscreenPreviewProvider.notifier).set(false);
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
-        },
+        onFocusChange: _onKeysFocusChange,
+        onKeyEvent: (node, event) => handleFullscreenKeyEvent(ref, event, keys),
         child: Scaffold(
           backgroundColor: Colors.black,
           body: Stack(

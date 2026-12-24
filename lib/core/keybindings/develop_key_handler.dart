@@ -12,6 +12,30 @@ bool isTypingText() {
   return field != null && !field.readOnly;
 }
 
+/// 按住型动作全部放开：松开的事件可能再也收不到的时候（应用离开、焦点去了别的页面）
+void releaseHeldActions(WidgetRef ref) {
+  if (ref.read(compareBypassProvider)) ref.read(compareBypassProvider.notifier).set(false);
+}
+
+/// [key] 是某个正按着的按住型动作的键：放开它。松开在哪里都要处理（文字框里、全屏里、裁剪编辑里），不看别的条件
+bool _releaseHeld(WidgetRef ref, LogicalKeyboardKey key, KeybindingState keys) {
+  if (keys.actionFor(key) == AppAction.compareHold && ref.read(compareBypassProvider)) {
+    ref.read(compareBypassProvider.notifier).set(false);
+    return true;
+  }
+  return false;
+}
+
+/// 全屏预览里的键盘事件：Esc 退出，按住型动作的松开；别的键不认
+KeyEventResult handleFullscreenKeyEvent(WidgetRef ref, KeyEvent event, KeybindingState keys) {
+  if (event is KeyUpEvent && _releaseHeld(ref, event.logicalKey, keys)) return KeyEventResult.handled;
+  if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
+    ref.read(fullscreenPreviewProvider.notifier).set(false);
+    return KeyEventResult.handled;
+  }
+  return KeyEventResult.ignored;
+}
+
 /// 处理 develop 界面的键盘事件，从 [DevelopScreen] 的 build 中调用：
 /// ```dart
 /// Focus(onKeyEvent: (_, e) => handleDevelopKeyEvent(ref, e, keys))
@@ -21,6 +45,8 @@ KeyEventResult handleDevelopKeyEvent(
   KeyEvent event,
   KeybindingState keys,
 ) {
+  if (event is KeyUpEvent && _releaseHeld(ref, event.logicalKey, keys)) return KeyEventResult.handled;
+
   // 在文字框里打字：键都是文字框的（Ctrl + Z 撤销的是打的字）
   if (isTypingText()) return KeyEventResult.ignored;
 
@@ -73,16 +99,11 @@ KeyEventResult _handleAction(
   KeyEvent event,
   bool inCrop,
 ) {
-  // hold：down 设 true、up 设 false
+  // hold：按下时开始，松开见 [_releaseHeld]
   if (action == AppAction.compareHold) {
-    if (event is KeyDownEvent) {
-      ref.read(compareBypassProvider.notifier).set(true);
-      return KeyEventResult.handled;
-    } else if (event is KeyUpEvent) {
-      ref.read(compareBypassProvider.notifier).set(false);
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    ref.read(compareBypassProvider.notifier).set(true);
+    return KeyEventResult.handled;
   }
 
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
