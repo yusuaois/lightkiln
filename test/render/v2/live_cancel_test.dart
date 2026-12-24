@@ -53,6 +53,8 @@ void main() {
   });
   tearDown(() {
     LiveSession.debugSettleAfter = null;
+    LiveSession.debugTipMargin = null;
+    LiveSession.debugWhileDrawing = null;
     LiveSession.debugWaitForCoverage = false;
     DocRenderExecutor.debugStepDelay = null;
     DocRenderExecutor.debugStepTrace = null;
@@ -76,6 +78,7 @@ void main() {
       required bool viaCommit,
       required List<int> delaysMs,
       bool restore = false,
+      bool next = false,
       List<int> subSteps = const [],
     }) async {
       TileLayer.debugTileEdge = 128;
@@ -165,7 +168,15 @@ void main() {
             targets: targets(),
           );
           final Future<void> busy;
-          if (viaCommit) {
+          if (next) {
+            // 出过真实结果之后走出了手上那一块：在后台备下一块
+            await session.prepare(strokePrefix(stroke, 6));
+            (await session.update(strokePrefix(stroke, 6)))?.dispose();
+            expect(session.realShown, isTrue);
+            expect(session.readyForNext(stroke), isFalse);
+            LiveSession.debugWhileDrawing = (_) => Future<void>.delayed(const Duration(milliseconds: 4));
+            busy = session.prepareNext(stroke);
+          } else if (viaCommit) {
             // 还没出过一帧就松手（很快的一点）：commit 里现备、现画
             busy = session.commit(strokeCommitted(strokePrefix(stroke, 40))).then((p) {
               // 放弃之前就晋升完了的：提交后的覆盖率还在后台存回去（一块正在画的会画完、放进缓存）
@@ -236,6 +247,11 @@ void main() {
 
     test('后台备料（prepare）途中 cancel', () async {
       await run(viaCommit: false, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12]);
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('出过真实结果之后备下一块（prepareNext）途中 cancel', () async {
+      LiveSession.debugTipMargin = 0;
+      await run(viaCommit: false, next: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12]);
     }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('松手时还没出过帧（commit 里现备）途中 cancel', () async {

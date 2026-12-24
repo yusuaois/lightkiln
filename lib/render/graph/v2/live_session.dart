@@ -25,6 +25,10 @@ class LiveTarget {
 /// 每帧在图上先接着画它们
 typedef _CovBase = ({ui.Image image, TileRect rect, TileRect valid, List<Stroke> tail});
 
+/// 正在画的一块已提交覆盖率：哪个规范层（frame 的键）、哪个组件（`coverageLineage`）、哪一块；画完（或者没画成）时
+/// `done` 完成
+typedef _DrawingBlock = ({int frame, int lineage, TileRect block, Future<void> done});
+
 /// 一块补丁：输出层里 [rect] 那一块的新内容（[image] 就那么大）
 class _LivePatch {
   final TileRect rect;
@@ -1036,7 +1040,7 @@ final class LiveSession {
     _last = stroke;
     // 笔迹兜底（7b 第四段）：还没出过真实结果，而落笔要用的东西（已提交的覆盖率、各个目标的检查点）没有备好：
     // 不等，交出「没备好」，由画面显示笔迹，调用方在那一帧之后叫 [prepare]。备好之后的那一帧把到目前为止的整笔画一遍。
-    // 出过一次真实结果之后不再回到笔迹
+    // 出过一次真实结果之后走到这里的都等到出来为止：不想等的调用方先问 [readyForNext]
     if (!_realShown && !force && !debugWaitForCoverage && !readyFor(stroke)) {
       _resync = true;
       debugPendingFrames++;
@@ -1142,6 +1146,7 @@ final class LiveSession {
     if (_patches.length >= (debugSettleAfter ?? kSettleAfter)) await _settle();
     if (_closed) return null;
     _stageFrameInputs();
+    _prepareFailed = false;
     return _overlay();
   }
 
@@ -1222,7 +1227,7 @@ final class LiveSession {
   /// 出过笔迹：下一次出真实结果时把到目前为止的整笔画一遍
   bool _resync = false;
 
-  /// 正在备的那一次（[prepare]、[prepareAhead]，或者 [_update] 里现备检查点的那一段）：两次备料不同时做，它们用的是
+  /// 正在备的那一次（[prepare]、[prepareAhead]、[prepareNext]，或者 [_update] 里现备检查点的那一段）：两次备料不同时做，它们用的是
   /// 同一个执行状态
   Future<void>? _preparing;
 
@@ -1233,6 +1238,14 @@ final class LiveSession {
   /// 测试：后台的备料开始之前先等它（让「没备好」的帧可控地多几帧）
   @visibleForTesting
   static Future<void> Function()? debugBeforePrepare;
+
+  /// 测试：[prepareNext] 开始之前先等它（按会话挡：效果的、蒙版提示的分得开）
+  @visibleForTesting
+  static Future<void> Function(LiveSession)? debugBeforePrepareNext;
+
+  /// 测试：现备一块已提交覆盖率时，登记成正在画的之后、画之前先等它（让「正在画」可控地长）
+  @visibleForTesting
+  static Future<void> Function(LiveSession)? debugWhileDrawing;
 
   /// 测试：松手之后把覆盖率存回去之前先等它（让存回去的那一段可控地长）
   @visibleForTesting
@@ -1266,7 +1279,11 @@ final class LiveSession {
     final comp = _baseComp;
     if (_liveNode == null || comp == null || comp.strokes.isEmpty) return true;
     final need = _prepareRegion(stroke);
-    if (need == null) return true;
+    return need == null || _takeCoverage(comp, need);
+  }
+
+  /// 手头的已提交覆盖率包住 [need]；不包住而缓存里有时，这里就取过来。只查表，不光栅化
+  bool _takeCoverage(BrushComponent comp, TileRect need) {
     final have = _baseCov;
     if (have != null && have.valid.contains(need)) return true;
     final got = _cachedCoverage(_base.run, comp, need, behind: _behindNow);
@@ -1279,6 +1296,31 @@ final class LiveSession {
     return true;
   }
 
+  /// 出过真实结果之后（[realShown]）：下一次 [update] 是 [stroke] 的话，不用等备料就算得出来。不成立时调用方不调
+  /// [update]：画面上的结果留着，之后新加的那一段画成笔迹，在后台把那一块备好（[prepareNext]）再接着更新。
+  ///
+  /// 只看这一帧新增的那一段要读的，不是整笔的（[readyFor]）：长的一笔整笔的外包可以是整幅
+  bool readyForNext(Stroke stroke) {
+    if (_closed) return false;
+    if (!affects) return true;
+    final comp = _baseComp;
+    if (_liveNode == null || comp == null || comp.strokes.isEmpty || debugWaitForCoverage) return true;
+    // 备料出过错：让 [update] 现备一次，还出错就从它那里出去
+    if (_prepareFailed && _preparing == null) return true;
+    // 备料做完会换掉手头的覆盖率，[update] 也会等它
+    if (_preparing != null) return false;
+    // 整块的在手上（落笔时备好的笔都是）：不用算这一帧读哪里
+    if (_baseCov?.valid.contains(_covRegion ?? _base.run._covBounds) ?? false) return true;
+    final need = _nextRegion(stroke);
+    return need == null || _takeCoverage(comp, need);
+  }
+
+  /// 下一次 [update] 是 [stroke] 的话要读的那一块已提交覆盖率；null = 不读
+  TileRect? _nextRegion(Stroke stroke) {
+    final dirty = _tracker.peek(stroke);
+    return dirty == null ? null : _regionReadBy(dirty);
+  }
+
   /// 备好之后要在手上的那一块已提交覆盖率（规范层像素网格）：这一笔到目前为止要读的那一块（备的时候外加
   /// [kTipMargin]，[_committedCoverageFor]）。不备各个目标合起来的整块：手机 N = 500 上备整块要 2.9 s，比一笔长，
   /// 连着画时真实结果一笔都出不来（7b 第四段）。null = 这一笔不读
@@ -1287,14 +1329,17 @@ final class LiveSession {
   /// 落在目标边上、笔尖伸到目标外面的一笔要的区域比各个目标合起来读的那一块（[_covRegion]，空闲时备好的就是它）
   /// 还大：会话明明备好了，第一帧却按没备好出笔迹
   TileRect? _prepareRegion(Stroke stroke) {
+    final b = LiveStrokeTracker(_run.canonFrame).advance(stroke);
+    return b == null ? null : _regionReadBy(b);
+  }
+
+  /// 规范层上重画了 [dirty] 的一帧要读的那一块已提交覆盖率（规范层像素网格）；null = 碰不到任何目标
+  TileRect? _regionReadBy(ui.Rect dirty) {
     final run = _run;
-    final b = LiveStrokeTracker(run.canonFrame).advance(stroke);
-    if (b == null) return null;
     final cb = run._covBounds;
-    final whole = TileRect(0, 0, cb.width, cb.height).shift(cb.left, cb.top);
-    final out = _outRectOf(b);
-    // 算不出保守的外包：那一帧把各个目标整块重画
-    if (out == null) return whole;
+    final out = _outRectOf(dirty);
+    // 算不出保守的外包：那一帧把各个目标整块重画，读的是它们合起来的那一块
+    if (out == null) return _covRegion ?? cb;
     TileRect? box;
     for (final t in _targets) {
       box = box == null ? t.rect : box.expandToInclude(t.rect);
@@ -1305,7 +1350,7 @@ final class LiveSession {
     final cin = run.keys.coverageInput(r);
     // 这个矩形只问这一次：按矩形记着的东西不留（每帧的矩形都不同）
     if (!_targets.any((t) => t.rectH == r)) run.keys.forgetRect(r);
-    return cin == null ? whole : cin.shift(cb.left, cb.top);
+    return cin == null ? cb : cin.shift(cb.left, cb.top);
   }
 
   /// 在后台把这一笔落笔要用的东西备好（[update] 交出「没备好」之后由调用方叫；已经在备时什么都不做）。
@@ -1326,10 +1371,18 @@ final class LiveSession {
     return _startPrepare(null);
   }
 
-  Future<void> _startPrepare(Stroke? stroke) {
+  /// 出过真实结果之后，在后台备下一次 [update]（[stroke]）要读而不在手上的那一块（[readyForNext] 不成立时叫；已经在
+  /// 备时返回那一次）。做完之后 [readyForNext] 对这个 [stroke] 成立，除非出了错（[prepareFailed]）。与 [prepare] 一样在
+  /// 画面显示了笔迹的那一帧之后才叫；备的时候不要调 [update]（它会等）
+  Future<void> prepareNext(Stroke stroke) {
+    if (_closed || !_realShown) return Future.value();
+    return _startPrepare(stroke, next: true);
+  }
+
+  Future<void> _startPrepare(Stroke? stroke, {bool next = false}) {
     final have = _preparing;
     if (have != null) return have;
-    final mine = _whileOpen(() => _prepare(stroke));
+    final mine = _whileOpen(() => _prepare(stroke, next: next));
     _preparing = mine;
     mine.whenComplete(() {
       if (identical(_preparing, mine)) _preparing = null;
@@ -1340,16 +1393,18 @@ final class LiveSession {
   /// 正在备（[_preparing]）
   bool get preparing => _preparing != null;
 
-  /// 最近一次 [prepare] 出了错（不是被放弃）：调用方不要立刻再叫一次
+  /// 最近一次备料出了错（不是被放弃）：调用方不要立刻再叫一次。之后有一次 [update] 出来了就清掉
   bool get prepareFailed => _prepareFailed;
   bool _prepareFailed = false;
 
-  /// [stroke] 为 null：落笔之前的备料（[prepareAhead]），只备检查点
-  Future<void> _prepare(Stroke? stroke) async {
+  /// [stroke] 为 null：落笔之前的备料（[prepareAhead]），只备检查点。[next]：[prepareNext]，只备这一帧新增的那一段
+  /// 要读的覆盖率
+  Future<void> _prepare(Stroke? stroke, {bool next = false}) async {
     _prepareFailed = false;
     try {
       final gate = debugBeforePrepare;
       if (gate != null) await gate();
+      if (next) await debugBeforePrepareNext?.call(this);
       if (_closed) return;
       final last = await _pinMissing();
       if (_closed) return;
@@ -1361,8 +1416,9 @@ final class LiveSession {
       if (_liveNode != null && comp != null && comp.strokes.isNotEmpty) {
         final pending = _storing[_ex];
         if (pending != null) await pending;
-        final need = _prepareRegion(stroke);
-        if (_closed || need == null) return;
+        if (_closed) return;
+        final need = next ? _nextRegion(stroke) : _prepareRegion(stroke);
+        if (need == null) return;
         final have = _baseCov;
         // 缓存里有的由 _committedCoverageFor 取过来（不在这里另取一份：取出的是克隆）
         if (!(have != null && have.valid.contains(need))) await _committedCoverageFor(need);
@@ -1738,6 +1794,24 @@ final class LiveSession {
   /// 只差上一笔）。按执行器记
   static final _storing = Expando<Future<void>>('liveCoverageStoring');
 
+  /// 正在光栅化的那些已提交覆盖率的块，按执行器记：两个会话（效果、蒙版提示）的规范层相同时要的是同一块，后一个等
+  /// 前一个画完、从缓存里取，不同时各画一遍（[_committedCoverageFor]）
+  static final _drawing = Expando<List<_DrawingBlock>>('liveCoverageDrawing');
+
+  /// 测试：[ex] 上正在光栅化的已提交覆盖率有几块
+  @visibleForTesting
+  static int debugDrawingBlocks(DocRenderExecutor ex) => _drawing[ex]?.length ?? 0;
+
+  /// 别的会话正在画、包住 [need] 的那一块（同一个规范层、同一个组件）；没有时为 null。没有缓存时等了也取不到，不等
+  _DrawingBlock? _drawingElsewhere(BrushComponent c, TileRect need) {
+    final run = _base.run;
+    if (run.cache == null || !run.checkpoints) return null;
+    final frame = contentKey(TileKeyer.frameKeyOf(run.canonFrame)), lineage = DocRenderExecutor.coverageLineage(c);
+    return _drawing[_ex]
+        ?.where((d) => d.frame == frame && d.lineage == lineage && d.block.contains(need))
+        .firstOrNull;
+  }
+
   /// 这一帧要读 [abs] 而手头的已提交覆盖率不包住它：先看缓存（空闲时的备料画好的整块、上一笔存回去的、这一笔之前
   /// 备的块），没有就在笔尖周围备一块（[_tipBlock]：碰到它的已提交笔画画一次，照常进缓存——它就是整块覆盖率在这一块
   /// 上的那一部分，逐位相同，见 [_Run._coverageOn]）。这一帧为此多等的时间记在 [debugTipBlockMs]
@@ -1748,13 +1822,41 @@ final class LiveSession {
     if (pending != null) await pending;
     if (_closed) throw const DocRenderCancelled();
     var got = _cachedCoverage(brun, comp, abs);
+    // 别的会话正在画的块包住它：等那一块。没画成的（那个会话结束了、出了错）缓存里没有，自己画
+    while (got == null) {
+      final other = _drawingElsewhere(comp, abs);
+      if (other == null) break;
+      await other.done;
+      if (_closed) throw const DocRenderCancelled();
+      got = _cachedCoverage(brun, comp, abs);
+    }
     if (got != null) {
       debugCoverageHits++;
     } else {
       final block = _tipBlock(abs);
       final sw = Stopwatch()..start();
-      // 已提交的覆盖率照常渲染（光栅化器自己等、自己查它的中间图）：不记进这一帧的 [_frameInputs]
-      final r = await collectingDeferredPasses(null, () => brun._coverageOn(comp, block));
+      final done = Completer<void>();
+      final mine = (
+        frame: contentKey(TileKeyer.frameKeyOf(brun.canonFrame)),
+        lineage: DocRenderExecutor.coverageLineage(comp),
+        block: block,
+        done: done.future,
+      );
+      final drawing = _drawing[_ex] ??= [];
+      drawing.add(mine);
+      final ({ui.Image image, TileRect rect}) r;
+      try {
+        final hold = debugWhileDrawing;
+        if (hold != null) {
+          await hold(this);
+          if (_closed) throw const DocRenderCancelled();
+        }
+        // 已提交的覆盖率照常渲染（光栅化器自己等、自己查它的中间图）：不记进这一帧的 [_frameInputs]
+        r = await collectingDeferredPasses(null, () => brun._coverageOn(comp, block));
+      } finally {
+        drawing.remove(mine);
+        done.complete();
+      }
       // 这一块归会话了（也进了缓存）：这个执行状态的备忘里不另留一份——它留到会话结束，缓存按预算把这一块淘汰了，
       // 那一份纹理也还活着（一笔最多备十几块，一块 1 MP 上下）
       brun.forgetCoverage(comp, block);

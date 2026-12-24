@@ -279,6 +279,33 @@ void main() {
     }
   });
 
+  test('peek：只问不动——给出的矩形、之后的状态都和直接 advance 的一样', () {
+    final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
+    for (var seed = 0; seed < 12; seed++) {
+      final r = math.Random(seed);
+      final s = _walk(r, 's', 160, radius: 2 + 10 * r.nextDouble(), step: 0.2 + 4 * r.nextDouble());
+      final asked = LiveStrokeTracker(frame), plain = LiveStrokeTracker(frame);
+      var n = 0;
+      while (n < 160) {
+        n = math.min(160, n + 1 + r.nextInt(5));
+        final p = _prefix(s, n);
+        // 问的那一笔不一定就是接着画的那一笔（来了新的点）；同一笔也可以问几次
+        if (r.nextBool()) asked.peek(_prefix(s, math.max(1, n - 1)));
+        final got = asked.peek(p);
+        if (r.nextBool()) expect(asked.peek(p), got);
+        final all = r.nextInt(12) == 0;
+        final want = plain.advance(p, all: all);
+        if (!all) expect(got, want, reason: '第 $seed 笔，前 $n 个点');
+        expect(asked.advance(p, all: all), want, reason: '第 $seed 笔，前 $n 个点，问过之后往前走');
+        expect(asked.bounds, plain.bounds);
+        // 点没有变：问、走都没有可重画的，状态不动
+        expect(asked.peek(p), isNull);
+        expect(asked.advance(p), isNull);
+        expect(plain.advance(p), isNull);
+      }
+    }
+  });
+
   for (final cs in _cases) {
     test('每帧只重画脏矩形 ≡ 从头画：${cs.name}', () async {
       final raster = StrokeRasterizer(shaders);

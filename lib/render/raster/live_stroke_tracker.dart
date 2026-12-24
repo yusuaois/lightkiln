@@ -72,13 +72,32 @@ final class LiveStrokeTracker {
     return p == null ? null : _aligned(p.boundsOf(0, p.length, kStrokeAaPx));
   }
 
+  /// 最近一次 [peek] 算好的一步；[advance] 用掉它，状态往前走之后作废
+  _Step? _asked;
+
+  /// 这一笔现在是 [stroke] 的话，[advance] 会给出哪个矩形。只问，状态不动；紧接着对同一个 [stroke] 调 [advance] 时
+  /// 直接用这一次算好的
+  ui.Rect? peek(Stroke stroke) => (_asked = _step(stroke, all: false)).rect;
+
   /// 这一笔现在是 [stroke]（上一帧的那一笔接着往后加了点）：返回这一帧要重画的矩形——[frame] 的像素网格上的整像素
   /// 矩形，没有裁到任何范围；与上一帧相比没有可重画的（没有新的点）时为 null。
   /// [all]：重画整笔（上一帧和这一帧的整笔外包之并）——调用方的画布换了（视口变了）时用
   ui.Rect? advance(Stroke stroke, {bool all = false}) {
+    final asked = _asked;
+    _asked = null;
+    final step = !all && asked != null && identical(asked.stroke, stroke) ? asked : _step(stroke, all: all);
+    if (step.same) return null;
+    final line = step.line;
+    _prev = line;
+    _prevStroke = line == null ? null : stroke;
+    _prevFinal = line == null ? 0 : finalChunks(line.length);
+    return step.rect;
+  }
+
+  _Step _step(Stroke stroke, {required bool all}) {
     final prev = _prev, prevStroke = _prevStroke;
-    final line = _draws(stroke) ? StrokePolyline.of(stroke, frame) : null;
     final whole = all || (prevStroke != null && !_sameParams(prevStroke, stroke));
+    final line = _draws(stroke) ? StrokePolyline.of(stroke, frame) : null;
     ui.Rect? d;
     if (whole || line == null || prev == null) {
       if (prev != null) d = prev.boundsOf(0, prev.length, kStrokeAaPx);
@@ -88,14 +107,17 @@ final class LiveStrokeTracker {
       }
     } else {
       // 点没有变（没有新的事件；提交时那一笔是同样的点另拷的一份）：这一帧没有可重画的
-      if (prevStroke != null && _samePoints(prevStroke.points, stroke.points)) return null;
+      if (prevStroke != null && _samePoints(prevStroke.points, stroke.points)) {
+        return (stroke: stroke, line: line, rect: null, same: true);
+      }
       final from = (kStrokeChunkPoints - 1) * _prevFinal;
       d = line.boundsOf(math.min(from, line.length - 1), line.length, kStrokeAaPx);
       d = d.expandToInclude(prev.boundsOf(math.min(from, prev.length - 1), prev.length, kStrokeAaPx));
     }
-    _prev = line;
-    _prevStroke = line == null ? null : stroke;
-    _prevFinal = line == null ? 0 : finalChunks(line.length);
-    return d == null ? null : _aligned(d);
+    return (stroke: stroke, line: line, rect: d == null ? null : _aligned(d), same: false);
   }
 }
+
+/// [LiveStrokeTracker] 往前走一步的结果：[stroke] 的折线（画不出东西时为 null）、要重画的矩形；`same` = 点没有变，状态
+/// 不动
+typedef _Step = ({Stroke stroke, StrokePolyline? line, ui.Rect? rect, bool same});

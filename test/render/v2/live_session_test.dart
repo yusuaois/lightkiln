@@ -2766,6 +2766,226 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
+    /// 目标都画好、缓存清空之后开的会话：已提交的覆盖率一块都没有。[mask]：蒙版提示的整图；[whole]：整层的一张
+    Future<({LiveSession session, _Screen screen, List<TileRect> rects})> open(
+      DocRenderExecutor ex,
+      TileCache cache,
+      EditDocument base,
+      int lod, {
+      bool whole = false,
+      bool mask = false,
+      bool clear = true,
+    }) async {
+      final local = mask ? _local : null;
+      final layer = DocRenderExecutor.outputLayer(base, mask ? DocPurpose.maskView : DocPurpose.viewport, lod);
+      final screen = _Screen({});
+      if (whole || mask) {
+        screen.targets[layer.bounds] = (await ex.render(req(base, lod, mask: local))).image;
+      } else {
+        final tiles = await tilesOf(ex, base, lod, layer.tiles);
+        for (final e in tiles.entries) {
+          screen.targets[layer.rectOf(e.key)] = e.value.image;
+        }
+      }
+      if (clear) cache.clear();
+      final rects = screen.targets.keys.toList();
+      final session = await ex.beginLive(
+        req(base, lod, mask: local),
+        apply: _into(),
+        targets: [for (final r in rects) LiveTarget(r, image: screen.targets[r])],
+      );
+      return (session: session, screen: screen, rects: rects);
+    }
+
+    for (final (name, lod, whole, mask) in [
+      ('tile，L0', 0, false, false),
+      ('只有基层，L1', 1, true, false),
+      ('蒙版提示，L1', 1, true, true),
+    ]) {
+      test('出过真实结果之后走出手上那一块（$name）：readyForNext 成立时 update 不现备；prepareNext 之后每一帧 ≡ 冷渲染', () async {
+        LiveSession.debugTipMargin = 8;
+        final base = docs['locals']!;
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final (:session, :screen, :rects) = await open(ex, cache, base, lod, whole: whole, mask: mask);
+        final stroke = _walk(51 + lod, Vec2(cx - 60, cy + 10), points: 80, radius: 18, step: 7);
+        final r = math.Random(5);
+        try {
+          expect(session.readyForNext(_prefix(stroke, 3)), isFalse, reason: '手上一块都没有');
+          await session.prepare(_prefix(stroke, 3));
+          var n = 3, waited = 0, frame = 0;
+          screen.show(await session.update(_prefix(stroke, n)));
+          expect(session.realShown, isTrue);
+          while (n < stroke.points.length) {
+            n = math.min(stroke.points.length, n + 1 + r.nextInt(5));
+            final p = _prefix(stroke, n);
+            if (!session.readyForNext(p)) {
+              waited++;
+              final had = session.debugTipBlocks;
+              final job = session.prepareNext(p);
+              expect(session.preparing, isTrue);
+              expect(identical(session.prepareNext(p), job), isTrue, reason: '在备时不重复备');
+              expect(session.readyForNext(p), isFalse, reason: '在备');
+              await job;
+              expect(session.debugTipBlocks, had + 1);
+              expect(session.readyForNext(p), isTrue, reason: '前 $n 个点：备好了');
+            }
+            final had = session.debugTipBlocks;
+            screen.show(await session.update(p));
+            expect(session.debugTipBlocks, had, reason: '前 $n 个点：update 里又现备了一块');
+            final c = await session.debugCompareWithFull();
+            if (c != null) expect(c.differing, 0, reason: '前 $n 个点：${c.valid} 与整幅的不同');
+            if (++frame % 3 == 0 || n == stroke.points.length) {
+              final want = await cold(_into()(base, p), lod, rects, mask: mask ? _local : null);
+              expectSame(await screen.pixels(), want, '$name，前 $n 个点');
+            }
+          }
+          expect(waited, greaterThanOrEqualTo(2), reason: '这一笔应当走出过两块');
+          final fin = _committed(stroke);
+          final promo = await session.commit(fin);
+          await promo.coverageStored;
+          final want = await cold(_into()(base, fin), lod, rects, mask: mask ? _local : null);
+          for (final e in promo.finals.entries) {
+            expect(listEquals(await _pixels(e.value.image), want[e.key]), isTrue, reason: '晋升的 ${e.key}');
+          }
+          promo.dispose();
+        } finally {
+          session.cancel();
+          screen.dispose();
+          cache.clear();
+        }
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+      }, timeout: const Timeout(Duration(minutes: 20)));
+    }
+
+    test('整块的已提交覆盖率在手上：readyForNext 一直成立', () async {
+      final base = docs['locals']!;
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final (:session, :screen, :rects) = await open(ex, cache, base, 1, whole: true, clear: false);
+      final stroke = _walk(61, Vec2(cx - 60, cy + 10), points: 60, radius: 18, step: 7);
+      try {
+        for (final n in [4, 20, 41, 60]) {
+          expect(session.readyForNext(_prefix(stroke, n)), isTrue);
+          screen.show(await session.update(_prefix(stroke, n)));
+        }
+        expect(session.debugTipBlocks, 0);
+        expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, rects), '最后一帧');
+      } finally {
+        session.cancel();
+        screen.dispose();
+        cache.clear();
+      }
+    });
+
+    test('上一笔的覆盖率还在存回去时走出手上那一块：缓存里只差那一笔的块照样能用，不等它存完', () async {
+      LiveSession.debugTipMargin = 8;
+      final base = docs['locals']!;
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final a = await open(ex, cache, base, 1, whole: true);
+      final path = _walk(52, Vec2(cx - 60, cy + 10), points: 80, radius: 18, step: 7);
+      final gate = Completer<void>();
+      LiveSession? second;
+      try {
+        // 上一笔：走出过几块；这几块留在缓存里，都还没有它自己
+        final prev = _committed(path).copyWith(id: const NodeId('s_prev'));
+        for (var n = 4; ; n = math.min(80, n + 4)) {
+          final p = _prefix(prev, n);
+          if (!a.session.realShown) await a.session.prepare(p);
+          if (a.session.realShown && !a.session.readyForNext(p)) await a.session.prepareNext(p);
+          a.screen.show(await a.session.update(p));
+          if (n == 80) break;
+        }
+        expect(a.session.debugTipBlocks, greaterThanOrEqualTo(3));
+        LiveSession.debugBeforeStore = () => gate.future;
+        final promo = await a.session.commit(prev);
+        promo.finals.forEach((rect, f) => a.screen.targets[rect] = f.image.clone());
+        final doc = _into()(base, prev);
+        final s = second = await ex.beginLive(
+          req(doc, 1),
+          apply: _into(),
+          targets: [for (final r in a.rects) LiveTarget(r, image: a.screen.targets[r])],
+        );
+        // 这一笔走同一条路，细一点：要读的都在那几块里
+        final stroke = path.copyWith(radius: 15);
+        for (var n = 4; ; n = math.min(80, n + 4)) {
+          final p = _prefix(stroke, n);
+          expect(n == 4 ? s.readyFor(p) : s.readyForNext(p), isTrue, reason: '前 $n 个点');
+          a.screen.show(await s.update(p).timeout(const Duration(seconds: 20)));
+          if (n == 80) break;
+        }
+        expect(gate.isCompleted, isFalse);
+        expect(s.debugTipBlocks, 0);
+        expectSame(await a.screen.pixels(), await cold(_into()(doc, stroke), 1, a.rects), '上一笔还在存回去');
+        gate.complete();
+        await promo.coverageStored;
+        promo.dispose();
+      } finally {
+        LiveSession.debugBeforeStore = null;
+        if (!gate.isCompleted) gate.complete();
+        a.session.cancel();
+        second?.cancel();
+        a.screen.dispose();
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('两个会话在同一层上同时要同一块：只画一次；先画的那个中途关了，另一个自己画', () async {
+      LiveSession.debugTipMargin = 8;
+      final base = docs['locals']!;
+      for (final closeFirst in [false, true]) {
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final a = await open(ex, cache, base, 1);
+        final b = await open(ex, cache, base, 1, mask: true);
+        final stroke = _walk(52, Vec2(cx - 60, cy + 10), points: 80, radius: 18, step: 7);
+        try {
+          var n = 3;
+          await Future.wait([for (final s in [a, b]) s.session.prepare(_prefix(stroke, n))]);
+          for (final s in [a, b]) {
+            s.screen.show(await s.session.update(_prefix(stroke, n)));
+            expect(s.session.realShown, isTrue);
+          }
+          while (a.session.readyForNext(_prefix(stroke, n)) || b.session.readyForNext(_prefix(stroke, n))) {
+            for (final s in [a, b]) {
+              if (s.session.readyForNext(_prefix(stroke, n))) s.screen.show(await s.session.update(_prefix(stroke, n)));
+            }
+            n++;
+          }
+          final p = _prefix(stroke, n);
+          int blocks() => a.session.debugTipBlocks + b.session.debugTipBlocks;
+          final had = blocks();
+          final gate = Completer<void>();
+          LiveSession.debugWhileDrawing = (_) => gate.future;
+          final jobs = [for (final s in [a, b]) s.session.prepareNext(p)];
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          expect(LiveSession.debugDrawingBlocks(ex), 1, reason: '后一个等前一个画完，不另画一遍');
+          if (closeFirst) a.session.cancel();
+          gate.complete();
+          await Future.wait(jobs);
+          LiveSession.debugWhileDrawing = null;
+          expect(LiveSession.debugDrawingBlocks(ex), 0);
+          expect(blocks(), had + 1);
+          expect(b.session.prepareFailed, isFalse);
+          expect(b.session.readyForNext(p), isTrue);
+          for (final s in [if (!closeFirst) a, b]) {
+            s.screen.show(await s.session.update(p));
+            final mask = identical(s, b) ? _local : null;
+            expectSame(await s.screen.pixels(), await cold(_into()(base, p), 1, s.rects, mask: mask), '前 $n 个点');
+          }
+        } finally {
+          LiveSession.debugWhileDrawing = null;
+          for (final s in [a, b]) {
+            s.session.cancel();
+            s.screen.dispose();
+          }
+          cache.clear();
+        }
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
     test('「备好」（readyToStart）⇒ 第一次 update 就是真实结果：检查点、已提交的覆盖率有一样不在手上都不算备好', () async {
       for (final (name, docName, lod, whole) in [
         ('tile L1', 'locals', 1, false),
