@@ -22,6 +22,7 @@ class HiResTileGridLayer extends ConsumerWidget {
     // 涂抹中的实时画面（阶段 7b）：这一笔改到的 tile 现在的整张图，画在原来那张的上面
     final live = ref.watch(viewportRenderProvider.select((s) => s.liveTiles));
     final src = ref.watch(hiResSourceProvider);
+    final pixels = ref.watch(pixelZoomProvider);
     if (src == null || (tiles.isEmpty && live.isEmpty)) return const SizedBox.shrink();
     // tile 是按这份文档的输出几何摆的（几何一变 tile 就全部逐出，这里跟着重建）
     final doc = ref.read(debouncedDocumentProvider);
@@ -34,6 +35,7 @@ class HiResTileGridLayer extends ConsumerWidget {
           live: live,
           outputSize: doc.chain.outputSize,
           displaySize: displaySize,
+          pixels: pixels,
         ),
       ),
     );
@@ -47,17 +49,25 @@ class _HiResTilePainter extends CustomPainter {
   final Size2i outputSize;
   final Size displaySize;
 
+  /// 见 [pixelZoomProvider]
+  final bool pixels;
+
   const _HiResTilePainter({
     required this.tiles,
     required this.live,
     required this.outputSize,
     required this.displaySize,
+    required this.pixels,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final full = Size(outputSize.width.toDouble(), outputSize.height.toDouble());
-    final paint = Paint()..filterQuality = FilterQuality.medium;
+    final smooth = Paint()..filterQuality = FilterQuality.medium;
+    // 不抗锯齿：相邻两张在不落在像素上的边界处各盖一部分的话，会透出下面的基层
+    final nearest = Paint()
+      ..filterQuality = FilterQuality.none
+      ..isAntiAlias = false;
     final ids = tiles.keys.toList()..sort((a, b) => b.lod.compareTo(a.lod));
     final layers = <int, TileLayer>{};
     canvas.save();
@@ -69,7 +79,7 @@ class _HiResTilePainter extends CustomPainter {
         img,
         Offset.zero & Size(img.width.toDouble(), img.height.toDouble()),
         tileDisplayRect(layer: layer, id: id, fullOutSize: full, displaySize: displaySize),
-        paint,
+        pixels && id.lod == 0 ? nearest : smooth,
       );
     }
 
@@ -88,5 +98,6 @@ class _HiResTilePainter extends CustomPainter {
       !identical(old.tiles, tiles) ||
       !identical(old.live, live) ||
       old.outputSize != outputSize ||
-      old.displaySize != displaySize;
+      old.displaySize != displaySize ||
+      old.pixels != pixels;
 }

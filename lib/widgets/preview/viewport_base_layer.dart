@@ -52,9 +52,9 @@ class _ViewportBaseLayerState extends ConsumerState<ViewportBaseLayer> {
     // 涂抹中（只有基层时）显示实时的那一张（阶段 7b）
     final base = ref.watch(viewportRenderProvider.select((s) => s.liveBase ?? s.base));
     if (base == null) return const SizedBox.expand();
-    final q = ViewportBaseLayer.debugFilterQuality;
-    return SizedBox.expand(
-      child: q == null ? RawImage(image: base, fit: BoxFit.fill) : RawImage(image: base, fit: BoxFit.fill, filterQuality: q),
-    );
+    final out = ref.read(debouncedDocumentProvider)?.chain.outputSize;
+    final pixels = ref.watch(pixelZoomProvider) && base.width == out?.width && base.height == out?.height;
+    final q = ViewportBaseLayer.debugFilterQuality ?? (pixels ? FilterQuality.none : FilterQuality.medium);
+    return SizedBox.expand(child: RawImage(image: base, fit: BoxFit.fill, filterQuality: q));
   }
 }

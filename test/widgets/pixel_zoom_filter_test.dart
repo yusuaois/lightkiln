@@ -1,0 +1,178 @@
+// 放大到 200 % 起，L0 的 tile、L0 的蒙版 tile、本身就是 L0 的整图用最近邻、不抗锯齿；别的照旧平滑
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/preview/hi_res_tile_grid_layer.dart';
+import 'package:e4pix/widgets/preview/mask_hint_layer.dart';
+import 'package:e4pix/widgets/preview/viewport_base_layer.dart';
+
+const _output = SourceInfo(1600, 1200);
+const _display = Size(400, 300);
+
+class _Source extends HiResSourceNotifier {
+  _Source(this.image);
+  final ui.Image image;
+  @override
+  ui.Image? build() => image;
+}
+
+class _View extends ViewportRenderNotifier {
+  _View(this.initial);
+  final ViewportRenderState initial;
+  @override
+  ViewportRenderState build() => initial;
+  @override
+  void attachBase() {}
+  @override
+  void detachBase() {}
+}
+
+/// 只记下每一次贴图用的滤波
+class _Canvas implements Canvas {
+  final drawn = <(ui.Image, FilterQuality, bool)>[];
+
+  @override
+  void drawImageRect(ui.Image image, Rect src, Rect dst, Paint paint) =>
+      drawn.add((image, paint.filterQuality, paint.isAntiAlias));
+
+  @override
+  void noSuchMethod(Invocation i) {}
+}
+
+ui.Image _image(int w, int h) {
+  final rec = ui.PictureRecorder();
+  Canvas(rec).drawColor(Colors.white, BlendMode.src);
+  final pic = rec.endRecording();
+  final img = pic.toImageSync(w, h);
+  pic.dispose();
+  addTearDown(img.dispose);
+  return img;
+}
+
+void main() {
+  final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+  final oneToOne = _output.width / (_display.width * dpr);
+  const t0 = TileId(TileSpace.output, 0, 0, 0), t1 = TileId(TileSpace.output, 1, 0, 0);
+  const t0b = TileId(TileSpace.output, 0, 1, 0);
+  const smooth = FilterQuality.medium, nearest = FilterQuality.none;
+
+  // 1600 × 1200 的输出分成多个 tile
+  setUp(() {
+    TileLayer.debugTileEdge = 400;
+    TileLayer.debugSingleTileMaxEdge = 512;
+  });
+  tearDown(() {
+    TileLayer.debugTileEdge = null;
+    TileLayer.debugSingleTileMaxEdge = null;
+  });
+
+  ProviderContainer container(ViewportRenderState state) {
+    final c = ProviderContainer(
+      overrides: [
+        hiResSourceProvider.overrideWith(() => _Source(_image(16, 12))),
+        viewportRenderProvider.overrideWith(() => _View(state)),
+        renderDocumentProvider.overrideWith((ref) => const EditDocument(source: _output)),
+      ],
+    );
+    addTearDown(c.dispose);
+    c.read(hiResDisplaySizeProvider.notifier).set(_display);
+    return c;
+  }
+
+  Future<void> pump(WidgetTester tester, ProviderContainer c, Widget layer) => tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: c,
+      child: MaterialApp(
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox.fromSize(size: _display, child: layer),
+        ),
+      ),
+    ),
+  );
+
+  /// 现在的 painter 画一遍，每张图用的滤波和抗锯齿
+  Map<ui.Image, (FilterQuality, bool)> paints(WidgetTester tester, Type layer) {
+    final canvas = _Canvas();
+    tester
+        .widget<CustomPaint>(find.descendant(of: find.byType(layer), matching: find.byType(CustomPaint)))
+        .painter!
+        .paint(canvas, _display);
+    return {for (final (i, q, aa) in canvas.drawn) i: (q, aa)};
+  }
+
+  test('门槛是 200 %，只在跨过时变', () {
+    final c = container(const ViewportRenderState());
+    var changes = 0;
+    c.listen(pixelZoomProvider, (_, _) => changes++);
+    final zoom = c.read(zoomScaleProvider.notifier);
+    zoom.set(oneToOne * 1.99);
+    expect(c.read(pixelZoomProvider), isFalse);
+    zoom.set(oneToOne * 2);
+    expect(c.read(pixelZoomProvider), isTrue);
+    for (var i = 0; i < 50; i++) {
+      zoom.set(oneToOne * (2 + i * 0.1));
+      c.read(pixelZoomProvider);
+    }
+    zoom.set(oneToOne * 1.5);
+    expect(c.read(pixelZoomProvider), isFalse);
+    expect(changes, 2);
+  });
+
+  testWidgets('图像的 tile：199 % 都平滑；200 % 只有 L0（和实时的 L0）换', (tester) async {
+    final a = _image(4, 4), b = _image(4, 4), live = _image(4, 4);
+    final c = container(ViewportRenderState(tiles: {t0: a, t1: b}, liveTiles: {t0b: live}));
+    c.read(zoomScaleProvider.notifier).set(oneToOne * 1.99);
+    await pump(tester, c, const HiResTileGridLayer(displaySize: _display));
+    expect(paints(tester, HiResTileGridLayer), {a: (smooth, true), b: (smooth, true), live: (smooth, true)});
+    c.read(zoomScaleProvider.notifier).set(oneToOne * 2);
+    await tester.pump();
+    expect(paints(tester, HiResTileGridLayer), {a: (nearest, false), b: (smooth, true), live: (nearest, false)});
+  });
+
+  testWidgets('整图：本身就是 L0 的才换；测量用的钩子给了值时以它为准', (tester) async {
+    final small = _image(800, 600), full = _image(1600, 1200);
+    for (final (img, at200) in [(small, smooth), (full, nearest)]) {
+      final c = container(ViewportRenderState(base: img));
+      c.read(zoomScaleProvider.notifier).set(oneToOne * 1.99);
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, c, const ViewportBaseLayer());
+      FilterQuality now() => tester.widget<RawImage>(find.byType(RawImage)).filterQuality;
+      expect(now(), smooth);
+      c.read(zoomScaleProvider.notifier).set(oneToOne * 2);
+      await tester.pump();
+      expect(now(), at200);
+      expect(tester.widget<RawImage>(find.byType(RawImage)).isAntiAlias, isFalse);
+    }
+    ViewportBaseLayer.debugFilterQuality = FilterQuality.low;
+    addTearDown(() => ViewportBaseLayer.debugFilterQuality = null);
+    final c = container(ViewportRenderState(base: full));
+    c.read(zoomScaleProvider.notifier).set(oneToOne * 2);
+    await tester.pumpWidget(const SizedBox());
+    await pump(tester, c, const ViewportBaseLayer());
+    expect(tester.widget<RawImage>(find.byType(RawImage)).filterQuality, FilterQuality.low);
+  });
+
+  testWidgets('蒙版提示：L0 的 tile、L0 的整图换，粗的不换，都不抗锯齿', (tester) async {
+    const low = FilterQuality.low;
+    final a = _image(4, 4), b = _image(4, 4), small = _image(800, 600), full = _image(1600, 1200);
+    for (final (base, at200) in [(small, low), (full, nearest)]) {
+      final c = container(
+        ViewportRenderState(maskLocal: const NodeId('l'), maskBase: base, maskTiles: {t0: a, t1: b}),
+      );
+      c.read(zoomScaleProvider.notifier).set(oneToOne * 1.99);
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, c, const MaskHintLayer(displaySize: _display));
+      expect(paints(tester, MaskHintLayer), {a: (low, false), b: (low, false), base: (low, false)});
+      c.read(zoomScaleProvider.notifier).set(oneToOne * 2);
+      await tester.pump();
+      expect(paints(tester, MaskHintLayer), {a: (nearest, false), b: (low, false), base: (at200, false)});
+    }
+  });
+}

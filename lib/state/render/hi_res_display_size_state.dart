@@ -1,5 +1,12 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/geometry/geometry_chain.dart';
+import '../../core/geometry/preview_zoom.dart';
+import '../document/document_state.dart';
+import '../interaction_state.dart';
 
 /// 预览里画面的 displaySize（BoxFit.contain 后的逻辑尺寸）。
 ///
@@ -29,3 +36,19 @@ final hiResViewportSizeProvider =
     NotifierProvider<HiResViewportSizeNotifier, Size?>(
       HiResViewportSizeNotifier.new,
     );
+
+/// 放大到了显示照片像素的比例（[isPixelZoom]）：一个像素就是输出的一个像素的图（L0 的 tile、蒙版 tile，本身就是 L0
+/// 的整图）换成最近邻，比它粗的只是占位，照旧平滑。只在跨过门槛时变，缩放途中不让显示层重建
+final pixelZoomProvider = Provider<bool>((ref) {
+  final display = ref.watch(hiResDisplaySizeProvider);
+  final output = ref.watch(debouncedDocumentProvider.select((d) => d?.chain.sizeOf(GeoSpace.output)));
+  final zoom = ref.watch(zoomScaleProvider);
+  if (display == null || output == null) return false;
+  final ratio = PreviewFrame(
+    viewport: display,
+    display: display,
+    output: output,
+    dpr: ui.PlatformDispatcher.instance.views.first.devicePixelRatio,
+  ).ratioOf(zoom);
+  return ratio != null && isPixelZoom(ratio);
+});

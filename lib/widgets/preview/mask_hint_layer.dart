@@ -41,6 +41,7 @@ class MaskHintLayer extends ConsumerWidget {
             tiles: {...tiles, ...liveTiles},
             outputSize: doc.chain.outputSize,
             displaySize: displaySize,
+            pixels: ref.watch(pixelZoomProvider),
           ),
         ),
       ),
@@ -55,20 +56,25 @@ class MaskHintPainter extends CustomPainter {
   final Size2i outputSize;
   final Size displaySize;
 
+  /// 见 [pixelZoomProvider]
+  final bool pixels;
+
   const MaskHintPainter({
     required this.base,
     required this.tiles,
     required this.outputSize,
     required this.displaySize,
+    this.pixels = false,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final full = Size(outputSize.width.toDouble(), outputSize.height.toDouble());
-    final paint = Paint()
-      ..filterQuality = FilterQuality.low
+    Paint tint(FilterQuality q) => Paint()
+      ..filterQuality = q
       ..colorFilter = kMaskTintFilter
       ..isAntiAlias = false;
+    final smooth = tint(FilterQuality.low), nearest = tint(FilterQuality.none);
     // 细的先画（LOD 小的在前）：粗的一层、整图都要裁掉已经画过的地方
     final ids = tiles.keys.toList()..sort((a, b) => a.lod.compareTo(b.lod));
     final layers = <int, TileLayer>{};
@@ -87,7 +93,7 @@ class MaskHintPainter extends CustomPainter {
       final dst = tileDisplayRect(layer: layer, id: id, fullOutSize: full, displaySize: displaySize);
       canvas.save();
       outsideDrawn();
-      canvas.drawImageRect(img, Offset.zero & Size(img.width.toDouble(), img.height.toDouble()), dst, paint);
+      canvas.drawImageRect(img, Offset.zero & Size(img.width.toDouble(), img.height.toDouble()), dst, pixels && id.lod == 0 ? nearest : smooth);
       canvas.restore();
       drawn.add(dst);
     }
@@ -95,7 +101,13 @@ class MaskHintPainter extends CustomPainter {
     if (b != null) {
       canvas.save();
       outsideDrawn();
-      canvas.drawImageRect(b, Offset.zero & Size(b.width.toDouble(), b.height.toDouble()), Offset.zero & displaySize, paint);
+      final l0 = b.width == outputSize.width && b.height == outputSize.height;
+      canvas.drawImageRect(
+        b,
+        Offset.zero & Size(b.width.toDouble(), b.height.toDouble()),
+        Offset.zero & displaySize,
+        pixels && l0 ? nearest : smooth,
+      );
       canvas.restore();
     }
     canvas.restore();
@@ -106,7 +118,8 @@ class MaskHintPainter extends CustomPainter {
       !identical(old.base, base) ||
       !_sameTiles(old.tiles, tiles) ||
       old.outputSize != outputSize ||
-      old.displaySize != displaySize;
+      old.displaySize != displaySize ||
+      old.pixels != pixels;
 
   static bool _sameTiles(Map<TileId, ui.Image> a, Map<TileId, ui.Image> b) {
     if (a.length != b.length) return false;

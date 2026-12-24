@@ -5,7 +5,6 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/preview/crop_overlay.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/develop_harness.dart';
