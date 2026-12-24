@@ -82,7 +82,7 @@ void main() {
   }
 
   List<NodeId> rows(WidgetTester tester) => [
-    for (final r in tester.widgetList<LocalRow>(find.byType(LocalRow))) r.locals[r.index].id,
+    for (final r in tester.widgetList<LocalRow>(find.byType(LocalRow))) c.read(documentProvider).doc!.locals[r.index].id,
   ];
 
   EditDocument doc() => c.read(documentProvider).doc!;

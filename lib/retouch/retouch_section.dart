@@ -26,21 +26,17 @@ class RetouchSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final st = ref.watch(retouchToolProvider);
+    // 每画一笔取样点都会挪：只看有没有
+    final (hasSource, sampling) = ref.watch(retouchToolProvider.select((s) => (s.source != null, s.sampling)));
     final n = ref.read(retouchToolProvider.notifier);
-    final brush = st.brushOf(tool);
+    final brush = ref.watch(retouchToolProvider.select((s) => s.brushOf(tool)));
     final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
-    final count = ref.watch(
-      documentProvider.select(
-        (s) => s.doc?.retouchStrokes.where((r) => r.toolId == tool.toolId).length ?? 0,
-      ),
-    );
     final (hintKey, radiusKey, hardnessKey) = _keys;
     final historySource = ref.watch(historyPanelProvider).brushSource;
 
     String hint;
     Color hintColor = AppColors.text3;
-    if (tool.needsSource && st.source != null && !st.sampling) {
+    if (tool.needsSource && hasSource && !sampling) {
       hint = tr(tool == RetouchToolKind.clone ? 'spotRemoveSourceSet' : 'healingSourceSet');
       hintColor = AppColors.success;
     } else if (tool == RetouchToolKind.history && historySource == null) {
@@ -70,7 +66,7 @@ class RetouchSection extends ConsumerWidget {
                   PillChip(
                     icon: Icons.colorize_outlined,
                     label: tr(tool == RetouchToolKind.clone ? 'spotRemoveSample' : 'healingSample'),
-                    isActive: st.sampling,
+                    isActive: sampling,
                     onTap: n.toggleSampling,
                   ),
                 ],
@@ -108,27 +104,41 @@ class RetouchSection extends ConsumerWidget {
             onChanged: (v) => n.setBrush(tool, brush.copyWith(hardness: v / 100)),
           ),
           PressureControls(flow: tool.pressureFlow),
-          if (count > 0 && !readOnly)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () => ref.read(documentProvider.notifier).apply(
-                    (d) => d.removeRetouchStrokesWhere((s) => s.toolId == tool.toolId),
-                    labelKeys: [tool.titleKey],
-                  ),
-                  icon: const Icon(Icons.delete_outline, size: 16),
-                  label: Text(tr('ClearAll')),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.error,
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                ),
-              ),
-            ),
+          if (!readOnly) _ClearStrokes(tool: tool),
         ],
+      ),
+    );
+  }
+}
+
+/// 清除这支工具的全部笔画；没有笔画时不显示
+class _ClearStrokes extends ConsumerWidget {
+  final RetouchToolKind tool;
+  const _ClearStrokes({required this.tool});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final any = ref.watch(
+      documentProvider.select((s) => s.doc?.retouchStrokes.any((r) => r.toolId == tool.toolId) ?? false),
+    );
+    if (!any) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: () => ref.read(documentProvider.notifier).apply(
+            (d) => d.removeRetouchStrokesWhere((s) => s.toolId == tool.toolId),
+            labelKeys: [tool.titleKey],
+          ),
+          icon: const Icon(Icons.delete_outline, size: 16),
+          label: Text(tr('ClearAll')),
+          style: TextButton.styleFrom(
+            foregroundColor: AppColors.error,
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+          ),
+        ),
       ),
     );
   }

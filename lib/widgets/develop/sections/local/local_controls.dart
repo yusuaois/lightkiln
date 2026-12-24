@@ -151,7 +151,7 @@ class _AddComponentMenu extends ConsumerWidget {
         Vec2(x * doc.source.width, y * doc.source.height);
     final id = NodeId.generate(NodeId.component);
     // 新组件默认「减去」以外的组合方式：第一个是加，之后渐变和范围默认交（在已有蒙版里收窄）
-    final first = local.components.isEmpty;
+    final first = doc.localById(local.id)?.components.isEmpty ?? true;
     final MaskComponent c = switch (type) {
       'linear' => LinearGradientComponent(
         id: id,
@@ -399,31 +399,10 @@ class BrushControls extends ConsumerWidget {
         if (mode == BrushMode.wand) _wandControls(ref, brush),
         if (mode == BrushMode.subject) _subjectControls(ref, brush),
         if (mode == BrushMode.paint) const BrushStrokeSettings(showAutoMask: true),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  tr('localBrushStroke', args: ['${component.strokes.length}']),
-                  style: AppTypography.caption.copyWith(color: AppColors.text3),
-                ),
-              ),
-              if (local.components.any((c) => c is RasterComponent))
-                TextButton(
-                  onPressed: () {
-                    LocalAdjustmentActions(ref).clearRasters(local.id);
-                    SamSession.instance.resetPoints();
-                  },
-                  child: Text(tr('localBrushIntellgentAreaClear'), style: AppTypography.caption),
-                ),
-              if (component.strokes.isNotEmpty)
-                TextButton(
-                  onPressed: () => LocalAdjustmentActions(ref).clearBrushStrokes(local.id),
-                  child: Text(tr('localBrushStrokeClear'), style: AppTypography.caption),
-                ),
-            ],
-          ),
+        _StrokeCount(
+          local: local.id,
+          component: component.id,
+          hasRaster: local.components.any((c) => c is RasterComponent),
         ),
       ],
     );
@@ -496,6 +475,53 @@ class BrushControls extends ConsumerWidget {
       ),
     ],
   );
+}
+
+/// 画笔组件有几笔、清除智能选区 / 笔画的按钮。面板里跟着每一笔变的只有它
+class _StrokeCount extends ConsumerWidget {
+  final NodeId local, component;
+
+  /// 有智能选区、主体的结果可以清除
+  final bool hasRaster;
+  const _StrokeCount({required this.local, required this.component, required this.hasRaster});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final count = ref.watch(
+      documentProvider.select(
+        (s) => switch (s.doc?.localById(local)?.componentById(component)) {
+          BrushComponent(:final strokes) => strokes.length,
+          _ => 0,
+        },
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              tr('localBrushStroke', args: ['$count']),
+              style: AppTypography.caption.copyWith(color: AppColors.text3),
+            ),
+          ),
+          if (hasRaster)
+            TextButton(
+              onPressed: () {
+                LocalAdjustmentActions(ref).clearRasters(local);
+                SamSession.instance.resetPoints();
+              },
+              child: Text(tr('localBrushIntellgentAreaClear'), style: AppTypography.caption),
+            ),
+          if (count > 0)
+            TextButton(
+              onPressed: () => LocalAdjustmentActions(ref).clearBrushStrokes(local),
+              child: Text(tr('localBrushStrokeClear'), style: AppTypography.caption),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// 画笔的笔刷设置（局部画笔、减淡 / 加深 / 海绵预设共用）：涂抹 / 擦除、大小、硬度、流量，

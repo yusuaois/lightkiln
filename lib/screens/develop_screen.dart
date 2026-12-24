@@ -629,7 +629,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   // 集中读取两个布局共用的 9 个 provider，消除重复
   ({
     TetherSession? session,
-    List<TetheredShot> shots,
+    int shotCount,
     TetheredShot? activeShot,
     ExportSelection selection,
     bool preserve,
@@ -641,7 +641,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   _buildLayoutData() {
     return (
       session: ref.watch(tetherSessionNotifierProvider),
-      shots: ref.watch(shotsNotifierProvider),
+      // 每次编辑都写回照片列表：整个页面只看有几张，内容由缩略图条自己看
+      shotCount: ref.watch(shotsNotifierProvider.select((s) => s.length)),
       activeShot: ref.watch(activeShotProvider),
       selection: ref.watch(exportSelectionNotifierProvider),
       preserve: ref.watch(preserveParamsProvider),
@@ -695,7 +696,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
             _buildFloatingCard(
               child: _buildTetherStatusBar(
                 d.session!,
-                d.shots.length,
+                d.shotCount,
                 d.preserve,
                 d.cameraState,
               ),
@@ -823,15 +824,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                           ),
                           // 图片滑块 — 点击手柄折叠 / 恢复
                           if (!_bottomPanelCollapsed &&
-                              d.shots.isNotEmpty &&
+                              d.shotCount > 0 &&
                               !d.cropEditMode)
-                            TetherThumbStrip(
-                              shots: ref.watch(filteredShotsProvider),
-                              activeShot: d.activeShot,
-                              onSelect: _onThumbTap,
-                              multiSelectMode: d.selection.multiSelectMode,
-                              selectedShots: ref.watch(selectedShotsProvider),
-                            ),
+                            _buildThumbStrip(d.activeShot, d.selection.multiSelectMode),
                           // 信息栏
                           ImageInfoBar(onImport: _importImages),
                           // 调整面板 — 填充剩余空间
@@ -879,7 +874,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
             _buildFloatingCard(
               child: _buildTetherStatusBar(
                 d.session!,
-                d.shots.length,
+                d.shotCount,
                 d.preserve,
                 d.cameraState,
               ),
@@ -890,17 +885,14 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
           Expanded(
             child: Row(
               children: [
-                if (d.shots.isNotEmpty && !d.cropEditMode)
+                if (d.shotCount > 0 && !d.cropEditMode)
                   Padding(
                     padding: const EdgeInsets.only(right: 12),
                     child: _buildFloatingCard(
                       child: RepaintBoundary(
-                        child: TetherThumbStrip(
-                          shots: ref.watch(filteredShotsProvider),
-                          activeShot: d.activeShot,
-                          onSelect: _onThumbTap,
-                          multiSelectMode: d.selection.multiSelectMode,
-                          selectedShots: ref.watch(selectedShotsProvider),
+                        child: _buildThumbStrip(
+                          d.activeShot,
+                          d.selection.multiSelectMode,
                           axis: Axis.vertical,
                         ),
                       ),
@@ -930,12 +922,23 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  /// 横向布局的右侧面板：文档只在这里读，改一次参数只重建这块面板（直方图那一块由外面建好传进来，不跟着重建）；
+  Widget _buildThumbStrip(TetheredShot? active, bool multiSelect, {Axis axis = Axis.horizontal}) => Consumer(
+    builder: (context, ref, _) => TetherThumbStrip(
+      shots: ref.watch(filteredShotsProvider),
+      activeShot: active,
+      onSelect: _onThumbTap,
+      multiSelectMode: multiSelect,
+      selectedShots: ref.watch(selectedShotsProvider),
+      axis: axis,
+    ),
+  );
+
+  /// 横向布局的右侧面板：全局参数只在这里读，改一次只重建这块面板（直方图那一块由外面建好传进来，不跟着重建）；
   /// 自己一层，预览区每帧重画时不连带重画面板
   Widget _buildParamsPanel(Widget? histogramInfoCombo) => RepaintBoundary(
     child: Consumer(
       builder: (context, ref, _) {
-        final params = ref.watch(documentProvider.select((s) => s.doc))?.v1Global ?? AdjustmentParams.neutral;
+        final params = ref.watch(documentProvider.select((s) => s.doc?.v1Global)) ?? AdjustmentParams.neutral;
         return HorizontalAdjustmentPanel(
           params: params,
           onChanged: _onParamsChanged,
@@ -965,14 +968,14 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
-  Widget _buildHistogram(ShaderRegistry shaders, DecodedImageState image) {
-    final params = ref.watch(debouncedDocumentProvider);
-    return LiveHistogramPanel(
+  /// 文档只在这里面读：每次编辑只重建直方图，不重建整个页面
+  Widget _buildHistogram(ShaderRegistry shaders, DecodedImageState image) => Consumer(
+    builder: (context, ref, _) => LiveHistogramPanel(
       shaders: shaders,
       sourceImage: image.uiImage,
-      params: params,
-    );
-  }
+      params: ref.watch(debouncedDocumentProvider),
+    ),
+  );
 
   Future<void> _syncToSelected() async {
     final selection = ref.read(exportSelectionNotifierProvider);

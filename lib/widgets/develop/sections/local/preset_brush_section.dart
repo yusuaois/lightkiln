@@ -10,6 +10,7 @@ import '../../../../state/providers.dart';
 import '../shared.dart';
 import 'local_controls.dart';
 import 'local_section.dart';
+import 'local_view.dart';
 
 /// 减淡 / 加深 / 海绵 / 恢复历史画面：局部调整的画笔预设（D4、§3.1.5 ③）。
 ///
@@ -161,18 +162,25 @@ class PresetBrushSection extends ConsumerWidget {
     final st = ref.watch(presetBrushProvider);
     final n = ref.read(presetBrushProvider.notifier);
     final brush = sponge ? st.sponge : st.dodgeBurn;
-    final selected = ref.watch(selectedLocalProvider);
-    final current = selected != null && isPresetLocal(selected, brush) ? selected : null;
     final key = brush.preset.paramKey!;
-    final value = current == null
-        ? (sponge ? st.saturation : st.ev)
-        : (current.paramValues?.valueOf(key) ?? 0).abs();
-    final range = current == null
-        ? st.range
-        : switch (current.components.whereType<LuminanceRangeComponent>().firstOrNull?.curve) {
+    final selectedId = ref.watch(selectedLocalIdProvider);
+    // 选中的那一项是这支画笔画出来的：它的强度和范围
+    final current = ref.watch(
+      documentProvider.select((s) {
+        final l = selectedId == null ? null : s.doc?.localById(selectedId);
+        if (l == null || !isPresetLocal(l, brush)) return null;
+        return (
+          id: l.id,
+          value: (l.paramValues?.valueOf(key) ?? 0).abs(),
+          range: switch (l.components.whereType<LuminanceRangeComponent>().firstOrNull?.curve) {
             LumPresetCurve(:final preset) => preset,
-            _ => st.range,
-          };
+            _ => null,
+          },
+        );
+      }),
+    );
+    final value = current?.value ?? (sponge ? st.saturation : st.ev);
+    final range = current?.range ?? st.range;
 
     void setValue(double v) {
       if (current != null) {
@@ -202,23 +210,18 @@ class PresetBrushSection extends ConsumerWidget {
 
     // 这一页画出来的项（减淡和加深、加饱和和降饱和都列出）：选中哪一项，强度和范围就改哪一项，
     // 并切到它的方向（之后的笔画加到它里面）
-    final locals = ref.watch(
-      documentProvider.select((s) => s.doc?.locals ?? const <LocalAdjustment>[]),
-    );
+    final items = watchLocalItems(ref, (l) => presetBrushOf(l, sponge: sponge) != null);
     final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
-    final selectedId = ref.watch(selectedLocalIdProvider);
-    final items = [
-      for (var i = 0; i < locals.length; i++)
-        if (presetBrushOf(locals[i], sponge: sponge) != null) i,
-    ];
 
-    void select(LocalAdjustment l) {
-      if (l.id == selectedId) {
+    void select(NodeId id) {
+      if (id == selectedId) {
         ref.read(selectedLocalIdProvider.notifier).set(null);
         return;
       }
-      ref.read(selectedLocalIdProvider.notifier).set(l.id);
-      final b = presetBrushOf(l, sponge: sponge)!;
+      final l = ref.read(documentProvider).doc?.localById(id);
+      final b = l == null ? null : presetBrushOf(l, sponge: sponge);
+      if (b == null) return;
+      ref.read(selectedLocalIdProvider.notifier).set(id);
       n.set(sponge ? st.copyWith(sponge: b) : st.copyWith(dodgeBurn: b));
     }
 
@@ -235,14 +238,13 @@ class PresetBrushSection extends ConsumerWidget {
             ),
           ),
           if (items.isNotEmpty) ...[
-            for (final i in items)
+            for (final item in items)
               LocalRow(
-                key: ValueKey(locals[i].id),
-                locals: locals,
-                index: i,
-                isSelected: locals[i].id == selectedId,
+                key: ValueKey(item.id),
+                index: item.index,
+                isSelected: item.id == selectedId,
                 readOnly: readOnly,
-                onTap: () => select(locals[i]),
+                onTap: () => select(item.id),
               ),
             const SizedBox(height: 4),
           ],

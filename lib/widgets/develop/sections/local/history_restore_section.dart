@@ -11,6 +11,7 @@ import '../../../../state/providers.dart';
 import '../shared.dart';
 import 'local_controls.dart';
 import 'local_section.dart';
+import 'local_view.dart';
 import 'preset_brush_section.dart';
 
 /// 恢复历史画面的工具页：画出来的项、选中那一项的效果区、画笔设置。源与历史记录画笔共用
@@ -20,24 +21,19 @@ class HistoryRestoreSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final locals = ref.watch(
-      documentProvider.select((s) => s.doc?.locals ?? const <LocalAdjustment>[]),
-    );
-    final snapshots = ref.watch(
-      documentProvider.select((s) => s.doc?.snapshots ?? const <NodeId, Snapshot>{}),
-    );
+    final items = watchLocalItems(ref, (l) => isPresetLocal(l, PresetBrush.restore));
     final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
     final source = ref.watch(historyPanelProvider.select((s) => s.brushSource));
     final selectedId = ref.watch(selectedLocalIdProvider);
-    final items = [
-      for (var i = 0; i < locals.length; i++)
-        if (isPresetLocal(locals[i], PresetBrush.restore)) i,
-    ];
-    final current = items.map((i) => locals[i]).where((l) => l.id == selectedId).firstOrNull;
-    final paintable = switch (current?.effect) {
-      HistoryRestoreEffect(:final snapshotId) => snapshots[snapshotId] is HistorySnapshot,
-      _ => false,
-    };
+    final current = items.where((l) => l.id == selectedId).firstOrNull?.id;
+    final paintable = ref.watch(
+      documentProvider.select(
+        (s) => switch (current == null ? null : s.doc?.localById(current)?.effect) {
+          HistoryRestoreEffect(:final snapshotId) => s.doc?.snapshots[snapshotId] is HistorySnapshot,
+          _ => false,
+        },
+      ),
+    );
     final noSource = source == null && !paintable;
 
     return SingleChildScrollView(
@@ -61,21 +57,19 @@ class HistoryRestoreSection extends ConsumerWidget {
               ),
             ),
           if (items.isNotEmpty) ...[
-            for (final i in items)
+            for (final item in items)
               LocalRow(
-                key: ValueKey(locals[i].id),
-                locals: locals,
-                index: i,
-                isSelected: locals[i].id == selectedId,
+                key: ValueKey(item.id),
+                index: item.index,
+                isSelected: item.id == selectedId,
                 readOnly: readOnly,
-                onTap: () => ref
-                    .read(selectedLocalIdProvider.notifier)
-                    .set(locals[i].id == selectedId ? null : locals[i].id),
+                onTap: () =>
+                    ref.read(selectedLocalIdProvider.notifier).set(item.id == selectedId ? null : item.id),
               ),
             const SizedBox(height: AppSpacing.xs),
           ],
           const MaskOverlayToggle(),
-          if (current != null) HistoryRestoreControls(local: current, readOnly: readOnly),
+          if (current != null) HistoryRestoreControls(id: current, readOnly: readOnly),
           const BrushStrokeSettings(showErase: true),
           Padding(
             padding: const EdgeInsets.fromLTRB(AppSpacing.inset, AppSpacing.xs, AppSpacing.inset, AppSpacing.sm),
@@ -97,14 +91,14 @@ class HistoryRestoreSection extends ConsumerWidget {
 /// 恢复历史画面的效果区（工具页和局部调整页共用）：恢复的是哪个历史状态，可以换一个；快照缺失、读不懂时提醒，可以
 /// 换一个或者删掉这一项。[readOnly]：只显示
 class HistoryRestoreControls extends ConsumerWidget {
-  final LocalAdjustment local;
+  final NodeId id;
   final bool readOnly;
-  const HistoryRestoreControls({super.key, required this.local, this.readOnly = false});
+  const HistoryRestoreControls({super.key, required this.id, this.readOnly = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final effect = local.effect;
     final doc = ref.watch(documentProvider.select((s) => s.doc));
+    final effect = doc?.localById(id)?.effect;
     if (effect is! HistoryRestoreEffect || doc == null) return const SizedBox.shrink();
     final source = ref.watch(historyPanelProvider.select((s) => s.brushSource));
     // 可以换成的：文档里引用着的、能用的快照，加上现在的源（还没有画过的也算）
@@ -148,8 +142,8 @@ class HistoryRestoreControls extends ConsumerWidget {
                     ],
                     onChanged: readOnly || choices.isEmpty
                         ? null
-                        : (id) {
-                            if (id != null) LocalAdjustmentActions(ref).setHistorySnapshot(local.id, id);
+                        : (snapshot) {
+                            if (snapshot != null) LocalAdjustmentActions(ref).setHistorySnapshot(id, snapshot);
                           },
                   ),
                 ),
@@ -165,7 +159,7 @@ class HistoryRestoreControls extends ConsumerWidget {
                 Expanded(child: _warning('historyRestoreMissing')),
                 if (!readOnly)
                   TextButton(
-                    onPressed: () => LocalAdjustmentActions(ref).deleteLocal(local.id),
+                    onPressed: () => LocalAdjustmentActions(ref).deleteLocal(id),
                     style: TextButton.styleFrom(foregroundColor: AppColors.error, visualDensity: VisualDensity.compact),
                     child: Text(tr('delete'), style: AppTypography.caption),
                   ),

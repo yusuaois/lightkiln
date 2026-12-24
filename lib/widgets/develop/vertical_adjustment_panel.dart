@@ -65,7 +65,7 @@ class _VerticalAdjustmentPanelState
       final index = _indexOf(next);
       if (index != _tabController.index) _tabController.animateTo(index);
     });
-    // 文档只在 TabBarView 那一块里读：改一次参数只重建当前页，tab 行不跟着重建
+    // 全局参数只在 TabBarView 那一块里读：改一次参数只重建当前页，tab 行不跟着重建
     final overlay = ref.watch(activeOverlayProvider);
     final microBar = overlay.buildMicroBar(
       context,
@@ -142,7 +142,7 @@ class _VerticalAdjustmentPanelState
     return Expanded(
       child: Consumer(
         builder: (context, ref, _) {
-          final params = ref.watch(documentProvider.select((s) => s.doc))?.v1Global ?? AdjustmentParams.neutral;
+          final params = ref.watch(documentProvider.select((s) => s.doc?.v1Global)) ?? AdjustmentParams.neutral;
           return TabBarView(
             controller: _tabController,
             children: [for (final t in kDevelopToolOrder) _page(t, params)],

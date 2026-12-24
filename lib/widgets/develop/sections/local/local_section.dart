@@ -14,6 +14,7 @@ import '../../tracked_slider.dart';
 import '../shared.dart';
 import 'history_restore_section.dart';
 import 'local_controls.dart';
+import 'local_view.dart';
 
 /// 局部调整面板（5c，文档 v2）：局部调整列表；选中项的蒙版（数量、反相、组件列表：加 / 减 / 交）
 /// 和局部参数。名字为空的项（迁移生成的、新建的）按预设 / 第一个组件类型显示翻译后的默认名
@@ -23,12 +24,10 @@ class LocalPanel extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final locals = ref.watch(
-      documentProvider.select((s) => s.doc?.locals ?? const <LocalAdjustment>[]),
-    );
+    final items = watchLocalItems(ref);
     final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
     final selectedId = ref.watch(selectedLocalIdProvider);
-    final selected = ref.watch(selectedLocalProvider);
+    final selected = watchSelectedLocal(ref);
 
     return SingleChildScrollView(
       child: Column(
@@ -37,7 +36,7 @@ class LocalPanel extends ConsumerWidget {
           const SectionLabel(title: SectionTags.local),
           const SizedBox(height: 6),
           if (!readOnly) _AddButtons(ref: ref),
-          if (locals.isEmpty)
+          if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: Text(
@@ -47,11 +46,10 @@ class LocalPanel extends ConsumerWidget {
                 ),
               ),
             ),
-          for (var i = 0; i < locals.length; i++)
+          for (final item in items)
             LocalRow(
-              locals: locals,
-              index: i,
-              isSelected: locals[i].id == selectedId,
+              index: item.index,
+              isSelected: item.id == selectedId,
               readOnly: readOnly,
             ),
           if (selected != null && !selected.isPlaceholder) ...[
@@ -61,7 +59,7 @@ class LocalPanel extends ConsumerWidget {
             LocalMaskControls(local: selected, readOnly: readOnly),
             const Divider(height: 1, color: AppColors.hairline),
             if (selected.effect is HistoryRestoreEffect)
-              HistoryRestoreControls(local: selected, readOnly: readOnly)
+              HistoryRestoreControls(id: selected.id, readOnly: readOnly)
             else
               LocalParamsControls(local: selected, readOnly: readOnly),
             const SizedBox(height: 8),
@@ -147,10 +145,45 @@ IconData localIcon(LocalAdjustment l) {
   return Icons.layers_outlined;
 }
 
+/// 一行显示的东西：[shown] 是显示的名字，[given] 是用户起的（没有时为空），[missing] 是要用的快照缺失、读不懂
+typedef _RowView = ({
+  NodeId id,
+  String shown,
+  String given,
+  bool placeholder,
+  bool enabled,
+  bool missing,
+  IconData icon,
+});
+
+_RowView? _rowView(EditDocument? doc, int index) {
+  if (doc == null || index >= doc.locals.length) return null;
+  final local = doc.locals[index];
+  final placeholder = local.isPlaceholder;
+  final effect = local.effect;
+  final snapshot = effect is HistoryRestoreEffect ? doc.snapshots[effect.snapshotId] : null;
+  final missing = effect is HistoryRestoreEffect && snapshot is! HistorySnapshot;
+  return (
+    id: local.id,
+    shown: placeholder
+        ? tr('localUnknownItem')
+        : localDisplayName(
+            doc.locals,
+            index,
+            historyName: (_) => snapshot is HistorySnapshot ? snapshotName(snapshot, tr) : null,
+          ).resolve((k, a) => tr(k, args: a)),
+    given: local.name,
+    placeholder: placeholder,
+    enabled: local.enabled,
+    missing: missing,
+    icon: placeholder ? Icons.help_outline : (missing ? Icons.warning_amber_rounded : localIcon(local)),
+  );
+}
+
 /// 局部调整列表的一行：图标、名字（空名按默认名显示）、改名、显隐、删除。局部调整面板和减淡 / 加深、
-/// 海绵、恢复历史画面的面板共用。恢复历史画面的快照缺失、读不懂时图标换成提醒
+/// 海绵、恢复历史画面的面板共用。恢复历史画面的快照缺失、读不懂时图标换成提醒。只在自己显示的东西变了时重建
 class LocalRow extends ConsumerWidget {
-  final List<LocalAdjustment> locals;
+  /// 在文档的 `locals` 里排第几
   final int index;
   final bool isSelected;
   final bool readOnly;
@@ -159,7 +192,6 @@ class LocalRow extends ConsumerWidget {
   final VoidCallback? onTap;
   const LocalRow({
     super.key,
-    required this.locals,
     required this.index,
     required this.isSelected,
     required this.readOnly,
@@ -168,20 +200,9 @@ class LocalRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final local = locals[index];
-    final placeholder = local.isPlaceholder;
-    final effect = local.effect;
-    final snapshot = effect is HistoryRestoreEffect
-        ? ref.watch(documentProvider.select((s) => s.doc?.snapshots[effect.snapshotId]))
-        : null;
-    final missing = effect is HistoryRestoreEffect && snapshot is! HistorySnapshot;
-    final name = placeholder
-        ? tr('localUnknownItem')
-        : localDisplayName(
-            locals,
-            index,
-            historyName: (_) => snapshot is HistorySnapshot ? snapshotName(snapshot, tr) : null,
-          ).resolve((k, a) => tr(k, args: a));
+    final row = ref.watch(documentProvider.select((s) => _rowView(s.doc, index)));
+    if (row == null) return const SizedBox.shrink();
+    final placeholder = row.placeholder;
     final color = isSelected ? AppColors.text : AppColors.text2;
     final primary = Theme.of(context).colorScheme.primary;
     return Material(
@@ -193,7 +214,7 @@ class LocalRow extends ConsumerWidget {
                   () {
                     ref
                         .read(selectedLocalIdProvider.notifier)
-                        .set(isSelected ? null : local.id);
+                        .set(isSelected ? null : row.id);
                     SamSession.instance.resetPoints();
                   },
         // 选中：左边 2 的强调色条（和工具栏一样）
@@ -205,27 +226,23 @@ class LocalRow extends ConsumerWidget {
           ),
           child: Row(
             children: [
-              Icon(
-                placeholder ? Icons.help_outline : (missing ? Icons.warning_amber_rounded : localIcon(local)),
-                size: 14,
-                color: missing ? AppColors.warning : color,
-              ),
+              Icon(row.icon, size: 14, color: row.missing ? AppColors.warning : color),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  name,
+                  row.shown,
                   style: AppTypography.label.copyWith(color: color),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               if (!readOnly && !placeholder) ...[
-                _icon(Icons.edit_outlined, () => _rename(context, ref, local, name)),
+                _icon(Icons.edit_outlined, () => _rename(context, ref, row)),
                 _icon(
-                  local.enabled ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                  row.enabled ? Icons.visibility_outlined : Icons.visibility_off_outlined,
                   () => ref.read(documentProvider.notifier).apply(
                     (d) => d.updateLocal(
-                      local.id,
+                      row.id,
                       (l) => l.copyWith(enabled: !l.enabled),
                     ),
                     labelKeys: const ['local'],
@@ -234,7 +251,7 @@ class LocalRow extends ConsumerWidget {
               ],
               if (!readOnly)
                 _icon(Icons.close, () {
-                  LocalAdjustmentActions(ref).deleteLocal(local.id);
+                  LocalAdjustmentActions(ref).deleteLocal(row.id);
                   SamSession.instance.resetPoints();
                 }),
             ],
@@ -252,13 +269,8 @@ class LocalRow extends ConsumerWidget {
     constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
   );
 
-  Future<void> _rename(
-    BuildContext context,
-    WidgetRef ref,
-    LocalAdjustment local,
-    String shown,
-  ) async {
-    final ctrl = TextEditingController(text: local.name.isEmpty ? shown : local.name);
+  Future<void> _rename(BuildContext context, WidgetRef ref, _RowView row) async {
+    final ctrl = TextEditingController(text: row.given.isEmpty ? row.shown : row.given);
     final newName = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -283,11 +295,11 @@ class LocalRow extends ConsumerWidget {
     );
     ctrl.dispose();
     // 名字和界面显示的默认名相同：仍然留空（不把某种语言写进文件）
-    if (newName == null || newName == local.name) return;
-    final value = newName == shown ? '' : newName;
-    if (value == local.name) return;
+    if (newName == null || newName == row.given) return;
+    final value = newName == row.shown ? '' : newName;
+    if (value == row.given) return;
     ref.read(documentProvider.notifier).apply(
-      (d) => d.updateLocal(local.id, (l) => l.copyWith(name: value)),
+      (d) => d.updateLocal(row.id, (l) => l.copyWith(name: value)),
       labelKeys: const ['rename'],
     );
   }
