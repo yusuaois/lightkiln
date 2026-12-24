@@ -148,6 +148,15 @@ Future<void> _setPressurePrefs(String? mode) async {
   if (mode == 'both') await prefs.setBool('pressure_flow', true);
 }
 
+/// `"s7Smooth"`：画笔的平滑，0..100，不给时是 0（关）。偏好每一轮开始、结束都删掉，没有这个设置的代码不读它
+final double _s7Smooth = ((_cfg['s7Smooth'] as num?) ?? 0).toDouble();
+
+Future<void> _setSmoothingPref(double percent) async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove('stroke_smoothing');
+  if (percent > 0) await prefs.setDouble('stroke_smoothing', percent / 100);
+}
+
 Future<void> _setStylusPrefs(bool on) async {
   final prefs = await SharedPreferences.getInstance();
   if (on) {
@@ -1571,6 +1580,7 @@ Future<void> main() async {
   // 提示）；[_s7Stylus] 的轮次写上开、已经提示过（不弹第一次用笔的提示）。跑完都删掉。没有这个设置的代码不读这两个键
   await _setStylusPrefs(_s7Stylus);
   await _setPressurePrefs(_s7Pressure);
+  await _setSmoothingPref(_s7Smooth);
   // sidecar 一律开着（与 app 默认值相同），不读、也不改用户保存的偏好：
   // 两个平台都走同样的读写路径（PLK110 上用户关掉了自动保存）
   c = ProviderContainer(overrides: [sidecarEnabledProvider.overrideWith(_SidecarOn.new)]);
@@ -1621,7 +1631,7 @@ Future<void> main() async {
     'refreshRate': _refreshRate, 'dpr': view.devicePixelRatio, 'window': '${view.physicalSize.width.round()}x${view.physicalSize.height.round()}',
     'source': p.basename(_source), 'clockOffsetUs': _clockOffset, 'clockMedianUs': _clockMedianUs,
     'timerThrottlingOff': _timerThrottlingOff, 'timer1ms': await timerProbe(),
-    'brushRadius': c.read(brushSettingsProvider).radius, 'stylus': _s7Stylus, 'pressure': _s7Pressure ?? 'none'});
+    'brushRadius': c.read(brushSettingsProvider).radius, 'stylus': _s7Stylus, 'pressure': _s7Pressure ?? 'none', 'smooth': _s7Smooth});
 
   // 先打开一次原图（不带 sidecar）拿到解码尺寸，合成文档按它生成
   await runFor('empty');
@@ -1635,6 +1645,7 @@ Future<void> main() async {
   // 跑的过程中可能打开过（`"s7Stylus"`、录屏的第一次用笔）：设备上不留
   await _setStylusPrefs(false);
   await _setPressurePrefs(null);
+  await _setSmoothingPref(0);
   out({'event': 'done', 'maxRssMB': ProcessInfo.maxRss >> 20});
   await sleep(2000);
   exit(0);
