@@ -13,6 +13,7 @@ import '../core/registry/registry.dart';
 import '../input/pen_cursor_expiry.dart';
 import '../input/stroke_gestures.dart';
 import '../input/stroke_input_sampler.dart';
+import '../input/stroke_smoother.dart';
 import '../state/providers.dart';
 import '../widgets/preview/brush_cursor.dart';
 import '../widgets/preview/brush_resize_region.dart';
@@ -330,7 +331,11 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
       _noSourceAt = pos;
       return;
     }
-    final sampler = StrokeInputSampler(toCanonical: (d) => _toC(chain, d))..add(e);
+    _strokeZoom = ref.read(zoomScaleProvider);
+    final sampler = StrokeInputSampler(
+      toCanonical: (d) => _toC(chain, d),
+      smoother: StrokeSmoother.of(ref.read(strokeSmoothingProvider), _strokeZoom),
+    )..add(e);
     _stroke = sampler;
     _strokeConfirmed = false;
     _strokeChain = chain;
@@ -341,7 +346,6 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
       pen: StrokeInputSampler.isPen(e),
       allowFlow: widget.tool.pressureFlow,
     );
-    _strokeZoom = ref.read(zoomScaleProvider);
     _strokeRadius = null;
     _strokePlacement = null;
     _strokeOffset = null;
@@ -404,13 +408,13 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     if (mounted) setState(() {});
   }
 
-  /// 抬起（已经认定）。取样：点一下取在抬起的位置 [tapPos]，拖动取在落点（S8 B1）
-  void _end(GeometryChain chain, Offset? tapPos) {
+  /// 抬起（已经认定）。取样：点一下（[tap]）取在抬起的位置，拖动取在落点（S8 B1）
+  void _end(GeometryChain chain, PointerUpEvent e, {required bool tap}) {
     // 笔抬起之后可能再没有事件（直接离开了感应范围）：从这一刻起计时
     _penCursor.touch();
     if (_sampleThis) {
       _sampleThis = false;
-      final pos = tapPos ?? _downPos;
+      final pos = tap ? e.localPosition : _downPos;
       if (pos == null) return;
       final c = _toC(chain, pos);
       if (c != null) ref.read(retouchToolProvider.notifier).setSource(c);
@@ -418,8 +422,12 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
       return;
     }
     final sampler = _stroke;
-    // 落点还留在采样器里（压力不可信、又一直没有下一个事件）：现在补上，它就是这一笔的第一个点
-    if (sampler != null && sampler.takeHeld()) _startLive();
+    if (sampler != null) {
+      // 落点还留在采样器里（压力不可信、又一直没有下一个事件）：现在补上，它就是这一笔的第一个点。平滑的笔尖还没有
+      // 跟到指针那里：补到那里
+      final first = sampler.isEmpty;
+      if (sampler.finish(e.timeStamp)) first ? _startLive() : _feedLive();
+    }
     final placement = _strokePlacement;
     _stroke = null;
     _strokeConfirmed = false;
@@ -521,7 +529,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
           onStart: (e) => _begin(chain, e),
           onPoint: _move,
           onConfirmed: _owned,
-          onEnd: (e, {required tap}) => _end(chain, tap ? e.localPosition : null),
+          onEnd: (e, {required tap}) => _end(chain, e, tap: tap),
           onGiveUp: _giveUp,
           // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交
           onSuspended: () => _strokeConfirmed = false,

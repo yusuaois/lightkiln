@@ -593,6 +593,14 @@ class BrushStrokeSettings extends ConsumerWidget {
           formatter: (v) => (v * 100).round().toString(),
           onChanged: n.setFlow,
         ),
+        MiniSlider(
+          label: tr('strokeSmoothing'),
+          value: ref.watch(strokeSmoothingProvider),
+          min: 0,
+          max: 1,
+          formatter: (v) => (v * 100).round().toString(),
+          onChanged: ref.read(strokeSmoothingProvider.notifier).set,
+        ),
         const PressureControls(),
         if (showAutoMask) ...[
           Padding(

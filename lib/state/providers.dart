@@ -32,6 +32,7 @@ export 'tether/camera_state.dart';
 export 'tools/color_picker_state.dart';
 export 'tools/brush_state.dart';
 export 'tools/pressure_options_state.dart';
+export 'tools/stroke_smoothing_state.dart';
 export 'tools/crop_state.dart';
 export 'tools/local_state.dart';
 export 'tools/tool_exit.dart';

@@ -33,12 +33,15 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/input/stroke_input_sampler.dart';
+import 'package:e4pix/input/stroke_smoother.dart';
 import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/gpu_pacer.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
@@ -295,6 +298,74 @@ void main() {
     await h.expectShowsCurrent('② 提交后');
     expect(ex.debugNodeRuns, runs, reason: '提交后的基层、接着备的会话都应该全部命中');
   });
+
+  for (final fit in [false, true]) {
+    test('平滑的一笔（点从采样器来，${fit ? '适应窗口' : '1:1'}）：每帧 ≡ 冷渲染；松手时补的点和提交紧挨着，照常晋升，'
+        '之后一个节点都不执行，≡ 提交后的文档', () async {
+      final h = await harness(attach: fit);
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      expect(h.notifier.debugLiveArmed, isTrue);
+
+      // 指针的轨迹：随机游走换到显示坐标；样例文档没有几何，C = 显示坐标 × 输出宽度 / 显示宽度
+      final path = walk(74, fit ? 1.6 : zoom);
+      const k = _w / 40;
+      final sampler = StrokeInputSampler(
+        toCanonical: (d) => Vec2(d.dx * k, d.dy * k),
+        smoother: StrokeSmoother.of(0.5, zoom),
+      );
+      Stroke now(StrokePoints points) => path.copyWith(points: points);
+      void hand() => h.notifier.liveUpdate(
+        now(sampler.points),
+        display: sampler.displayOffsets,
+        displayWidth: 2 * path.radius / k,
+      );
+      final p = h.notifier.liveStart(intent);
+      late Offset at;
+      for (var i = 0; i < path.points.length; i++) {
+        at = Offset(path.points[i].x / k, path.points[i].y / k);
+        final t = Duration(milliseconds: 1000 + 8 * i);
+        const pen = PointerDeviceKind.stylus;
+        final pressure = path.points.pressure[i] / 255;
+        sampler.add(
+          i == 0
+              ? PointerDownEvent(kind: pen, position: at, timeStamp: t, pressure: pressure, pressureMin: 0, pressureMax: 1)
+              : PointerMoveEvent(kind: pen, position: at, timeStamp: t, pressure: pressure, pressureMin: 0, pressureMax: 1),
+        );
+        hand();
+        if (!frames.contains(i + 1)) continue;
+        await h.liveFrame();
+        await h.expectLiveShows(p.apply(doc, now(sampler.points)), '平滑 前 ${i + 1} 个点');
+      }
+      expect((sampler.displayOffsets.last - at).distance, greaterThan(1 / zoom));
+
+      expect(sampler.finish(const Duration(milliseconds: 1500)), isTrue);
+      expect(sampler.length, path.points.length + 1);
+      hand();
+      final fin = now(sampler.toStrokePoints());
+      final committed = p.apply(doc, fin);
+      final promoted = h.notifier.debugLastPromotionMs;
+      h.notifier.liveCommit(fin);
+      h.setDoc(committed);
+      // 补上的点由会话在晋升里画；之后的渲染全部命中
+      expect(await _until(() => h.notifier.debugLastPromotionMs != promoted), isTrue, reason: '照常晋升');
+      final ex = h.notifier.debugExecutor!;
+      final runs = Map.of(ex.debugNodeRuns);
+      await h.quiet(what: '提交');
+      expect(ex.debugNodeRuns, runs, reason: '晋升之后应该全部命中');
+      if (fit) {
+        await h.expectShowsCurrent('平滑 提交后');
+      } else {
+        expect(identical(h.state.shownDoc, committed), isTrue);
+        await h.expectLiveShows(committed, '平滑 提交后');
+      }
+    });
+  }
 
   test('③ 没有提前备就落笔（擦除）：现开，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档', () async {
     final h = await harness();

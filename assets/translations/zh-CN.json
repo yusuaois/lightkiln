@@ -651,6 +651,7 @@
   "brushHudHardness": "硬度 {}",
   "zoomFit": "适应窗口",
   "localComponentLumRangeHint": "只影响选定亮度范围内的像素",
+  "strokeSmoothing": "平滑",
   "pressureSize": "压力控制大小",
   "pressureFlow": "压力控制流量",
   "pressureSensitivity": "灵敏度",

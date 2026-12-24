@@ -651,6 +651,7 @@
   "brushHudHardness": "Hardness {}",
   "zoomFit": "Fit to Window",
   "localComponentLumRangeHint": "Only affects pixels in the selected brightness range",
+  "strokeSmoothing": "Smoothing",
   "pressureSize": "Pressure controls size",
   "pressureFlow": "Pressure controls flow",
   "pressureSensitivity": "Response",

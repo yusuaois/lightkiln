@@ -12,6 +12,7 @@ import '../../../../core/geometry/view_transform.dart';
 import '../../../../input/pen_cursor_expiry.dart';
 import '../../../../input/stroke_gestures.dart';
 import '../../../../input/stroke_input_sampler.dart';
+import '../../../../input/stroke_smoother.dart';
 import '../../../../render/graph/v2/doc_graph.dart';
 import '../../../../services/local/segmentation_service.dart';
 import '../../../../services/local/smart_region_service.dart';
@@ -633,14 +634,17 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final brush = ref.read(brushSettingsProvider), erase = _erases(brush);
     // 要新建一项的擦除：新的一项里没有可擦的，不收
     if (erase && intent.placement.selectsLocal) return;
-    _stroke = StrokeInputSampler(toCanonical: (d) => _toC(chain, d))..add(e);
+    _strokeZoom = ref.read(zoomScaleProvider);
+    _stroke = StrokeInputSampler(
+      toCanonical: (d) => _toC(chain, d),
+      smoother: StrokeSmoother.of(ref.read(strokeSmoothingProvider), _strokeZoom),
+    )..add(e);
     _strokeConfirmed = false;
     _strokeChain = chain;
     _strokePath = ref.read(documentProvider).path;
     _strokeId = NodeId.generate(NodeId.stroke);
     _strokeBrush = brush.copyWith(erase: erase);
     _strokePressure = ref.read(pressureOptionsProvider).mappingFor(pen: StrokeInputSampler.isPen(e));
-    _strokeZoom = ref.read(zoomScaleProvider);
     _strokeRadius = null;
     _setStroking(true);
     _cursorScreen = e.localPosition;
@@ -686,8 +690,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
       brush.autoMask ? EdgeRefine(tolerance: brush.tolerance, edgeStrength: brush.edgeStrength) : null;
 
   void _commitBrushStroke(PointerUpEvent e) {
-    // 落点还留在采样器里（压力不可信、又一直没有下一个事件）：现在补上，照点一下交给预览区
-    if (_stroke?.takeHeld() ?? false) _feedLive();
+    // 落点还留在采样器里（压力不可信、又一直没有下一个事件）、平滑的笔尖还没有跟到指针那里：现在补上，交给预览区
+    if (_stroke?.finish(e.timeStamp) ?? false) _feedLive();
     _setStroking(false);
     final sampler = _stroke, placement = _strokePlacement;
     _stroke = null;

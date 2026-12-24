@@ -110,6 +110,15 @@ class RetouchSection extends ConsumerWidget {
               hud.hardness();
             },
           ),
+          DevelopSliderTile(
+            label: tr('strokeSmoothing'),
+            value: ref.watch(strokeSmoothingProvider) * 100,
+            min: 0,
+            max: 100,
+            suffix: '%',
+            resetValue: 0,
+            onChanged: (v) => ref.read(strokeSmoothingProvider.notifier).set(v / 100),
+          ),
           PressureControls(flow: tool.pressureFlow),
           if (!readOnly) _ClearStrokes(tool: tool),
         ],
