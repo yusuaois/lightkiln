@@ -1,0 +1,399 @@
+// 改画笔的大小、硬度时画面上的提示：谁触发、写什么、画在哪里
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/retouch/retouch_overlay.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
+import 'package:e4pix/widgets/develop/sections/shared.dart';
+import 'package:e4pix/widgets/preview/brush_cursor.dart';
+import 'package:e4pix/widgets/preview/brush_hud.dart';
+import 'package:e4pix/widgets/preview/hi_res_tile_grid_layer.dart';
+import 'package:e4pix/widgets/preview/mask_hint_layer.dart';
+import 'package:e4pix/widgets/preview/viewport_base_layer.dart';
+
+import '../helpers/develop_harness.dart';
+import '../helpers/fake_viewport.dart';
+import '../helpers/translations.dart';
+
+const _smaller = LogicalKeyboardKey.bracketLeft, _larger = LogicalKeyboardKey.bracketRight;
+const _shift = LogicalKeyboardKey.shiftLeft, _alt = LogicalKeyboardKey.altLeft;
+const _local = NodeId('l_a');
+const _gone = Duration(milliseconds: 1600);
+
+/// 右键拖动只在电脑上有，测试里默认的平台是安卓
+const _desktop = TargetPlatformVariant({TargetPlatform.windows});
+
+class _Viewport extends FakeViewport {
+  @override
+  void attachBase() {}
+
+  @override
+  void detachBase() {}
+}
+
+LocalAdjustment _brushLocal() => LocalAdjustment(
+  id: _local,
+  components: const [BrushComponent(id: NodeId('c_a'))],
+  effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+);
+
+void main() {
+  setUp(() => loadTranslations('zh-CN'));
+
+  Future<DevelopHarness> open(WidgetTester tester, DevelopTool tool, {Size size = const Size(1400, 900)}) async {
+    final h = await DevelopHarness.pump(tester, viewport: _Viewport.new, size: size);
+    final local = tool == DevelopTool.local;
+    h.c.read(documentProvider.notifier).applyLoaded(
+      EditDocument(source: h.source, locals: [if (local) _brushLocal()]),
+    );
+    h.c.read(selectedLocalIdProvider.notifier).set(local ? _local : null);
+    h.c.read(developToolProvider.notifier).set(tool);
+    await h.settle();
+    return h;
+  }
+
+  Future<void> key(DevelopHarness h, LogicalKeyboardKey k, {bool shift = false}) async {
+    if (shift) await h.tester.sendKeyDownEvent(_shift);
+    expect(await h.tester.sendKeyEvent(k), isTrue);
+    if (shift) await h.tester.sendKeyUpEvent(_shift);
+    await h.tester.pump();
+  }
+
+  /// 拖面板里叫 [label] 的滑块（[kind]：手指还是鼠标）
+  Future<void> slide(DevelopHarness h, String label, {PointerDeviceKind kind = PointerDeviceKind.touch}) async {
+    final slider = find.descendant(
+      of: find.byWidgetPredicate((w) => w is MiniSlider && w.label == label || w is DevelopSliderTile && w.label == label),
+      matching: find.byType(Slider),
+    );
+    await h.tester.ensureVisible(slider);
+    await h.tester.pump();
+    final g = await h.tester.startGesture(h.tester.getCenter(slider), kind: kind);
+    for (var i = 0; i < 4; i++) {
+      await g.moveBy(const Offset(12, 0));
+      await h.tester.pump(const Duration(milliseconds: 16));
+    }
+    await g.up();
+    if (kind == PointerDeviceKind.mouse) await g.removePointer();
+    await h.tester.pump();
+  }
+
+  final hudFinder = find.byType(BrushHud);
+
+  /// 提示里的字；没有、透明时为 null
+  String? text(DevelopHarness h) {
+    final fade = find.descendant(of: hudFinder, matching: find.byType(FadeTransition)).evaluate();
+    if (fade.isEmpty || (fade.single.widget as FadeTransition).opacity.value == 0) return null;
+    return h.tester.widget<Text>(find.descendant(of: hudFinder, matching: find.byType(Text))).data;
+  }
+
+  Rect label(DevelopHarness h) => h.tester.getRect(
+    find.descendant(of: hudFinder, matching: find.byType(DecoratedBox)).first,
+  );
+
+  /// 一个圈在屏幕上的外包
+  Rect onScreen(DevelopHarness h, Finder overlay, BrushTip tip) {
+    final box = h.tester.renderObject<RenderBox>(overlay);
+    return Rect.fromPoints(box.localToGlobal(tip.bounds.topLeft), box.localToGlobal(tip.bounds.bottomRight));
+  }
+
+  Finder overlayOf() => find.byWidgetPredicate((w) => w is LocalMaskOverlay || w is RetouchOverlay);
+
+  /// 画面上的圈：overlay 光标的（十字不算）和提示画的
+  List<Rect> rings(DevelopHarness h) {
+    final out = <Rect>[];
+    for (final e in find.byType(CustomPaint).evaluate()) {
+      final tip = switch ((e.widget as CustomPaint).painter) {
+        LocalMaskOverlayPainter(:final cursor, :final tip, cursorStyle: LocalCursorStyle.brushRing) =>
+          cursor == null ? null : tip,
+        RetouchOverlayPainter(:final cursor, :final tip, sampling: false) => cursor == null ? null : tip,
+        BrushHudRingPainter(:final tip) when text(h) != null => tip,
+        _ => null,
+      };
+      if (tip != null) out.add(onScreen(h, overlayOf(), tip));
+    }
+    return out;
+  }
+
+  Future<TestGesture> mouseAt(DevelopHarness h, Offset p, {int buttons = kPrimaryButton}) async {
+    final g = await h.tester.createGesture(kind: PointerDeviceKind.mouse, buttons: buttons);
+    await g.addPointer(location: Offset.zero);
+    await g.moveTo(p);
+    await h.tester.pump();
+    return g;
+  }
+
+  /// 画一笔（鼠标、手指）
+  Future<void> paint(DevelopHarness h, TestGesture g, Offset from) async {
+    await g.down(from);
+    for (var i = 0; i < 5; i++) {
+      await g.moveBy(const Offset(12, 0));
+      await h.tester.pump(const Duration(milliseconds: 16));
+    }
+    await g.up();
+    await h.tester.pump();
+  }
+
+  testWidgets('局部画笔：键、滑块都出提示，字和面板上的数一样；一秒多之后没了', (tester) async {
+    final h = await open(tester, DevelopTool.local);
+    expect(text(h), isNull);
+    await key(h, _larger);
+    expect(text(h), '大小 1.8');
+    expect(find.text('1.8'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(text(h), '大小 1.8');
+    await key(h, _smaller);
+    expect(text(h), '大小 1.5');
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(text(h), '大小 1.5', reason: '从最后一次改动算起');
+    await key(h, _larger, shift: true);
+    expect(text(h), '硬度 80');
+    await tester.pump(_gone);
+    await tester.pump(_gone);
+    expect(text(h), isNull);
+    await slide(h, '笔刷大小');
+    expect(text(h), '大小 ${formatBrushSize(h.c.read(brushSettingsProvider).radius)}');
+    await slide(h, '硬度');
+    expect(text(h), '硬度 ${(h.c.read(brushSettingsProvider).hardness * 100).round()}');
+    await tester.pump(_gone);
+    await tester.pump(_gone);
+    expect(text(h), isNull);
+    await h.finish();
+  });
+
+  testWidgets('修饰工具：单位照面板；右键拖动也出提示，跟着钉住的圈', (tester) async {
+    final h = await open(tester, DevelopTool.spotHeal);
+    h.c.read(retouchToolProvider.notifier).setBrush(RetouchToolKind.spotHeal, const RetouchBrush());
+    await tester.pump();
+    await key(h, _larger);
+    expect(text(h), '大小 24‰');
+    await key(h, _smaller, shift: true);
+    expect(text(h), '硬度 90%');
+    await slide(h, '半径');
+    expect(text(h), startsWith('大小 '));
+    expect(text(h), endsWith('‰'));
+    await tester.pump(_gone);
+    await tester.pump(_gone);
+    final p = h.rect.center;
+    final g = await mouseAt(h, p, buttons: kSecondaryMouseButton);
+    await tester.sendKeyDownEvent(_alt);
+    await g.down(p);
+    await g.moveBy(const Offset(6, 0));
+    await tester.pump();
+    expect(text(h), isNull, reason: '还没有改');
+    await g.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final percent = (h.c.read(retouchToolProvider).brushOf(RetouchToolKind.spotHeal).radius * 1000).round();
+    expect(text(h), '大小 $percent‰');
+    expect(rings(h), hasLength(1));
+    expect(rings(h).single.center, offsetMoreOrLessEquals(p, epsilon: 0.01));
+    expect(label(h).center.dx, closeTo(p.dx, 0.6));
+    expect(label(h).top, greaterThanOrEqualTo(rings(h).single.bottom));
+    expect(label(h).top, lessThan(rings(h).single.bottom + 16));
+    await g.up();
+    await tester.sendKeyUpEvent(_alt);
+    await tester.pump();
+    await g.removePointer();
+    await h.finish();
+  }, variant: _desktop);
+
+  testWidgets('落笔、换工具、换照片马上收起；只换工具、换照片、直接写设置不出', (tester) async {
+    final h = await open(tester, DevelopTool.local);
+    final g = await mouseAt(h, h.rect.center);
+    await key(h, _larger);
+    expect(text(h), isNotNull);
+    await g.down(h.rect.center);
+    await tester.pump();
+    expect(text(h), isNull, reason: '落笔');
+    await g.up();
+    await g.removePointer();
+    await h.finish();
+    await key(h, _larger);
+    h.c.read(developToolProvider.notifier).set(DevelopTool.dodgeBurn);
+    await tester.pump();
+    expect(text(h), isNull, reason: '换工具');
+    await h.settle();
+    expect(text(h), isNull);
+    h.c.read(brushSettingsProvider.notifier).setRadius(0.1);
+    h.c.read(brushSettingsProvider.notifier).setHardness(0.1);
+    await tester.pump();
+    expect(text(h), isNull, reason: '直接写设置');
+    await key(h, _larger);
+    expect(text(h), isNotNull);
+    h.c.read(selectShotProvider)(h.c.read(shotsNotifierProvider.notifier).shotByPath(h.b)!);
+    await tester.pump();
+    expect(text(h), isNull, reason: '换照片');
+    await h.finish();
+    expect(text(h), isNull);
+  });
+
+  group('画面上始终只有一个圈', () {
+    testWidgets('指针在照片上、鼠标画完一笔没有再动：圈在鼠标那里，提示只加数字', (tester) async {
+      final h = await open(tester, DevelopTool.local);
+      final p = h.rect.center + const Offset(80, 40);
+      final g = await mouseAt(h, p);
+      await key(h, _larger);
+      expect(rings(h).single.center, offsetMoreOrLessEquals(p, epsilon: 0.01));
+      await paint(h, g, p);
+      final end = p + const Offset(60, 0);
+      expect(rings(h).single.center, offsetMoreOrLessEquals(end, epsilon: 0.01), reason: '画完圈还在');
+      await key(h, _larger);
+      expect(rings(h).single.center, offsetMoreOrLessEquals(end, epsilon: 0.01));
+      expect(label(h).center.dx, closeTo(end.dx, 0.6));
+      // 提示跟着圈走
+      await g.moveTo(end + const Offset(50, 30));
+      await tester.pump();
+      expect(rings(h), hasLength(1));
+      expect(label(h).center.dx, closeTo(end.dx + 50, 0.6));
+      // 圈没了：提示留在原处
+      final at = label(h);
+      await g.removePointer();
+      await tester.pump();
+      expect(text(h), isNotNull);
+      expect(label(h), at);
+      expect(rings(h), isEmpty);
+      await h.finish();
+    });
+
+    testWidgets('手指在修饰工具里画过一笔之后拖滑块：圈还是留在最后一点的那一个', (tester) async {
+      final h = await open(tester, DevelopTool.spotHeal);
+      final g = await tester.createGesture();
+      await paint(h, g, h.rect.center);
+      expect(rings(h), hasLength(1));
+      final at = rings(h).single.center;
+      await slide(h, '半径');
+      expect(text(h), isNotNull);
+      expect(rings(h), hasLength(1));
+      expect(rings(h).single.center, offsetMoreOrLessEquals(at, epsilon: 0.01));
+      expect(label(h).center.dx, closeTo(at.dx, 0.6));
+      await h.finish();
+    });
+
+    testWidgets('笔悬停过又离开之后手指拖滑块：圈在预览区正中', (tester) async {
+      final h = await open(tester, DevelopTool.local);
+      final pen = await tester.createGesture(kind: PointerDeviceKind.stylus);
+      await pen.addPointer(location: h.rect.center + const Offset(100, 100));
+      await pen.moveTo(h.rect.center + const Offset(90, 90));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(rings(h), isEmpty);
+      await slide(h, '笔刷大小');
+      expect(rings(h), hasLength(1));
+      expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
+      // 提示还在的时候鼠标进来：圈是鼠标那里的，数字跟过去
+      final g = await mouseAt(h, h.rect.center - const Offset(120, 60));
+      expect(text(h), isNotNull);
+      expect(rings(h), hasLength(1));
+      expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center - const Offset(120, 60), epsilon: 0.01));
+      await g.removePointer();
+      await h.finish();
+    });
+
+    testWidgets('仿制没有取样：圈在十字那里', (tester) async {
+      final h = await open(tester, DevelopTool.spotRemove);
+      final p = h.rect.center - const Offset(70, 20);
+      final g = await mouseAt(h, p);
+      expect(rings(h), isEmpty, reason: '十字');
+      await key(h, _larger);
+      expect(rings(h), hasLength(1));
+      expect(rings(h).single.center, offsetMoreOrLessEquals(p, epsilon: 0.01));
+      expect(text(h), '大小 24‰');
+      h.c.read(retouchToolProvider.notifier).setSource(const Vec2(3000, 2000));
+      await key(h, _larger);
+      expect(rings(h), hasLength(1), reason: '取样之后是 overlay 自己的圈');
+      await g.removePointer();
+      await h.finish();
+    });
+  });
+
+  testWidgets('指针不在照片上：圈在预览区正中，放大、拖偏之后也是；正中是黑边时在照片的边上', (tester) async {
+    final h = await open(tester, DevelopTool.local, size: const Size(1100, 1000));
+    await key(h, _larger);
+    expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
+    final v = h.rect.size;
+    final tc = tester.widget<InteractiveViewer>(find.byType(InteractiveViewer)).transformationController!;
+    Matrix4 at(double x, double y) => Matrix4.identity()
+      ..translateByDouble(x, y, 0, 1)
+      ..scaleByDouble(3, 3, 1, 1);
+    tc.value = at(-v.width * 0.7, -v.height * 1.2);
+    await tester.pump();
+    expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01), reason: '画面动了，圈还在正中');
+    await key(h, _larger);
+    expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
+    // 拖到最上面：正中是照片上方的黑边
+    tc.value = at(-v.width, 0);
+    await tester.pump();
+    final photo = tester.getRect(overlayOf());
+    expect(photo.top, greaterThan(h.rect.center.dy), reason: '这个窗口里照片上下有黑边');
+    await key(h, _larger);
+    expect(rings(h).single.center, offsetMoreOrLessEquals(Offset(h.rect.center.dx, photo.top), epsilon: 0.01));
+    await h.finish();
+  });
+
+  testWidgets('指针在四个角上：数字整个在预览区里；从提示上面落笔照常画', (tester) async {
+    final h = await open(tester, DevelopTool.dodgeBurn);
+    h.c.read(brushSettingsProvider.notifier).setRadius(0.08);
+    await tester.pump();
+    final photo = tester.getRect(overlayOf()).deflate(2);
+    final g = await mouseAt(h, h.rect.center);
+    for (final p in [photo.topLeft, photo.topRight, photo.bottomLeft, photo.bottomRight]) {
+      await g.moveTo(p);
+      await key(h, _larger);
+      await key(h, _smaller);
+      expect(text(h), isNotNull);
+      expect(h.rect.contains(label(h).topLeft) && h.rect.contains(label(h).bottomRight - const Offset(1, 1)), isTrue);
+    }
+    await g.moveTo(h.rect.center);
+    await key(h, _larger);
+    final n = h.c.read(documentProvider).history.length;
+    await paint(h, g, label(h).center);
+    expect(h.c.read(documentProvider).history.length, n + 1);
+    await g.removePointer();
+    await h.finish();
+  });
+
+  testWidgets('值没有变的那些帧，提示下面的几层不重建、不重画', (tester) async {
+    final h = await open(tester, DevelopTool.local);
+    // 刚打开时排着的那些定时器先走完
+    await h.finish();
+    for (final hover in [false, true]) {
+      final g = hover ? await mouseAt(h, h.rect.center) : null;
+      final layers = <RenderObject>{}, widgets = <Element>{};
+      for (final t in [HiResTileGridLayer, ViewportBaseLayer, MaskHintLayer]) {
+        final e = find.byType(t).evaluate().single;
+        widgets.add(e);
+        layers.add(e.renderObject!);
+      }
+      final painted = <RenderObject>[], built = <Element>[], all = <RenderObject>[];
+      debugOnProfilePaint = (r) {
+        all.add(r);
+        if (layers.contains(r)) painted.add(r);
+      };
+      debugOnRebuildDirtyWidget = (e, _) {
+        if (widgets.contains(e)) built.add(e);
+      };
+      await key(h, _larger);
+      expect(painted, isNotEmpty, reason: '值变的那一帧，光标与它们在同一层，数得到');
+      painted.clear();
+      built.clear();
+      all.clear();
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      debugOnProfilePaint = null;
+      debugOnRebuildDirtyWidget = null;
+      expect(text(h), isNull, reason: '淡出完了');
+      expect(all, isNotEmpty, reason: '淡出时提示自己重画了');
+      expect(painted, isEmpty);
+      expect(built, isEmpty);
+      await g?.removePointer();
+    }
+    await h.finish();
+  });
+}

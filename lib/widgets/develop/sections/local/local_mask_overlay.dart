@@ -117,7 +117,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   /// 上一次报给预览区的「画笔工具指着哪里」（放法的键、蒙版提示的那一张）：变了才再报
   Object? _armed;
 
-  Offset? _cursorScreen;
+  final _cursorAt = ValueNotifier<Offset?>(null);
+  Offset? get _cursorScreen => _cursorAt.value;
+  set _cursorScreen(Offset? v) => _cursorAt.value = v;
 
   /// 光标是笔的事件带来的时，一阵子没有新的笔事件就收起来（笔离开感应范围没有事件；一笔还在画时不收）
   late final PenCursorExpiry _penCursor = PenCursorExpiry(() {
@@ -183,6 +185,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     if (_holdingDragFlag) _dragFlag.releaseAfterUnmount();
     _commitAfterUnmount();
     _penCursor.dispose();
+    _cursorAt.dispose();
     _dragShownExpiry?.cancel();
     super.dispose();
   }
@@ -363,6 +366,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final at = _cursorScreen;
     return at == null ? null : (at: at, ring: _paints(_brush));
   }
+
+  @override
+  Listenable get cursorChanges => _cursorAt;
 
   @override
   BrushTip? tipAt(Offset at) {
@@ -603,6 +609,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   /// 指针落下：这一笔从落点开始攒点、马上交给预览区显示（手指的路程没过拖动阈值之前是「待定」，见
   /// [_strokeGiveUp]）。没有可画的地方时不收：不攒点、不出笔迹、不提交
   void _strokeStart(GeometryChain chain, PointerDownEvent e) {
+    ref.read(brushHudProvider.notifier).hide();
     // 这一笔会落在哪里现在就定；预览区按它出涂抹中的画面
     final intent = _intent(ref.read);
     if (intent == null) return;
@@ -652,7 +659,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   EdgeRefine? _refineOf(BrushSettings brush) =>
       brush.autoMask ? EdgeRefine(tolerance: brush.tolerance, edgeStrength: brush.edgeStrength) : null;
 
-  void _commitBrushStroke() {
+  void _commitBrushStroke(PointerUpEvent e) {
     // 落点还留在采样器里（压力不可信、又一直没有下一个事件）：现在补上，照点一下交给预览区
     if (_stroke?.takeHeld() ?? false) _feedLive();
     _setStroking(false);
@@ -660,7 +667,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     _stroke = null;
     _strokePlacement = null;
     _strokeConfirmed = false;
-    _cursorScreen = null;
+    // 鼠标不动就没有新的事件：圈留在松开的地方
+    _cursorScreen = e.kind == PointerDeviceKind.mouse ? e.localPosition : null;
     setState(() {});
     if (sampler == null) return;
     if (sampler.isEmpty || placement == null) {
@@ -804,7 +812,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
             onStart: (e) => _strokeStart(chain, e),
             onPoint: _strokePoint,
             onConfirmed: () => _strokeConfirmed = true,
-            onEnd: (_, {required tap}) => _commitBrushStroke(),
+            onEnd: (e, {required tap}) => _commitBrushStroke(e),
             onGiveUp: _strokeGiveUp,
             // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交
             onSuspended: () => _strokeConfirmed = false,

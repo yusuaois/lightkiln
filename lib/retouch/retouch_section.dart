@@ -29,6 +29,7 @@ class RetouchSection extends ConsumerWidget {
     // 每画一笔取样点都会挪：只看有没有
     final (hasSource, sampling) = ref.watch(retouchToolProvider.select((s) => (s.source != null, s.sampling)));
     final n = ref.read(retouchToolProvider.notifier);
+    final hud = ref.read(brushHudProvider.notifier);
     final brush = ref.watch(retouchToolProvider.select((s) => s.brushOf(tool)));
     final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
     final (hintKey, radiusKey, hardnessKey) = _keys;
@@ -92,7 +93,10 @@ class RetouchSection extends ConsumerWidget {
             max: kRetouchRadiusMax * 1000,
             fractionDigits: 0,
             suffix: '‰',
-            onChanged: (v) => n.setBrush(tool, brush.copyWith(radius: v / 1000)),
+            onChanged: (v) {
+              n.setBrush(tool, brush.copyWith(radius: v / 1000));
+              hud.size();
+            },
           ),
           DevelopSliderTile(
             label: tr(hardnessKey),
@@ -101,7 +105,10 @@ class RetouchSection extends ConsumerWidget {
             max: 100,
             fractionDigits: 0,
             suffix: '%',
-            onChanged: (v) => n.setBrush(tool, brush.copyWith(hardness: v / 100)),
+            onChanged: (v) {
+              n.setBrush(tool, brush.copyWith(hardness: v / 100));
+              hud.hardness();
+            },
           ),
           PressureControls(flow: tool.pressureFlow),
           if (!readOnly) _ClearStrokes(tool: tool),

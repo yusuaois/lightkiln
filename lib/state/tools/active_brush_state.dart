@@ -1,5 +1,6 @@
 import 'dart:ui' show Offset;
 
+import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../widgets/preview/brush_cursor.dart' show BrushTip;
@@ -26,6 +27,9 @@ abstract interface class ActiveBrush {
   /// 画着的光标，没有时为 null。[at] 是照片上的一点（overlay 的本地坐标，不含预览的缩放）；[ring]：是笔刷大小的圈，
   /// 否则是十字
   ({Offset at, bool ring})? get cursor;
+
+  /// [cursor] 的位置、有没有，变了时通知
+  Listenable get cursorChanges;
 
   /// 笔在照片上的 [at]（与 [cursor] 同一种坐标）时的笔尖；落在几何的定义域外时为 null
   BrushTip? tipAt(Offset at);

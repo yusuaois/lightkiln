@@ -535,6 +535,7 @@ class BrushStrokeSettings extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final brush = ref.watch(brushSettingsProvider);
     final n = ref.read(brushSettingsProvider.notifier);
+    final hud = ref.read(brushHudProvider.notifier);
     return Column(
       children: [
         if (showErase)
@@ -568,7 +569,10 @@ class BrushStrokeSettings extends ConsumerWidget {
           min: 0,
           max: 1,
           formatter: (_) => formatBrushSize(brush.radius),
-          onChanged: (t) => n.setRadius(brushRadiusFromSlider(t)),
+          onChanged: (t) {
+            n.setRadius(brushRadiusFromSlider(t));
+            hud.size();
+          },
         ),
         MiniSlider(
           label: tr('localBrushHardness'),
@@ -576,7 +580,10 @@ class BrushStrokeSettings extends ConsumerWidget {
           min: 0,
           max: 1,
           formatter: (v) => (v * 100).round().toString(),
-          onChanged: n.setHardness,
+          onChanged: (v) {
+            n.setHardness(v);
+            hud.hardness();
+          },
         ),
         MiniSlider(
           label: tr('localBrushFlow'),

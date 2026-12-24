@@ -8,6 +8,7 @@ import '../../core/geometry/preview_zoom.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import 'preview_label.dart';
 
 /// 缩放读数：放大之后显示在预览区左下角，点它回到适应窗口。
 ///
@@ -115,21 +116,14 @@ class _ZoomReadoutState extends State<ZoomReadout> {
               height: AppSpacing.hitTouch,
               padding: const EdgeInsets.fromLTRB(AppSpacing.sm, 0, AppSpacing.sm, AppSpacing.sm),
               alignment: Alignment.bottomLeft,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(AppRadii.control),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.fit_screen_outlined, size: 14, color: AppColors.text),
-                      const SizedBox(width: AppSpacing.xs),
-                      Text('$percent%', style: AppTypography.value.copyWith(color: AppColors.text)),
-                    ],
-                  ),
+              child: PreviewLabel(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.fit_screen_outlined, size: 14, color: AppColors.text),
+                    const SizedBox(width: AppSpacing.xs),
+                    Text('$percent%', style: AppTypography.value.copyWith(color: AppColors.text)),
+                  ],
                 ),
               ),
             ),

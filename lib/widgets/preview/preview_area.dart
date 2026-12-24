@@ -30,6 +30,7 @@ import '../develop/sections/local/local_mask_overlay.dart';
 import '../develop/sections/local/preset_brush_section.dart';
 import '../../retouch/retouch_overlay.dart';
 import '../../retouch/retouch_tool_state.dart';
+import 'brush_hud.dart';
 import 'multi_pass_preview.dart';
 import 'hi_res_tile_grid_layer.dart';
 import 'live_trace_layer.dart';
@@ -1301,6 +1302,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
           fit: StackFit.passthrough,
           children: [
             viewer,
+            Positioned.fill(child: BrushHud(transform: _tc, frame: _frame!, inset: inset)),
             if (widget.zoomEnabled && widget.outputSize != null)
               Positioned(
                 left: inset.left,

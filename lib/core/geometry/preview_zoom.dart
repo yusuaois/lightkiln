@@ -110,6 +110,24 @@ class PreviewFrame {
     );
   }
 
+  /// 照片上的一点（适应窗口时的显示坐标，原点是照片的左上角）在变换 [m] 下、在预览区里的位置
+  Offset toViewport(Matrix4 m, Offset at) {
+    final s = m.getMaxScaleOnAxis(), t = m.getTranslation();
+    return Offset(
+      t.x + s * ((viewport.width - display.width) / 2 + at.dx),
+      t.y + s * ((viewport.height - display.height) / 2 + at.dy),
+    );
+  }
+
+  /// [toViewport] 的反函数
+  Offset toPicture(Matrix4 m, Offset at) {
+    final s = m.getMaxScaleOnAxis(), t = m.getTranslation();
+    return Offset(
+      (at.dx - t.x) / s - (viewport.width - display.width) / 2,
+      (at.dy - t.y) / s - (viewport.height - display.height) / 2,
+    );
+  }
+
   /// 从 [m] 缩放到 [zoom]，预览区里的 [focal] 处看到的那一点不动（到了边上时收进边界）
   Matrix4 zoomTo(Matrix4 m, double zoom, Offset focal) {
     final s = zoom.clamp(1.0, maxZoom);

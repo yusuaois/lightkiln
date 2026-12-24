@@ -71,7 +71,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   /// 上一次报给预览区的「修饰工具现在指着哪里」（放法的 key；没有可画的地方时为 null）
   Object? _armed;
 
-  Offset? _cursor;
+  final _cursorAt = ValueNotifier<Offset?>(null);
+  Offset? get _cursor => _cursorAt.value;
+  set _cursor(Offset? v) => _cursorAt.value = v;
 
   /// 光标是笔的事件带来的时，一阵子没有新的笔事件就收起来（笔离开感应范围没有事件；笔还按着时不收）
   late final PenCursorExpiry _penCursor = PenCursorExpiry(() {
@@ -120,6 +122,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     _setStroking(false);
     _commitAfterUnmount(widget.tool, disarm: true);
     _penCursor.dispose();
+    _cursorAt.dispose();
     super.dispose();
   }
 
@@ -276,6 +279,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   }
 
   @override
+  Listenable get cursorChanges => _cursorAt;
+
+  @override
   BrushTip? tipAt(Offset at) {
     final chain = ref.read(debouncedDocumentProvider)?.chain;
     return chain == null ? null : _tipAt(chain, at, ref.read(zoomScaleProvider));
@@ -307,6 +313,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   void _begin(GeometryChain chain, PointerDownEvent e) {
     final pos = e.localPosition;
     final st = ref.read(retouchToolProvider);
+    ref.read(brushHudProvider.notifier).hide();
     _penCursor.seen(e.kind);
     _downPos = pos;
     _sampleThis = _samples(st) || widget.tool.needsSource && ref.read(altHeldProvider);

@@ -97,10 +97,13 @@ class _BrushResizeRegionState extends ConsumerState<BrushResizeRegion> with Widg
       _resizes = sideways;
       _slop = BrushResizeRegion.kSlop * along.sign;
     }
+    final hud = ref.read(brushHudProvider.notifier);
     if (_resizes!) {
       brush.setRadius((_radius + (d.dx - _slop) / widget.displayWidth).clamp(brush.radiusMin, brush.radiusMax));
+      hud.size();
     } else {
       brush.setHardness((_hardness + (d.dy - _slop) / BrushResizeRegion.kHardnessStep / 100).clamp(0.0, 1.0));
+      hud.hardness();
     }
   }
 

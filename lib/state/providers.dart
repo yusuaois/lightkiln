@@ -37,6 +37,7 @@ export 'tools/local_state.dart';
 export 'tools/tool_exit.dart';
 export 'tools/develop_tool_state.dart';
 export 'tools/active_brush_state.dart';
+export 'tools/brush_hud_state.dart';
 export 'tools/active_overlay_state.dart';
 export 'tools/histogram_visibility_state.dart';
 export 'tools/compare_state.dart';

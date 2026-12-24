@@ -90,10 +90,13 @@ KeyEventResult _changeBrush(WidgetRef ref, KeyEvent event, {required bool more})
   if (brush == null) return KeyEventResult.ignored;
   // 一笔正在画、正在拖滑块：不变，也不漏给别的控件
   if (ref.read(renderSchedulerProvider).interacting) return KeyEventResult.handled;
+  final hud = ref.read(brushHudProvider.notifier);
   if (HardwareKeyboard.instance.isShiftPressed) {
     brush.setHardness(steppedBrushHardness(brush.hardness, harder: more));
+    hud.hardness();
   } else {
     brush.setRadius(steppedBrushRadius(brush.radius, larger: more, min: brush.radiusMin, max: brush.radiusMax));
+    hud.size();
   }
   return KeyEventResult.handled;
 }
