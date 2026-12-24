@@ -1417,6 +1417,39 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
+  for (final traceOnly in [false, true]) {
+    test('⑳″ 松手前最后交上来的点还没有走到一帧：留着的笔迹也有它们（${traceOnly ? '只出笔迹的一笔' : '会话没有备好'}）', () async {
+      addTearDown(() => LiveSession.debugBeforePrepare = null);
+      LiveSession.debugWaitForCoverage = false;
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      h.container.read(renderCacheProvider).clear();
+      final intent = LiveBrushIntent(placeInto(_local, _comp), traceOnly: traceOnly);
+      if (!traceOnly) h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      final gate = Completer<void>();
+      LiveSession.debugBeforePrepare = () => gate.future;
+      final p = h.notifier.liveStart(intent);
+      final s = walk(73, zoom, id: 's_tail');
+      feed(h, strokePrefix(s, 6));
+      await h.liveFrame();
+      expect(h.state.liveTraces.single.points, hasLength(6));
+      feed(h, strokePrefix(s, 14));
+      final fin = strokeCommitted(strokePrefix(s, 14));
+      final committed = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      expect(h.state.liveTraces.single.points, hasLength(14));
+      h.setDoc(committed);
+      gate.complete();
+      await h.quiet(what: '提交');
+      expect(h.state.liveTraces, isEmpty);
+      await h.expectShowsCurrent('⑳″ 提交后');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
+
   test('⑳′ 第一帧之前就松手、会话备好了：照常晋升（不留笔迹），提交后一个节点都不执行', () async {
     LiveSession.debugWaitForCoverage = false;
     final h = await harness(attach: false);

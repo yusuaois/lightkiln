@@ -2763,7 +2763,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _liveGroup = null;
       g?.close();
       _liveTrace = null;
-      _keepTrace(trace, stroke.id);
+      // 留最新交上来的那一份：松手前最后几个点可能还没有走到一帧，[trace] 里没有它们
+      _keepTrace(_liveDisplay ?? trace, stroke.id);
       _endMaskHold();
       _clearLiveDisplay(notify: false);
       _endLiveTicket();
