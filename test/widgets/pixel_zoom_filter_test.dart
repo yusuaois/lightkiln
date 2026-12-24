@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/preview_zoom.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/preview/hi_res_tile_grid_layer.dart';
@@ -72,12 +73,12 @@ void main() {
     TileLayer.debugSingleTileMaxEdge = null;
   });
 
-  ProviderContainer container(ViewportRenderState state) {
+  ProviderContainer container(ViewportRenderState state, {SourceInfo source = _output}) {
     final c = ProviderContainer(
       overrides: [
         hiResSourceProvider.overrideWith(() => _Source(_image(16, 12))),
         viewportRenderProvider.overrideWith(() => _View(state)),
-        renderDocumentProvider.overrideWith((ref) => const EditDocument(source: _output)),
+        renderDocumentProvider.overrideWith((ref) => EditDocument(source: source)),
       ],
     );
     addTearDown(c.dispose);
@@ -157,6 +158,26 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await pump(tester, c, const ViewportBaseLayer());
     expect(tester.widget<RawImage>(find.byType(RawImage)).filterQuality, FilterQuality.low);
+  });
+
+  testWidgets('适应窗口时已经是 300 % 的小图：适应窗口时平滑，放大一档之后最近邻，回到适应窗口又平滑', (tester) async {
+    final w = (_display.width * dpr / 3).round(), h = (w * 0.75).round();
+    final c = container(ViewportRenderState(base: _image(w, h)), source: SourceInfo(w, h));
+    final frame = PreviewFrame(
+      viewport: _display,
+      display: _display,
+      output: Size(w.toDouble(), h.toDouble()),
+      dpr: dpr,
+    );
+    expect(frame.ratioOf(1), closeTo(3, 0.01));
+    await pump(tester, c, const ViewportBaseLayer());
+    FilterQuality now() => tester.widget<RawImage>(find.byType(RawImage)).filterQuality;
+    expect(now(), smooth);
+    for (final (zoom, want) in [(kFitZoomTolerance, smooth), (frame.stepUp(1), nearest), (1.0, smooth)]) {
+      c.read(zoomScaleProvider.notifier).set(zoom);
+      await tester.pump();
+      expect(now(), want, reason: '$zoom');
+    }
   });
 
   testWidgets('蒙版提示：L0 的 tile、L0 的整图换，粗的不换，都不抗锯齿', (tester) async {

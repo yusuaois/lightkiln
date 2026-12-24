@@ -39,11 +39,13 @@ final hiResViewportSizeProvider =
 
 /// 放大到了显示照片像素的比例（[isPixelZoom]）：一个像素就是输出的一个像素的图（L0 的 tile、蒙版 tile，本身就是 L0
 /// 的整图）换成最近邻，比它粗的只是占位，照旧平滑。只在跨过门槛时变，缩放途中不让显示层重建
+///
+/// 适应窗口时一律为假：那是看整张照片，裁得很小的照片在适应窗口时就可能已经过了门槛
 final pixelZoomProvider = Provider<bool>((ref) {
   final display = ref.watch(hiResDisplaySizeProvider);
   final output = ref.watch(debouncedDocumentProvider.select((d) => d?.chain.sizeOf(GeoSpace.output)));
   final zoom = ref.watch(zoomScaleProvider);
-  if (display == null || output == null) return false;
+  if (display == null || output == null || zoom <= kFitZoomTolerance) return false;
   final ratio = PreviewFrame(
     viewport: display,
     display: display,
