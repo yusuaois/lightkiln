@@ -27,7 +27,8 @@ final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 /// 历史画笔，照仿制那几组：1:1 和适应窗口各有选中后的第一笔、备好的笔每份 8 笔、连画 10 笔——源是「改曝光之前」那一条
 /// 历史，开始时改一次曝光、之后不改回；`spotgeom` 是同一次加的带几何校正的污点修复（几何由 `"s7Geom"` 选：`persp` /
 /// `lens` / 默认的旋转 + 拉直），1:1 和 4 倍各点一下 ×5、0.5 s 一笔 ×5）；`restore`：恢复历史画面的画笔（[_restore1to1]、
-/// [_restoreFit]），要点名才跑，与同一份里的 `stroke`、`multi`、`ready` 比
+/// [_restoreFit]），要点名才跑，与同一份里的 `stroke`、`multi`、`ready` 比；`resize`：改大小之后的下一笔（[_resizeGroup]），
+/// 要点名才跑，`"s7ResizeTools": "dodge,local"` 只跑这几支画笔
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) => _s7Only.isEmpty
     ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan', 'history', 'restore'}
@@ -256,17 +257,17 @@ List<double> _nextFrameLatency(List<int> eventAt) {
 
 // ── 文档里有没有这一笔 ──
 
-enum S7Tool { local, clone, heal, spotHeal, history, restore }
+enum S7Tool { local, clone, heal, spotHeal, history, restore, dodge }
 
-/// 画进局部调整的蒙版的画笔：局部画笔和恢复历史画面走同一条路（同一个 overlay、同一页工具）
-bool _paintsLocal(S7Tool t) => t == S7Tool.local || t == S7Tool.restore;
+/// 画进局部调整的蒙版的画笔：局部画笔、恢复历史画面和减淡走同一条路（同一个 overlay）
+bool _paintsLocal(S7Tool t) => t == S7Tool.local || t == S7Tool.restore || t == S7Tool.dodge;
 
 RetouchToolKind _kindOf(S7Tool t) => switch (t) {
   S7Tool.clone => RetouchToolKind.clone,
   S7Tool.heal => RetouchToolKind.heal,
   S7Tool.spotHeal => RetouchToolKind.spotHeal,
   S7Tool.history => RetouchToolKind.history,
-  S7Tool.local || S7Tool.restore => throw StateError(t.name),
+  S7Tool.local || S7Tool.restore || S7Tool.dodge => throw StateError(t.name),
 };
 
 int _retouchCount(EditDocument? d) => d == null ? -1 : d.retouchStrokes.length;
@@ -328,7 +329,13 @@ Future<({RenderCustomPaint paint, Rect area, NodeId? local, DevelopTool toolBefo
   NodeId? local;
   if (_paintsLocal(tool)) {
     final page = tool == S7Tool.restore && _placeByToolNext ? _restoreTool : null;
-    if (page != null) {
+    if (tool == S7Tool.dodge) {
+      // 减淡，没有选中的项：每一笔都由工具新建一个局部调整
+      final st = c.read(documentProvider);
+      _placed = (local: local = _byTool, index: st.index, before: st.doc!);
+      c.read(developToolProvider.notifier).set(DevelopTool.dodgeBurn);
+      c.read(selectedLocalIdProvider.notifier).set(null);
+    } else if (page != null) {
       local = _sourceForTool();
       c.read(developToolProvider.notifier).set(page);
       c.read(selectedLocalIdProvider.notifier).set(null);
@@ -381,7 +388,7 @@ void _setSourceNear(RenderCustomPaint paint, Offset firstGlobal) {
 ///
 /// [waitReady]（局部画笔，7b 后半段加的，你 2026-11-26 定的）：选中之后**等实时会话备好**再落笔（按会话的状态等，
 /// 不按固定的时间）——这是「稳定下来的笔」（判据：手机 ≤ 50 ms、Windows ≤ 33 ms）。不等的（选中 4 帧后落笔）是
-/// 「刚选中工具后的第一笔」（7b 的判据：手机 ≤ 100 ms、Windows ≤ 50 ms）
+/// 「刚选中工具后的第一笔」（7b 的判据：手机 ≤ 100 ms、Windows ≤ 50 ms）。[afterReady]：备好之后、落笔之前做的事
 /// 缓存现在多大（MB）：预算、总量、画笔覆盖率、其中画笔工具指着的组件留着的那几块（7b 第四段，办法 1）
 Map<String, Object?> _cacheStats() {
   final cache = c.read(renderCacheProvider);
@@ -1180,6 +1187,7 @@ Future<Map<String, Object?>> _strokeOnce(
   bool sample = true,
   double? shortPx,
   Offset shift = Offset.zero,
+  Future<void> Function()? afterReady,
 }) async {
   int? readyWaitMs, readyAtUs;
   if (waitReady) {
@@ -1197,6 +1205,7 @@ Future<Map<String, Object?>> _strokeOnce(
       if (vpn0.debugLiveReady || readyWaitMs >= limit) break;
     }
   }
+  await afterReady?.call();
   final paint = arm.paint, area = arm.area, local = arm.local;
   final n = math.max(8, (seconds * 120).round());
   // [shift]：整笔错开（[_readyShift]）
@@ -1741,6 +1750,165 @@ Future<Map<String, Object?>> s7InvertThenReady({int count = 6}) => scenario('s7_
   }
   return {'count': count, 'editToReadyMs': editToReady, 'downToFirstHintFrameMs': first, 'liveReadyAtDown': readyAtDown};
 });
+
+// ── 改大小之后的下一笔（`"s7Only"` 里点名 `resize`）──
+
+double _toolRadius(S7Tool tool) => _paintsLocal(tool)
+    ? c.read(brushSettingsProvider).radius
+    : c.read(retouchToolProvider).brushes[_kindOf(tool)]!.radius;
+
+void _setToolRadius(S7Tool tool, double radius) {
+  if (_paintsLocal(tool)) {
+    c.read(brushSettingsProvider.notifier).setRadius(radius);
+  } else {
+    final kind = _kindOf(tool);
+    c.read(retouchToolProvider.notifier).setBrush(kind, c.read(retouchToolProvider).brushes[kind]!.copyWith(radius: radius));
+  }
+}
+
+/// [tool] 在手、备好之后：不改大小、改一步（×1.2 / ÷1.2，再走两帧）各落 [count] 笔，两种交替；每一笔之后撤销，大小改回来，
+/// 等备好再画下一笔。落笔时还算不算备好、落笔 → 第一帧反馈、其中出了几帧笔迹。开头的一笔不计（仿制、修复由它定下取样的偏移）
+Future<Map<String, Object?>> s7ResizeThenStroke(S7Tool tool, String view, {int count = 5}) =>
+    scenario('s7_resize_${tool.name}_$view', () async {
+      _retouchNeverReady = false;
+      final maskBefore = c.read(maskOverlayVisibleProvider);
+      c.read(maskOverlayVisibleProvider.notifier).set(true);
+      await frames(3);
+      final arm = await _armTool(tool);
+      if (arm == null) return {'error': 'overlay not found'};
+      final vpn = c.read(viewportRenderProvider.notifier);
+      final base = _toolRadius(tool);
+      final rows = {'same': <Map<String, Object?>>[], 'resized': <Map<String, Object?>>[]};
+      final undone = <bool>[], localsAfterUndo = <int>{};
+      try {
+        Future<Map<String, Object?>> stroke(int k, {bool resize = false}) async {
+          await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000);
+          final row = await _strokeOnce(
+            tool,
+            arm,
+            seconds: 0.5,
+            span: 0.4,
+            waitReady: true,
+            sample: k == 0,
+            pointer: 130 + k,
+            shift: _readyShift(k),
+            afterReady: resize
+                ? () async {
+                    _setToolRadius(tool, k.isOdd ? base * 1.2 : base / 1.2);
+                    await frames(2);
+                  }
+                : null,
+          );
+          undone.add(row['strokeCommitted'] == true && await _undoStroke(tool, arm.local));
+          localsAfterUndo.add(c.read(documentProvider).doc!.locals.length);
+          _setToolRadius(tool, base);
+          await frames(2);
+          return row;
+        }
+
+        await stroke(0);
+        for (var k = 1; k <= 2 * count; k++) {
+          final resize = (k - 1) % 4 == 1 || (k - 1) % 4 == 2;
+          rows[resize ? 'resized' : 'same']!.add(await stroke(k, resize: resize));
+        }
+      } finally {
+        _setToolRadius(tool, base);
+        _disarmTool(arm.toolBefore);
+        if (tool == S7Tool.dodge) _placed = null;
+        c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
+      }
+      return {
+        'tool': tool.name, 'view': view, 'count': count, 'radius': base,
+        'undone': undone.every((v) => v), 'localsAfterUndo': localsAfterUndo.toList(),
+        for (final e in rows.entries)
+          e.key: {
+            for (final (name, key) in const [
+              ('liveReadyAtDown', 'liveReadyAtDown'),
+              ('notReadyAtDown', 'notReadyAtDown'),
+              ('firstFeedbackMs', 'downToFirstFeedbackMs'),
+              ('firstHintFrameMs', 'downToFirstHintFrameMs'),
+              ('traceFrames', 'traceFrames'),
+              ('readyWaitMs', 'readyWaitMs'),
+              ('firstFrames', 'firstFrames'),
+            ])
+              name: [for (final r in e.value) r[key]],
+            'maxFrame': [for (final r in e.value) (r['during'] as Map)['maxFrame']],
+          },
+      };
+    });
+
+/// [tool] 备好之后连着改大小：[steps] 步，每 33 ms 一步（×1.2，到了上限就往回走），共 [reps] 遍。这期间的帧（build、raster 里
+/// 长的那个；`maxTotal` 是 vsync 到栅格化结束）、会话重开了几次、停下之后多久又备好
+Future<Map<String, Object?>> s7ResizeContinuous(S7Tool tool, String view, {int steps = 25, int reps = 3}) =>
+    scenario('s7_resize_run_${tool.name}_$view', () async {
+      _retouchNeverReady = false;
+      final arm = await _armTool(tool);
+      if (arm == null) return {'error': 'overlay not found'};
+      final vpn = c.read(viewportRenderProvider.notifier);
+      final base = _toolRadius(tool);
+      const maxRadius = kRetouchRadiusMax;
+      final out = <Map<String, Object?>>[];
+      try {
+        for (var rep = 0; rep < reps; rep++) {
+          _setToolRadius(tool, base);
+          await frames(2);
+          final ready = await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000) != null;
+          await sleep(500);
+          var r = base, up = true;
+          final t0 = _now();
+          for (var i = 0; i < steps; i++) {
+            if (up && r * 1.2 > maxRadius) up = false;
+            r = up ? r * 1.2 : r / 1.2;
+            _setToolRadius(tool, r);
+            final left = t0 + (i + 1) * 33000 - _now();
+            if (left > 0) await Future<void>.delayed(Duration(microseconds: left));
+          }
+          final t1 = _now();
+          final again = await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000) != null;
+          final tReady = _now();
+          await sleep(800);
+          double maxOf(ui.FrameTiming f) => math.max(f.buildDuration.inMicroseconds, f.rasterDuration.inMicroseconds) / 1000;
+          bool within(ui.FrameTiming f, int a, int b) {
+            final v = f.timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset;
+            return v >= a && v <= b;
+          }
+
+          final during = [for (final f in _timings) if (within(f, t0, t1)) maxOf(f)];
+          final fs = frameStats(t0, t1), after = frameStats(t1, tReady + 100000);
+          final off = _now() - monotonicNow().inMicroseconds;
+          out.add({
+            'readyBefore': ready, 'ms': _r((t1 - t0) / 1000), 'lastRadius': _r3(r),
+            'frames': during.length, 'p90': _r(_pct(during, .9)), 'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'],
+            'over33': during.where((v) => v > 33).length, 'longFrames': fs['longFrames'],
+            'opens': vpn.debugSelEvents.where((e) {
+              final at = e.$2.inMicroseconds + off;
+              return e.$1 == 'open' && at >= t0 && at <= tReady;
+            }).length,
+            'toReadyMs': again ? _r((tReady - t1) / 1000) : null,
+            'afterMaxFrame': after['maxFrame'], 'afterMaxTotal': after['maxTotal'],
+          });
+        }
+      } finally {
+        _setToolRadius(tool, base);
+        _disarmTool(arm.toolBefore);
+      }
+      return {'tool': tool.name, 'view': view, 'steps': steps, 'reps': out};
+    });
+
+/// 改大小的一组：局部画笔、仿制、修复、减淡（没有选中的项）各自的下一笔；修复连着改，仿制照样改一遍作对照（它不重开会话）。
+/// 修复、仿制连着改之前已经由前面的一笔定下取样的偏移
+Future<void> _resizeGroup(String view, Future<void> Function(Future<Map<String, Object?>> Function() s) run) async {
+  final only = (_cfg['s7ResizeTools'] as String?)?.split(',');
+  bool wanted(S7Tool t) => only == null || only.contains(t.name);
+  for (final tool in const [S7Tool.local, S7Tool.clone, S7Tool.heal, S7Tool.dodge].where(wanted)) {
+    await run(() => s7ResizeThenStroke(tool, view));
+    await sleep(800);
+  }
+  for (final tool in const [S7Tool.heal, S7Tool.clone].where(wanted)) {
+    await run(() => s7ResizeContinuous(tool, view));
+    await sleep(800);
+  }
+}
 
 // ── 7b 第六段 b：适应窗口每帧的代价，分项 ──
 
@@ -3645,6 +3813,14 @@ Future<void> runS7(String label) async {
     await recenter();
     await run(() => s7InvertThenReady());
     await sleep(1500);
+  }
+  if (_s7Only.contains('resize')) {
+    await recenter();
+    await _resizeGroup('1to1', run);
+    tc.value = Matrix4.identity();
+    await sleep(1500);
+    await _resizeGroup('fit', run);
+    await recenter();
   }
   if (_s7Only.contains('rel')) {
     // 松手的探针：松手时画面上有没有这一笔。先 1:1（和「晋升中落下一笔」），再适应窗口（蒙版提示关 / 开）。
