@@ -6,6 +6,12 @@ import 'app_action.dart';
 import '../models/tethered_shot.dart';
 import '../../state/providers.dart';
 
+/// 焦点在能打字的文字框里（只读的不算）
+bool isTypingText() {
+  final field = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>();
+  return field != null && !field.readOnly;
+}
+
 /// 处理 develop 界面的键盘事件，从 [DevelopScreen] 的 build 中调用：
 /// ```dart
 /// Focus(onKeyEvent: (_, e) => handleDevelopKeyEvent(ref, e, keys))
@@ -15,6 +21,9 @@ KeyEventResult handleDevelopKeyEvent(
   KeyEvent event,
   KeybindingState keys,
 ) {
+  // 在文字框里打字：键都是文字框的（Ctrl + Z 撤销的是打的字）
+  if (isTypingText()) return KeyEventResult.ignored;
+
   final ctrl =
       HardwareKeyboard.instance.isControlPressed ||
       HardwareKeyboard.instance.isMetaPressed;

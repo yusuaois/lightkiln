@@ -87,14 +87,27 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
   static const _panelDragThreshold = 4.0;
   static const _histDragThreshold = 3.0;
 
+  /// 快捷键所在的一层；进出全屏是同一个
+  final _keysNode = FocusNode(debugLabel: 'develop keys');
+
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.addListener(_keepKeysFocused);
     WidgetsBinding.instance.addPostFrameCallback((_) => _silentUpdateCheck());
+  }
+
+  /// 文字框放掉焦点（点别处、按 Enter、被卸载）后焦点落在路由的作用域上，那在快捷键这一层的外面，按键到不了这里：
+  /// 接回来。只认这一个作用域：切走窗口时焦点暂时在根作用域上，回来时要还给原来的控件
+  void _keepKeysFocused() {
+    final scope = _keysNode.enclosingScope;
+    if (scope != null && FocusManager.instance.primaryFocus == scope) _keysNode.requestFocus();
   }
 
   @override
   void dispose() {
+    FocusManager.instance.removeListener(_keepKeysFocused);
+    _keysNode.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -544,6 +557,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
         if (context.mounted && confirmed) SystemNavigator.pop();
       },
       child: Focus(
+        focusNode: _keysNode,
         autofocus: true,
         onKeyEvent: (node, event) => handleDevelopKeyEvent(ref, event, keys),
         child: Scaffold(
@@ -566,6 +580,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> {
         ref.read(fullscreenPreviewProvider.notifier).set(false);
       },
       child: Focus(
+        focusNode: _keysNode,
         autofocus: true,
         onKeyEvent: (node, event) {
           if (event is KeyDownEvent &&
