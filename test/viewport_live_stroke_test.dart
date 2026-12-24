@@ -1972,6 +1972,75 @@ void main() {
     await h.expectLiveShows(d1, '⑳′ 提交后');
   }, timeout: const Timeout(Duration(minutes: 3)));
 
+  group('落笔时备好的一笔：第一次结果不等下一帧', () {
+    Future<(ViewportHarness, LiveBrushIntent, Stroke)> ready(bool fit) async {
+      LiveSession.debugWaitForCoverage = false;
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      h.container.read(selectedLocalIdProvider.notifier).set(_local);
+      await h.quiet(what: '备好');
+      expect(h.notifier.debugLiveReady, isTrue);
+      return (h, intent, walk(61, fit ? 1.6 : zoom, id: 's_now'));
+    }
+
+    for (final fit in [false, true]) {
+      test('不走帧就有，≡ 冷渲染；下一帧不重算同样的点（fit=$fit）', () async {
+        final (h, intent, s) = await ready(fit);
+        final frames0 = h.notifier.debugLiveFrames, late0 = h.notifier.debugLiveLateFrames;
+        final p = h.notifier.liveStart(intent);
+        final part = strokePrefix(s, 2);
+        h.notifier.liveUpdate(part);
+        expect(await _until(() => h.notifier.debugLiveShownPoints == 2, timeoutMs: 8000), isTrue);
+        await h.expectLiveShows(p.apply(doc, part), '没有走帧（fit=$fit）');
+        for (var i = 0; i < 3; i++) {
+          await pumpFrame();
+        }
+        expect(h.notifier.debugLiveFrames - frames0, 1);
+        expect(h.notifier.debugLiveLateFrames, late0);
+        expect(h.notifier.debugTraceFrames, 0);
+        await paint(h, s, const [9, 30], p, on: doc, where: '之后（fit=$fit）');
+        h.notifier.liveCancel();
+        await h.quiet(what: '放弃');
+      });
+
+      test('落笔后没有走帧就放弃：画面是落笔前的，缓存里什么都不多（fit=$fit）', () async {
+        final (h, intent, s) = await ready(fit);
+        final cache = h.container.read(renderCacheProvider);
+        final had = cache.length;
+        h.notifier.liveStart(intent);
+        h.notifier.liveUpdate(strokePrefix(s, 1));
+        h.notifier.liveCancel();
+        await h.quiet(what: '放弃');
+        expect(cache.length, had);
+        await h.expectShowsCurrent('放弃（fit=$fit）');
+      });
+    }
+
+    test('没有备好：不走帧时什么都不出，走一帧先出笔迹', () async {
+      final h = await harness();
+      LiveSession.debugWaitForCoverage = false;
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      h.container.read(renderCacheProvider).clear();
+      h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
+      final part = strokePrefix(walk(62, zoom), 2);
+      h.notifier.liveUpdate(part, display: [for (final v in part.points.points) Offset(v.x, v.y)], displayWidth: 4);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(h.state.liveTraces, isEmpty);
+      expect(h.notifier.debugLiveShownPoints, 0);
+      await pumpFrame();
+      expect(h.state.liveTraces, hasLength(1));
+      h.notifier.liveCancel();
+      await h.quiet(what: '放弃');
+    });
+  });
+
   for (final fit in [false, true]) {
     test('㉑ 一帧出错之后：这一笔余下的部分退回笔迹，松手后照常渲染（fit=$fit）', () async {
       addTearDown(() => LiveSession.debugBeforeRender = null);

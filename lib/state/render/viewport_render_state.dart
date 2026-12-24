@@ -2694,7 +2694,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       );
       _queueTrace();
     }
-    if (!traceOnly) _queueLiveFrame();
+    if (traceOnly) return;
+    // 落笔时备好的一笔，第一次结果现在就算，不等下一帧开始：算完正好赶上那一帧。之后的点每帧合成一次；正在一帧的中间
+    // 时（构建、布局里）不能改状态，也照常排队
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    final between = phase == SchedulerPhase.idle || phase == SchedulerPhase.postFrameCallbacks;
+    if (between && !_traceFirst && !_liveDecided && !_liveBusy && _liveGroup != null) {
+      _liveFrame(first: true);
+    } else {
+      _queueLiveFrame();
+    }
   }
 
   /// 这一笔的笔迹按最新的点更新（每帧一次，帧开始时）。不经过 [_liveFrame]：没有会话（上一笔还在晋升、会话开不了）
@@ -3066,8 +3075,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _queueLiveFrame();
   }
 
-  /// 这一帧：按最新的那一笔更新会话，把它交出来的图换进画面
-  Future<void> _liveFrame() async {
+  /// 这一帧：按最新的那一笔更新会话，把它交出来的图换进画面。[first]：落笔时直接算的那一次（[liveUpdate]），不是由
+  /// 哪一帧发起的，不算晚到
+  Future<void> _liveFrame({bool first = false}) async {
     if (_disposed || _strokeIntent == null || _liveBusy) return;
     final g = _liveGroup;
     final stroke = _liveStroke;
@@ -3173,7 +3183,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         if (!slot.isMask) {
           debugLiveFrames++;
           // 帧开始的回调之后、构建之前（微任务）到的：这一帧就带着它
-          if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.midFrameMicrotasks) debugLiveLateFrames++;
+          if (!first && SchedulerBinding.instance.schedulerPhase != SchedulerPhase.midFrameMicrotasks) {
+            debugLiveLateFrames++;
+          }
           debugLiveShownPoints = to.points.length;
         }
         _feedbackReaches(to.points.length);
