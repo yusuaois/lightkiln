@@ -131,6 +131,24 @@ void main() {
     expect(f.zoomTo(m, 1000, at).getMaxScaleOnAxis(), closeTo(32, 1e-9));
   });
 
+  test('离某处最近的照片上的位置：在照片上时一个数都不变，在黑边上时是最近的那条边、那个角', () {
+    // 竖的照片：500×1000 居中，左右各 500
+    final f = frame(const Size(1500, 1000), const Size(3000, 6000), 1);
+    final fit = Matrix4.identity();
+    for (final p in const [Offset(500, 0), Offset(613.7, 401.3), Offset(1000, 1000)]) {
+      expect(f.nearestOnPicture(fit, p), p);
+    }
+    expect(f.nearestOnPicture(fit, const Offset(120, 333.3)), const Offset(500, 333.3));
+    expect(f.nearestOnPicture(fit, const Offset(1490, 333.3)), const Offset(1000, 333.3));
+    // 放大 4 倍、推到右下：照片的左上角在 (700, 300)
+    final m = Matrix4.identity()
+      ..translateByDouble(700 - 4 * 500.0, 300, 0, 1)
+      ..scaleByDouble(4, 4, 1, 1);
+    expect(f.nearestOnPicture(m, const Offset(750, 500)), const Offset(750, 500));
+    expect(f.nearestOnPicture(m, const Offset(10, 500)), const Offset(700, 500));
+    expect(f.nearestOnPicture(m, const Offset(10, 20)), const Offset(700, 300));
+  });
+
   test('对齐：画面原点的物理坐标是整数，挪动不到一个物理像素，不出边界', () {
     final rnd = math.Random(5);
     for (final dpr in [1.0, 1.25, 1.5, 2.75, 3.0]) {

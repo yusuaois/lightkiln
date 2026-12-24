@@ -947,7 +947,9 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
       return true;
     }
     final center = frame.viewport.center(Offset.zero);
-    _setView(_aligned(frame.zoomTo(_tc.value, to, command == PreviewZoomCommand.toggle ? _pointer ?? center : center)));
+    final at = command == PreviewZoomCommand.toggle ? _pointer ?? center : center;
+    // 对着照片外面的黑边时，以照片上离它最近的那一点为中心：照片的那条边不动
+    _setView(_aligned(frame.zoomTo(_tc.value, to, frame.nearestOnPicture(_tc.value, at))));
     return true;
   }
 

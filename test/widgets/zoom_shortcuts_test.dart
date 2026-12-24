@@ -100,6 +100,73 @@ void main() {
     await h.settle();
   });
 
+  /// 画面现在在屏幕上的位置（全局坐标）
+  Rect picture(DevelopHarness h) {
+    final f = frame(h);
+    return (f.originOnScreen(h.transform, h.rect.topLeft) / dpr) & (f.display * h.zoom);
+  }
+
+  // 差不到一个物理像素（取整到物理像素）
+  final Matcher still = lessThan(1 / dpr + 1e-6);
+
+  for (final (name, source, at) in [
+    ('竖的照片，左边', const SourceInfo(3000, 9000), (Rect v, Rect p) => Offset((v.left + p.left) / 2, v.center.dy - 90)),
+    ('竖的照片，右边', const SourceInfo(3000, 9000), (Rect v, Rect p) => Offset((v.right + p.right) / 2, v.center.dy)),
+    ('横的照片，上边', const SourceInfo(9000, 2000), (Rect v, Rect p) => Offset(v.center.dx + 70, (v.top + p.top) / 2)),
+    ('横的照片，下边', const SourceInfo(9000, 2000), (Rect v, Rect p) => Offset(v.center.dx, (v.bottom + p.bottom) / 2)),
+  ]) {
+    testWidgets('指针在照片外面的黑边上按 Z：离它最近的那条边留在原处（$name）', (tester) async {
+      final h = await DevelopHarness.pump(tester, source: source);
+      final before = picture(h), pointer = at(h.rect, before);
+      expect(before.contains(pointer), isFalse);
+      expect(h.rect.contains(pointer), isTrue);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(pointer);
+      await tester.pump();
+      final on = Offset(pointer.dx.clamp(before.left, before.right), pointer.dy.clamp(before.top, before.bottom));
+      final point = seen(h, on);
+      await press(h, LogicalKeyboardKey.keyZ);
+      expect(percent(h), closeTo(100, 1e-6));
+      expect(aligned(h), isTrue);
+      expect((seen(h, on) - point).distance, lessThan(1.5), reason: '沿着边的方向也不动');
+      final after = picture(h);
+      if (pointer.dx < before.left) expect((after.left - before.left).abs(), still);
+      if (pointer.dx > before.right) expect((after.right - before.right).abs(), still);
+      if (pointer.dy < before.top) expect((after.top - before.top).abs(), still);
+      if (pointer.dy > before.bottom) expect((after.bottom - before.bottom).abs(), still);
+      await h.settle();
+    });
+  }
+
+  testWidgets('放大后拖到正中是黑边：再放大、缩小一档，照片朝着正中的那条边都留在原处', (tester) async {
+    final h = await DevelopHarness.pump(tester, source: const SourceInfo(3000, 9000));
+    await press(h, LogicalKeyboardKey.digit1, held: [ctrl]);
+    // 照片的左边拖到正中右边一点；开头的一小段只用来认出这是拖动
+    final g = await tester.startGesture(h.rect.center, kind: PointerDeviceKind.mouse);
+    await g.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final by = h.rect.center.dx + 60 - picture(h).left;
+    for (var i = 1; i <= 10; i++) {
+      await g.moveBy(Offset(by / 10, 0), timeStamp: Duration(milliseconds: 100 * i));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pump(const Duration(milliseconds: 300));
+    await g.up(timeStamp: const Duration(milliseconds: 1500));
+    await h.settle();
+    final left = picture(h).left;
+    expect(left, greaterThan(h.rect.center.dx + 20));
+    expect(left, lessThan(h.rect.right - 20));
+    await press(h, LogicalKeyboardKey.equal, held: [ctrl]);
+    expect(percent(h), closeTo(150, 1e-6));
+    expect((picture(h).left - left).abs(), still);
+    await press(h, LogicalKeyboardKey.minus, held: [ctrl]);
+    expect(percent(h), closeTo(100, 1e-6));
+    expect((picture(h).left - left).abs(), still);
+    await h.settle();
+  });
+
   testWidgets('一档一档：各种加号、减号、小键盘、按着 Shift、⌘；Alt 一起按着时不认', (tester) async {
     final h = await DevelopHarness.pump(tester);
     await press(h, LogicalKeyboardKey.numpad1, held: [ctrl]);

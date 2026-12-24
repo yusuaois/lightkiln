@@ -95,6 +95,21 @@ class PreviewFrame {
     return one == null || one <= kFitZoomTolerance ? kSmallImageZoom : one;
   }
 
+  /// 变换 [m] 下，预览区里离 [at] 最近的、照片上的位置：[at] 就在照片上时原样，在照片外面的黑边上时收到照片的边上
+  Offset nearestOnPicture(Matrix4 m, Offset at) {
+    final s = m.getMaxScaleOnAxis();
+    final t = m.getTranslation();
+    double axis(double v, double t0, double extent, double size) {
+      final from = t0 + s * (extent - size) / 2;
+      return v.clamp(from, from + s * size);
+    }
+
+    return Offset(
+      axis(at.dx, t.x, viewport.width, display.width),
+      axis(at.dy, t.y, viewport.height, display.height),
+    );
+  }
+
   /// 从 [m] 缩放到 [zoom]，预览区里的 [focal] 处看到的那一点不动（到了边上时收进边界）
   Matrix4 zoomTo(Matrix4 m, double zoom, Offset focal) {
     final s = zoom.clamp(1.0, maxZoom);
