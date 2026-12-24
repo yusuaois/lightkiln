@@ -32,6 +32,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -214,6 +215,43 @@ void main() {
     expect(ex.debugNodeRuns, runs, reason: '提交后的 tile、接着备的会话都应该全部命中');
     expect(h.notifier.debugLiveArmed, isTrue, reason: '提交之后按新的文档又备好了');
     expect(identical(h.notifier.debugLiveSession, armed), isFalse);
+  });
+
+  test('① 补：放大到 8:1 画一笔：每帧 ≡ 冷渲染；松手后 ≡ 提交后的文档，一个节点都不执行', () async {
+    // 显示得大一些：视口里的画面要有 1 个显示坐标以上，不然没有可见的 tile
+    const display = Size(84, 56);
+    final h = await ViewportHarness.create(image: image, display: display, idleEdge: 130, draggingEdge: 70, attach: false);
+    addTearDown(h.dispose);
+    h.setDoc(doc);
+    final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
+    final zoom = 8 * _w / (display.width * dpr);
+    expect(h.displayLod(doc, zoom), 0);
+    h.view(zoom);
+    await h.quiet(what: '打开');
+    expect(h.state.complete, isTrue);
+    h.notifier.liveArm(LiveBrushIntent(placeInto(_local, _comp)));
+    await h.quiet(what: '备会话');
+    expect(h.notifier.debugLiveArmed, isTrue);
+    final p = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
+    final s = walk(83, zoom);
+    await paint(h, s, frames, p, on: doc, where: '8:1');
+    expect(h.state.liveTiles, isNotEmpty);
+
+    final ex = h.notifier.debugExecutor!;
+    final runs = Map.of(ex.debugNodeRuns);
+    final fin = strokeCommitted(s);
+    final committed = p.apply(doc, fin);
+    h.notifier.liveCommit(fin);
+    h.setDoc(committed);
+    await h.quiet(what: '提交');
+    expect(h.state.liveTiles, isEmpty);
+    expect(identical(h.state.shownDoc, committed), isTrue);
+    await h.expectLiveShows(committed, '8:1 提交后');
+    expect(ex.debugNodeRuns, runs, reason: '晋升之后应该全部命中');
+    // 这一笔在画面上看得出来：不然上面的比较什么都没有比
+    final seen = h.visible(doc, 0);
+    final before = await h.coldTiles(doc, 0, seen), after = await h.coldTiles(committed, 0, seen);
+    expect(seen.any((id) => !listEquals(before[id], after[id])), isTrue);
   });
 
   test('② 只有基层时：实时的那一张代替基层；松手后一个节点都不执行，基层换成提交后的文档的', () async {

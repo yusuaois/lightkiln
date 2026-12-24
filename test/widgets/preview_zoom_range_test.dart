@@ -4,9 +4,11 @@ import 'dart:ui' as ui;
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/preview_zoom.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/develop_harness.dart';
@@ -77,6 +79,35 @@ void main() {
     expectPublished(h);
     await h.settle();
   });
+
+  for (final (tool, kind) in [
+    (DevelopTool.spotRemove, RetouchToolKind.clone),
+    (DevelopTool.healing, RetouchToolKind.heal),
+  ]) {
+    testWidgets('800 % 时用 ${kind.name} 画：笔的半径是屏幕上的大小除以缩放', (tester) async {
+      final h = await DevelopHarness.pump(tester);
+      h.c.read(developToolProvider.notifier).set(tool);
+      put(h, 8);
+      await h.settle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.tapAt(h.rect.center + const Offset(90, 60), kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await h.settle();
+      final g = await tester.startGesture(h.rect.center, kind: PointerDeviceKind.mouse);
+      for (var i = 0; i < 6; i++) {
+        await g.moveBy(const Offset(12, 5));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await g.up();
+      await h.settle();
+      final stroke = (h.c.read(documentProvider).doc!.retouch.layers.single.strokes.single as RetouchStroke).stroke;
+      final onScreen = h.c.read(retouchToolProvider).brushOf(kind).radius * frame(h).display.width;
+      final pixel = frame(h).display.width * h.zoom / h.source.width;
+      expect(stroke.radius * pixel, closeTo(onScreen, 1e-6));
+      expect(pixel * dpr, closeTo(8, 1e-9), reason: '照片的一个像素占 8 个物理像素');
+      await h.finish();
+    });
+  }
 
   testWidgets('小图的上限是适应窗口的 8 倍', (tester) async {
     final h = await DevelopHarness.pump(tester, source: const SourceInfo(800, 600));
