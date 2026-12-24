@@ -130,6 +130,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   /// 正按住 Alt 用右键拖着改大小、硬度：光标钉在按下的地方，不画减号
   bool _resizing = false;
 
+  /// 按下之后鼠标离开了照片露出来的部分（被预览区裁掉的地方也算离开），还没有回来
+  bool _mouseOut = false;
+
   /// 按下的地方：这一下没有历史源可画，认定之后在这里说一句
   Offset? _noSourceAt;
   bool _interactionWasWand = false;
@@ -648,6 +651,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     _strokeRadius = null;
     _setStroking(true);
     _cursorScreen = e.localPosition;
+    _mouseOut = false;
     _penCursor.seen(e.kind);
     _strokePlacement = _viewport.liveStart(intent);
     _feedLive();
@@ -686,6 +690,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     if (mounted) setState(() {});
   }
 
+  bool _onPicture(Offset at) => (Offset.zero & widget.imageDisplaySize).contains(at);
+
   EdgeRefine? _refineOf(BrushSettings brush) =>
       brush.autoMask ? EdgeRefine(tolerance: brush.tolerance, edgeStrength: brush.edgeStrength) : null;
 
@@ -697,8 +703,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     _stroke = null;
     _strokePlacement = null;
     _strokeConfirmed = false;
-    // 鼠标不动就没有新的事件：圈留在松开的地方
-    _cursorScreen = e.kind == PointerDeviceKind.mouse ? e.localPosition : null;
+    // 鼠标不动就没有新的事件：圈留在松开的地方。那里看不见照片的不留：鼠标已经离开，之后不会再有 onExit
+    final stays = e.kind == PointerDeviceKind.mouse && !_mouseOut && _onPicture(e.localPosition);
+    _cursorScreen = stays ? e.localPosition : null;
     setState(() {});
     if (sampler == null) return;
     if (sampler.isEmpty || placement == null) {
@@ -927,7 +934,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
         _penCursor.seen(e.kind);
         setState(() => _cursorScreen = e.localPosition);
       },
+      onEnter: (_) => _mouseOut = false,
       onExit: (_) {
+        _mouseOut = true;
         if (_stroke == null && !_resizing) setState(() => _cursorScreen = null);
       },
       child: BrushResizeRegion(

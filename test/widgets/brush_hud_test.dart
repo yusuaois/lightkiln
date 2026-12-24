@@ -263,6 +263,64 @@ void main() {
       await h.finish();
     });
 
+    for (final tool in [DevelopTool.local, DevelopTool.spotHeal]) {
+      testWidgets('${tool.name}：鼠标画到照片外面松开：圈不留在那里，提示的圈在预览区正中', (tester) async {
+        final h = await open(tester, tool, size: const Size(1100, 1000));
+        final photo = tester.getRect(overlayOf());
+        expect(photo.top, greaterThan(h.rect.top + 60), reason: '这个窗口里照片上下有黑边');
+        final from = photo.topCenter + const Offset(0, 40);
+        final g = await mouseAt(h, from);
+        // 画出去又回来，在照片里松开：圈留着
+        await g.down(from);
+        for (final d in const [Offset(10, 0), Offset(10, -60), Offset(20, 40)]) {
+          await g.moveTo(from + d);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await g.up();
+        await tester.pump();
+        expect(h.c.read(activeBrushProvider).current!.cursor, isNotNull);
+        // 在黑边上松开
+        await g.moveTo(from);
+        await g.down(from);
+        for (final d in const [Offset(10, 0), Offset(10, -60)]) {
+          await g.moveTo(from + d);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await g.up();
+        await tester.pump();
+        expect(h.c.read(activeBrushProvider).current!.cursor, isNull);
+        await key(h, _larger);
+        expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
+        await g.removePointer();
+        await h.finish();
+      });
+
+      testWidgets('${tool.name}：放大时鼠标拖到预览区外面松开：那里还在照片的范围里，圈一样不留', (tester) async {
+        final h = await open(tester, tool);
+        final v = h.rect.size;
+        tester.widget<InteractiveViewer>(find.byType(InteractiveViewer)).transformationController!.value =
+            Matrix4.identity()
+              ..translateByDouble(-v.width, -v.height, 0, 1)
+              ..scaleByDouble(3, 3, 1, 1);
+        await tester.pump();
+        final from = h.rect.centerRight - const Offset(40, 0);
+        final g = await mouseAt(h, from);
+        await g.down(from);
+        for (final dx in const [10.0, 30.0, 70.0, 90.0]) {
+          await g.moveTo(from + Offset(dx, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(tester.getRect(overlayOf()).contains(from + const Offset(90, 0)), isTrue);
+        await g.up();
+        await tester.pump();
+        expect(h.c.read(activeBrushProvider).current!.cursor, isNull);
+        await key(h, _larger);
+        expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
+        await g.removePointer();
+        await h.finish();
+      });
+    }
+
     testWidgets('手指在修饰工具里画过一笔之后拖滑块：圈还是留在最后一点的那一个', (tester) async {
       final h = await open(tester, DevelopTool.spotHeal);
       final g = await tester.createGesture();

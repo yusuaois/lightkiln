@@ -85,6 +85,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   /// 正按住 Alt 用右键拖着改大小、硬度：光标钉在按下的地方
   bool _resizing = false;
 
+  /// 按下之后鼠标离开了照片露出来的部分（被预览区裁掉的地方也算离开），还没有回来
+  bool _mouseOut = false;
+
   /// 这次交互的落点（拖动时在落点取样，S8 B1）
   Offset? _downPos;
 
@@ -321,6 +324,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     _noSourceAt = null;
     _penCursor.seen(e.kind);
     _downPos = pos;
+    _mouseOut = false;
     _sampleThis = _samples(st) || widget.tool.needsSource && ref.read(altHeldProvider);
     if (_sampleThis) {
       setState(() => _cursor = pos);
@@ -412,6 +416,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   void _end(GeometryChain chain, PointerUpEvent e, {required bool tap}) {
     // 笔抬起之后可能再没有事件（直接离开了感应范围）：从这一刻起计时
     _penCursor.touch();
+    // 在看不见照片的地方抬起：圈不留在那里。鼠标已经离开，之后不会再有 onExit
+    final out = e.kind == PointerDeviceKind.mouse && _mouseOut;
+    if (out || !(Offset.zero & widget.imageDisplaySize).contains(e.localPosition)) _cursor = null;
     if (_sampleThis) {
       _sampleThis = false;
       final pos = tap ? e.localPosition : _downPos;
@@ -520,7 +527,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
         _penCursor.seen(e.kind);
         setState(() => _cursor = e.localPosition);
       },
+      onEnter: (_) => _mouseOut = false,
       onExit: (_) {
+        _mouseOut = true;
         if (_stroke == null && !_resizing) setState(() => _cursor = null);
       },
       child: BrushResizeRegion(
