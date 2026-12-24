@@ -51,6 +51,12 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // 单独按放一次 Alt 会进系统菜单，吃掉下一个键。Alt + 空格的 lparam 是那个字符，照旧打开菜单
+  if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_KEYMENU &&
+      lparam == 0) {
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
