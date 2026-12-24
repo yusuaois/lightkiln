@@ -87,6 +87,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   /// 这次交互的落点（拖动时在落点取样，S8 B1）
   Offset? _downPos;
 
+  /// 按下的地方：这一下没有历史源可画，认定之后在这里说一句
+  Offset? _noSourceAt;
+
   /// 正在画的这一笔的取样偏移（源 − 目标，C 像素）：对齐之后的那一个；取样后的第一笔是「取样点 − 落点」。涂抹中
   /// 取样点的十字画在「光标的 C 坐标 + 它」映回屏幕的位置——偏移是存在 C 里的，有透视 / 镜头校正时屏幕上的
   /// 偏移随位置变，按落笔时的屏幕偏移画的话十字指的不是真正取样的地方，松手时会跳一下
@@ -314,6 +317,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     final pos = e.localPosition;
     final st = ref.read(retouchToolProvider);
     ref.read(brushHudProvider.notifier).hide();
+    _noSourceAt = null;
     _penCursor.seen(e.kind);
     _downPos = pos;
     _sampleThis = _samples(st) || widget.tool.needsSource && ref.read(altHeldProvider);
@@ -323,7 +327,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     }
     if (widget.tool == RetouchToolKind.history &&
         ref.read(historyPanelProvider).brushSource == null) {
-      return; // 没有历史源：面板上有提示
+      _noSourceAt = pos;
+      return;
     }
     final sampler = StrokeInputSampler(toCanonical: (d) => _toC(chain, d))..add(e);
     _stroke = sampler;
@@ -362,6 +367,14 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     _feedLive();
   }
 
+  /// 认定是一笔（点一下也算）。没有历史源的这时才说：手指落下接着变成双指缩放的不说
+  void _owned() {
+    _strokeConfirmed = true;
+    final at = _noSourceAt;
+    _noSourceAt = null;
+    if (at != null) ref.read(brushHudProvider.notifier).noSource(at);
+  }
+
   /// 每个移动事件一个点（落在几何定义域外的点由采样器丢弃，§3.5.12）；取样时只是光标跟着走
   void _move(PointerMoveEvent e) {
     _cursor = e.localPosition;
@@ -379,6 +392,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   void _giveUp() {
     _penCursor.touch();
     _sampleThis = false;
+    _noSourceAt = null;
     final live = _strokePlacement != null;
     _stroke = null;
     _strokeConfirmed = false;
@@ -506,7 +520,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
           penOnly: ref.watch(stylusModeProvider.select((s) => s.enabled)),
           onStart: (e) => _begin(chain, e),
           onPoint: _move,
-          onConfirmed: () => _strokeConfirmed = true,
+          onConfirmed: _owned,
           onEnd: (e, {required tap}) => _end(chain, tap ? e.localPosition : null),
           onGiveUp: _giveUp,
           // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交

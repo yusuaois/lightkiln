@@ -128,6 +128,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
 
   /// 正按住 Alt 用右键拖着改大小、硬度：光标钉在按下的地方，不画减号
   bool _resizing = false;
+
+  /// 按下的地方：这一下没有历史源可画，认定之后在这里说一句
+  Offset? _noSourceAt;
   bool _interactionWasWand = false;
   bool _interactionWasSubject = false;
 
@@ -612,6 +615,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     ref.read(brushHudProvider.notifier).hide();
     // 这一笔会落在哪里现在就定；预览区按它出涂抹中的画面
     final intent = _intent(ref.read);
+    // 这里没有放法的只有恢复历史画面没有源
+    _noSourceAt = intent == null ? e.localPosition : null;
     if (intent == null) return;
     final brush = ref.read(brushSettingsProvider), erase = _erases(brush);
     // 要新建一项的擦除：新的一项里没有可擦的，不收
@@ -633,6 +638,14 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     setState(() {});
   }
 
+  /// 认定是一笔（点一下也算）。没有历史源的这时才说：手指落下接着变成双指缩放的不说
+  void _strokeOwned() {
+    _strokeConfirmed = true;
+    final at = _noSourceAt;
+    _noSourceAt = null;
+    if (at != null) ref.read(brushHudProvider.notifier).noSource(at);
+  }
+
   /// 每个移动事件一个点（落在几何定义域外的点由采样器丢弃，§3.5.12）
   void _strokePoint(PointerMoveEvent e) {
     final sampler = _stroke;
@@ -647,6 +660,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   /// 这一笔不作数（认定之前第二根手指落下：交给外层缩放；指针被系统取消）：画面回到落笔前，不提交
   void _strokeGiveUp() {
     _setStroking(false);
+    _noSourceAt = null;
     final had = _stroke != null;
     _stroke = null;
     _strokePlacement = null;
@@ -811,7 +825,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
             penOnly: stylusMode,
             onStart: (e) => _strokeStart(chain, e),
             onPoint: _strokePoint,
-            onConfirmed: () => _strokeConfirmed = true,
+            onConfirmed: _strokeOwned,
             onEnd: (e, {required tap}) => _commitBrushStroke(e),
             onGiveUp: _strokeGiveUp,
             // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交

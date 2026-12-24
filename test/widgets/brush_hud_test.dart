@@ -1,4 +1,4 @@
-// 改画笔的大小、硬度时画面上的提示：谁触发、写什么、画在哪里
+// 改画笔的大小、硬度时画面上的提示：谁触发、写什么、画在哪里；没有历史源时画一下的那一句
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -26,6 +26,7 @@ import '../helpers/translations.dart';
 const _smaller = LogicalKeyboardKey.bracketLeft, _larger = LogicalKeyboardKey.bracketRight;
 const _shift = LogicalKeyboardKey.shiftLeft, _alt = LogicalKeyboardKey.altLeft;
 const _local = NodeId('l_a');
+const _noSource = '在历史面板中选择源';
 const _gone = Duration(milliseconds: 1600);
 
 /// 右键拖动只在电脑上有，测试里默认的平台是安卓
@@ -395,5 +396,76 @@ void main() {
       await g?.removePointer();
     }
     await h.finish();
+  });
+
+  group('没有历史源', () {
+    for (final tool in [DevelopTool.historyBrush, DevelopTool.historyRestore]) {
+      testWidgets('${tool.name}：点一下、拖一下说一句，不画；变成双指缩放时不说；有源时不说', (tester) async {
+        final h = await open(tester, tool);
+        final before = h.c.read(documentProvider);
+        final p = h.rect.center + const Offset(60, 30);
+        void says(bool yes) => expect(text(h), yes ? _noSource : null);
+
+        // 点一下：抬起才说
+        final tap = await tester.startGesture(p);
+        await tester.pump(const Duration(milliseconds: 30));
+        says(false);
+        await tap.up();
+        await tester.pump();
+        says(true);
+        expect(label(h).center.dx, closeTo(p.dx, 0.6));
+        expect((label(h).center.dy - p.dy).abs(), lessThan(60), reason: '在落点');
+        await tester.pump(const Duration(milliseconds: 1700));
+        says(true);
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump(const Duration(milliseconds: 300));
+        says(false);
+
+        // 拖过阈值就说，位置在落点
+        final drag = await tester.startGesture(p);
+        for (var i = 0; i < 5; i++) {
+          await drag.moveBy(const Offset(12, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        says(true);
+        expect(label(h).center.dx, closeTo(p.dx, 0.6));
+        await drag.up();
+        await h.finish();
+        says(false);
+
+        // 双指缩放
+        final one = await tester.startGesture(p, pointer: 21);
+        await tester.pump(const Duration(milliseconds: 16));
+        final two = await tester.startGesture(p + const Offset(80, 0), pointer: 22);
+        for (var i = 0; i < 5; i++) {
+          await one.moveBy(const Offset(-15, 0));
+          await two.moveBy(const Offset(15, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+          says(false);
+        }
+        await one.up();
+        await two.up();
+        await tester.pump();
+        says(false);
+        expect(h.zoom, greaterThan(1));
+
+        final now = h.c.read(documentProvider);
+        expect(now.doc, before.doc);
+        expect((now.history.length, now.index), (before.history.length, before.index));
+        expect(FakeViewport.of(h.c).strokes, isEmpty);
+
+        // 有源
+        h.c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.3)));
+        await h.settle();
+        h.c.read(historyPanelProvider.notifier).selectBrushSource(0);
+        await h.settle();
+        expect(h.c.read(historyPanelProvider).brushSource, isNotNull);
+        final g = await tester.createGesture();
+        await paint(h, g, p);
+        says(false);
+        expect(FakeViewport.of(h.c).strokes, hasLength(1));
+        await h.finish();
+      });
+    }
   });
 }
