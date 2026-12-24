@@ -506,6 +506,47 @@ void main() {
     });
   });
 
+  testWithDir('②′ 改大小、硬度：仿制、历史记录画笔不重新报（备好的会话留着）；修复只在要读的外圈变了时重新报', (tester) async {
+    await open(tester);
+    final tools = c.read(retouchToolProvider.notifier)..setSource(const Vec2(600, 120));
+    c.read(historyPanelProvider.notifier).selectBrushSource(0);
+    final tool = ValueNotifier<RetouchToolKind?>(RetouchToolKind.clone);
+    await tester.pumpWidget(_host(c, tool));
+    await tester.pump();
+    // 第一笔定下偏移
+    final g = await begin(tester);
+    await g.up();
+    Future<void> to(RetouchToolKind t, double radius, double hardness) async {
+      tools.setBrush(t, RetouchBrush(radius: radius, hardness: hardness));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    for (final t in [RetouchToolKind.clone, RetouchToolKind.history]) {
+      tool.value = t;
+      await to(t, 0.03, 0.5);
+      expect(vp.armed, isNotNull, reason: t.name);
+      final arms = vp.arms, armed = vp.armed;
+      for (final (r, h) in [(0.031, 0.5), (0.06, 0.52), (0.2, 1.0), (0.005, 0.0)]) {
+        await to(t, r, h);
+      }
+      expect(vp.arms, arms, reason: '${t.name}：放法没有变');
+      expect(identical(vp.armed, armed), isTrue, reason: t.name);
+    }
+
+    tool.value = RetouchToolKind.heal;
+    await to(RetouchToolKind.heal, 0.02, 0.8);
+    expect(vp.armed!.retouchReach, 32);
+    final arms = vp.arms;
+    await to(RetouchToolKind.heal, 0.0205, 0.4);
+    expect(vp.arms, arms, reason: '外圈没有变');
+    await to(RetouchToolKind.heal, 0.04, 0.4);
+    expect(vp.arms, arms + 1);
+    expect(vp.armed!.retouchReach, greaterThan(32));
+    tool.value = null;
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWithDir('④ 修复走实时会话（结果不逐帧：lags，带着估的外圈），对齐之后提前报；污点修复只出笔迹（traceOnly）、提交没有源点的一笔', (tester) async {
     await open(tester);
     c.read(retouchToolProvider.notifier)

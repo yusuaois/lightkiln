@@ -13,7 +13,9 @@
 // ⑤ 放弃（认定之前第二根手指、指针取消）→ liveCancel，不提交；画到一半被卸载 → 认定了的照样 liveCommit + 提交；
 // ⑥ 预设画笔（减淡）：第一笔新建局部调整——涂抹中用的放法和提交的是同一个（新建的那个局部调整 id 相同）；
 // ⑦ 提交被拒绝（只读……文档没有变）→ liveCancelCommitted；
-// ⑩ 画笔指着恢复历史画面的局部调整：与参数局部调整同一条路（提前备、逐帧交给预览区、提交），这一笔开得了实时会话。
+// ⑩ 画笔指着恢复历史画面的局部调整：与参数局部调整同一条路（提前备、逐帧交给预览区、提交），这一笔开得了实时会话；
+// ⑪ 改大小、硬度不重新报；要新建局部调整的画笔也一样；
+// ⑫ 新建局部调整的那一笔撤销之后再画：用回同一个放法。
 //
 // 真实控件、真实手势、真实 DocumentNotifier；预览区的调度换成只记调用的替身（helpers/fake_viewport.dart）。
 // 显示坐标 × 2 = C 坐标（没有几何时）。
@@ -556,6 +558,100 @@ void main() {
     final doc = c.read(documentProvider).doc!;
     expect(doc.localById(_localId)!.effect, isA<HistoryRestoreEffect>());
     expect(DocGraphBuilder.build(doc).nodes.whereType<HistoryApplyNode>(), hasLength(1), reason: '有了这一笔，它生效了');
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  for (final (name, effect, preset) in [
+    ('局部画笔', null, false),
+    ('恢复历史画面', const HistoryRestoreEffect(NodeId('h_s')), false),
+    ('减淡（第一笔要新建局部调整）', null, true),
+  ]) {
+    testWithDir('⑪ $name 在手时改大小、硬度：不重新报给预览区（备好的会话留着），下一笔用备好的放法、新的大小', (tester) async {
+      await open(
+        tester,
+        select: !preset,
+        effect: effect,
+        snapshots: {const NodeId('h_s'): HistorySnapshot(label: 's', at: DateTime.utc(2026, 3, 1), fromRevision: 1)},
+      );
+      await tester.pumpWidget(
+        preset
+            ? _host(
+                c,
+                overlay: LocalMaskOverlay(
+                  imageDisplaySize: _size,
+                  presetPlacement: (read) => presetStrokePlacement(read, PresetBrush.dodge),
+                  isPresetItem: (l) => isPresetLocal(l, PresetBrush.dodge),
+                ),
+              )
+            : _host(c),
+      );
+      await tester.pump();
+      expect(vp.armed, isNotNull);
+      final arms = vp.arms, armed = vp.armed!;
+      final brush = c.read(brushSettingsProvider.notifier);
+      for (final (r, h) in [(0.031, 0.5), (0.06, 0.52), (0.2, 1.0), (0.005, 0.0)]) {
+        brush
+          ..setRadius(r)
+          ..setHardness(h);
+        await tester.pump();
+        await tester.pump();
+      }
+      expect(vp.arms, arms, reason: '放法没有变');
+      final g = await begin(tester);
+      final live = vp.strokes.single;
+      expect(live.intent.placement.local, armed.placement.local);
+      expect(live.intent.mask?.local, armed.mask?.local);
+      await g.up();
+      await tester.pump();
+      expect(live.committed!.radius, closeTo(0.005 * 800, 1e-6));
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  testWithDir('⑫ 预设画笔（减淡）画第一笔、撤销、再画一笔：用回同一个放法，文档里只有一项、里面只有第二笔', (tester) async {
+    await open(tester, select: false);
+    await tester.pumpWidget(
+      _host(
+        c,
+        overlay: LocalMaskOverlay(
+          imageDisplaySize: _size,
+          presetPlacement: (read) => presetStrokePlacement(read, PresetBrush.dodge),
+          isPresetItem: (l) => isPresetLocal(l, PresetBrush.dodge),
+        ),
+      ),
+    );
+    await tester.pump();
+    final docs = c.read(documentProvider.notifier);
+    final before = c.read(documentProvider).doc!;
+    final steps = c.read(documentProvider).history.length;
+    final armed = vp.armed!;
+
+    final g = await begin(tester);
+    await g.up();
+    await tester.pump();
+    final first = vp.strokes.single.committed!;
+    final created = c.read(documentProvider).doc!.locals.last.id;
+    expect(created, armed.placement.local);
+    docs.undo();
+    await tester.pump();
+    await tester.pump();
+    expect(identical(c.read(documentProvider).doc, before), isTrue);
+    expect(identical(vp.armed!.placement, armed.placement), isTrue, reason: '文档回到了备它时的那一份');
+    expect(vp.armed!.mask?.local, created);
+
+    final g2 = await begin(tester, pointer: 2, moves: 5, step: const Offset(0, 12));
+    final live = vp.strokes.last;
+    expect(identical(live.intent.placement, armed.placement), isTrue);
+    await g2.up();
+    await tester.pump();
+    final doc = c.read(documentProvider).doc!;
+    expect(identical(live.docAtCommit, before), isTrue);
+    expect(live.rejected, isFalse);
+    expect(doc.locals.map((l) => l.id), [...before.locals.map((l) => l.id), created]);
+    expect(identical(strokes(created).single, live.committed), isTrue);
+    expect(live.committed!.id, isNot(first.id));
+    expect(c.read(selectedLocalIdProvider), created);
+    expect(c.read(documentProvider).history.length, steps + 1, reason: '新建 + 这一笔是同一次编辑');
     await tester.pump(const Duration(seconds: 1));
   });
 

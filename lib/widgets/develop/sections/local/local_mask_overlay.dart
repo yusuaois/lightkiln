@@ -224,6 +224,10 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     });
   }
 
+  /// 要新建局部调整的放法：文档和放法的键没有变就一直用同一个。备好的蒙版提示按它新建的 id 认，每次另取一个的话
+  /// 永远备不好
+  (EditDocument, BrushStrokePlacement)? _fresh;
+
   /// 画笔工具现在指着哪里（[read] 是 `ref.read`）：这一笔的放法，和涂抹中要逐帧更新的蒙版提示。没有可画的
   /// 地方（没有文档、没有选中的局部调整、恢复历史画面没有源）时为 null。
   ///
@@ -235,7 +239,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final doc = read(debouncedDocumentProvider);
     if (doc == null) return null;
     final preset = widget.presetPlacement;
-    final BrushStrokePlacement? p;
+    BrushStrokePlacement? p;
     if (preset != null) {
       p = preset(read);
     } else {
@@ -245,6 +249,14 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
           : LocalAdjustmentActions.reading(read).placementFor(id, refine: _refineOf(read(brushSettingsProvider)));
     }
     if (p == null) return null;
+    if (p.selectsLocal) {
+      final f = _fresh;
+      if (f != null && identical(f.$1, doc) && f.$2.key == p.key) {
+        p = f.$2;
+      } else {
+        _fresh = (doc, p);
+      }
+    }
     final at = p.local;
     var local = at == null ? null : doc.localById(at), within = doc;
     if (at != null && local == null) (local, within) = _probedLocal(p, doc, at);

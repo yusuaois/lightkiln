@@ -2127,6 +2127,41 @@ void main() {
       expect(h.notifier.debugLiveReady, isTrue, reason: '提交之后按新的文档又备好了（规范空间那一侧松手时存回去了）');
     });
 
+    for (final fit in [false, true]) {
+      test('R①′ 备好之后换了大小、硬度的一笔：会话不重开、照样算备好，第一帧就是真实结果（fit=$fit）', () async {
+        LiveSession.debugWaitForCoverage = false;
+        final h = await harness();
+        h.setDoc(docR);
+        final zoom = fit ? 1.0 : zoomFor(h, docR, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        for (final (name, place) in <(String, BrushStrokePlacement Function())>[
+          ('局部画笔', () => placeInto(_local, _comp)),
+          ('仿制', () => placeClone(const Vec2(40, -25))),
+          ('历史记录画笔', () => placeHistory(const NodeId('h_before'))),
+        ]) {
+          for (final (k, scale) in [0.4, 1.0, 3.0].indexed) {
+            final where = '$name，大小 ×$scale，fit=$fit';
+            h.notifier.liveArm(LiveBrushIntent(place()));
+            await h.quiet(what: '备会话');
+            expect(h.notifier.debugLiveReady, isTrue, reason: where);
+            final armed = h.notifier.debugLiveSession;
+            final traces = h.notifier.debugTraceFrames;
+            final p = h.notifier.liveStart(LiveBrushIntent(place()));
+            final s0 = walk(200 + k, fit ? 1.6 : zoom, id: 's_size$k');
+            final s = Stroke(id: s0.id, radius: s0.radius * scale, hardness: 0.3 * k, points: s0.points);
+            await paint(h, s, const [1, 6], p, on: docR, where: where, trace: true);
+            expect(h.notifier.debugTraceFrames, traces, reason: where);
+            expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: where);
+            h.notifier.liveCancel();
+            await h.quiet(what: '放弃');
+          }
+          h.notifier.liveArm(null);
+          await h.quiet(what: '收起画笔');
+        }
+      });
+    }
+
     test('R② 历史画笔，只有基层时：每帧 ≡ 冷渲染；松手后一个节点都不执行（整层的修饰结果也晋升了）', () async {
       final h = await harness();
       h.setDoc(docR);
@@ -3418,6 +3453,56 @@ void main() {
           await h.expectMaskShows(committed, created, 'M④ 提交后显示（中性=$neutral，fit=$fit）');
         }, timeout: const Timeout(Duration(minutes: 3)));
       }
+    }
+
+    for (final fit in [false, true]) {
+      test('M④′ 新建局部调整的那一笔撤销之后，用同一个放法再画一笔：照样备得好，从第一帧起效果、蒙版提示 ≡ 只有第二笔的'
+          '冷渲染，松手后也是（fit=$fit）', () async {
+        LiveSession.debugWaitForCoverage = false;
+        final h = await harness();
+        h.setDoc(doc);
+        final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        const created = NodeId('l_new');
+        final intent = LiveBrushIntent(
+          placeNew(created, const NodeId('c_new'), const {'exposure': 0.6}),
+          mask: const LiveMaskTarget(created),
+        );
+        final p = intent.placement;
+        final z = fit ? 1.6 : zoom;
+        for (final (k, s) in [walk(46, z, id: 's_first'), walk(47, z, id: 's_second')].indexed) {
+          final where = '第 ${k + 1} 笔（fit=$fit）';
+          h.notifier.liveArm(intent);
+          await h.quiet(what: '备会话');
+          expect(h.notifier.debugLiveReady, isTrue, reason: where);
+          expect(h.state.maskLocal, isNull, reason: where);
+          final traces = h.notifier.debugTraceFrames;
+          expect(identical(h.notifier.liveStart(intent), p), isTrue, reason: where);
+          for (final n in const [1, 12, 40]) {
+            final part = strokePrefix(s, n);
+            await paint(h, s, [n], p, on: doc, where: where, trace: true);
+            await h.expectMaskShows(p.apply(doc, part), created, '$where 前 $n 个点的蒙版提示');
+          }
+          expect(h.notifier.debugTraceFrames, traces, reason: where);
+          final fin = strokeCommitted(strokePrefix(s, 40));
+          final committed = p.apply(doc, fin);
+          expect(committed.locals.length, doc.locals.length + 1);
+          expect(committed.localById(created)!.components.whereType<BrushComponent>().single.strokes, [fin]);
+          h.notifier.liveCommit(fin);
+          h.setDoc(committed);
+          h.notifier.showMask(created);
+          await h.quiet(what: '提交');
+          await h.expectShowsCurrent('$where 提交后');
+          await h.expectMaskShows(committed, created, '$where 提交后的蒙版提示');
+          if (k > 0) continue;
+          // 撤销：回到落笔前的那一份文档，没有这一项可显示
+          h.setDoc(doc);
+          h.notifier.showMask(null);
+          await h.quiet(what: '撤销');
+          await h.expectShowsCurrent('撤销之后（fit=$fit）');
+        }
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
     // 7d 第二个会话：拖动中改到了蒙版（拖渐变手柄、拖蒙版的不透明度）时蒙版提示只按整图显示（整图有自己的节奏），松手之后
