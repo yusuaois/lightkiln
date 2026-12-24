@@ -170,6 +170,24 @@ void main() {
       expect(at(Matrix4.zero()), isEmpty);
     });
 
+    test('放大 40 倍只露出一条边：露出 10 个逻辑像素有那一排的 tile，不到 1 个就没有', () {
+      const s = 40.0, mid = 150.0 * s;
+      // 画面在屏幕上的左上角（逻辑像素）；视口 400×300，另一个方向停在画面中间
+      Matrix4 at0(double x, double y) => zoomAt(s, ui.Offset(-x / s, -y / s));
+      final edges = <String, (Matrix4 Function(double show), bool Function(TileId))>{
+        '左边': ((v) => at0(400 - v, -mid), (id) => id.ix == 0),
+        '右边': ((v) => at0(v - 400 * s, -mid), (id) => id.ix == 7),
+        '上边': ((v) => at0(-mid, 300 - v), (id) => id.iy == 0),
+        '下边': ((v) => at0(-mid, v - 300 * s), (id) => id.iy == 5),
+      };
+      for (final MapEntry(key: name, value: (m, onEdge)) in edges.entries) {
+        final t = at(m(10));
+        expect(t, isNotEmpty, reason: name);
+        expect(t.every(onEdge), isTrue, reason: '$name：$t');
+        expect(at(m(0.9)), isEmpty, reason: name);
+      }
+    });
+
     test('粗一层：同一块可见区域对应更少的 tile；tile 的显示位置按 2^lod 放大', () {
       final l1 = TileLayer.output(const Size2i(4096, 3072), 1); // 2048×1536：单 tile
       expect(l1.isSingle, isTrue);

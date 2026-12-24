@@ -218,13 +218,10 @@ void main() {
   });
 
   test('① 补：放大到 8:1 画一笔：每帧 ≡ 冷渲染；松手后 ≡ 提交后的文档，一个节点都不执行', () async {
-    // 显示得大一些：视口里的画面要有 1 个显示坐标以上，不然没有可见的 tile
-    const display = Size(84, 56);
-    final h = await ViewportHarness.create(image: image, display: display, idleEdge: 130, draggingEdge: 70, attach: false);
-    addTearDown(h.dispose);
+    final h = await harness(attach: false);
     h.setDoc(doc);
     final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
-    final zoom = 8 * _w / (display.width * dpr);
+    final zoom = 8 * _w / (_display.width * dpr);
     expect(h.displayLod(doc, zoom), 0);
     h.view(zoom);
     await h.quiet(what: '打开');

@@ -174,7 +174,7 @@ final class ViewTransform {
 
   /// 视口里可见的那部分输出（输出像素）及其显示位置。没有可见区域时返回 null
   ///
-  /// 显示矩形按 [displaySize] 裁到图像范围内；宽或高不足 1 个显示像素视为不可见
+  /// 显示矩形按 [displaySize] 裁到图像范围内；宽或高在屏幕上不足 1 个逻辑像素视为不可见
   ({Rect output, Rect display})? visibleRegion() {
     final vp = viewportSize ?? displaySize;
     final m = viewerMatrix;
@@ -190,7 +190,8 @@ final class ViewTransform {
     final top = corners.map((c) => c.dy).reduce(math.min).clamp(0.0, displaySize.height);
     final right = corners.map((c) => c.dx).reduce(math.max).clamp(0.0, displaySize.width);
     final bottom = corners.map((c) => c.dy).reduce(math.max).clamp(0.0, displaySize.height);
-    if (right - left < 1 || bottom - top < 1) return null;
+    final zoom = m?.getMaxScaleOnAxis() ?? 1;
+    if ((right - left) * zoom < 1 || (bottom - top) * zoom < 1) return null;
     final tl = displayToOutput(Offset(left, top));
     final br = displayToOutput(Offset(right, bottom));
     return (
