@@ -603,9 +603,14 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
           body: Stack(
             children: [
               Positioned.fill(
-                child: GestureDetector(
-                  onDoubleTap: () =>
-                      ref.read(fullscreenPreviewProvider.notifier).set(false),
+                child: Consumer(
+                  // 按着移动画面的键时，点两下也只是平移
+                  builder: (context, ref, child) => GestureDetector(
+                    onDoubleTap: ref.watch(previewPanHoldProvider)
+                        ? null
+                        : () => ref.read(fullscreenPreviewProvider.notifier).set(false),
+                    child: child,
+                  ),
                   child: const PreviewArea(),
                 ),
               ),

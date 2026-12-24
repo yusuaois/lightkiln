@@ -32,11 +32,12 @@ enum AppAction {
   prevImage,
   toggleMaskOverlay,
   zoomToggle,
+  panHold, // hold 型
 }
 
 extension AppActionMeta on AppAction {
   /// 是否 hold 型
-  bool get isHold => this == AppAction.compareHold;
+  bool get isHold => this == AppAction.compareHold || this == AppAction.panHold;
 
   /// 可读标签 key
   String get labelKey => switch (this) {
@@ -55,6 +56,7 @@ extension AppActionMeta on AppAction {
     AppAction.prevImage => 'keyActPrevImage',
     AppAction.toggleMaskOverlay => 'keyActMaskOverlay',
     AppAction.zoomToggle => 'keyActZoomToggle',
+    AppAction.panHold => 'keyActPanHold',
   };
 }
 
@@ -75,4 +77,5 @@ const Map<AppAction, LogicalKeyboardKey> kDefaultBindings = {
   AppAction.prevImage: LogicalKeyboardKey.arrowUp,
   AppAction.toggleMaskOverlay: LogicalKeyboardKey.keyO,
   AppAction.zoomToggle: LogicalKeyboardKey.keyZ,
+  AppAction.panHold: LogicalKeyboardKey.space,
 };

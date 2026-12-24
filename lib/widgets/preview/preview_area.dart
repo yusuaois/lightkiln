@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
@@ -959,14 +960,28 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     setState(() {});
   }
 
+  // ── 按着键（空格）或者用鼠标中键平移 ──
+  //
+  // 平移走 InteractiveViewer 自己的（它的识别器不筛鼠标键），这里只是让 panEnabled 为真、让画面上的东西不接
+
+  /// 这样落下的指针：到抬起为止都是平移，中途松开键也不停
+  final _panPointers = <int>{};
+
+  /// 笔的第二个侧键也是中键的那一位：只认鼠标
+  bool _startsPan(PointerDownEvent e) =>
+      widget.zoomEnabled &&
+      (ref.read(previewPanHoldProvider) || (e.kind == PointerDeviceKind.mouse && e.buttons == kMiddleMouseButton));
+
   void _onPointerDown(PointerDownEvent e) {
     _onPointerAt(e);
+    if (_startsPan(e)) setState(() => _panPointers.add(e.pointer));
     _down.add(e.pointer);
     _settle.stop();
   }
 
   void _onPointerGone(PointerEvent e) {
     if (e is PointerUpEvent) _onPointerAt(e);
+    if (_panPointers.contains(e.pointer)) setState(() => _panPointers.remove(e.pointer));
     if (!_down.remove(e.pointer) || _down.isNotEmpty) return;
     if (_alignWhenStill || _viewerMoving) _watchSettle();
   }
@@ -1108,6 +1123,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) return;
     _down.clear();
+    if (_panPointers.isNotEmpty) setState(_panPointers.clear);
     if (!_palm && _touches.isEmpty) return;
     final wasPalm = _palm;
     _palmReset();
@@ -1209,15 +1225,28 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     _syncPalmRoute(stylusMode && brushTool);
     // 换到缩放比例不同的显示器时重算（[_adopt]）
     MediaQuery.maybeDevicePixelRatioOf(context);
+    final panHold = ref.watch(previewPanHoldProvider);
+    final panning = panHold || _panPointers.isNotEmpty;
     return MouseRegion(
       // 指针没有动、预览自己换了一个（进出全屏）时也知道它在哪里
       onEnter: _onPointerAt,
       onExit: (_) => _pointer = null,
-      child: _buildViewer(stylusMode: stylusMode, brushTool: brushTool),
+      // Windows 上没有抓手的光标，会显示成普通箭头
+      cursor: !panning
+          ? MouseCursor.defer
+          : defaultTargetPlatform == TargetPlatform.windows
+          ? SystemMouseCursors.move
+          : SystemMouseCursors.grab,
+      child: _buildViewer(stylusMode: stylusMode, brushTool: brushTool, panHold: panHold, panning: panning),
     );
   }
 
-  Widget _buildViewer({required bool stylusMode, required bool brushTool}) {
+  Widget _buildViewer({
+    required bool stylusMode,
+    required bool brushTool,
+    required bool panHold,
+    required bool panning,
+  }) {
     return LayoutBuilder(
       builder: (context, constraints) {
         _adopt(constraints.biggest);
@@ -1228,19 +1257,20 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
           onPointerUp: _onPointerGone,
           onPointerCancel: _onPointerGone,
           child: GestureDetector(
-            onDoubleTap: _scale > kFitZoomTolerance ? _reset : null, // 放大状态双击复位
+            onDoubleTap: _scale > kFitZoomTolerance && !panHold ? _reset : null, // 放大状态双击复位
             // 未放大进全屏；触控笔模式下画笔工具激活时手指单击不进（先落的手掌轻碰一下与单击分不开）
-            onTap: _scale <= kFitZoomTolerance && !(stylusMode && brushTool) ? widget.onTapNoZoom : null,
+            onTap: _scale <= kFitZoomTolerance && !panHold && !(stylusMode && brushTool) ? widget.onTapNoZoom : null,
             child: InteractiveViewer(
               transformationController: _tc,
               minScale: 1,
               maxScale: _frame!.maxZoom,
-              panEnabled: widget.zoomEnabled && !_palm && (stylusMode || !brushTool),
+              panEnabled: widget.zoomEnabled && !_palm && (stylusMode || !brushTool || panning),
               scaleEnabled: widget.zoomEnabled && !_palm,
               clipBehavior: Clip.hardEdge,
               onInteractionStart: _onInteractionStart,
               onInteractionEnd: _onInteractionEnd,
-              child: widget.child,
+              // 一直包着：按下时才包上的话下面整棵子树会重建，正在画的一笔就没了
+              child: IgnorePointer(ignoring: panning, child: widget.child),
             ),
           ),
         );

@@ -16,6 +16,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
       AppAction.compareHold,
       AppAction.enterCrop,
       AppAction.zoomToggle,
+      AppAction.panHold,
       AppAction.toggleMaskOverlay,
     ],
     'keyGroupRating': [

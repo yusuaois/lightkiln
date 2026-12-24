@@ -117,3 +117,12 @@ class PreviewZoomTarget {
 }
 
 final previewZoomTargetProvider = Provider<PreviewZoomTarget>((ref) => PreviewZoomTarget());
+
+/// 按着移动画面的键（空格）：之后落下的指针都是平移，画面上的东西不接；已经按着的不受影响
+class PreviewPanHoldNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+  void set(bool v) => state = v;
+}
+
+final previewPanHoldProvider = NotifierProvider<PreviewPanHoldNotifier, bool>(PreviewPanHoldNotifier.new);

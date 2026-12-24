@@ -115,7 +115,15 @@ class DevelopHarness {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: c,
-        child: MaterialApp(theme: appTheme(customColorScheme(0xFF888888)), home: const DevelopScreen()),
+        child: MaterialApp(
+          theme: appTheme(customColorScheme(0xFF888888)),
+          // 测试字体的每个字都是方的，比真的宽得多：缩小，面板才摆得下
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(0.5)),
+            child: child!,
+          ),
+          home: const DevelopScreen(),
+        ),
       ),
     );
     final h = DevelopHarness._(tester, source, c, a, b);
@@ -130,6 +138,12 @@ class DevelopHarness {
     }
     sleep(const Duration(milliseconds: 60));
     await tester.pump(const Duration(milliseconds: 60));
+  }
+
+  /// 画过的测试最后调用：主预览不渲染，松手后留着的笔迹要到期限才去掉
+  Future<void> finish() async {
+    await tester.pump(const Duration(seconds: 30));
+    await settle();
   }
 
   Finder get view => find.byType(PreviewZoomView);

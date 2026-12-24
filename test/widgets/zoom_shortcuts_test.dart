@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/preview_zoom.dart';
 import 'package:e4pix/core/keybindings/app_action.dart';
-import 'package:e4pix/core/keybindings/keybinding_service.dart';
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/screens/keybinding_settings_screen.dart';
 import 'package:e4pix/state/providers.dart';

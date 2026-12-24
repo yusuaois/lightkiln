@@ -15,19 +15,25 @@ bool isTypingText() {
 /// 按住型动作全部放开：松开的事件可能再也收不到的时候（应用离开、焦点去了别的页面）
 void releaseHeldActions(WidgetRef ref) {
   if (ref.read(compareBypassProvider)) ref.read(compareBypassProvider.notifier).set(false);
+  if (ref.read(previewPanHoldProvider)) ref.read(previewPanHoldProvider.notifier).set(false);
 }
 
 /// [key] 是某个正按着的按住型动作的键：放开它。松开在哪里都要处理（文字框里、全屏里、裁剪编辑里），不看别的条件
 bool _releaseHeld(WidgetRef ref, LogicalKeyboardKey key, KeybindingState keys) {
-  if (keys.actionFor(key) == AppAction.compareHold && ref.read(compareBypassProvider)) {
-    ref.read(compareBypassProvider.notifier).set(false);
-    return true;
+  switch (keys.actionFor(key)) {
+    case AppAction.compareHold when ref.read(compareBypassProvider):
+      ref.read(compareBypassProvider.notifier).set(false);
+      return true;
+    case AppAction.panHold when ref.read(previewPanHoldProvider):
+      ref.read(previewPanHoldProvider.notifier).set(false);
+      return true;
+    default:
+      return false;
   }
-  return false;
 }
 
-/// 只在全屏里也认的动作
-const _fullscreenActions = {AppAction.toggleFullscreen, AppAction.zoomToggle};
+/// 全屏里也认的动作
+const _fullscreenActions = {AppAction.toggleFullscreen, AppAction.zoomToggle, AppAction.panHold};
 
 /// 全屏预览里的键盘事件：Esc 和全屏键退出，看图的键照常，按住型动作的松开；别的键不认
 KeyEventResult handleFullscreenKeyEvent(WidgetRef ref, KeyEvent event, KeybindingState keys) {
@@ -142,6 +148,14 @@ KeyEventResult _handleAction(
     return KeyEventResult.handled;
   }
 
+  if (action == AppAction.panHold) {
+    if (event is KeyDownEvent && ref.read(previewZoomTargetProvider).isAvailable) {
+      ref.read(previewPanHoldProvider.notifier).set(true);
+    }
+    // 按着时来的重复也算处理了：空格漏出去会按下有焦点的按钮
+    return ref.read(previewPanHoldProvider) ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
   if (action == AppAction.zoomToggle) return _zoom(ref, event, PreviewZoomCommand.toggle);
 
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -198,6 +212,7 @@ KeyEventResult _handleAction(
 
     case AppAction.compareHold:
     case AppAction.zoomToggle:
+    case AppAction.panHold:
       return KeyEventResult.ignored;
   }
 }
