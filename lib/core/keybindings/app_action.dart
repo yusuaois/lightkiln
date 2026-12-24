@@ -33,6 +33,8 @@ enum AppAction {
   toggleMaskOverlay,
   zoomToggle,
   panHold, // hold 型
+  brushSmaller, // 加按 Shift：硬度
+  brushLarger,
 }
 
 extension AppActionMeta on AppAction {
@@ -57,6 +59,8 @@ extension AppActionMeta on AppAction {
     AppAction.toggleMaskOverlay => 'keyActMaskOverlay',
     AppAction.zoomToggle => 'keyActZoomToggle',
     AppAction.panHold => 'keyActPanHold',
+    AppAction.brushSmaller => 'keyActBrushSmaller',
+    AppAction.brushLarger => 'keyActBrushLarger',
   };
 }
 
@@ -78,4 +82,6 @@ const Map<AppAction, LogicalKeyboardKey> kDefaultBindings = {
   AppAction.toggleMaskOverlay: LogicalKeyboardKey.keyO,
   AppAction.zoomToggle: LogicalKeyboardKey.keyZ,
   AppAction.panHold: LogicalKeyboardKey.space,
+  AppAction.brushSmaller: LogicalKeyboardKey.bracketLeft,
+  AppAction.brushLarger: LogicalKeyboardKey.bracketRight,
 };

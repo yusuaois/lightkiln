@@ -1,0 +1,373 @@
+// 画笔的快捷键：[ 变小、] 变大，加按 Shift 改硬度；哪些时候有用、AltGr 打出来的方括号
+import 'dart:convert';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/models/watermark_config.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
+import 'package:e4pix/state/providers.dart';
+
+import '../helpers/develop_harness.dart';
+import '../helpers/translations.dart';
+
+const _smaller = LogicalKeyboardKey.bracketLeft, _larger = LogicalKeyboardKey.bracketRight;
+const _shift = LogicalKeyboardKey.shiftLeft, _ctrl = LogicalKeyboardKey.controlLeft;
+const _alt = LogicalKeyboardKey.altLeft, _altRight = LogicalKeyboardKey.altRight;
+const _local = NodeId('l_a');
+
+LocalAdjustment _brushLocal() => LocalAdjustment(
+  id: _local,
+  components: const [BrushComponent(id: NodeId('c_a'))],
+  effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+);
+
+void main() {
+  setUp(() => loadTranslations('zh-CN'));
+
+  Future<DevelopHarness> open(
+    WidgetTester tester,
+    DevelopTool tool, {
+    List<LocalAdjustment> locals = const [],
+    NodeId? selected,
+    Map<String, Object> prefs = const {},
+  }) async {
+    final h = await DevelopHarness.pump(tester, prefs: prefs);
+    h.c.read(documentProvider.notifier).applyLoaded(EditDocument(source: h.source, locals: locals));
+    h.c.read(selectedLocalIdProvider.notifier).set(selected);
+    h.c.read(developToolProvider.notifier).set(tool);
+    await h.settle();
+    return h;
+  }
+
+  /// 按一下 [k]（[repeats]：按住不放又来的次数）；返回按下的那一下有没有处理
+  Future<bool> press(
+    DevelopHarness h,
+    LogicalKeyboardKey k, {
+    List<LogicalKeyboardKey> held = const [],
+    String? character,
+    int repeats = 0,
+  }) async {
+    for (final m in held) {
+      await h.tester.sendKeyDownEvent(m);
+    }
+    final handled = await h.tester.sendKeyDownEvent(k, character: character);
+    for (var i = 0; i < repeats; i++) {
+      expect(await h.tester.sendKeyRepeatEvent(k, character: character), handled, reason: '重复的与按下的一样');
+    }
+    await h.tester.sendKeyUpEvent(k);
+    for (final m in held.reversed) {
+      await h.tester.sendKeyUpEvent(m);
+    }
+    await h.tester.pump();
+    return handled;
+  }
+
+  BrushSettings brush(DevelopHarness h) => h.c.read(brushSettingsProvider);
+  BrushSettingsNotifier brushes(DevelopHarness h) => h.c.read(brushSettingsProvider.notifier);
+  String size(DevelopHarness h) => formatBrushSize(brush(h).radius);
+  RetouchBrush retouch(DevelopHarness h, RetouchToolKind k) => h.c.read(retouchToolProvider).brushOf(k);
+  String permille(DevelopHarness h, RetouchToolKind k) => (retouch(h, k).radius * 1000).toStringAsFixed(0);
+
+  testWidgets('从最小按到最大、再按回来：每一下面板上的数字都动，两端收住', (tester) async {
+    final h = await open(tester, DevelopTool.dodgeBurn);
+    brushes(h).setRadius(kBrushRadiusMin);
+    await tester.pump();
+    for (final (key, end) in [(_larger, kBrushRadiusMax), (_smaller, kBrushRadiusMin)]) {
+      var n = 0;
+      // 数字到头之前每一下都动；到头那一格里还可以再收进来一点
+      while (size(h) != formatBrushSize(end)) {
+        final before = size(h);
+        expect(await press(h, key), isTrue);
+        expect(size(h), isNot(before));
+        expect(find.text(size(h)), findsWidgets, reason: '面板跟着变');
+        expect(++n, lessThan(60));
+      }
+      expect(n, greaterThan(20));
+      expect(await press(h, key, repeats: 1), isTrue, reason: '到头了也算处理了');
+      expect(brush(h).radius, end);
+    }
+    // 没碰到两端时，变大一下再变小一下回到原来的数
+    for (final r in [0.0031, 0.0045, 0.0052, kBrushRadiusDefault, 0.0871, 0.12]) {
+      for (final (there, back) in [(_larger, _smaller), (_smaller, _larger)]) {
+        brushes(h).setRadius(r);
+        await press(h, there);
+        expect(size(h), isNot(formatBrushSize(r)));
+        await press(h, back);
+        expect(size(h), formatBrushSize(r));
+      }
+    }
+    await h.settle();
+  });
+
+  testWidgets('按住不放连着变；加按 Shift 改硬度：走到下一个整十，0 和 100 收住', (tester) async {
+    final h = await open(tester, DevelopTool.dodgeBurn);
+    brushes(h).setRadius(0.02);
+    expect(await press(h, _larger, repeats: 3), isTrue);
+    expect(brush(h).radius, closeTo(0.02 * 1.2 * 1.2 * 1.2 * 1.2, 1e-9));
+    final r = brush(h).radius;
+    for (final (from, key, want) in [(0.73, _larger, 80), (0.73, _smaller, 70), (0.7, _larger, 80), (0.7, _smaller, 60)]) {
+      brushes(h).setHardness(from);
+      expect(await press(h, key, held: [_shift]), isTrue);
+      expect(brush(h).hardness * 100, closeTo(want, 1e-9), reason: '$from');
+    }
+    await press(h, _larger, held: [_shift], repeats: 8);
+    expect(brush(h).hardness, 1);
+    await press(h, _smaller, held: [_shift], repeats: 12);
+    expect(brush(h).hardness, 0);
+    expect(brush(h).radius, r, reason: '大小不动');
+    await h.settle();
+  });
+
+  testWidgets('四个修饰工具各改各的，切走再切回来还在；还没有取样时也有用', (tester) async {
+    final h = await open(tester, DevelopTool.spotRemove);
+    final want = <RetouchToolKind, String>{};
+    for (final k in RetouchToolKind.values) {
+      h.c.read(developToolProvider.notifier).set(k.tool);
+      await h.settle();
+      expect(h.c.read(retouchToolProvider).source, isNull);
+      final others = {for (final o in RetouchToolKind.values) if (o != k) o: retouch(h, o).radius};
+      final before = permille(h, k), hardness = retouch(h, k).hardness;
+      expect(await press(h, k == RetouchToolKind.clone ? _smaller : _larger), isTrue, reason: k.name);
+      expect(permille(h, k), isNot(before));
+      expect(retouch(h, k).hardness, hardness);
+      expect(await press(h, _smaller, held: [_shift]), isTrue);
+      expect(retouch(h, k).hardness, lessThan(hardness));
+      expect({for (final o in others.keys) o: retouch(h, o).radius}, others);
+      want[k] = permille(h, k);
+    }
+    for (final k in RetouchToolKind.values) {
+      h.c.read(developToolProvider.notifier).set(k.tool);
+      await h.settle();
+      expect(permille(h, k), want[k]);
+    }
+    // 两端：与面板上的滑块一样是 2–100 ‰
+    const k = RetouchToolKind.history;
+    await press(h, _larger, repeats: 40);
+    expect(retouch(h, k).radius, 0.1);
+    await press(h, _smaller, repeats: 60);
+    expect(retouch(h, k).radius, 0.002);
+    await h.settle();
+  });
+
+  testWidgets('局部画笔和预设画笔是同一份；几个页面来回切，改的都是手里这支', (tester) async {
+    final h = await open(tester, DevelopTool.local, locals: [_brushLocal()], selected: _local);
+    final clone = retouch(h, RetouchToolKind.clone).radius;
+    var last = brush(h).radius;
+    for (final tool in [
+      DevelopTool.local,
+      DevelopTool.dodgeBurn,
+      DevelopTool.sponge,
+      DevelopTool.historyRestore,
+      DevelopTool.local,
+    ]) {
+      h.c.read(developToolProvider.notifier).set(tool);
+      h.c.read(selectedLocalIdProvider.notifier).set(_local);
+      await h.settle();
+      expect(await press(h, _larger), isTrue, reason: tool.name);
+      expect(brush(h).radius, greaterThan(last));
+      last = brush(h).radius;
+    }
+    expect(retouch(h, RetouchToolKind.clone).radius, clone);
+    h.c.read(developToolProvider.notifier).set(DevelopTool.spotRemove);
+    await h.settle();
+    await press(h, _larger);
+    expect(brush(h).radius, last);
+    expect(retouch(h, RetouchToolKind.clone).radius, greaterThan(clone));
+    await h.settle();
+  });
+
+  testWidgets('手里的画笔答得出：数字与面板上的写法相同，光标在哪里、画的是圈还是十字，笔尖与光标的圈一样', (tester) async {
+    final h = await open(tester, DevelopTool.local, locals: [_brushLocal()], selected: _local);
+    ActiveBrush hand() => h.c.read(activeBrushProvider).current!;
+    Offset at() => h.rect.center + const Offset(30, 20);
+    expect(hand().cursor, isNull);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: at());
+    await tester.pump();
+    for (final (tool, ring, size, hardness) in [
+      (DevelopTool.local, true, '1.5', '70'),
+      (DevelopTool.spotRemove, false, '20‰', '100%'),
+      (DevelopTool.spotHeal, true, '15‰', '60%'),
+      (DevelopTool.sponge, true, '1.5', '70'),
+    ]) {
+      h.c.read(developToolProvider.notifier).set(tool);
+      await h.settle();
+      await mouse.moveTo(at() + const Offset(1, 0));
+      await mouse.moveTo(at());
+      await tester.pump();
+      expect((hand().sizeText, hand().hardnessText), (size, hardness), reason: tool.name);
+      expect(find.text(size), findsWidgets, reason: '${tool.name}：面板上');
+      expect(find.text(hardness), findsWidgets, reason: '${tool.name}：面板上');
+      final display = h.c.read(hiResDisplaySizeProvider)!;
+      final cursor = hand().cursor!;
+      expect(cursor.ring, ring, reason: tool.name);
+      expect((cursor.at - const Offset(30, 20) - display.center(Offset.zero)).distance, lessThan(1e-6));
+      final tip = hand().tipAt(cursor.at)!;
+      expect(tip.at, cursor.at);
+      expect(tip.circle, closeTo(hand().radius * display.width, 1e-6));
+    }
+    await mouse.removePointer();
+    await h.settle();
+  });
+
+  testWidgets('手里没有画笔时不做事', (tester) async {
+    final gradient = LocalAdjustment(
+      id: const NodeId('l_g'),
+      components: const [LinearGradientComponent(id: NodeId('c_g'), start: Vec2(100, 100), end: Vec2(900, 900))],
+      effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+    );
+    final h = await open(tester, DevelopTool.local, locals: [_brushLocal(), gradient], selected: _local);
+    final before = brush(h).radius, tools = h.c.read(retouchToolProvider);
+    Future<void> none(String why) async {
+      await h.settle();
+      expect(await press(h, _larger), isFalse, reason: why);
+      expect(await press(h, _smaller, held: [_shift]), isFalse, reason: why);
+      expect(brush(h).radius, before, reason: why);
+      expect(brush(h).hardness, BrushSettings.neutral.hardness, reason: why);
+      expect(h.c.read(retouchToolProvider), same(tools), reason: why);
+    }
+
+    brushes(h).setMode(BrushMode.wand);
+    await none('智能选区');
+    brushes(h).setMode(BrushMode.subject);
+    await none('主体');
+    brushes(h).setMode(BrushMode.paint);
+    h.c.read(selectedLocalIdProvider.notifier).set(const NodeId('l_g'));
+    await none('只有渐变');
+    h.c.read(selectedLocalIdProvider.notifier).set(null);
+    await none('没有选中项');
+    h.c.read(developToolProvider.notifier).set(DevelopTool.light);
+    await none('光照');
+    h.c.read(developToolProvider.notifier).set(DevelopTool.spotRemove);
+    h.c.read(cropEditModeProvider.notifier).set(true);
+    await none('裁剪');
+    h.c.read(cropEditModeProvider.notifier).set(false);
+    h.c.read(compareViewModeProvider.notifier).toggleSplit();
+    await none('左右对比');
+    h.c.read(compareViewModeProvider.notifier).turnOff();
+    h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig(enabled: true));
+    await none('水印预览');
+    h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig());
+    for (final tool in [DevelopTool.spotRemove, DevelopTool.dodgeBurn]) {
+      h.c.read(developToolProvider.notifier).set(tool);
+      h.c.read(documentProvider.notifier).applyLoaded(const EditDocument(source: SourceInfo(100, 80)));
+      expect(h.c.read(documentProvider).readOnly, isTrue);
+      await none('只读');
+    }
+    h.c.read(documentProvider.notifier).applyLoaded(EditDocument(source: h.source));
+    await h.settle();
+    expect(await press(h, _larger), isTrue, reason: '又能用了');
+    await h.settle();
+  });
+
+  testWidgets('全屏里有用', (tester) async {
+    final h = await open(tester, DevelopTool.dodgeBurn);
+    await press(h, LogicalKeyboardKey.f11);
+    await h.settle();
+    expect(h.c.read(fullscreenPreviewProvider), isTrue);
+    final r = brush(h).radius, hard = brush(h).hardness;
+    expect(await press(h, _larger, repeats: 1), isTrue);
+    expect(await press(h, _larger, held: [_shift]), isTrue);
+    expect(brush(h).radius, closeTo(r * 1.44, 1e-9));
+    expect(brush(h).hardness, greaterThan(hard));
+    await press(h, LogicalKeyboardKey.f11);
+    await h.settle();
+    expect(await press(h, _smaller), isTrue);
+    expect(brush(h).radius, closeTo(r * 1.2, 1e-9));
+    await h.settle();
+  });
+
+  testWidgets('一笔正在画：不变，画完的那一笔粗细也不变', (tester) async {
+    final h = await open(tester, DevelopTool.local, locals: [_brushLocal()], selected: _local);
+    final r = brush(h).radius;
+    final g = await tester.startGesture(h.rect.center, kind: PointerDeviceKind.mouse);
+    await g.moveBy(const Offset(30, 5));
+    await tester.pump();
+    expect(h.c.read(renderSchedulerProvider).interacting, isTrue);
+    expect(await press(h, _larger, repeats: 2), isTrue, reason: '处理了，不漏给别的控件');
+    expect(await press(h, _larger, held: [_shift]), isTrue);
+    expect((brush(h).radius, brush(h).hardness), (r, BrushSettings.neutral.hardness));
+    await g.moveBy(const Offset(30, 5));
+    await g.up();
+    await h.settle();
+    final s = h.c.read(documentProvider).doc!.localById(_local)!.components.whereType<BrushComponent>().single.strokes.single;
+    expect(s.radius, closeTo(r * h.source.width, 1e-6));
+    expect(await press(h, _larger), isTrue);
+    expect(brush(h).radius, greaterThan(r));
+    await g.removePointer();
+    await h.finish();
+  });
+
+  testWidgets('改绑之后：新的键、Shift + 新的键有用，[ 没用了', (tester) async {
+    final k = LogicalKeyboardKey.keyK.keyId, j = LogicalKeyboardKey.keyJ.keyId;
+    final h = await open(
+      tester,
+      DevelopTool.dodgeBurn,
+      prefs: {'keybindings_v1': jsonEncode({'brushSmaller': j, 'brushLarger': k})},
+    );
+    final r = brush(h).radius;
+    expect(await press(h, LogicalKeyboardKey.keyK), isTrue);
+    expect(brush(h).radius, closeTo(r * 1.2, 1e-9));
+    expect(await press(h, LogicalKeyboardKey.keyJ), isTrue);
+    expect(brush(h).radius, closeTo(r, 1e-9));
+    expect(await press(h, LogicalKeyboardKey.keyJ, held: [_shift]), isTrue);
+    expect(brush(h).hardness * 100, closeTo(60, 1e-9));
+    expect(await press(h, _smaller), isFalse);
+    expect(await press(h, _larger, held: [_shift]), isFalse);
+    await h.settle();
+  });
+
+  testWidgets('AltGr 打出来的 [ ] 有用；Ctrl、Alt 加方括号没用；AltGr + 数字不评分', (tester) async {
+    final h = await open(tester, DevelopTool.dodgeBurn);
+    final r = brush(h).radius;
+    for (final altGr in [
+      [_ctrl, _altRight],
+      [_ctrl, _alt],
+      [_altRight],
+    ]) {
+      expect(await press(h, LogicalKeyboardKey.digit8, held: altGr, character: '['), isTrue, reason: '$altGr');
+      expect(brush(h).radius, closeTo(r / 1.2, 1e-9));
+      expect(await press(h, LogicalKeyboardKey.digit9, held: altGr, character: ']', repeats: 1), isTrue);
+      expect(brush(h).radius, closeTo(r * 1.2, 1e-9));
+      brushes(h).setRadius(r);
+    }
+    expect(await press(h, LogicalKeyboardKey.digit8, held: [_ctrl, _altRight], character: ''), isFalse);
+    for (final held in [
+      [_ctrl],
+      [_alt],
+      [_ctrl, _shift],
+      [LogicalKeyboardKey.metaLeft],
+      [_ctrl, _altRight],
+    ]) {
+      expect(await press(h, _smaller, held: held), isFalse, reason: '$held');
+    }
+    expect(await press(h, LogicalKeyboardKey.digit8, held: [_alt], character: '['), isFalse, reason: '左 Alt 不是 AltGr');
+    expect(brush(h).radius, r);
+    expect(brush(h).hardness, BrushSettings.neutral.hardness);
+    // 字符就是这个键自己的：不算
+    h.c.read(shotsNotifierProvider.notifier).updateRating(h.a, 3);
+    await tester.pump();
+    expect(await press(h, LogicalKeyboardKey.digit0, held: [_ctrl, _altRight], character: '0'), isFalse);
+    expect(h.c.read(activeShotProvider)?.rating, 3);
+    await h.settle();
+  });
+
+  testWidgets('在文字框里打字：方括号是文字框的', (tester) async {
+    final h = await open(tester, DevelopTool.watermark);
+    h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig(enabled: true, exifMode: ExifMode.custom));
+    await h.settle();
+    await tester.ensureVisible(find.byType(EditableText));
+    await tester.tap(find.byType(EditableText));
+    await h.settle();
+    final r = brush(h).radius;
+    expect(await press(h, _smaller), isFalse);
+    expect(await press(h, LogicalKeyboardKey.digit8, held: [_ctrl, _altRight], character: '['), isFalse);
+    expect(brush(h).radius, r);
+    await h.settle();
+  });
+}

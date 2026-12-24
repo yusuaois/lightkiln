@@ -29,6 +29,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
     ],
     'keyGroupFlag': [AppAction.flagPick, AppAction.flagReject],
     'keyGroupNav': [AppAction.prevImage, AppAction.nextImage],
+    'brush': [AppAction.brushSmaller, AppAction.brushLarger],
   };
 
   @override

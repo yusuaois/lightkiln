@@ -33,7 +33,13 @@ bool _releaseHeld(WidgetRef ref, LogicalKeyboardKey key, KeybindingState keys) {
 }
 
 /// 全屏里也认的动作
-const _fullscreenActions = {AppAction.toggleFullscreen, AppAction.zoomToggle, AppAction.panHold};
+const _fullscreenActions = {
+  AppAction.toggleFullscreen,
+  AppAction.zoomToggle,
+  AppAction.panHold,
+  AppAction.brushSmaller,
+  AppAction.brushLarger,
+};
 
 /// 全屏预览里的键盘事件：Esc 和全屏键退出，看图的键照常，按住型动作的松开；别的键不认
 KeyEventResult handleFullscreenKeyEvent(WidgetRef ref, KeyEvent event, KeybindingState keys) {
@@ -44,19 +50,53 @@ KeyEventResult handleFullscreenKeyEvent(WidgetRef ref, KeyEvent event, Keybindin
   }
   final zoom = _handleZoomKey(ref, event);
   if (zoom != null) return zoom;
-  final action = keys.actionFor(event.logicalKey);
-  if (action == null || !_fullscreenActions.contains(action) || _blockedByModifier(action)) {
-    return KeyEventResult.ignored;
-  }
+  final action = _actionOf(event, keys);
+  if (action == null || !_fullscreenActions.contains(action)) return KeyEventResult.ignored;
   return _handleAction(ref, action, event, ref.read(cropEditModeProvider));
 }
 
 bool get _ctrlPressed => HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
 
-/// hold 型动作允许修饰键，其他动作在有修饰键时不响应
-bool _blockedByModifier(AppAction action) =>
-    !action.isHold &&
-    (_ctrlPressed || HardwareKeyboard.instance.isShiftPressed || HardwareKeyboard.instance.isAltPressed);
+const _brushActions = {AppAction.brushSmaller, AppAction.brushLarger};
+
+/// 这一下是哪个动作：键绑着的那个，或者按着 AltGr 打出了那个键的字符。没有、被修饰键挡掉时为 null
+AppAction? _actionOf(KeyEvent event, KeybindingState keys) {
+  final typed = _typedWithAltGr(event, keys);
+  final action = typed ?? keys.actionFor(event.logicalKey);
+  // hold 型动作允许修饰键，其他动作在有修饰键时不响应；画笔的两个加 Shift 是改硬度
+  if (action == null || action.isHold) return action;
+  if (typed == null && (_ctrlPressed || HardwareKeyboard.instance.isAltPressed)) return null;
+  return HardwareKeyboard.instance.isShiftPressed && !_brushActions.contains(action) ? null : action;
+}
+
+/// 有的键盘上方括号这类字符要按着 AltGr（Ctrl + Alt，或者右 Alt）打，逻辑键是数字：打出来的字符是哪个动作绑的键的，
+/// 就算按了那个键。字符就是这个键自己的不算（Ctrl + Alt + 0 不是评分）
+AppAction? _typedWithAltGr(KeyEvent event, KeybindingState keys) {
+  final keyboard = HardwareKeyboard.instance, typed = event.character;
+  if (typed == null || typed.isEmpty || !keyboard.isAltPressed) return null;
+  if (!keyboard.isControlPressed && !keyboard.isLogicalKeyPressed(LogicalKeyboardKey.altRight)) return null;
+  for (final MapEntry(key: action, value: key) in keys.bindings.entries) {
+    if (key == null || key == event.logicalKey || action.isHold) continue;
+    final printable = key.keyId & LogicalKeyboardKey.planeMask == LogicalKeyboardKey.unicodePlane;
+    if (printable && String.fromCharCode(key.keyId) == typed) return action;
+  }
+  return null;
+}
+
+/// 画笔变小、变大，加按 Shift 改硬度；按住不放连着变
+KeyEventResult _changeBrush(WidgetRef ref, KeyEvent event, {required bool more}) {
+  if (event is KeyUpEvent) return KeyEventResult.ignored;
+  final brush = ref.read(activeBrushProvider).current;
+  if (brush == null) return KeyEventResult.ignored;
+  // 一笔正在画、正在拖滑块：不变，也不漏给别的控件
+  if (ref.read(renderSchedulerProvider).interacting) return KeyEventResult.handled;
+  if (HardwareKeyboard.instance.isShiftPressed) {
+    brush.setHardness(steppedBrushHardness(brush.hardness, harder: more));
+  } else {
+    brush.setRadius(steppedBrushRadius(brush.radius, larger: more, min: brush.radiusMin, max: brush.radiusMax));
+  }
+  return KeyEventResult.handled;
+}
 
 /// Ctrl / ⌘ 加这些键。加号在有的键盘上是单独一个键、有的要按 Shift，都认
 final _zoomKeys = {
@@ -127,10 +167,8 @@ KeyEventResult handleDevelopKeyEvent(
   }
 
   // 自定义动作
-  final action = keys.actionFor(event.logicalKey);
+  final action = _actionOf(event, keys);
   if (action == null) return KeyEventResult.ignored;
-
-  if (_blockedByModifier(action)) return KeyEventResult.ignored;
 
   return _handleAction(ref, action, event, inCrop);
 }
@@ -157,6 +195,8 @@ KeyEventResult _handleAction(
   }
 
   if (action == AppAction.zoomToggle) return _zoom(ref, event, PreviewZoomCommand.toggle);
+
+  if (_brushActions.contains(action)) return _changeBrush(ref, event, more: action == AppAction.brushLarger);
 
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
@@ -213,6 +253,8 @@ KeyEventResult _handleAction(
     case AppAction.compareHold:
     case AppAction.zoomToggle:
     case AppAction.panHold:
+    case AppAction.brushSmaller:
+    case AppAction.brushLarger:
       return KeyEventResult.ignored;
   }
 }

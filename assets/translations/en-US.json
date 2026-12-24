@@ -643,6 +643,8 @@
   "keyActMaskOverlay": "Show / Hide Mask Overlay",
   "keyActZoomToggle": "Toggle Fit / 1:1",
   "keyActPanHold": "Hold to Pan",
+  "keyActBrushSmaller": "Smaller Brush",
+  "keyActBrushLarger": "Larger Brush",
   "zoomFit": "Fit to Window",
   "localComponentLumRangeHint": "Only affects pixels in the selected brightness range",
   "pressureSize": "Pressure controls size",

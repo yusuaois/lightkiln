@@ -44,7 +44,7 @@ class RetouchOverlay extends ConsumerStatefulWidget {
   ConsumerState<RetouchOverlay> createState() => _RetouchOverlayState();
 }
 
-class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
+class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements ActiveBrush {
   /// 正在画的一笔（阶段 7a）：从指针落下那一刻起，点由采样器攒着（C 坐标用来提交，显示坐标给预览区画笔迹）。
   /// 还没认定是一笔（[_strokeConfirmed] 为 false）时也在；放弃时整个丢掉
   StrokeInputSampler? _stroke;
@@ -99,9 +99,12 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
   /// 控件卸载之后还要用的：画到一半被卸载时把这一笔提交进去（[_commitAfterUnmount]）
   late final ProviderContainer _container = ProviderScope.containerOf(context, listen: false);
 
+  late final ActiveBrushTarget _brushTarget = ref.read(activeBrushProvider);
+
   @override
   void initState() {
     super.initState();
+    _brushTarget.attach(this);
     _scheduler; // dispose 里不能再 ref.read：先取好
     _container;
     _viewport;
@@ -109,6 +112,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
 
   @override
   void dispose() {
+    _brushTarget.detach(this);
     _setStroking(false);
     _commitAfterUnmount(widget.tool, disarm: true);
     _penCursor.dispose();
@@ -226,6 +230,53 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     return r ?? brush.radius / zoom * chain.outputSize.width / math.max(chain.similarityAt(at)?.scale ?? 1.0, 1e-9);
   }
 
+  /// 笔在 [at]（显示坐标）时的笔尖；涂抹中是这一笔的。定义域外为 null
+  BrushTip? _tipAt(GeometryChain chain, Offset at, double zoom) {
+    final c = _toC(chain, at);
+    if (c == null) return null;
+    final brush = _stroke != null ? _strokeBrush! : _brush;
+    return BrushTip.of(chain, _view(chain), c, _radiusC(chain, c, brush, zoom), brush.hardness, display: at);
+  }
+
+  /// 光标是取样的十字：按了取样，或者还没有取样
+  bool _samples(RetouchToolState st) => widget.tool.needsSource && (st.sampling || st.source == null);
+
+  // ── 手里的画笔（ActiveBrush）──
+
+  RetouchBrush get _brush => ref.read(retouchToolProvider).brushOf(widget.tool);
+  void _setBrush(RetouchBrush brush) => ref.read(retouchToolProvider.notifier).setBrush(widget.tool, brush);
+
+  @override
+  bool get isUsable => ref.read(documentProvider.notifier).canEdit;
+  @override
+  double get radius => _brush.radius;
+  @override
+  double get radiusMin => kRetouchRadiusMin;
+  @override
+  double get radiusMax => kRetouchRadiusMax;
+  @override
+  double get hardness => _brush.hardness;
+  @override
+  void setRadius(double v) => _setBrush(_brush.copyWith(radius: v));
+  @override
+  void setHardness(double v) => _setBrush(_brush.copyWith(hardness: v));
+  @override
+  String get sizeText => '${(radius * 1000).toStringAsFixed(0)}‰';
+  @override
+  String get hardnessText => '${(hardness * 100).toStringAsFixed(0)}%';
+
+  @override
+  ({Offset at, bool ring})? get cursor {
+    final at = _cursor;
+    return at == null ? null : (at: at, ring: !_samples(ref.read(retouchToolProvider)));
+  }
+
+  @override
+  BrushTip? tipAt(Offset at) {
+    final chain = ref.read(debouncedDocumentProvider)?.chain;
+    return chain == null ? null : _tipAt(chain, at, ref.read(zoomScaleProvider));
+  }
+
   Vec2? _toC(GeometryChain chain, Offset d) =>
       chain.toCanonical(_view(chain).displayToOutput(d));
 
@@ -245,7 +296,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     final st = ref.read(retouchToolProvider);
     _penCursor.seen(e.kind);
     _downPos = pos;
-    _sampleThis = widget.tool.needsSource && (st.sampling || _altPressed || st.source == null);
+    _sampleThis = _samples(st) || widget.tool.needsSource && _altPressed;
     if (_sampleThis) {
       setState(() => _cursor = pos);
       return;
@@ -375,7 +426,6 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
           : retouchLiveIntent(ref.read, widget.tool, traceColor: _traceColor()),
     );
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
-    final src = st.source;
     // 取样点：只有仿制 / 修复有（切到污点修复、历史画笔时不显示）；对齐之后跟着光标走（不按下时
     // 也显示），否则停在取样处。涂抹中是「光标的 C 坐标 + 这一笔的偏移」（取样后的第一笔对齐偏移还没有写进状态）：
     // 都在 C 里加、再映回屏幕
@@ -391,9 +441,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
     // 光标、取样处的笔尖（透视、镜头校正下是真实的形状）：取样处与落笔处在 C 里一样大
     final brush = _stroke != null ? _strokeBrush! : st.brushOf(widget.tool);
     final rC = cursorC == null ? null : _radiusC(chain, cursorC, brush, zoom);
-    final tip = cursor == null || cursorC == null || rC == null
-        ? null
-        : BrushTip.of(chain, _view(chain), cursorC, rC, brush.hardness, display: cursor);
+    final tip = cursor == null ? null : _tipAt(chain, cursor, zoom);
     final srcTip = srcMark == null || rC == null ? null : BrushTip.of(chain, _view(chain), srcMark, rC, 1.0);
 
     final painter = CustomPaint(
@@ -405,7 +453,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> {
         sourceTip: srcTip,
         cursor: _cursor,
         source: srcScreen,
-        sampling: widget.tool.needsSource && (st.sampling || src == null),
+        sampling: _samples(st),
         primary: Theme.of(context).colorScheme.primary,
         markScale: 1 / zoom,
       ),

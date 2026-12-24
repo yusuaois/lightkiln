@@ -25,6 +25,19 @@ double brushRadiusToSlider(double radius) {
   return (math.log(radius / kBrushRadiusMin) / math.log(kBrushRadiusMax / kBrushRadiusMin)).clamp(0.0, 1.0);
 }
 
+/// 快捷键按一下，半径变多少：×1.2 / ÷1.2，至少 0.001——面板上能显示的最小一格，所以每一下数字都动
+double steppedBrushRadius(double radius, {required bool larger, required double min, required double max}) {
+  final next = larger ? math.max(radius * 1.2, radius + 0.001) : math.min(radius / 1.2, radius - 0.001);
+  return next.clamp(min, max);
+}
+
+/// 快捷键按一下，硬度走到下一个整十（按整数百分比算）
+double steppedBrushHardness(double hardness, {required bool harder}) {
+  final percent = (hardness * 100).round();
+  final next = harder ? (percent ~/ 10 + 1) * 10 : ((percent + 9) ~/ 10 - 1) * 10;
+  return next.clamp(0, 100) / 100;
+}
+
 /// 界面上显示的大小（半径 × 100）：小于 10 带一位小数，10 以上取整
 String formatBrushSize(double radius) {
   final v = radius * 100;

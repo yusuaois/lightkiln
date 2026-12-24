@@ -643,6 +643,8 @@
   "keyActMaskOverlay": "显示 / 隐藏蒙版",
   "keyActZoomToggle": "切换适应窗口 / 1:1",
   "keyActPanHold": "按住移动画面",
+  "keyActBrushSmaller": "画笔变小",
+  "keyActBrushLarger": "画笔变大",
   "zoomFit": "适应窗口",
   "localComponentLumRangeHint": "只影响选定亮度范围内的像素",
   "pressureSize": "压力控制大小",

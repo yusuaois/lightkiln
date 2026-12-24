@@ -88,8 +88,8 @@ class RetouchSection extends ConsumerWidget {
           DevelopSliderTile(
             label: tr(radiusKey),
             value: brush.radius * 1000,
-            min: 2,
-            max: 100,
+            min: kRetouchRadiusMin * 1000,
+            max: kRetouchRadiusMax * 1000,
             fractionDigits: 0,
             suffix: '‰',
             onChanged: (v) => n.setBrush(tool, brush.copyWith(radius: v / 1000)),

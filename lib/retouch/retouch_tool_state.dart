@@ -33,6 +33,9 @@ enum RetouchToolKind {
   }
 }
 
+/// 修饰工具笔刷大小的范围（半径 ÷ 输出宽度；界面上显示成 ‰）
+const double kRetouchRadiusMin = 0.002, kRetouchRadiusMax = 0.1;
+
 /// 一支修饰工具的笔刷设置
 @immutable
 class RetouchBrush {

@@ -82,7 +82,7 @@ class LocalMaskOverlay extends ConsumerStatefulWidget {
   ConsumerState<LocalMaskOverlay> createState() => _LocalMaskOverlayState();
 }
 
-class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
+class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements ActiveBrush {
   _Handle _drag = _Handle.none;
   NodeId? _dragLocal;
   NodeId? _dragComponent;
@@ -160,9 +160,12 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
   /// 控件卸载之后还要用的：画到一半被卸载时把这一笔提交进去（[_commitAfterUnmount]）
   late final ProviderContainer _container = ProviderScope.containerOf(context, listen: false);
 
+  late final ActiveBrushTarget _brushTarget = ref.read(activeBrushProvider);
+
   @override
   void initState() {
     super.initState();
+    _brushTarget.attach(this);
     _scheduler; // dispose 里不能再 ref.read：先取好
     _dragFlag;
     _container;
@@ -171,6 +174,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
 
   @override
   void dispose() {
+    _brushTarget.detach(this);
     _setStroking(false);
     if (_holdingDragFlag) _dragFlag.releaseAfterUnmount();
     _commitAfterUnmount();
@@ -308,6 +312,55 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     scheduleMicrotask(() {
       if (mounted) _viewport.showMask(local, owner: this);
     });
+  }
+
+  // ── 手里的画笔（ActiveBrush）──
+
+  /// 这一页有画笔：预设画笔的页面总有；局部调整页看选中的那一项有没有画笔组件（一个组件都没有时，一笔新建一个）
+  bool _hasBrush(LocalAdjustment? selected) =>
+      widget.presetPlacement != null ||
+      selected != null && (selected.components.isEmpty || selected.components.any((c) => c is BrushComponent));
+
+  /// 手里是画笔，不是智能选区、主体的点选（只在局部调整页上有）
+  bool _paints(BrushSettings brush) => widget.presetPlacement != null || brush.mode == BrushMode.paint;
+
+  BrushSettings get _brush => ref.read(brushSettingsProvider);
+  BrushSettingsNotifier get _brushNotifier => ref.read(brushSettingsProvider.notifier);
+
+  @override
+  bool get isUsable {
+    final DocumentState(:doc, :readOnly) = ref.read(documentProvider);
+    final id = ref.read(selectedLocalIdProvider);
+    return doc != null && !readOnly && _hasBrush(id == null ? null : doc.localById(id)) && _paints(_brush);
+  }
+
+  @override
+  double get radius => _brush.radius;
+  @override
+  double get radiusMin => kBrushRadiusMin;
+  @override
+  double get radiusMax => kBrushRadiusMax;
+  @override
+  double get hardness => _brush.hardness;
+  @override
+  void setRadius(double v) => _brushNotifier.setRadius(v);
+  @override
+  void setHardness(double v) => _brushNotifier.setHardness(v);
+  @override
+  String get sizeText => formatBrushSize(radius);
+  @override
+  String get hardnessText => (hardness * 100).toStringAsFixed(0);
+
+  @override
+  ({Offset at, bool ring})? get cursor {
+    final at = _cursorScreen;
+    return at == null ? null : (at: at, ring: _paints(_brush));
+  }
+
+  @override
+  BrushTip? tipAt(Offset at) {
+    final chain = ref.read(debouncedDocumentProvider)?.chain;
+    return chain == null ? null : _tipAt(chain, at, _brush, ref.read(zoomScaleProvider));
   }
 
   // ── 坐标 ──
@@ -651,10 +704,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> {
     // 这一笔落在哪个组件上跟着选中的组件走，恢复历史画面新建时跟着历史源走（备好的实时会话要跟着换）
     ref.watch(selectedComponentIdProvider);
     ref.watch(historyPanelProvider.select((s) => s.brushSource));
-    final selectedHasBrush = selected != null &&
-        (selected.components.any((c) => c is BrushComponent) ||
-            selected.components.isEmpty);
-    final isBrush = !readOnly && (presetMode || selectedHasBrush);
+    final isBrush = !readOnly && _hasBrush(selected);
     final isWand = !presetMode && isBrush && brush.mode == BrushMode.wand;
     final isSubject = !presetMode && isBrush && brush.mode == BrushMode.subject;
     final busy = brush.wandBusy || brush.samBusy;
