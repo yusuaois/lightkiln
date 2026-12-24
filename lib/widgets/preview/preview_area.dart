@@ -35,6 +35,7 @@ import 'hi_res_tile_grid_layer.dart';
 import 'live_trace_layer.dart';
 import 'mask_hint_layer.dart';
 import 'viewport_base_layer.dart';
+import 'zoom_readout.dart';
 import 'split_compare_view.dart';
 import 'sr_preview_overlay.dart';
 import 'watermark_preview.dart';
@@ -1206,6 +1207,17 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
 
   void _reset() => _setView(Matrix4.identity());
 
+  /// 点了左下角的缩放读数
+  bool _onReadoutTap() {
+    if (ref.read(renderSchedulerProvider).interacting) return false;
+    _reset();
+    return true;
+  }
+
+  /// 笔在用的时候，手指碰到读数多半是手掌
+  bool _readoutAccepts(PointerDeviceKind kind) =>
+      kind != PointerDeviceKind.touch || !(_palm || _penQuietTimer != null);
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -1237,7 +1249,13 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
           : defaultTargetPlatform == TargetPlatform.windows
           ? SystemMouseCursors.move
           : SystemMouseCursors.grab,
-      child: _buildViewer(stylusMode: stylusMode, brushTool: brushTool, panHold: panHold, panning: panning),
+      child: _buildViewer(
+        stylusMode: stylusMode,
+        brushTool: brushTool,
+        panHold: panHold,
+        panning: panning,
+        fullscreen: ref.watch(fullscreenPreviewProvider),
+      ),
     );
   }
 
@@ -1246,11 +1264,12 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     required bool brushTool,
     required bool panHold,
     required bool panning,
+    required bool fullscreen,
   }) {
     return LayoutBuilder(
       builder: (context, constraints) {
         _adopt(constraints.biggest);
-        return Listener(
+        final viewer = Listener(
           onPointerHover: _onPointerAt,
           onPointerMove: _onPointerAt,
           onPointerDown: _onPointerDown,
@@ -1273,6 +1292,25 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
               child: IgnorePointer(ignoring: panning, child: widget.child),
             ),
           ),
+        );
+        // 全屏时让开系统的边；别的时候外面已经让开了
+        final inset = fullscreen ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
+        return Stack(
+          fit: StackFit.passthrough,
+          children: [
+            viewer,
+            if (widget.zoomEnabled && widget.outputSize != null)
+              Positioned(
+                left: inset.left,
+                bottom: inset.bottom,
+                child: ZoomReadout(
+                  transform: _tc,
+                  frame: _frame!,
+                  onFit: _onReadoutTap,
+                  accepts: _readoutAccepts,
+                ),
+              ),
+          ],
         );
       },
     );
