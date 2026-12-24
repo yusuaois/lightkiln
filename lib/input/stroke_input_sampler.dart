@@ -215,6 +215,10 @@ final class StrokeInputSampler {
   /// 同上，作为 `List<Offset>`（给 painter：光栅化结果到达之前的折线）
   List<Offset> get displayOffsets => _OffsetView(Float32List.sublistView(_display, 0, 2 * _n));
 
+  /// 平滑的笔尖现在在哪里（最后一个点，显示坐标）；不平滑、还没有点时为 null
+  Offset? get smoothedTip =>
+      smoother == null || _n == 0 ? null : Offset(_display[2 * _n - 2], _display[2 * _n - 1]);
+
   /// 显示坐标里点的外包（不含半径）；没有点时为 null。逐点维护，不遍历
   Rect? get displayBounds => _n == 0 ? null : Rect.fromLTRB(_minX, _minY, _maxX, _maxY);
 

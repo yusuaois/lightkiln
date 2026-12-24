@@ -824,6 +824,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
         paintRadius: radiusScreen,
         tip: tip,
         cursor: cursorAt,
+        leash: tip == null ? null : brushLeashEnd(_stroke, cursorAt, 1 / zoomScale),
         cursorStyle: isWand || isSubject
             ? LocalCursorStyle.crosshair
             : LocalCursorStyle.brushRing,
@@ -1021,6 +1022,9 @@ class LocalMaskOverlayPainter extends CustomPainter {
   final BrushTip? tip;
   final Offset? cursor;
 
+  /// 平滑的笔尖落在光标后面时它的位置：从圈心连一条线过去（[brushLeashEnd]）；圈不画时线也不画
+  final Offset? leash;
+
   /// 画笔：笔刷大小的圆圈；智能选区 / 主体：十字准星（点选用，v1 的样子）
   final LocalCursorStyle cursorStyle;
 
@@ -1044,6 +1048,7 @@ class LocalMaskOverlayPainter extends CustomPainter {
     required this.paintRadius,
     this.tip,
     required this.cursor,
+    this.leash,
     required this.cursorStyle,
     this.negativePoint = false,
     this.erases = false,
@@ -1109,6 +1114,8 @@ class LocalMaskOverlayPainter extends CustomPainter {
           final t = tip;
           if (t == null) break;
           t.paint(canvas, markScale: markScale);
+          final end = leash;
+          if (end != null) drawBrushLeash(canvas, t.at, end, scale: markScale);
           // 圈太小（屏幕上不到 kBrushRingTickBelow 个逻辑像素）：圈照实际大小，外面加四条短线标出位置
           if (t.screenRadius(markScale) < kBrushRingTickBelow) {
             drawBrushRingTicks(canvas, t.at, t.circle ?? math.max(t.bounds.width, t.bounds.height) / 2, scale: markScale);

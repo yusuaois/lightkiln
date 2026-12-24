@@ -254,6 +254,58 @@ void main() {
 
   // 画笔最小可以到显示宽度的 0.1%（屏幕上一两个像素）：圈被笔尖 / 手指挡住。圈照实际大小画，外面加四条短线标出位置；
   // 短线不碰圈、在屏幕上的大小不随缩放变；圈不小于 kBrushRingTickBelow 时没有短线
+  testWidgets('平滑时光标和笔尖之间的线、笔尖处的圆点在屏幕上的大小不随缩放变', (tester) async {
+    const localId = NodeId('l_leash');
+    await open(
+      tester,
+      EditDocument(
+        source: _grid,
+        locals: [
+          LocalAdjustment(
+            id: localId,
+            components: const [BrushComponent(id: NodeId('c_brush'))],
+            effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+          ),
+        ],
+      ),
+    );
+    c.read(selectedLocalIdProvider.notifier).set(localId);
+    c.read(maskOverlayVisibleProvider.notifier).set(false);
+    // 硬度 1：没有内圈
+    c.read(brushSettingsProvider.notifier)
+      ..setRadius(_brushRadius)
+      ..setHardness(1);
+    c.read(retouchToolProvider.notifier)
+      ..setSource(const Vec2(100, 100))
+      ..setBrush(RetouchToolKind.clone, const RetouchBrush(radius: _brushRadius, hardness: 1));
+    await c.read(strokeSmoothingProvider.notifier).loaded;
+    await c.read(strokeSmoothingProvider.notifier).set(1);
+    const cursor = Offset(200, 220);
+    // 屏幕上笔尖落后 20 px（时间戳都相同，笔尖不动）
+    Future<_Shot> shot(Widget overlay, double zoom) async {
+      c.read(zoomScaleProvider.notifier).set(zoom);
+      await tester.pumpWidget(host(overlay));
+      final g = await tester.startGesture(cursor - Offset(20 / zoom, 0), kind: PointerDeviceKind.stylus);
+      await g.moveTo(cursor);
+      await tester.pump();
+      final s = await _shoot(tester, painterOf(tester, overlay.runtimeType), zoom, cursor);
+      await g.up();
+      await tester.pump();
+      return s;
+    }
+
+    for (final overlay in const [
+      LocalMaskOverlay(imageDisplaySize: _size),
+      RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone),
+    ]) {
+      final a = await shot(overlay, 1), b = await shot(overlay, 8);
+      // 白线 1.2、两边露出黑边共 1.3（54%）；圆点直径 4，外面一圈黑到 5.4
+      expectSame('线宽', a.colSum(_half - 10, _half - 8, _half + 8), b.colSum(_half - 10, _half - 8, _half + 8), 1.9);
+      expectSame('圆点', a.colSum(_half - 20, _half - 8, _half + 8), b.colSum(_half - 20, _half - 8, _half + 8), 4.75, tol: 0.4);
+    }
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('④ 局部画笔：很小的光标圈外面有四条短线，圈本身还是笔的实际大小', (tester) async {
     const localId = NodeId('l_small');
     await open(

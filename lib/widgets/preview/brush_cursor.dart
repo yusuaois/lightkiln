@@ -6,6 +6,32 @@ import 'package:flutter/material.dart' show Colors;
 import '../../core/geometry/geometry_chain.dart';
 import '../../core/geometry/vec.dart';
 import '../../core/geometry/view_transform.dart';
+import '../../input/stroke_input_sampler.dart';
+
+/// 平滑的笔尖落后指针超过这么远（屏幕上的逻辑像素）时，光标的圈和笔尖之间连一条线
+const double kBrushLeashAbove = 2;
+
+/// 正在画的一笔 [stroke] 要不要从光标 [cursor] 连一条线到笔尖：要的话是笔尖的位置（显示坐标），不要时为 null。
+/// [markScale] = 1 / 缩放
+Offset? brushLeashEnd(StrokeInputSampler? stroke, Offset? cursor, double markScale) {
+  final tip = stroke?.smoothedTip;
+  if (tip == null || cursor == null) return null;
+  return (tip - cursor).distance > kBrushLeashAbove * markScale ? tip : null;
+}
+
+/// 从光标的圈心 [cursor] 到笔尖 [end] 的细线，笔尖那一头一个小圆点。线与点选十字同样；[scale] = 1 / 缩放
+void drawBrushLeash(Canvas canvas, Offset cursor, Offset end, {double scale = 1}) {
+  final outline = Paint()
+    ..color = Colors.black54
+    ..strokeWidth = 2.5 * scale;
+  final line = Paint()
+    ..color = Colors.white
+    ..strokeWidth = 1.2 * scale;
+  canvas.drawLine(cursor, end, outline);
+  canvas.drawLine(cursor, end, line);
+  canvas.drawCircle(end, 2.7 * scale, Paint()..color = Colors.black54);
+  canvas.drawCircle(end, 2 * scale, Paint()..color = Colors.white);
+}
 
 /// 画笔光标上的笔尖：C 里以 [center] 为圆心、半径 [radiusC] 的圆（一笔的一个点实际画到的范围）在显示坐标里的样子。
 ///

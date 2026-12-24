@@ -1,11 +1,13 @@
 // 画笔的平滑接进两个画笔 overlay（预览区换成只记调用的替身）和它的设置、滑块：
 //   涂抹中交给预览区的每一版都是提交的那一笔的前缀；松手时补到指针那里，补上的那一版先交再提交；落笔时读一次强度；
-//   放弃、取消的不提交；被卸载、换工具的按画到的地方提交；离开应用时也补；仿制的偏移按落点定。
+//   放弃、取消的不提交；被卸载、换工具的按画到的地方提交；离开应用时也补；仿制的偏移按落点定；笔尖落在后面时光标
+//   和它之间连一条线，仿制的取样处跟着笔尖走。
 //
 // 没有几何的文档：显示坐标 × 2 = C 坐标。
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,6 +33,7 @@ import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
 import 'package:e4pix/widgets/develop/sections/local/preset_brush_section.dart';
 import 'package:e4pix/widgets/develop/sections/shared.dart';
+import 'package:e4pix/widgets/preview/brush_cursor.dart';
 
 import 'helpers/fake_viewport.dart';
 import 'helpers/translations.dart';
@@ -150,15 +153,29 @@ void main() {
 
     const down = Offset(100, 150);
 
-    /// 落下，之后每 8 ms 移到 [path] 的下一处；不抬起。返回最后一处
+    /// 光标：painter 里的位置、圈、连到笔尖的线、取样处
+    ({Offset? cursor, BrushTip? tip, Offset? leash, Offset? source, BrushTip? sourceTip}) cursorOf(WidgetTester tester) {
+      for (final w in tester.widgetList<CustomPaint>(find.byType(CustomPaint))) {
+        switch (w.painter) {
+          case final LocalMaskOverlayPainter p:
+            return (cursor: p.cursor, tip: p.tip, leash: p.leash, source: null, sourceTip: null);
+          case final RetouchOverlayPainter p:
+            return (cursor: p.cursor, tip: p.tip, leash: p.leash, source: p.source, sourceTip: p.sourceTip);
+        }
+      }
+      fail('没有画光标的 painter');
+    }
+
+    /// 落下，之后每 [stepMs] 毫秒移到 [path] 的下一处；不抬起。返回最后一处
     Future<Offset> drag(
       WidgetTester tester,
       List<Offset> path, {
       int pointer = 3,
       PointerDeviceKind kind = PointerDeviceKind.stylus,
+      int stepMs = 8,
     }) async {
       for (final (i, at) in path.indexed) {
-        final t = Duration(milliseconds: clock += 8);
+        final t = Duration(milliseconds: clock += stepMs);
         await tester.sendEventToBinding(
           i == 0
               ? PointerDownEvent(
@@ -376,6 +393,124 @@ void main() {
       expect(o.x, closeTo(600 - c0.x, 0.001));
       expect(o.y, closeTo(120 - c0.y, 0.001));
       expect(live.displays.last!.last, path.last);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    for (final brush in [_Brush.local, _Brush.clone]) {
+      testWidgets('光标和笔尖之间的线（${brush.name}）：落后超过 2 个屏幕像素才有，两头是圈心和最后一个点；松手、放弃之后没有', (tester) async {
+        await open(tester, brush);
+        // 不平滑：没有
+        final path = line(6);
+        await drag(tester, path);
+        expect(cursorOf(tester).tip, isNotNull);
+        expect(cursorOf(tester).leash, isNull);
+        await up(tester, path.last);
+
+        await strength(0.5);
+        for (final kind in [PointerDeviceKind.stylus, PointerDeviceKind.touch]) {
+          await drag(tester, path, kind: kind);
+          final at = cursorOf(tester);
+          expect(at.cursor, path.last);
+          expect(at.tip!.at, path.last);
+          expect(at.leash, vp.strokes.last.displays.last!.last);
+          expect(at.leash, isNot(path.last));
+          await up(tester, path.last, kind: kind);
+          expect(cursorOf(tester).leash, isNull);
+        }
+
+        // 时间戳相同：笔尖不动，指针走多远就落后多远
+        for (final zoom in [1.0, 4.0]) {
+          c.read(zoomScaleProvider.notifier).set(zoom);
+          await tester.pump();
+          for (final (away, shown) in [(1.9, false), (2.1, true)]) {
+            final to = down + Offset(away / zoom, 0);
+            await drag(tester, [down, to], stepMs: 0);
+            expect(cursorOf(tester).leash, shown ? down : null, reason: '缩放 $zoom、落后 $away');
+            await up(tester, to);
+          }
+        }
+        c.read(zoomScaleProvider.notifier).set(1);
+        await tester.pump();
+
+        // 认定之前放弃
+        const touch = PointerDeviceKind.touch;
+        await drag(tester, [down, down + const Offset(6, 0)], stepMs: 0, kind: touch);
+        expect(cursorOf(tester).leash, down);
+        await drag(tester, const [Offset(250, 200)], pointer: 4, kind: touch);
+        expect(cursorOf(tester).leash, isNull);
+        await up(tester, const Offset(250, 200), pointer: 4, kind: touch);
+        await up(tester, down, kind: touch);
+        await tester.pump(const Duration(seconds: 1));
+      });
+
+      testWidgets('Windows 的落点还留着、一个点都没有时没有线（${brush.name}）', (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        try {
+          await open(tester, brush);
+          await strength(0.5);
+          await drag(tester, const [down]);
+          expect(cursorOf(tester).tip, isNotNull);
+          expect(cursorOf(tester).leash, isNull);
+          await up(tester, down);
+          expect(strokes().single.points, hasLength(1));
+          await tester.pump(const Duration(seconds: 1));
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+
+      testWidgets('光标走到没有原像的地方（${brush.name}）：圈不画，线也不画', (tester) async {
+        const geometry = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
+        await open(tester, brush, geometry: geometry);
+        await strength(0.5);
+        final path = line(24, from: const Offset(2, 2), step: const Offset(6, 4.5)).reversed.toList();
+        await drag(tester, path.sublist(0, 10));
+        expect(cursorOf(tester).leash, isNotNull);
+        await up(tester, path[9]);
+        await drag(tester, path);
+        expect(cursorOf(tester).cursor, path.last);
+        expect(cursorOf(tester).tip, isNull);
+        expect(cursorOf(tester).leash, isNull);
+        await up(tester, path.last);
+        await tester.pump(const Duration(seconds: 1));
+      });
+    }
+
+    testWidgets('仿制涂抹中，取样处在笔尖加偏移的地方；不平滑时在光标加偏移的地方', (tester) async {
+      await open(tester, _Brush.clone);
+      // 取样点 (600, 120)、落点 (200, 300)（C）：显示坐标里的偏移是一半
+      const offset = Offset(200, -90);
+      void expectSource(Offset want) {
+        final at = cursorOf(tester);
+        expect((at.source! - want).distance, lessThan(0.001));
+        expect((at.sourceTip!.at - want).distance, lessThan(0.001));
+      }
+
+      final path = line(6);
+      await drag(tester, path);
+      expectSource(path.last + offset);
+      await up(tester, path.last);
+      await strength(0.5);
+      await drag(tester, path);
+      final leash = cursorOf(tester).leash!;
+      expect((leash - path.last).distance, greaterThan(8));
+      expectSource(leash + offset);
+      await up(tester, path.last);
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('仿制涂抹中指针走到没有原像的地方：取样处的圈还是镜头校正下的形状', (tester) async {
+      const geometry = DocumentGeometry(lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3));
+      await open(tester, _Brush.clone, geometry: geometry);
+      c.read(retouchToolProvider.notifier).setSource(const Vec2(560, 420));
+      await strength(0.5);
+      final path = line(24, from: const Offset(2, 2), step: const Offset(6, 4.5)).reversed.toList();
+      await drag(tester, path);
+      final at = cursorOf(tester);
+      expect(at.tip, isNull, reason: '光标处没有原像');
+      expect(at.source, isNotNull);
+      expect(at.sourceTip!.outer, isNotNull);
+      await up(tester, path.last);
       await tester.pump(const Duration(seconds: 1));
     });
   });

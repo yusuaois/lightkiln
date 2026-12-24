@@ -92,7 +92,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   Offset? _noSourceAt;
 
   /// 正在画的这一笔的取样偏移（源 − 目标，C 像素）：对齐之后的那一个；取样后的第一笔是「取样点 − 落点」。涂抹中
-  /// 取样点的十字画在「光标的 C 坐标 + 它」映回屏幕的位置——偏移是存在 C 里的，有透视 / 镜头校正时屏幕上的
+  /// 取样点的十字画在「光标（平滑时是笔尖）的 C 坐标 + 它」映回屏幕的位置——偏移是存在 C 里的，有透视 / 镜头校正时屏幕上的
   /// 偏移随位置变，按落笔时的屏幕偏移画的话十字指的不是真正取样的地方，松手时会跳一下
   Vec2? _strokeOffset;
 
@@ -469,20 +469,26 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     );
     final radiusScreen = st.brushOf(widget.tool).radius / zoom * widget.imageDisplaySize.width;
     // 取样点：只有仿制 / 修复有（切到污点修复、历史画笔时不显示）；对齐之后跟着光标走（不按下时
-    // 也显示），否则停在取样处。涂抹中是「光标的 C 坐标 + 这一笔的偏移」（取样后的第一笔对齐偏移还没有写进状态）：
-    // 都在 C 里加、再映回屏幕
+    // 也显示），否则停在取样处。涂抹中是「光标的 C 坐标 + 这一笔的偏移」（取样后的第一笔对齐偏移还没有写进状态），
+    // 平滑时按笔尖的 C 坐标（有了偏移就一定有点）：都在 C 里加、再映回屏幕
     final cursor = _cursor;
     final cursorC = cursor == null ? null : _toC(chain, cursor);
-    final strokeOffset = _stroke != null ? _strokeOffset : null;
+    final stroke = _stroke;
+    final strokeOffset = stroke != null ? _strokeOffset : null;
+    final from = strokeOffset != null && stroke!.smoother != null ? stroke.last : cursorC;
     final srcMark = !widget.tool.needsSource
         ? null
         : strokeOffset != null
-        ? (cursorC == null ? null : Vec2(cursorC.x + strokeOffset.x, cursorC.y + strokeOffset.y))
+        ? (from == null ? null : Vec2(from.x + strokeOffset.x, from.y + strokeOffset.y))
         : st.sourceFor(cursorC);
     final srcScreen = srcMark == null ? null : _toScreen(chain, srcMark);
     // 光标、取样处的笔尖（透视、镜头校正下是真实的形状）：取样处与落笔处在 C 里一样大
     final brush = _stroke != null ? _strokeBrush! : st.brushOf(widget.tool);
-    final rC = cursorC == null ? null : _radiusC(chain, cursorC, brush, zoom);
+    final rC = stroke != null && _strokeRadius != null
+        ? _strokeRadius
+        : cursorC == null
+        ? null
+        : _radiusC(chain, cursorC, brush, zoom);
     final tip = cursor == null ? null : _tipAt(chain, cursor, zoom);
     final srcTip = srcMark == null || rC == null ? null : BrushTip.of(chain, _view(chain), srcMark, rC, 1.0);
 
@@ -494,6 +500,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
         tip: tip,
         sourceTip: srcTip,
         cursor: _cursor,
+        leash: tip == null ? null : brushLeashEnd(stroke, cursor, 1 / zoom),
         source: srcScreen,
         sampling: _samples(st),
         primary: Theme.of(context).colorScheme.primary,
@@ -622,6 +629,9 @@ class RetouchOverlayPainter extends CustomPainter {
   final BrushTip? tip;
   final BrushTip? sourceTip;
   final Offset? cursor;
+
+  /// 平滑的笔尖落在光标后面时它的位置：从圈心连一条线过去（[brushLeashEnd]）；圈不画时线也不画
+  final Offset? leash;
   final Offset? source;
   final bool sampling;
   final Color primary;
@@ -636,6 +646,7 @@ class RetouchOverlayPainter extends CustomPainter {
     this.tip,
     this.sourceTip,
     required this.cursor,
+    this.leash,
     required this.source,
     required this.sampling,
     required this.primary,
@@ -652,7 +663,12 @@ class RetouchOverlayPainter extends CustomPainter {
       if (sampling) {
         _crosshair(canvas, cur, primary);
       } else {
-        tip?.paint(canvas, markScale: k);
+        final t = tip;
+        if (t != null) {
+          t.paint(canvas, markScale: k);
+          final end = leash;
+          if (end != null) drawBrushLeash(canvas, t.at, end, scale: k);
+        }
       }
     }
     final s = source;
