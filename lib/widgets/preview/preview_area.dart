@@ -258,6 +258,8 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                   params,
                   // 裁剪编辑显示的是另一幅画面（没有裁剪的整幅）：缩放和平移不与主预览共用
                   viewKey: ('crop', state.path),
+                  // 裁剪框画在外面、不跟着缩放：裁剪编辑时画面固定在适应窗口
+                  zoomEnabled: false,
                 );
                 return Stack(
                   alignment: Alignment.center,
@@ -445,6 +447,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     EditDocument params, {
     required Object viewKey,
     bool enableHiResTiles = false,
+    bool zoomEnabled = true,
     Size? viewportSize,
   }) {
     // 高清瓦片层：底图之上、画笔 overlay 之下
@@ -522,6 +525,7 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       onTapNoZoom: () => ref.read(fullscreenPreviewProvider.notifier).set(true),
       viewKey: viewKey,
       displaySize: displaySize,
+      zoomEnabled: zoomEnabled,
       child: Center(
         child: SizedBox.fromSize(size: displaySize, child: contentChild),
       ),
@@ -791,12 +795,16 @@ class PreviewZoomView extends ConsumerStatefulWidget {
   /// 画面按 BoxFit.contain 摆在视口里的显示尺寸（[child] 把它居中）
   final Size displaySize;
 
+  /// 能不能缩放、平移（裁剪编辑不能）
+  final bool zoomEnabled;
+
   const PreviewZoomView({
     super.key,
     required this.child,
     required this.onTapNoZoom,
     required this.viewKey,
     required this.displaySize,
+    this.zoomEnabled = true,
   });
 
   /// 把在另一个视口里定的变换 [m] 换到这个视口：倍率不变，视口正中仍是画面上的同一点，然后把平移收进
@@ -1052,8 +1060,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView> with WidgetsB
             transformationController: _tc,
             minScale: _min,
             maxScale: _max,
-            panEnabled: !_palm && (stylusMode || !brushTool),
-            scaleEnabled: !_palm,
+            panEnabled: widget.zoomEnabled && !_palm && (stylusMode || !brushTool),
+            scaleEnabled: widget.zoomEnabled && !_palm,
             clipBehavior: Clip.hardEdge,
             onInteractionEnd: (_) => setState(() {
               /* rebuild */
