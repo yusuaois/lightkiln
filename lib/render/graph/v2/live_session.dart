@@ -679,8 +679,9 @@ final class LiveSession {
   static const int kTipMargin = 384;
   static const int kTipAlign = 128;
 
-  /// 测试 / 性能脚本：代替 [kTipMargin]
+  /// 测试 / 性能脚本：代替 [kTipMargin]、[kTipAlign]
   static int? debugTipMargin;
+  static int? debugTipAlign;
 
   /// 最近一帧的补丁矩形（测试用）
   List<TileRect> debugLastRects = const [];
@@ -1882,7 +1883,7 @@ final class LiveSession {
   TileRect _tipBlock(TileRect abs) {
     final cb = _base.run._covBounds;
     final m = debugTipMargin ?? kTipMargin;
-    const a = kTipAlign;
+    final a = debugTipAlign ?? kTipAlign;
     int down(int v) => (v / a).floor() * a;
     int up(int v) => (v / a).ceil() * a;
     return TileRect(down(abs.left - m), down(abs.top - m), up(abs.right + m), up(abs.bottom + m)).intersect(cb);

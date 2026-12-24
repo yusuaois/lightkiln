@@ -30,6 +30,7 @@
 //
 // 也在真机上跑（设备套件的 live 组）。
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -922,6 +923,425 @@ void main() {
     }
   });
 
+  group('⑬ 补：出过真实结果之后走出备好的那一块', () {
+    // 挡着各个会话备下一块的那一道；[release] 放行一块，之后的一块照样挡着
+    final gates = Map<LiveSession, Completer<void>>.identity();
+    late EditDocument on;
+
+    setUp(() {
+      LiveSession.debugWaitForCoverage = false;
+      LiveSession.debugTipMargin = 8;
+      LiveSession.debugTipAlign = 32;
+      LiveSession.debugBeforePrepareNext = (s) => gates[s]?.future ?? Future.value();
+    });
+    tearDown(() {
+      gates.clear();
+      LiveSession.debugTipMargin = null;
+      LiveSession.debugTipAlign = null;
+      LiveSession.debugBeforePrepareNext = null;
+      LiveSession.debugBeforeStore = null;
+    });
+
+    /// 横穿画面的一笔：每一步都往前走，走几步就出备好的那一块
+    Stroke across(double zoom, {bool fit = false, StrokeMode mode = StrokeMode.paint, String id = 's_far', bool pen = false}) {
+      final r = around(fit ? 1.3 : zoom).deflate(fit ? 24 : 12);
+      const n = 60;
+      final pts = [
+        for (var i = 0; i < n; i++)
+          Vec2(r.left + r.width * i / (n - 1), r.center.dy + r.height * 0.3 * math.sin(i / 9)),
+      ];
+      return Stroke(
+        id: NodeId(id),
+        points: StrokePoints.fromVecs(pts, pressure01: [for (var i = 0; i < n; i++) pen ? 0.2 + 0.6 * i / n : 1.0]),
+        radius: fit ? 9 : 4,
+        hardness: 0.7,
+        flow: 1,
+        opacity: 1,
+        mode: mode,
+        pressure: pen ? const PressureMapping(size: true, minSize: 0.3) : PressureMapping.none,
+      );
+    }
+
+    void feedTo(ViewportHarness h, Stroke s, int n) {
+      final part = strokePrefix(s, n);
+      final k = _display.width / _w;
+      h.notifier.liveUpdate(
+        part,
+        display: [for (var i = 0; i < n; i++) Offset(part.points[i].x * k, part.points[i].y * k)],
+        displayWidth: 2 * part.radius * k,
+      );
+    }
+
+    Future<void> pumpUntil(bool Function() ok, String what) async {
+      final sw = Stopwatch()..start();
+      while (!ok()) {
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+        if (sw.elapsedMilliseconds > 15000) fail('等不到：$what');
+      }
+    }
+
+    int effectPoints(ViewportHarness h) => h.notifier.debugLiveShownPoints;
+    int maskPoints(ViewportHarness h) => h.notifier.debugLiveMaskShownPoints;
+
+    /// 落笔，出过真实结果（前 3 个点），之后的块都挡着
+    Future<({ViewportHarness h, BrushStrokePlacement p, double zoom})> open({bool fit = false, bool mask = false}) async {
+      final h = await harness();
+      on = doc;
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      if (mask) h.notifier.showMask(_local);
+      final intent = LiveBrushIntent(
+        placeInto(_local, _comp),
+        mask: mask ? const LiveMaskTarget(_local) : null,
+      );
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      // 整块的已提交覆盖率不在手上、也不在缓存里：重开会话
+      h.container.read(renderCacheProvider).clear();
+      h.notifier.liveArm(null);
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '再备');
+      return (h: h, p: h.notifier.liveStart(intent), zoom: zoom);
+    }
+
+    Future<void> firstReal(ViewportHarness h, Stroke s) async {
+      feedTo(h, s, 3);
+      await h.liveFrame();
+      expect(h.state.liveTraces, isEmpty);
+      for (final x in [h.notifier.debugLiveSession, h.notifier.debugLiveMaskSession]) {
+        if (x != null) gates[x] = Completer<void>();
+      }
+    }
+
+    void release(LiveSession s) {
+      final g = gates[s]!;
+      gates[s] = Completer<void>();
+      g.complete();
+    }
+
+    void openGates() {
+      final all = [...gates.values];
+      gates.clear();
+      for (final g in all) {
+        g.complete();
+      }
+    }
+
+    /// 走到第一次有会话在等为止，返回走到第几个点；每一帧都核对
+    Future<int> walkOut(ViewportHarness h, Stroke s, bool Function() out, void Function(int n) each) async {
+      for (var n = 4; n <= s.points.length; n++) {
+        feedTo(h, s, n);
+        await pumpFrame();
+        await pumpUntil(() => out() || h.notifier.debugLiveSettled, '第 $n 个点');
+        each(n);
+        if (out()) return n;
+      }
+      fail('整笔都没有走出备好的那一块');
+    }
+
+    /// 画面：认的那个会话的结果（[real] 个点）加上笔迹正好到第 [n] 个点
+    void joined(ViewportHarness h, int real, int n, {required bool waits, String where = ''}) {
+      if (!waits) {
+        expect(h.state.liveTraces, isEmpty, reason: '$where 前 $n 个点：不在等，没有笔迹');
+        return;
+      }
+      final t = h.state.liveTraces.single;
+      expect(t.points.length, n, reason: '$where：笔迹到最后一个点');
+      expect(t.from, real - 1, reason: '$where：从结果的最后一个点画起');
+    }
+
+    for (final fit in [false, true]) {
+      test('笔迹接上，真实的部分 ≡ 那个前缀的冷渲染，块到了收掉（fit=$fit）', () async {
+        final o = await open(fit: fit);
+        final h = o.h, s = across(o.zoom, fit: fit);
+        await firstReal(h, s);
+        bool out() => h.notifier.debugLiveWaiting.effect;
+        final at = await walkOut(h, s, out, (n) => joined(h, effectPoints(h), n, waits: out()));
+        final real = effectPoints(h);
+        expect(real, inExclusiveRange(0, at));
+        for (final n in [at + 1, at + 3]) {
+          feedTo(h, s, n);
+          await pumpFrame();
+          joined(h, real, n, waits: true, where: '等着');
+          expect(effectPoints(h), real);
+          expect(h.notifier.debugFeedbackShownPoints, n);
+          await h.expectLiveShows(o.p.apply(on, strokePrefix(s, real)), '等着（fit=$fit）');
+        }
+        expect(h.notifier.debugLiveSettled, isFalse);
+        expect(h.notifier.debugTailFrames, greaterThan(0));
+        openGates();
+        await h.liveFrame();
+        joined(h, effectPoints(h), at + 3, waits: false);
+        expect(effectPoints(h), at + 3);
+        await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at + 3)), '块到了（fit=$fit）');
+        await paint(h, s, const [50, 60], o.p, on: on, where: '之后（fit=$fit）', trace: true);
+        h.notifier.liveCancel();
+        await h.quiet(what: '放弃');
+      });
+    }
+
+    test('蒙版提示开着，只有效果在等：没有笔迹，提示每帧都更新', () async {
+      final o = await open(mask: true);
+      final h = o.h, s = across(o.zoom);
+      await firstReal(h, s);
+      final eff = h.notifier.debugLiveSession!;
+      gates.remove(h.notifier.debugLiveMaskSession!)!.complete();
+      final at = await walkOut(h, s, () => h.notifier.debugLiveWaiting.effect, (_) {});
+      for (final n in [at + 1, at + 2, at + 3]) {
+        final skips = h.notifier.debugMaskSkips;
+        feedTo(h, s, n);
+        await pumpUntil(() => maskPoints(h) == n && !h.notifier.debugLiveWaiting.mask, '提示到第 $n 个点');
+        expect(h.notifier.debugMaskSkips, skips, reason: '不隔过去');
+        expect(h.state.liveTraces, isEmpty);
+        expect(effectPoints(h), lessThan(at));
+        expect(h.notifier.debugFeedbackShownPoints, n);
+        await h.expectMaskShows(o.p.apply(on, strokePrefix(s, n)), _local, '提示，前 $n 个点');
+      }
+      release(eff);
+      openGates();
+      await h.liveFrame();
+      await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at + 3)), '都到了');
+      h.notifier.liveCancel();
+      await h.quiet(what: '放弃');
+    });
+
+    test('只有提示在等：笔迹从提示的点数画起，效果每帧都更新', () async {
+      final o = await open(mask: true);
+      final h = o.h, s = across(o.zoom);
+      await firstReal(h, s);
+      gates.remove(h.notifier.debugLiveSession!)!.complete();
+      final at = await walkOut(h, s, () => h.notifier.debugLiveWaiting.mask, (_) {});
+      final red = maskPoints(h);
+      for (final n in [at + 1, at + 2]) {
+        feedTo(h, s, n);
+        await pumpUntil(() => effectPoints(h) == n && !h.notifier.debugLiveWaiting.effect, '效果到第 $n 个点');
+        joined(h, red, n, waits: true);
+        await h.expectLiveShows(o.p.apply(on, strokePrefix(s, n)), '效果，前 $n 个点');
+        await h.expectMaskShows(o.p.apply(on, strokePrefix(s, red)), _local, '提示停着');
+      }
+      openGates();
+      await h.liveFrame();
+      joined(h, maskPoints(h), at + 2, waits: false);
+      expect(maskPoints(h), at + 2);
+      h.notifier.liveCancel();
+      await h.quiet(what: '放弃');
+    });
+
+    for (final effectFirst in [true, false]) {
+      test('两个会话都在等，${effectFirst ? '效果' : '提示'}先到：笔迹只跟着提示', () async {
+        final o = await open(mask: true);
+        final h = o.h, s = across(o.zoom);
+        await firstReal(h, s);
+        final eff = h.notifier.debugLiveSession!, mask = h.notifier.debugLiveMaskSession!;
+        ({bool effect, bool mask}) w() => h.notifier.debugLiveWaiting;
+        final at = await walkOut(h, s, () => w().effect && w().mask, (_) {});
+        final red = maskPoints(h);
+        joined(h, red, at, waits: true);
+        release(effectFirst ? eff : mask);
+        if (effectFirst) {
+          await pumpUntil(() => effectPoints(h) == at, '效果先到');
+          joined(h, red, at, waits: true, where: '效果到了、提示没到');
+        } else {
+          await pumpUntil(() => maskPoints(h) == at, '提示先到');
+          joined(h, at, at, waits: false, where: '提示到了、效果没到');
+          expect(effectPoints(h), lessThan(at));
+        }
+        openGates();
+        await h.liveFrame();
+        expect((effectPoints(h), maskPoints(h)), (at, at));
+        expect(h.state.liveTraces, isEmpty);
+        h.notifier.liveCancel();
+        await h.quiet(what: '放弃');
+      });
+    }
+
+    test('笔比备料快：每备好一块，真实结果都往前走一次；笔停住之后自己追到最后一个点', () async {
+      LiveSession.debugTipAlign = 8;
+      final o = await open();
+      final h = o.h, s = across(o.zoom);
+      await firstReal(h, s);
+      final eff = h.notifier.debugLiveSession!;
+      bool out() => h.notifier.debugLiveWaiting.effect;
+      var n = await walkOut(h, s, out, (_) {});
+      for (var block = 0; block < 3; block++) {
+        expect(out(), isTrue, reason: '第 $block 块之前还在等');
+        final real = effectPoints(h);
+        n = math.min(n + 17, 60);
+        feedTo(h, s, n);
+        await pumpFrame();
+        release(eff);
+        await pumpUntil(() => effectPoints(h) > real, '第 $block 块之后真实结果往前走');
+        joined(h, effectPoints(h), n, waits: out(), where: '第 $block 块');
+        // 下一块从这一帧起按现在的笔尖备，之后的点又走到它外面
+        await pumpFrame();
+      }
+      feedTo(h, s, 60);
+      await pumpFrame();
+      openGates();
+      await pumpUntil(() => h.notifier.debugLiveSettled, '笔停着');
+      expect(effectPoints(h), 60);
+      expect(h.state.liveTraces, isEmpty);
+      await h.expectLiveShows(o.p.apply(on, s), '追到最后一个点');
+      h.notifier.liveCancel();
+      await h.quiet(what: '放弃');
+    });
+
+    for (final fit in [false, true]) {
+      test('等着时松手：照常晋升，画面上的点不变少，提交后执行的节点和没有等过的一笔一样多（fit=$fit）', () async {
+        final ran = <Map<Object, int>>[];
+        var at = 0;
+        for (final waits in [true, false]) {
+          final o = await open(fit: fit);
+          final h = o.h, s = across(o.zoom, fit: fit);
+          await firstReal(h, s);
+          if (waits) {
+            at = await walkOut(h, s, () => h.notifier.debugLiveWaiting.effect, (_) {});
+          } else {
+            openGates();
+            feedTo(h, s, at);
+            await h.liveFrame();
+          }
+          final real = effectPoints(h);
+          final promote = Completer<void>();
+          ViewportRenderNotifier.debugBeforePromote = () => promote.future;
+          addTearDown(() => ViewportRenderNotifier.debugBeforePromote = null);
+          var before = Map.of(h.notifier.debugExecutor!.debugNodeRuns);
+          final fin = strokeCommitted(strokePrefix(s, at));
+          final committed = o.p.apply(on, fin);
+          h.notifier.liveCommit(fin);
+          h.setDoc(committed);
+          for (var i = 0; i < 3; i++) {
+            await pumpFrame();
+            joined(h, real, at, waits: waits, where: '松手之后、换上之前');
+            await h.expectLiveShows(o.p.apply(on, strokePrefix(s, real)), '结果留着');
+          }
+          // 剩下的那一段由会话在晋升里算：从晋升出来的换上（笔迹收掉）的那一次更新起数
+          var adopted = !waits;
+          final sub = h.container.listen(viewportRenderProvider, (_, st) {
+            if (adopted || st.liveTraces.isNotEmpty) return;
+            adopted = true;
+            before = Map.of(h.notifier.debugExecutor!.debugNodeRuns);
+          });
+          addTearDown(sub.close);
+          openGates();
+          promote.complete();
+          await h.quiet(what: '提交');
+          expect(adopted, isTrue);
+          expect(h.state.liveTraces, isEmpty);
+          await h.expectShowsCurrent('提交之后（fit=$fit，waits=$waits）');
+          ran.add({for (final e in h.notifier.debugExecutor!.debugNodeRuns.entries) e.key: e.value - (before[e.key] ?? 0)});
+          await h.dispose();
+        }
+        expect(ran.first, ran.last);
+      });
+    }
+
+    for (final how in ['放弃', '撤销', '换文档', '平移', '缩小']) {
+      test('等着时$how：没有留下的笔迹、泄漏的图，画面 ≡ 当前文档', () async {
+        final o = await open();
+        final h = o.h, s = across(o.zoom);
+        await firstReal(h, s);
+        final at = await walkOut(h, s, () => h.notifier.debugLiveWaiting.effect, (_) {});
+        var base = on;
+        final was = h.notifier.debugLiveSession;
+        switch (how) {
+          case '放弃':
+            h.notifier.liveCancel();
+            expect(h.state.liveTraces, isEmpty);
+          case '撤销' || '换文档':
+            base = on.copyWith(develop: on.develop.copyWith(exposure: how == '撤销' ? -0.2 : 0.3));
+            h.setDoc(base);
+          case '平移':
+            h.view(o.zoom, const Offset(0.62, 0.55));
+          case _:
+            h.view(1);
+        }
+        openGates();
+        if (how != '放弃') {
+          await pumpUntil(
+            () => !identical(h.notifier.debugLiveSession, was) && h.notifier.debugLiveSettled && h.state.liveTraces.isEmpty,
+            how,
+          );
+          await h.expectLiveShows(o.p.apply(base, strokePrefix(s, at)), how);
+          h.notifier.liveCancel();
+        }
+        await h.quiet(what: '收尾');
+        await h.expectShowsCurrent(how);
+      });
+    }
+
+    test('整块的在手上的一笔：结果晚到几帧也不出笔迹', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      h.container.read(selectedLocalIdProvider.notifier).set(_local);
+      await h.quiet(what: '备好');
+      expect(h.notifier.debugLiveReady, isTrue);
+      final p = h.notifier.liveStart(intent);
+      final s = across(zoom);
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 3));
+      addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+      for (var n = 1; n <= 60; n++) {
+        feedTo(h, s, n);
+        await pumpFrame();
+        expect(h.state.liveTraces, isEmpty, reason: '第 $n 个点');
+      }
+      await h.liveFrame();
+      expect((h.notifier.debugTraceFrames, h.notifier.debugTailFrames), (0, 0));
+      await h.expectLiveShows(p.apply(doc, s), '画完');
+      h.notifier.liveCancel();
+      await h.quiet(what: '放弃');
+    });
+
+    test('等着时视口动了一点、会话没有换：笔迹还是只接在结果后面，不回到整笔', () async {
+      final o = await open();
+      final h = o.h, s = across(o.zoom);
+      await firstReal(h, s);
+      final session = h.notifier.debugLiveSession;
+      final at = await walkOut(h, s, () => h.notifier.debugLiveWaiting.effect, (_) {});
+      final real = effectPoints(h);
+      h.view(o.zoom * 1.0005);
+      final sw = Stopwatch()..start();
+      while (sw.elapsedMilliseconds < 600) {
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        joined(h, real, at, waits: true, where: '视口动了一点');
+      }
+      expect(identical(h.notifier.debugLiveSession, session), isTrue);
+      openGates();
+      await h.liveFrame();
+      expect(h.state.liveTraces, isEmpty);
+      await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at)), '块到了');
+      h.notifier.liveCancel();
+      await h.quiet(what: '放弃');
+    });
+
+    test('擦除、压力控制大小的一笔：笔迹从对的点画起，带着擦除和逐点的宽度', () async {
+      for (final erase in [true, false]) {
+        final o = await open();
+        final h = o.h, s = across(o.zoom, mode: erase ? StrokeMode.erase : StrokeMode.paint, pen: !erase);
+        await firstReal(h, s);
+        final at = await walkOut(h, s, () => h.notifier.debugLiveWaiting.effect, (_) {});
+        joined(h, effectPoints(h), at, waits: true);
+        final t = h.state.liveTraces.single;
+        expect(t.erase, erase);
+        expect(t.scale?.length, erase ? null : at);
+        openGates();
+        await h.liveFrame();
+        await h.expectLiveShows(o.p.apply(on, strokePrefix(s, at)), '块到了（erase=$erase）');
+        h.notifier.liveCancel();
+        await h.quiet(what: '放弃');
+        await h.dispose();
+      }
+    });
+  });
+
   test('⑭ 落笔时空闲的备料不取消：停在检查点上，松手之后接着；画笔工具指着时备好的那一块留着', () async {
     addTearDown(() => DocRenderExecutor.debugStepDelay = null);
     for (final fit in [false, true]) {
@@ -1097,14 +1517,15 @@ void main() {
       final p = h.notifier.liveStart(intent);
       final s = walk(51, fit ? 1.6 : zoom, id: 's_trace');
       // 每一次状态更新：要么有笔迹、要么有真实结果（第一次有了反馈之后不能两样都没有）；换成真实结果之后不再回到
-      // 笔迹——笔迹和真实结果同时在、真实结果被撤掉只剩笔迹，都算回去了
+      // 整笔的笔迹：两样同时在时笔迹只接在结果后面，真实结果也不撤掉
       var sawTrace = false, sawReal = false, bothAfterReal = 0, traceAfterReal = 0, neither = 0;
       var stroking = true;
       final sub = h.container.listen(viewportRenderProvider, (_, st) {
         final real = (st.liveTiles.isNotEmpty || st.liveBase != null) && h.notifier.debugLiveShownPoints > 0;
         final trace = st.liveTraces.isNotEmpty;
         if (stroking && (sawTrace || sawReal) && !trace && !real) neither++;
-        if (sawReal && trace) real ? bothAfterReal++ : traceAfterReal++;
+        if (sawReal && trace && !real) traceAfterReal++;
+        if (real && trace && st.liveTraces.single.from != h.notifier.debugLiveShownPoints - 1) bothAfterReal++;
         if (trace) sawTrace = true;
         if (real) sawReal = true;
       });
@@ -1119,7 +1540,7 @@ void main() {
       await paint(h, s, const [12, 30, 60], p, on: doc, where: '⑮ 备好之后（fit=$fit）', trace: true);
       expect(h.state.liveTraces, isEmpty, reason: 'fit=$fit');
       expect(sawTrace && sawReal, isTrue);
-      expect(bothAfterReal, 0, reason: '换成真实结果之后不再回到笔迹（fit=$fit）');
+      expect(bothAfterReal, 0, reason: '笔迹没有接在真实结果的最后一个点上（fit=$fit）');
       expect(traceAfterReal, 0, reason: '换成真实结果之后真实结果被撤掉、只剩笔迹（fit=$fit）');
       expect(neither, 0, reason: '涂抹中有 $neither 次状态更新既没有笔迹也没有真实结果（fit=$fit）');
       stroking = false;

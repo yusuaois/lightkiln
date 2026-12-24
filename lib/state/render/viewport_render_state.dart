@@ -177,6 +177,16 @@ class _LiveSlot {
   /// 会话在检查点上给谁让路（它的请求的 `pause` 问的就是这个）：开会话、落笔前备检查点时是那一次在调度器里的登记，
   /// 别的时候为 null（落笔之后会话在最上面一档，不让）
   Future<void>? Function()? pause;
+
+  /// 画面上这个会话的结果里，涂抹中的这一笔有几个点（0 = 还没有结果）
+  int shownPoints = 0;
+
+  /// 这个会话在等：笔走出了手头备好的那一块，结果先停在 [shownPoints]，下一块在后台备（`LiveSession.prepareNext`）。
+  /// 值是备它时的那一笔，备好之后至少能更新到这一笔；null = 不在等
+  Stroke? waiting;
+
+  /// [waiting] 要的那一块备好了，结果还没有换上
+  bool blockReady = false;
 }
 
 /// 一笔的会话们：同一个放法、同一份文档
@@ -2368,22 +2378,46 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 涂抹中的这一笔结果不逐帧（修复，[LiveBrushIntent.lags]）
   bool get _lagging => _strokeIntent?.lags ?? false;
 
-  /// 结果不逐帧的一笔：画面上最近一次算完的结果里这一笔有几个点（0 = 还没有结果）。笔迹只画它之后新加的那一段
-  int _lagShown = 0;
+  /// 出过真实结果之后，笔迹接在哪个会话的结果后面画（从它的 `shownPoints` 画起）；null = 没有笔迹。
+  ///
+  /// 只认一个会话：有蒙版提示的会话就是它，没有才是效果的——笔迹和蒙版提示是同一种红色，接在提示后面画出来和提示到了
+  /// 一个样子，不叠两层也不缺一段。它在等下一块（[_LiveSlot.waiting]）时才有，另一个在等不出笔迹；结果不逐帧的一笔
+  /// 一直有。只看点数不行：平常的结果晚到一帧，笔迹就会闪一下
+  _LiveSlot? get _tailSlot {
+    final g = _liveGroup;
+    if (g == null || !_strokeReal) return null;
+    final m = g.mask;
+    final slot = m != null && m.ready != null ? m : g.effect;
+    return _lagging || slot.waiting != null ? slot : null;
+  }
 
   /// 结果不逐帧的一笔松手之后、晋升出来之前留在画面上的笔迹（按那一笔的会话记）：`shown` 是松手时画面上的那一段
   /// （结果之后新加的；还没有结果时是整笔），`whole` 是整笔——晋升没有交出东西时换成它，留到画面上的文档包含这一笔
   final _promoTraces = Map<_LiveGroup, ({LiveTrace shown, LiveTrace whole})>.identity();
 
-  /// 这一刻要画的这一笔的笔迹：平时是整笔；结果不逐帧的一笔出过结果之后只是结果之后新加的那一段（从结果的最后
-  /// 一个点画起——整笔都画会把结果盖住）。结果已经追上最后一个点、还没有显示坐标的点时为 null
+  /// 这一刻要画的这一笔的笔迹：没出过真实结果时是整笔；出过之后只是 [_tailSlot] 的结果之后新加的那一段（从结果的
+  /// 最后一个点画起——整笔都画会把结果盖住）。不用画、结果已经追上最后一个点、还没有显示坐标的点时为 null
   LiveTrace? _traceNow() {
     final d = _liveDisplay;
-    if (d == null) return null;
-    if (!_lagging || _lagShown == 0) return d;
-    if (_lagShown >= d.points.length) return null;
-    return d.startingAt(_lagShown - 1);
+    if (d == null || !_strokeReal) return d;
+    final slot = _tailSlot;
+    if (slot == null || slot.shownPoints >= d.points.length) return null;
+    return d.startingAt(math.max(0, slot.shownPoints - 1));
   }
+
+  /// 接在真实结果后面的那一段笔迹按最新的点更新（[_traceNow]）；没有变就什么都不做
+  void _updateTail() {
+    final tail = _traceNow();
+    if (_sameTrace(_liveTrace, tail)) return;
+    _liveTrace = tail;
+    if (tail != null) {
+      _lagging ? debugTraceFrames++ : debugTailFrames++;
+      _feedbackReaches(tail.points.length);
+    }
+    _set();
+  }
+
+  void _feedbackReaches(int points) => debugFeedbackShownPoints = math.max(debugFeedbackShownPoints, points);
 
   static bool _sameTrace(LiveTrace? a, LiveTrace? b) =>
       identical(a, b) || (a != null && b != null && identical(a.points, b.points) && a.from == b.from);
@@ -2393,12 +2427,15 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   static const _kMaxIdleReplays = 8;
   final _keptTraces = <_KeptTrace>[];
 
-  /// 性能脚本：出了几帧笔迹；画面上（真实结果或者笔迹）已经包含这一笔的前几个点
   /// 测试：晋升开始之前先等它（让下一笔落在「上一笔还在晋升」的那一段里）
   @visibleForTesting
   static Future<void> Function()? debugBeforePromote;
 
+  /// 性能脚本：出了几帧笔迹；其中不含接在真实结果后面、等下一块时的那一段，它另记在 [debugTailFrames]
   int debugTraceFrames = 0;
+  int debugTailFrames = 0;
+
+  /// 性能脚本：画面上（两个会话的结果、笔迹，取最多的）已经包含这一笔的前几个点。一笔之内只往前走
   int debugFeedbackShownPoints = 0;
 
   /// 松手之后的晋升还没有完：这期间不排提交后的文档的渲染（等缓存里放好了再排，才会命中），下一笔也等它。
@@ -2523,9 +2560,17 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     debugSelEvents.add((what, monotonicNow()));
   }
 
-  /// 测试：交上来的点都已经算进画面了（没有等着算的那一笔、没有在算的一帧）
+  /// 测试：交上来的点都已经算进画面了（没有等着算的那一笔、没有在算的一帧、没有在等下一块的会话）
   @visibleForTesting
-  bool get debugLiveSettled => !_liveBusy && !_liveFrameQueued && _liveStroke == null;
+  bool get debugLiveSettled =>
+      !_liveBusy && !_liveFrameQueued && _liveStroke == null && !debugLiveWaiting.effect && !debugLiveWaiting.mask;
+
+  /// 测试：两个会话各自在不在等下一块；蒙版提示的会话在画面上的结果里这一笔有几个点
+  @visibleForTesting
+  ({bool effect, bool mask}) get debugLiveWaiting =>
+      (effect: _liveGroup?.effect.waiting != null, mask: _liveGroup?.mask?.waiting != null);
+  @visibleForTesting
+  int get debugLiveMaskShownPoints => _liveGroup?.mask?.shownPoints ?? 0;
 
   /// 测试：这个预览区的执行器（数节点执行的次数）
   @visibleForTesting
@@ -2598,7 +2643,6 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _tracePending = false;
     _liveDecided = false;
     _liveDisplay = null;
-    _lagShown = 0;
     _selEvent('lstart');
     _holdLiveLane();
     // 空闲时的覆盖率备料（[_armSelectedCoverage]）不和这一笔抢，但也不取消（7b 第四段，办法 1）：它在整图预览那一档，
@@ -2657,23 +2701,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 时它不跑，它在等会话开好 / 等一帧真实结果时也不跑，笔迹不能跟着停（7b 第五段：连着画、刚平移完时第一帧笔迹
   /// 晚到 50–190 ms 的原因）。有会话、还不知道备没备好时由 [_liveFrame] 定（它在同一帧里接着跑）
   void _queueTrace() {
-    if (_traceQueued || (_strokeReal && !_lagging)) return;
+    if (_traceQueued || (_strokeReal && _tailSlot == null)) return;
     _traceQueued = true;
     SchedulerBinding.instance.scheduleFrameCallback((_) {
       _traceQueued = false;
-      if (_disposed || _strokeIntent == null || (_strokeReal && !_lagging)) return;
+      if (_disposed || _strokeIntent == null || (_strokeReal && _tailSlot == null)) return;
       final display = _liveDisplay, stroke = _lastLiveStroke;
       if (display == null || stroke == null) return;
       if (_strokeReal) {
-        // 结果不逐帧的一笔，已经出过结果：结果之后新加的那一段每帧跟上笔尖
-        final tail = _traceNow();
-        if (_sameTrace(_liveTrace, tail)) return;
-        _liveTrace = tail;
-        if (tail != null) {
-          debugTraceFrames++;
-          debugFeedbackShownPoints = stroke.points.length;
-        }
-        _set();
+        // 已经出过结果（在等下一块，或者结果不逐帧）：结果之后新加的那一段每帧跟上笔尖
+        _updateTail();
         return;
       }
       // 有会话：上一帧判定为没备好；或者这一笔还没被判定过、而 [_liveFrame] 还在忙上一笔 / 上一个会话的那一帧（它这一帧
@@ -2732,8 +2769,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 之后文档没有变（提交被拒绝）的话调用方再调 [liveCancelCommitted]
   void liveCommit(Stroke stroke) {
     if (_disposed || _strokeIntent == null) return;
-    // 结果不逐帧的一笔（修复）：松手那一刻要留在画面上的那一段笔迹（结果之后新加的；还没有结果时是整笔）
-    final lag = _lagging;
+    // 结果后面接着笔迹的一笔（结果不逐帧，或者在等下一块）：松手那一刻要留在画面上的那一段笔迹（结果之后新加的；还没有
+    // 结果时是整笔）
+    final lag = _lagging || _tailSlot != null;
     final lagShown = lag ? _traceNow() : null;
     final lagWhole = lag ? _liveDisplay : null;
     final tempMask = _maskShown != _maskWant;
@@ -2744,7 +2782,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     // 涂抹期间临时显示的蒙版提示（关着、效果是中性）：松手就按开关收起
     if (tempMask) _set();
     final g = _liveGroup;
-    // 结果不逐帧的一笔：会话备好了（或者已经在出结果）就照常晋升——会话在 `commit` 里把整笔算最后一次，这期间画面上
+    // 这样的一笔：会话备好了（或者已经在出结果）就照常晋升——会话在 `commit` 里把整笔算最后一次，这期间画面上
     // 留着「上一次的结果 + 末尾的笔迹」（[_promoTraces]）。会话还没开出来、没备好的走下面「留着笔迹」那条路
     final lagPromote = lag && g != null && _lagPromotable(g, stroke);
     // 松手时这一笔在画面上还不是真实结果：走「留着笔迹」那条路。**还没有走到第一帧的笔也一样**（很快的一点；界面线程
@@ -3037,9 +3075,18 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveBusy = true;
     _liveStroke = null;
     if (debugRecordSelEvents && !_liveDecided) _selEvent('lf0 ready=${g.effect.ready == null ? 0 : 1}');
-    final shown = <(_LiveSlot, LiveOverlay)>[];
+    // 这一次更新到的会话：交出来的图（没有变化时为 null）、更新到哪一笔
+    final reached = <(_LiveSlot, LiveOverlay?, Stroke)>[];
     try {
       final slots = [g.effect, ?g.mask];
+      // 出过真实结果、下一次更新要现备一块的会话：这一帧不更新它。在第一个 await 之前判，笔迹这一帧就接上
+      final judged = <_LiveSlot>{};
+      for (final slot in slots) {
+        if (slot.isMask && _skipsMask(g)) continue;
+        judged.add(slot);
+        _waitIfOutside(g, slot, stroke);
+      }
+      if (_strokeReal && _tailSlot != null) _updateTail();
       // 会话这一帧出不出得来真实结果
       bool pendingOf(LiveSession? s) => _sessionPending(s, stroke);
       // 笔迹先上：它只是画面那一层直接画的折线，不等会话、不进 GPU 的队列
@@ -3051,7 +3098,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           if (_liveTrace == null) _selEvent('trace lf');
           _liveTrace = display;
           debugTraceFrames++;
-          debugFeedbackShownPoints = stroke.points.length;
+          _feedbackReaches(stroke.points.length);
           _set();
         }
       }
@@ -3061,10 +3108,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         // 还在开：等它（笔迹已经在画面上了）
         final s = slot.ready ?? await slot.session;
         if (s == null || g.cancelled || _disposed) continue;
-        if (slot.isMask && maskEveryOtherFrame && s.realShown) {
-          // 隔帧：效果的会话这一笔出着真实结果（效果是中性的时候蒙版提示是唯一的反馈，每帧都更新）
-          final eff = g.effect.ready;
-          final skip = _skipMaskNext && eff != null && eff.affects && eff.realShown;
+        if (slot.isMask && maskEveryOtherFrame && s.realShown && slot.waiting == null) {
+          final skip = _skipsMask(g);
           _skipMaskNext = !skip;
           if (skip) {
             debugMaskSkips++;
@@ -3072,6 +3117,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
             continue;
           }
         }
+        if (judged.add(slot)) _waitIfOutside(g, slot, stroke);
+        // 在等：结果留着，备好了才接着更新
+        if (slot.waiting != null && !slot.blockReady) continue;
         if (pendingOf(s)) {
           pending = true;
           // 备料等显示这一帧笔迹的那一帧提交之后再开始：不抢在它前面进 GPU 的队列
@@ -3094,52 +3142,65 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         final slotName = slot.isMask ? 'mask' : 'effect';
         debugLiveWork[slotName]![0]++;
         debugLiveSlotNow = slotName;
+        // 等的那一块备好了，而最新的点又走到它外面去了：先更新到备它时的那一笔，结果往前走一次，再等下一块。不这样，画得
+        // 快的一笔可能到松手都没有下一次真实结果
+        final waited = slot.waiting;
+        final to = waited == null || s.readyForNext(stroke) ? stroke : waited;
         final LiveOverlay? o;
         try {
-          o = await s.update(stroke);
+          o = await s.update(to);
         } finally {
           debugLiveSlotNow = null;
         }
-        if (o == null) continue;
-        if (o.pending) {
+        if (o != null && o.pending) {
           pending = true;
           continue;
         }
-        shown.add((slot, o));
+        reached.add((slot, o, to));
       }
       if (g.cancelled || _disposed || !identical(_liveGroup, g)) return;
-      for (final (slot, o) in shown) {
+      final onScreen = _liveTrace?.points.length ?? 0;
+      for (final (slot, o, to) in reached) {
+        slot.shownPoints = to.points.length;
+        if (!identical(to, stroke)) {
+          _waitForBlock(g, slot, stroke);
+        } else if (slot.waiting != null) {
+          // 算这一帧的时候笔迹又跟着笔往前走了：留到结果追上它，画面上的点不变少
+          final tail = _strokeReal && identical(slot, _tailSlot) && onScreen > to.points.length;
+          slot.waiting = tail ? to : null;
+        }
+        if (o == null) continue;
         if (!slot.isMask) {
           debugLiveFrames++;
           // 帧开始的回调之后、构建之前（微任务）到的：这一帧就带着它
           if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.midFrameMicrotasks) debugLiveLateFrames++;
-          debugLiveShownPoints = stroke.points.length;
-          debugFeedbackShownPoints = stroke.points.length;
+          debugLiveShownPoints = to.points.length;
         }
+        _feedbackReaches(to.points.length);
         _showLive(slot, o, notify: false);
       }
+      final shown = [for (final (slot, o, _) in reached) if (o != null) slot];
+      reached.clear();
       final anyShown = shown.isNotEmpty;
       // 不要 tile 了、缩小之前的那些还留着（[_evictLater]）：会话的整图换上的这一次更新里放掉，不让它们盖在上面
-      final evict =
-          !_fineNow() && shown.any((e) => e.$1.onBase) && (state.tiles.isNotEmpty || _maskTiles.isNotEmpty);
-      shown.clear();
+      final evict = !_fineNow() && shown.any((e) => e.onBase) && (state.tiles.isNotEmpty || _maskTiles.isNotEmpty);
       if (!pending && anyShown) {
-        // 换成真实结果：同一次状态更新里撤掉笔迹，这一笔之后不再显示笔迹
+        // 换成真实结果：之后不再显示整笔的笔迹
         if (!_strokeReal) _selEvent('real');
         _strokeReal = true;
         _tracePending = false;
-        if (_lagging) {
-          // 结果不逐帧的一笔：这一次的结果换上的同一次状态更新里，把它包含的那一段笔迹收掉，留下它之后新加的
-          _lagShown = stroke.points.length;
-          _liveTrace = _traceNow();
-        } else {
-          _liveTrace = null;
-        }
+      }
+      var tailChanged = false;
+      if (_strokeReal) {
+        // 结果换上的同一次状态更新里，把它包含的那一段笔迹收掉，只留它之后新加的（[_tailSlot]）
+        final tail = _traceNow();
+        tailChanged = !_sameTrace(_liveTrace, tail);
+        _liveTrace = tail;
       }
       if (evict) {
         _evictNow(notify: false);
         _set(tiles: const {}, complete: false);
-      } else if (anyShown) {
+      } else if (anyShown || tailChanged) {
         _set();
       }
     } catch (e) {
@@ -3151,7 +3212,6 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _tracePending = false;
         _liveDecided = false;
         _traceFirst = true;
-        _lagShown = 0;
         _dropLiveGroup(keepDisplay: true);
         _clearLiveDisplay(notify: false);
         final display = _liveDisplay, last = _lastLiveStroke;
@@ -3163,14 +3223,53 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _set();
       }
     } finally {
-      for (final (_, o) in shown) {
-        o.dispose();
+      for (final (_, o, _) in reached) {
+        o?.dispose();
       }
       _liveBusy = false;
       // 隔过去的蒙版提示欠着最新的点，而之后没有新的点（笔停着）：下一帧用同一笔补上（效果的会话那一帧没有变化，不出东西）
       if (_maskOwed && _liveStroke == null && identical(_liveGroup, g)) _liveStroke = stroke;
       if (!_disposed && _strokeIntent != null && _liveStroke != null) _queueLiveFrame();
     }
+  }
+
+  /// 下一次 [_liveFrame] 隔过去蒙版提示的会话：效果的会话这一笔出着真实结果。效果是中性的（蒙版提示是唯一的反馈）、
+  /// 效果在等下一块时每帧都更新
+  bool _skipsMask(_LiveGroup g) {
+    final eff = g.effect.ready;
+    return maskEveryOtherFrame &&
+        _skipMaskNext &&
+        (g.mask?.ready?.realShown ?? false) &&
+        g.mask?.waiting == null &&
+        eff != null &&
+        eff.affects &&
+        eff.realShown &&
+        g.effect.waiting == null;
+  }
+
+  /// [slot] 出过真实结果，而更新到 [stroke] 要读的那一块不在手上（`LiveSession.readyForNext`）：记成在等
+  void _waitIfOutside(_LiveGroup g, _LiveSlot slot, Stroke stroke) {
+    final s = slot.ready;
+    if (s == null || !s.realShown || slot.waiting != null || s.readyForNext(stroke)) return;
+    _waitForBlock(g, slot, stroke);
+  }
+
+  /// [slot] 在等：结果留在画面上，它要的那一块在后台备。等显示这一帧笔迹的那一帧提交之后再开始，按那时最新的一笔备
+  void _waitForBlock(_LiveGroup g, _LiveSlot slot, Stroke stroke) {
+    slot.waiting = stroke;
+    slot.blockReady = false;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      final s = slot.ready;
+      if (_disposed || !identical(_liveGroup, g) || s == null) return;
+      final want = slot.waiting = _lastLiveStroke ?? stroke;
+      s.prepareNext(want).whenComplete(() {
+        if (_disposed || !identical(_liveGroup, g) || _strokeIntent == null) return;
+        slot.blockReady = true;
+        // 笔停着就没有下一帧：自己补。出过错的也补，由那一次 `update` 现备，还出错就从它那里出去
+        if (_idleReplays++ < _kMaxIdleReplays) _replayLive();
+      });
+    });
+    SchedulerBinding.instance.scheduleFrame();
   }
 
   /// 会话这一帧交出来的图换进画面（图的所有权转到这里）
@@ -3505,20 +3604,20 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// （同一个放法）
   void _restartLive() {
     if (_disposed) return;
-    // 会话重开（涂抹中缩放 / 平移、文档变了）：新的会话备好之前可以再显示笔迹（7b 第四段）
-    _strokeReal = false;
-    _liveDecided = false;
-    _traceFirst = true;
-    _lagShown = 0;
     final intent = _strokeIntent;
-    if (intent == null) {
-      _armLive();
-      return;
-    }
+    final had = _liveGroup, hadMask = had?.mask;
     // 上一笔还在晋升：这一笔的会话等它完了才开（[liveStart]），那时按最新的情况开
-    if (_promoting != null) return;
-    _ensureLiveGroup(intent, keepDisplay: true);
-    _replayLive();
+    final reopen = intent != null && _promoting == null;
+    if (reopen) _ensureLiveGroup(intent, keepDisplay: true);
+    // 会话重开了（涂抹中缩放 / 平移、文档变了）：新的会话备好之前可以再显示笔迹（7b 第四段）。两个会话都还是原来的（视口
+    // 只动了一点）：画面上的结果照样有效，不回到笔迹
+    if (!reopen || had == null || !identical(_liveGroup, had) || !identical(had.mask, hadMask)) {
+      _strokeReal = false;
+      _liveDecided = false;
+      _traceFirst = true;
+    }
+    if (intent == null) _armLive();
+    if (reopen) _replayLive();
   }
 
   /// 视口变了：等它停一下（[kViewSettle]）再按新的目标备 / 另开——平移、缩放的每一步都重开一次会话的话，那些帧
