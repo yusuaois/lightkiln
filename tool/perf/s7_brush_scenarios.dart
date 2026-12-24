@@ -1163,6 +1163,17 @@ String? _notReadyWhy(ViewportRenderNotifier vpn) {
   }
 }
 
+/// 一共出了几帧「真实结果留着、它之后新加的那一段画成笔迹」（`ViewportRenderNotifier.debugTailFrames`）；产品代码里
+/// 没有这个数时为 null
+int? _tailFramesNow(ViewportRenderNotifier vpn) {
+  try {
+    final dynamic d = vpn;
+    return d.debugTailFrames as int?;
+  } on NoSuchMethodError {
+    return null;
+  }
+}
+
 /// 7d 第二个会话：正在用的效果 / 蒙版提示的会话一共整块画了几个目标（`LiveSession.debugFullTargets`，「还没有底图的
 /// 目标」）；之前的产品代码读不到蒙版那一个：null
 (int?, int?) _fullTargetsNow(ViewportRenderNotifier vpn) {
@@ -1260,7 +1271,7 @@ Future<Map<String, Object?>> _strokeOnce(
   final readyAtDown = vpn.debugLiveReady;
   final unpinnedAtDown = _unpinned();
   final cacheAtDown = _cacheStats();
-  final trace0 = vpn.debugTraceFrames;
+  final trace0 = vpn.debugTraceFrames, tail0 = _tailFramesNow(vpn);
   final work0 = {for (final e in vpn.debugLiveWork.entries) e.key: List.of(e.value)};
   final asm0 = LiveSession.debugAssembles, asmPx0 = LiveSession.debugAssemblePixels;
   final skips0 = vpn.debugMaskSkips;
@@ -1384,6 +1395,8 @@ Future<Map<String, Object?>> _strokeOnce(
     'feedbackLatency_p50': _r(_pct(_hintLatency(synth.at, localX, fb), .5)),
     'feedbackLatency_p90': _r(_pct(_hintLatency(synth.at, localX, fb), .9)),
     'traceFrames': vpn.debugTraceFrames - trace0,
+    // 真实结果出过之后、只有末尾一段是笔迹的帧（不算在 traceFrames 里）
+    'tailFrames': tail0 == null ? null : _tailFramesNow(vpn)! - tail0,
     'release': {for (final k in ['frames', 'maxFrame', 'maxTotal']) k: release[k]},
     'promotionMs': vpn.debugLastPromotionMs == null ? null : _r(vpn.debugLastPromotionMs!),
     // 留下来的图查栅格化失败：松手时等了几次、一共多少毫秒；涂抹中定底图时排了几个标记（不等）
