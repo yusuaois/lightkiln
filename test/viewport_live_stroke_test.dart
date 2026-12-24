@@ -1293,6 +1293,7 @@ void main() {
         expect(h.state.liveTraces, isEmpty, reason: '第 $n 个点');
       }
       await h.liveFrame();
+      expect(h.notifier.debugLiveLateFrames, greaterThan(0), reason: '有晚到的结果，这里才说明问题');
       expect((h.notifier.debugTraceFrames, h.notifier.debugTailFrames), (0, 0));
       await h.expectLiveShows(p.apply(doc, s), '画完');
       h.notifier.liveCancel();
