@@ -89,7 +89,7 @@ const _work = String.fromEnvironment('S8_WORK');
 /// 运行时配置：`S8_WORK/config.json`（有的话）里的值盖过编译时的 `--dart-define`。手机上构建一次 APK
 /// （`flutter build apk --profile -t tool/perf/s8_perf_main.dart --dart-define=S8_WORK=…`），之后每一轮只换这个
 /// 文件（`adb push`）再 `am start`：测量期间主机上不用开着 flutter 工具，换 N、换开关也不用重新构建。
-/// 键：`source`、`n`、`skip`、`preStrokeWaitMs`，以及 `s8_cache_stats.dart` 里 `applyPerfSwitches` 认的那些
+/// 键：`source`、`n`、`skip`、`zoom`、`preStrokeWaitMs`，以及 `s8_cache_stats.dart` 里 `applyPerfSwitches` 认的那些
 final Map<String, Object?> _cfg = () {
   try {
     final f = File(p.join(_work, 'config.json'));
@@ -108,6 +108,10 @@ final String _skip = (_cfg['skip'] as String?) ?? const String.fromEnvironment('
 /// `"undoGapMs": 33`：场景 6 里两次撤销 / 重做之间等多久（默认 0：上一次的预览一出来就做下一次；按住快捷键时
 /// 键盘的重复大约是每 33 ms 一次）
 final int _undoGapMs = (_cfg['undoGapMs'] as int?) ?? const int.fromEnvironment('S8_UNDO_GAP_MS');
+
+/// `"zoom": 8`：场景 2、3 在 1:1 的这么多倍下跑，不超过预览能放大到的倍数（1:1 的 8 倍，不低于适应窗口的 8 倍）；不给时是
+/// 1:1。上限在 [_oneToOne] 里自己算：这份脚本也放进更早的代码树里用
+final double? _sceneZoom = (_cfg['zoom'] as num?)?.toDouble();
 
 /// 直方图每次算完的时刻和它用的文档
 final _histAt = <(int, Object)>[];
@@ -781,14 +785,16 @@ Matrix4 _zoomAbout(Size viewport, double s, {Offset pan = Offset.zero}) {
     ..scaleByDouble(s, s, 1, 1);
 }
 
-/// 1:1（物理像素）的缩放倍数
-double _oneToOne() {
+/// 1:1（物理像素）的缩放倍数；给了 [times] 时是它的这么多倍
+double _oneToOne([double? times]) {
   final doc = c.read(documentProvider).doc!;
   // 输出尺寸按 S0（全尺寸源图）的像素：1:1 指全尺寸源图的像素
   final out = doc.chain.sizeOf(GeoSpace.output);
   final box = c.read(hiResDisplaySizeProvider)!;
   final dpr = ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
-  return (out.width / (box.width * dpr)).clamp(1.0, 8.0);
+  final one = out.width / (box.width * dpr);
+  if (times == null) return one.clamp(1.0, 8.0);
+  return (one * times).clamp(1.0, math.max(8.0, 8 * one));
 }
 
 /// 当前缩放对应的层级下，视口里可见的 tile 都已渲染（阶段 6 子步骤 c 之前：这一层整层渲染完）
@@ -879,7 +885,7 @@ Future<Map<String, Object?>> s5RotateStraighten() => scenario('5_rotate90_then_s
 
 Future<Map<String, Object?>> s2ZoomPan() => scenario('2_zoom_1to1_pan_3s', () async {
   final (tc, vp) = _viewer()!;
-  final s = _oneToOne();
+  final s = _oneToOne(_sceneZoom);
   final sw = Stopwatch()..start();
   var lastTileChange = 0;
   final stopTileWatch = listenTiles(c, (_) => lastTileChange = _now());
@@ -943,6 +949,8 @@ Future<Map<String, Object?>> s3bStrokeOther() =>
 
 Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) => scenario(name, () async {
   if (waitMs > 0) await sleep(waitMs);
+  // 场景 2 停在哪个倍数就在哪个倍数上画
+  final zoom = _sceneZoom == null ? null : _viewer()?.$1.value.getMaxScaleOnAxis();
   final local = _brushLocal(localIndex);
   if (local == null) return {'error': 'no brush local'};
   // 局部调整的 overlay 只在局部调整页上显示（5c 手测 D4）：先切到那一页，结束时切回
@@ -1053,6 +1061,7 @@ Future<Map<String, Object?>> _stroke(String name, int localIndex, int waitMs) =>
   c.read(selectedLocalIdProvider.notifier).set(null);
   c.read(developToolProvider.notifier).set(toolBefore);
   return {
+    if (zoom != null) 'zoom': _r(zoom),
     'events': eventTimes.length, 'dispatchLag_p50': _r(_pct(lagMs, .5)), 'dispatchLag_p90': _r(_pct(lagMs, .9)),
     'latency_p50': _r(_pct(lat, .5)), 'latency_p90': _r(_pct(lat, .9)), 'latency_p99': _r(_pct(lat, .99)),
     'upToPreviewMs': commitPreview, 'upToHiResMs': commitSharp, 'workUpToSharp': workUpToSharp,
