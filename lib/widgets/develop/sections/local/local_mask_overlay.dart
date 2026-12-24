@@ -18,6 +18,7 @@ import '../../../../services/local/smart_region_service.dart';
 import '../../../../state/providers.dart';
 import '../../../../utils/single_pointer_gesture_detector.dart';
 import '../../../preview/brush_cursor.dart';
+import '../../../preview/brush_resize_region.dart';
 
 enum _Handle {
   none,
@@ -122,6 +123,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   late final PenCursorExpiry _penCursor = PenCursorExpiry(() {
     if (mounted && _stroke == null && _cursorScreen != null) setState(() => _cursorScreen = null);
   });
+
+  /// 正按住 Alt 用右键拖着改大小、硬度：光标钉在按下的地方，不画减号
+  bool _resizing = false;
   bool _interactionWasWand = false;
   bool _interactionWasSubject = false;
 
@@ -365,6 +369,19 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final chain = ref.read(debouncedDocumentProvider)?.chain;
     return chain == null ? null : _tipAt(chain, at, _brush, ref.read(zoomScaleProvider));
   }
+
+  void _resizeStart(Offset at) {
+    _penCursor.seen(PointerDeviceKind.mouse);
+    setState(() {
+      _resizing = true;
+      _cursorScreen = at;
+    });
+  }
+
+  void _resizeEnd(Offset? pointer) => setState(() {
+    _resizing = false;
+    if (_stroke == null) _cursorScreen = pointer;
+  });
 
   // ── 坐标 ──
 
@@ -774,7 +791,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
             : LocalCursorStyle.brushRing,
         // 主体的排除点：十字中心是红点
         negativePoint: isSubject && brush.samNegative,
-        erases: _stroke != null ? _strokeBrush!.erase : _erases(brush),
+        erases: _stroke != null ? _strokeBrush!.erase : !_resizing && _erases(brush),
         markScale: 1 / zoomScale,
       ),
     );
@@ -860,17 +877,26 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
         ],
       );
     }
-    if (!isBrush) return content;
+    if (!isBrush) {
+      _resizing = false;
+      return content;
+    }
     return MouseRegion(
       // 鼠标和笔的悬停都到这里；笔离开时没有 onExit（见 [PenCursorExpiry]）
       onHover: (e) {
+        if (_resizing) return;
         _penCursor.seen(e.kind);
         setState(() => _cursorScreen = e.localPosition);
       },
       onExit: (_) {
-        if (_stroke == null) setState(() => _cursorScreen = null);
+        if (_stroke == null && !_resizing) setState(() => _cursorScreen = null);
       },
-      child: content,
+      child: BrushResizeRegion(
+        displayWidth: widget.imageDisplaySize.width,
+        onStart: _resizeStart,
+        onEnd: _resizeEnd,
+        child: content,
+      ),
     );
   }
 }

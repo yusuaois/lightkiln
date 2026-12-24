@@ -7,6 +7,7 @@ import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../core/keybindings/app_action.dart';
 import '../core/keybindings/keybinding_service.dart';
+import '../widgets/preview/brush_resize_region.dart' show brushDragSupported;
 
 class KeybindingSettingsScreen extends ConsumerWidget {
   const KeybindingSettingsScreen({super.key});
@@ -33,7 +34,9 @@ class KeybindingSettingsScreen extends ConsumerWidget {
   };
 
   /// 标题下面的说明：不能改绑的那几样
-  static const _hints = {'brush': 'keyBrushHint'};
+  static Map<String, List<String>> get _hints => {
+    'brush': ['keyBrushHint', if (brushDragSupported) 'keyBrushDragHint'],
+  };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -94,7 +97,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
               style: AppTypography.title.copyWith(color: AppColors.text),
             ),
           ),
-          if (_hints[entry.key] case final hint?)
+          for (final hint in _hints[entry.key] ?? const <String>[])
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
               child: Text(tr(hint), style: AppTypography.label.copyWith(color: AppColors.text3)),

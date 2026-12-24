@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,6 +15,7 @@ import '../input/stroke_gestures.dart';
 import '../input/stroke_input_sampler.dart';
 import '../state/providers.dart';
 import '../widgets/preview/brush_cursor.dart';
+import '../widgets/preview/brush_resize_region.dart';
 import 'retouch_runtime.dart' show healHaloForRadius;
 import 'retouch_tool_state.dart';
 
@@ -76,6 +78,9 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     if (mounted && _stroke == null && !_sampleThis && _cursor != null) setState(() => _cursor = null);
   });
   bool _sampleThis = false;
+
+  /// 正按住 Alt 用右键拖着改大小、硬度：光标钉在按下的地方
+  bool _resizing = false;
 
   /// 这次交互的落点（拖动时在落点取样，S8 B1）
   Offset? _downPos;
@@ -276,6 +281,19 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     return chain == null ? null : _tipAt(chain, at, ref.read(zoomScaleProvider));
   }
 
+  void _resizeStart(Offset at) {
+    _penCursor.seen(PointerDeviceKind.mouse);
+    setState(() {
+      _resizing = true;
+      _cursor = at;
+    });
+  }
+
+  void _resizeEnd(Offset? pointer) => setState(() {
+    _resizing = false;
+    if (_stroke == null) _cursor = pointer;
+  });
+
   Vec2? _toC(GeometryChain chain, Offset d) =>
       chain.toCanonical(_view(chain).displayToOutput(d));
 
@@ -454,31 +472,40 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
       ),
     );
     // 只读时不接受输入；一笔还在画的时候先不换（等它结束，提交时只读会拒绝）
-    if (readOnly && _stroke == null && !_sampleThis) return IgnorePointer(child: painter);
+    if (readOnly && _stroke == null && !_sampleThis) {
+      _resizing = false;
+      return IgnorePointer(child: painter);
+    }
 
     return MouseRegion(
       // 鼠标和笔的悬停都到这里；笔离开时没有 onExit（见 [PenCursorExpiry]）
       onHover: (e) {
+        if (_resizing) return;
         _penCursor.seen(e.kind);
         setState(() => _cursor = e.localPosition);
       },
       onExit: (_) {
-        if (_stroke == null) setState(() => _cursor = null);
+        if (_stroke == null && !_resizing) setState(() => _cursor = null);
       },
-      // 阶段 7a：点从落下那一刻起逐个事件攒，不等拖动阈值（落点就是笔画的第一个点）；归属由识别器定——手写笔落下
-      // 即画，手指 / 鼠标过了阈值或点一下才认定，认定之前第二根手指落下就放弃（交给缩放），认定之后落下的手指不起作用。
-      // 取样（没有源点、取样按钮、Alt）也走这里：点一下取在抬起处，拖动取在落点
-      // 触控笔模式：手指不画、不取样，留给预览区平移、缩放；笔、鼠标照常
-      child: StrokeInputRegion(
-        penOnly: ref.watch(stylusModeProvider.select((s) => s.enabled)),
-        onStart: (e) => _begin(chain, e),
-        onPoint: _move,
-        onConfirmed: () => _strokeConfirmed = true,
-        onEnd: (e, {required tap}) => _end(chain, tap ? e.localPosition : null),
-        onGiveUp: _giveUp,
-        // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交
-        onSuspended: () => _strokeConfirmed = false,
-        child: painter,
+      child: BrushResizeRegion(
+        displayWidth: widget.imageDisplaySize.width,
+        onStart: _resizeStart,
+        onEnd: _resizeEnd,
+        // 阶段 7a：点从落下那一刻起逐个事件攒，不等拖动阈值（落点就是笔画的第一个点）；归属由识别器定——手写笔落下
+        // 即画，手指 / 鼠标过了阈值或点一下才认定，认定之前第二根手指落下就放弃（交给缩放），认定之后落下的手指不起作用。
+        // 取样（没有源点、取样按钮、Alt）也走这里：点一下取在抬起处，拖动取在落点
+        // 触控笔模式：手指不画、不取样，留给预览区平移、缩放；笔、鼠标照常
+        child: StrokeInputRegion(
+          penOnly: ref.watch(stylusModeProvider.select((s) => s.enabled)),
+          onStart: (e) => _begin(chain, e),
+          onPoint: _move,
+          onConfirmed: () => _strokeConfirmed = true,
+          onEnd: (e, {required tap}) => _end(chain, tap ? e.localPosition : null),
+          onGiveUp: _giveUp,
+          // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交
+          onSuspended: () => _strokeConfirmed = false,
+          child: painter,
+        ),
       ),
     );
   }
