@@ -15,7 +15,7 @@ String keyDisplayName(LogicalKeyboardKey? k) {
 }
 
 /// 可自定义的快捷动作（单键 / hold 型）
-/// 不含 Ctrl 组合键（撤销/重做）和上下文键（裁剪 Esc/Enter、全屏 Esc）
+/// 不含 Ctrl 组合键（撤销/重做、缩放）和上下文键（裁剪 Esc/Enter、全屏 Esc）
 enum AppAction {
   toggleFullscreen,
   compareHold, // hold 型：按下生效、松开恢复
@@ -31,6 +31,7 @@ enum AppAction {
   nextImage,
   prevImage,
   toggleMaskOverlay,
+  zoomToggle,
 }
 
 extension AppActionMeta on AppAction {
@@ -53,6 +54,7 @@ extension AppActionMeta on AppAction {
     AppAction.nextImage => 'keyActNextImage',
     AppAction.prevImage => 'keyActPrevImage',
     AppAction.toggleMaskOverlay => 'keyActMaskOverlay',
+    AppAction.zoomToggle => 'keyActZoomToggle',
   };
 }
 
@@ -72,4 +74,5 @@ const Map<AppAction, LogicalKeyboardKey> kDefaultBindings = {
   AppAction.nextImage: LogicalKeyboardKey.arrowDown,
   AppAction.prevImage: LogicalKeyboardKey.arrowUp,
   AppAction.toggleMaskOverlay: LogicalKeyboardKey.keyO,
+  AppAction.zoomToggle: LogicalKeyboardKey.keyZ,
 };

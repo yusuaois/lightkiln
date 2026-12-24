@@ -914,12 +914,59 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     _publish();
   }
 
+  // ── 快捷键 ──
+
+  late final PreviewZoomTarget _target;
+
+  /// 鼠标、笔在预览区里的位置；不在时为 null
+  Offset? _pointer;
+
+  void _onPointerAt(PointerEvent e) {
+    if (e.kind != PointerDeviceKind.touch) _pointer = e.localPosition;
+  }
+
+  bool _onCommand(PreviewZoomCommand command) {
+    final frame = _frame;
+    if (frame == null) return false;
+    // 一笔正在画、正在拖手柄或滑块：画面不动
+    if (ref.read(renderSchedulerProvider).interacting) return true;
+    final zoom = _scale, one = frame.oneToOne;
+    final to = switch (command) {
+      PreviewZoomCommand.fit => 1.0,
+      // 小图的 1:1 比适应窗口还小：不动
+      PreviewZoomCommand.oneToOne => one == null || one <= 1 ? zoom : one,
+      PreviewZoomCommand.zoomIn => frame.stepUp(zoom),
+      PreviewZoomCommand.zoomOut => frame.stepDown(zoom),
+      PreviewZoomCommand.toggle => frame.toggled(zoom),
+    };
+    if (to == zoom) {
+      // 预览区变了之后停在适应窗口的，变回来也不再放大
+      if (command == PreviewZoomCommand.fit) _setView(Matrix4.identity());
+      return true;
+    }
+    final center = frame.viewport.center(Offset.zero);
+    _setView(_aligned(frame.zoomTo(_tc.value, to, command == PreviewZoomCommand.toggle ? _pointer ?? center : center)));
+    return true;
+  }
+
+  /// 用户（按键、点读数、双击）把画面定在 [m]
+  void _setView(Matrix4 m) {
+    if (_palmLock != null) _palmLock = m;
+    if (_beforeTouches != null) _beforeTouches = m.clone();
+    _place(m, user: true);
+    if (_viewerMoving) _watchSettle();
+    // 「双击复位」「单击进全屏」看的是放没放大
+    setState(() {});
+  }
+
   void _onPointerDown(PointerDownEvent e) {
+    _onPointerAt(e);
     _down.add(e.pointer);
     _settle.stop();
   }
 
   void _onPointerGone(PointerEvent e) {
+    if (e is PointerUpEvent) _onPointerAt(e);
     if (!_down.remove(e.pointer) || _down.isNotEmpty) return;
     if (_alignWhenStill || _viewerMoving) _watchSettle();
   }
@@ -969,12 +1016,17 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     super.initState();
     _settle = createTicker(_onSettleFrame);
     _tc.addListener(_onZoomChanged);
+    _target = ref.read(previewZoomTargetProvider);
+    if (widget.zoomEnabled) _target.attach(_onCommand);
     WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void didUpdateWidget(PreviewZoomView old) {
     super.didUpdateWidget(old);
+    if (old.zoomEnabled != widget.zoomEnabled) {
+      widget.zoomEnabled ? _target.attach(_onCommand) : _target.detach(_onCommand);
+    }
     if (old.viewKey != widget.viewKey) {
       _adopted = false;
       _palmReset();
@@ -1136,16 +1188,12 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     if (ref.read(viewportTransformProvider) != _tc.value) notifier.set(_tc.value.clone());
   }
 
-  void _reset() {
-    _tc.value = Matrix4.identity();
-    setState(() {
-      /* rebuild */
-    });
-  }
+  void _reset() => _setView(Matrix4.identity());
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _target.detach(_onCommand);
     if (_palmRoute) GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPalmPointer);
     _penQuietTimer?.cancel();
     _settle.dispose();
@@ -1161,10 +1209,21 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     _syncPalmRoute(stylusMode && brushTool);
     // 换到缩放比例不同的显示器时重算（[_adopt]）
     MediaQuery.maybeDevicePixelRatioOf(context);
+    return MouseRegion(
+      // 指针没有动、预览自己换了一个（进出全屏）时也知道它在哪里
+      onEnter: _onPointerAt,
+      onExit: (_) => _pointer = null,
+      child: _buildViewer(stylusMode: stylusMode, brushTool: brushTool),
+    );
+  }
+
+  Widget _buildViewer({required bool stylusMode, required bool brushTool}) {
     return LayoutBuilder(
       builder: (context, constraints) {
         _adopt(constraints.biggest);
         return Listener(
+          onPointerHover: _onPointerAt,
+          onPointerMove: _onPointerAt,
           onPointerDown: _onPointerDown,
           onPointerUp: _onPointerGone,
           onPointerCancel: _onPointerGone,

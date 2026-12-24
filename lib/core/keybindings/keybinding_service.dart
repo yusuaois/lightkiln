@@ -34,13 +34,16 @@ class KeybindingNotifier extends Notifier<KeybindingState> {
       final raw = p.getString(_prefsKey);
       if (raw == null) return;
       final map = jsonDecode(raw) as Map<String, dynamic>;
-      final loaded = <AppAction, LogicalKeyboardKey?>{...kDefaultBindings};
-      for (final a in AppAction.values) {
-        if (map.containsKey(a.name)) {
-          final keyId = map[a.name];
-          loaded[a] = keyId == null ? null : LogicalKeyboardKey(keyId as int);
-        }
-      }
+      final saved = <AppAction, LogicalKeyboardKey?>{
+        for (final a in AppAction.values)
+          if (map.containsKey(a.name)) a: map[a.name] == null ? null : LogicalKeyboardKey(map[a.name] as int),
+      };
+      // 保存之后才有的动作用默认键；默认键已经绑给别的动作时留空，不让两个动作占同一个键
+      final used = saved.values.toSet();
+      final loaded = <AppAction, LogicalKeyboardKey?>{
+        for (final a in AppAction.values)
+          a: saved.containsKey(a) || used.contains(kDefaultBindings[a]) ? saved[a] : kDefaultBindings[a],
+      };
       state = KeybindingState(loaded);
     } catch (e) {
       debugPrint('[Keybinding] Load failed, using defaults: $e');

@@ -26,14 +26,58 @@ bool _releaseHeld(WidgetRef ref, LogicalKeyboardKey key, KeybindingState keys) {
   return false;
 }
 
-/// 全屏预览里的键盘事件：Esc 退出，按住型动作的松开；别的键不认
+/// 只在全屏里也认的动作
+const _fullscreenActions = {AppAction.toggleFullscreen, AppAction.zoomToggle};
+
+/// 全屏预览里的键盘事件：Esc 和全屏键退出，看图的键照常，按住型动作的松开；别的键不认
 KeyEventResult handleFullscreenKeyEvent(WidgetRef ref, KeyEvent event, KeybindingState keys) {
   if (event is KeyUpEvent && _releaseHeld(ref, event.logicalKey, keys)) return KeyEventResult.handled;
   if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
     ref.read(fullscreenPreviewProvider.notifier).set(false);
     return KeyEventResult.handled;
   }
-  return KeyEventResult.ignored;
+  final zoom = _handleZoomKey(ref, event);
+  if (zoom != null) return zoom;
+  final action = keys.actionFor(event.logicalKey);
+  if (action == null || !_fullscreenActions.contains(action) || _blockedByModifier(action)) {
+    return KeyEventResult.ignored;
+  }
+  return _handleAction(ref, action, event, ref.read(cropEditModeProvider));
+}
+
+bool get _ctrlPressed => HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+
+/// hold 型动作允许修饰键，其他动作在有修饰键时不响应
+bool _blockedByModifier(AppAction action) =>
+    !action.isHold &&
+    (_ctrlPressed || HardwareKeyboard.instance.isShiftPressed || HardwareKeyboard.instance.isAltPressed);
+
+/// Ctrl / ⌘ 加这些键。加号在有的键盘上是单独一个键、有的要按 Shift，都认
+final _zoomKeys = {
+  LogicalKeyboardKey.digit0: PreviewZoomCommand.fit,
+  LogicalKeyboardKey.numpad0: PreviewZoomCommand.fit,
+  LogicalKeyboardKey.digit1: PreviewZoomCommand.oneToOne,
+  LogicalKeyboardKey.numpad1: PreviewZoomCommand.oneToOne,
+  LogicalKeyboardKey.equal: PreviewZoomCommand.zoomIn,
+  LogicalKeyboardKey.add: PreviewZoomCommand.zoomIn,
+  LogicalKeyboardKey.numpadAdd: PreviewZoomCommand.zoomIn,
+  LogicalKeyboardKey.minus: PreviewZoomCommand.zoomOut,
+  LogicalKeyboardKey.numpadSubtract: PreviewZoomCommand.zoomOut,
+};
+
+/// 缩放的组合键；不是时返回 null
+KeyEventResult? _handleZoomKey(WidgetRef ref, KeyEvent event) {
+  final command = _zoomKeys[event.logicalKey];
+  // 同时按着 Alt 的不认：有的键盘上 AltGr 就是 Ctrl + Alt，那是在打别的字符
+  if (command == null || !_ctrlPressed || HardwareKeyboard.instance.isAltPressed || event is KeyUpEvent) return null;
+  return _zoom(ref, event, command);
+}
+
+/// 只在按下时做；按住不放来的重复算处理了、不做事
+KeyEventResult _zoom(WidgetRef ref, KeyEvent event, PreviewZoomCommand command) {
+  final target = ref.read(previewZoomTargetProvider);
+  final done = event is KeyDownEvent ? target.run(command) : event is KeyRepeatEvent && target.isAvailable;
+  return done ? KeyEventResult.handled : KeyEventResult.ignored;
 }
 
 /// 处理 develop 界面的键盘事件，从 [DevelopScreen] 的 build 中调用：
@@ -50,18 +94,17 @@ KeyEventResult handleDevelopKeyEvent(
   // 在文字框里打字：键都是文字框的（Ctrl + Z 撤销的是打的字）
   if (isTypingText()) return KeyEventResult.ignored;
 
-  final ctrl =
-      HardwareKeyboard.instance.isControlPressed ||
-      HardwareKeyboard.instance.isMetaPressed;
-
   // Ctrl+Z / Ctrl+Shift+Z
   if (event is KeyDownEvent &&
-      ctrl &&
+      _ctrlPressed &&
       event.logicalKey == LogicalKeyboardKey.keyZ) {
     final n = ref.read(documentProvider.notifier);
     HardwareKeyboard.instance.isShiftPressed ? n.redo() : n.undo();
     return KeyEventResult.handled;
   }
+
+  final zoom = _handleZoomKey(ref, event);
+  if (zoom != null) return zoom;
 
   final inCrop = ref.read(cropEditModeProvider);
 
@@ -81,14 +124,7 @@ KeyEventResult handleDevelopKeyEvent(
   final action = keys.actionFor(event.logicalKey);
   if (action == null) return KeyEventResult.ignored;
 
-  // hold 型动作允许修饰键
-  // 其他动作在有修饰键时不响应
-  if (!action.isHold &&
-      (ctrl ||
-          HardwareKeyboard.instance.isShiftPressed ||
-          HardwareKeyboard.instance.isAltPressed)) {
-    return KeyEventResult.ignored;
-  }
+  if (_blockedByModifier(action)) return KeyEventResult.ignored;
 
   return _handleAction(ref, action, event, inCrop);
 }
@@ -105,6 +141,8 @@ KeyEventResult _handleAction(
     ref.read(compareBypassProvider.notifier).set(true);
     return KeyEventResult.handled;
   }
+
+  if (action == AppAction.zoomToggle) return _zoom(ref, event, PreviewZoomCommand.toggle);
 
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
@@ -159,6 +197,7 @@ KeyEventResult _handleAction(
       return KeyEventResult.handled;
 
     case AppAction.compareHold:
+    case AppAction.zoomToggle:
       return KeyEventResult.ignored;
   }
 }

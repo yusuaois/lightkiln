@@ -148,6 +148,8 @@ class PreviewFrame {
       if (-lo * dpr < 1) return t0;
       double to(double whole) => t0 + (whole - phys) / dpr;
       final near = phys.roundToDouble();
+      // 已经在整数上（只差浮点误差）：一个数都不变
+      if ((near - phys).abs() < 1e-6) return t0;
       // 差一点浮点误差的边界也算在里面
       const eps = 1e-9;
       if (to(near) > eps) return to(near - 1);

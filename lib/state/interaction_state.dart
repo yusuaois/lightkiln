@@ -97,3 +97,23 @@ final viewportTransformProvider =
     NotifierProvider<ViewportTransformNotifier, Matrix4>(
       ViewportTransformNotifier.new,
     );
+
+/// 快捷键要预览做的缩放
+enum PreviewZoomCommand { fit, oneToOne, zoomIn, zoomOut, toggle }
+
+/// 把缩放的命令交给现在挂着的预览（`PreviewZoomView` 挂上时登记、卸下时撤掉）。进出全屏时新的一个先挂上、旧的后卸下，
+/// 所以认最后登记的那个
+class PreviewZoomTarget {
+  final _views = <bool Function(PreviewZoomCommand)>[];
+
+  void attach(bool Function(PreviewZoomCommand) view) => _views.add(view);
+  void detach(bool Function(PreviewZoomCommand) view) => _views.remove(view);
+
+  /// 挂着能缩放的预览
+  bool get isAvailable => _views.isNotEmpty;
+
+  /// 没有能缩放的预览（左右对比、水印预览、裁剪编辑、还在加载）时返回 false
+  bool run(PreviewZoomCommand command) => _views.isNotEmpty && _views.last(command);
+}
+
+final previewZoomTargetProvider = Provider<PreviewZoomTarget>((ref) => PreviewZoomTarget());
