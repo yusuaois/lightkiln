@@ -7,6 +7,8 @@
 // （执行器）：平灰的源图、只开颗粒、抖动关掉，格子够大（盒式平均的修正系数是 1）。L0 每个像素取整差 0.5 级以内，平均之后
 // 再取整，判据是差不超过 1 + [_eps] 级；另算「只取足迹左上角那一个 L0 像素」的参照，确认它与真参照差得开。
 // 每条打印一行 `GRAINREF|{json}`。
+//
+// 后一组：饱和度 −100 的照片加不加颗粒都是 R = G = B，颗粒的强弱和不减饱和度时的亮度一样。
 
 import 'dart:async';
 import 'dart:convert';
@@ -57,7 +59,7 @@ void main() {
   });
   tearDownAll(() => flat.dispose());
   setUp(() => debugDisableDither = true);
-  tearDown(() => debugDisableDither = false);
+  tearDown(() => debugDisableDither = debugDitherLastPass = false);
 
   Future<Uint8List> renderAt(int lod) async {
     final r = await DocRenderExecutor(shaders).render(
@@ -122,4 +124,97 @@ void main() {
       expect(first, isNull, reason: 'LOD $k 与 L0 足迹的平均差超过 ${(1 + _eps).toStringAsFixed(2)} 级：$first');
     });
   }
+
+  group('饱和度 −100：', () {
+    // 六条横带，每条 32 行，亮度从左到右 0–255：灰、很淡的暖灰（通道差 1–3 级）、红、绿、蓝、橙
+    late ui.Image bands;
+    const grain = GrainParams(amount: 50, size: 4);
+
+    setUpAll(() async {
+      final px = Uint8List(w * h * 4);
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          final d = 1 + x % 3;
+          final (r, g, b) = switch (y ~/ 32) {
+            0 => (x, x, x),
+            1 => (x, x < d ? 0 : x - d ~/ 2, x < d ? 0 : x - d),
+            2 => (x, 0, 0),
+            3 => (0, x, 0),
+            4 => (0, 0, x),
+            _ => (x, x ~/ 2, 0),
+          };
+          final i = (y * w + x) * 4;
+          px[i] = r;
+          px[i + 1] = g;
+          px[i + 2] = b;
+          px[i + 3] = 255;
+        }
+      }
+      bands = await _toImage(px, w, h);
+    });
+    tearDownAll(() => bands.dispose());
+
+    Future<Uint8List> render({required double saturation, GrainParams grain = GrainParams.neutral, int lod = 0}) async {
+      final r = await DocRenderExecutor(shaders).render(
+        DocRenderRequest(
+          document: EditDocument(source: info, develop: DevelopParams(saturation: saturation, grain: grain)),
+          purpose: DocPurpose.viewport,
+          source: CanonicalSource(bands, info),
+          outputLod: lod,
+        ),
+      );
+      try {
+        return await _bytes(r.image);
+      } finally {
+        r.dispose();
+      }
+    }
+
+    for (final withGrain in [true, false]) {
+      for (final dither in [true, false]) {
+        test('${withGrain ? '加颗粒' : '不加颗粒'}、抖动${dither ? '开' : '关'}：每个像素 R = G = B', () async {
+          debugDisableDither = !dither;
+          // 后面没有局部调整时调色不抖动：让它抖，和后面还有局部调整时一样
+          debugDitherLastPass = dither;
+          for (final lod in [0, 1, 2]) {
+            final out = await render(saturation: -100, grain: withGrain ? grain : GrainParams.neutral, lod: lod);
+            var tinted = 0;
+            for (var i = 0; i < out.length; i += 4) {
+              if (out[i] != out[i + 1] || out[i + 1] != out[i + 2]) tinted++;
+            }
+            expect(tinted, 0, reason: 'LOD $lod：${out.length ~/ 4} 个像素里三个通道不一样的');
+          }
+        });
+      }
+    }
+
+    test('颗粒的强弱和不减饱和度时的亮度一样', () async {
+      final color = await render(saturation: 0, grain: grain);
+      final mono = await render(saturation: -100, grain: grain);
+      final plain = await render(saturation: -100);
+
+      var tinted = 0, grained = 0, compared = 0, farthest = 0.0;
+      for (var i = 0; i < mono.length; i += 4) {
+        if (mono[i] != plain[i]) grained++;
+        if (i >= w * 32 * 4) continue; // 下面的只看灰的那一带
+        final (r, g, b) = (color[i], color[i + 1], color[i + 2]);
+        if (r != g) tinted++;
+        if ([r, g, b].any((v) => v == 0 || v == 255)) continue;
+        compared++;
+        final d = (mono[i] - (0.2126 * r + 0.7152 * g + 0.0722 * b)).abs();
+        if (d > farthest) farthest = d;
+      }
+      // ignore: avoid_print
+      print('GRAINREF|${jsonEncode({
+        'tinted': tinted,
+        'grained': grained,
+        'compared': compared,
+        'farthest': double.parse(farthest.toStringAsFixed(4)),
+      })}');
+      expect(tinted, greaterThan(w * 32 ~/ 4), reason: '不减饱和度时，颗粒在灰的地方应当是彩色的');
+      expect(grained, greaterThan(w * h ~/ 2), reason: '减到全灰之后应当还有颗粒');
+      expect(compared, greaterThan(w * 32 ~/ 2));
+      expect(farthest, lessThanOrEqualTo(1 + _eps));
+    });
+  });
 }

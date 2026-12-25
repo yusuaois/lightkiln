@@ -485,6 +485,10 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
         noise = sum / (fn * fn) * min(1.0, 1.346 * cellPx * fn / s);
     }
 
+    // 饱和度往下调时，颗粒的彩色部分跟着减，亮度部分不变：−100 时三个通道加同一个数，黑白照片的
+    // R = G = B 不被破坏。不小于 0 时不走这一步，结果一位不变
+    if (uSaturation < 0.0) noise = mix(vec3(luma(noise)), noise, 1.0 + uSaturation);
+
     // 强度 = amount × 影调强度比 × AMP × 色彩保护
     float amp = uGrainAmount * strRatio * AMP * uGrainColorPreserve;
     return clamp(c + noise * amp, 0.0, 1.0);
@@ -524,5 +528,8 @@ void main() {
     vec2 idx = floor(FlutterFragCoord().xy);
     disp = applyGrain(disp, idx + 0.5);
 
-    fragColor = vec4(quantize8Near(disp, src, idx), 1.0);
+    // 彩色变成灰的像素三个通道一起量化：按通道看「变了没有」，碰巧和原来一样的那个通道留了原值，就不是灰的了。
+    // 参照给 −1：离哪个值都远，没有通道会留原值
+    bool turnedGray = disp.r == disp.g && disp.g == disp.b && (src.r != src.g || src.g != src.b);
+    fragColor = vec4(quantize8Near(disp, turnedGray ? vec3(-1.0) : src, idx), 1.0);
 }
