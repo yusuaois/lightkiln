@@ -435,7 +435,8 @@ final class GeometryChain {
 
   /// 输出 LOD k 时整层统一使用的规范 LOD（避免 tile 间锐度接缝）
   ///
-  /// 取全图最大的局部放大倍数 s（输出像素 / C 像素），m = ⌊k − log₂ s⌋
+  /// 取全图最大的局部放大倍数 s（输出像素 / C 像素），m = ⌊k − log₂ s⌋。放大不到 [lodSlack] 倍的不为它多读
+  /// 一层：镜头校正总有一处放大一点，而多读一层，规范空间里要算的像素是四倍
   int canonicalLodFor(int outputLod) {
     var sMax = 0.0;
     const n = 4;
@@ -447,8 +448,12 @@ final class GeometryChain {
       }
     }
     if (sMax <= 0) return outputLod;
+    if (sMax > 1) sMax = math.max(1, sMax / lodSlack);
     return math.max(0, (outputLod - math.log(sMax) / math.ln2).floor());
   }
+
+  /// 见 [canonicalLodFor]：四分之一层
+  static final double lodSlack = math.pow(2, 0.25).toDouble();
 
   /// 几何需要插值：镜头、透视或拉直（90° 的整数倍和翻转在像素中心之间一一对应，整数裁剪框平移也是）
   bool get resamples =>

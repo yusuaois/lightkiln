@@ -3,7 +3,8 @@
 // 1. 每一段的 fwd ∘ inv、inv ∘ fwd 往返误差 ≤ 1e-6 px（64 种方向 / 翻转 / 拉直 / 裁剪组合
 //    × 4 种镜头 × 2 种透视，纯 Dart）；雅可比与数值差分一致；
 // 2. 镜头逆在胡子形畸变上不发散，超出单调区时返回 null；
-// 3. 裁剪框的平移取整到整像素。
+// 3. 几何放大一点点时不去读更细的一层；
+// 4. 裁剪框的平移取整到整像素。
 //
 // 以前还有一组「与旧渲染器对照」（lens_correct / perspective pass、applyCropTransform、整条旧管线），
 // 随旧管线删除（§3.5.17）；新管线的 geometry_warp 与这条链的对照在 warp_contract_test 和
@@ -262,6 +263,23 @@ void main() {
         }
       }
       expect(sawNull, isTrue);
+    });
+  });
+
+  group('读规范空间的哪一层', () {
+    GeometryChain chainOf(LensGeometry g) => GeometryChain.of(const SourceInfo(kW, kH), GeometryParams(lens: g));
+
+    test('放大不到四分之一层不加细，再大就细到够用', () {
+      // 只有 k1 时放大最多的是角上，√((1 + 3k1)(1 + k1)) 倍
+      for (final (k1, finer) in [(0.0, 0), (0.05, 0), (0.09, 0), (0.1, 1), (0.5, 1), (0.8, 2)]) {
+        final chain = chainOf(LensGeometry(k1: k1));
+        for (final k in [3, 4]) {
+          expect(chain.canonicalLodFor(k), k - finer, reason: 'k1 = $k1，输出第 $k 层');
+          // 要插值的再细一层，在每个输出像素里取 2×2 个点
+          expect(chain.warpSourceLodFor(k), chain.resamples ? k - finer - 1 : k, reason: 'k1 = $k1');
+        }
+        expect(chain.canonicalLodFor(0), 0, reason: '最细到第 0 层');
+      }
     });
   });
 
