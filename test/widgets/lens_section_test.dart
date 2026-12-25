@@ -23,6 +23,7 @@ import 'package:e4pix/services/lens/lensfun_xml.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/lens/lens_section.dart';
 import 'package:e4pix/widgets/develop/sections/shared.dart';
+import 'package:e4pix/widgets/develop/tracked_slider.dart';
 
 import '../helpers/translations.dart';
 
@@ -308,6 +309,14 @@ void main() {
     final tops = [for (final label in order) tester.getTopLeft(tile(label).first).dy];
     expect(tops, [...tops]..sort());
     expect(find.descendant(of: tile('K4'), matching: find.text('+2.5000')), findsOneWidget);
+
+    // 按着停一下再松开：圆点停在头上，数不能被夹成 0.5
+    final slider = find.descendant(of: tile('K4'), matching: find.byType(TrackedSlider));
+    final press = await tester.startGesture(tester.getCenter(slider));
+    await tester.pump(const Duration(milliseconds: 600));
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(lens().distortionK4, 2.5);
 
     final value = find.descendant(of: tile('缩放'), matching: find.text('1.120'));
     await tester.tap(value);

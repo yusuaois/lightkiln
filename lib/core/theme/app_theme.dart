@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
@@ -89,6 +90,11 @@ ThemeData appTheme(ColorScheme seedScheme) {
     // 滑块是中性的仪表：轨道 [AppColors.outline]，填充和拇指中性灰，不用强调色。控件高 24（和原来一样）；
     // 要更大触控区的行自己给（DevelopSliderTile）
     sliderTheme: SliderThemeData(
+      // 触屏上只认横着拖：滑块在能上下滚的面板里，按着它停一下再滚，不能改到数值
+      allowedInteraction: switch (defaultTargetPlatform) {
+        TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.fuchsia => SliderInteraction.slideOnly,
+        _ => SliderInteraction.tapAndSlide,
+      },
       trackHeight: 2.0,
       activeTrackColor: AppColors.instrumentFill,
       inactiveTrackColor: AppColors.outline,
