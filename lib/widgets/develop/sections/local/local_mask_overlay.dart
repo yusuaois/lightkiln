@@ -817,8 +817,10 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     );
 
     final radiusScreen = brush.radius / zoomScale * widget.imageDisplaySize.width;
-    final cursorAt = isBrush || isWand || isSubject ? _cursorScreen : null;
-    final tip = isBrush && cursorAt != null ? _tipAt(chain, cursorAt, brush, zoomScale) : null;
+    // 一笔还在画的时候光标、输入区域都留着，哪怕选中的已经不是画笔了（画到一半撤销掉了那一项）
+    final painting = isBrush || _stroke != null;
+    final cursorAt = painting ? _cursorScreen : null;
+    final tip = cursorAt == null ? null : _tipAt(chain, cursorAt, brush, zoomScale);
 
     final paint = CustomPaint(
       size: widget.imageDisplaySize,
@@ -905,10 +907,12 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
             child: paint,
           );
 
-    if (busy) {
-      content = Stack(
-        children: [
-          content,
+    // 一直包着：算完、开始算时 [content] 在树上的位置不变，正在画的一笔不会断
+    content = Stack(
+      fit: StackFit.passthrough,
+      children: [
+        content,
+        if (busy)
           const Positioned.fill(
             child: IgnorePointer(
               child: Center(
@@ -920,10 +924,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
               ),
             ),
           ),
-        ],
-      );
-    }
-    if (!isBrush) {
+      ],
+    );
+    if (!painting) {
       _resizing = false;
       return content;
     }

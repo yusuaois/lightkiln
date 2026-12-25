@@ -122,6 +122,15 @@ KeyEventResult? _handleZoomKey(WidgetRef ref, KeyEvent event) {
   return _zoom(ref, event, command);
 }
 
+/// Ctrl + Z 撤销、Ctrl + Shift + Z 重做；不是时返回 false。一笔正在画、正在拖滑块：算处理了、不做
+bool _handleUndoKey(WidgetRef ref, KeyEvent event) {
+  if (event is! KeyDownEvent || !_ctrlPressed || event.logicalKey != LogicalKeyboardKey.keyZ) return false;
+  if (ref.read(renderSchedulerProvider).interacting) return true;
+  final doc = ref.read(documentProvider.notifier);
+  HardwareKeyboard.instance.isShiftPressed ? doc.redo() : doc.undo();
+  return true;
+}
+
 /// 只在按下时做；按住不放来的重复算处理了、不做事
 KeyEventResult _zoom(WidgetRef ref, KeyEvent event, PreviewZoomCommand command) {
   final target = ref.read(previewZoomTargetProvider);
@@ -143,14 +152,7 @@ KeyEventResult handleDevelopKeyEvent(
   // 在文字框里打字：键都是文字框的（Ctrl + Z 撤销的是打的字）
   if (isTypingText()) return KeyEventResult.ignored;
 
-  // Ctrl+Z / Ctrl+Shift+Z
-  if (event is KeyDownEvent &&
-      _ctrlPressed &&
-      event.logicalKey == LogicalKeyboardKey.keyZ) {
-    final n = ref.read(documentProvider.notifier);
-    HardwareKeyboard.instance.isShiftPressed ? n.redo() : n.undo();
-    return KeyEventResult.handled;
-  }
+  if (_handleUndoKey(ref, event)) return KeyEventResult.handled;
 
   final zoom = _handleZoomKey(ref, event);
   if (zoom != null) return zoom;

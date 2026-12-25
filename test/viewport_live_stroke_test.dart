@@ -493,6 +493,42 @@ void main() {
     await h.expectShowsCurrent('⑥ 提交后');
   });
 
+  test('⑥ 补：涂抹中撤掉同一项里的上一笔：接着出，松手后 ≡ 提交后的文档；撤掉的是这一项：松手后画面 ≡ 撤销后的文档', () async {
+    final h = await harness();
+    final placed = placeInto(_local, _comp);
+    final zoom = zoomFor(h, doc, 0);
+    final older = placed.apply(doc, strokeCommitted(walk(17, zoom, id: 's_older')));
+    h.setDoc(older);
+    h.view(zoom);
+    await h.quiet(what: '打开');
+    final s = walk(18, zoom);
+    var p = h.notifier.liveStart(LiveBrushIntent(placed));
+    await paint(h, s, const [1, 10, 25], p, on: older, where: '⑥ 补 撤销之前');
+    h.setDoc(doc);
+    await h.liveFrame();
+    await paint(h, s, const [33, 60], p, on: doc, where: '⑥ 补 撤销之后');
+    final fin = strokeCommitted(s);
+    h.notifier.liveCommit(fin);
+    final committed = p.apply(doc, fin);
+    h.setDoc(committed);
+    await h.quiet(what: '提交');
+    await h.expectShowsCurrent('⑥ 补 提交后');
+
+    // 这一项整个没了：提交什么都改不了，预览区收到的是「没有提交」
+    final gone = committed.copyWith(locals: [for (final l in committed.locals) if (l.id != _local) l]);
+    p = h.notifier.liveStart(LiveBrushIntent(placed));
+    await paint(h, s, const [1, 10], p, where: '⑥ 补 去掉之前');
+    h.setDoc(gone);
+    for (final n in const [20, 40, 60]) {
+      h.notifier.liveUpdate(strokePrefix(s, n));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    h.notifier.liveCommit(fin);
+    h.notifier.liveCancelCommitted();
+    await h.quiet(what: '去掉之后');
+    await h.expectShowsCurrent('⑥ 补 去掉之后');
+  });
+
   test('⑦ 涂抹中视口变了：平移到别处、缩小到只剩基层，停稳之后按新的目标接着出', () async {
     final h = await harness();
     h.setDoc(doc);
