@@ -3094,6 +3094,7 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
     components: [LinearGradientComponent(id: comp, start: cs, end: ce)],
     effect: ParamsEffect(LocalParamValues(const {'exposure': 1.0})),
   )));
+  final maskBefore = c.read(maskOverlayVisibleProvider);
   c.read(maskOverlayVisibleProvider.notifier).set(true);
   c.read(selectedLocalIdProvider.notifier).set(id);
   await frames(4);
@@ -3245,6 +3246,7 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
   // 复原：删掉这个局部调整
   docs.apply((d) => d.removeLocal(id));
   _disarmTool(toolBefore);
+  c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
   await sleep(300);
   return {
     'zoom': name, 'events': n, 'gradientHalfLocalPx': _r(half / zoomNow), 'maskImages': strips.length, 'maskUpdatesPerSec': _r(strips.length / 1.5),
