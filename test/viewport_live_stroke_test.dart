@@ -3734,6 +3734,90 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
+    for (final fails in [false, true]) {
+      test('H② 修复，平滑的一笔（点从采样器来）：出过一次结果之后松手，补的点和提交紧挨着，留着的笔迹到指针那里'
+          '${fails ? '；晋升出错时换上的整笔的笔迹也到' : ''}', () async {
+        final h = await harness();
+        h.setDoc(docR);
+        final zoom = zoomFor(h, docR, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        final intent = healIntent(const Vec2(-30, 35));
+        h.notifier.liveArm(intent);
+        await h.quiet(what: '备会话');
+        final p = h.notifier.liveStart(intent);
+        final path = walk(88, zoom, id: 's_h_smooth');
+        final k = _w / _display.width;
+        final sampler = StrokeInputSampler(
+          toCanonical: (d) => Vec2(d.dx * k, d.dy * k),
+          smoother: StrokeSmoother.of(0.5, zoom),
+        );
+        void hand() => h.notifier.liveUpdate(
+          path.copyWith(points: sampler.points),
+          display: sampler.displayOffsets,
+          displayWidth: 2 * path.radius / k,
+        );
+        late Offset at;
+        void move(int i) {
+          at = Offset(path.points[i].x / k, path.points[i].y / k);
+          final t = Duration(milliseconds: 1000 + 8 * i);
+          const pen = PointerDeviceKind.stylus;
+          sampler.add(
+            i == 0
+                ? PointerDownEvent(kind: pen, position: at, timeStamp: t, pressure: 0.5, pressureMin: 0, pressureMax: 1)
+                : PointerMoveEvent(kind: pen, position: at, timeStamp: t, pressure: 0.5, pressureMin: 0, pressureMax: 1),
+          );
+          hand();
+        }
+
+        for (var i = 0; i < 6; i++) {
+          move(i);
+        }
+        await h.liveFrame();
+        await h.expectLiveShows(p.apply(docR, path.copyWith(points: sampler.points)), 'H② 平滑 前 6 个点');
+        final gates = gateUpdates();
+        for (var i = 6; i < 30; i++) {
+          move(i);
+        }
+        await pumpUntil(() => gates.isNotEmpty, '第二次更新开始');
+        expect((h.state.liveTraces.single.points.last - at).distance, greaterThan(1 / zoom), reason: '涂抹中到笔尖');
+
+        // 抬起：补一个点、交上去、提交，中间没有一帧
+        expect(sampler.finish(const Duration(milliseconds: 1500)), isTrue);
+        hand();
+        final fin = path.copyWith(points: sampler.toStrokePoints());
+        final committed = p.apply(docR, fin);
+        final promoted = h.notifier.debugLastPromotionMs;
+        h.notifier.liveCommit(fin);
+        final kept = h.state.liveTraces.single;
+        expect(kept.from, 5);
+        expect(kept.points, hasLength(31));
+        expect(kept.points.last, offsetMoreOrLessEquals(at, epsilon: 1e-4));
+        if (fails) {
+          LiveSession.debugBeforeRender = () async => throw StateError('测试：晋升出错');
+          for (final c in gates) {
+            if (!c.isCompleted) c.complete();
+          }
+          await pumpUntil(() => h.state.liveTraces.any((t) => t.from == 0), '换成整笔的笔迹');
+          expect(h.state.liveTraces.single.points, hasLength(31));
+          expect(h.state.liveTraces.single.points.last, offsetMoreOrLessEquals(at, epsilon: 1e-4));
+          expect(h.notifier.debugLastPromotionMs, promoted);
+          LiveSession.debugBeforeRender = null;
+          h.setDoc(committed);
+        } else {
+          h.setDoc(committed);
+          LiveSession.debugBeforeRender = null;
+          for (final c in gates) {
+            if (!c.isCompleted) c.complete();
+          }
+          await pumpUntil(() => h.notifier.debugLastPromotionMs != promoted, '照常晋升');
+        }
+        await h.quiet(what: '提交');
+        expect(h.state.liveTraces, isEmpty);
+        await h.expectLiveShows(committed, 'H② 平滑 提交后');
+      }, timeout: const Timeout(Duration(minutes: 3)));
+    }
+
     test('H⑤ 修复，涂抹中视口变了：平移到别处、缩小到只剩基层，停稳之后按新的目标接着出（先是整笔的笔迹）', () async {
       final h = await harness();
       h.setDoc(docR);

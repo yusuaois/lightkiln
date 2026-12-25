@@ -27,6 +27,7 @@ import 'package:e4pix/retouch/retouch_section.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/app/stylus_mode_guard.dart';
 import 'package:e4pix/widgets/develop/sections/local/history_restore_section.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_controls.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
@@ -106,7 +107,7 @@ void main() {
       ),
     );
 
-    Future<void> open(WidgetTester tester, _Brush brush, {DocumentGeometry? geometry}) async {
+    Future<void> open(WidgetTester tester, _Brush brush, {DocumentGeometry? geometry, bool guard = false}) async {
       await tester.runAsync(() async {
         final path = p.join(dir.path, 'a.jpg');
         File(path).writeAsBytesSync([0, 1, 2, 3]);
@@ -136,8 +137,9 @@ void main() {
           c.read(retouchToolProvider.notifier).setSource(const Vec2(600, 120));
         case _Brush.spotHeal:
       }
+      Widget wrap(Widget overlay) => guard ? StylusModeGuard(child: overlay) : overlay;
       await tester.pumpWidget(
-        host(switch (brush) {
+        host(wrap(switch (brush) {
           _Brush.local => const LocalMaskOverlay(imageDisplaySize: _size),
           _Brush.restore => LocalMaskOverlay(
             imageDisplaySize: _size,
@@ -146,7 +148,7 @@ void main() {
           ),
           _Brush.clone => const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.clone),
           _Brush.spotHeal => const RetouchOverlay(imageDisplaySize: _size, tool: RetouchToolKind.spotHeal),
-        }),
+        })),
       );
       await tester.pump();
     }
@@ -247,6 +249,34 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       });
     }
+
+    testWidgets('启动后的第一笔就用存下来的强度', (tester) async {
+      SharedPreferences.setMockInitialValues({'sidecar_enabled': false, 'stroke_smoothing': 0.5});
+      await open(tester, _Brush.local, guard: true);
+      const mouse = PointerDeviceKind.mouse;
+      final end = await drag(tester, line(8), kind: mouse);
+      await up(tester, end, kind: mouse);
+      expect(strokes().single.points, hasLength(9));
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('同样的位置，画得慢的笔尖离指针更近', (tester) async {
+      await open(tester, _Brush.local);
+      await strength(0.5);
+      // 走得短，两笔都没有碰到落后的上限
+      final path = line(8, step: const Offset(2, 0));
+      Future<double> lag(int stepMs) async {
+        final end = await drag(tester, path, stepMs: stepMs);
+        final d = (vp.strokes.last.displays.last!.last - end).distance;
+        await up(tester, end);
+        return d;
+      }
+
+      final fast = await lag(8), slow = await lag(40);
+      expect(fast, inExclusiveRange(9, 13));
+      expect(slow, inExclusiveRange(4, 7));
+      await tester.pump(const Duration(seconds: 1));
+    });
 
     testWidgets('画到一半改强度：这一笔不变，下一笔才变', (tester) async {
       await open(tester, _Brush.local);
