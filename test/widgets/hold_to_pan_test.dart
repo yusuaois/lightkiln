@@ -1,4 +1,4 @@
-// 按着空格、按着鼠标中键拖动：平移画面，画面上的东西不接
+// 按着空格、按着鼠标的中键或右键拖动：平移画面，画面上的东西不接
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
@@ -52,10 +52,11 @@ void main() {
   Offset at(DevelopHarness h) => Offset(h.transform.getTranslation().x, h.transform.getTranslation().y);
   EditDocument doc(DevelopHarness h) => h.c.read(documentProvider).doc!;
 
-  /// 慢慢拖 [_delta]（停住再抬起，没有惯性）；[midway] 在拖到一半时做
+  /// 慢慢拖 [by]（停住再抬起，没有惯性）；[midway] 在拖到一半时做
   Future<void> drag(
     DevelopHarness h,
     Offset from, {
+    Offset by = _delta,
     PointerDeviceKind kind = PointerDeviceKind.mouse,
     int buttons = kPrimaryButton,
     Future<void> Function()? midway,
@@ -63,7 +64,7 @@ void main() {
     final g = await h.tester.startGesture(from, kind: kind, buttons: buttons);
     await h.tester.pump(const Duration(milliseconds: 16));
     for (var i = 1; i <= 8; i++) {
-      await g.moveBy(_delta / 8, timeStamp: Duration(milliseconds: 16 * i));
+      await g.moveBy(by / 8, timeStamp: Duration(milliseconds: 16 * i));
       await h.tester.pump(const Duration(milliseconds: 16));
       if (i == 4) await midway?.call();
     }
@@ -183,16 +184,42 @@ void main() {
 
   for (final (name, tool, components) in [
     ('画笔在手', DevelopTool.local, <MaskComponent>[brush]),
+    ('渐变手柄', DevelopTool.local, <MaskComponent>[gradient]),
     ('没有工具', DevelopTool.light, <MaskComponent>[]),
   ]) {
-    testWidgets('中键拖动是平移：$name', (tester) async {
+    testWidgets('中键、右键拖动是平移：$name', (tester) async {
       final h = await start(tester, tool, components: components);
-      final before = doc(h), t = at(h);
-      await drag(h, h.rect.center, buttons: kMiddleMouseButton);
-      expect((at(h) - t - _delta).distance, lessThan(1));
+      final before = doc(h);
+      for (final (buttons, by) in [(kMiddleMouseButton, _delta), (kSecondaryMouseButton, -_delta)]) {
+        final t = at(h);
+        await drag(h, h.rect.center, by: by, buttons: buttons);
+        expect((at(h) - t - by).distance, lessThan(1));
+      }
       expect(identical(doc(h), before), isTrue);
     });
   }
+
+  testWidgets('右键拖到一半按下 Alt：接着平移。按着 Alt 的右键是改画笔大小，画面不动', (tester) async {
+    final h = await start(tester, DevelopTool.local, components: [brush]);
+    double radius() => h.c.read(brushSettingsProvider).radius;
+    final before = doc(h), t = at(h), r = radius();
+    await drag(
+      h,
+      h.rect.center,
+      buttons: kSecondaryMouseButton,
+      midway: () => tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft),
+    );
+    expect((at(h) - t - _delta).distance, lessThan(1));
+    expect(radius(), r);
+
+    final t2 = at(h);
+    await drag(h, h.rect.center, buttons: kSecondaryMouseButton);
+    expect(at(h), t2);
+    expect(radius(), lessThan(r));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    expect(identical(doc(h), before), isTrue);
+    await h.finish();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   /// 触摸板双指滑动 [_delta]
   Future<void> swipe(DevelopHarness h, {bool end = true}) async {
@@ -246,11 +273,13 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('笔的第二个侧键（和中键是同一位）不算中键', (tester) async {
+  testWidgets('笔的两个侧键（和右键、中键是同样的位）不算右键、中键', (tester) async {
     final h = await start(tester, DevelopTool.local, components: [brush]);
     final t = at(h);
-    await drag(h, h.rect.center, kind: PointerDeviceKind.stylus, buttons: kPrimaryButton | kMiddleMouseButton);
-    await drag(h, h.rect.center, kind: PointerDeviceKind.stylus, buttons: kMiddleMouseButton);
+    for (final button in [kPrimaryStylusButton, kSecondaryStylusButton]) {
+      await drag(h, h.rect.center, kind: PointerDeviceKind.stylus, buttons: kStylusContact | button);
+      await drag(h, h.rect.center, kind: PointerDeviceKind.stylus, buttons: button);
+    }
     expect(at(h), t);
     await h.finish();
   });

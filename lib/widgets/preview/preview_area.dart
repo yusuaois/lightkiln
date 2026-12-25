@@ -964,17 +964,19 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     setState(() {});
   }
 
-  // ── 按着键（空格）或者用鼠标中键平移 ──
+  // ── 按着键（空格）或者用鼠标的中键、右键平移 ──
   //
   // 平移走 InteractiveViewer 自己的（它的识别器不筛鼠标键），这里只是让 panEnabled 为真、让画面上的东西不接
 
   /// 这样落下的指针：到抬起为止都是平移，中途松开键也不停
   final _panPointers = <int>{};
 
-  /// 笔的第二个侧键也是中键的那一位：只认鼠标
-  bool _startsPan(PointerDownEvent e) =>
-      widget.zoomEnabled &&
-      (ref.read(previewPanHoldProvider) || (e.kind == PointerDeviceKind.mouse && e.buttons == kMiddleMouseButton));
+  bool _startsPan(PointerDownEvent e) => widget.zoomEnabled && (ref.read(previewPanHoldProvider) || _isPanButton(e));
+
+  /// 笔的两个侧键和右键、中键是同样的位：只认鼠标。Alt + 右键拖是改画笔（[BrushResizeRegion]）
+  bool _isPanButton(PointerDownEvent e) =>
+      e.kind == PointerDeviceKind.mouse &&
+      (e.buttons == kMiddleMouseButton || e.buttons == kSecondaryMouseButton && !ref.read(altHeldProvider));
 
   void _onPointerDown(PointerDownEvent e) {
     _onPointerAt(e);
