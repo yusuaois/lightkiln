@@ -13,7 +13,7 @@ class DevelopSliderTile extends StatelessWidget {
   final ValueChanged<double> onChanged;
   final String suffix;
   final int fractionDigits;
-  final double? resetValue; // 若提供，双击重置到此值且使用该值作为"中性"判断
+  final double? resetValue; // 双击数值回到此值，数值等于它时变灰。双向的不给是 0，单向的不给就没有
   final EdgeInsets? padding;
 
   const DevelopSliderTile({
@@ -31,15 +31,14 @@ class DevelopSliderTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final neutralValue =
-        resetValue ?? (min < 0 && max > 0 ? 0.0 : (min + max) / 2);
-    final isNeutral = (value - neutralValue).abs() < kParamEpsilon;
+    final neutralValue = resetValue ?? (min < 0 && max > 0 ? 0.0 : null);
+    final isNeutral = neutralValue != null && (value - neutralValue).abs() < kParamEpsilon;
     final display = value.toStringAsFixed(fractionDigits);
     // 只有双向的参数（中性点在两端之间）带「+」
     final sign = value > 0 && min < 0 ? '+' : '';
     final span = max - min;
-    // 填充的起点：给了 resetValue 用它；双向的参数从 0；单向的从最小值那一端（双击仍回到 neutralValue）
-    final fillFrom = resetValue ?? (min < 0 && max > 0 ? 0.0 : min);
+    // 填充的起点：中性点在两端之间就从它起，否则从最小值那一端
+    final fillFrom = neutralValue != null && neutralValue < max ? neutralValue : min;
     final neutralAt = span > 0 ? ((fillFrom - min) / span).clamp(0.0, 1.0) : 0.0;
     final hit = AppSpacing.hitFor(Theme.of(context).platform);
 
@@ -90,7 +89,7 @@ class DevelopSliderTile extends StatelessWidget {
                     ),
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onDoubleTap: () => onChanged(neutralValue),
+                      onDoubleTap: neutralValue == null ? null : () => onChanged(neutralValue),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(minWidth: 56),
                         child: Padding(

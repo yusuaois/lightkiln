@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/theme/app_theme.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/thumbnail_renderer.dart';
 import 'package:e4pix/screens/develop_screen.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
@@ -43,6 +44,12 @@ class _NoRender extends ViewportRenderNotifier {
 class _NoCamera extends CameraNotifier {
   @override
   CameraState build() => const CameraState();
+}
+
+/// 不听换图、换 shader（真的那个在容器释放时还要读自己的状态）
+class _Thumbnails extends ThumbnailRenderer {
+  @override
+  ThumbnailRenderState build() => const ThumbnailRenderState();
 }
 
 class DevelopHarness {
@@ -106,6 +113,7 @@ class DevelopHarness {
         ),
         viewportRenderProvider.overrideWith(viewport),
         cameraNotifierProvider.overrideWith(_NoCamera.new),
+        thumbnailRendererProvider.overrideWith(_Thumbnails.new),
         shaderRegistryProvider.overrideWith((ref) async => ShaderRegistry.of(const {})),
       ],
     );

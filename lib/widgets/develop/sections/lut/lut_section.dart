@@ -246,6 +246,7 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
       value: widget.intensity * 100,
       min: 0,
       max: 100,
+      resetValue: 100,
       suffix: '%',
       onChanged: (v) => _onIntensityChanged(v / 100),
     );

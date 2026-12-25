@@ -26,6 +26,7 @@ class WhiteBalanceColorSection extends StatelessWidget {
             value: p.temperature.toDouble(),
             min: 2000,
             max: 12000,
+            resetValue: 5500,
             onChanged: (v) => onChanged(p.copyWith(temperature: v.round())),
             suffix: ' K',
           ),

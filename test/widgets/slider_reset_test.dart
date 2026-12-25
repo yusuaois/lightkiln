@@ -1,0 +1,117 @@
+// 双击数值复位：回到默认值；说不上默认值的不做事
+import 'package:e4pix/core/models/v1_document_interop.dart';
+import 'package:e4pix/core/theme/neutral_slider.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/shared.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/develop_harness.dart';
+
+void main() {
+  /// 双击 [tile] 里的数值
+  Future<void> doubleTapValue(WidgetTester tester, Finder tile) async {
+    final value = find.descendant(of: tile, matching: find.byType(Text)).last;
+    await tester.tap(value);
+    await tester.pump(kDoubleTapMinTime);
+    await tester.tap(value);
+    await tester.pump(kDoubleTapTimeout);
+  }
+
+  Finder tile(String label) => find.byWidgetPredicate((w) => w is DevelopSliderTile && w.label == label);
+
+  /// 填充从轨道的哪里起（0 = 最左）
+  double fillFrom(WidgetTester tester, Finder tile) =>
+      (tester.widget<SliderTheme>(find.descendant(of: tile, matching: find.byType(SliderTheme))).data.trackShape!
+              as NeutralTrackShape)
+          .neutral;
+
+  testWidgets('通用滑块', (tester) async {
+    for (final (min, max, reset, to, from) in const [
+      (-5.0, 5.0, null, 0.0, 0.5),
+      (0.0, 100.0, null, null, 0.0),
+      (20.0, 200.0, null, null, 0.0),
+      (0.0, 100.0, 0.0, 0.0, 0.0),
+      (0.0, 100.0, 100.0, 100.0, 0.0),
+      (2000.0, 12000.0, 5500.0, 5500.0, 0.35),
+      (0.5, 3.0, 1.0, 1.0, 0.2),
+    ]) {
+      final why = '$min–$max，resetValue $reset';
+      double? got;
+      final start = min + (max - min) / 2;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: DevelopSliderTile(
+                label: 'x',
+                value: start,
+                min: min,
+                max: max,
+                resetValue: reset,
+                onChanged: (v) => got = v,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(fillFrom(tester, tile('x')), closeTo(from, 1e-9), reason: why);
+      await doubleTapValue(tester, tile('x'));
+      expect(got, to, reason: why);
+    }
+  });
+
+  testWidgets('色温回 5500，曝光回 0', (tester) async {
+    final h = await DevelopHarness.pump(tester);
+    h.c.read(documentProvider.notifier).applyV1Global(
+      (p) => p.copyWith(temperature: 8000, exposure: 2),
+      labelKeys: const ['x'],
+    );
+    await h.settle();
+    await doubleTapValue(tester, tile('exposure'));
+    await h.settle();
+    expect(h.c.read(documentProvider).doc!.develop.exposure, 0);
+
+    h.c.read(developToolProvider.notifier).set(DevelopTool.color);
+    await h.settle();
+    await doubleTapValue(tester, tile('whiteBalance'));
+    await h.settle();
+    expect(h.c.read(documentProvider).doc!.v1Global.temperature, 5500);
+  });
+
+  testWidgets('LUT 强度回 100 %，填充从左端起', (tester) async {
+    final h = await DevelopHarness.pump(tester);
+    h.c.read(documentProvider.notifier).apply(
+      (d) => d.copyWith(
+        develop: d.develop.copyWith(lutNameA: 'a', lutIntensityA: 0.3, lutNameB: 'b', lutIntensityB: 0.6),
+      ),
+      labelKeys: const ['LUT'],
+    );
+    h.c.read(developToolProvider.notifier).set(DevelopTool.lut);
+    await h.settle();
+    expect(tile('intensity'), findsNWidgets(2));
+    for (final slot in [0, 1]) {
+      expect(fillFrom(tester, tile('intensity').at(slot)), 0);
+      await doubleTapValue(tester, tile('intensity').at(slot));
+    }
+    await h.settle();
+    final develop = h.c.read(documentProvider).doc!.develop;
+    expect((develop.lutIntensityA, develop.lutIntensityB), (1.0, 1.0));
+  });
+
+  testWidgets('修饰画笔的大小、硬度：双击不动', (tester) async {
+    final h = await DevelopHarness.pump(tester);
+    h.c.read(developToolProvider.notifier).set(DevelopTool.spotRemove);
+    await h.settle();
+    RetouchBrush brush() => h.c.read(retouchToolProvider).brushOf(RetouchToolKind.clone);
+    final before = brush();
+    final sliders = find.byType(DevelopSliderTile);
+    await doubleTapValue(tester, sliders.at(0));
+    await doubleTapValue(tester, sliders.at(1));
+    await h.settle();
+    expect((brush().radius, brush().hardness), (before.radius, before.hardness));
+  });
+}
