@@ -15,7 +15,6 @@ import '../providers.dart';
 class ExportQueueNotifier extends Notifier<List<ExportJob>> {
   bool _running = false;
   final Set<String> _cancelled = {};
-  final Set<String> _usedNames = {}; // 跨队列文件名去重
 
   @override
   List<ExportJob> build() => const [];
@@ -175,7 +174,6 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         outputDir: cfg.outputDir,
         filenameTemplate: cfg.filenameTemplate,
         seq: job.seq,
-        usedNames: _usedNames,
         format: cfg.format,
         shaders: shaders,
         document: job.document,

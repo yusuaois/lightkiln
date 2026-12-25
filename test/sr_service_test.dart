@@ -243,7 +243,6 @@ void main() {
         outputDir: tmp.path,
         filenameTemplate: 'out_$behavior',
         seq: 0,
-        usedNames: {},
         format: ExportFormat.png,
         shaders: shaders,
         document: EditDocument(source: SourceInfo(behavior, 2), output: const OutputParams(srEnabled: true)),

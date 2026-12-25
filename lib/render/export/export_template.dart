@@ -93,29 +93,4 @@ class ExportTemplate {
     return dot <= 0 ? filename : filename.substring(0, dot);
   }
 
-  /// 在批量导出中保证文件名唯一
-  ///
-  /// [base] 是模板生成的名字（不含扩展名），[extension] 不含点
-  /// [used] 累积已占用的完整文件名（含扩展名，小写）；本函数会写入
-  /// 撞名时追加 _1 / _2 …
-  static String ensureUnique({
-    required String base,
-    required String extension,
-    required Set<String> used,
-  }) {
-    String candidate = '$base.$extension';
-    if (!used.contains(candidate.toLowerCase())) {
-      used.add(candidate.toLowerCase());
-      return candidate;
-    }
-    int n = 1;
-    while (true) {
-      candidate = '${base}_$n.$extension';
-      if (!used.contains(candidate.toLowerCase())) {
-        used.add(candidate.toLowerCase());
-        return candidate;
-      }
-      n++;
-    }
-  }
 }

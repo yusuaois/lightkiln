@@ -292,6 +292,15 @@ void main() {
     });
   });
 
+  test('导出预设：文件夹里已经有一份时加序号，原来的不变', () async {
+    final first = await saveExportedPreset(docs.path, _xmp('1'));
+    final second = await saveExportedPreset(docs.path, _xmp('2'));
+    expect(p.basename(first.path), 'e4pix_preset.xmp');
+    expect(p.basename(second.path), 'e4pix_preset_1.xmp');
+    expect(first.readAsStringSync(), _xmp('1'));
+    expect(second.readAsStringSync(), _xmp('2'));
+  });
+
   group('重名', () {
     test('保存成已有的名字：文件和列表都不变', () async {
       write('My Look', _xmp('+0.50'));

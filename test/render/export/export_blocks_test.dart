@@ -465,7 +465,6 @@ void main() {
       outputDir: tmp.path,
       filenameTemplate: name,
       seq: 0,
-      usedNames: {},
       format: format,
       shaders: shaders,
       document: doc,

@@ -13,6 +13,7 @@ import '../shared.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
+import '../../../../persistence/new_file.dart';
 import '../../../../services/export/xmp_export.dart';
 import '../../../../services/export/xmp_import.dart';
 import '../../../../state/providers.dart';
@@ -527,6 +528,15 @@ Future<void> showPresetOptions(
   }
 }
 
+/// 导出的预设写进 [dir]，回真正用上的文件
+@visibleForTesting
+Future<File> saveExportedPreset(String dir, String xmp) => NewFile.create(
+  dir: dir,
+  base: 'e4pix_preset',
+  extension: 'xmp',
+  write: (file) => file.writeAsString(xmp),
+);
+
 bool _exportingXmp = false;
 Future<void> exportXmpPreset(BuildContext ctx, WidgetRef ref) async {
   if (_exportingXmp) return;
@@ -539,8 +549,7 @@ Future<void> exportXmpPreset(BuildContext ctx, WidgetRef ref) async {
       dialogTitle: tr("exportPreset"),
     );
     if (dir == null) return;
-    final file = File('$dir/e4pix_preset.xmp');
-    await file.writeAsString(xmp);
+    final file = await saveExportedPreset(dir, xmp);
     if (ctx.mounted) {
       ScaffoldMessenger.of(ctx).showSnackBar(
         SnackBar(

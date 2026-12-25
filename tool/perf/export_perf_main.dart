@@ -201,7 +201,6 @@ Future<void> probe() async {
                 outputDir: outDir.path,
                 filenameTemplate: 'out_${label}_$i',
                 seq: 0,
-                usedNames: {},
                 format: format,
                 shaders: shaders,
                 document: doc,

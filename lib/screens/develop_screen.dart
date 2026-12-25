@@ -8,7 +8,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image/image.dart' as img_pkg;
 import 'package:path/path.dart' as p;
 
 import '../core/document/document.dart';
@@ -26,6 +25,7 @@ import '../native/raw_bridge.dart';
 import '../render/graph/shader_registry.dart';
 import '../render/raw_to_ui_image.dart';
 import '../services/hdr/hdr_isolate.dart';
+import '../services/hdr/hdr_result.dart';
 import '../services/image/image_loader.dart';
 import '../services/debug/debug_log_service.dart';
 import '../services/export/sidecar_service.dart';
@@ -1237,48 +1237,13 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
       // 阶段 3：保存（kProgressSaveStart~100%）
       updateProgress(kProgressSaveStart, tr('hdrMergeSaving'));
-      final srcDir = p.dirname(paths.first);
-      final srcName = p.basenameWithoutExtension(paths.first);
-      final usePng = RawFormats.isLossless(paths.first);
-      final outPath = p.join(
-        srcDir,
-        '${srcName}_HDR${usePng ? '.png' : '.jpg'}',
+      final saved = await saveHdrResult(
+        firstSource: paths.first,
+        rgba: result,
+        width: w,
+        height: h,
       );
-
-      final completer = Completer<ui.Image>();
-      ui.decodeImageFromPixels(
-        result,
-        w,
-        h,
-        ui.PixelFormat.rgba8888,
-        completer.complete,
-      );
-      final mergedImage = await completer.future;
-
-      if (usePng) {
-        final pngData = await mergedImage.toByteData(
-          format: ui.ImageByteFormat.png,
-        );
-        if (pngData != null) {
-          await File(outPath).writeAsBytes(pngData.buffer.asUint8List());
-        }
-      } else {
-        final rawBytes = await mergedImage.toByteData(
-          format: ui.ImageByteFormat.rawRgba,
-        );
-        if (rawBytes != null) {
-          final img = img_pkg.Image.fromBytes(
-            width: w,
-            height: h,
-            bytes: rawBytes.buffer,
-            format: img_pkg.Format.uint8,
-            numChannels: 4,
-          );
-          final jpgBytes = img_pkg.encodeJpg(img, quality: 95);
-          await File(outPath).writeAsBytes(jpgBytes);
-        }
-      }
-      mergedImage.dispose();
+      final outPath = saved.path;
       debugPrint('[HDR] Saved: $outPath');
 
       updateProgress(1.0, tr('hdrMergeComplete'));

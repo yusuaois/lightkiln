@@ -401,7 +401,6 @@ void main() {
       outputDir: dir.path,
       filenameTemplate: 'out',
       seq: 0,
-      usedNames: {},
       format: ExportFormat.png,
       shaders: shaders,
       document: null,

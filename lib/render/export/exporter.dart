@@ -28,6 +28,7 @@ import '../source_pixels.dart';
 import '../tiles/tile_id.dart';
 import 'exif_writer.dart';
 import 'export_pixels.dart';
+import '../../persistence/new_file.dart';
 import 'export_template.dart';
 import 'png_encoder.dart';
 import 'watermark_exporter.dart';
@@ -109,7 +110,6 @@ class Exporter {
     required String outputDir,
     required String filenameTemplate,
     required int seq,
-    required Set<String> usedNames,
     required ExportFormat format,
     required ShaderRegistry shaders,
     required EditDocument? document,
@@ -204,7 +204,6 @@ class Exporter {
       outputDir: outputDir,
       filenameTemplate: filenameTemplate,
       seq: seq,
-      usedNames: usedNames,
       format: format,
       metadata: metadata,
       jpegQuality: jpegQuality,
@@ -303,7 +302,6 @@ class Exporter {
     required String outputDir,
     required String filenameTemplate,
     required int seq,
-    required Set<String> usedNames,
     required ExportFormat format,
     required RawMetadata metadata,
     required int jpegQuality,
@@ -367,7 +365,7 @@ class Exporter {
       outputStages.add('encode:${format.extension}');
       onStages(outputStages);
 
-      // 文件名：模板 + metadata + 去重
+      // 文件名：模板 + metadata
       final base = ExportTemplate.apply(
         template: filenameTemplate,
         originalName: ExportTemplate.stripExtension(p.basename(inputPath)),
@@ -376,12 +374,6 @@ class Exporter {
         outWidth: current.width,
         outHeight: current.height,
       );
-      final filename = ExportTemplate.ensureUnique(
-        base: base,
-        extension: format.extension,
-        used: usedNames,
-      );
-      final outputPath = p.join(outputDir, filename);
 
       final writeMeta =
           !(watermarkConfig?.enabled ?? false) &&
@@ -399,8 +391,12 @@ class Exporter {
       _checkCancel(isCancelled); // 编码后检查点（写文件前）
 
       onProgress?.call(0.95, tr('writingFile'));
-      final file = File(outputPath);
-      await file.writeAsBytes(bytes);
+      final file = await NewFile.create(
+        dir: outputDir,
+        base: base,
+        extension: format.extension,
+        write: (file) => file.writeAsBytes(bytes),
+      );
       onProgress?.call(1.0, tr('completed'));
       return file;
     } finally {

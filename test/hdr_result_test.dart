@@ -1,0 +1,60 @@
+// HDR 合成的结果存在第一张源图旁边：不盖已有的图，也不接上以前那张的编辑
+
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
+
+import 'package:e4pix/services/hdr/hdr_result.dart';
+
+void main() {
+  late Directory dir;
+  setUp(() => dir = Directory.systemTemp.createTempSync('e4pix_hdr_result_'));
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  const w = 32, h = 16;
+  final rgba = Uint8List.fromList([for (var i = 0; i < w * h; i++) ...[200, 100, 50, 255]]);
+
+  Future<File> save(String source, {Uint8List? pixels}) => saveHdrResult(
+    firstSource: p.join(dir.path, source),
+    rgba: pixels ?? rgba,
+    width: w,
+    height: h,
+  );
+  File at(String name) => File(p.join(dir.path, name));
+  List<String> names() => [for (final e in dir.listSync()) p.basename(e.path)]..sort();
+
+  test('存成 <名字>_HDR.jpg；已经有了就加序号，原来的不变', () async {
+    final first = await save('X.jpg');
+    expect(p.basename(first.path), 'X_HDR.jpg');
+    final image = img.decodeJpg(first.readAsBytesSync())!;
+    expect((image.width, image.height), (w, h));
+    final pixel = image.getPixel(5, 5);
+    expect((pixel.r - 200).abs() + (pixel.g - 100).abs() + (pixel.b - 50).abs(), lessThan(8));
+
+    at('X_HDR.jpg').writeAsStringSync('old');
+    expect(p.basename((await save('X.jpg')).path), 'X_HDR_1.jpg');
+    expect(at('X_HDR.jpg').readAsStringSync(), 'old');
+  });
+
+  test('图不在、它的编辑文件还在：也加序号', () async {
+    at('X_HDR.jpg.e4pix.json').writeAsStringSync('{}');
+    expect(p.basename((await save('X.jpg')).path), 'X_HDR_1.jpg');
+    expect(at('X_HDR.jpg').existsSync(), isFalse);
+  });
+
+  test('源图是无损格式：存 PNG，像素不变', () async {
+    final file = await save('X.png');
+    expect(p.basename(file.path), 'X_HDR.png');
+    expect(img.decodePng(file.readAsBytesSync())!.getBytes(order: img.ChannelOrder.rgba), rgba);
+  });
+
+  for (final source in ['X.jpg', 'X.png']) {
+    test('编码失败：抛错，不留文件（$source）', () async {
+      await expectLater(save(source, pixels: Uint8List(16)), throwsA(anything));
+      expect(names(), isEmpty);
+    });
+  }
+}
