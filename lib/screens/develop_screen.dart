@@ -154,6 +154,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       );
       final ok = await LensfunUpdateService.downloadAndExtract(latestSha);
       if (ok) {
+        LensfunDatabase.instance.invalidate();
         debugPrint('[LensfunDB] Startup check: updated to $latestSha');
       } else {
         debugPrint('[LensfunDB] Startup check: download failed');
@@ -514,9 +515,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     ref.listen(imageNotifierProvider, (prev, next) {
       final prevPath = prev?.value?.path;
       final nextPath = next.value?.path;
-      if (next.value != null && prev?.value == null) {
-        LensfunDatabase.instance.ensureLoaded();
-      }
       if (prevPath != null && nextPath != null && prevPath != nextPath) {
         exitCurrentTool(ref);
       }

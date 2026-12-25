@@ -20,6 +20,13 @@ class LensSection extends ConsumerStatefulWidget {
 class _LensSectionState extends ConsumerState<LensSection> {
   bool _detecting = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // 读镜头库要等一会儿：打开这一页就先读，点「自动」时多半已经好了。读不了的，点的时候再说
+    LensfunDatabase.instance.load().ignore();
+  }
+
   void _setLens(LensCorrectionParams v) {
     ref.read(documentProvider.notifier).edit(
       (d) => d.copyWith(geometry: d.geometry.copyWith(lens: v)),
@@ -43,54 +50,43 @@ class _LensSectionState extends ConsumerState<LensSection> {
   Future<void> _autoDetect() async {
     final image = ref.read(imageNotifierProvider).value;
     final metadata = image?.metadata;
-    if (image == null || metadata == null) {
+    final source = ref.read(documentProvider).doc?.source;
+    if (image == null || metadata == null || source == null) {
       _snack(context, tr('lensNoMetadata'));
       return;
     }
     setState(() => _detecting = true);
     try {
-      final db = LensfunDatabase.instance;
-      await db.ensureLoaded();
-      final cal = db.lookup(
-        cameraMake: metadata.cameraMake,
-        cameraModel: metadata.cameraModel,
-        lensModel: metadata.lensModel,
-        focalLength: metadata.focalLength,
-        aperture: metadata.aperture,
-      );
+      final LensAutoCorrection? found;
+      try {
+        found = await LensfunDatabase.instance.auto(
+          cameraMake: metadata.cameraMake,
+          cameraModel: metadata.cameraModel,
+          // 有的机身把镜头的名字记在厂名那一栏
+          lensNames: [metadata.lensModel, metadata.lensMake],
+          focalLength: metadata.focalLength,
+          aperture: metadata.aperture,
+          width: source.width,
+          height: source.height,
+        );
+      } catch (e) {
+        debugPrint('[LensfunDB] Load failed: $e');
+        if (mounted) _snack(context, tr('loadFailed', args: [tr('lensfunDatabase')]));
+        return;
+      }
       // 换照片时文档先换、图后到：[metadata] 可能不是现在这份文档的
       if (!mounted || ref.read(documentProvider).path != image.path) return;
-      if (cal == null) {
+      if (found == null) {
+        final lens = metadata.lensModel.trim();
         _snack(
           context,
-          tr(
-            'lensNoProfile',
-            namedArgs: {
-              'camera': metadata.cameraModel,
-              'lens': metadata.lensModel,
-            },
-          ),
+          tr('lensNoProfile', namedArgs: {'camera': metadata.cameraModel, 'lens': lens.isEmpty ? '—' : lens}),
         );
         return;
       }
-
-      // TCA poly3: R 通道缩放 vr + br*r²，B 通道缩放 vb + bb*r²
-      // UI 的 caRed/caBlue 是常数缩放因子，取线性项 vr/vb 做主校正
-      _applyLens(
-                  LensCorrectionParams(
-                    enabled: true,
-                    caRed: cal.tcaVr,
-                    caBlue: cal.tcaVb,
-                    distortionEnabled: true,
-                    distortionK1: cal.distortionA,
-                    distortionK2: cal.distortionB,
-                    distortionK3: cal.distortionC,
-                    vignettingEnabled: true,
-                    vignettingK1: cal.vignettingK1,
-                    vignettingK2: cal.vignettingK2,
-                    vignettingK3: cal.vignettingK3,
-                  ),
-      );
+      // 整份换掉：镜头库里没有的那一样关着，原来自己拖的数也不留
+      _applyLens(found.params);
+      _snack(context, tr('lensApplied', namedArgs: {'lens': found.lens}));
     } finally {
       if (mounted) setState(() => _detecting = false);
     }
@@ -139,6 +135,15 @@ class _LensSectionState extends ConsumerState<LensSection> {
         expanded: lens.distortionEnabled,
         children: [
           DevelopSliderTile(
+            label: tr('lensDistortionScale'),
+            value: lens.distortionScale,
+            min: 0.7,
+            max: 1.4,
+            fractionDigits: 3,
+            resetValue: 1.0,
+            onChanged: (v) => _setLens(lens.copyWith(distortionScale: v)),
+          ),
+          DevelopSliderTile(
             label: tr('lensDistortionK1'),
             value: lens.distortionK1,
             min: -0.5,
@@ -164,6 +169,24 @@ class _LensSectionState extends ConsumerState<LensSection> {
             fractionDigits: 4,
             resetValue: 0.0,
             onChanged: (v) => _setLens(lens.copyWith(distortionK3: v)),
+          ),
+          DevelopSliderTile(
+            label: tr('lensDistortionK4'),
+            value: lens.distortionK4,
+            min: -0.5,
+            max: 0.5,
+            fractionDigits: 4,
+            resetValue: 0.0,
+            onChanged: (v) => _setLens(lens.copyWith(distortionK4: v)),
+          ),
+          DevelopSliderTile(
+            label: tr('lensDistortionK5'),
+            value: lens.distortionK5,
+            min: -0.5,
+            max: 0.5,
+            fractionDigits: 4,
+            resetValue: 0.0,
+            onChanged: (v) => _setLens(lens.copyWith(distortionK5: v)),
           ),
         ],
       ),

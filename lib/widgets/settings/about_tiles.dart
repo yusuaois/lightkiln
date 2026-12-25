@@ -178,6 +178,7 @@ class _LensfunDatabaseTileState extends State<LensfunDatabaseTile> {
       debugPrint('[LensfunDB] Manual check: downloading $latest');
       final ok = await LensfunUpdateService.downloadAndExtract(latest);
       if (ok) {
+        LensfunDatabase.instance.invalidate();
         setState(() => _sha = latest);
         debugPrint('[LensfunDB] Manual check: updated to $latest');
         _showSnack(tr("lensfunUpdated"));

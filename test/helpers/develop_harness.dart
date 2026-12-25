@@ -71,7 +71,7 @@ class DevelopHarness {
     ViewportRenderNotifier Function() viewport = _NoRender.new,
   }) async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false, ...prefs});
-    // 开发页一有图就去读镜头数据库，要问放在哪里：主机上没有人答，在 runAsync 里会抛出来。一直不答，它就停在那里
+    // 打开镜头那一页就去读镜头库，要问放在哪里：主机上没有人答。一直不答，它就停在那里
     const paths = MethodChannel('plugins.flutter.io/path_provider');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(paths, (_) => Completer<Object?>().future);

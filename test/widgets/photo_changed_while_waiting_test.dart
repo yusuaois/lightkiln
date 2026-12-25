@@ -18,6 +18,8 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/native/raw_bridge.dart';
 import 'package:e4pix/services/ai/ai_color_service.dart';
 import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/services/lens/lensfun_database.dart';
+import 'package:e4pix/services/lens/lensfun_xml.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/ai/ai_suggestion_dialog.dart';
 import 'package:e4pix/widgets/develop/sections/lens/lens_section.dart';
@@ -74,13 +76,13 @@ void main() {
   late TestLut lut;
   late String support, a, b;
 
-  /// 要应用数据目录的（镜头数据库、LUT 库）等到它完成；选文件的窗口开着，到 [picked] 给出文件
+  /// 要读镜头库的、要应用数据目录的（LUT 库）等到它完成；选文件的窗口开着，到 [picked] 给出文件
   late Completer<void> gate;
   late Completer<String> picked;
 
   setUp(() async {
     loadTranslations('zh-CN');
-    SharedPreferences.setMockInitialValues({'sidecar_enabled': false, 'assets_release_version_lensfun': '0'});
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     PackageInfo.setMockInitialValues(
       appName: 'e4pix',
       packageName: 'e4pix',
@@ -97,6 +99,9 @@ void main() {
     File(p.join(support, 'lensfun', 'test.xml'))
       ..createSync(recursive: true)
       ..writeAsStringSync(_lens);
+    final lenses = await readLensfunDir(p.join(support, 'lensfun'));
+    LensfunDatabase.debugOverride = LensfunDatabase.forTest(support, read: (_) => gate.future.then((_) => lenses));
+    addTearDown(() => LensfunDatabase.debugOverride = null);
     gate = Completer<void>()..complete();
     picked = Completer<String>();
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -181,7 +186,6 @@ void main() {
     return (read(shots.shotByPath(a)!.document!), read(shots.shotByPath(b)!.document!));
   }
 
-  // 镜头数据库一个进程只读一次：等着读的这一条要排在最前面
   for (final switches in [true, false]) {
     final when = switches ? '照片换了' : '没有换';
 
@@ -195,11 +199,11 @@ void main() {
     }
 
     testWidgets('镜头「自动」，$when', (tester) async {
+      gate = Completer<void>();
       await show(tester, const LensSection());
-      if (switches) gate = Completer<void>();
       await tester.tap(find.text('自动'));
-      await then(tester, () => switches ? gate.complete() : null);
-      expect(both((d) => d.geometry.lens.enabled), (!switches, false));
+      await then(tester, gate.complete);
+      expect(both((d) => d.geometry.lens.distortionEnabled), (!switches, false));
     });
 
     testWidgets('选 LUT，$when', (tester) async {
@@ -261,7 +265,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('自动'));
     await drain(tester);
-    expect(both((d) => d.geometry.lens.enabled), (false, false));
+    expect(both((d) => d.geometry.lens.distortionEnabled), (false, false));
   });
 
   testWidgets('LUT 的菜单开着时照片换了：菜单关掉', (tester) async {
