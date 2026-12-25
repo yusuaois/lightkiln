@@ -284,6 +284,7 @@
   "syncNoTarget": "Please select a target photo first",
   "syncToCount": "Will sync to {} selected photos",
   "syncDone": "Synced to {} photos",
+  "syncDoneSkipped": "Synced to {} photos. Skipped {}: their edits can't be saved right now",
   "sidecarReadFailed": "Couldn't read the saved edits for {}. Changes to this photo won't be saved, and the file won't be touched",
   "sidecarNewerVersion": "Edits for {} were saved by a newer version of e4pix. They will not be overwritten, and new edits won't be saved",
   "sidecarQuarantined": "The old edits file for {} couldn't be read and was kept as {}",

@@ -1061,15 +1061,16 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     if (!mounted || ok != true) return;
 
     // 更新并保存被同步的图（局部调整按目标图的网格换算）
-    final aspectDiffers = await ref
+    final report = await ref
         .read(shotsNotifierProvider.notifier)
         .syncToPaths(selection.selectedPaths, src, items);
     if (!mounted) return;
 
     _snack(
-      aspectDiffers > 0
-          ? tr('syncAspectWarn', args: ['$aspectDiffers'])
-          : tr('syncDone', args: ['${selection.selectedPaths.length}']),
+      report.describe(
+        (key, args) => tr(key, args: args),
+        separator: context.locale.languageCode == 'zh' ? '、' : ', ',
+      ),
       floating: true,
     );
   }

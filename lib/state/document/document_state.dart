@@ -90,7 +90,7 @@ class DocumentState {
 ///   不再有 300 ms 防抖，快速连续的两笔是两步撤销
 /// - 提交：revision + 1、追加一条历史、写回这张图（`ShotsNotifier.commitDocument`，同步模式里
 ///   跟着变的照片也换上）、安排写 sidecar。事务中的预览只参与渲染，不进历史、不写盘
-/// - 每张图的历史只在内存里；「保留编辑历史」打开时切图保留
+/// - 每张图的历史只在内存里；「保留编辑历史」打开时切图保留，批量同步过的照片不看这个开关（[recordSynced]）
 class DocumentNotifier extends Notifier<DocumentState> {
   static const maxHistory = 100;
 
@@ -98,6 +98,11 @@ class DocumentNotifier extends Notifier<DocumentState> {
   List<String>? _txLabels;
   int _entryCounter = 0;
   final _saved = <String, (List<DocHistoryEntry>, int)>{};
+
+  /// 批量同步过的照片：「保留编辑历史」关着也留着历史，不然切过去撤销不了
+  final _keptAfterSync = <String>{};
+
+  bool _keepsHistory(String path) => ref.read(preserveHistoryProvider) || _keptAfterSync.contains(path);
 
   @override
   DocumentState build() {
@@ -125,7 +130,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
   DocumentState _stateFor(String? path, {bool building = false}) {
     if (path == null) return const DocumentState();
     final doc = _docFor(path, building: building);
-    final saved = ref.read(preserveHistoryProvider) ? _saved[path] : null;
+    final saved = _keepsHistory(path) ? _saved[path] : null;
     if (saved != null && doc != null && identical(saved.$1[saved.$2].doc, doc)) {
       return DocumentState(
         path: path,
@@ -162,7 +167,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
   void _switchTo(String? prev, String? next) {
     commit();
     if (prev != null && state.history.isNotEmpty) {
-      if (ref.read(preserveHistoryProvider)) {
+      if (_keepsHistory(prev)) {
         _saved[prev] = (state.history, state.index);
       } else {
         _saved.remove(prev);
@@ -332,7 +337,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
   ///
   /// 载入的没有编辑、而同步模式里这一组有时，换成这一组的（[ShotsNotifier.joinGroup]）。原来也没有编辑的不进历史：
   /// 撤销一下，「没有编辑」就带给整组
-  void applyLoaded(EditDocument? doc) {
+  void applyLoaded(EditDocument? doc, {List<String> labelKeys = const ['sidecarReload']}) {
     _dropTransaction();
     final path = state.path;
     if (path == null) return;
@@ -359,8 +364,30 @@ class DocumentNotifier extends Notifier<DocumentState> {
       );
       return;
     }
-    _record(next, const ['sidecarReload'], save: false, writeShot: false);
+    _record(next, labelKeys, save: false, writeShot: false);
     if (readOnly != state.readOnly) state = state.copyWith(readOnly: readOnly);
+  }
+
+  /// 批量同步把 [path] 的 [before] 换成了 [after]（revision 是 [before] 的 + 1；列表里的已由调用方换成同一个
+  /// 对象）：算一次可以撤销的编辑，不看「保留编辑历史」开没开。原来留着历史、正停在 [before] 上的接在后面，
+  /// 不然就是「之前、之后」两条
+  void recordSynced(String path, EditDocument before, EditDocument after) {
+    const labels = ['sync'];
+    _keptAfterSync.add(path);
+    if (path == state.path && state.doc != null) {
+      applyLoaded(after, labelKeys: labels);
+      return;
+    }
+    final saved = _saved[path];
+    final history = _appended(
+      saved != null && identical(saved.$1[saved.$2].doc, before)
+          ? saved.$1.take(saved.$2 + 1)
+          : [_entry(before, const [])],
+      _entry(after, labels),
+    );
+    _saved[path] = (history, history.length - 1);
+    // 切到了这一张、还没解码完：画面上还没有文档，现在有了
+    if (path == state.path) state = _stateFor(path);
   }
 
   /// 不进历史地改写文档（污点修复搜到的源点写回、搜不到源点的那一笔撤掉：都是加那一笔的那一次编辑的一部分）：
@@ -432,7 +459,10 @@ class DocumentNotifier extends Notifier<DocumentState> {
     final doc = state.doc;
     if (doc == null) return;
     final path = state.path;
-    if (path != null) _saved.remove(path);
+    if (path != null) {
+      _saved.remove(path);
+      _keptAfterSync.remove(path);
+    }
     state = state.copyWith(history: [_entry(doc, const [])], index: 0);
   }
 
@@ -460,12 +490,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
     final next = doc.revision == prevRevision + 1
         ? doc
         : doc.copyWith(revision: prevRevision + 1);
-    final history = [
-      ...state.history.take(state.index + 1),
-      _entry(next, labels),
-    ];
-    final drop = history.length - maxHistory;
-    if (drop > 0) history.removeRange(0, drop);
+    final history = _appended(state.history.take(state.index + 1), _entry(next, labels));
     state = state.copyWith(
       doc: next,
       inTransaction: false,
@@ -473,6 +498,14 @@ class DocumentNotifier extends Notifier<DocumentState> {
       index: history.length - 1,
     );
     if (writeShot) _writeBack(path, next, save: save);
+  }
+
+  /// 最多 [maxHistory] 条，满了去掉最老的
+  static List<DocHistoryEntry> _appended(Iterable<DocHistoryEntry> history, DocHistoryEntry entry) {
+    final next = [...history, entry];
+    final drop = next.length - maxHistory;
+    if (drop > 0) next.removeRange(0, drop);
+    return next;
   }
 
   void _writeBack(String path, EditDocument doc, {required bool save}) {

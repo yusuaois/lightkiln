@@ -1,3 +1,5 @@
+import 'package:path/path.dart' as p;
+
 import '../document/document.dart';
 import 'adjustment_params.dart';
 import 'v1_document_interop.dart';
@@ -29,6 +31,32 @@ extension SyncItemLabel on SyncItem {
     SyncItem.lens => 'syncLens',
     SyncItem.perspective => 'syncPerspective',
   };
+}
+
+/// 批量同步的结果
+class SyncReport {
+  /// 换上了的张数
+  final int synced;
+
+  /// 存不了编辑（读取失败、对不上、源图尺寸不符）或者读不出尺寸的照片：没有换。路径
+  final List<String> skipped;
+
+  /// 换上了、而纵横比和来源不同的张数：局部调整只能近似保持
+  final int aspectDiffers;
+
+  const SyncReport({this.synced = 0, this.skipped = const [], this.aspectDiffers = 0});
+
+  /// 给用户看的说明。跳过的三张以内写文件名，用 [separator] 连起来，再多写张数。[tr] 是调用方的翻译函数
+  String describe(String Function(String key, List<String> args) tr, {required String separator}) => [
+    if (skipped.isNotEmpty)
+      tr('syncDoneSkipped', [
+        '$synced',
+        skipped.length > 3 ? tr('shotCount', ['${skipped.length}']) : skipped.map(p.basename).join(separator),
+      ])
+    else if (aspectDiffers == 0)
+      tr('syncDone', ['$synced']),
+    if (aspectDiffers > 0) tr('syncAspectWarn', ['$aspectDiffers']),
+  ].join('\n');
 }
 
 /// 默认勾选：调色风格类（保留各自曝光/白平衡/构图）

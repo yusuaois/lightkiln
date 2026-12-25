@@ -1,0 +1,328 @@
+// 「同步到选中的照片」：存不了编辑的跳过并点名；同步过去的照片都能撤销，不看「保留编辑历史」开没开
+//
+// 真实的照片列表、文档、sidecar 读写；「解码完成」和尺寸的探测由测试给
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/models/sync_options.dart';
+import 'package:e4pix/persistence/codec_v2/sidecar_v2.dart';
+import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+
+import 'helpers/translations.dart';
+
+const _grid = SourceInfo(600, 400);
+
+EditDocument _exposed(double v, {SourceInfo source = _grid}) =>
+    EditDocument(source: source, develop: DevelopParams(exposure: v));
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory dir;
+  late ProviderContainer c;
+
+  /// 文件名 → 尺寸，没有写的都是 [_grid]；null 是探测不出
+  late Map<String, SourceInfo?> grids;
+  SourceInfo? gridOf(String path) => grids.containsKey(p.basename(path)) ? grids[p.basename(path)] : _grid;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    grids = {};
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (path) async => gridOf(path);
+    dir = Directory.systemTemp.createTempSync('e4pix_batch_sync_');
+    c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith((ref) {
+          final path = ref.watch(activeShotPathProvider);
+          return path == null ? null : gridOf(path);
+        }),
+      ],
+    );
+    c.listen(documentProvider, (_, _) {});
+    addTearDown(() async {
+      await c.read(sidecarSyncProvider.notifier).settle();
+      c.dispose();
+      SourceProbe.debugOverride = null;
+      dir.deleteSync(recursive: true);
+    });
+  });
+
+  ShotsNotifier shots() => c.read(shotsNotifierProvider.notifier);
+  DocumentNotifier docs() => c.read(documentProvider.notifier);
+  DocumentState shown() => c.read(documentProvider);
+  void select(String path) => c.read(selectShotProvider)(shots().shotByPath(path)!);
+  void edit(double exposure) =>
+      docs().apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: exposure)));
+  Future<void> settle() => c.read(sidecarSyncProvider.notifier).settle();
+
+  String photo(String name) => (File(p.join(dir.path, name))..writeAsBytesSync([0, 1, 2, 3])).path;
+  File sidecarOf(String path) => File(SidecarService.sidecarPath(path));
+
+  /// 别的时候存过的编辑
+  void putSidecar(String path, double exposure, {SourceInfo source = _grid}) => sidecarOf(path).writeAsStringSync(
+    jsonEncode(SidecarV2Codec.encodeEmbedded(SidecarV2(document: _exposed(exposure, source: source)))),
+  );
+
+  double? inMemory(String path) => shots().shotByPath(path)!.document?.develop.exposure;
+  double? onDisk(String path) {
+    if (!sidecarOf(path).existsSync()) return null;
+    final json = jsonDecode(sidecarOf(path).readAsStringSync()) as Map;
+    return ((json['document'] as Map)['develop'] as Map)['exposure'] as double?;
+  }
+
+  Future<SyncReport> sync(Iterable<String> paths, {double exposure = 0.5}) =>
+      shots().syncToPaths(paths.toSet(), _exposed(exposure), {SyncItem.tone});
+
+  group('存不了编辑的跳过', () {
+    test('读取失败的：返回值点出它，内存和磁盘都不变；别的照常', () async {
+      final [a, b, broken] = [photo('a.jpg'), photo('b.jpg'), photo('broken.jpg')];
+      sidecarOf(broken).writeAsStringSync('{"version": 1, "params": {"expo');
+      final before = sidecarOf(broken).readAsBytesSync();
+      await shots().addFiles([a, b, broken]);
+
+      final report = await sync([a, b, broken]);
+      expect([report.synced, report.skipped, report.aspectDiffers], [2, [broken], 0]);
+      await settle();
+      expect([inMemory(a), inMemory(b), onDisk(a), onDisk(b)], [0.5, 0.5, 0.5, 0.5]);
+      expect(inMemory(broken), isNull);
+      expect(sidecarOf(broken).readAsBytesSync(), before);
+    });
+
+    test('对不上的', () async {
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      putSidecar(b, 1.0);
+      await shots().addFiles([a, b]);
+      putSidecar(b, 2.0); // 别处改过
+      select(b);
+      edit(0.1);
+      await settle();
+      expect(c.read(sidecarSyncProvider)[b], isA<SidecarConflict>());
+
+      final report = await sync([a, b]);
+      expect([report.synced, report.skipped], [1, [b]]);
+      await settle();
+      expect([inMemory(a), inMemory(b), onDisk(b)], [0.5, 0.1, 2.0]);
+    });
+
+    test('源图尺寸不符的', () async {
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      putSidecar(b, 1.0, source: const SourceInfo(300, 200));
+      await shots().addFiles([a, b]);
+
+      final report = await sync([a, b]);
+      expect([report.synced, report.skipped], [1, [b]]);
+      await settle();
+      expect([inMemory(b), onDisk(b)], [1.0, 1.0]);
+    });
+
+    test('探测不出尺寸的', () async {
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      grids['b.jpg'] = null;
+      await shots().addFiles([a, b]);
+
+      final report = await sync([a, b]);
+      expect([report.synced, report.skipped], [1, [b]]);
+      expect(inMemory(b), isNull);
+    });
+  });
+
+  test('等着探测尺寸时改过的照片：同步放在那次修改上面', () async {
+    final [a, slow] = [photo('a.jpg'), photo('slow.jpg')];
+    await shots().addFiles([a, slow]);
+    final probing = Completer<void>();
+    SourceProbe.debugOverride = (path) async {
+      if (path == slow) await probing.future;
+      return _grid;
+    };
+    final done = sync([a, slow]);
+    docs().apply((d) => d.copyWith(develop: d.develop.copyWith(saturation: 0.2)));
+    probing.complete();
+    expect((await done).synced, 2);
+    final develop = shots().shotByPath(a)!.document!.develop;
+    expect((develop.exposure, develop.saturation), (0.5, 0.2));
+    docs().undo();
+    expect((shown().doc!.develop.exposure, shown().doc!.develop.saturation), (0, 0.2));
+  });
+
+  group('能撤销', () {
+    for (final preserve in [true, false]) {
+      test('切过去撤销、重做，切走再切回来还能撤销（「保留编辑历史」${preserve ? '开' : '关'}）', () async {
+        await c.read(preserveHistoryProvider.notifier).set(preserve);
+        final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+        putSidecar(b, 1.0);
+        await shots().addFiles([a, b]);
+        await sync([b]);
+
+        select(b);
+        expect([shown().history.length, shown().history.last.labelKeys], [2, ['sync']]);
+        docs().undo();
+        expect(inMemory(b), 1.0);
+        docs().redo();
+        expect(inMemory(b), 0.5);
+
+        select(a);
+        select(b);
+        expect((shown().doc!.develop.exposure, shown().canUndo), (0.5, true));
+        docs().undo();
+        await settle();
+        expect([inMemory(b), onDisk(b)], [1.0, 1.0]);
+      });
+    }
+
+    test('同步之前没有编辑的：撤销回没有编辑，编辑文件也没有了', () async {
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      await shots().addFiles([a, b]);
+      await sync([b]);
+      await settle();
+      expect(onDisk(b), 0.5);
+      select(b);
+      docs().undo();
+      await settle();
+      expect(shown().doc, EditDocument.original(_grid));
+      expect(sidecarOf(b).existsSync(), isFalse);
+    });
+
+    test('「保留编辑历史」开着、原来就有历史：接在停着的那一条后面', () async {
+      await c.read(preserveHistoryProvider.notifier).set(true);
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      await shots().addFiles([a, b]);
+      select(b);
+      edit(0.1);
+      edit(0.2);
+      edit(0.3);
+      docs().undo();
+      select(a);
+      await sync([b]);
+
+      select(b);
+      expect([for (final e in shown().history) e.doc.develop.exposure], [0, 0.1, 0.2, 0.5]);
+      docs().undo();
+      expect(inMemory(b), 0.2);
+      docs().undo();
+      expect(inMemory(b), 0.1);
+    });
+
+    test('最多 ${DocumentNotifier.maxHistory} 条', () async {
+      await c.read(preserveHistoryProvider.notifier).set(true);
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      await shots().addFiles([a, b]);
+      select(b);
+      for (var i = 1; i <= DocumentNotifier.maxHistory; i++) {
+        edit(i / 1000);
+      }
+      select(a);
+      await sync([b]);
+      await settle();
+      select(b);
+      expect((shown().history.length, shown().index), (DocumentNotifier.maxHistory, DocumentNotifier.maxHistory - 1));
+      docs().undo();
+      expect(inMemory(b), DocumentNotifier.maxHistory / 1000);
+    });
+
+    test('同步两次：一次一步', () async {
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      await shots().addFiles([a, b]);
+      await sync([b], exposure: 0.3);
+      await sync([b], exposure: 0.6);
+      select(b);
+      docs().undo();
+      expect(inMemory(b), 0.3);
+      docs().undo();
+      expect(inMemory(b), 0);
+    });
+
+    for (final reloaded in [false, true]) {
+      test('当前这张也在选中的里面：切走再切回来还能撤销${reloaded ? '（刚重新读取过）' : ''}', () async {
+        final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+        putSidecar(a, 1.0);
+        await shots().addFiles([a, b]);
+        if (reloaded) {
+          await c.read(sidecarSyncProvider.notifier).reload(a);
+          expect(shown().history, hasLength(2));
+        }
+        await sync([a, b]);
+        expect([shown().doc!.develop.exposure, shown().history.last.labelKeys], [0.5, ['sync']]);
+
+        select(b);
+        select(a);
+        expect(shown().canUndo, isTrue);
+        docs().undo();
+        await settle();
+        expect([inMemory(a), onDisk(a)], [1.0, 1.0]);
+      });
+    }
+
+    test('当前这张还没解码完：同步之后也能撤销', () async {
+      final a = photo('a.jpg');
+      grids['a.jpg'] = null;
+      SourceProbe.debugOverride = (_) async => _grid;
+      await shots().addFiles([a]);
+      expect(shown().doc, isNull);
+      await sync([a]);
+      expect(shown().doc!.develop.exposure, 0.5);
+      docs().undo();
+      expect(shown().doc, EditDocument.original(_grid));
+    });
+
+    test('清空了历史：切走再切回来只有一条', () async {
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      await shots().addFiles([a, b]);
+      await sync([b]);
+      select(b);
+      docs().clearHistory();
+      select(a);
+      select(b);
+      expect((shown().history.length, shown().doc!.develop.exposure), (1, 0.5));
+    });
+  });
+
+  group('提示', () {
+    String text(SyncReport r, String lang) {
+      loadTranslations(lang);
+      return r.describe((key, args) => tr(key, args: args), separator: lang == 'zh-CN' ? '、' : ', ');
+    }
+
+    final two = ['x/a.jpg', 'x/b.arw'], four = [for (var i = 0; i < 4; i++) 'x/$i.jpg'];
+    for (final (name, report, zh, en) in [
+      ('都换上了', const SyncReport(synced: 3), '已同步到 3 张', 'Synced to 3 photos'),
+      (
+        '跳过两张：写文件名',
+        SyncReport(synced: 2, skipped: two),
+        '已同步到 2 张，跳过了 a.jpg、b.arw：现在存不了它们的编辑',
+        "Synced to 2 photos. Skipped a.jpg, b.arw: their edits can't be saved right now",
+      ),
+      (
+        '跳过四张：写张数',
+        SyncReport(synced: 2, skipped: four),
+        '已同步到 2 张，跳过了 4张照片：现在存不了它们的编辑',
+        "Synced to 2 photos. Skipped 4 photos: their edits can't be saved right now",
+      ),
+    ]) {
+      test(name, () {
+        expect(text(report, 'zh-CN'), zh);
+        expect(text(report, 'en-US'), en);
+      });
+    }
+
+    test('长宽比不同的：没有跳过时只有这一句，有跳过的时候分两行', () {
+      final warn = text(const SyncReport(synced: 3, aspectDiffers: 1), 'zh-CN');
+      expect(warn, startsWith('已同步。其中 1 张'));
+      expect(
+        text(SyncReport(synced: 2, skipped: two, aspectDiffers: 1), 'zh-CN'),
+        '已同步到 2 张，跳过了 a.jpg、b.arw：现在存不了它们的编辑\n$warn',
+      );
+    });
+  });
+}

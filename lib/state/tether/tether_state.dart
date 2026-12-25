@@ -332,47 +332,59 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
   }
 
   /// 同步设置到选中的图，并立即保存它们。全局参数按分组合并；局部调整按目标图的网格
-  /// retarget（§3.1.4）。目标图还没有文档时先探测它的网格。返回纵横比与 [src] 不同的目标数
-  /// （局部调整只能近似保持，调用方提示）
-  Future<int> syncToPaths(
+  /// retarget（§3.1.4）。目标图还没有文档时先探测它的网格，探测不出的、存不了编辑的
+  /// （[SidecarSyncNotifier.acceptsEdits]）不换，返回值里点名。换上的都能撤销（[DocumentNotifier.recordSynced]）
+  Future<SyncReport> syncToPaths(
     Set<String> paths,
     EditDocument src,
     Set<SyncItem> items,
   ) async {
-    final merged = <String, EditDocument>{};
+    final probed = <String, SourceInfo?>{};
+    for (final path in paths) {
+      final shot = _byPath[path];
+      if (shot != null && shot.document == null) probed[path] = await SourceProbe.of(path);
+    }
+    if (_isDisposed) return const SyncReport();
+
+    // 尺寸都知道了才取各张现在的文档，后面不再等：等的时候可能改过
+    final docs = ref.read(documentProvider.notifier);
+    final active = ref.read(activeShotPathProvider);
+    if (paths.contains(active)) docs.commit();
+    final sidecar = ref.read(sidecarSyncProvider.notifier);
+    final before = <String, EditDocument>{}, merged = <String, EditDocument>{};
+    final skipped = <String>[];
     var aspectDiffers = 0;
     for (final path in paths) {
       final shot = _byPath[path];
       if (shot == null) continue;
-      var target = shot.document;
-      if (target == null) {
-        final info = await SourceProbe.of(path);
-        if (info == null) continue;
-        target = EditDocument.original(info);
+      final info = probed[path];
+      // 当前这张取画面上的：重新读取之后，它和列表里的 revision 不同
+      final target =
+          (path == active ? ref.read(documentProvider).doc : null) ??
+          shot.document ??
+          (info == null ? null : EditDocument.original(info));
+      if (target == null || !sidecar.acceptsEdits(path)) {
+        skipped.add(path);
+        continue;
       }
       if (items.contains(SyncItem.locals) &&
           !_sameAspect(src.source, target.source)) {
         aspectDiffers++;
       }
-      merged[path] = mergeDocument(target, src, items);
+      before[path] = target;
+      merged[path] = mergeDocument(target, src, items).copyWith(revision: target.revision + 1);
     }
-    if (_isDisposed) return aspectDiffers;
     final updated = [
       for (final s in state)
         if (merged.containsKey(s.path)) s.copyWith(document: merged[s.path]) else s,
     ];
     _setState(updated);
     merged.keys.forEach(_unfollow);
-    final sidecar = ref.read(sidecarSyncProvider.notifier);
-    for (final path in merged.keys) {
+    for (final MapEntry(key: path, value: doc) in merged.entries) {
       sidecar.saveNow(path);
+      docs.recordSynced(path, before[path]!, doc);
     }
-    // 当前图也在目标里：作为一次可撤销的编辑载入
-    final active = ref.read(activeShotPathProvider);
-    if (active != null && merged.containsKey(active)) {
-      ref.read(documentProvider.notifier).applyLoaded(merged[active]);
-    }
-    return aspectDiffers;
+    return SyncReport(synced: merged.length, skipped: skipped, aspectDiffers: aspectDiffers);
   }
 
   static bool _sameAspect(SourceInfo a, SourceInfo b) =>
