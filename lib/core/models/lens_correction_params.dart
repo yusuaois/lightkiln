@@ -24,6 +24,9 @@ class LensCorrectionParams {
   final double distortionK4;
   final double distortionK5;
 
+  /// 按多项式校正之后再绕光心缩放的倍数（正数，1 = 不缩放）
+  final double distortionScale;
+
   /// 光心偏移（归一化，默认 0.5 即正中心）
   final double opticalCenterX;
   final double opticalCenterY;
@@ -46,6 +49,7 @@ class LensCorrectionParams {
     this.distortionK3 = 0.0,
     this.distortionK4 = 0.0,
     this.distortionK5 = 0.0,
+    this.distortionScale = 1.0,
     this.opticalCenterX = 0.5,
     this.opticalCenterY = 0.5,
     this.vignettingEnabled = false,
@@ -66,6 +70,7 @@ class LensCorrectionParams {
       distortionK3 == 0.0 &&
       distortionK4 == 0.0 &&
       distortionK5 == 0.0 &&
+      distortionScale == 1.0 &&
       !vignettingEnabled &&
       vignettingK1 == 0.0 &&
       vignettingK2 == 0.0 &&
@@ -85,6 +90,7 @@ class LensCorrectionParams {
     double? distortionK3,
     double? distortionK4,
     double? distortionK5,
+    double? distortionScale,
     double? opticalCenterX,
     double? opticalCenterY,
     bool? vignettingEnabled,
@@ -101,6 +107,7 @@ class LensCorrectionParams {
     distortionK3: distortionK3 ?? this.distortionK3,
     distortionK4: distortionK4 ?? this.distortionK4,
     distortionK5: distortionK5 ?? this.distortionK5,
+    distortionScale: distortionScale ?? this.distortionScale,
     opticalCenterX: opticalCenterX ?? this.opticalCenterX,
     opticalCenterY: opticalCenterY ?? this.opticalCenterY,
     vignettingEnabled: vignettingEnabled ?? this.vignettingEnabled,
@@ -122,6 +129,7 @@ class LensCorrectionParams {
           distortionK3 == other.distortionK3 &&
           distortionK4 == other.distortionK4 &&
           distortionK5 == other.distortionK5 &&
+          distortionScale == other.distortionScale &&
           opticalCenterX == other.opticalCenterX &&
           opticalCenterY == other.opticalCenterY &&
           vignettingEnabled == other.vignettingEnabled &&
@@ -140,6 +148,7 @@ class LensCorrectionParams {
     distortionK3,
     distortionK4,
     distortionK5,
+    distortionScale,
     opticalCenterX,
     opticalCenterY,
     vignettingEnabled,
@@ -158,6 +167,7 @@ class LensCorrectionParams {
     'distortionK3': distortionK3,
     'distortionK4': distortionK4,
     'distortionK5': distortionK5,
+    if (distortionScale != 1.0) 'distortionScale': distortionScale,
     'opticalCenterX': opticalCenterX,
     'opticalCenterY': opticalCenterY,
     'vignettingEnabled': vignettingEnabled,
@@ -179,6 +189,7 @@ class LensCorrectionParams {
       distortionK3: d('distortionK3', 0.0),
       distortionK4: d('distortionK4', 0.0),
       distortionK5: d('distortionK5', 0.0),
+      distortionScale: _positiveOr1(d('distortionScale', 1.0)),
       opticalCenterX: d('opticalCenterX', 0.5),
       opticalCenterY: d('opticalCenterY', 0.5),
       vignettingEnabled: j['vignettingEnabled'] as bool? ?? false,
@@ -187,4 +198,7 @@ class LensCorrectionParams {
       vignettingK3: d('vignettingK3', 0.0),
     );
   }
+
+  /// 缩放不是有限的正数时当没有写：几何要除以它
+  static double _positiveOr1(double v) => v > 0 && v.isFinite ? v : 1.0;
 }

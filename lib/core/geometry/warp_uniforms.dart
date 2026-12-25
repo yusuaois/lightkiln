@@ -7,15 +7,18 @@ part of 'geometry_chain.dart';
 /// 钳在 [rMono]），得到 C 的 L0 像素坐标。所有数都由同一份几何参数推出，shader 里没有第二份
 /// 几何定义。
 ///
+/// 畸变的缩放在矩阵里已经除掉：shader 看到的镜头空间没有乘过缩放（[LensStage.fwd] 去掉 s），
+/// 解方程、折叠区、暗角的半径都在那里算。[GeoSpace.lensCorrected] 是乘过缩放的那个空间
+///
 /// 输出 LOD k 的像素 i 覆盖 L0 的 `[i·2^k, (i+1)·2^k)`。裁剪框的整数平移只在 L0 上取整
 /// （[CropStage]），LOD k 等于「L0 的整数偏移 / 2^k」，可以是小数（§3.5.10）
 @immutable
 final class WarpGeometry {
-  /// 输出 LOD 像素（绘制坐标）→ 镜头校正后的 L0 像素，齐次，行主序 m[0..8]。
+  /// 输出 LOD 像素（绘制坐标）→ 镜头校正后、没有乘缩放的 L0 像素，齐次，行主序 m[0..8]。
   /// 定义域内 w > 0
   final Float64List toLensCorrected;
 
-  /// 镜头段是否为恒等（是时 shader 跳过镜头逆）
+  /// 畸变的多项式是否为恒等（是时 shader 跳过镜头逆）。缩放在矩阵里，不算在内
   final bool lensIdentity;
 
   /// 光心（L0 像素）
@@ -225,11 +228,12 @@ extension GeometryChainWarp on GeometryChain {
       ]),
     );
     // H⁻¹：输出像素 → 输入像素（与 PerspectiveStage.inv 同一个矩阵）
-    final m = perspective.isIdentity ? a : perspective._inv * a;
+    var m = perspective.isIdentity ? a : perspective._inv * a;
+    if (lens.scale != 1) m = lens._unscale * m;
     final poly = lens.poly;
     return WarpGeometry._(
       toLensCorrected: Float64List.fromList(m.m),
-      lensIdentity: lens.isIdentity,
+      lensIdentity: poly.isIdentity,
       lensCenter: lens.center,
       lensRadius: lens.radius,
       k1: poly.k1,

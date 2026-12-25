@@ -138,6 +138,7 @@ final _doc = AdjustmentParams(
     enabled: true,
     distortionEnabled: true,
     distortionK1: 0.05,
+    distortionScale: 1.04,
     vignettingEnabled: true,
     vignettingK1: 0.3,
   ),

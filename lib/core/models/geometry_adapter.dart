@@ -31,7 +31,7 @@ extension PerspectiveParamsGeometry on PerspectiveParams {
 }
 
 extension LensCorrectionParamsGeometry on LensCorrectionParams {
-  /// 畸变关闭时系数为 0（色差 / 暗角不改变 G 通道的几何）
+  /// 畸变关闭时系数为 0、不缩放（色差 / 暗角不改变 G 通道的几何）
   LensGeometry get geometry => distortionEnabled
       ? LensGeometry(
           k1: distortionK1,
@@ -41,6 +41,7 @@ extension LensCorrectionParamsGeometry on LensCorrectionParams {
           k5: distortionK5,
           centerX: opticalCenterX,
           centerY: opticalCenterY,
+          scale: distortionScale,
         )
       : LensGeometry.none;
 }

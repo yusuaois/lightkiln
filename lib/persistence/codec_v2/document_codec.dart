@@ -229,6 +229,8 @@ final class DocumentEncoder implements ComponentEncodeContext {
       'lens': withExtras({
         'distortionEnabled': l.distortionEnabled,
         'k': [l.distortionK1, l.distortionK2, l.distortionK3, l.distortionK4, l.distortionK5],
+        // 1 不写：没有用到缩放的文档，编码和指纹都和没有这个字段时一样
+        if (l.distortionScale != 1.0) 'scale': l.distortionScale,
         'center': [l.opticalCenterX, l.opticalCenterY],
         'caEnabled': l.enabled,
         'caRed': l.caRed,
@@ -545,6 +547,8 @@ final class DocumentDecoder implements ComponentDecodeContext {
     final k = l.doubles('k', length: 5);
     final center = l.doubles('center', length: 2);
     final vk = l.doubles('vignettingK', length: 3);
+    final scale = l.dblOr('scale', 1);
+    if (scale <= 0) throw FormatException('lens.scale 应为正数：$scale');
     final lens = LensCorrectionParams(
       enabled: l.boolean('caEnabled'),
       caRed: l.dbl('caRed'),
@@ -555,6 +559,7 @@ final class DocumentDecoder implements ComponentDecodeContext {
       distortionK3: k[2],
       distortionK4: k[3],
       distortionK5: k[4],
+      distortionScale: scale,
       opticalCenterX: center[0],
       opticalCenterY: center[1],
       vignettingEnabled: l.boolean('vignettingEnabled'),

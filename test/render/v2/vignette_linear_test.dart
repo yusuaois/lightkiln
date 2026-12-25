@@ -5,6 +5,7 @@
 // 这里用平坦的灰图，逐像素与 Dart 按线性光算出的期望比。
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -83,4 +84,35 @@ void main() {
       expect(worst, lessThanOrEqualTo(1.5), reason: '与线性光的期望最多差 $worst 级');
     });
   }
+
+  test('畸变带缩放：暗角按没有乘缩放的半径算，放大之后跟着内容走', () async {
+    const src = 128, k1 = -0.4, scale = 1.2;
+    final image = await _flat(src);
+    const lens = LensCorrectionParams(
+      distortionEnabled: true,
+      distortionK1: -0.08,
+      distortionScale: scale,
+      opticalCenterX: 0.45,
+      vignettingEnabled: true,
+      vignettingK1: k1,
+    );
+    const doc = EditDocument(source: info, geometry: DocumentGeometry(lens: lens));
+    final r = await DocRenderExecutor(shaders).render(
+      DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: CanonicalSource(image, info), outputLod: 0),
+    );
+    final out = await readback(r.image);
+    r.dispose();
+    image.dispose();
+    final lin = srgbDecode(src / 255);
+    var worst = 0.0;
+    for (var y = 0; y < _h; y++) {
+      for (var x = 0; x < _w; x++) {
+        final dx = x + 0.5 - 0.45 * _w, dy = y + 0.5 - 0.5 * _h;
+        final rr = math.sqrt(dx * dx + dy * dy) / (0.5 * math.sqrt(_w * _w + _h * _h)) / scale;
+        final want = srgbEncode((lin / (1 + k1 * rr * rr)).clamp(0.0, 1.0)) * 255;
+        worst = math.max(worst, (out.at(x, y, 1) - want).abs());
+      }
+    }
+    expect(worst, lessThanOrEqualTo(1.5), reason: '最多差 $worst 级');
+  });
 }

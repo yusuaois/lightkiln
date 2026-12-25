@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
 
@@ -51,6 +52,35 @@ void main() {
       ]);
       expect((stroke['pts'] as Map).keys.toList(), ['f', 'n', 'z', 'b64']);
       expect((stroke['pts']['f'], stroke['pts']['n'], stroke['pts']['z']), ('f32x2u8u16/1', 12, 'deflate'));
+    });
+
+    test('畸变的缩放：不是 1 才写，没有这个键当 1，0 和负数不收', () {
+      SidecarV2 of(double scale) => SidecarV2(
+        document: EditDocument(
+          source: const SourceInfo(600, 400),
+          geometry: DocumentGeometry(
+            lens: LensCorrectionParams(distortionEnabled: true, distortionK1: -0.08, distortionScale: scale),
+          ),
+        ),
+      );
+      Map<String, dynamic> lensOf(Map<String, dynamic> j) =>
+          (j['document'] as Map)['geometry']['lens'] as Map<String, dynamic>;
+
+      final plain = _json(of(1));
+      expect(lensOf(plain).keys.toList(), [
+        'distortionEnabled', 'k', 'center', 'caEnabled', 'caRed', 'caBlue', 'vignettingEnabled', 'vignettingK',
+      ]);
+      expect(_decode(plain).document.geometry.lens.distortionScale, 1);
+
+      final scaled = _json(of(1.06));
+      expect(lensOf(scaled)['scale'], 1.06);
+      expect(_decode(scaled).document, of(1.06).document);
+      expect(of(1.06).document.fp, isNot(of(1).document.fp));
+
+      for (final bad in [0, -1.06]) {
+        lensOf(scaled)['scale'] = bad;
+        expect(() => _decode(scaled), throwsFormatException, reason: '$bad');
+      }
     });
 
     test('标准图的 source：flutter-codec 约定，记下 EXIF 原值；不认识的约定和键原样保留', () {

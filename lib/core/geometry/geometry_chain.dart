@@ -20,7 +20,7 @@ part 'warp_uniforms.dart';
 ///
 /// 阶段 3 时旧管线的实际位置（阶段 5b 之后只剩 C 一个持久化空间）：
 /// - [canonical]：解码后的源图（SAM / 智能选区只跑 develop 的 guide 在这里）
-/// - [lensCorrected]：镜头校正后（像素画笔 marks、compose guide 在这里，旧文档叫 S6）
+/// - [lensCorrected]：镜头校正后，畸变的缩放也乘过了（像素画笔 marks、compose guide 在这里，旧文档叫 S6）
 /// - [perspectiveCorrected]：透视校正后
 /// - [oriented]：90° 方向 / 拉直 / 翻转之后、裁剪之前（裁剪框的参考空间）
 /// - [output]：裁剪后（局部调整的笔画、渐变在这里）
@@ -34,6 +34,9 @@ final class LensGeometry {
   /// 光心，归一化
   final double centerX, centerY;
 
+  /// 按多项式校正之后再绕光心缩放的倍数（正数，> 1 是放大）
+  final double scale;
+
   const LensGeometry({
     this.k1 = 0,
     this.k2 = 0,
@@ -42,11 +45,13 @@ final class LensGeometry {
     this.k5 = 0,
     this.centerX = 0.5,
     this.centerY = 0.5,
-  });
+    this.scale = 1,
+  }) : assert(scale > 0);
 
   static const none = LensGeometry();
 
-  bool get isIdentity => k1 == 0 && k2 == 0 && k3 == 0 && k4 == 0 && k5 == 0;
+  bool get isIdentity =>
+      k1 == 0 && k2 == 0 && k3 == 0 && k4 == 0 && k5 == 0 && scale == 1;
 
   @override
   bool operator ==(Object other) =>
@@ -57,10 +62,11 @@ final class LensGeometry {
       other.k4 == k4 &&
       other.k5 == k5 &&
       other.centerX == centerX &&
-      other.centerY == centerY;
+      other.centerY == centerY &&
+      other.scale == scale;
 
   @override
-  int get hashCode => Object.hash(k1, k2, k3, k4, k5, centerX, centerY);
+  int get hashCode => Object.hash(k1, k2, k3, k4, k5, centerX, centerY, scale);
 }
 
 /// 透视：输出单位正方形四角（左上、右上、右下、左下）在输入里的归一化位置

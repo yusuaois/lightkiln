@@ -247,6 +247,7 @@ Map<String, EditDocument> sampleDocs(int w, int h) {
   const lens = LensCorrectionParams(
     distortionEnabled: true,
     distortionK1: -0.08,
+    distortionScale: 1.02,
     vignettingEnabled: true,
     vignettingK1: -0.3,
     enabled: true,

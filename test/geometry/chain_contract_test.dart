@@ -1,10 +1,11 @@
 // 契约测试：GeometryChain 本身（§3.2.4 阶段 3 验收）
 //
 // 1. 每一段的 fwd ∘ inv、inv ∘ fwd 往返误差 ≤ 1e-6 px（64 种方向 / 翻转 / 拉直 / 裁剪组合
-//    × 4 种镜头 × 2 种透视，纯 Dart）；雅可比与数值差分一致；
+//    × 5 种镜头 × 2 种透视，纯 Dart）；雅可比与数值差分一致；
 // 2. 镜头逆在胡子形畸变上不发散，超出单调区时返回 null；
-// 3. 几何放大一点点时不去读更细的一层；
-// 4. 裁剪框的平移取整到整像素。
+// 3. 畸变的缩放只是绕光心再缩放一次，缩小的时候画面的角仍在定义域里；
+// 4. 几何放大一点点时不去读更细的一层；
+// 5. 裁剪框的平移取整到整像素。
 //
 // 以前还有一组「与旧渲染器对照」（lens_correct / perspective pass、applyCropTransform、整条旧管线），
 // 随旧管线删除（§3.5.17）；新管线的 geometry_warp 与这条链的对照在 warp_contract_test 和
@@ -49,7 +50,7 @@ List<CropParams> orientCropConfigs() => [
             ),
 ];
 
-/// 4 种镜头：无、桶形、枕形、胡子形（poly5）
+/// 5 种镜头：无、桶形、枕形、胡子形（poly5）、带缩放的桶形（光心偏）
 const lensConfigs = <String, LensCorrectionParams>{
   '无镜头': LensCorrectionParams(),
   '桶形 k1=-0.08': LensCorrectionParams(
@@ -64,6 +65,13 @@ const lensConfigs = <String, LensCorrectionParams>{
     distortionEnabled: true,
     distortionK1: -0.10,
     distortionK2: 0.12,
+  ),
+  '桶形 光心偏 缩放 0.93': LensCorrectionParams(
+    distortionEnabled: true,
+    distortionK1: -0.08,
+    opticalCenterX: 0.47,
+    opticalCenterY: 0.53,
+    distortionScale: 0.93,
   ),
 };
 
@@ -88,7 +96,7 @@ AdjustmentParams paramsOf({
 void main() {
   GeometryChain chainOf(AdjustmentParams p) => p.geometryChain(kW, kH);
 
-  group('往返：每一段 fwd ∘ inv、inv ∘ fwd ≤ 1e-6 px（512 种配置）', () {
+  group('往返：每一段 fwd ∘ inv、inv ∘ fwd ≤ 1e-6 px（640 种配置）', () {
     // 每个空间里取一组点：覆盖图内和图外一圈
     List<Vec2> samples(ui.Size s) => [
       for (var i = 0; i <= 12; i++)
@@ -266,6 +274,60 @@ void main() {
     });
   });
 
+  group('畸变的缩放', () {
+    LensStage stageOf(LensGeometry g) =>
+        GeometryChain.of(const SourceInfo(kW, kH), GeometryParams(lens: g)).lens;
+
+    test('就是把没有缩放时的结果绕光心再缩放一次', () {
+      const plain = LensGeometry(k1: -0.08, k2: 0.03, centerX: 0.47, centerY: 0.53);
+      final a = stageOf(plain);
+      for (final s in [0.7, 0.93, 1.2]) {
+        final b = stageOf(
+          LensGeometry(k1: plain.k1, k2: plain.k2, centerX: plain.centerX, centerY: plain.centerY, scale: s),
+        );
+        expect(b.isIdentity, isFalse);
+        for (final p in [const Vec2(3, 5), const Vec2(100, 90), const Vec2(239, 1), a.center]) {
+          final want = a.center + (a.fwd(p)! - a.center) * s;
+          expect(b.fwd(p)!.distanceTo(want), lessThan(1e-10), reason: '缩放 $s 点 $p');
+          expect(b.inv(want)!.distanceTo(p), lessThan(1e-8), reason: '缩放 $s 点 $p');
+        }
+      }
+    });
+
+    test('只有缩放：没有定义域的限制，来回一致，雅可比就是倍数', () {
+      final chain = GeometryChain.of(
+        const SourceInfo(kW, kH),
+        const GeometryParams(lens: LensGeometry(centerX: 0.4, scale: 1.15)),
+      );
+      expect(chain.params.isIdentity, isFalse);
+      expect(chain.resamples, isTrue);
+      for (final p in [const Vec2(0, 0), const Vec2(120.5, 80.5), const Vec2(-900, 1400), chain.lens.center]) {
+        final o = chain.toOutput(p)!;
+        final d = p - chain.lens.center;
+        expect(o.distanceTo(chain.lens.center + d * 1.15), lessThan(1e-9));
+        expect(chain.toCanonical(o)!.distanceTo(p), lessThan(1e-9));
+        final j = chain.jacobian(p)!;
+        for (final (got, want) in [(j.a, 1.15), (j.b, 0), (j.c, 0), (j.d, 1.15)]) {
+          expect(got, closeTo(want, 1e-12));
+        }
+      }
+    });
+
+    test('缩小的时候画面的角来自更远的地方：仍在定义域里，有原像', () {
+      // 1 / 0.8 = 1.25 倍半对角线；定义域不跟着放宽时到 f(1.5) = 1.23 为止
+      final chain = GeometryChain.of(
+        const SourceInfo(kW, kH),
+        const GeometryParams(lens: LensGeometry(k1: -0.08, scale: 0.8)),
+      );
+      expect(LensPoly(-0.08, 0, 0, 0, 0, domainRadius: 1.5).fAtMono, lessThan(1 / 0.8));
+      for (final q in [const Vec2(0, 0), const Vec2(kW * 1.0, 0), const Vec2(kW * 1.0, kH * 1.0)]) {
+        final c = chain.toCanonical(q);
+        expect(c, isNotNull, reason: '$q');
+        expect(chain.toOutput(c!)!.distanceTo(q), lessThan(1e-6));
+      }
+    });
+  });
+
   group('读规范空间的哪一层', () {
     GeometryChain chainOf(LensGeometry g) => GeometryChain.of(const SourceInfo(kW, kH), GeometryParams(lens: g));
 
@@ -279,6 +341,20 @@ void main() {
           expect(chain.warpSourceLodFor(k), chain.resamples ? k - finer - 1 : k, reason: 'k1 = $k1');
         }
         expect(chain.canonicalLodFor(0), 0, reason: '最细到第 0 层');
+      }
+    });
+
+    test('缩小时够用就读粗的；镜头校正常见的倍数不加细', () {
+      for (final (g, finer) in [
+        (const LensGeometry(scale: 1.18), 0),
+        (const LensGeometry(scale: 1.2), 1),
+        (const LensGeometry(scale: 0.97), 0),
+        (const LensGeometry(scale: 0.51), 0),
+        (const LensGeometry(scale: 0.5), -1),
+        // 广角的桶形，边上不露空白
+        (const LensGeometry(k1: -0.05, k2: 0.012, scale: 1.04), 0),
+      ]) {
+        expect(chainOf(g).canonicalLodFor(3), 3 - finer, reason: 'k1 = ${g.k1}，缩放 ${g.scale}');
       }
     });
   });

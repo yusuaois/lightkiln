@@ -166,6 +166,21 @@ void main() {
       expect(t.extras.keys['futureTopLevel'], {'note': 'kept verbatim'});
     });
 
+    test('v1 里畸变的缩放：正数照用，0 和负数当没有写，迁移出来的文件读得回来', () {
+      SidecarV2 withScale(Object? scale) {
+        final json = v1FixtureJson('geom_lens_barrel_keystone');
+        ((json['params'] as Map)['lensCorrection'] as Map)['distortionScale'] = scale;
+        return V1ToV2.toModel(json, kFixtureSource, const {});
+      }
+
+      expect(withScale(1.06).document.geometry.lens.distortionScale, 1.06);
+      for (final bad in [0, -1.06]) {
+        final f = withScale(bad);
+        expect(f.document.geometry.lens.distortionScale, 1.0, reason: '$bad');
+        expect(decodeV2Bytes(encodeV2Bytes(f)).document, f.document, reason: '$bad');
+      }
+    });
+
     test('全局黑色取反（v1「正 = 压暗」→ v2「正 = 提亮」，Lightroom 方向）；局部黑色不变', () {
       // global_tone：v1 黑色 −15（v1 里是提亮暗部）→ v2 +15
       final v1 = v1FixtureJson('global_tone')['params'] as Map;

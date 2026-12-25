@@ -32,7 +32,7 @@ final class DocumentGeometry {
 
   static const identity = DocumentGeometry();
 
-  /// 交给 [GeometryChain] 的几何参数。畸变关闭时系数为 0；
+  /// 交给 [GeometryChain] 的几何参数。畸变关闭时系数为 0、不缩放；
   /// 色差 / 暗角不改变坐标
   GeometryParams get params => GeometryParams(
     lens: lens.distortionEnabled
@@ -44,6 +44,7 @@ final class DocumentGeometry {
             k5: lens.distortionK5,
             centerX: lens.opticalCenterX,
             centerY: lens.opticalCenterY,
+            scale: lens.distortionScale,
           )
         : LensGeometry.none,
     perspective: perspective.isIdentity

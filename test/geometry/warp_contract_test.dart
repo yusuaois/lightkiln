@@ -1,7 +1,7 @@
 // 契约测试：geometry_warp.frag ≡ GeometryChain（§3.1.3、§3.2.6 5b、§3.5.8）
 //
 // 1. 调试模式让 shader 输出它算出的 C 坐标（16 位定点，1/128 px），与 Dart 的 toCanonical（牛顿 +
-//    二分兜底的精确逆）逐像素比较：64 种方向 / 翻转 / 拉直 / 裁剪组合 × 4 种镜头 × 2 种透视，
+//    二分兜底的精确逆）逐像素比较：64 种方向 / 翻转 / 拉直 / 裁剪组合 × 5 种镜头 × 2 种透视，
 //    LOD 0 全部、LOD 1 / 2 抽样；偏差 ≤ 0.01 px，有没有原像（null）一致。牛顿次数
 //    （kWarpNewtonIterations）由这一组决定。
 // 2. 强桶形（k1 = −0.3）时没有原像的区域：shader 与 Dart 一致地判为无原像；图像模式不透明、
@@ -40,6 +40,13 @@ const lenses = <String, LensCorrectionParams>{
     distortionK2: 0.12,
     opticalCenterX: 0.47,
     opticalCenterY: 0.53,
+  ),
+  '桶形 光心偏 缩放 0.93': LensCorrectionParams(
+    distortionEnabled: true,
+    distortionK1: -0.08,
+    opticalCenterX: 0.47,
+    opticalCenterY: 0.53,
+    distortionScale: 0.93,
   ),
 };
 
@@ -124,11 +131,11 @@ Future<(int, int, List<Vec2?>)> gpuCanonical(
   return (w, h, out);
 }
 
-/// Dart 的 lensCorrected 空间半径（判断点离折叠边多近）
+/// Dart 的 lensCorrected 空间半径，除掉畸变的缩放：和折叠边（多项式的 fAtMono）比，看点离它多近
 double rOutOf(GeometryChain chain, Vec2 o) {
   final x = chain.map(o, from: GeoSpace.output, to: GeoSpace.lensCorrected);
   if (x == null) return double.nan;
-  return (x - chain.lens.center).length / chain.lens.radius;
+  return (x - chain.lens.center).length / chain.lens.radius / chain.lens.scale;
 }
 
 void main() {
@@ -209,6 +216,29 @@ void main() {
       expect(worst, lessThanOrEqualTo(0.01), reason: '最大偏差 $worst px');
     }, timeout: const Timeout(Duration(minutes: 5)));
 
+    test('只有缩放、没有畸变：shader 不解方程，缩放全在矩阵里', () async {
+      const lens = LensCorrectionParams(distortionEnabled: true, distortionScale: 1.15, opticalCenterX: 0.44);
+      var worst = 0.0;
+      for (final pe in perspectives.values) {
+        for (final o in [
+          const OrientGeometry(),
+          const OrientGeometry(quarterTurns: 1, flipH: true, straighten: 7.5),
+          const OrientGeometry(quarterTurns: 2, flipV: true),
+        ]) {
+          for (final c in crops) {
+            final chain = chainOf(lens, pe, o, c);
+            expect(chain.warpGeometry(outputLod: 0).lensIdentity, isTrue);
+            for (final lod in [0, 1]) {
+              final (err, n, bad) = await compare(chain, lod);
+              expect((bad, n > 0), (0, true));
+              worst = math.max(worst, err);
+            }
+          }
+        }
+      }
+      expect(worst, lessThanOrEqualTo(0.01), reason: '最大偏差 $worst px');
+    });
+
     test('镜头逆的牛顿次数：与 shader 同一算法（WarpGeometry.canonicalOf）在 240×160 / 24MP / 61MP 上', () {
       // 折叠边附近 f′ → 0，逆变换病态：C 里的偏差在那里没有意义，改用输出空间的残差。
       // 判据：条件良好（f′(ρ) ≥ 0.05）的点 C 偏差 ≤ 0.01 px；所有有原像的点输出残差 ≤ 0.01 px
@@ -220,6 +250,8 @@ void main() {
         'k1 = +0.05': LensGeometry(k1: 0.05),
         'k1 = +0.2': LensGeometry(k1: 0.2),
         '胡子形 + 光心偏移': LensGeometry(k1: -0.10, k2: 0.12, centerX: 0.47, centerY: 0.53),
+        'k1 = −0.08，缩放 0.8': LensGeometry(k1: -0.08, scale: 0.8),
+        'k1 = −0.2，缩放 1.2': LensGeometry(k1: -0.2, scale: 1.2),
       };
       for (final e in configs.entries) {
         for (final (w, h) in [(240, 160), (6000, 4000), (9504, 6336)]) {
@@ -253,80 +285,82 @@ void main() {
   });
 
   group('没有原像的区域（强桶形 k1 = −0.3）', () {
-    final chain = chainOf(
-      const LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3),
-      const PerspectiveParams(),
-      const OrientGeometry(),
-      CropBox.full,
-    );
-
-    test('shader 与 Dart 一致地判为没有原像；图像不透明且径向钳到折叠边；覆盖率为 0', () async {
-      final (_, _, bad) = await compare(chain, 0);
-      expect(bad, 0);
-      // 下面把位置编码进像素值（1 级 = 1 px）再读回来，查的是取样的位置：图像模式量化时的抖动（阶段 6 子步骤 i，
-      // 随机取整，±1 级）不是要查的东西，关着量
-      debugDisableDither = true;
-      addTearDown(() => debugDisableDither = false);
-
-      // 坐标编码源图：R = x，G = y（像素索引），B = 255
-      final px = Uint8List(kW * kH * 4);
-      for (var y = 0; y < kH; y++) {
-        for (var x = 0; x < kW; x++) {
-          final i = (y * kW + x) * 4;
-          px[i] = x;
-          px[i + 1] = y;
-          px[i + 2] = 255;
-          px[i + 3] = 255;
-        }
-      }
-      final coord = await imageFromRgba(px, kW, kH);
-      final img = await runGeometryWarp(
-        shaders: shaders,
-        chain: chain,
-        outputLod: 0,
-        input: coord,
-        inputLayer: _srcFrame,
+    for (final scale in [1.0, 0.85]) {
+      final chain = chainOf(
+        LensCorrectionParams(distortionEnabled: true, distortionK1: -0.3, distortionScale: scale),
+        const PerspectiveParams(),
+        const OrientGeometry(),
+        CropBox.full,
       );
-      final cov = await runGeometryWarp(
-        shaders: shaders,
-        chain: chain,
-        outputLod: 0,
-        input: blank,
-        inputLayer: _srcFrame,
-        mode: WarpMode.coverage,
-      );
-      final a = await readRgba(img), c = await readRgba(cov);
-      img.dispose();
-      cov.dispose();
-      coord.dispose();
 
-      final lens = chain.lens;
-      var noPreimage = 0, worst = 0.0;
-      for (var j = 0; j < kH; j++) {
-        for (var i = 0; i < kW; i++) {
-          final q = Vec2(i + 0.5, j + 0.5);
-          final k = (j * kW + i) * 4;
-          expect(a[k + 3], 255, reason: '图像模式处处不透明');
-          if (chain.toCanonical(q) != null) {
-            expect(c[k + 3], 255, reason: '有原像的地方覆盖率 = 白色源的 1');
-            continue;
+      test('缩放 $scale：shader 与 Dart 一致地判为没有原像；图像不透明且径向钳到折叠边；覆盖率为 0', () async {
+        final (_, _, bad) = await compare(chain, 0);
+        expect(bad, 0);
+        // 下面把位置编码进像素值（1 级 = 1 px）再读回来，查的是取样的位置：图像模式量化时的抖动（阶段 6 子步骤 i，
+        // 随机取整，±1 级）不是要查的东西，关着量
+        debugDisableDither = true;
+        addTearDown(() => debugDisableDither = false);
+
+        // 坐标编码源图：R = x，G = y（像素索引），B = 255
+        final px = Uint8List(kW * kH * 4);
+        for (var y = 0; y < kH; y++) {
+          for (var x = 0; x < kW; x++) {
+            final i = (y * kW + x) * 4;
+            px[i] = x;
+            px[i + 1] = y;
+            px[i + 2] = 255;
+            px[i + 3] = 255;
           }
-          final r = rOutOf(chain, q);
-          if ((r - lens.poly.fAtMono).abs() < 1e-3) continue;
-          noPreimage++;
-          expect(c[k + 3], 0, reason: '没有原像的地方覆盖率为 0');
-          // 径向钳到折叠边：取 rMono 处同方向的点，再钳到源图内
-          final d = q - lens.center;
-          final cl = lens.center + d * (lens.poly.rMono / (d.length / lens.radius));
-          final ex = cl.x.clamp(0.0, kW.toDouble()), ey = cl.y.clamp(0.0, kH.toDouble());
-          // 坐标编码值 = 像素索引，双线性下 ≈ 位置 − 0.5（钳到 [0, W−1]）
-          final wantR = (ex - 0.5).clamp(0.0, kW - 1.0), wantG = (ey - 0.5).clamp(0.0, kH - 1.0);
-          worst = math.max(worst, math.max((a[k] - wantR).abs(), (a[k + 1] - wantG).abs()));
         }
-      }
-      expect(noPreimage, greaterThan(1000), reason: '240×160 下 k1 = −0.3 应当有大片无原像区域');
-      expect(worst, lessThanOrEqualTo(0.6), reason: '径向钳边的位置偏差 $worst px');
-    });
+        final coord = await imageFromRgba(px, kW, kH);
+        final img = await runGeometryWarp(
+          shaders: shaders,
+          chain: chain,
+          outputLod: 0,
+          input: coord,
+          inputLayer: _srcFrame,
+        );
+        final cov = await runGeometryWarp(
+          shaders: shaders,
+          chain: chain,
+          outputLod: 0,
+          input: blank,
+          inputLayer: _srcFrame,
+          mode: WarpMode.coverage,
+        );
+        final a = await readRgba(img), c = await readRgba(cov);
+        img.dispose();
+        cov.dispose();
+        coord.dispose();
+
+        final lens = chain.lens;
+        var noPreimage = 0, worst = 0.0;
+        for (var j = 0; j < kH; j++) {
+          for (var i = 0; i < kW; i++) {
+            final q = Vec2(i + 0.5, j + 0.5);
+            final k = (j * kW + i) * 4;
+            expect(a[k + 3], 255, reason: '图像模式处处不透明');
+            if (chain.toCanonical(q) != null) {
+              expect(c[k + 3], 255, reason: '有原像的地方覆盖率 = 白色源的 1');
+              continue;
+            }
+            final r = rOutOf(chain, q);
+            if ((r - lens.poly.fAtMono).abs() < 1e-3) continue;
+            noPreimage++;
+            expect(c[k + 3], 0, reason: '没有原像的地方覆盖率为 0');
+            // 径向钳到折叠边：取 rMono 处同方向的点，再钳到源图内
+            final d = q - lens.center;
+            final cl = lens.center + d * (lens.poly.rMono / (d.length / lens.radius));
+            final ex = cl.x.clamp(0.0, kW.toDouble()), ey = cl.y.clamp(0.0, kH.toDouble());
+            // 坐标编码值 = 像素索引，双线性下 ≈ 位置 − 0.5（钳到 [0, W−1]）
+            final wantR = (ex - 0.5).clamp(0.0, kW - 1.0), wantG = (ey - 0.5).clamp(0.0, kH - 1.0);
+            worst = math.max(worst, math.max((a[k] - wantR).abs(), (a[k + 1] - wantG).abs()));
+          }
+        }
+        expect(noPreimage, greaterThan(1000), reason: '240×160 下 k1 = −0.3 应当有大片无原像区域');
+        expect(worst, lessThanOrEqualTo(0.6), reason: '径向钳边的位置偏差 $worst px');
+      });
+    }
   });
 
   group('图像模式的采样与钳边', () {

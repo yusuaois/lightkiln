@@ -229,6 +229,7 @@ EditDocument sampleDocument() {
         distortionK3: 0.002,
         distortionK4: 0.0001,
         distortionK5: 0.00001,
+        distortionScale: 1.06,
         opticalCenterX: 0.51,
         opticalCenterY: 0.49,
         vignettingEnabled: true,
