@@ -151,7 +151,6 @@ class DebugLogService {
         file.writeAsStringSync(
           '[$y-$mo-$d $h:$m:$s] $msg\n',
           mode: FileMode.append,
-          flush: true,
         );
       } catch (_) {}
     };
@@ -221,7 +220,7 @@ class DebugLogService {
     if (file == null) return;
     try {
       final data = utf8.encode('$line\n');
-      file.writeAsBytesSync(data, mode: FileMode.append, flush: true);
+      file.writeAsBytesSync(data, mode: FileMode.append);
       // 记读回来会是的样子：半个代理对这种编不进 UTF-8
       _ownLines.add(_decodeLines(data).first);
     } catch (_) {}
