@@ -391,11 +391,9 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
   }
 
   /// 导入。已经在列表里的、正在读的不重复加。没有新的要读时，选中给的里面第一张在列表里的；
-  /// 一张都没有就什么都不选，前一次读完会自己选中它的第一张
-  Future<void> addFiles(List<String> paths) async {
-    if (paths.isEmpty) return;
-    final mode = ref.read(importModeProvider);
-    paths = filterByImportMode(paths, mode);
+  /// 一张都没有就什么都不选，前一次读完会自己选中它的第一张。[anyMode]：不按导入模式筛（自己合成出来的）
+  Future<void> addFiles(List<String> paths, {bool anyMode = false}) async {
+    if (!anyMode) paths = filterByImportMode(paths, ref.read(importModeProvider));
     if (paths.isEmpty) return;
 
     final fresh = [

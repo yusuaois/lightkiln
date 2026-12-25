@@ -84,6 +84,27 @@ void main() {
     await h.finish();
   });
 
+  testWidgets('导入模式是「仅 RAW」：合成出来的照样加进列表', (tester) async {
+    const w = 160, h0 = 120;
+    final h = await DevelopHarness.pump(tester);
+    final dir = p.dirname(h.a);
+    final paths = [p.join(dir, 'x.png'), p.join(dir, 'x2.png')];
+    await tester.runAsync(() async {
+      for (final (i, gray) in [texture(w, h0), texture(w, h0, gain: 0.45)].indexed) {
+        final image = img.Image.fromBytes(width: w, height: h0, bytes: tinted(gray).buffer, numChannels: 4);
+        File(paths[i]).writeAsBytesSync(img.encodePng(image));
+      }
+      await h.c.read(shotsNotifierProvider.notifier).addFiles(paths);
+      await h.c.read(importModeProvider.notifier).set(ImportMode.rawOnly);
+      await h.c.read(shotsNotifierProvider.notifier).addFiles([p.join(dir, 'c.jpg')]);
+    });
+    expect(listed(h), {'a.jpg', 'b.jpg', 'x.png', 'x2.png'}, reason: '导入的照旧筛');
+    await merge(tester, h, paths, 'hdrMergeComplete');
+    await until(tester, () => listed(h).contains('x_HDR.png'));
+    await tester.pump(const Duration(seconds: 5));
+    await h.finish();
+  });
+
   testWidgets('尺寸不一样、解不了：说明原因，列表不变', (tester) async {
     final h = await DevelopHarness.pump(tester);
     for (final (bSize, notice) in [

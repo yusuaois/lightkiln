@@ -1065,7 +1065,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     try {
       final file = await runHdrMerge(context, HdrMergeJob(paths));
       if (file == null) return;
-      shots.addFiles([file.path]);
+      shots.addFiles([file.path], anyMode: true);
       _snack(tr('hdrMergeComplete'), floating: true);
     } catch (e, st) {
       debugPrint('[HDR] Merge failed: $e\n$st');
