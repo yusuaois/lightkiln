@@ -288,7 +288,8 @@ static bool same_content(const std::string &path, const char *data, size_t size)
 
 // Writes the bytes to a new file in `dir`, never over an existing one: cameras reuse their file
 // names after a counter reset or a card change. When the name is in use, a file with the same
-// content is kept as it is, otherwise _1, _2, … goes in front of the extension.
+// content is kept as it is, otherwise _1, _2, … goes in front of the extension. An edit file left
+// behind by a photo that is gone counts as in use too: the new photo would open with its edits.
 // Returns the path of the file, empty on failure (nothing is left behind then).
 static std::string save_new_file(const std::string &dir, const std::string &name, const char *data, size_t size)
 {
@@ -303,6 +304,9 @@ static std::string save_new_file(const std::string &dir, const std::string &name
     for (int n = 0;; n++)
     {
         const std::string path = prefix + stem + (n ? "_" + std::to_string(n) : "") + ext;
+        struct stat st;
+        if (stat((path + ".e4pix.json").c_str(), &st) == 0 && stat(path.c_str(), &st) != 0)
+            continue;
         int fd;
         do
             fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
@@ -329,7 +333,8 @@ static std::string save_new_file(const std::string &dir, const std::string &name
             else if (w == 0 || errno != EINTR)
                 err = w == 0 ? EIO : errno;
         }
-        if (close(fd) != 0 && !err)
+        // EINTR: closed all the same, and every byte has been written
+        if (close(fd) != 0 && errno != EINTR && !err)
             err = errno;
         if (!err)
             return path;
