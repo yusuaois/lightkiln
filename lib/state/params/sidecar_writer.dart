@@ -403,6 +403,9 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   /// 用户改了星级 / 旗标、同步了设置：立即写入
   void saveNow(String path) => _request(path, now: true);
 
+  /// 丢掉 [path] 还没开始写的那一次：它的编辑已经由别的照片接着存
+  void cancelPending(String path) => _writer.cancel(path);
+
   void _request(String path, {required bool now, Duration? delay}) {
     if (!ref.read(sidecarEnabledProvider)) return;
     final shot = ref.read(shotsNotifierProvider.notifier).shotByPath(path);

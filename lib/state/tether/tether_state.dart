@@ -217,32 +217,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       return;
     }
 
-    if (mode == ImportMode.rawPriority) {
-      final base = RawFormats.baseKey(path);
-      final isRaw = RawFormats.isRaw(path);
-      final existing = state
-          .where((s) => RawFormats.baseKey(s.path) == base)
-          .toList();
-      if (isRaw) {
-        final standardDupes = existing
-            .where((s) => RawFormats.isStandard(s.path))
-            .toList();
-        if (standardDupes.isNotEmpty) {
-          for (final dup in standardDupes) {
-            dup.disposeThumbnail();
-            _unfollow(dup.path);
-          }
-          final filtered = state
-              .where((s) => !standardDupes.contains(s))
-              .toList();
-          _setState(filtered);
-        }
-      } else {
-        if (existing.any((s) => RawFormats.isRaw(s.path))) {
-          return; // RAW 已在，丢弃 JPG
-        }
-      }
-    }
+    final rawFirst = mode == ImportMode.rawPriority;
+    if (rawFirst && _hasRawTwin(path)) return;
 
     if (!_reading.add(path)) return; // 正在读：由前一次加进列表
     try {
@@ -251,15 +227,28 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       // 同步模式：没有自己的编辑的新照片沿用当前照片的文档，按它的网格换过去。
       // 当前照片的文档到加进列表时才取：等的时候它可能又改过
       final src = ref.read(preserveParamsProvider) && _follows(shot) ? await SourceProbe.of(path) : null;
-      if (_isDisposed) return;
+      if (_isDisposed || rawFirst && _hasRawTwin(path)) return;
       final activePath = ref.read(activeShotPathProvider);
+      // 被 RAW 顶掉的到这一刻才移出：先移出的话，当前照片有一阵不在列表里，界面会改选别的，RAW 就沿用了别的
+      final replaced = rawFirst ? _standardTwins(path) : const <String>{};
+      final replacesActive = replaced.contains(activePath);
+      if (replacesActive) ref.read(documentProvider.notifier).commit();
       final activeDoc = activePath == null ? null : _byPath[activePath]?.document;
       final inherits = src != null && !SidecarV2.isDefaultDocument(activeDoc);
       if (inherits) shot = shot.copyWith(document: _retargetTo(activeDoc!, src));
-      if (!_byPath.containsKey(path)) {
-        _setState([...state, shot]);
-        if (inherits) _markSynced([path]);
+      for (final twin in replaced) {
+        _byPath[twin]!.disposeThumbnail();
+        _unfollow(twin);
       }
+      // 它的调整已经到了 RAW 上，不给列表外的照片再写一份
+      if (inherits && replacesActive) ref.read(sidecarSyncProvider.notifier).cancelPending(activePath!);
+      final listed = _byPath.containsKey(path);
+      _setState([
+        for (final s in state)
+          if (!replaced.contains(s.path)) s,
+        if (!listed) shot,
+      ]);
+      if (inherits && !listed) _markSynced([path]);
       _select(path);
     } finally {
       _reading.remove(path);
@@ -269,6 +258,20 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       ref.read(aiAutoNotifierProvider.notifier).onNewShotArrived(path);
     }
   }
+
+  /// 「RAW 优先」里 [path] 是标准图，而同名的 RAW 已经在列表里，或者正在读
+  bool _hasRawTwin(String path) =>
+      RawFormats.isStandard(path) &&
+      _byPath.keys
+          .followedBy(_reading)
+          .any((other) => RawFormats.isRaw(other) && RawFormats.baseKey(other) == RawFormats.baseKey(path));
+
+  /// 「RAW 优先」里列表中由 [path]（RAW）顶掉的同名标准图
+  Set<String> _standardTwins(String path) => {
+    if (RawFormats.isRaw(path))
+      for (final other in _byPath.keys)
+        if (RawFormats.isStandard(other) && RawFormats.baseKey(other) == RawFormats.baseKey(path)) other,
+  };
 
   /// 新照片的那一条，带上它存过的编辑
   Future<TetheredShot> _read(String path) async {

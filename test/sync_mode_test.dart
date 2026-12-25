@@ -263,6 +263,95 @@ void main() {
     });
   });
 
+  group('「RAW 优先」：同名的 JPG 先到，RAW 后到', () {
+    late String own, a, jpg, raw;
+
+    /// 每次列表变了之后，当前照片在不在里面（界面上不在时会改选第一张）
+    late List<bool> activeListed;
+
+    /// 列表第一张是单独调过的；停在跟着变的 a 上，它是 0.5
+    setUp(() async {
+      [own, a, jpg, raw] = [photo('own.jpg'), photo('a.jpg'), photo('x.jpg'), photo('x.arw')];
+      putSidecar(own, 1.0);
+      await shots().addFiles([own, a]);
+      edit(a, 0.5);
+      await pumpEventQueue();
+      activeListed = [];
+      c.listen(filteredShotsProvider, (_, next) {
+        activeListed.add(next.any((s) => s.path == c.read(activeShotPathProvider)));
+      });
+    });
+
+    List<String> listed() => [for (final s in c.read(shotsNotifierProvider)) p.basename(s.path)];
+
+    test('RAW 沿用 JPG 的调整，JPG 不留编辑文件', () async {
+      await shots().onNewShot(File(jpg));
+      expect(inMemory(jpg), 0.5);
+      await shots().onNewShot(File(raw));
+      await settle();
+      expect(listed(), ['own.jpg', 'a.jpg', 'x.arw']);
+      expect(c.read(activeShotPathProvider), raw);
+      expect([inMemory(raw), onDisk(raw), sidecarOf(jpg).existsSync()], [0.5, 0.5, false]);
+      expect(activeListed, everyElement(isTrue));
+      c.dispose();
+    });
+
+    for (final dragging in [false, true]) {
+      test('读 RAW 的时候在 JPG 上改了${dragging ? '，还没松手' : ''}：沿用改过之后的', () async {
+        await shots().onNewShot(File(jpg));
+        final probe = Completer<SourceInfo?>();
+        SourceProbe.debugOverride = (path) => path == raw ? probe.future : Future.value(gridOf(path));
+        final arriving = shots().onNewShot(File(raw));
+        await pumpEventQueue();
+        expect(listed(), ['own.jpg', 'a.jpg', 'x.jpg']);
+        if (dragging) {
+          docs().begin();
+          docs().preview((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.7)));
+        } else {
+          edit(jpg, 0.7);
+        }
+        probe.complete(_grid);
+        await arriving;
+        await settle();
+        expect(listed(), ['own.jpg', 'a.jpg', 'x.arw']);
+        expect([inMemory(raw), onDisk(raw)], [0.7, 0.7]);
+        expect(c.read(documentProvider).doc?.develop.exposure, 0.7);
+        expect(activeListed, everyElement(isTrue));
+        c.dispose();
+      });
+    }
+
+    test('RAW 没有沿用它的：JPG 上单独改的照样存上', () async {
+      await shots().onNewShot(File(jpg));
+      syncMode(false);
+      edit(jpg, 0.7);
+      await shots().onNewShot(File(raw));
+      await settle();
+      expect(listed(), ['own.jpg', 'a.jpg', 'x.arw']);
+      expect([inMemory(raw), onDisk(jpg)], [null, 0.7]);
+      c.dispose();
+    });
+
+    for (final rawFirst in [true, false]) {
+      test('两张前后脚到，${rawFirst ? 'RAW' : 'JPG'} 先读完：只留 RAW', () async {
+        final probes = {for (final path in [jpg, raw]) path: Completer<SourceInfo?>()};
+        SourceProbe.debugOverride = (path) => probes[path]?.future ?? Future.value(gridOf(path));
+        final arriving = [shots().onNewShot(File(jpg)), shots().onNewShot(File(raw))];
+        await pumpEventQueue();
+        for (final path in rawFirst ? [raw, jpg] : [jpg, raw]) {
+          probes[path]!.complete(_grid);
+          await pumpEventQueue();
+          expect(listed(), isNot(contains('x.jpg')));
+        }
+        await arriving.wait;
+        expect(listed(), ['own.jpg', 'a.jpg', 'x.arw']);
+        expect(c.read(activeShotPathProvider), raw);
+        expect(activeListed, everyElement(isTrue));
+        c.dispose();
+      });
+    }
+  });
+
   group('尺寸还不知道的照片', () {
     late Completer<void> probing;
     setUp(() {
