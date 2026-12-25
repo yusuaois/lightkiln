@@ -11,6 +11,7 @@ import '../core/theme/app_typography.dart';
 import '../core/constants/raw_formats.dart';
 import '../core/models/tethered_shot.dart';
 import '../services/permission/storage_permission_service.dart';
+import '../widgets/app/format_label.dart';
 
 Future<List<String>?> openFolderImport(NavigatorState navigator) async {
   // Android：RAW 按文件路径读取需要「所有文件访问」权限
@@ -246,6 +247,7 @@ class _RawGridTileState extends State<_RawGridTile> {
           _buildBasenameLabel(),
           if (widget.selected) _buildSelectionOverlay(primary),
           _buildCheckCircle(widget.selected, primary),
+          Positioned(left: 6, top: 6, child: FormatLabel(widget.path)),
         ],
       ),
     );

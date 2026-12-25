@@ -11,7 +11,6 @@ import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -38,6 +37,7 @@ import 'package:e4pix/widgets/develop/sections/shared.dart';
 import 'package:e4pix/widgets/preview/brush_cursor.dart';
 
 import 'helpers/fake_viewport.dart';
+import 'helpers/roboto.dart';
 import 'helpers/translations.dart';
 
 const _size = Size(400, 300);
@@ -669,20 +669,6 @@ void main() {
       }
       await tester.pump(const Duration(seconds: 1));
     });
-
-    /// 用真的 Roboto 量字宽；找不到字体文件时这一条跳过
-    Future<bool> loadRoboto(WidgetTester tester) async {
-      final root = Platform.environment['FLUTTER_ROOT'];
-      final font = File('$root/bin/cache/artifacts/material_fonts/roboto-regular.ttf');
-      if (root == null || !font.existsSync()) {
-        markTestSkipped('没有 Roboto 的字体文件');
-        return false;
-      }
-      final bytes = await tester.runAsync(() => font.readAsBytes());
-      final loader = FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(bytes!)));
-      await tester.runAsync(loader.load);
-      return true;
-    }
 
     for (final scale in [1.0, 1.15, 1.3]) {
       testWidgets('英文、手机竖屏的宽度、系统字号 $scale 倍：画笔设置里每个标签和数值都只有一行', (tester) async {

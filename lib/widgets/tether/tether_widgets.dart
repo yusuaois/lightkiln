@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/tethered_shot.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
+import '../app/format_label.dart';
 
 // 顶部状态条
 class TetherStatusBar extends ConsumerWidget {
@@ -372,6 +373,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                         ),
                       if (widget.multiSelectMode && !isPicked)
                         Container(color: Colors.black.withValues(alpha: 0.35)),
+                      Positioned(left: 3, top: 3, child: FormatLabel(shot.path)),
                       if (shot.rating > 0)
                         Positioned(
                           left: 3,

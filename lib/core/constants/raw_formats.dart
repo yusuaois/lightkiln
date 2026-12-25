@@ -49,6 +49,16 @@ class RawFormats {
     return dot < 0 ? '' : path.substring(dot).toLowerCase();
   }
 
+  /// 给人看的格式名：RAW 不分厂商，一律叫 RAW
+  static String nameOf(String path) => isRaw(path)
+      ? 'RAW'
+      : switch (_ext(path)) {
+          '.jpg' || '.jpeg' => 'JPG',
+          '.tif' || '.tiff' => 'TIFF',
+          '.webp' => 'WebP',
+          final ext => ext.replaceFirst('.', '').toUpperCase(),
+        };
+
   /// 是否为支持的 RAW
   static bool isRaw(String path) => extensions.contains(_ext(path));
 
