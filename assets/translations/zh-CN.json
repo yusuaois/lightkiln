@@ -53,6 +53,7 @@
   "cameraGphoto2StartFailed": "无法启动 gphoto2: {}\n请确认：\n  - Windows: 已装 WSL + Ubuntu + gphoto2\n  - Linux/macOS: gphoto2 已在 PATH 中",
   "cameraGphoto2Error": "gphoto2 报错: {}",
   "cameraGphoto2Exit": "gphoto2 退出码 {}",
+  "cameraFolderUnreachable": "WSL 里打不开这个文件夹：{}。请选电脑自己硬盘上的，网络盘不行",
   "imageNotChosen": "尚未选择图像",
   "imageChoose": "选择 RAW 文件",
   "light": "光照",
