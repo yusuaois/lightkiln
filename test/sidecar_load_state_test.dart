@@ -344,6 +344,49 @@ void main() {
     expect(noticed<SidecarConflictNotice>(), [both]);
   });
 
+  test('打开之后马上退出：等补读完，关着时改的写上了才算都存上', () async {
+    final names = [for (var i = 0; i < 4; i++) photo('$i.jpg')];
+    for (final path in names.take(3)) {
+      putSidecar(path);
+    }
+    await setAutoSave(false);
+    await import(names);
+    select(names.last);
+    edit(0.5);
+    await setAutoSave(true);
+    expect(await sync().flushAll(), isTrue);
+    expect(diskExposure(names.last), 0.5);
+    expect([for (final path in names) status(path)], everyElement(isA<SidecarLoaded>()));
+  });
+
+  test('打开之后马上退出：补读里发现两边都有编辑的，不算都存上', () async {
+    final a = photo('a.jpg'), b = photo('b.jpg');
+    final original = putSidecar(b);
+    await setAutoSave(false);
+    await import([a, b]);
+    select(b);
+    edit(0.5);
+    await setAutoSave(true);
+    expect(await sync().flushAll(), isFalse);
+    expect(status(b), isA<SidecarConflict>());
+    expect(sidecarOf(b).readAsBytesSync(), original);
+    expect(await sync().flushAll(), isTrue, reason: '早就对不上的不算');
+  });
+
+  test('打开、马上关、再打开：没有改过的都是磁盘上的样子，不是对不上', () async {
+    final paths = [for (var i = 0; i < 4; i++) photo('$i.jpg')];
+    paths.forEach(putSidecar);
+    await setAutoSave(false);
+    await import(paths);
+    for (final on in [true, false, true]) {
+      await setAutoSave(on);
+    }
+    await settle();
+    expect([for (final path in paths) status(path)], everyElement(isA<SidecarLoaded>()));
+    expect(paths.map(shotExposure), everyElement(1.0));
+    expect(noticed<SidecarConflictNotice>(), isEmpty);
+  });
+
   test('切图不写入：浏览已读到的图不改写 sidecar', () async {
     final a = photo('a.jpg'), b = photo('b.jpg');
     final originalA = putSidecar(a);

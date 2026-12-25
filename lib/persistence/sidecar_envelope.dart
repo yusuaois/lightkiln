@@ -129,7 +129,7 @@ class SidecarEnvelope {
   }
 
   /// 覆盖或者删掉迁移前的原文件之前，把它复制成 `.v<N>.bak`。已有的备份从不覆盖：内容相同就不再备份，
-  /// 不同（照片的编辑文件换过一份）就用下一个名字
+  /// 不同（照片的编辑文件换过一份）、或者读不出来就用下一个名字
   static Future<void> backupOnce(String sidecarPath, int version) async {
     final bytes = await AtomicFile.readBytes(sidecarPath);
     for (var n = 1; ; n++) {
@@ -137,7 +137,15 @@ class SidecarEnvelope {
       if (await FileSystemEntity.type(bak) == FileSystemEntityType.notFound) {
         return AtomicFile.writeBytes(bak, bytes);
       }
-      if (await File(bak).exists() && listEquals(await AtomicFile.readBytes(bak), bytes)) return;
+      if (await _hasBytes(bak, bytes)) return;
+    }
+  }
+
+  static Future<bool> _hasBytes(String path, List<int> bytes) async {
+    try {
+      return await File(path).exists() && listEquals(await AtomicFile.readBytes(path), bytes);
+    } on FileSystemException {
+      return false;
     }
   }
 

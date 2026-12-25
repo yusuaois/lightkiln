@@ -120,6 +120,16 @@ void main() {
       expect(disk.content['a'], 2);
     });
 
+    test('都写完了的那一声抛错：等着的照样放行', () async {
+      final errors = <Object>[];
+      await runZonedGuarded(() async {
+        final writer = SidecarWriter((_, _) async {}, onIdle: () => throw StateError('idle'));
+        writer.writeNow('a', _request(1));
+        await writer.flushAll().timeout(const Duration(seconds: 5));
+      }, (e, _) => errors.add(e));
+      expect(errors, [isA<StateError>()]);
+    });
+
     testWidgets('同一张后来的请求顶掉先来的，不管各自等多久', (tester) async {
       final written = <int>[];
       final writer = SidecarWriter((_, r) async => written.add(r.rating));

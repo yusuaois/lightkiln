@@ -315,6 +315,25 @@ void main() {
       });
     }
 
+    test('已有的备份读不出（被别的程序占着）：用下一个名字，照样写成', () async {
+      final raw = p.join(dir.path, 'IMG.ARW');
+      final sidecar = SidecarV2Io.sidecarPath(raw);
+      final original = v1FixtureBytes('everything');
+      File(sidecar).writeAsBytesSync(original);
+      final bak = File('$sidecar.v1.bak')..writeAsBytesSync(original);
+      final read = await SidecarV2Io.read(raw, source: kFixtureSource) as SidecarV2Loaded;
+      final held = bak.openSync(mode: FileMode.append)..lockSync(FileLock.exclusive);
+      addTearDown(held.closeSync);
+      final written = await SidecarV2Io.write(
+        raw,
+        read.file.copyWith(rating: 4),
+        expected: read.fingerprint,
+        writer: kTestWriter,
+      );
+      expect(written, isA<SidecarWritten>());
+      expect(File('$sidecar.v1-2.bak').readAsBytesSync(), original);
+    }, skip: Platform.isWindows ? false : '只有 Windows 上锁住的文件别人读不出');
+
     for (final (what, existing, backups) in [
       ('还没有备份', null, ['.v1.bak']),
       ('已有的备份内容相同', v1FixtureBytes('everything'), ['.v1.bak']),

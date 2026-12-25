@@ -130,8 +130,11 @@ class SidecarWriter {
     }
     _writing.remove(rawPath);
     _startNext();
-    if (_queue.isEmpty && _writing.isEmpty) onIdle?.call();
-    _notifyChanged();
+    try {
+      if (_queue.isEmpty && _writing.isEmpty) onIdle?.call();
+    } finally {
+      _notifyChanged();
+    }
   }
 
   Future<void> _nextChange() {
@@ -225,6 +228,8 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     onError: (path, e) => SidecarService.reportWrite(path, SidecarWriteFailed('$e')),
     onIdle: _retryLater,
   );
+
+  /// 打开自动保存之后的补读，走完了是 null。不抛错
   Future<void>? _catchUp;
 
   /// 上次读到或写成的文件（带着读不懂的顶层键、资产条目和 writer）：写入时以它为底，换上文档、星级、旗标；
@@ -234,7 +239,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   /// 正在重新读取、补读的照片：读到的内容换上之前，内存里旧的那份不能写出去
   final _loading = <String>{};
 
-  /// 写的时候发现对不上的次数
+  /// 写的时候、补读的时候发现对不上的次数
   int _conflicts = 0;
 
   /// 没存上的隔多久再试一次；最后一个一直用下去
@@ -259,10 +264,26 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       if (!next) {
         _stopRetrying();
       } else if (prev == false) {
-        _catchUp = _loadNotLoaded();
+        _startCatchUp();
       }
     });
     return const {};
+  }
+
+  /// 接在前一遍补读后面，不并排走：并排的话，前一遍刚换上的磁盘上的编辑，会被后一遍当成关着的时候改的
+  void _startCatchUp() {
+    final previous = _catchUp;
+    late final Future<void> run;
+    run = () async {
+      await previous;
+      try {
+        if (ref.mounted) await _loadNotLoaded();
+      } catch (e) {
+        debugPrint('[Sidecar] 补读出错：$e');
+      }
+      if (identical(_catchUp, run)) _catchUp = null;
+    }();
+    _catchUp = run;
   }
 
   // ── 没存上的 ──
@@ -607,6 +628,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
           if (untouched) {
             _apply(path, data!);
           } else {
+            _conflicts++;
             _set(path, const SidecarConflict(SidecarConflictKind.editedWhileOff));
             SidecarService.reportConflict(path, SidecarConflictKind.editedWhileOff);
           }
@@ -640,7 +662,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   /// 把等着的保存立即写盘（防抖中的立即开始，不等那 500 ms），等全部写完。应用进后台、确认退出时用
   /// （`AppExitGuard`）：进了后台的进程随时可能被冻结或杀掉，退出之后更不会再写。
   ///
-  /// 以前没存上的也再试一次。返回现在是不是都存上了，而且这一次没有新发现对不上的；本来就不写的图
+  /// 以前没存上的也再试一次；刚打开自动保存、还在补读的，等它走完、关着时改的也写完。返回现在是不是都存上了，而且这一次没有新发现对不上的；本来就不写的图
   /// （读取失败、早就对不上、只读）不算。没写成的照平时的规则报（[SidecarService.notices]，界面上是提示条）：
   /// 同一张、原因相同的只报一次，[remind] 时再报一次
   Future<bool> flushAll({bool remind = false}) async {
@@ -648,6 +670,12 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     if (remind) SidecarService.forgetWriteFailures(_unsavedPaths());
     _requestUnsaved();
     await _writer.flushAll();
+    while (_catchUp != null) {
+      await _catchUp;
+      if (!ref.mounted) return true;
+      _requestUnsaved();
+      await _writer.flushAll();
+    }
     return !ref.mounted || _conflicts == before && _unsavedPaths().isEmpty;
   }
 
