@@ -2582,6 +2582,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 性能脚本：正在用的 / 备好的蒙版提示的会话
   LiveSession? get debugLiveMaskSession => _liveGroup?.mask?.ready;
 
+  /// 测试：现在看得见的 tile，离画面中心近的在前；用不着 tile 时是空的
+  @visibleForTesting
+  List<TileId> get debugVisibleTiles => (_fineNow() ? _target(coarse: false)?.visible : null) ?? const [];
+
   /// [_liveSpec] 上一次为什么没有给出（提前备的时候画面还没稳定下来的是哪一样）
   String? _specMiss;
 
@@ -3553,10 +3557,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
 
   /// [g] 的效果那一侧与 [spec] 对得上：蒙版提示那一侧也对得上就什么都不动，否则只换蒙版的会话（[_replaceMaskSlot]）。
   /// 组的放法留着开会话时的那一个，蒙版提示的目标换成 [intent] 的（落笔时 `_strokeIntent` 取的是组的：不换的话这一笔
-  /// 按开会话时的那一个——比如那时蒙版提示关着——涂抹中视口变了重开时就没有蒙版的会话）。[spec] 用完（释放 / 交给新开的会话）
+  /// 按开会话时的那一个——比如那时蒙版提示关着——涂抹中视口变了重开时就没有蒙版的会话）。[spec] 用完（释放 / 交给新开的会话）。
+  ///
+  /// 留下来的会话重新留住它的检查点：视口一动它们就放开了（[_liveViewChanged]）。还在开的不用，开出来时自己留
   void _keepOrReplaceMask(_LiveGroup g, _LiveSpec spec, LiveBrushIntent intent) {
     if (g.intent.mask?.local != intent.mask?.local) g.intent = g.intent.withMask(intent.mask);
+    final effect = g.effect.ready;
+    if (effect != null) _holdCheckpoints(g.effect, effect);
     if (_sameLiveKey(g.maskKey, spec.maskKey)) {
+      final m = g.mask, mask = m?.ready;
+      if (m != null && mask != null) _holdCheckpoints(m, mask);
       spec.dispose();
       return;
     }
@@ -3636,7 +3646,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// 要替它等。涂抹中这期间旧的会话接着出（新露出来的 tile 上暂时没有这一笔）
   void _liveViewChanged() {
     if (_armIntent == null && _strokeIntent == null) return;
-    // 留着的检查点是原来那些目标的：视口一动就撤，它们照常按远近、新旧淘汰；停稳之后新的会话按新的目标再留
+    // 留着的检查点是原来那些目标的：视口一动就撤，它们照常按远近、新旧淘汰；停稳之后再留（目标没变、会话照旧的话
+    // 还是它们，[_keepOrReplaceMask]；否则新的会话按新的目标）
     _releaseCheckpoints();
     _liveRetarget.run(kViewSettle, _restartLive);
   }
@@ -3653,6 +3664,16 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _unsupportedDoc = doc;
     _unsupportedKey = key;
     return _unsupported = DocRenderExecutor.liveUnsupported(doc, intent.placement.apply) != null;
+  }
+
+  /// 会话的键里一批 tile 的那一段：每个 tile 和它的内容键，按行列排。[ids] 是按离画面中心的远近排的，照它的次序放的话
+  /// 平移一点次序就变了，看得见的还是那几块也对不上
+  static Iterable<Object?> _tilesInKey(List<TileId> ids, int? Function(TileId) keyOf) sync* {
+    final sorted = [...ids]..sort((a, b) => a.iy != b.iy ? a.iy.compareTo(b.iy) : a.ix.compareTo(b.ix));
+    for (final id in sorted) {
+      yield id;
+      yield keyOf(id);
+    }
   }
 
   static bool _sameLiveKey(List<Object?> a, List<Object?> b) {
@@ -3694,15 +3715,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         return null;
       }
       final targets = <_LiveTargetSpec>[];
-      key.addAll(['tiles', t.src, hasPixels(t.src), t.lod]);
+      // 没有键的图不交（不知道它是哪份文档的内容）
+      int? keyOf(TileId id) => state.tiles[id] == null ? null : _keys[id];
       for (final id in t.visible) {
-        // 没有键的图不交（不知道它是哪份文档的内容）
-        final k = _keys[id];
-        final img = k == null ? null : state.tiles[id];
-        targets.add(_LiveTargetSpec(t.layer.rectOf(id), id, img?.clone(), img == null ? null : k));
-        // 键里放内容键，不放图的句柄：同样的内容换了一张图（晋升之后、从缓存补上的）时备好的会话还能用
-        key.addAll([id, img == null ? null : k]);
+        final k = keyOf(id);
+        targets.add(_LiveTargetSpec(t.layer.rectOf(id), id, k == null ? null : state.tiles[id]!.clone(), k));
       }
+      // 键里放内容键，不放图的句柄：同样的内容换了一张图（晋升之后、从缓存补上的）时备好的会话还能用
+      key.addAll(['tiles', t.src, hasPixels(t.src), t.lod, ..._tilesInKey(t.visible, keyOf)]);
       effect = _LiveSlotSpec(t.src, t.lod, false, targets);
     } else {
       final src = ref.read(previewSourceProvider);
@@ -3768,12 +3788,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
       if (tilesOk) {
         final targets = <_LiveTargetSpec>[];
-        maskKey.addAll(['maskTiles', m.local, t.lod]);
         for (final id in t.visible) {
-          final k = _maskKeys[id]!;
-          targets.add(_LiveTargetSpec(t.layer.rectOf(id), id, _maskTiles[id]!.clone(), k));
-          maskKey.addAll([id, k]);
+          targets.add(_LiveTargetSpec(t.layer.rectOf(id), id, _maskTiles[id]!.clone(), _maskKeys[id]!));
         }
+        maskKey.addAll(['maskTiles', m.local, t.lod, ..._tilesInKey(t.visible, (id) => _maskKeys[id])]);
         mask = _LiveSlotSpec(t.src, t.lod, false, targets, maskLocal: m.local, wholeAlt: whole);
       } else {
         mask = whole;

@@ -4130,6 +4130,101 @@ void main() {
       await h.expectMaskShows(committed, _local, 'M③ 提交后');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    /// 相隔不远的两个中心：看得见的 tile 是同样的几块，远近的次序不同
+    (Offset, Offset) nearby(ViewportHarness h, double zoom) {
+      final seen = <(Offset, List<TileId>)>[];
+      for (var dy = -0.06; dy <= 0.061; dy += 0.02) {
+        for (var dx = -0.06; dx <= 0.061; dx += 0.02) {
+          final at = Offset(0.5 + dx, 0.5 + dy);
+          h.view(zoom, at);
+          final tiles = h.notifier.debugVisibleTiles;
+          for (final (other, before) in seen) {
+            if (setEquals(tiles.toSet(), before.toSet()) && !listEquals(tiles, before)) return (other, at);
+          }
+          seen.add((at, tiles));
+        }
+      }
+      fail('没有找到这样的两个中心');
+    }
+
+    for (final mask in [false, true]) {
+      for (final painting in [false, true]) {
+        test('M⑪ ${painting ? '画到一半' : '备好之后'}平移一点、看得见的 tile 没变：会话照旧，检查点接着留着；变了才重开'
+            '（${mask ? '带' : '不带'}蒙版提示）', () async {
+          final h = await harness();
+          h.setDoc(doc);
+          final zoom = zoomFor(h, doc, 0);
+          final (from, to) = nearby(h, zoom);
+          h.view(zoom, from);
+          final tiles = h.notifier.debugVisibleTiles;
+          if (mask) h.notifier.showMask(_local);
+          h.container.read(selectedLocalIdProvider.notifier).set(_local);
+          final p = placeInto(_local, _comp);
+          final intent = LiveBrushIntent(p, mask: mask ? const LiveMaskTarget(_local) : null);
+          await h.quiet(what: '打开');
+          h.notifier.liveArm(intent);
+          await h.quiet(what: '备会话');
+          expect(h.notifier.debugLiveReady, isTrue);
+          final session = h.notifier.debugLiveSession, maskSession = h.notifier.debugLiveMaskSession;
+          expect(session, isNotNull);
+          expect(maskSession != null, mask);
+          final cache = h.container.read(renderCacheProvider);
+          final held = cache.debugHeldEntries;
+          expect(held, isNotEmpty);
+
+          final s = walk(46, zoom, id: 's_near');
+          Future<void> shows(EditDocument d, String where) async {
+            await h.expectLiveShows(d, 'M⑪ $where');
+            if (mask) await h.expectMaskShows(d, _local, 'M⑪ $where');
+          }
+
+          // 整笔的笔迹（从头画起的）出现过没有
+          var whole = 0;
+          final sub = h.container.listen(viewportRenderProvider, (_, v) {
+            if (v.liveTraces.any((t) => t.from == 0)) whole++;
+          });
+          addTearDown(sub.close);
+          if (painting) {
+            h.notifier.liveStart(intent);
+            await paint(h, s, const [1, 20], p, trace: true);
+          }
+
+          h.view(zoom, to);
+          expect(h.notifier.debugVisibleTiles.toSet(), tiles.toSet(), reason: '看得见的还是这几块');
+          expect(h.notifier.debugVisibleTiles, isNot(tiles), reason: '远近的次序变了');
+          await h.quiet(what: '平移一点', stroking: painting);
+          expect(identical(h.notifier.debugLiveSession, session), isTrue, reason: '会话不重开');
+          expect(identical(h.notifier.debugLiveMaskSession, maskSession), isTrue, reason: '蒙版那一侧的也不重开');
+          expect(cache.debugHeldEntries, held, reason: '检查点接着留着');
+
+          if (!painting) {
+            expect(h.notifier.debugLiveReady, isTrue);
+            h.notifier.liveStart(intent);
+            await paint(h, s, const [1], p, trace: true);
+            expect(h.notifier.debugLiveShownPoints, 1, reason: '第一帧就是真实结果');
+          }
+          for (final n in const [30, 45]) {
+            await paint(h, s, [n], p, trace: true);
+            await shows(p.apply(doc, strokePrefix(s, n)), '前 $n 个点');
+          }
+          expect(whole, 0, reason: '没有回到整笔的笔迹');
+          final fin = strokeCommitted(strokePrefix(s, 45));
+          final committed = p.apply(doc, fin);
+          h.notifier.liveCommit(fin);
+          h.setDoc(committed);
+          await h.quiet(what: '提交');
+          await shows(committed, '提交后');
+
+          final next = h.notifier.debugLiveSession;
+          h.view(zoom, const Offset(0.75, 0.5));
+          expect(h.notifier.debugVisibleTiles.toSet(), isNot(tiles.toSet()));
+          await h.quiet(what: '平移到别处');
+          expect(h.notifier.debugLiveSession, isNotNull);
+          expect(identical(h.notifier.debugLiveSession, next), isFalse, reason: '看得见的 tile 变了：重开');
+        }, timeout: const Timeout(Duration(minutes: 3)));
+      }
+    }
+
     for (final fit in [false, true]) {
       for (final neutral in [false, true]) {
         test('M④ 预设画笔新建局部调整的那一笔（${neutral ? '强度 0：效果中性' : '减淡'}，fit=$fit）：涂抹中有实时的蒙版提示', () async {
