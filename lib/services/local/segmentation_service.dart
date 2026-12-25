@@ -19,6 +19,9 @@ enum SegmentationResult {
   /// 点在几何定义域外（强桶形折叠区、透视地平线以外）
   seedOutside,
 
+  /// 还没算完就换了照片，结果没有写
+  photoChanged,
+
   /// 其他失败（渲染、推理出错），日志里有原因
   failed,
 }
@@ -29,7 +32,8 @@ class SegmentationService {
   static final _seeds = <(double, double, int)>[];
 
   /// 主体分割（SAM）：guide 走 [DocPurpose.samGuide]（`retouched`，C，长边 ≤ 1024），
-  /// 结果写成局部调整 [localId] 的栅格组件（§3.1.10）。[seed] 是输出空间的归一化坐标
+  /// 结果写成局部调整 [localId] 的栅格组件（§3.1.10）。[seed] 是输出空间的归一化坐标。
+  /// 只写给开始时的那张照片：批量同步过的照片，局部调整的 id 一样
   static Future<SegmentationResult> compute(
     WidgetRef ref, {
     required NodeId localId,
@@ -37,12 +41,13 @@ class SegmentationService {
     bool invert = false,
     bool negative = false,
   }) async {
-    final doc = ref.read(documentProvider).doc;
+    final DocumentState(:path, :doc) = ref.read(documentProvider);
     if (doc == null) return SegmentationResult.failed;
     if (!await SamSession.instance.ensureLoaded()) {
       return SegmentationResult.modelUnavailable;
     }
     try {
+      if (ref.read(documentProvider).path != path) return SegmentationResult.photoChanged;
       final guide = await CanonicalGuide.render(ref, doc, DocPurpose.samGuide);
       if (guide == null) return SegmentationResult.failed;
       final px = CanonicalGuide.seedToGuide(doc, guide.frame, seed);
@@ -85,13 +90,20 @@ class SegmentationService {
           guideMaxEdge: 1024,
         ),
       );
-      LocalAdjustmentActions(ref).setRaster(localId, raster);
-      return SegmentationResult.ok;
+      return write(ref, path, localId, raster);
     } catch (e, st) {
       debugPrint('[Segmentation] compute failed: $e');
       debugPrint('[Segmentation] $st');
       return SegmentationResult.failed;
     }
+  }
+
+  /// 写到 [path] 上；它已经不是当前照片的不写
+  @visibleForTesting
+  static SegmentationResult write(WidgetRef ref, String? path, NodeId localId, RasterComponent raster) {
+    if (ref.read(documentProvider).path != path) return SegmentationResult.photoChanged;
+    LocalAdjustmentActions(ref).setRaster(localId, raster);
+    return SegmentationResult.ok;
   }
 
   static void _featherBox(Float32List m, int w, int h, int r) {

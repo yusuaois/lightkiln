@@ -41,13 +41,14 @@ import 'helpers/render_helpers.dart';
 
 const _w = 480, _h = 360;
 
-class _Grid extends Notifier<SourceInfo> {
+/// null：图还不是当前照片的
+class _Grid extends Notifier<SourceInfo?> {
   @override
-  SourceInfo build() => sourceOf(_w, _h);
-  void set(SourceInfo v) => state = v;
+  SourceInfo? build() => sourceOf(_w, _h);
+  void set(SourceInfo? v) => state = v;
 }
 
-final _gridProvider = NotifierProvider<_Grid, SourceInfo>(_Grid.new);
+final _gridProvider = NotifierProvider<_Grid, SourceInfo?>(_Grid.new);
 
 class _Image extends Notifier<ui.Image?> {
   @override
@@ -147,7 +148,7 @@ void main() {
     c.read(_imageProvider.notifier).set(img ?? image);
     await Future<void>.delayed(Duration.zero);
     expect(st().path, path);
-    if (st().doc == null) docs().applyLoaded(EditDocument(source: c.read(_gridProvider)));
+    if (st().doc == null) docs().applyLoaded(EditDocument(source: c.read(_gridProvider)!));
     return path;
   }
 
@@ -454,6 +455,32 @@ void main() {
     expect(st().path, a);
     expect(has(doc(), 's_1'), isTrue);
     await until(() => resolved('s_1'), what: '切回来之后解析');
+  });
+
+  test('切走再切回来，图还是前一张的：不拿它搜；这一张的图到了才搜', () async {
+    final a = await open('a.jpg', img: small);
+    final b = await open('b.jpg');
+    final sources = <ui.Image?>[];
+    c.read(spotHealResolverProvider.notifier).debugBeforeSearch = (_) async => sources.add(c.read(previewSourceProvider));
+    void select(String path) => c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(path)!);
+    c.read(_imageProvider.notifier).set(null);
+    draw(_spot('s_1', const [Vec2(240, 180)]));
+    await settle();
+    expect(sources, isEmpty);
+
+    select(a);
+    c.read(_imageProvider.notifier).set(small);
+    await settle();
+    c.read(_gridProvider.notifier).set(null);
+    select(b);
+    await settle();
+    expect(dataOf(doc(), 's_1').isPending, isTrue);
+    expect(sources, isEmpty);
+
+    c.read(_gridProvider.notifier).set(sourceOf(_w, _h));
+    c.read(_imageProvider.notifier).set(image);
+    await until(() => resolved('s_1'), what: '源点写回');
+    expect(sources, [same(image)]);
   });
 
   test('⑨ 搜索停在检查点上时，同一个缓存上改了曝光的渲染照常做完；放开之后搜索做完，选到的相同', () async {

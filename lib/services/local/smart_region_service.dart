@@ -13,13 +13,14 @@ import 'canonical_guide.dart';
 class SmartRegionService {
   /// 智能选区：从种子点（输出空间归一化坐标）按颜色连通生长 + 导向滤波收边，写成局部调整
   /// [localId] 的栅格组件。guide 走 [DocPurpose.smartRegionGuide]（`retouched`，C，长边 ≤ 1280）。
-  /// 种子点在几何定义域外时返回 false
+  /// 种子点在几何定义域外、还没算完就换了照片时返回 false。只写给开始时的那张照片：批量同步过的照片，
+  /// 局部调整的 id 一样
   static Future<bool> compute(
     WidgetRef ref, {
     required NodeId localId,
     required ui.Offset seed,
   }) async {
-    final doc = ref.read(documentProvider).doc;
+    final DocumentState(:path, :doc) = ref.read(documentProvider);
     if (doc == null) return false;
     final brush = ref.read(brushSettingsProvider);
     final tol = brush.wandTolerance.clamp(0.01, 1.0);
@@ -47,6 +48,7 @@ class SmartRegionService {
         }
       }
       final c = guide.toCanonical(px);
+      if (ref.read(documentProvider).path != path) return false;
       LocalAdjustmentActions(ref).setRaster(
         localId,
         guide.toRaster(

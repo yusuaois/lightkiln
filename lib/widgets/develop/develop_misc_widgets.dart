@@ -198,13 +198,12 @@ class AIBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ai = ref.watch(aiAutoNotifierProvider);
+    final current = ref.watch(documentProvider.select((s) => s.path));
+    final suggestion = ai.pendingShotPath == current ? ai.pendingSuggestion : null;
 
-    if (ai.inProgress && ai.pendingSuggestion == null) {
-      return _buildInProgressBanner(context);
-    }
-    if (ai.pendingSuggestion == null) return const SizedBox.shrink();
-
-    return _buildSuggestionBanner(context, ai.pendingSuggestion!, ref);
+    if (suggestion != null) return _buildSuggestionBanner(context, suggestion, ref);
+    if (ai.inProgress) return _buildInProgressBanner(context);
+    return const SizedBox.shrink();
   }
 
   Widget _buildInProgressBanner(BuildContext context) {

@@ -125,6 +125,11 @@ final exportTasksProvider = Provider<List<ExportTask>>((ref) {
   // 单张
   final path = ref.watch(activeFilePathProvider);
   if (path == null) return const [];
-  final doc = ref.watch(documentProvider.select((s) => s.doc));
-  return [ExportTask(path: path, document: doc, filename: p.basename(path))];
+  final (current, doc) = ref.watch(documentProvider.select((s) => (s.path, s.doc)));
+  if (current == path) return [ExportTask(path: path, document: doc, filename: p.basename(path))];
+  // 换照片时文档先换、文件后换（等 LUT 读完）：这之间用那个文件自己的文档。它刚被 RAW 顶掉时列表里没有
+  return [
+    for (final s in shots)
+      if (s.path == path) ExportTask(path: path, document: s.document, filename: s.filename),
+  ];
 });

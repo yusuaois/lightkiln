@@ -52,6 +52,8 @@ class CanonicalGuide {
     final shaders = ref.read(shaderRegistryProvider).value;
     final image = ref.read(imageNotifierProvider).value;
     if (shaders == null || image == null) return null;
+    // 换照片时文档先换、图后到：不是同一张，就当还没有图
+    if (image.path != ref.read(documentProvider).path) return null;
     final result = await DocRenderExecutor(shaders).render(
       DocRenderRequest(
         document: doc,

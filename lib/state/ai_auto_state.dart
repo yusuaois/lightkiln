@@ -123,8 +123,9 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     if (imageState.path != shotPath) return;
     if (imageState.isPreliminary) return;
 
-    final doc = ref.read(documentProvider).doc;
-    if (doc == null) return;
+    final DocumentState(path: docPath, :doc, :readOnly) = ref.read(documentProvider);
+    // 换照片时文档先换、图后到。存不了编辑的照片不去问
+    if (doc == null || readOnly || docPath != shotPath) return;
     final params = doc.v1Global;
 
     state = state.copyWith(inProgress: true);
@@ -169,11 +170,18 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     state = state.copyWith(clearPending: true);
   }
 
+  /// 应用等着的建议。它是给别的照片的时候什么都不做，留着，换回那一张还能应用
   void applyPending() {
-    final s = state.pendingSuggestion;
-    if (s == null) return;
-    ref.read(documentProvider.notifier).applyV1Global(s.applyTo);
-    state = state.copyWith(clearPending: true);
+    final AIAutoState(:pendingSuggestion, :pendingShotPath) = state;
+    if (pendingSuggestion == null || pendingShotPath == null) return;
+    if (applyTo(pendingShotPath, pendingSuggestion)) state = state.copyWith(clearPending: true);
+  }
+
+  /// 把给 [path] 的建议写到它上面。它已经不是当前照片时不写，返回 false
+  bool applyTo(String path, AIColorSuggestion suggestion) {
+    if (ref.read(documentProvider).path != path) return false;
+    ref.read(documentProvider.notifier).applyV1Global(suggestion.applyTo);
+    return true;
   }
 }
 

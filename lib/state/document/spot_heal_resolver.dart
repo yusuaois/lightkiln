@@ -170,6 +170,9 @@ class SpotHealResolver extends Notifier<SpotHealResolveState> {
     final source = ref.read(previewSourceProvider);
     final shaders = ref.read(shaderRegistryProvider).value;
     if (source == null || shaders == null) return;
+    // 换照片时文档先换、图后到：还不是这一张的图，拿它搜到的源点会写进这一张。图到了 previewSourceProvider
+    // 会变，那时再来
+    if (ref.read(activeSourceInfoProvider) == null) return;
     if (!identical(_executorShaders, shaders)) {
       _executorShaders = shaders;
       _executor = DocRenderExecutor(shaders, cache: ref.read(renderCacheProvider));

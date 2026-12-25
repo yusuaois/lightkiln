@@ -302,27 +302,28 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final shaders = ref.read(shaderRegistryProvider).value;
     final image = ref.read(imageNotifierProvider).value;
     if (shaders == null || image == null) return;
-    if (ref.read(documentProvider).doc == null) return;
+    final DocumentState(:path, :doc, :readOnly) = ref.read(documentProvider);
+    // 换照片时文档先换、图后到：不是同一张，就当还没有图。存不了编辑的照片不去问
+    if (path == null || doc == null || readOnly || image.path != path) return;
 
     final result = await showDialog<AIColorSuggestion>(
       context: context,
       barrierDismissible: false,
       builder: (_) => AISuggestionDialog(
-        currentParams:
-            ref.read(documentProvider).doc?.v1Global ?? AdjustmentParams.neutral,
+        currentParams: doc.v1Global,
         renderPreviewToFile: () async {
           return AIInputRenderer.renderToTempFile(
             shaders,
             sourceImage: image.uiImage,
-            params: ref.read(documentProvider).doc!,
+            params: doc,
             maxEdge: await AISettings.getMaxEdge(),
           );
         },
       ),
     );
 
-    if (result != null && mounted) {
-      ref.read(documentProvider.notifier).applyV1Global(result.applyTo);
+    // 对话框开着的时候，联机来了新照片会换过去
+    if (result != null && mounted && ref.read(aiAutoNotifierProvider.notifier).applyTo(path, result)) {
       _snack(
         tr("aiColorSuggestionApplied", args: [result.mood]),
         floating: true,
