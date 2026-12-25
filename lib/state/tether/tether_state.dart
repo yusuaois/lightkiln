@@ -121,6 +121,9 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
   // O(1) path→shot 查找缓存，随每次 state 变更同步维护
   final Map<String, TetheredShot> _byPath = {};
 
+  /// 正在读、还没进列表的路径（[addFiles] 和 [onNewShot] 共用）：同一个路径只读一次、只有一条
+  final _reading = <String>{};
+
   /// O(1) 按路径查找 shot，不存在返回 null
   TetheredShot? shotByPath(String path) => _byPath[path];
 
@@ -138,6 +141,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
   List<TetheredShot> build() {
     _isDisposed = false;
     _byPath.clear();
+    _reading.clear();
     ref.onDispose(() {
       _isDisposed = true;
       for (final s in _byPath.values) {
@@ -166,6 +170,26 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return result;
   }
 
+  /// 选中列表里的照片。还没进列表的不能选：它存过的编辑还没读到，显示不出来，再一改就盖掉了
+  void _select(String path) {
+    ref.read(activeShotPathProvider.notifier).set(path);
+    ref.read(activeFilePathProvider.notifier).set(path);
+  }
+
+  /// 解码缩略图，补到列表里现在的那一条上：解码期间做的调整、打的星都在那一条里。
+  /// 照片已经不在列表里（或者清出去又导入、有了缩略图）时，释放掉。返回照片还在不在列表里
+  Future<bool> _loadThumbnail(String path) async {
+    final loaded = await TetheredShot.loadThumbnail(path);
+    final entry = _isDisposed ? null : _byPath[path];
+    if (entry == null || entry.thumbnail != null) {
+      loaded.thumbnail?.dispose();
+      return entry != null;
+    }
+    _setState(_replaceOne(state, entry.copyWith(thumbnail: loaded.thumbnail, error: loaded.error)));
+    return true;
+  }
+
+  /// 联机来的新照片：加进列表，选中它。已经在列表里的只选中，不再加一条
   Future<void> onNewShot(File file) async {
     final mode = ref.read(importModeProvider);
     final path = file.path;
@@ -175,6 +199,10 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       return; // 仅 RAW，标准图直接忽略
     }
     if (!RawFormats.isSupported(path)) return; // 非图片忽略
+    if (_byPath.containsKey(path)) {
+      _select(path);
+      return;
+    }
 
     if (mode == ImportMode.rawPriority) {
       final base = RawFormats.baseKey(path);
@@ -202,97 +230,82 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       }
     }
 
-    final preserve = ref.read(preserveParamsProvider);
-    final activePath = ref.read(activeShotPathProvider);
-    final activeShot = activePath != null ? _byPath[activePath] : null;
-    // 沿用参数：当前图的文档按新图的网格换过去（§3.1.4 retarget）
-    final activeDoc = activeShot?.document;
-    EditDocument? inherited;
-    if (preserve && activeDoc != null && activeDoc.hasEdits) {
-      final src = await SourceProbe.of(file.path);
-      if (src != null) inherited = _retargetTo(activeDoc, src);
+    if (!_reading.add(path)) return; // 正在读：由前一次加进列表
+    try {
+      final preserve = ref.read(preserveParamsProvider);
+      final activePath = ref.read(activeShotPathProvider);
+      final activeShot = activePath != null ? _byPath[activePath] : null;
+      // 沿用参数：当前图的文档按新图的网格换过去（§3.1.4 retarget）
+      final activeDoc = activeShot?.document;
+      EditDocument? inherited;
+      if (preserve && activeDoc != null && activeDoc.hasEdits) {
+        final src = await SourceProbe.of(path);
+        if (_isDisposed) return;
+        if (src != null) inherited = _retargetTo(activeDoc, src);
+      }
+      final shot = await _read(path, inherited: inherited);
+      if (_isDisposed) return;
+      if (!_byPath.containsKey(path)) _setState([...state, shot]);
+      _select(path);
+    } finally {
+      _reading.remove(path);
     }
 
-    var shot = TetheredShot(
-      path: file.path,
-      filename: p.basename(file.path),
+    if (await _loadThumbnail(path)) {
+      ref.read(aiAutoNotifierProvider.notifier).onNewShotArrived(path);
+    }
+  }
+
+  /// 新照片的那一条，带上它存过的编辑；没有存过的用 [inherited]
+  Future<TetheredShot> _read(String path, {EditDocument? inherited}) async {
+    final shot = TetheredShot(
+      path: path,
+      filename: p.basename(path),
       detectedAt: DateTime.now(),
       document: inherited,
     );
-    final data = await ref.read(sidecarSyncProvider.notifier).load(file.path);
-    if (data != null) {
-      shot = shot.copyWith(
-        document: data.document,
-        rating: data.rating,
-        flag: data.flag,
-      );
-    }
-    _setState([...state, shot]);
-
-    ref.read(activeShotPathProvider.notifier).set(shot.path);
-    ref.read(activeFilePathProvider.notifier).set(shot.path);
-
-    final loaded = await TetheredShot.loadWithThumbnail(shot);
-
-    if (_isDisposed) {
-      loaded.disposeThumbnail();
-      return;
-    }
-
-    _setState(_replaceOne(state, loaded));
-    ref.read(aiAutoNotifierProvider.notifier).onNewShotArrived(shot.path);
+    final data = await ref.read(sidecarSyncProvider.notifier).load(path);
+    if (data == null) return shot;
+    return shot.copyWith(document: data.document, rating: data.rating, flag: data.flag);
   }
 
+  /// 导入。已经在列表里的、正在读的不重复加。没有新的要读时，选中给的里面第一张在列表里的；
+  /// 一张都没有就什么都不选，前一次读完会自己选中它的第一张
   Future<void> addFiles(List<String> paths) async {
     if (paths.isEmpty) return;
     final mode = ref.read(importModeProvider);
     paths = filterByImportMode(paths, mode);
     if (paths.isEmpty) return;
 
-    final fresh = paths.where((p) => !_byPath.containsKey(p)).toList();
+    final fresh = [
+      for (final path in paths)
+        if (!_byPath.containsKey(path) && _reading.add(path)) path,
+    ];
     if (fresh.isEmpty) {
-      ref.read(activeShotPathProvider.notifier).set(paths.first);
-      ref.read(activeFilePathProvider.notifier).set(paths.first);
+      final listed = paths.where(_byPath.containsKey).firstOrNull;
+      if (listed != null) _select(listed);
       return;
     }
 
-    final sidecar = ref.read(sidecarSyncProvider.notifier);
-
-    final newShots = <TetheredShot>[];
-    for (final path in fresh) {
-      var shot = TetheredShot(
-        path: path,
-        filename: p.basename(path),
-        detectedAt: DateTime.now(),
-      );
-      final data = await sidecar.load(path);
-      if (data != null) {
-        shot = shot.copyWith(
-          document: data.document,
-          rating: data.rating,
-          flag: data.flag,
-        );
+    try {
+      final newShots = <TetheredShot>[];
+      for (final path in fresh) {
+        newShots.add(await _read(path));
+        if (_isDisposed) return;
       }
-      newShots.add(shot);
+      _setState([
+        ...state,
+        for (final shot in newShots)
+          if (!_byPath.containsKey(shot.path)) shot,
+      ]);
+      _select(fresh.first);
+    } finally {
+      _reading.removeAll(fresh);
     }
-    _setState([...state, ...newShots]);
 
-    final first = newShots.first;
-    ref.read(activeShotPathProvider.notifier).set(first.path);
-    ref.read(activeFilePathProvider.notifier).set(first.path);
-
-    for (final shot in newShots) {
+    for (final path in fresh) {
+      await _loadThumbnail(path);
       if (_isDisposed) return;
-      final loaded = await TetheredShot.loadWithThumbnail(shot);
-      if (_isDisposed) {
-        loaded.disposeThumbnail();
-        return;
-      }
-      if (_byPath.containsKey(shot.path)) {
-        _setState(_replaceOne(state, loaded));
-      } else {
-        loaded.disposeThumbnail();
-      }
     }
   }
 

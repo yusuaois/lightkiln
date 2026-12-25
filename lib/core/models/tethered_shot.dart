@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -59,48 +60,53 @@ class TetheredShot {
   /// 有没有编辑（没有文档时视为没有）
   bool get hasEdits => document?.hasEdits ?? false;
 
-  static Future<TetheredShot> loadWithThumbnail(TetheredShot shot) async {
-    try {
-      // 标准图片
-      if (RawFormats.isStandard(shot.path)) {
-        // 与全图同一个解码入口（Android 上 TIFF 要走 package:image）
-        final thumb = await ImageLoader.decodeThumbnail(
-          shot.path,
-          maxEdge: 512,
-        );
-        return shot.copyWith(thumbnail: thumb);
-      }
+  /// 缩略图按这个宽解码：它一直留在内存里，直到照片离开列表
+  static const _thumbnailWidth = 512;
 
-      // RAW
-      final raw = await RawBridge.extractThumbnail(shot.path);
-      ui.Image? thumb;
-      if (raw.isJpegEncoded) {
-        final codec = await ui.instantiateImageCodec(raw.pixels as Uint8List);
-        final frame = await codec.getNextFrame();
-        thumb = frame.image;
-      } else if (raw.pixels is Uint8List) {
-        final px = raw.pixels as Uint8List;
-        final rgba = Uint8List(raw.width * raw.height * 4);
-        for (int i = 0, j = 0; i < px.length; i += 3, j += 4) {
-          rgba[j] = px[i];
-          rgba[j + 1] = px[i + 1];
-          rgba[j + 2] = px[i + 2];
-          rgba[j + 3] = 255;
-        }
-        final c = Completer<ui.Image>();
-        ui.decodeImageFromPixels(
-          rgba,
-          raw.width,
-          raw.height,
-          ui.PixelFormat.rgba8888,
-          c.complete,
-        );
-        thumb = await c.future;
-      }
-      return shot.copyWith(thumbnail: thumb);
+  /// 解码 [path] 的缩略图；解不出时回错误。只回结果，不回照片：解码期间这张照片可能改过，
+  /// 由调用方补到列表里现在的那一条上
+  static Future<({ui.Image? thumbnail, String? error})> loadThumbnail(String path) async {
+    ui.Image? thumbnail;
+    String? error;
+    try {
+      // 标准图片：与全图同一个解码入口（Android 上 TIFF 要走 package:image）
+      thumbnail = RawFormats.isStandard(path)
+          ? await ImageLoader.decodeThumbnail(path, maxEdge: _thumbnailWidth)
+          : await decodeEmbedded(await RawBridge.extractThumbnail(path));
     } catch (e) {
-      return shot.copyWith(error: e.toString());
+      error = e.toString();
     }
+    await debugThumbnailGate?.call(path, thumbnail);
+    return (thumbnail: thumbnail, error: error);
+  }
+
+  /// 测试钩子：缩略图解完之后、交回去之前等它
+  @visibleForTesting
+  static Future<void> Function(String path, ui.Image? thumbnail)? debugThumbnailGate;
+
+  /// RAW 内嵌的预览 → 缩略图：JPEG，或者没有压缩的 8 位 RGB（别的格式回 null）
+  @visibleForTesting
+  static Future<ui.Image?> decodeEmbedded(RawDecodedImage raw) async {
+    final px = raw.pixels;
+    if (px is! Uint8List) return null;
+    if (raw.isJpegEncoded) return ImageLoader.decodeBytes(px, targetWidth: _thumbnailWidth);
+    final rgba = Uint8List(raw.width * raw.height * 4);
+    for (int i = 0, j = 0; i < px.length; i += 3, j += 4) {
+      rgba[j] = px[i];
+      rgba[j + 1] = px[i + 1];
+      rgba[j + 2] = px[i + 2];
+      rgba[j + 3] = 255;
+    }
+    final c = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      rgba,
+      raw.width,
+      raw.height,
+      ui.PixelFormat.rgba8888,
+      c.complete,
+      targetWidth: math.min(raw.width, _thumbnailWidth),
+    );
+    return c.future;
   }
 
   void disposeThumbnail() => thumbnail?.dispose();
