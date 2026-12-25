@@ -37,7 +37,8 @@ class XmpImport {
       throw FormatException(tr('xmpImportFailed', args: [e.message]));
     }
     final values = _extractCrsValues(doc);
-    if (values.isEmpty) {
+    final curveHit = _parseCurves(doc, base);
+    if (values.isEmpty && curveHit == null) {
       throw FormatException(tr('xmpNoFields'));
     }
 
@@ -178,7 +179,6 @@ class XmpImport {
     }
 
     // 曲线 ToneCurvePV2012（主 + RGB 分通道）
-    final curveHit = _parseCurves(doc, base);
     if (curveHit != null) {
       p = p.copyWith(curves: curveHit);
       hit.add(tr('curve'));

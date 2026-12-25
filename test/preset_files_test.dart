@@ -456,6 +456,18 @@ void main() {
     });
   });
 
+  test('只有曲线的 .xmp 读得出来；什么都没有的不行', () {
+    const curve =
+        '<crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 20</rdf:li><rdf:li>255, 235</rdf:li></rdf:Seq></crs:ToneCurvePV2012>';
+    String xmp(String body) =>
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">$body</rdf:Description>'
+        '</rdf:RDF></x:xmpmeta>';
+    final (params, _) = XmpImport.parse(xmp(curve), AdjustmentParams.neutral);
+    expect(params.curves.master.points.first.y, closeTo(20 / 255, 1e-9));
+    expect(() => XmpImport.parse(xmp(''), AdjustmentParams.neutral), throwsFormatException);
+  });
+
   test('导出预设：文件夹里已经有一份时加序号，原来的不变', () async {
     final first = await saveExportedPreset(docs.path, _xmp('1'));
     final second = await saveExportedPreset(docs.path, _xmp('2'));
