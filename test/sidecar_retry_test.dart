@@ -221,7 +221,9 @@ void main() {
       final paths = [for (final name in names) p.join(dir.path, name)];
       await tester.runAsync(() async {
         for (final path in paths) {
-          File(path).writeAsBytesSync([0, 1, 2, 3]);
+          File(path)
+            ..createSync(recursive: true)
+            ..writeAsBytesSync([0, 1, 2, 3]);
         }
         await shots().addFiles(paths);
       });
@@ -306,6 +308,28 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await until(tester, () => onDisk(b)?['rating'] == 4, 'b 写上');
       expect(onDisk(a), isNull);
+      c.dispose();
+    });
+
+    testWidgets('文件夹连不上：存过编辑的也是写失败，连上了自己写上', (tester) async {
+      final [path] = await import(tester, [p.join('card', 'a.jpg')]);
+      edit(path, 0.6);
+      await tester.pump(const Duration(milliseconds: 500));
+      await until(tester, () => diskExposure(path) == 0.6, '先存过一次');
+      await step(tester);
+
+      final away = Directory(p.dirname(path)).renameSync(p.join(dir.path, 'away'));
+      edit(path, 0.7);
+      await tester.pump(const Duration(milliseconds: 500));
+      await until(tester, () => notices.isNotEmpty, '有了结果');
+      expect(notices.single, isA<SidecarWriteFailedNotice>());
+      await until(tester, () => sync().debugRetryScheduled, '在数下一次');
+      expect(sync().statusOf(path), isA<SidecarLoaded>());
+      expect(await tester.runAsync(() => sync().flushAll()), isFalse);
+
+      away.renameSync(p.dirname(path));
+      await tester.pump(const Duration(seconds: 60));
+      await until(tester, () => diskExposure(path) == 0.7, '自己写上');
       c.dispose();
     });
 

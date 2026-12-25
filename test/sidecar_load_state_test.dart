@@ -259,6 +259,41 @@ void main() {
     await sync().reload(b);
     expect(docExposure(), 2.0);
     expect(shots().shotByPath(b)!.rating, 1);
+
+    sidecarOf(b).deleteSync();
+    edit(1.5);
+    await settle();
+    expect(sidecarOf(b).existsSync(), isFalse);
+    expect((status(b) as SidecarConflict).kind, SidecarConflictKind.removedOnDisk);
+  });
+
+  test('文件夹连不上：重新读取是读失败，照片上的编辑还在；放弃损坏的文件是写失败', () async {
+    final card = Directory(p.join(dir.path, 'card'))..createSync();
+    final away = Directory(p.join(dir.path, 'away'));
+    final a = photo(p.join('card', 'a.jpg')), b = photo(p.join('card', 'b.jpg'));
+    putSidecar(a);
+    sidecarOf(b).writeAsStringSync('{');
+    await import([a, b]);
+    select(a);
+    expect((status(b) as SidecarLoadFailed).canDiscard, isTrue);
+    notices.clear();
+
+    card.renameSync(away.path);
+    await sync().reload(a);
+    await sync().discardCorrupt(b);
+    await settle();
+    expect((status(a) as SidecarLoadFailed).failure, SidecarReadFailure.unreadable);
+    expect([docExposure(), shotExposure(a)], [1.0, 1.0]);
+    expect(noticed<SidecarReadFailedNotice>(), [a]);
+    expect((status(b) as SidecarLoadFailed).canDiscard, isTrue);
+    expect(noticed<SidecarWriteFailedNotice>(), [b]);
+
+    away.renameSync(card.path);
+    await sync().reload(a);
+    await sync().discardCorrupt(b);
+    expect(status(a), isA<SidecarLoaded>());
+    expect([docExposure(), shotExposure(a)], [1.0, 1.0]);
+    expect(status(b), isA<SidecarAbsent>());
   });
 
   test('关闭期间改过的图：打开后两边都不覆盖，记为对不上', () async {

@@ -83,22 +83,32 @@ abstract final class SidecarV2Io {
     required SourceInfo source,
   }) async {
     final path = sidecarPath(rawPath);
-    final List<int> bytes;
+    final List<int>? bytes;
     try {
-      bytes = await AtomicFile.readBytes(path);
-    } on PathNotFoundException {
-      return const SidecarV2Absent();
+      bytes = await _readFile(path);
     } catch (e) {
       return SidecarV2Failed(SidecarReadFailure.unreadable, '$e');
     }
+    if (bytes == null) return const SidecarV2Absent();
     try {
-      return await Isolate.run(() => decodeBytes(path, bytes, source));
+      return await Isolate.run(() => decodeBytes(path, bytes!, source));
     } catch (e) {
       return SidecarV2Failed(
         SidecarReadFailure.invalidContent,
         '$e',
         fingerprint: SidecarFingerprint.ofBytes(bytes),
       );
+    }
+  }
+
+  /// 磁盘上的 sidecar；没有这个文件时返回 null。连它所在的文件夹都不在时照样抛错：盘拔掉了、网络路径
+  /// 连不上，系统报的也是「找不到」，那不是文件被删了
+  static Future<List<int>?> _readFile(String path) async {
+    try {
+      return await AtomicFile.readBytes(path);
+    } on PathNotFoundException {
+      if (await File(path).parent.exists()) return null;
+      rethrow;
     }
   }
 
@@ -177,12 +187,7 @@ abstract final class SidecarV2Io {
   ) async {
     try {
       // 1. 现有文件：必须还是调用方读到（或上次写出）的那一份
-      List<int>? oldBytes;
-      try {
-        oldBytes = await AtomicFile.readBytes(path);
-      } on PathNotFoundException {
-        oldBytes = null;
-      }
+      final oldBytes = await _readFile(path);
       final found = oldBytes == null
           ? SidecarFingerprint.absent
           : SidecarFingerprint.ofBytes(oldBytes);
@@ -260,12 +265,8 @@ abstract final class SidecarV2Io {
   }) async {
     final path = sidecarPath(rawPath);
     try {
-      final SidecarFingerprint found;
-      try {
-        found = SidecarFingerprint.ofBytes(await AtomicFile.readBytes(path));
-      } on PathNotFoundException {
-        return const SidecarWriteConflict(SidecarFingerprint.absent);
-      }
+      final bytes = await _readFile(path);
+      final found = bytes == null ? SidecarFingerprint.absent : SidecarFingerprint.ofBytes(bytes);
       if (found != expected) return SidecarWriteConflict(found);
       return SidecarDiscarded(
         await SidecarEnvelope.quarantineWithAssets(path, DateTime.now()),
