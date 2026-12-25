@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 class NewFile {
   NewFile._();
 
-  /// 占住 `<base>.<extension>`（或者往下排的那个），交给 [write] 写，回真正用上的文件。
+  /// 占住 `<base>.<extension>`（或者往下排的那个），交给 [write] 写，回真正用上的文件。[extension] 可以是空的。
   /// [write] 失败时删掉占着的那个，错误原样抛出。[isTaken] 是「被占」的额外条件
   static Future<File> create({
     required String dir,
@@ -38,8 +38,9 @@ class NewFile {
     String extension,
     Future<bool> Function(String path)? isTaken,
   ) async {
+    final suffix = extension.isEmpty ? '' : '.$extension';
     for (var n = 0; ; n++) {
-      final file = File(p.join(dir, '$base${n == 0 ? '' : '_$n'}.$extension'));
+      final file = File(p.join(dir, '$base${n == 0 ? '' : '_$n'}$suffix'));
       if (await isTaken?.call(file.path) ?? false) continue;
       try {
         return await file.create(exclusive: true);

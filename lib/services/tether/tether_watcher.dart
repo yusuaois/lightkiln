@@ -5,6 +5,7 @@ import 'package:watcher/watcher.dart';
 
 import '../../core/constants/raw_formats.dart';
 import '../permission/storage_permission_service.dart';
+import 'tether_inbox.dart';
 
 // 监听文件夹
 class TetherWatcher {
@@ -45,6 +46,8 @@ class TetherWatcher {
     final watcher = DirectoryWatcher(watchPath);
     _sub = watcher.events.listen(_onEvent);
     _isRunning = true;
+    // 它就绪之前就在的文件，它当作原来就有的，不会报：等它就绪才算开始。文件夹很大时不一直等
+    await watcher.ready.timeout(const Duration(seconds: 5), onTimeout: () {});
   }
 
   Future<bool> _requestAndroidPermission() async {
@@ -55,6 +58,7 @@ class TetherWatcher {
   Future<void> _onEvent(WatchEvent ev) async {
     if (ev.type != ChangeType.ADD && ev.type != ChangeType.MODIFY) return;
     if (!RawFormats.isSupported(ev.path) || _seen.contains(ev.path)) return;
+    if (TetherInbox.contains(watchPath, ev.path)) return;
 
     final file = File(ev.path);
     final stable = await _waitUntilStable(file);
