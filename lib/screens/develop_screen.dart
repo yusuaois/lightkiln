@@ -40,10 +40,10 @@ import '../widgets/develop/hdr_merge_dialog.dart';
 import '../widgets/export/export_dialog.dart';
 import '../widgets/preview/preview_area.dart';
 import '../core/keybindings/develop_key_handler.dart';
-import 'folder_import_screen.dart';
 import '../widgets/develop/histogram_panel.dart';
 import '../widgets/develop/histogram_info_combo.dart';
 import '../widgets/app/image_info_bar.dart';
+import '../widgets/app/import_photos.dart';
 import '../widgets/develop/vertical_adjustment_panel.dart';
 import '../widgets/develop/sections/preset/preset_section.dart';
 import '../widgets/tether/tether_widgets.dart';
@@ -818,7 +818,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                               !d.cropEditMode)
                             _buildThumbStrip(d.activeShot, d.selection.multiSelectMode),
                           // 信息栏
-                          ImageInfoBar(onImport: _importImages),
+                          ImageInfoBar(onImport: () => importPhotos(context)),
                           // 调整面板 — 填充剩余空间
                           Expanded(
                             child: VerticalAdjustmentPanel(
@@ -833,7 +833,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
               ),
             ),
           ] else
-            ImageInfoBar(onImport: _importImages),
+            ImageInfoBar(onImport: () => importPhotos(context)),
         ],
       ),
     );
@@ -900,7 +900,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                           : HistogramInfoCombo(
                               shaders: d.shaders!,
                               sourceImage: d.image!.uiImage,
-                              onImport: _importImages,
+                              onImport: () => importPhotos(context),
                             ),
                     ),
                   ),
@@ -1083,28 +1083,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         ),
         _ => tr('hdrMergeFailed'),
       });
-    }
-  }
-
-  Future<void> _importImages() async {
-    if (Platform.isAndroid) {
-      final navigator = Navigator.of(context);
-      final notifier = ref.read(shotsNotifierProvider.notifier);
-      final paths = await openFolderImport(navigator);
-      if (paths != null && paths.isNotEmpty) {
-        notifier.addFiles(paths);
-      }
-    } else {
-      final notifier = ref.read(shotsNotifierProvider.notifier);
-      final result = await FilePicker.pickFiles();
-      if (result == null || result.files.isEmpty) return;
-      final paths = result.files
-          .map((f) => f.path)
-          .whereType<String>()
-          .toList();
-      if (paths.isNotEmpty) {
-        notifier.addFiles(paths);
-      }
     }
   }
 }

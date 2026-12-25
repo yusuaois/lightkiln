@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -18,13 +17,13 @@ import '../../core/geometry/vec.dart';
 import '../../core/geometry/view_transform.dart';
 import '../../core/document/document.dart';
 import '../../core/models/geometry_adapter.dart';
-import '../../screens/folder_import_screen.dart';
 import '../../services/app/user_error.dart';
 import '../../state/providers.dart';
 import 'color_picker_overlay.dart';
 import 'crop_overlay.dart';
 import 'crop_panel.dart';
 import '../../render/graph/v2/doc_purposes.dart';
+import '../app/import_photos.dart';
 import '../develop/develop_misc_widgets.dart';
 import '../develop/sections/local/local_mask_overlay.dart';
 import '../develop/sections/local/preset_brush_section.dart';
@@ -64,13 +63,13 @@ class PreviewArea extends ConsumerWidget {
         body: userErrorText(e, path: ref.watch(activeFilePathProvider)),
       ),
       data: (state) {
-        if (state == null) return _buildEmpty(context, ref);
+        if (state == null) return _buildEmpty(context);
         return _PreviewContent(key: ObjectKey(state.uiImage), state: state);
       },
     );
   }
 
-  Widget _buildEmpty(BuildContext context, WidgetRef ref) {
+  Widget _buildEmpty(BuildContext context) {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -82,27 +81,7 @@ class PreviewArea extends ConsumerWidget {
           ),
           const SizedBox(height: 20),
           FilledButton.icon(
-            onPressed: () async {
-              if (Platform.isAndroid) {
-                final navigator = Navigator.of(context);
-                final notifier = ref.read(shotsNotifierProvider.notifier);
-                final paths = await openFolderImport(navigator);
-                if (paths != null && paths.isNotEmpty) {
-                  notifier.addFiles(paths);
-                }
-              } else {
-                final notifier = ref.read(shotsNotifierProvider.notifier);
-                final result = await FilePicker.pickFiles();
-                if (result == null || result.files.isEmpty) return;
-                final paths = result.files
-                    .map((f) => f.path)
-                    .whereType<String>()
-                    .toList();
-                if (paths.isNotEmpty) {
-                  notifier.addFiles(paths);
-                }
-              }
-            },
+            onPressed: () => importPhotos(context),
             icon: Icon(
               Platform.isAndroid
                   ? Icons.folder_copy_outlined
@@ -671,7 +650,7 @@ class _FormatMarqueeState extends State<_FormatMarquee>
   }
 }
 
-class _CenterMessage extends ConsumerWidget {
+class _CenterMessage extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String title;
@@ -684,7 +663,7 @@ class _CenterMessage extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
@@ -695,7 +674,7 @@ class _CenterMessage extends ConsumerWidget {
             const SizedBox(height: 8),
             _buildBodyText(),
             const SizedBox(height: 8),
-            _buildOpenButton(context, ref),
+            _buildOpenButton(context),
             const SizedBox(height: 8),
           ],
         ),
@@ -736,36 +715,14 @@ class _CenterMessage extends ConsumerWidget {
     );
   }
 
-  static Widget _buildOpenButton(BuildContext context, WidgetRef ref) {
+  static Widget _buildOpenButton(BuildContext context) {
     return FilledButton.icon(
-      onPressed: () => _pickAndOpen(context, ref),
+      onPressed: () => importPhotos(context),
       icon: Icon(
         Platform.isAndroid ? Icons.folder_copy_outlined : Icons.folder_open,
       ),
       label: Text(Platform.isAndroid ? tr("folderImport") : tr("imageChoose")),
     );
-  }
-
-  static Future<void> _pickAndOpen(BuildContext context, WidgetRef ref) async {
-    if (Platform.isAndroid) {
-      final navigator = Navigator.of(context);
-      final notifier = ref.read(shotsNotifierProvider.notifier);
-      final paths = await openFolderImport(navigator);
-      if (paths != null && paths.isNotEmpty) {
-        notifier.addFiles(paths);
-      }
-    } else {
-      final notifier = ref.read(shotsNotifierProvider.notifier);
-      final result = await FilePicker.pickFiles();
-      if (result == null || result.files.isEmpty) return;
-      final paths = result.files
-          .map((f) => f.path)
-          .whereType<String>()
-          .toList();
-      if (paths.isNotEmpty) {
-        notifier.addFiles(paths);
-      }
-    }
   }
 }
 

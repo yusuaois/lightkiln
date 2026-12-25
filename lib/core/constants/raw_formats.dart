@@ -1,5 +1,3 @@
-import '../../state/providers.dart';
-
 /// 图片格式定义（RAW + 标准图片）
 class RawFormats {
   RawFormats._();
@@ -79,35 +77,4 @@ class RawFormats {
 
   static String get displayList =>
       extensions.map((e) => e.substring(1).toUpperCase()).join(' · ');
-
-  /// 含标准格式的展示列表
-  static String get displayListAll => [
-    ...extensions,
-    ...standardExtensions,
-  ].map((e) => e.substring(1).toUpperCase()).join(' · ');
-
-  /// 按导入模式过滤文件列表
-  /// rawPriority: 同名 RAW+标准 → 只留 RAW；无同名 RAW 的标准图保留
-  /// rawOnly: 只留 RAW
-  /// all: RAW + 标准 都保留
-  List<String> filterByImportMode(List<String> paths, ImportMode mode) {
-    switch (mode) {
-      case ImportMode.rawOnly:
-        return paths.where(RawFormats.isRaw).toList();
-      case ImportMode.all:
-        return paths.where(RawFormats.isSupported).toList();
-      case ImportMode.rawPriority:
-        final supported = paths.where(RawFormats.isSupported).toList();
-        // 有 RAW 的基名集合
-        final rawBases = <String>{};
-        for (final p in supported) {
-          if (RawFormats.isRaw(p)) rawBases.add(RawFormats.baseKey(p));
-        }
-        // 标准图片若与某 RAW 同名 → 丢弃
-        return supported.where((p) {
-          if (RawFormats.isRaw(p)) return true;
-          return !rawBases.contains(RawFormats.baseKey(p));
-        }).toList();
-    }
-  }
 }
