@@ -270,6 +270,8 @@ class LocalRow extends ConsumerWidget {
   );
 
   Future<void> _rename(BuildContext context, WidgetRef ref, _RowView row) async {
+    // 对话框关掉时照片可能已经换了，这一行也不在了
+    final docs = ref.read(documentProvider.notifier), path = ref.read(documentProvider).path;
     final newName = await showDialog<String>(
       context: context,
       builder: (_) => _RenameDialog(initial: row.given.isEmpty ? row.shown : row.given),
@@ -278,7 +280,8 @@ class LocalRow extends ConsumerWidget {
     if (newName == null || newName == row.given) return;
     final value = newName == row.shown ? '' : newName;
     if (value == row.given) return;
-    ref.read(documentProvider.notifier).apply(
+    docs.applyTo(
+      path,
       (d) => d.updateLocal(row.id, (l) => l.copyWith(name: value)),
       labelKeys: const ['rename'],
     );

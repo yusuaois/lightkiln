@@ -322,14 +322,14 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       ),
     );
 
+    if (result == null || !mounted) return;
     // 对话框开着的时候，联机来了新照片会换过去
-    if (result != null && mounted && ref.read(aiAutoNotifierProvider.notifier).applyTo(path, result)) {
-      _snack(
-        tr("aiColorSuggestionApplied", args: [result.mood]),
-        floating: true,
-        seconds: 2,
-      );
-    }
+    final applied = ref.read(aiAutoNotifierProvider.notifier).applyTo(path, result);
+    _snack(
+      applied ? tr("aiColorSuggestionApplied", args: [result.mood]) : tr('photoChangedNotApplied'),
+      floating: true,
+      seconds: 2,
+    );
   }
 
   // Export：弹配置对话框 → 选目录 → 组装 jobs → 入队

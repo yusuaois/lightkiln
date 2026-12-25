@@ -443,7 +443,8 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
     _setStroking(false);
     // 没有放法：没有落进定义域的点、只读——什么都不提交
     if (placement != null) {
-      if (sampler == null || sampler.isEmpty) {
+      // 图已经换了：这一笔属于上一张图
+      if (sampler == null || sampler.isEmpty || ref.read(documentProvider).path != _strokePath) {
         _viewport.liveCancel();
       } else {
         // 先告诉预览区这一笔定了（它把涂抹中最后的画面按提交后的文档的键放进缓存、换进画面），再提交进文档：

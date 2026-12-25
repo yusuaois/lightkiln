@@ -1,0 +1,100 @@
+// 连着点几张照片：画面停在最后点的那一张。切之前要先读那张照片的 LUT，读得慢的后读完，不能盖掉后点的
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+
+import 'helpers/temp_dir.dart';
+import 'helpers/test_lut.dart';
+
+const _grid = SourceInfo(800, 600);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late ProviderContainer c;
+  late Completer<void> gate;
+  late String slow, plain;
+
+  /// [slow] 用了一个 LUT，要等 [gate] 才读得到；[plain] 没有用
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    addTearDown(() => SourceProbe.debugOverride = null);
+    final lut = await TestLut.create();
+    final support = (await getApplicationSupportDirectory()).path;
+    gate = Completer<void>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async {
+        await gate.future;
+        return support;
+      },
+    );
+    final dir = Directory.systemTemp.createTempSync('e4pix_active_file_');
+    addTearDown(() => deleteTempDir(dir));
+    c = ProviderContainer();
+    addTearDown(c.dispose);
+    slow = p.join(dir.path, 'slow.jpg');
+    plain = p.join(dir.path, 'plain.jpg');
+    for (final path in [slow, plain]) {
+      File(path).writeAsBytesSync([0, 1, 2, 3]);
+    }
+    final shots = c.read(shotsNotifierProvider.notifier);
+    await shots.addFiles([slow, plain]);
+    shots.commitDocument(
+      slow,
+      EditDocument(source: _grid, develop: DevelopParams(lutNameA: lut.name)),
+    );
+    await pumpEventQueue();
+  });
+
+  String? shown() => c.read(activeFilePathProvider);
+  ActiveFilePathNotifier file() => c.read(activeFilePathProvider.notifier);
+
+  test('读着前一张的 LUT 时点了后一张：停在后一张', () async {
+    final first = file().set(slow), second = file().set(plain);
+    await second;
+    expect(shown(), plain);
+    gate.complete();
+    await first;
+    expect(shown(), plain);
+  });
+
+  test('读着的时候清掉了：还是没有', () async {
+    await file().set(plain);
+    final first = file().set(slow);
+    unawaited(file().set(null));
+    expect(shown(), isNull);
+    gate.complete();
+    await first;
+    expect(shown(), isNull);
+  });
+
+  test('点走又点回来：停在点回来的这一张', () async {
+    final requests = [file().set(slow), file().set(plain), file().set(slow)];
+    await requests[1];
+    gate.complete();
+    await Future.wait(requests);
+    expect(shown(), slow);
+  });
+
+  test('在照片条上连着点两张：画面、文档是同一张', () async {
+    final shots = c.read(shotsNotifierProvider.notifier);
+    c.read(selectShotProvider)(shots.shotByPath(slow)!);
+    c.read(selectShotProvider)(shots.shotByPath(plain)!);
+    gate.complete();
+    await pumpEventQueue(times: 50);
+    expect(shown(), plain);
+    expect(c.read(documentProvider).path, plain);
+  });
+}

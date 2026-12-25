@@ -20,3 +20,18 @@ Future<bool> deleteTempDirIn(WidgetTester tester, Directory dir, {int ms = 3000}
     await tester.pump();
   }
 }
+
+/// 普通的 `test` 里删掉临时目录 [dir]（在 `addTearDown` 里等它）：产品开始了、没有 await 的读还开着文件时，Windows 上
+/// 删不掉，等一下再试，最多 [ms] 毫秒
+Future<void> deleteTempDir(Directory dir, {int ms = 3000}) async {
+  final sw = Stopwatch()..start();
+  while (true) {
+    try {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+      return;
+    } on FileSystemException catch (_) {
+      if (sw.elapsedMilliseconds > ms) rethrow;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}

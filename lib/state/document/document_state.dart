@@ -328,6 +328,17 @@ class DocumentNotifier extends Notifier<DocumentState> {
     commit();
   }
 
+  /// 等过之后（对话框、选文件、读 LUT）才写的 [apply]：[path] 是开始等的时候的照片，现在不是它了就不写，返回 false
+  bool applyTo(
+    String? path,
+    EditDocument Function(EditDocument doc) f, {
+    List<String>? labelKeys,
+  }) {
+    if (state.path != path) return false;
+    apply(f, labelKeys: labelKeys);
+    return true;
+  }
+
   /// 滑块类的修改：拖动中（`isUserDraggingSliderProvider`）放进事务预览，松手时提交；
   /// 不在拖动时与 [apply] 相同。拖着的时候文档换了（换照片、撤销、重新读取）：剩下的不写
   void edit(

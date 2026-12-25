@@ -585,6 +585,7 @@
   "spotHealTitle": "污点修复",
   "spotHealHint": "涂抹以覆盖瑕疵，工具将自动从周围区域填充",
   "newShotHidden": "新照片不合现在的筛选，没有显示",
+  "photoChangedNotApplied": "照片换了，没有套用",
   "spotHealNoSource": "污点修复没有找到合适的源点，这一笔已撤掉",
   "spotHealFailed": "这一笔污点修复没有完成，重新打开这张照片时会再试",
   "spotHealRadius": "半径",

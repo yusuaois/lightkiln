@@ -19,19 +19,20 @@ import '../../services/image/raw_full_decode.dart';
 import '../providers.dart';
 
 class ActiveFilePathNotifier extends Notifier<String?> {
+  /// 第几次 [set]
+  int _request = 0;
+
   @override
   String? build() => null;
 
   /// 切图：先预加载目标图的 LUT 进缓存（避免 LutNotifier 派生时闪烁），再切
   /// set 为 async；调用方可不 await（fire-and-forget），预加载完成后才更新 state，
-  /// 确保 LutNotifier 重建时缓存已命中、同步出图、无闪烁
+  /// 确保 LutNotifier 重建时缓存已命中、同步出图、无闪烁。
+  /// 连着切了几张：只有最后一次算数，前面的 LUT 后读完也不写
   Future<void> set(String? newPath) async {
-    if (newPath == null) {
-      state = null;
-      return;
-    }
-    await _preloadLut(newPath);
-    state = newPath;
+    final request = ++_request;
+    if (newPath != null) await _preloadLut(newPath);
+    if (request == _request) state = newPath;
   }
 
   Future<void> _preloadLut(String path) async {

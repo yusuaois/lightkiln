@@ -713,8 +713,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     _cursorScreen = stays ? e.localPosition : null;
     setState(() {});
     if (sampler == null) return;
-    if (sampler.isEmpty || placement == null) {
-      // 没有可提交的（点都落在几何定义域外、没有可画的地方）
+    if (sampler.isEmpty || placement == null || ref.read(documentProvider).path != _strokePath) {
+      // 没有可提交的（点都落在几何定义域外、没有可画的地方），或者这一笔属于上一张图
       _viewport.liveCancel();
       return;
     }

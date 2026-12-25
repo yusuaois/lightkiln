@@ -41,8 +41,9 @@ class _LensSectionState extends ConsumerState<LensSection> {
   }
 
   Future<void> _autoDetect() async {
-    final metadata = ref.read(imageNotifierProvider).value?.metadata;
-    if (metadata == null) {
+    final image = ref.read(imageNotifierProvider).value;
+    final metadata = image?.metadata;
+    if (image == null || metadata == null) {
       _snack(context, tr('lensNoMetadata'));
       return;
     }
@@ -57,7 +58,8 @@ class _LensSectionState extends ConsumerState<LensSection> {
         focalLength: metadata.focalLength,
         aperture: metadata.aperture,
       );
-      if (!mounted) return;
+      // 换照片时文档先换、图后到：[metadata] 可能不是现在这份文档的
+      if (!mounted || ref.read(documentProvider).path != image.path) return;
       if (cal == null) {
         _snack(
           context,

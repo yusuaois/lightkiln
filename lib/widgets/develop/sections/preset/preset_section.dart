@@ -568,6 +568,7 @@ Future<void> exportXmpPreset(BuildContext ctx, WidgetRef ref) async {
 
 Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
   final messenger = ScaffoldMessenger.of(ctx);
+  final photo = ref.read(documentProvider).path;
   final result = await FilePicker.pickFiles(
     type: FileType.custom,
     allowedExtensions: ['xmp'],
@@ -578,7 +579,11 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
 
   try {
     final content = await File(path).readAsString();
-    final doc = ref.read(documentProvider).doc;
+    final DocumentState(path: current, :doc) = ref.read(documentProvider);
+    if (current != photo) {
+      messenger.showSnackBar(SnackBar(content: Text(tr('photoChangedNotApplied'))));
+      return;
+    }
     if (doc == null) return;
     final (newParams, hit) = XmpImport.parse(content, doc.v1Global);
     if (hit.isEmpty) {

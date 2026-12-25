@@ -585,6 +585,7 @@
   "spotHealTitle": "Spot Heal",
   "spotHealHint": "Paint over defects; the tool auto-fills from surrounding area",
   "newShotHidden": "The new photo doesn't match the filter, so it's hidden",
+  "photoChangedNotApplied": "The photo changed, so nothing was applied",
   "spotHealNoSource": "Spot Heal found no suitable source nearby; the stroke was removed",
   "spotHealFailed": "Spot Heal could not finish this stroke; it will be tried again when the photo is reopened",
   "spotHealRadius": "Radius",

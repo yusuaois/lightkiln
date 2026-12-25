@@ -120,6 +120,8 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
 
   @override
   Widget build(BuildContext context) {
+    // 照片换了：开着的菜单关掉，选下去写的是换上来的那张
+    ref.listen(documentProvider.select((s) => s.path), (_, _) => _menuController.close());
     final loaded = widget.lutName != null && widget.lutName!.isNotEmpty;
     final selected = _findSelected();
     final missing = loaded && selected == null;
@@ -139,26 +141,28 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
     );
   }
 
-  void _writeLutName(String name) {
-    ref.read(documentProvider.notifier).apply(
-      (d) => d.copyWith(
-        develop: widget.slot == 0
-            ? d.develop.copyWith(lutNameA: name)
-            : d.develop.copyWith(lutNameB: name),
-      ),
-      labelKeys: const ['LUT'],
-    );
-  }
+  /// 写到 [path] 那张照片上，它已经不是当前照片时返回 false
+  bool _writeLutName(DocumentNotifier docs, String? path, String name) => docs.applyTo(
+    path,
+    (d) => d.copyWith(
+      develop: widget.slot == 0
+          ? d.develop.copyWith(lutNameA: name)
+          : d.develop.copyWith(lutNameB: name),
+    ),
+    labelKeys: const ['LUT'],
+  );
 
   Future<void> _onSelect(LutEntry? entry) async {
     _menuController.close();
+    final docs = ref.read(documentProvider.notifier), path = ref.read(documentProvider).path;
     if (entry != null) await LutTextureCache.instance.load(entry.name);
-    _writeLutName(entry?.name ?? '');
+    _writeLutName(docs, path, entry?.name ?? '');
   }
 
   Future<void> _onImport() async {
     _menuController.close();
     final messenger = ScaffoldMessenger.of(context);
+    final docs = ref.read(documentProvider.notifier), path = ref.read(documentProvider).path;
     final (imported: entries, :failed) = await ref
         .read(lutLibraryNotifierProvider.notifier)
         .importFromFiles();
@@ -166,7 +170,9 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
     if (entries.isNotEmpty) {
       final first = entries.first;
       await LutTextureCache.instance.load(first.name);
-      _writeLutName(first.name);
+      if (!_writeLutName(docs, path, first.name)) {
+        messenger.showSnackBar(SnackBar(content: Text(tr('photoChangedNotApplied'))));
+      }
       for (int i = 1; i < entries.length; i++) {
         LutTextureCache.instance.load(entries[i].name);
       }
