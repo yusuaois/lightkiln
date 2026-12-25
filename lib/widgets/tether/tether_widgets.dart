@@ -316,6 +316,15 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
   Widget _buildItem(int i, bool vertical) {
     final idx = vertical ? i : widget.shots.length - 1 - i;
     final shot = widget.shots[idx];
+    return Tooltip(
+      message: shot.filename,
+      // 鼠标从缩略图条上扫过去时不弹
+      waitDuration: const Duration(milliseconds: 500),
+      child: _buildThumb(shot, vertical),
+    );
+  }
+
+  Widget _buildThumb(TetheredShot shot, bool vertical) {
     final isActive = shot == widget.activeShot;
     final isPicked = widget.selectedShots.contains(shot);
 

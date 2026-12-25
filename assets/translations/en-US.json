@@ -56,6 +56,7 @@
   "cameraGphoto2Exit": "gphoto2 exited with code {}",
   "cameraFolderUnreachable": "WSL can't open this folder: {}. Choose one on a local drive; network drives don't work",
   "imageNotChosen": "No image selected",
+  "noCameraInfo": "No camera info",
   "imageChoose": "Select RAW File",
   "light": "Light",
   "color": "Color",

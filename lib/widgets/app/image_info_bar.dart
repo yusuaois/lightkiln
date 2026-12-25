@@ -6,14 +6,14 @@ import '../../core/theme/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
-import '../../core/models/tethered_shot.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../native/raw_bridge.dart';
 import '../../state/providers.dart';
 import '../develop/develop_misc_widgets.dart';
+import 'file_name_text.dart';
 
-/// 显示当前图片的文件名、分辨率、加载状态，以及导入按钮和评分旗标
-/// 自动适配手机紧凑布局和桌面宽布局
+/// 竖的布局里当前照片的信息：拍摄信息、分辨率、加载状态、导入按钮，下面一行是星级、旗标和文件名
 class ImageInfoBar extends ConsumerWidget {
   final VoidCallback? onImport;
 
@@ -21,31 +21,14 @@ class ImageInfoBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final image = ref.watch(imageNotifierProvider).value;
-    final isLoading = ref.watch(imageNotifierProvider).isLoading;
+    final state = ref.watch(imageNotifierProvider);
+    final image = state.value;
+    // 这一张打不开时 [image] 还是上一张：它的拍摄信息和尺寸不写
+    final opened = state.hasError ? null : image;
     final path = ref.watch(activeFilePathProvider);
-    final active = ref.watch(activeShotProvider);
-    final m = image?.metadata;
-    final isPhone = MediaQuery.of(context).size.shortestSide < 600;
+    final name = path == null ? null : p.basename(path);
+    final exif = opened?.metadata?.summary ?? '';
 
-    if (isPhone) {
-      return _buildPhone(context, ref, image, isLoading, path, m, active);
-    } else {
-      return _buildDesktop(context, ref, image, isLoading, path, m, active);
-    }
-  }
-
-  // ── 手机紧凑布局（原 _buildVerticalInfoBar） ──
-
-  Widget _buildPhone(
-    BuildContext context,
-    WidgetRef ref,
-    DecodedImageState? image,
-    bool isLoading,
-    String? path,
-    RawMetadata? m,
-    TetheredShot? active,
-  ) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       decoration: const BoxDecoration(color: Colors.transparent),
@@ -56,26 +39,22 @@ class ImageInfoBar extends ConsumerWidget {
             children: [
               Expanded(
                 child: Text(
-                  m?.summary.isNotEmpty == true
-                      ? m!.summary
-                      : (path != null
-                            ? p.basename(path)
-                            : tr('imageNotChosen')),
-                  style: AppTypography.caption,
+                  image == null ? name ?? tr('imageNotChosen') : (exif.isEmpty ? tr('noCameraInfo') : exif),
+                  style: AppTypography.caption.copyWith(color: image != null && exif.isEmpty ? AppColors.text3 : null),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (image != null) ...[
+              if (opened != null) ...[
                 const SizedBox(width: 8),
                 Text(
-                  '${image.width}×${image.height}',
+                  '${opened.width}×${opened.height}',
                   style: AppTypography.caption.copyWith(
                     fontFeatures: const [FontFeature.tabularFigures()],
                     color: AppColors.text3,
                   ),
                 ),
-                if (image.isPreliminary) ...[
+                if (opened.isPreliminary) ...[
                   const SizedBox(width: 8),
                   const SizedBox(
                     width: 9,
@@ -94,6 +73,8 @@ class ImageInfoBar extends ConsumerWidget {
                     ),
                   ),
                 ],
+              ],
+              if (image != null) ...[
                 const SizedBox(width: 8),
                 IconButton(
                   icon: Icon(
@@ -111,95 +92,30 @@ class ImageInfoBar extends ConsumerWidget {
                     minWidth: 32,
                     minHeight: 32,
                   ),
-                  onPressed: isLoading ? null : onImport,
+                  onPressed: state.isLoading ? null : onImport,
                 ),
               ],
             ],
           ),
-          if (image != null) const RatingFlagBar(),
-        ],
-      ),
-    );
-  }
-
-  // ── 桌面宽布局（原 _buildHorizontalInfoBar） ──
-
-  Widget _buildDesktop(
-    BuildContext context,
-    WidgetRef ref,
-    DecodedImageState? image,
-    bool isLoading,
-    String? path,
-    RawMetadata? m,
-    TetheredShot? active,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            m?.summary.isNotEmpty == true
-                ? m!.summary
-                : (path != null ? p.basename(path) : tr('imageNotChosen')),
-            style: AppTypography.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (image != null) ...[
-            const SizedBox(height: 3),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${image.width}×${image.height} · '
-                    '${image.bitsPerChannel}-bit · '
-                    'decode ${image.decodeTime.inMilliseconds}ms · '
-                    'convert ${image.convertTime.inMilliseconds}ms',
-                    style: AppTypography.caption.copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                      color: AppColors.text3,
+          if (image != null)
+            LayoutBuilder(
+              builder: (context, box) => Row(
+                children: [
+                  // 星级和旗标先占，整行都放不下时缩小；文件名用剩下的
+                  ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth), child: const RatingFlagBar()),
+                  if (name != null)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: AppSpacing.md, right: AppSpacing.sm),
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: FileNameText(name, style: AppTypography.caption.copyWith(color: AppColors.text2)),
+                        ),
+                      ),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (image.isPreliminary) ...[
-                  const SizedBox(width: 6),
-                  const SizedBox(
-                    width: 9,
-                    height: 9,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.2,
-                      color: AppColors.text2,
-                    ),
-                  ),
                 ],
-              ],
-            ),
-          ],
-          const SizedBox(height: 6),
-          const RatingFlagBar(),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: isLoading ? null : onImport,
-              icon: Icon(
-                Platform.isAndroid
-                    ? Icons.folder_copy_outlined
-                    : Icons.folder_open,
-                size: 16,
-              ),
-              label: Text(
-                Platform.isAndroid ? tr("folderImport") : tr("imageChoose"),
-                style: AppTypography.label,
-              ),
-              style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
               ),
             ),
-          ),
         ],
       ),
     );

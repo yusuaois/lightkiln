@@ -56,6 +56,7 @@
   "cameraGphoto2Exit": "gphoto2 退出码 {}",
   "cameraFolderUnreachable": "WSL 里打不开这个文件夹：{}。请选电脑自己硬盘上的，网络盘不行",
   "imageNotChosen": "尚未选择图像",
+  "noCameraInfo": "没有拍摄信息",
   "imageChoose": "选择 RAW 文件",
   "light": "光照",
   "color": "色彩",

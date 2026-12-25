@@ -11,6 +11,7 @@ import '../core/theme/app_typography.dart';
 import '../core/constants/raw_formats.dart';
 import '../core/models/tethered_shot.dart';
 import '../services/permission/storage_permission_service.dart';
+import '../widgets/app/file_name_text.dart';
 import '../widgets/app/format_label.dart';
 
 Future<List<String>?> openFolderImport(NavigatorState navigator) async {
@@ -295,14 +296,7 @@ class _RawGridTileState extends State<_RawGridTile> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         color: Colors.black.withValues(alpha: 0.5),
-        child: Text(
-          p.basename(widget.path),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: AppTypography.caption.copyWith(
-            color: AppColors.text,
-          ),
-        ),
+        child: FileNameText(p.basename(widget.path), style: AppTypography.caption.copyWith(color: AppColors.text)),
       ),
     );
   }

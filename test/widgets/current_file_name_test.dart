@@ -1,0 +1,342 @@
+// 当前照片的文件名：横的布局写在顶栏右端，竖的布局写在星级那一行的右端，直方图旁边那一页写在第一行。
+// 不把按钮挤进菜单，不让哪一行变高；没有拍摄信息、打不开的照片也只写一遍
+import 'dart:ui' as ui;
+
+import 'package:e4pix/core/models/tethered_shot.dart';
+import 'package:e4pix/core/theme/app_theme.dart';
+import 'package:e4pix/native/raw_bridge.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/app/file_name_text.dart';
+import 'package:e4pix/widgets/app/image_info_bar.dart';
+import 'package:e4pix/widgets/develop/develop_misc_widgets.dart';
+import 'package:e4pix/widgets/develop/develop_top_bar.dart';
+import 'package:e4pix/widgets/develop/histogram_info_combo.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/develop_harness.dart';
+import '../helpers/roboto.dart';
+import '../helpers/translations.dart';
+
+const _exif = RawMetadata(
+  iso: 200,
+  shutter: 1 / 500,
+  aperture: 5.6,
+  focalLength: 35,
+  cameraMake: 'Sony',
+  cameraModel: 'ILCE-7M4',
+  lensModel: '',
+  timestamp: null,
+  cameraWhiteBalance: [1, 1, 1, 1],
+);
+
+class _Image extends ImageNotifier {
+  _Image(this.first);
+  final DecodedImageState? first;
+
+  @override
+  Future<DecodedImageState?> build() async => first;
+
+  void fail() => state = AsyncError(StateError('打不开'), StackTrace.empty);
+}
+
+class _Path extends ActiveFilePathNotifier {
+  _Path(this.path);
+  final String? path;
+
+  @override
+  String? build() => path;
+}
+
+class _NoCamera extends CameraNotifier {
+  @override
+  CameraState build() => const CameraState();
+}
+
+void main() {
+  setUp(() => loadTranslations('zh-CN'));
+
+  const exif = 'ILCE-7M4 · ISO 200 · 1/500 · f/5.6 · 35mm';
+
+  group('开发页', () {
+    /// 顶栏上、信息栏上写着的文件名
+    List<String> inside<T>(WidgetTester tester) => [
+      for (final w in tester.widgetList<FileNameText>(
+        find.descendant(of: find.byType(T), matching: find.byType(FileNameText)),
+      ))
+        w.name,
+    ];
+
+    for (final (name, size, portrait) in const [
+      ('电脑', Size(1400, 900), false),
+      ('平板横着', Size(1152, 720), false),
+      ('平板竖着', Size(720, 1152), false),
+      ('手机横着', Size(902, 406), false),
+      ('手机竖着', Size(406, 902), true),
+      ('电脑窗口拉窄', Size(590, 900), true),
+    ]) {
+      testWidgets('$name：写一处，换照片跟着换', (tester) async {
+        final h = await DevelopHarness.pump(tester, size: size);
+        for (final file in ['a.jpg', 'b.jpg']) {
+          if (file == 'b.jpg') {
+            h.c.read(selectShotProvider)(h.c.read(shotsNotifierProvider.notifier).shotByPath(h.b)!);
+            await h.settle();
+          }
+          expect(inside<DevelopTopBar>(tester), portrait ? isEmpty : [file]);
+          expect(inside<ImageInfoBar>(tester), portrait ? [file] : isEmpty);
+          expect(find.text(file), findsOneWidget);
+        }
+        // 两处都靠右，离边 8（顶栏自己的边距另算）
+        final bar = tester.getRect(portrait ? find.byType(ImageInfoBar) : find.byType(DevelopTopBar));
+        final inset = portrait ? 16 : (size.shortestSide < 600 ? 8 : 16);
+        expect(tester.getRect(find.text('b.jpg')).right, closeTo(bar.right - inset - 8, 0.5));
+        await h.finish();
+      });
+    }
+
+    testWidgets('顶栏：按钮都放得下、还剩得够才写，按钮一个都不动', (tester) async {
+      if (!await loadRoboto(tester)) return;
+      final h = await DevelopHarness.pump(tester);
+      // 每个按钮在哪里、有没有收进菜单的
+      Future<(List<Rect>, bool)> bar(double width, {required bool name}) async {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: h.c,
+            child: MaterialApp(
+              theme: appTheme(customColorScheme(0xFF888888)),
+              home: Material(
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: width,
+                    child: DevelopTopBar(
+                      onExport: () {},
+                      onSync: () {},
+                      onTetherFolder: () {},
+                      onTetherCamera: () {},
+                      onStopTether: () {},
+                      onAI: () {},
+                      onAILongPress: () {},
+                      showFileName: name,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        return (
+          [
+            for (var i = 0; i < find.byType(IconButton).evaluate().length; i++)
+              tester.getRect(find.byType(IconButton).at(i)),
+          ],
+          find.byIcon(Icons.more_vert).evaluate().isNotEmpty,
+        );
+      }
+
+      var narrowest = double.infinity;
+      for (var width = 1000.0; width >= 400; width -= 10) {
+        final (plain, menu) = await bar(width, name: false);
+        expect(find.byType(FileNameText), findsNothing);
+        final (named, _) = await bar(width, name: true);
+        expect(named, plain, reason: '$width');
+        final shown = find.byType(FileNameText).evaluate().isNotEmpty;
+        final free = width - 16 - plain.last.right - 24;
+        expect(shown, !menu && free >= 96, reason: '$width，剩 $free');
+        if (shown) {
+          narrowest = width;
+          expect(tester.getRect(find.byType(FileNameText)).left, greaterThanOrEqualTo(plain.last.right + 16));
+        }
+      }
+      expect(narrowest, inInclusiveRange(500, 720), reason: '平板竖着时写得下');
+      await h.finish();
+    });
+  });
+
+  /// 单独摆出来的一块：[width] 宽，照片叫 [name]，开好了没有、有没有拍摄信息由 [image] 说
+  Future<_Image> pump(
+    WidgetTester tester,
+    Widget child, {
+    required double width,
+    String? name = 'DSC04512.ARW',
+    RawMetadata? metadata = _exif,
+    bool opened = true,
+    bool preliminary = false,
+    double scale = 1,
+  }) async {
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+    final path = name == null ? null : '/p/$name';
+    final image = await tester.runAsync(() => _solid());
+    addTearDown(image!.dispose);
+    final notifier = _Image(
+      !opened
+          ? null
+          : DecodedImageState(
+              path: '$path',
+              uiImage: image,
+              width: 7008,
+              height: 4672,
+              bitsPerChannel: 14,
+              metadata: metadata,
+              decodeTime: const Duration(milliseconds: 412),
+              convertTime: const Duration(milliseconds: 63),
+              isPreliminary: preliminary,
+            ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          imageNotifierProvider.overrideWith(() => notifier),
+          activeFilePathProvider.overrideWith(() => _Path(path)),
+          activeShotMarksProvider.overrideWithValue(path == null ? null : (path: path, rating: 3, flag: ShotFlag.pick)),
+          cameraNotifierProvider.overrideWith(_NoCamera.new),
+        ],
+        child: MaterialApp(
+          theme: appTheme(customColorScheme(0xFF888888)),
+          builder: (context, app) =>
+              MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)), child: app!),
+          home: Material(
+            // 高由里面的定，和开发页上一样
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [SizedBox(width: width, child: child)],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    return notifier;
+  }
+
+  /// 画面上写着的字和它们的位置，从上到下、从左到右（翻到左边去的那一页不算）
+  List<(String, Rect)> written(WidgetTester tester) => [
+    for (final e in find.byType(Text).evaluate())
+      if (tester.getRect(find.byWidget(e.widget)) case final rect when rect.left >= 0) ((e.widget as Text).data!, rect),
+  ]..sort((a, b) => a.$2.top != b.$2.top ? a.$2.top.compareTo(b.$2.top) : a.$2.left.compareTo(b.$2.left));
+  List<String> texts(WidgetTester tester) => [for (final (text, _) in written(tester)) text];
+
+  group('手机竖着的信息栏', () {
+    Future<_Image> bar(
+      WidgetTester tester, {
+      double width = 382,
+      String? name = 'DSC04512.ARW',
+      RawMetadata? metadata = _exif,
+      bool opened = true,
+      double scale = 1,
+    }) => pump(
+      tester,
+      const ImageInfoBar(),
+      width: width,
+      name: name,
+      metadata: metadata,
+      opened: opened,
+      scale: scale,
+    );
+
+    testWidgets('有拍摄信息、没有、还没开好、没有照片', (tester) async {
+      if (!await loadRoboto(tester)) return;
+      await bar(tester);
+      expect(texts(tester), [exif, '7008×4672', 'DSC04512.ARW']);
+      await bar(tester, metadata: null);
+      expect(texts(tester), ['没有拍摄信息', '7008×4672', 'DSC04512.ARW']);
+      await bar(tester, opened: false);
+      expect(texts(tester), ['DSC04512.ARW']);
+      await bar(tester, name: null, opened: false);
+      expect(texts(tester), ['尚未选择图像']);
+    });
+
+    testWidgets('这一张打不开：上一张的拍摄信息和尺寸不留着', (tester) async {
+      final image = await bar(tester);
+      image.fail();
+      await tester.pump();
+      expect(texts(tester), ['没有拍摄信息', 'DSC04512.ARW']);
+    });
+
+    for (final (width, scale) in [(382.0, 1.0), (336.0, 1.0), (382.0, 1.3), (336.0, 2.0), (200.0, 1.0)]) {
+      testWidgets('$width 宽、系统字号 $scale 倍：星级、旗标原样，行高不变，名字放不下时留着扩展名', (tester) async {
+        if (!await loadRoboto(tester)) return;
+        await pump(tester, const Align(child: RatingFlagBar()), width: width - 32, scale: scale);
+        final alone = tester.getSize(find.byType(RatingFlagBar));
+        await bar(tester, width: width, name: 'IMG_20261225_160312.jpg', scale: scale);
+        final stars = tester.getRect(find.byType(RatingFlagBar));
+        expect(stars.width, closeTo(alone.width, 0.01));
+        expect(stars.height, closeTo(alone.height, 0.01));
+        expect(tester.getRect(find.byType(ImageInfoBar)).bottom, closeTo(stars.bottom + 6, 0.01));
+        expect(texts(tester).last, anyOf(endsWith('.jpg'), isEmpty));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('手机上相机的文件名写得全', (tester) async {
+      if (!await loadRoboto(tester)) return;
+      await bar(tester);
+      expect(find.text('DSC04512.ARW'), findsOneWidget);
+    });
+  });
+
+  group('直方图旁边那一页', () {
+    Future<_Image> page(
+      WidgetTester tester, {
+      RawMetadata? metadata = _exif,
+      bool preliminary = false,
+      double scale = 1,
+    }) async {
+      final image = await pump(
+        tester,
+        HistogramInfoCombo(shaders: ShaderRegistry.of(const {}), sourceImage: null),
+        width: 340,
+        metadata: metadata,
+        preliminary: preliminary,
+        scale: scale,
+      );
+      await tester.drag(find.byType(PageView), const Offset(-300, 0));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      return image;
+    }
+
+    const size = '7008×4672 · 14-bit · decode 412ms · convert 63ms';
+
+    testWidgets('第一行是文件名，写一遍', (tester) async {
+      if (!await loadRoboto(tester)) return;
+      final image = await page(tester);
+      expect(texts(tester), ['DSC04512.ARW', exif, size]);
+      image.fail();
+      await tester.pump();
+      expect(texts(tester), ['DSC04512.ARW']);
+    });
+
+    testWidgets('没有拍摄信息', (tester) async {
+      if (!await loadRoboto(tester)) return;
+      await page(tester, metadata: null);
+      expect(texts(tester), ['DSC04512.ARW', size]);
+    });
+
+    for (final scale in [1.0, 1.3, 1.5]) {
+      testWidgets('还在载入高清、系统字号 $scale 倍：都放得下', (tester) async {
+        if (!await loadRoboto(tester)) return;
+        await page(tester, preliminary: true, scale: scale);
+        expect(texts(tester).toSet(), {'DSC04512.ARW', '高清加载中…', exif, size});
+        final box = tester.getRect(find.byType(PageView));
+        for (final (text, rect) in written(tester)) {
+          expect(rect.top, greaterThanOrEqualTo(box.top), reason: text);
+          expect(rect.bottom, lessThanOrEqualTo(box.bottom), reason: text);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+}
+
+Future<ui.Image> _solid() async {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder).drawPaint(Paint());
+  return recorder.endRecording().toImage(8, 6);
+}

@@ -1,10 +1,12 @@
-// 缩略图条上的格式：只标不是 RAW 的；和旗标、多选的勾、星级不叠在一起；多选时压暗了也看得清
+// 缩略图条上的格式：只标不是 RAW 的；和旗标、多选的勾、星级不叠在一起；多选时压暗了也看得清。
+// 文件名：鼠标停一会儿、手指长按出来，点按照旧选中
 import 'dart:ui' as ui;
 
 import 'package:e4pix/core/models/tethered_shot.dart';
 import 'package:e4pix/core/theme/app_theme.dart';
 import 'package:e4pix/widgets/app/format_label.dart';
 import 'package:e4pix/widgets/tether/tether_widgets.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +18,9 @@ const _names = ['a.arw', 'b.jpg', 'c.JPEG', 'd.png', 'e.tif', 'f.webp', 'g.DNG',
 const _labels = {'b.jpg': 'JPG', 'c.JPEG': 'JPG', 'd.png': 'PNG', 'e.tif': 'TIFF', 'f.webp': 'WebP', 'h.bmp': 'BMP'};
 
 void main() {
+  final chosen = <String>[];
+  setUp(chosen.clear);
+
   /// 每张都有五颗星和旗标，图是纯白的
   Future<void> strip(WidgetTester tester, Axis axis, {bool multiSelect = false, double textScale = 1}) async {
     final vertical = axis == Axis.vertical;
@@ -50,7 +55,7 @@ void main() {
               child: TetherThumbStrip(
                 shots: shots,
                 activeShot: shots.first,
-                onSelect: (_) {},
+                onSelect: (shot) => chosen.add(shot.filename),
                 multiSelectMode: multiSelect,
                 axis: axis,
               ),
@@ -103,6 +108,45 @@ void main() {
         }
       });
     }
+  }
+
+  for (final axis in Axis.values) {
+    Finder thumb(String name) =>
+        find.ancestor(of: inside(name, find.byType(Text)), matching: find.byType(GestureDetector));
+
+    testWidgets('$axis：鼠标停半秒出文件名，扫过去不出', (tester) async {
+      await strip(tester, axis);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(thumb('b.jpg').first));
+      addTearDown(mouse.removePointer);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('b.jpg'), findsNothing);
+      await mouse.moveTo(tester.getCenter(thumb('d.png').first));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('b.jpg'), findsNothing);
+      expect(find.text('d.png'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('d.png'), findsOneWidget);
+      await mouse.down(tester.getCenter(thumb('d.png').first));
+      await mouse.up();
+      expect(chosen, ['d.png']);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('d.png'), findsNothing);
+    });
+
+    testWidgets('$axis：长按出文件名，不选中；点一下照旧选中', (tester) async {
+      await strip(tester, axis, multiSelect: true);
+      await tester.longPress(thumb('e.tif').first);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('e.tif'), findsOneWidget);
+      expect(chosen, isEmpty);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('e.tif'), findsNothing);
+      await tester.tap(thumb('e.tif').first);
+      expect(chosen, ['e.tif']);
+      await tester.pump(const Duration(seconds: 1));
+    });
   }
 
   testWidgets('多选时没选中的图压暗，格式的字不暗', (tester) async {

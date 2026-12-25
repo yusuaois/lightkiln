@@ -4,10 +4,13 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
 import '../../screens/settings_screen.dart';
 import '../../state/providers.dart';
+import '../app/file_name_text.dart';
 import '../export/export_queue_panel.dart';
 
 class DevelopTopBar extends ConsumerWidget {
@@ -20,6 +23,9 @@ class DevelopTopBar extends ConsumerWidget {
   final VoidCallback onAI;
   final VoidCallback onAILongPress;
 
+  /// 右端空着的地方写当前照片的文件名。竖的布局里不写，它在信息栏上
+  final bool showFileName;
+
   const DevelopTopBar({
     super.key,
     required this.onExport,
@@ -30,11 +36,13 @@ class DevelopTopBar extends ConsumerWidget {
     required this.onStopTether,
     required this.onAI,
     required this.onAILongPress,
+    this.showFileName = false,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final _ = ref.listen(historyPanelProvider, (_, _) {});
+    final path = showFileName ? ref.watch(activeFilePathProvider) : null;
     final image = ref.watch(imageNotifierProvider).value;
     final shaders = ref.watch(shaderRegistryProvider).value;
 
@@ -69,6 +77,7 @@ class DevelopTopBar extends ConsumerWidget {
                   actions,
                   constraints.maxWidth,
                   isVertical,
+                  path == null ? null : p.basename(path),
                 ),
               ),
             ),
@@ -432,6 +441,7 @@ class DevelopTopBar extends ConsumerWidget {
     List<_BarAction> actions,
     double maxWidth,
     bool isVertical,
+    String? fileName,
   ) {
     final btnW = isVertical ? 34.0 : 48.0;
     const menuW = 44.0;
@@ -450,6 +460,10 @@ class DevelopTopBar extends ConsumerWidget {
 
     final shown = [...always, ...shownRest]
       ..sort((a, b) => b.priority.compareTo(a.priority));
+
+    // 文件名只用按钮剩下的地方：有按钮收进了菜单，或者剩得太少，就不写
+    const nameMargin = EdgeInsets.only(left: AppSpacing.lg, right: AppSpacing.sm);
+    final free = maxWidth - shown.length * _barBtnSize(isVertical) - nameMargin.horizontal;
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -490,6 +504,16 @@ class DevelopTopBar extends ConsumerWidget {
                 final a = overflow.firstWhere((x) => x.menuKey == key);
                 a.onPressed?.call();
               },
+            ),
+          )
+        else if (fileName != null && free >= 96)
+          Expanded(
+            child: Padding(
+              padding: nameMargin,
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FileNameText(fileName, style: AppTypography.label.copyWith(color: AppColors.text2)),
+              ),
             ),
           ),
       ],

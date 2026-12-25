@@ -857,6 +857,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
               onStopTether: _stopAllTether,
               onAI: _showAISuggestion,
               onAILongPress: _showAISettings,
+              showFileName: true,
             ),
           ),
           const SizedBox(height: 12),

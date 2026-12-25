@@ -13,6 +13,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../native/raw_bridge.dart';
 import '../../state/providers.dart';
+import '../app/file_name_text.dart';
 import 'histogram_panel.dart';
 import 'develop_misc_widgets.dart';
 
@@ -71,8 +72,10 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
   @override
   Widget build(BuildContext context) {
     final params = ref.watch(debouncedDocumentProvider);
-    final image = ref.watch(imageNotifierProvider).value;
-    final isLoading = ref.watch(imageNotifierProvider).isLoading;
+    final state = ref.watch(imageNotifierProvider);
+    // 这一张打不开时 value 还是上一张：它的拍摄信息和尺寸不写
+    final image = state.hasError ? null : state.value;
+    final isLoading = state.isLoading;
     final path = ref.watch(activeFilePathProvider);
     ref.watch(shotsNotifierProvider);
 
@@ -223,7 +226,7 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
     bool isLoading,
     String? path,
   ) {
-    final m = image?.metadata;
+    final exif = image?.metadata?.summary ?? '';
     final isPhone = MediaQuery.of(context).size.shortestSide < 600;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -231,36 +234,20 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            m?.summary.isNotEmpty == true
-                ? m!.summary
-                : (path != null ? p.basename(path) : tr('imageNotChosen')),
-            style: AppTypography.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (image != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              isPhone
-                  ? '${image.width}×${image.height}'
-                  : '${image.width}×${image.height} · '
-                        '${image.bitsPerChannel}-bit · '
-                        'decode ${image.decodeTime.inMilliseconds}ms · '
-                        'convert ${image.convertTime.inMilliseconds}ms',
-              style: AppTypography.caption.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-                color: AppColors.text3,
+          Row(
+            children: [
+              Expanded(
+                child: path != null
+                    ? FileNameText(p.basename(path), style: AppTypography.label)
+                    : Text(
+                        tr('imageNotChosen'),
+                        style: AppTypography.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-          if (image != null && image.isPreliminary) ...[
-            const SizedBox(height: 2),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+              if (image != null && image.isPreliminary) ...[
+                const SizedBox(width: 8),
                 const SizedBox(
                   width: 9,
                   height: 9,
@@ -278,6 +265,32 @@ class _HistogramInfoComboState extends ConsumerState<HistogramInfoCombo> {
                   ),
                 ),
               ],
+            ],
+          ),
+          if (exif.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              exif,
+              style: AppTypography.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+          if (image != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              isPhone
+                  ? '${image.width}×${image.height}'
+                  : '${image.width}×${image.height} · '
+                        '${image.bitsPerChannel}-bit · '
+                        'decode ${image.decodeTime.inMilliseconds}ms · '
+                        'convert ${image.convertTime.inMilliseconds}ms',
+              style: AppTypography.caption.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: AppColors.text3,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ],
         ],
