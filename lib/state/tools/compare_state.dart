@@ -24,15 +24,16 @@ class CompareModeNotifier extends Notifier<CompareViewMode> {
         : CompareViewMode.split;
   }
 
-  /// 长按开始：记录当前状态，进入 hold 模式
+  /// 长按开始：记录当前状态，进入 hold 模式。已经在里面时不重新记
   void startHold() {
+    if (state == CompareViewMode.hold) return;
     _preHoldMode = state;
     state = CompareViewMode.hold;
   }
 
-  /// 长按结束：恢复之前状态
+  /// 长按结束：恢复之前状态。已经不在 hold 模式时不动
   void endHold() {
-    state = _preHoldMode;
+    if (state == CompareViewMode.hold) state = _preHoldMode;
   }
 }
 

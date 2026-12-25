@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
@@ -251,25 +253,25 @@ class DevelopTopBar extends ConsumerWidget {
                       canRedo ? notifier.redo : null,
                       isVertical,
                     ),
-                    _iconBtn(
-                      compareMode == CompareViewMode.split
-                          ? Icons.vertical_split
-                          : Icons.compare,
-                      compareMode == CompareViewMode.split
-                          ? tr('splitCompareExit')
-                          : tr('compareHint'),
-                      () => ref
-                          .read(compareViewModeProvider.notifier)
-                          .toggleSplit(),
-                      isVertical,
-                      onLongPressStart: (_) => ref
-                          .read(compareViewModeProvider.notifier)
-                          .startHold(),
-                      onLongPressEnd: (_) =>
-                          ref.read(compareViewModeProvider.notifier).endHold(),
-                      color: compareMode != CompareViewMode.off
-                          ? primary
-                          : null,
+                    _CompareHold(
+                      builder: (start, end) => _iconBtn(
+                        compareMode == CompareViewMode.split
+                            ? Icons.vertical_split
+                            : Icons.compare,
+                        compareMode == CompareViewMode.split
+                            ? tr('splitCompareExit')
+                            : tr('compareHint'),
+                        () => ref
+                            .read(compareViewModeProvider.notifier)
+                            .toggleSplit(),
+                        isVertical,
+                        onLongPressStart: (_) => start(),
+                        onLongPressEnd: (_) => end(),
+                        onLongPressCancel: end,
+                        color: compareMode != CompareViewMode.off
+                            ? primary
+                            : null,
+                      ),
                     ),
                     if (shots.isNotEmpty)
                       _buildFilterButton(
@@ -368,6 +370,7 @@ class DevelopTopBar extends ConsumerWidget {
     VoidCallback? onLongPress,
     GestureLongPressStartCallback? onLongPressStart,
     GestureLongPressEndCallback? onLongPressEnd,
+    VoidCallback? onLongPressCancel,
     Color? color,
     int badgeCount = 0,
   }) {
@@ -413,6 +416,7 @@ class DevelopTopBar extends ConsumerWidget {
         onLongPress: onLongPress,
         onLongPressStart: onLongPressStart,
         onLongPressEnd: onLongPressEnd,
+        onLongPressCancel: onLongPressCancel,
         child: Tooltip(
           message: tooltip,
           triggerMode: TooltipTriggerMode.manual,
@@ -577,4 +581,40 @@ class _BarAction {
     this.priority = 0,
     this.badgeCount = 0,
   });
+}
+
+/// 长按看原图，松手、手势被取消都回到按之前。按着的时候按钮没有了（进全屏、换成多选那一排），松手不会再来，也收回
+class _CompareHold extends ConsumerStatefulWidget {
+  const _CompareHold({required this.builder});
+  final Widget Function(VoidCallback start, VoidCallback end) builder;
+
+  @override
+  ConsumerState<_CompareHold> createState() => _CompareHoldState();
+}
+
+class _CompareHoldState extends ConsumerState<_CompareHold> {
+  late final _mode = ref.read(compareViewModeProvider.notifier);
+  bool _held = false;
+
+  void _start() {
+    _held = true;
+    _mode.startHold();
+  }
+
+  /// 只点一下也会来取消
+  void _end() {
+    if (!_held) return;
+    _held = false;
+    _mode.endHold();
+  }
+
+  @override
+  void dispose() {
+    // 控件树锁着，不能改 provider：延后一拍
+    if (_held) scheduleMicrotask(_mode.endHold);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_start, _end);
 }

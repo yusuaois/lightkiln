@@ -16,6 +16,7 @@ bool isTypingText() {
 void releaseHeldActions(WidgetRef ref) {
   if (ref.read(compareBypassProvider)) ref.read(compareBypassProvider.notifier).set(false);
   if (ref.read(previewPanHoldProvider)) ref.read(previewPanHoldProvider.notifier).set(false);
+  ref.read(compareViewModeProvider.notifier).endHold();
 }
 
 /// [key] 是某个正按着的按住型动作的键：放开它。松开在哪里都要处理（文字框里、全屏里、裁剪编辑里），不看别的条件
