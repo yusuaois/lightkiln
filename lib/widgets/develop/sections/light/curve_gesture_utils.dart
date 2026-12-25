@@ -145,7 +145,9 @@ ToneCurve? handlePanUpdate(
   } else if (isLast) {
     nx = 1.0;
   } else {
-    nx = n.x.clamp(pts[dragIndex - 1].x + 0.01, pts[dragIndex + 1].x - 0.01);
+    // 两边横向相距不到 0.02 时左右没有地方可去，只上下动
+    final from = pts[dragIndex - 1].x + 0.01, to = pts[dragIndex + 1].x - 0.01;
+    nx = from <= to ? n.x.clamp(from, to) : pts[dragIndex].x;
   }
   pts[dragIndex] = Offset2(nx, n.y);
   return ToneCurve(pts);

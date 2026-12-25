@@ -1,0 +1,35 @@
+import 'package:e4pix/core/models/tone_curve.dart';
+import 'package:e4pix/widgets/develop/sections/light/curve_gesture_utils.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  const size = Size(200, 200);
+
+  /// 把 [xs] 里第 [index] 个点拖到 ([x], [y])
+  Offset2 drag(List<double> xs, int index, double x, double y) {
+    final curve = ToneCurve([for (final at in xs) Offset2(at, at)]);
+    return handlePanUpdate(toScreen(Offset2(x, y), size), size, curve, index)!.points[index];
+  }
+
+  test('拖不过相邻的点', () {
+    expect(drag([0, 0.4, 0.8, 1], 1, 0.95, 0.5).x, closeTo(0.79, 1e-9));
+    expect(drag([0, 0.4, 0.8, 1], 2, 0.1, 0.5).x, closeTo(0.41, 1e-9));
+  });
+
+  test('两边相距不到 0.02：左右不动，上下照样能拖', () {
+    for (final xs in const [
+      [0.0, 0.500, 0.505, 0.515, 1.0],
+      [0.0, 0.500, 0.500, 0.500, 1.0],
+    ]) {
+      final to = drag(xs, 2, 0.9, 0.25);
+      expect(to.x, xs[2]);
+      expect(to.y, closeTo(0.25, 1e-9));
+    }
+  });
+
+  test('头尾两个点只上下动', () {
+    expect(drag([0, 0.5, 1], 0, 0.3, 0.2).x, 0);
+    expect(drag([0, 0.5, 1], 2, 0.3, 0.2).x, 1);
+  });
+}
