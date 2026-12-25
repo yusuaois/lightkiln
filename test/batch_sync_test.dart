@@ -13,10 +13,12 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/models/sync_options.dart';
 import 'package:e4pix/persistence/codec_v2/sidecar_v2.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
 import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/services/tether/tether_watcher.dart';
 import 'package:e4pix/state/providers.dart';
 
 import 'helpers/translations.dart';
@@ -25,6 +27,12 @@ const _grid = SourceInfo(600, 400);
 
 EditDocument _exposed(double v, {SourceInfo source = _grid}) =>
     EditDocument(source: source, develop: DevelopParams(exposure: v));
+
+class _FakeSession extends TetherSessionNotifier {
+  @override
+  TetherSession? build() => null;
+  void connect() => state = TetherSession(watcher: TetherWatcher('unused'), watchPath: 'unused');
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -44,6 +52,7 @@ void main() {
     dir = Directory.systemTemp.createTempSync('e4pix_batch_sync_');
     c = ProviderContainer(
       overrides: [
+        tetherSessionNotifierProvider.overrideWith(_FakeSession.new),
         activeSourceInfoProvider.overrideWith((ref) {
           final path = ref.watch(activeShotPathProvider);
           return path == null ? null : gridOf(path);
@@ -66,6 +75,12 @@ void main() {
   void edit(double exposure) =>
       docs().apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: exposure)));
   Future<void> settle() => c.read(sidecarSyncProvider.notifier).settle();
+
+  /// 联机，打开同步模式
+  void connect() {
+    (c.read(tetherSessionNotifierProvider.notifier) as _FakeSession).connect();
+    c.read(preserveParamsProvider.notifier).set(true);
+  }
 
   String photo(String name) => (File(p.join(dir.path, name))..writeAsBytesSync([0, 1, 2, 3])).path;
   File sidecarOf(String path) => File(SidecarService.sidecarPath(path));
@@ -287,6 +302,68 @@ void main() {
       expect((shown().history.length, shown().doc!.develop.exposure), (1, 0.5));
     });
   });
+
+  group('来源也在选中的里面', () {
+    test('合出来和原来一样的不动它：历史没有多，还是同一份文档；张数算上它', () async {
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      await shots().addFiles([a, b]);
+      select(a);
+      docs().apply(
+        (d) => d.copyWith(
+          develop: d.develop.copyWith(exposure: 0.7, contrast: 12),
+          geometry: const DocumentGeometry(
+            orient: OrientGeometry(quarterTurns: 1, straighten: 1.7, flipH: true),
+            crop: CropBox(x: 0.1, y: 0.13, width: 0.7, height: 0.61),
+          ),
+        ),
+      );
+      final before = shown();
+      final report = await shots().syncToPaths({a, b}, before.doc!, SyncItem.values.toSet());
+      expect([report.synced, report.skipped], [2, isEmpty]);
+      expect(shown().doc, same(before.doc));
+      expect(shots().shotByPath(a)!.document, same(before.doc));
+      expect(shown().history, hasLength(before.history.length));
+      expect(inMemory(b), 0.7);
+    });
+
+    test('同步模式开着：之后再改它，别的照样跟着变', () async {
+      final [a, b, d] = [photo('a.jpg'), photo('b.jpg'), photo('d.jpg')];
+      connect();
+      await shots().addFiles([a, b, d]);
+      edit(0.5);
+      await pumpEventQueue();
+      expect([a, b, d].map(inMemory), [0.5, 0.5, 0.5]);
+      final report = await shots().syncToPaths({a, b}, shown().doc!, {SyncItem.tone});
+      expect(report.synced, 2);
+      edit(0.6);
+      await settle();
+      expect([a, b, d].map(inMemory), [0.6, 0.6, 0.6]);
+      expect([a, b, d].map(onDisk), [0.6, 0.6, 0.6]);
+    });
+  });
+
+  for (final active in [true, false]) {
+    test('同步模式开着，单独调过的${active ? '当前这张' : '另一张'}合出来没有编辑：再打开也不换上这一组的，能撤销', () async {
+      final [y, a, b] = [photo('y.jpg'), photo('a.jpg'), photo('b.jpg')];
+      putSidecar(y, 0.9);
+      connect();
+      await shots().addFiles([a, b, y]);
+      edit(0.5);
+      await pumpEventQueue();
+      expect([a, b, y].map(inMemory), [0.5, 0.5, 0.9]);
+      if (active) select(y);
+      await sync([y], exposure: 0);
+      await settle();
+      select(a);
+      select(y);
+      expect(shown().doc?.develop.exposure, 0);
+      expect([shots().shotByPath(y)!.hasEdits, sidecarOf(y).existsSync()], [false, false]);
+      docs().undo();
+      await settle();
+      expect([a, b, y].map(inMemory), [0.5, 0.5, 0.9]);
+      expect([a, b, y].map(onDisk), [0.5, 0.5, 0.9]);
+    });
+  }
 
   group('提示', () {
     String text(SyncReport r, String lang) {

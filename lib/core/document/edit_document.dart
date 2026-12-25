@@ -173,6 +173,9 @@ final class EditDocument {
     );
   }
 
+  /// 只差 [revision] 的算同一份
+  bool sameContent(EditDocument other) => identical(this, other) || this == other.copyWith(revision: revision);
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||

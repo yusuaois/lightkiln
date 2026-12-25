@@ -456,6 +456,38 @@ void main() {
       c.dispose();
     });
 
+    test('JPG 是单独调过的，读 RAW 的时候换到了第三张单独调过的：RAW 沿用这一组的，JPG 上改的照样存上', () async {
+      syncMode(false);
+      await shots().onNewShot(File(jpg));
+      edit(jpg, 0.7);
+      syncMode(true);
+      final probe = Completer<SourceInfo?>();
+      SourceProbe.debugOverride = (path) => path == raw ? probe.future : Future.value(gridOf(path));
+      final arriving = shots().onNewShot(File(raw));
+      await pumpEventQueue();
+      select(own);
+      probe.complete(_grid);
+      await arriving;
+      await settle();
+      expect(listed(), ['own.jpg', 'a.jpg', 'x.arw']);
+      expect([inMemory(raw), onDisk(raw), onDisk(jpg), onDisk(a)], [0.5, 0.5, 0.7, 0.5]);
+      c.dispose();
+    });
+
+    test('JPG 是单独调过的，刚从它重新开始跟：RAW 沿用它的，JPG 不留编辑文件', () async {
+      syncMode(false);
+      await shots().onNewShot(File(jpg));
+      syncMode(true);
+      edit(own, 0.8);
+      edit(jpg, 0.7);
+      await shots().onNewShot(File(raw));
+      await settle();
+      expect(listed(), ['own.jpg', 'a.jpg', 'x.arw']);
+      expect([inMemory(raw), onDisk(raw), sidecarOf(jpg).existsSync()], [0.7, 0.7, false]);
+      expect([onDisk(own), onDisk(a)], [0.8, 0.5]);
+      c.dispose();
+    });
+
     for (final rawFirst in [true, false]) {
       test('两张前后脚到，${rawFirst ? 'RAW' : 'JPG'} 先读完：只留 RAW', () async {
         final probes = {for (final path in [jpg, raw]) path: Completer<SourceInfo?>()};
@@ -763,7 +795,7 @@ void main() {
     });
 
     test('有编辑的，磁盘上的编辑文件没了：重新读取换上，能撤销回原来的', () async {
-      await group();
+      final (a, b) = await group();
       final x = photo('x.jpg');
       putSidecar(x, 0.9);
       await shots().addFiles([x]);
@@ -776,6 +808,8 @@ void main() {
       docs().undo();
       expect(shown(), (0.9, 0.0));
       await settle();
+      expect([a, b].map(inMemory), [0.5, 0.5]);
+      expect([a, b].map(onDisk), [0.5, 0.5]);
       c.dispose();
     });
 
@@ -834,6 +868,150 @@ void main() {
       contrast(20);
       await settle();
       expect([memory(n), memory(y)], [(0.5, 20.0), (0.5, 0.0)]);
+      c.dispose();
+    });
+  });
+
+  group('改自己单独调过的一张', () {
+    /// 内存和磁盘都是 [want]（路径 → 曝光，null 是没有编辑、没有编辑文件）
+    Future<void> expectAll(Map<String, double?> want) async {
+      await pumpEventQueue();
+      await settle();
+      expect({
+        for (final path in want.keys) path: shots().shotByPath(path)!.hasEdits ? inMemory(path) : null,
+      }, want);
+      expect({for (final path in want.keys) path: onDisk(path)}, want);
+    }
+
+    /// 关着同步模式把 x 调成 0.9；打开之后把 a 调成 0.5，b 跟着变
+    Future<(String, String, String)> tuned() async {
+      final [x, a, b] = [photo('x.jpg'), photo('a.jpg'), photo('b.jpg')];
+      syncMode(false);
+      await shots().addFiles([x, a, b]);
+      edit(x, 0.9);
+      syncMode(true);
+      edit(a, 0.5);
+      await expectAll({x: 0.9, a: 0.5, b: 0.5});
+      return (x, a, b);
+    }
+
+    /// 导入 [path]，没有打开过它
+    Future<void> importUnopened(String path) async {
+      final other = photo('other.jpg');
+      putSidecar(other, 2.0);
+      await shots().addFiles([other, path]);
+    }
+
+    void reset() => docs().apply((d) => EditDocument.original(d.source));
+
+    test('撤销到没有编辑、重做：都只改它自己，再打开也不换上这一组的', () async {
+      final (x, a, b) = await tuned();
+      select(x);
+      docs().undo();
+      await expectAll({x: null, a: 0.5, b: 0.5});
+      edit(a, 0.6);
+      await expectAll({x: null, a: 0.6, b: 0.6});
+      select(x);
+      await expectAll({x: null, a: 0.6, b: 0.6});
+      docs().redo();
+      await expectAll({x: 0.9, a: 0.6, b: 0.6});
+      c.dispose();
+    });
+
+    test('撤销到没有编辑之后再动一下：这一下留着', () async {
+      final (x, a, b) = await tuned();
+      select(x);
+      docs().undo();
+      edit(x, 0.1);
+      await expectAll({x: 0.1, a: 0.5, b: 0.5});
+      expect(c.read(documentProvider).doc?.develop.exposure, 0.1);
+      c.dispose();
+    });
+
+    test('重置：别的不变，之后来的新照片还是沿用这一组的', () async {
+      final (x, a, b) = await tuned();
+      select(x);
+      reset();
+      await expectAll({x: null, a: 0.5, b: 0.5});
+      final fresh = photo('fresh.jpg');
+      await shots().onNewShot(File(fresh));
+      await expectAll({x: null, a: 0.5, b: 0.5, fresh: 0.5});
+      c.dispose();
+    });
+
+    test('改了：从它重新开始，没有编辑的和之后来的新照片跟它，原来跟着变的不动', () async {
+      final (x, a, b) = await tuned();
+      final u = photo('u.jpg');
+      await importUnopened(u);
+      edit(x, 0.8);
+      await expectAll({x: 0.8, a: 0.5, b: 0.5, u: 0.8});
+      final fresh = photo('fresh.jpg');
+      await shots().onNewShot(File(fresh));
+      await expectAll({x: 0.8, a: 0.5, b: 0.5, u: 0.8, fresh: 0.8});
+      edit(a, 0.7);
+      await expectAll({x: 0.8, a: 0.7, b: 0.5, u: 0.8, fresh: 0.8});
+      c.dispose();
+    });
+
+    test('从它开始的，撤销也带给跟着变的；换了一张带之后，撤销只改它自己', () async {
+      final [y, a, b] = [photo('y.jpg'), photo('a.jpg'), photo('b.jpg')];
+      syncMode(false);
+      await shots().addFiles([y, a, b]);
+      edit(y, 0.9);
+      syncMode(true);
+      edit(y, 0.3);
+      await expectAll({y: 0.3, a: 0.3, b: 0.3});
+      edit(y, 0.4);
+      await expectAll({y: 0.4, a: 0.4, b: 0.4});
+      docs().undo();
+      await expectAll({y: 0.3, a: 0.3, b: 0.3});
+      edit(a, 0.6);
+      await expectAll({y: 0.3, a: 0.6, b: 0.6});
+      select(y);
+      docs().undo();
+      await expectAll({y: 0.9, a: 0.6, b: 0.6});
+      c.dispose();
+    });
+
+    test('停在它上面来了新照片，还没有这一组：新照片沿用它的，再改它也跟着变', () async {
+      final [y, n] = [photo('y.jpg'), photo('n.jpg')];
+      syncMode(false);
+      await shots().addFiles([y]);
+      edit(y, 0.9);
+      syncMode(true);
+      await shots().onNewShot(File(n));
+      await expectAll({y: 0.9, n: 0.9});
+      edit(y, 0.8);
+      await expectAll({y: 0.8, n: 0.8});
+      c.dispose();
+    });
+
+    test('不进历史的改写（污点修复写回源点）：只改它自己，别的还跟着原来那张', () async {
+      final (x, a, b) = await tuned();
+      select(x);
+      final ok = docs().rewriteHistory(
+        (d) => d.develop.exposure == 0.9 ? d.copyWith(develop: d.develop.copyWith(contrast: 10)) : d,
+      );
+      expect([ok, shots().shotByPath(x)!.document?.develop.contrast], [true, 10.0]);
+      await expectAll({x: 0.9, a: 0.5, b: 0.5});
+      edit(a, 0.6);
+      await expectAll({x: 0.9, a: 0.6, b: 0.6});
+      c.dispose();
+    });
+
+    test('改了它，别的都还在探测尺寸：这时导入并打开的也换上', () async {
+      final [x, a, b, u] = [photo('x.jpg'), photo('a.jpg'), photo('b.jpg'), photo('u.jpg')];
+      putSidecar(x, 0.9);
+      await shots().addFiles([x, a, b]);
+      final probe = Completer<SourceInfo?>();
+      SourceProbe.debugOverride = (path) => path == a ? probe.future : Future.value(gridOf(path));
+      edit(x, 0.3);
+      await pumpEventQueue();
+      expect([a, b].map(inMemory), [null, null]);
+      await shots().addFiles([u]);
+      expect(c.read(documentProvider).doc?.develop.exposure, 0.3);
+      probe.complete(_grid);
+      await expectAll({x: 0.3, a: 0.3, b: 0.3, u: 0.3});
       c.dispose();
     });
   });

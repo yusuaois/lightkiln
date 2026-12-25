@@ -258,7 +258,8 @@ class DocumentNotifier extends Notifier<DocumentState> {
     _txBase = null;
     _txLabels = null;
     final cur = state.doc;
-    if (base == null || cur == null || _sameContent(base, cur)) {
+    // 事务里预览后又拖回原值，内容也一样
+    if (base == null || cur == null || base.sameContent(cur)) {
       state = state.copyWith(doc: base, inTransaction: false);
       return;
     }
@@ -418,7 +419,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
       } else {
         changed = true;
         // 这一条做的事被撤掉了（内容回到前一条）：去掉；当前就是它时退到前一条
-        if (next.isEmpty || !_sameContent(next.last.doc, d)) {
+        if (next.isEmpty || !next.last.doc.sameContent(d)) {
           next.add(DocHistoryEntry(id: _entryCounter++, doc: d, labelKeys: e.labelKeys, time: e.time));
         }
         moved?[e.id] = next.last.id;
@@ -428,7 +429,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
     if (!changed) return true;
     final doc = next[index].doc;
     state = state.copyWith(doc: doc, history: next, index: index);
-    if (!identical(doc, cur)) _writeBack(path, doc, save: true);
+    if (!identical(doc, cur)) _writeBack(path, doc, save: true, change: DocumentChange.amend);
     return true;
   }
 
@@ -450,7 +451,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
     if (i < 0 || i >= state.history.length || i == state.index) return;
     final doc = state.history[i].doc;
     state = state.copyWith(doc: doc, index: i);
-    _writeBack(path, doc, save: true);
+    _writeBack(path, doc, save: true, change: DocumentChange.history);
   }
 
   /// 清空历史（只留当前版本）
@@ -508,14 +509,15 @@ class DocumentNotifier extends Notifier<DocumentState> {
     return next;
   }
 
-  void _writeBack(String path, EditDocument doc, {required bool save}) {
-    ref.read(shotsNotifierProvider.notifier).commitDocument(path, doc);
+  void _writeBack(
+    String path,
+    EditDocument doc, {
+    required bool save,
+    DocumentChange change = DocumentChange.edit,
+  }) {
+    ref.read(shotsNotifierProvider.notifier).commitDocument(path, doc, change: change);
     if (save) ref.read(sidecarSyncProvider.notifier).schedule(path);
   }
-
-  /// 只差 revision 的两份文档算同一份（事务里预览后又拖回原值）
-  static bool _sameContent(EditDocument a, EditDocument b) =>
-      identical(a, b) || a == b.copyWith(revision: a.revision);
 }
 
 final documentProvider = NotifierProvider<DocumentNotifier, DocumentState>(
