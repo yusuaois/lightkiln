@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/models/export_errors.dart';
 import '../../core/models/export_job.dart';
 import '../../render/export/exporter.dart';
 import '../../services/app/app_settings.dart';
@@ -169,6 +170,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     final cfg = job.config;
 
     try {
+      if (job.editsUnreadable) throw const ExportEditsUnreadableException();
       final file = await Exporter.exportDocument(
         inputPath: job.inputPath,
         outputDir: cfg.outputDir,

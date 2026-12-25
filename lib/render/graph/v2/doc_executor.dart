@@ -10,6 +10,7 @@ import '../../../core/document/document.dart';
 import '../../../core/geometry/geometry_chain.dart';
 import '../../../core/geometry/raster_frame.dart';
 import '../../../core/geometry/vec.dart';
+import '../../../core/models/export_errors.dart';
 import '../../../core/registry/local_params.dart';
 import '../../../core/registry/retouch_tools.dart';
 import '../../../core/registry/spot_heal_edits.dart';
@@ -1481,6 +1482,7 @@ class DocRenderExecutor {
           priority ??
           (req.transient ? CachePriority.transient : (req.prefetch ? CachePriority.prefetch : CachePriority.normal)),
       transient: req.transient,
+      exporting: req.purpose == DocPurpose.export,
       cancelled: req.isCancelled,
       pause: req.pause,
       // 整张图里的（不是截断点之前的）：蒙版显示、developed 截断点的调色要与出效果时逐位相同
@@ -2115,6 +2117,9 @@ class _Run {
   /// 取消、让路都是它的，检查点也在它那里（[step]）
   final _Run? _outer;
 
+  /// 这次渲染是导出（[DocPurpose.export]）：用到的 LUT 装不上时报错，别的用途当没有
+  final bool _exporting;
+
   /// 各个快照的子执行状态（按快照 id；嵌套的也记在最外层上，一个快照只建一个）。要算快照的画面时才建（[subRun]）
   final _subs = <NodeId, _Run>{};
 
@@ -2170,8 +2175,10 @@ class _Run {
     this.applyNodes = const [],
     this.tap,
     this.snapshotOf,
+    bool exporting = false,
     _Run? outer,
   }) : pixels = source.pixels,
+       _exporting = exporting,
        _outer = outer {
     pixels?.retain();
     DocRenderExecutor.debugLiveRuns++;
@@ -4829,6 +4836,10 @@ class _Run {
     if (existing != null) return existing;
     final lutA = p.lutNameA.isEmpty ? null : await LutTextureCache.instance.load(p.lutNameA);
     final lutB = p.lutNameB.isEmpty ? null : await LutTextureCache.instance.load(p.lutNameB);
+    if ((_outer ?? this)._exporting) {
+      if (lutA == null && p.lutNameA.isNotEmpty && p.lutIntensityA != 0) throw LutMissingException(p.lutNameA);
+      if (lutB == null && p.lutNameB.isNotEmpty && p.lutIntensityB != 0) throw LutMissingException(p.lutNameB);
+    }
     final lutAImg = lutA?.texture.clone();
     final lutBImg = lutB?.texture.clone();
     ui.Image? curve;

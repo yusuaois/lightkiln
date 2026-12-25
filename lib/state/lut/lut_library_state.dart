@@ -10,30 +10,32 @@ class LutLibraryNotifier extends AsyncNotifier<List<LutEntry>> {
   Future<List<LutEntry>> build() => LutLibrary.listAll();
 
   /// 弹文件选择对话框，支持多选 .cube 文件导入
-  /// 返回成功导入的条目列表
-  Future<List<LutEntry>> importFromFiles() async {
+  /// 返回导入了的条目，和没有导入成的个数
+  Future<({List<LutEntry> imported, int failed})> importFromFiles() async {
     final result = await FilePicker.pickFiles(type: FileType.any);
-    if (result == null || result.files.isEmpty) return const [];
+    return importAll([for (final file in result?.files ?? const <PlatformFile>[]) ?file.path]);
+  }
 
+  /// 把 [paths] 里的 LUT 文件导入库。读不出的不留在库里，算没有导入成
+  Future<({List<LutEntry> imported, int failed})> importAll(List<String> paths) async {
     final imported = <LutEntry>[];
-    for (final file in result.files) {
-      final src = file.path;
-      if (src == null || !LutFormats.isLut(src)) continue;
+    var failed = 0;
+    for (final src in paths.where(LutFormats.isLut)) {
       try {
-        final entry = await LutLibrary.importFrom(src);
-        imported.add(entry);
+        imported.add(await LutLibrary.importFrom(src));
       } catch (e) {
-        debugPrint('[LutLibrary] Import failed for ${file.name}: $e');
+        failed++;
+        debugPrint('[LutLibrary] Import failed for $src: $e');
       }
     }
 
-    if (imported.isEmpty) return const [];
+    if (imported.isEmpty) return (imported: imported, failed: failed);
 
     final current = await future;
     final next = [...current, ...imported]
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     state = AsyncData(next);
-    return imported;
+    return (imported: imported, failed: failed);
   }
 
   Future<void> delete(LutEntry entry) async {

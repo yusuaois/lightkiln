@@ -284,6 +284,8 @@
   "syncNoTarget": "请先选择目标照片",
   "syncToCount": "将同步到选中的 {} 张照片",
   "syncDone": "已同步到 {} 张",
+  "exportEditsUnreadable": "这张照片存过的编辑读不出来，没有导出",
+  "exportLutMissing": "找不到 LUT「{}」，没有导出。重新导入它，或者在这张照片上去掉 LUT",
   "syncDoneSkipped": "已同步到 {} 张，跳过了 {}：现在存不了它们的编辑",
   "sidecarReadFailed": "无法读取 {} 已保存的编辑。这张图的修改不会保存，原文件也不会被改动",
   "sidecarNewerVersion": "{} 的编辑由更新版本的 e4pix 保存，不会被覆盖，新的编辑也不会保存",

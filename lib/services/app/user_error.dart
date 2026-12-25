@@ -1,6 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/models/export_errors.dart';
 import '../../core/registry/display_names.dart';
 import '../../native/raw_bridge.dart';
 import '../sr/sr_service.dart';
@@ -10,6 +11,12 @@ const kRawUnsupportedCompressionKey = 'rawUnsupportedCompression';
 
 /// 全图超分的内存不够（[SrInsufficientMemoryException]）：参数是「要有多少可用内存」「现在有多少」（GB）
 const kSuperResNotEnoughMemoryKey = 'superResNotEnoughMemory';
+
+/// 导出的照片存过的编辑读不出来（[ExportEditsUnreadableException]）
+const kExportEditsUnreadableKey = 'exportEditsUnreadable';
+
+/// 导出用到的 LUT 找不到、读不出（[LutMissingException]）：参数是 LUT 的名字
+const kExportLutMissingKey = 'exportLutMissing';
 
 /// 给用户看的错误说明：认识的错误给翻译键和参数（说清楚是什么问题、是哪个文件），其余的原样显示
 /// （`toString()`）。[path]：出错的文件，说明里要带文件名的错误用它
@@ -24,6 +31,8 @@ DisplayName userErrorMessage(Object error, {String? path}) {
       gb(error.availableBytes),
     ]);
   }
+  if (error is ExportEditsUnreadableException) return const DisplayName.key(kExportEditsUnreadableKey);
+  if (error is LutMissingException) return DisplayName.key(kExportLutMissingKey, [error.name]);
   return DisplayName.literal(error.toString());
 }
 

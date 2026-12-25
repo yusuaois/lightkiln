@@ -16,7 +16,6 @@ import '../core/constants/raw_formats.dart';
 import '../core/models/adjustment_params.dart';
 import '../core/models/v1_document_interop.dart';
 import '../core/models/export_config.dart';
-import '../core/models/export_job.dart';
 import '../core/models/sync_options.dart';
 import '../core/models/tethered_shot.dart';
 import '../core/theme/app_colors.dart';
@@ -366,21 +365,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       writeExif: result.writeExif,
     );
 
-    // 组装 jobs
     final baseId = DateTime.now().microsecondsSinceEpoch;
-    final jobs = <ExportJob>[
-      for (int i = 0; i < tasks.length; i++)
-        ExportJob(
-          id: '${baseId}_$i',
-          inputPath: tasks[i].path,
-          displayName: p.basename(tasks[i].path),
-          document: tasks[i].document,
-          config: config,
-          seq: i + 1,
-        ),
-    ];
-
-    ref.read(exportQueueProvider.notifier).enqueue(jobs);
+    ref.read(exportQueueProvider.notifier).enqueue(ExportTask.toJobs(tasks, config, batchId: baseId));
 
     // 退出多选（若批量）
     if (tasks.length > 1) {
@@ -388,7 +374,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     }
 
     _snack(
-      tr('exportQueued', args: ['${jobs.length}']),
+      tr('exportQueued', args: ['${tasks.length}']),
       floating: true,
       seconds: 2,
     );

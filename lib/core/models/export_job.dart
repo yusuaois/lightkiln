@@ -16,6 +16,9 @@ class ExportJob {
   final String inputPath;
   final String displayName;
   final EditDocument? document;
+
+  /// 存过的编辑读不出来，[document] 里没有编辑：不导出，算失败
+  final bool editsUnreadable;
   final ExportConfig config;
   final int seq;
 
@@ -30,6 +33,7 @@ class ExportJob {
     required this.inputPath,
     required this.displayName,
     required this.document,
+    this.editsUnreadable = false,
     required this.config,
     required this.seq,
     this.status = ExportJobStatus.queued,
@@ -55,6 +59,7 @@ class ExportJob {
     inputPath: inputPath,
     displayName: displayName,
     document: document,
+    editsUnreadable: editsUnreadable,
     config: config,
     seq: seq,
     status: status ?? this.status,

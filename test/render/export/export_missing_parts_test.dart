@@ -1,0 +1,218 @@
+// 缺了东西的不导出：存过的编辑读不出来的、用到的 LUT 找不到的，任务失败并说明，不留下一张缺了编辑的图
+
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/models/export_config.dart';
+import 'package:e4pix/core/models/export_errors.dart';
+import 'package:e4pix/core/models/export_job.dart';
+import 'package:e4pix/render/export/exporter.dart';
+import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/services/app/user_error.dart';
+import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/services/lut/lut_library.dart';
+import 'package:e4pix/services/notifications/export_notification_service.dart';
+import 'package:e4pix/state/providers.dart';
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/render_helpers.dart';
+import '../../helpers/test_lut.dart';
+import '../../helpers/translations.dart';
+
+const _grid = SourceInfo(24, 16);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late ShaderRegistry shaders;
+  late Directory dir, out;
+
+  setUpAll(() async {
+    loadTranslations('zh-CN');
+    shaders = await loadShaderRegistry();
+  });
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('e4pix_export_missing_');
+    out = Directory(p.join(dir.path, 'out'))..createSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+  });
+
+  String photo(String name) => (File(p.join(dir.path, name))
+        ..writeAsBytesSync(img.encodeJpg(img.Image(width: 24, height: 16)..clear(img.ColorRgb8(90, 120, 60)))))
+      .path;
+  List<String> written() => [for (final e in out.listSync()) p.basename(e.path)]..sort();
+
+  group('编辑读不出来的', () {
+    late ProviderContainer c;
+    late String good, broken;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      SourceProbe.debugClear();
+      SourceProbe.debugOverride = (_) async => _grid;
+      ExportNotificationService.debugMuted = true;
+      c = ProviderContainer(
+        overrides: [
+          shaderRegistryProvider.overrideWith((ref) async => shaders),
+          activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
+        ],
+      );
+      c.listen(documentProvider, (_, _) {});
+      await c.read(shaderRegistryProvider.future);
+      addTearDown(() async {
+        await c.read(sidecarSyncProvider.notifier).settle();
+        c.dispose();
+        SourceProbe.debugOverride = null;
+        ExportNotificationService.debugMuted = false;
+      });
+      good = photo('good.jpg');
+      broken = photo('broken.jpg');
+      File(SidecarService.sidecarPath(broken)).writeAsStringSync('{"version": 1, "params": {"expo');
+      await c.read(shotsNotifierProvider.notifier).addFiles([good, broken]);
+    });
+
+    void selectBoth() {
+      final selection = c.read(exportSelectionNotifierProvider.notifier);
+      selection.toggleMode();
+      selection.selectAll([good, broken]);
+    }
+
+    Future<Map<String, ExportJob>> run() async {
+      final config = ExportConfig(
+        format: ExportFormat.jpeg,
+        jpegQuality: 90,
+        filenameTemplate: '{name}',
+        outputDir: out.path,
+        writeExif: false,
+      );
+      c.read(exportQueueProvider.notifier).enqueue(ExportTask.toJobs(c.read(exportTasksProvider), config, batchId: 1));
+      while (c.read(exportQueueProvider).any((j) => !j.isFinished)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      return {for (final j in c.read(exportQueueProvider)) j.displayName: j};
+    }
+
+    test('多选：这个任务失败、有说明、没有输出文件，别的照常', () async {
+      selectBoth();
+      final jobs = await run();
+      expect(jobs['good.jpg']!.status, ExportJobStatus.done);
+      expect(jobs['broken.jpg']!.status, ExportJobStatus.failed);
+      expect(jobs['broken.jpg']!.error, '这张照片存过的编辑读不出来，没有导出');
+      expect(jobs['broken.jpg']!.editsUnreadable, isTrue, reason: '状态改过几次，记号还在');
+      expect(written(), ['good.jpg']);
+    });
+
+    test('多选，内存里又改过的：照内存里的导出', () async {
+      c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(broken)!);
+      c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.5)));
+      selectBoth();
+      final jobs = await run();
+      expect(jobs['broken.jpg']!.status, ExportJobStatus.done);
+      expect(jobs['broken.jpg']!.document!.develop.exposure, 0.5);
+      expect(written(), ['broken.jpg', 'good.jpg']);
+    });
+
+    test('只导出当前这一张：看到什么就导出什么', () async {
+      c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(broken)!);
+      await pumpEventQueue();
+      expect((await run())['broken.jpg']!.status, ExportJobStatus.done);
+    });
+  });
+
+  group('LUT', () {
+    const gone = 'e4pix_test_gone';
+    const snapId = NodeId('h_l');
+    const missing = DevelopParams(lutNameA: gone);
+    late TestLut lut;
+    setUp(() async => lut = await TestLut.create());
+
+    EditDocument inSnapshot() => EditDocument(
+      source: _grid,
+      locals: const [
+        LocalAdjustment(
+          id: NodeId('l_h'),
+          components: [LinearGradientComponent(id: NodeId('c_h'), start: Vec2(0, 0), end: Vec2(24, 0))],
+          effect: HistoryRestoreEffect(snapId),
+        ),
+      ],
+      snapshots: {snapId: HistorySnapshot(label: 'l', at: DateTime.utc(2026), fromRevision: 1, develop: missing)},
+    );
+
+    Future<File> export(EditDocument doc) => Exporter.exportDocument(
+      inputPath: photo('a.jpg'),
+      outputDir: out.path,
+      filenameTemplate: '{name}',
+      seq: 0,
+      format: ExportFormat.jpeg,
+      shaders: shaders,
+      document: doc,
+    );
+
+    for (final (where, doc) in [
+      ('A', const EditDocument(source: _grid, develop: missing)),
+      ('B', const EditDocument(source: _grid, develop: DevelopParams(lutNameB: gone))),
+      ('快照里', inSnapshot()),
+    ]) {
+      test('找不到（$where）：报错，写着它的名字，没有输出，渲染都放掉了', () async {
+        final live = DocRenderExecutor.debugLiveRuns;
+        final error = await export(doc).then<Object?>((_) => null, onError: (Object e) => e);
+        expect(error, isA<LutMissingException>().having((e) => e.name, 'name', gone));
+        expect(userErrorText(error!), '找不到 LUT「$gone」，没有导出。重新导入它，或者在这张照片上去掉 LUT');
+        expect(written(), isEmpty);
+        expect(DocRenderExecutor.debugLiveRuns, live);
+      });
+    }
+
+    test('强度是 0 的、找得到的：照常导出', () async {
+      await export(const EditDocument(source: _grid, develop: DevelopParams(lutNameA: gone, lutIntensityA: 0)));
+      await export(EditDocument(source: _grid, develop: DevelopParams(lutNameA: lut.name)));
+      expect(written(), ['a.jpg', 'a_1.jpg']);
+    });
+
+    test('预览、缩略图：缺了就当没有', () async {
+      final image = await photoLikeSource(24, 16);
+      addTearDown(image.dispose);
+      final source = CanonicalSource(image, sourceOf(24, 16));
+      for (final purpose in [DocPurpose.viewport, DocPurpose.thumbnail]) {
+        final doc = EditDocument(source: sourceOf(24, 16), develop: missing);
+        final result = await DocRenderExecutor(shaders).render(
+          DocRenderRequest(
+            document: doc,
+            purpose: purpose,
+            source: source,
+            outputLod: purpose == DocPurpose.viewport ? 0 : null,
+          ),
+        );
+        result.dispose();
+      }
+    });
+
+    test('导入读不出的 .cube：不进库，好的照常', () async {
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      String cube(String name, List<String> lines) =>
+          (File(p.join(dir.path, name))..writeAsStringSync(lines.join('\n'))).path;
+      final before = await LutLibrary.listAll();
+      final row = ['0 0 0'];
+      final result = await c.read(lutLibraryNotifierProvider.notifier).importAll([
+        cube('one_d.cube', ['LUT_1D_SIZE 2', '0 0 0', '1 1 1']),
+        cube('cut.cube', ['LUT_3D_SIZE 2', '0 0 0', '1 1 1']),
+        cube('good.cube', ['LUT_3D_SIZE 2', for (var i = 0; i < 8; i++) ...row]),
+      ]);
+      expect(([for (final e in result.imported) e.name].join(','), result.failed), ('good', 2));
+      final after = await LutLibrary.listAll();
+      expect({for (final e in after) e.name}.difference({for (final e in before) e.name}), {'good'});
+      await LutLibrary.delete(result.imported.single);
+    });
+  });
+}

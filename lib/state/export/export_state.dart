@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/document/document.dart';
+import '../../core/models/export_config.dart';
+import '../../core/models/export_job.dart';
 import '../../core/models/tethered_shot.dart';
+import '../../persistence/codec_v2/sidecar_v2.dart';
 import '../providers.dart';
 
 @immutable
@@ -76,11 +79,29 @@ class ExportTask {
   /// null：没编辑过的图
   final EditDocument? document;
   final String filename;
+
+  /// 多选里：存过的编辑读不出来，内存里也没有编辑
+  final bool editsUnreadable;
   const ExportTask({
     required this.path,
     required this.document,
     required this.filename,
+    this.editsUnreadable = false,
   });
+
+  /// 排进队列的任务，文档和编辑读没读出来都是这一刻的。[batchId]：每一批不同
+  static List<ExportJob> toJobs(List<ExportTask> tasks, ExportConfig config, {required int batchId}) => [
+    for (final (i, task) in tasks.indexed)
+      ExportJob(
+        id: '${batchId}_$i',
+        inputPath: task.path,
+        displayName: p.basename(task.path),
+        document: task.document,
+        editsUnreadable: task.editsUnreadable,
+        config: config,
+        seq: i + 1,
+      ),
+  ];
 }
 
 final exportTasksProvider = Provider<List<ExportTask>>((ref) {
@@ -88,10 +109,16 @@ final exportTasksProvider = Provider<List<ExportTask>>((ref) {
   final shots = ref.watch(shotsNotifierProvider);
 
   if (selection.multiSelectMode && selection.selectedPaths.isNotEmpty) {
+    final sidecars = ref.watch(sidecarSyncProvider);
     return [
       for (final s in shots)
         if (selection.selectedPaths.contains(s.path))
-          ExportTask(path: s.path, document: s.document, filename: s.filename),
+          ExportTask(
+            path: s.path,
+            document: s.document,
+            filename: s.filename,
+            editsUnreadable: sidecars[s.path] is SidecarLoadFailed && SidecarV2.isDefaultDocument(s.document),
+          ),
     ];
   }
 

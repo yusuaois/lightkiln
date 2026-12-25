@@ -158,9 +158,11 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
 
   Future<void> _onImport() async {
     _menuController.close();
-    final entries = await ref
+    final messenger = ScaffoldMessenger.of(context);
+    final (imported: entries, :failed) = await ref
         .read(lutLibraryNotifierProvider.notifier)
         .importFromFiles();
+    if (failed > 0) messenger.showSnackBar(SnackBar(content: Text(tr('LUTFailed'))));
     if (entries.isNotEmpty) {
       final first = entries.first;
       await LutTextureCache.instance.load(first.name);

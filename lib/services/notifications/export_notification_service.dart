@@ -1,5 +1,6 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 
 import '../permission/notification_permission_service.dart';
 
@@ -11,6 +12,10 @@ class ExportNotificationService {
   // FlutterLocalNotificationsPlugin
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+
+  /// 测试里不发系统通知
+  @visibleForTesting
+  static bool debugMuted = false;
   int _idCounter = 0;
 
   /// 初始化通知服务
@@ -51,6 +56,7 @@ class ExportNotificationService {
     required String filename,
     required String outputPath,
   }) async {
+    if (debugMuted) return;
     await _ensureInit();
 
     await _plugin.show(
@@ -66,6 +72,7 @@ class ExportNotificationService {
     required int count,
     required String outputDir,
   }) async {
+    if (debugMuted) return;
     await _ensureInit();
 
     await _plugin.show(
@@ -82,6 +89,7 @@ class ExportNotificationService {
     required String error,
     required String outputDir,
   }) async {
+    if (debugMuted) return;
     await _ensureInit();
 
     await _plugin.show(

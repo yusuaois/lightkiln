@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/constants/lut_formats.dart';
+import '../../core/lut/cube_lut.dart';
 
 class LutEntry {
   final String filePath;
@@ -53,7 +54,9 @@ class LutLibrary {
     return out;
   }
 
+  /// 复制进库。先解析一遍，读不出的抛错、不复制
   static Future<LutEntry> importFrom(String sourcePath) async {
+    await CubeLut.fromFile(sourcePath);
     final dir = await _getDir();
     final filename = p.basename(sourcePath);
     var dest = p.join(dir.path, filename);
