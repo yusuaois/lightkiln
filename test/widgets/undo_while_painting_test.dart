@@ -138,6 +138,26 @@ void main() {
     await h.finish();
   });
 
+  testWidgets('全屏里也能撤销、重做；画到一半同样不做', (tester) async {
+    final h = await open(tester, painted: true);
+    h.c.read(fullscreenPreviewProvider.notifier).set(true);
+    await h.settle();
+    expect(await keys(h, const [ctrl], z), isTrue);
+    expect(strokes(h), isEmpty);
+    expect(await keys(h, const [ctrl, shift], z), isTrue);
+    expect(strokes(h), hasLength(1));
+    await paint(h, () async {
+      final before = h.c.read(documentProvider);
+      expect(await keys(h, const [ctrl], z), isTrue);
+      expect(h.c.read(documentProvider), same(before));
+    });
+    expect(strokes(h), hasLength(2));
+    expect(await keys(h, const [ctrl], z), isTrue);
+    expect(strokes(h), hasLength(1));
+    expect(h.c.read(fullscreenPreviewProvider), isTrue);
+    await h.finish();
+  });
+
   testWidgets('画到一半按 Ctrl + Z、Ctrl + Shift + Z：算处理了，文档不变', (tester) async {
     final h = await open(tester, painted: true);
     await paint(h, () async {

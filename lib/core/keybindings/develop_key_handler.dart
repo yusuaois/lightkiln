@@ -41,13 +41,14 @@ const _fullscreenActions = {
   AppAction.brushLarger,
 };
 
-/// 全屏预览里的键盘事件：Esc 和全屏键退出，看图的键照常，按住型动作的松开；别的键不认
+/// 全屏预览里的键盘事件：Esc 和全屏键退出，撤销、重做、看图的键照常，按住型动作的松开；别的键不认
 KeyEventResult handleFullscreenKeyEvent(WidgetRef ref, KeyEvent event, KeybindingState keys) {
   if (event is KeyUpEvent && _releaseHeld(ref, event.logicalKey, keys)) return KeyEventResult.handled;
   if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
     ref.read(fullscreenPreviewProvider.notifier).set(false);
     return KeyEventResult.handled;
   }
+  if (_handleUndoKey(ref, event)) return KeyEventResult.handled;
   final zoom = _handleZoomKey(ref, event);
   if (zoom != null) return zoom;
   final action = _actionOf(event, keys);
