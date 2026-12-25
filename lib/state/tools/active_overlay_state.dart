@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../widgets/develop/sections/light/curve_micro_bar.dart';
 import '../../widgets/develop/sections/light/curve_overlay.dart';
+import 'color_picker_state.dart';
+import 'compare_state.dart';
+import 'crop_state.dart';
 
 /// 当前活跃的浮层 / 覆盖模式
 ///
@@ -46,8 +49,18 @@ class CurveActiveOverlay extends ActiveOverlay {
 // ---------------------------------------------------------------------------
 
 class ActiveOverlayNotifier extends Notifier<ActiveOverlay> {
+  /// 浮层盖住整个预览区：裁剪、取色、左右对比打开时关掉，不然点不到它们
   @override
-  ActiveOverlay build() => const NoActiveOverlay();
+  ActiveOverlay build() {
+    void closeWhen(bool opened) {
+      if (opened) close();
+    }
+
+    ref.listen(cropEditModeProvider, (_, on) => closeWhen(on));
+    ref.listen(colorPickerModeProvider, (_, on) => closeWhen(on));
+    ref.listen(compareViewModeProvider, (_, mode) => closeWhen(mode == CompareViewMode.split));
+    return const NoActiveOverlay();
+  }
 
   void open(ActiveOverlay overlay) => state = overlay;
   void close() => state = const NoActiveOverlay();

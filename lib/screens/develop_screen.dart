@@ -539,6 +539,24 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     });
   }
 
+  /// 返回键收起盖在最上面的一样，一次一样；什么都没有开着时回 false。曲线浮层只有竖屏有
+  bool _closeTopmost(bool isVertical) {
+    if (ref.read(cropEditModeProvider)) {
+      cancelCrop(ref);
+    } else if (isVertical && ref.read(activeOverlayProvider) is! NoActiveOverlay) {
+      ref.read(activeOverlayProvider.notifier).close();
+    } else if (ref.read(colorPickerModeProvider)) {
+      ref.read(colorPickerModeProvider.notifier).set(false);
+    } else if (ref.read(compareViewModeProvider) == CompareViewMode.split) {
+      ref.read(compareViewModeProvider.notifier).turnOff();
+    } else if (ref.read(exportSelectionNotifierProvider).multiSelectMode) {
+      ref.read(exportSelectionNotifierProvider.notifier).toggleMode();
+    } else {
+      return false;
+    }
+    return true;
+  }
+
   Widget _buildScaffold(
     BuildContext context,
     WidgetRef ref,
@@ -550,6 +568,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
         if (!context.mounted) return;
+        if (_closeTopmost(isVertical)) return;
         // 确认 + 提交 + 把等着的保存写完（AppExitGuard.confirmExit），然后才退出
         final confirmed = await AppExitGuard.confirmExit(context, ref);
         if (context.mounted && confirmed) SystemNavigator.pop();
