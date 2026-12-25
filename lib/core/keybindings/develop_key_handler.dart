@@ -192,7 +192,9 @@ KeyEventResult _handleAction(
   }
 
   if (action == AppAction.panHold) {
-    if (event is KeyDownEvent && ref.read(previewZoomTargetProvider).isAvailable) {
+    // 按着 Ctrl、⌘、Alt 的是别的组合键（Alt + 空格是 Windows 的窗口菜单，它开着时空格的松开收不到）
+    final modified = _ctrlPressed || HardwareKeyboard.instance.isAltPressed;
+    if (event is KeyDownEvent && !modified && ref.read(previewZoomTargetProvider).isAvailable) {
       ref.read(previewPanHoldProvider.notifier).set(true);
     }
     // 按着时来的重复也算处理了：空格漏出去会按下有焦点的按钮

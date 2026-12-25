@@ -202,6 +202,51 @@ void main() {
     await h.finish();
   });
 
+  testWidgets('按着 Ctrl、⌘ 时空格不开始平移；按着空格再按 Ctrl，松开空格照常放开', (tester) async {
+    final h = await start(tester, DevelopTool.local, components: const [brush]);
+    for (final held in [LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.metaLeft]) {
+      await tester.sendKeyDownEvent(held);
+      await tester.sendKeyDownEvent(_space);
+      expect(h.c.read(previewPanHoldProvider), isFalse, reason: held.debugName);
+      await tester.sendKeyUpEvent(_space);
+      await tester.sendKeyUpEvent(held);
+    }
+    await tester.sendKeyDownEvent(_space);
+    expect(h.c.read(previewPanHoldProvider), isTrue);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyRepeatEvent(_space);
+    expect(h.c.read(previewPanHoldProvider), isTrue);
+    await tester.sendKeyUpEvent(_space);
+    expect(h.c.read(previewPanHoldProvider), isFalse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await h.finish();
+  });
+
+  testWidgets('Alt + 空格（窗口菜单，两个键的松开都收不到）：不平移，接着画是涂抹；再按 Alt 照常擦除', (tester) async {
+    final h = await start(tester, DevelopTool.local, components: const [brush]);
+    List<Stroke> strokes() => (doc(h).locals.single.components.single as BrushComponent).strokes;
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.pump();
+    expect(h.c.read(altHeldProvider), isTrue);
+    await tester.sendKeyDownEvent(_space);
+    await tester.pump();
+    expect(h.c.read(previewPanHoldProvider), isFalse);
+    expect(h.c.read(altHeldProvider), isFalse);
+    final t = at(h);
+    await drag(h, h.rect.center);
+    expect(at(h), t, reason: '画面不动');
+    expect(strokes().single.mode, StrokeMode.paint);
+    // 下一次按 Alt 时引擎先补一个松开
+    await tester.sendKeyUpEvent(_space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.pump();
+    await drag(h, h.rect.center);
+    expect([for (final s in strokes()) s.mode], [StrokeMode.paint, StrokeMode.erase]);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await h.finish();
+  });
+
   testWidgets('空格按住不放：不会按下有焦点的按钮', (tester) async {
     final h = await start(tester, DevelopTool.light);
     Focus.of(tester.element(find.byIcon(Icons.fullscreen))).requestFocus();

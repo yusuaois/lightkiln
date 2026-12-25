@@ -130,8 +130,8 @@ final previewPanHoldProvider = NotifierProvider<PreviewPanHoldNotifier, bool>(Pr
 
 /// Alt 按着（取样、擦除这些「按住 Alt」的操作都看它）。Ctrl 一起按着的不算：有的键盘上 AltGr 就是 Ctrl + Alt。
 ///
-/// 不靠界面上的焦点：对话框开着时按下、松开的也认得。应用离开过之后，松开的那一下可能没有收到：
-/// 再收到 Alt 的按下或重复之前都算松开
+/// 不靠界面上的焦点：对话框开着时按下、松开的也认得。松开的那一下可能收不到的有两种，之后再收到 Alt 的按下或重复
+/// 之前都算松开：应用离开过前台；按了 Alt + 空格（Windows 的窗口菜单，开着时键都归它，应用没有离开前台）
 class AltHeldNotifier extends Notifier<bool> {
   bool _left = false;
 
@@ -148,6 +148,7 @@ class AltHeldNotifier extends Notifier<bool> {
   bool _onKey(KeyEvent event) {
     final alt = event.logicalKey == LogicalKeyboardKey.altLeft || event.logicalKey == LogicalKeyboardKey.altRight;
     if (alt && event is! KeyUpEvent) _left = false;
+    if (_held && event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.space) _left = true;
     state = _held;
     return false;
   }
