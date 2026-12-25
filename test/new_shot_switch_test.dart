@@ -1,0 +1,293 @@
+// 联机来的新照片什么时候切过去：平常马上切；裁剪开着、不合筛选时留在这一张；手按着时等松开一会儿再切。
+// 文档、照片列表、调度器都是真的，照片是假字节
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/models/crop_params.dart';
+import 'package:e4pix/core/models/tethered_shot.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+
+const _grid = SourceInfo(600, 400);
+
+/// 记下自动建议问过哪几张
+class _AutoAI extends AIAutoNotifier {
+  final asked = <String>[];
+
+  @override
+  AIAutoState build() => const AIAutoState();
+
+  @override
+  Future<void> onNewShotArrived(String shotPath) async => asked.add(shotPath);
+}
+
+class _Mode extends ImportModeNotifier {
+  _Mode(this.mode);
+  final ImportMode mode;
+
+  @override
+  ImportMode build() => mode;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory dir;
+  late ProviderContainer c;
+  late _AutoAI ai;
+  late List<EditNoticeKind> notices;
+  late List<String> thumbnails;
+  late List<String?> visited;
+
+  Future<void> build({ImportMode mode = ImportMode.all}) async {
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    final delay = RenderScheduler.handsOffDelay;
+    RenderScheduler.handsOffDelay = const Duration(milliseconds: 150);
+    dir = await Directory.systemTemp.createTemp('e4pix_new_shot_');
+    ai = _AutoAI();
+    thumbnails = [];
+    TetheredShot.debugThumbnailGate = (path, _) async => thumbnails.add(p.basename(path));
+    c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
+        aiAutoNotifierProvider.overrideWith(() => ai),
+        importModeProvider.overrideWith(() => _Mode(mode)),
+      ],
+    );
+    c.listen(documentProvider, (_, _) {});
+    c.listen(cropEditModeProvider, (_, _) {});
+    c.listen(aiAutoNotifierProvider, (_, _) {});
+    visited = [];
+    c.listen(activeShotPathProvider, (_, next) => visited.add(next == null ? null : p.basename(next)));
+    notices = [];
+    final sub = EditNotices.stream.listen((n) => notices.add(n.kind));
+    addTearDown(() async {
+      RenderScheduler.handsOffDelay = delay;
+      TetheredShot.debugThumbnailGate = null;
+      SourceProbe.debugOverride = null;
+      await sub.cancel();
+      await pumpEventQueue();
+      c.dispose();
+      await dir.delete(recursive: true);
+    });
+  }
+
+  ShotsNotifier shots() => c.read(shotsNotifierProvider.notifier);
+  RenderScheduler scheduler() => c.read(renderSchedulerProvider);
+  String? active() => switch (c.read(activeShotPathProvider)) {
+    null => null,
+    final path => p.basename(path),
+  };
+  String photo(String name) {
+    final path = p.join(dir.path, name);
+    File(path).writeAsBytesSync([0, 1, 2, 3]);
+    return path;
+  }
+
+  void select(String name) => c.read(selectShotProvider)(shots().shotByPath(p.join(dir.path, name))!);
+
+  /// 列表里有这几张，停在第一张上，手已经离开很久
+  Future<void> start(List<String> names) async {
+    await shots().addFiles([for (final n in names) photo(n)]);
+    expect(active(), names.first);
+    thumbnails.clear();
+    visited.clear();
+  }
+
+  /// 相机来了一张。等它进列表、读完缩略图，不等它切过去；返回 [ShotsNotifier.onNewShot] 的 future
+  Future<({Future<void> done})> arrive(String name) async {
+    final done = shots().onNewShot(File(photo(name)));
+    while (!thumbnails.contains(name)) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    return (done: done);
+  }
+
+  Future<void> handsOffDelay() => Future<void>.delayed(RenderScheduler.handsOffDelay + const Duration(milliseconds: 100));
+
+  test('平常：马上切过去，切过去了的问自动建议', () async {
+    await build();
+    await start(['a.jpg']);
+    await shots().onNewShot(File(photo('b.jpg')));
+    expect(active(), 'b.jpg');
+    expect(ai.asked.map(p.basename), ['b.jpg']);
+  });
+
+  test('一张开着的都没有：不合筛选也切过去', () async {
+    await build();
+    c.read(shotFilterProvider.notifier).setFlag(FlagFilter.pickOnly);
+    await shots().onNewShot(File(photo('a.jpg')));
+    expect(active(), 'a.jpg');
+    expect(notices, isEmpty);
+  });
+
+  test('裁剪开着：留在这一张，草稿还在；关掉之后也不补切', () async {
+    await build();
+    await start(['a.jpg']);
+    const draft = CropParams(x: 0.25, width: 0.5);
+    c.read(cropDraftProvider.notifier).reset(draft);
+    c.read(cropEditModeProvider.notifier).set(true);
+    await shots().onNewShot(File(photo('b.jpg')));
+    expect(active(), 'a.jpg');
+    expect(c.read(cropEditModeProvider), isTrue);
+    expect(c.read(cropDraftProvider), draft);
+    expect(shots().state.map((s) => s.filename), ['a.jpg', 'b.jpg']);
+    c.read(cropEditModeProvider.notifier).set(false);
+    await handsOffDelay();
+    expect(active(), 'a.jpg');
+    expect(ai.asked, isEmpty);
+  });
+
+  test('不合筛选：留在这一张，同一个条件只说一次', () async {
+    await build();
+    await start(['a.jpg']);
+    c.read(shotFilterProvider.notifier).setFlag(FlagFilter.pickOnly);
+    await shots().onNewShot(File(photo('b.jpg')));
+    await pumpEventQueue();
+    expect(active(), 'a.jpg');
+    expect(notices, [EditNoticeKind.newShotHidden]);
+    await shots().onNewShot(File(photo('c.jpg')));
+    await pumpEventQueue();
+    expect(notices, hasLength(1));
+    c.read(shotFilterProvider.notifier).setMinRating(2);
+    await shots().onNewShot(File(photo('d.jpg')));
+    await pumpEventQueue();
+    expect(active(), 'a.jpg');
+    expect(notices, hasLength(2));
+    expect(ai.asked, isEmpty);
+    // 已经在列表里的又来一次，也一样
+    c.read(shotFilterProvider.notifier).setMinRating(0);
+    await shots().onNewShot(File(photo('b.jpg')));
+    expect(active(), 'a.jpg');
+  });
+
+  group('手按着', () {
+    late Future<void> first;
+
+    setUp(() async {
+      await build();
+      await start(['a.jpg', 'x.jpg']);
+      scheduler().interactionBegan();
+      first = (await arrive('b.jpg')).done;
+    });
+
+    test('连来两张：缩略图马上读；松开满一会儿才切到后一张，自动建议只问它', () async {
+      final second = (await arrive('c.jpg')).done;
+      expect(thumbnails, ['b.jpg', 'c.jpg']);
+      await handsOffDelay();
+      expect(active(), 'a.jpg');
+      scheduler().interactionEnded();
+      await pumpEventQueue();
+      expect(active(), 'a.jpg');
+      await Future.wait([first, second]);
+      expect(active(), 'c.jpg');
+      expect(visited, ['c.jpg']);
+      expect(ai.asked.map(p.basename), ['c.jpg']);
+    });
+
+    test('松开不满这么久又按下：接着等', () async {
+      scheduler().interactionEnded();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      scheduler().interactionBegan();
+      await handsOffDelay();
+      expect(active(), 'a.jpg');
+      scheduler().interactionEnded();
+      await first;
+      expect(active(), 'b.jpg');
+    });
+
+    test('刚松开时来的也等', () async {
+      scheduler().interactionEnded();
+      final second = (await arrive('c.jpg')).done;
+      expect(active(), 'a.jpg');
+      await Future.wait([first, second]);
+      expect(active(), 'c.jpg');
+    });
+
+    for (final (name, change, left) in <(String, void Function(), String?)>[
+      ('打开了裁剪', () => c.read(cropEditModeProvider.notifier).set(true), 'a.jpg'),
+      ('列表清空了', () => shots().clear(), 'a.jpg'),
+      ('改了筛选，它不合', () => c.read(shotFilterProvider.notifier).setFlag(FlagFilter.pickOnly), 'a.jpg'),
+      ('自己点了另一张', () => select('x.jpg'), 'x.jpg'),
+      ('自己点了另一张又回来', () => ['x.jpg', 'a.jpg'].forEach(select), 'a.jpg'),
+    ]) {
+      test('等着的时候$name：不切', () async {
+        change();
+        scheduler().interactionEnded();
+        await first;
+        await pumpEventQueue();
+        expect(active(), left);
+        expect(ai.asked, isEmpty);
+      });
+    }
+
+    test('等着的时候自己导入了一张：切到导入的那一张', () async {
+      await shots().addFiles([photo('i.jpg')]);
+      expect(active(), 'a.jpg');
+      scheduler().interactionEnded();
+      await first;
+      await pumpEventQueue();
+      expect(active(), 'i.jpg');
+      expect(visited, ['i.jpg']);
+      expect(ai.asked, isEmpty);
+    });
+  });
+
+  test('自己导入的：裁剪开着时照旧切过去，裁剪关掉', () async {
+    await build();
+    await start(['a.jpg']);
+    c.read(cropEditModeProvider.notifier).set(true);
+    await shots().addFiles([photo('i.jpg')]);
+    expect(active(), 'i.jpg');
+    expect(c.read(cropEditModeProvider), isFalse);
+  });
+
+  test('「RAW 优先」、当前是那张 JPG、手按着、裁剪开着时来了 RAW：马上切到 RAW，中间没有别的照片', () async {
+    await build(mode: ImportMode.rawPriority);
+    await start(['a.jpg', 'x.jpg']);
+    c.read(shotFilterProvider.notifier).setFlag(FlagFilter.pickOnly);
+    c.read(cropEditModeProvider.notifier).set(true);
+    scheduler().interactionBegan();
+    await shots().onNewShot(File(photo('a.nef')));
+    expect(visited, ['a.nef']);
+    expect(c.read(cropEditModeProvider), isFalse);
+    expect(ai.asked.map(p.basename), ['a.nef']);
+    scheduler().interactionEnded();
+  });
+
+  // 假时钟的测试结束时还有定时器挂着就算失败
+  testWidgets('没有人等的时候松手：不留下定时器；有人等时松手才设', (tester) async {
+    final s = RenderScheduler();
+    expect(s.handsOff(), isNull);
+    s
+      ..interactionBegan()
+      ..interactionEnded()
+      ..handleDragBegan()
+      ..handleDragEnded()
+      ..setDragging(true)
+      ..setDragging(false);
+    expect(tester.binding.transientCallbackCount, 0);
+    var done = false;
+    s.handleDragBegan();
+    unawaited(s.handsOff()!.then((_) => done = true));
+    await tester.pump(const Duration(seconds: 5));
+    expect(done, isFalse);
+    s.handleDragEnded();
+    await tester.pump(RenderScheduler.handsOffDelay - const Duration(milliseconds: 100));
+    expect(done, isFalse);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(done, isTrue);
+    // 还等着的时候销毁：定时器取消
+    unawaited(s.handsOff() ?? SynchronousFuture<void>(null));
+    s.dispose();
+  });
+}

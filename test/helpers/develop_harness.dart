@@ -1,10 +1,10 @@
 // 真的开发页（DevelopScreen）摆进测试里：图像不解码、主预览不画，其余（文档、照片列表、快捷键、焦点、预览区的手势）都是真的
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -64,6 +64,11 @@ class DevelopHarness {
     ViewportRenderNotifier Function() viewport = _NoRender.new,
   }) async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false, ...prefs});
+    // 开发页一有图就去读镜头数据库，要问放在哪里：主机上没有人答，在 runAsync 里会抛出来。一直不答，它就停在那里
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(paths, (_) => Completer<Object?>().future);
+    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
     SourceProbe.debugClear();
     SourceProbe.debugOverride = (_) async => source;
     tester.view.physicalSize = size * tester.view.devicePixelRatio;

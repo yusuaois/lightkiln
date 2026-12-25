@@ -463,6 +463,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         tr(switch (notice.kind) {
           EditNoticeKind.spotHealNoSource => 'spotHealNoSource',
           EditNoticeKind.spotHealFailed => 'spotHealFailed',
+          EditNoticeKind.newShotHidden => 'newShotHidden',
         }),
       );
     });

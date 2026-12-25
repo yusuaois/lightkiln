@@ -150,6 +150,12 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
   /// 同步模式里自己改成没有编辑的照片（撤销、重置、批量同步）：不跟着变，也不换上这一组的
   final _undone = <String>{};
 
+  /// 手还按着时来的照片，等手离开再选中：现在等着的那一次
+  Object? _waitingSelect;
+
+  /// 上一次说「新照片不合筛选」时的筛选条件
+  (int, FlagFilter)? _toldHidden;
+
   /// 跟着变的照片的保存等这么久，从最后一次修改算：连着调的时候不会每松一次手就写几百个文件
   static const followerSaveDelay = Duration(seconds: 3);
 
@@ -206,6 +212,55 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     ref.read(activeFilePathProvider.notifier).set(path);
   }
 
+  /// 联机来的 [path]（已经在列表里）切不切过去。裁剪开着、不合现在的筛选时留在这一张，之后也不补切；
+  /// 手还按着时等到手离开。返回切过去了没有
+  Future<bool> _showNewShot(String path) async {
+    final active = ref.read(activeShotPathProvider);
+    if (active == null || active == path) {
+      _select(path);
+      return true;
+    }
+    return _canShow(path) && await _selectWhenHandsOff(path, _canShow);
+  }
+
+  /// 裁剪没有开着、[path] 还在列表里、合现在的筛选。不合筛选时提示一句，同一个筛选条件只说一次
+  bool _canShow(String path) {
+    final shot = _byPath[path];
+    if (shot == null || ref.read(cropEditModeProvider)) return false;
+    final filter = ref.read(shotFilterProvider);
+    if (filter.matches(shot)) return true;
+    final told = (filter.minRating, filter.flag);
+    if (_toldHidden != told) {
+      _toldHidden = told;
+      EditNotices.add(EditNoticeKind.newShotHidden);
+    }
+    return false;
+  }
+
+  /// 选中用户自己导入的。手还按着时也等到手离开
+  void _selectImported(String path) {
+    if (ref.read(activeShotPathProvider) == null) {
+      _select(path);
+    } else {
+      unawaited(_selectWhenHandsOff(path, _byPath.containsKey));
+    }
+  }
+
+  /// 手没有按着、松开也有一会儿了：马上选中 [path]。不然等到那时，[allowed] 还成立才选。等着的只有一张，后来的
+  /// 顶掉前面的；等的时候当前照片换过，就不选了。返回选中了没有
+  Future<bool> _selectWhenHandsOff(String path, bool Function(String path) allowed) async {
+    final active = ref.read(activeShotPathProvider.notifier);
+    final mine = _waitingSelect = Object();
+    final switches = active.switches;
+    final handsOff = ref.read(renderSchedulerProvider).handsOff();
+    if (handsOff != null) {
+      await handsOff;
+      if (_isDisposed || !identical(mine, _waitingSelect) || active.switches != switches || !allowed(path)) return false;
+    }
+    _select(path);
+    return true;
+  }
+
   /// 解码缩略图，补到列表里现在的那一条上：解码期间做的调整、打的星都在那一条里。
   /// 照片已经不在列表里（或者清出去又导入、有了缩略图）时，释放掉。返回照片还在不在列表里
   Future<bool> _loadThumbnail(String path) async {
@@ -219,7 +274,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return true;
   }
 
-  /// 联机来的新照片：加进列表，选中它。已经在列表里的只选中，不再加一条
+  /// 联机来的新照片：加进列表，切到它（[_showNewShot]）。已经在列表里的不再加一条
   Future<void> onNewShot(File file) async {
     final mode = ref.read(importModeProvider);
     final path = file.path;
@@ -230,7 +285,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     }
     if (!RawFormats.isSupported(path)) return; // 非图片忽略
     if (_byPath.containsKey(path)) {
-      _select(path);
+      await _showNewShot(path);
       return;
     }
 
@@ -238,6 +293,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     if (rawFirst && _hasRawTwin(path)) return;
 
     if (!_reading.add(path)) return; // 正在读：由前一次加进列表
+    final Future<bool> shown;
     try {
       var shot = await _read(path);
       if (_isDisposed) return;
@@ -275,12 +331,19 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
         _syncing = source;
         _markSynced([path]);
       }
-      _select(path);
+      if (replacesActive) {
+        // 当前这张刚被它顶掉，不在列表里了：马上切
+        _select(path);
+        shown = Future.value(true);
+      } else {
+        shown = _showNewShot(path);
+      }
     } finally {
       _reading.remove(path);
     }
 
-    if (await _loadThumbnail(path)) {
+    final listed = await _loadThumbnail(path);
+    if (await shown && listed && !_isDisposed) {
       ref.read(aiAutoNotifierProvider.notifier).onNewShotArrived(path);
     }
   }
@@ -325,7 +388,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     ];
     if (fresh.isEmpty) {
       final listed = paths.where(_byPath.containsKey).firstOrNull;
-      if (listed != null) _select(listed);
+      if (listed != null) _selectImported(listed);
       return;
     }
 
@@ -340,7 +403,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
         for (final shot in newShots)
           if (!_byPath.containsKey(shot.path)) shot,
       ]);
-      _select(fresh.first);
+      _selectImported(fresh.first);
     } finally {
       _reading.removeAll(fresh);
     }
@@ -635,7 +698,16 @@ final shotsNotifierProvider =
 class ActiveShotPathNotifier extends Notifier<String?> {
   @override
   String? build() => null;
-  void set(String? path) => state = path;
+
+  int _switches = 0;
+
+  /// 换过几次：要等一会儿再换照片的，拿它看这期间换过没有
+  int get switches => _switches;
+
+  void set(String? path) {
+    if (path != state) _switches++;
+    state = path;
+  }
 }
 
 final activeShotPathProvider =

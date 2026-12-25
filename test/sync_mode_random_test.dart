@@ -109,7 +109,13 @@ class _Walk {
       await probing[path]?.future;
       return grids[path];
     };
-    addTearDown(() => SourceProbe.debugOverride = null);
+    // 新照片等手离开了才切过去：松手就算离开，走的次序才每次都一样
+    final handsOff = RenderScheduler.handsOffDelay;
+    RenderScheduler.handsOffDelay = Duration.zero;
+    addTearDown(() {
+      SourceProbe.debugOverride = null;
+      RenderScheduler.handsOffDelay = handsOff;
+    });
     try {
       c.listen(documentProvider, (_, _) {});
       await c.read(preserveHistoryProvider.notifier).set(chance(60));
@@ -173,7 +179,8 @@ class _Walk {
     await shots.addFiles(fresh);
   }
 
-  Future<void> _newShot() async {
+  /// 来一张新照片，等它进了列表。手按着时切过去要等到松手，不等。返回它的路径
+  Future<String> _newShot() async {
     final twins = [
       for (final path in paths)
         if (path.endsWith('.jpg') && !paths.contains(p.setExtension(path, '.nef'))) p.basenameWithoutExtension(path),
@@ -183,7 +190,12 @@ class _Walk {
     // 联机来的探测得到：沿用这一组的要等它
     probing.remove(path);
     c.read(_decoding.notifier).start(path);
-    await shots.onNewShot(File(path));
+    var done = false;
+    unawaited(shots.onNewShot(File(path)).whenComplete(() => done = true));
+    while (!done && shots.shotByPath(path) == null) {
+      await pumpEventQueue(times: 1);
+    }
+    return path;
   }
 
   void _select(String path) {
@@ -269,8 +281,7 @@ class _Walk {
         what = '相机 $on';
         _session(on);
       case < 89 when paths.length < 8:
-        await _newShot();
-        what = '新照片 ${p.basename(active!)}';
+        what = '新照片 ${p.basename(await _newShot())}';
       case < 90 when paths.length < 8:
         await _import(1 + random.nextInt(2));
         what = '导入 ${p.basename(active!)}';

@@ -41,6 +41,7 @@ enum RenderLane {
 ///    - 画笔期间按帧限量的积压上限调小（[GpuPacer.kInteractiveBacklogMs]）：还在画的重的渲染（上一笔的 tile）
 ///      积在 GPU 上的工作更少，笔迹的示意等得更短。
 ///    交互结束、并且之后 [kIdleBeforePrefetch] 里没有新的交互和可见的渲染，才算空闲（[idleFor]）。
+/// 3. **手离开了没有**（[handsOff]）：会打断用户的事（联机来了新照片，切过去）等到手离开一会儿再做。
 ///
 /// 按帧限量本身（每一段提交多少）在 `GpuPacer` 里，对所有渲染都生效，不经过这里
 final class RenderScheduler {
@@ -66,6 +67,14 @@ final class RenderScheduler {
 
   /// 上一次「忙」的时刻（单调时钟）；还没有忙过时为 null
   Duration? _lastBusy;
+
+  /// 松手之后这么久里还算手没有离开：一笔接一笔地画，中间就这么短
+  static Duration handsOffDelay = const Duration(seconds: 1);
+
+  /// 上一次松手的时刻（单调时钟）；还没有交互过时为 null
+  Duration? _releasedAt;
+  Completer<void>? _handsOff;
+  Timer? _handsOffTimer;
 
   /// 用户正在画一笔 / 拖滑块 / 拖曲线
   bool get interacting => _interactions > 0 || _handleDrags > 0 || _dragging;
@@ -217,6 +226,39 @@ final class RenderScheduler {
     _touchBusy();
     // 只在画笔期间调小：拖滑块时那些渲染本身就是交互的内容，一段调小只会让预览更新得更慢
     _applyBacklog();
+    if (!interacting) _releasedAt = monotonicNow();
+    _armHandsOff();
+  }
+
+  /// 手离开满 [handsOffDelay] 时完成；已经离开这么久、或者没有按过时返回 null。等的时候又按下了，从那一次松手重新算
+  Future<void>? handsOff() {
+    final released = _releasedAt;
+    if (!interacting && (released == null || monotonicNow() - released >= handsOffDelay)) return null;
+    final waiting = _handsOff;
+    if (waiting != null) return waiting.future;
+    final done = _handsOff = Completer<void>();
+    _armHandsOff();
+    return done.future;
+  }
+
+  /// 有人等、手松开了才设定时器。到点直接完成，不再对时刻
+  void _armHandsOff() {
+    _handsOffTimer?.cancel();
+    _handsOffTimer = null;
+    final released = _releasedAt;
+    if (_handsOff == null || interacting || released == null) return;
+    final left = handsOffDelay - (monotonicNow() - released);
+    _handsOffTimer = Timer(left.isNegative ? Duration.zero : left, () {
+      _handsOffTimer = null;
+      final done = _handsOff;
+      _handsOff = null;
+      done?.complete();
+    });
+  }
+
+  void dispose() {
+    _handsOffTimer?.cancel();
+    _handsOffTimer = null;
   }
 
   /// 从上一次「忙」（交互、可见的 tile、整图预览）到现在是不是已经过了 [d]，而且现在也不忙
@@ -261,6 +303,7 @@ final class RenderTicket {
 /// 整个 app 一个调度器。拖滑块算交互
 final renderSchedulerProvider = Provider<RenderScheduler>((ref) {
   final s = RenderScheduler();
+  ref.onDispose(s.dispose);
   ref.listen<bool>(isUserDraggingSliderProvider, (_, next) => s.setDragging(next), fireImmediately: true);
   return s;
 });
