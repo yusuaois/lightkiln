@@ -18,6 +18,9 @@ final class SidecarV2 {
   final int rating;
   final ShotFlag flag;
 
+  /// 文件里不认识的旗标（以后的版本加的）：[flag] 是没有旗标，写回去还是它，用户自己设了旗标才换掉
+  final String? unknownFlag;
+
   /// 文件里的 `writer`（谁、什么时候写的）。读到什么就是什么；写入时由调用方换成新的
   final RawJson? writer;
 
@@ -31,6 +34,7 @@ final class SidecarV2 {
     required this.document,
     this.rating = 0,
     this.flag = ShotFlag.none,
+    this.unknownFlag,
     this.writer,
     JsonExtras? extras,
     this.carriedAssets = const {},
@@ -41,6 +45,7 @@ final class SidecarV2 {
         document: document ?? this.document,
         rating: rating ?? this.rating,
         flag: flag ?? this.flag,
+        unknownFlag: this.flag == ShotFlag.none && (flag ?? this.flag) == ShotFlag.none ? unknownFlag : null,
         writer: writer,
         extras: extras,
         carriedAssets: carriedAssets,
@@ -51,6 +56,7 @@ final class SidecarV2 {
   bool get isDefault =>
       rating == 0 &&
       flag == ShotFlag.none &&
+      unknownFlag == null &&
       extras.isEmpty &&
       carriedAssets.isEmpty &&
       isDefaultDocument(document);
@@ -105,7 +111,7 @@ abstract final class SidecarV2Codec {
       'writer': writer.value,
       'source': sourceJson(f.document.source, x.nestedOf('source')),
       'rating': f.rating,
-      'flag': f.flag.name,
+      'flag': f.unknownFlag ?? f.flag.name,
       'document': documentJson,
       if (assetTable.isNotEmpty) 'assets': assetTable,
     }, x);
@@ -155,8 +161,8 @@ abstract final class SidecarV2Codec {
     final source = sourceFrom(r.child('source'));
     final rating = r.integer('rating');
     final flagName = r.str('flag');
-    final flag = ShotFlag.values.asNameMap()[flagName] ??
-        (throw FormatException('flag 是未知的值：$flagName'));
+    final flag = ShotFlag.values.asNameMap()[flagName];
+    if (flag == null) unknowns?.add('flag: 不认识的值 $flagName');
     final dec = DocumentDecoder(pixelsOf: (id) => pixels[id]);
     final docJson = r.raw('document');
     final doc = dec.document(docJson, source);
@@ -173,7 +179,8 @@ abstract final class SidecarV2Codec {
     return SidecarV2(
       document: doc,
       rating: rating,
-      flag: flag,
+      flag: flag ?? ShotFlag.none,
+      unknownFlag: flag == null ? flagName : null,
       writer: writer,
       extras: r.extras(),
       carriedAssets: carried,

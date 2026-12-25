@@ -1,0 +1,83 @@
+// 旗标是不认识的值（以后的版本加的）：编辑照样读得出，那个值原样写回去，用户自己设了旗标才换掉
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/models/sync_options.dart';
+import 'package:e4pix/core/models/tethered_shot.dart';
+import 'package:e4pix/persistence/codec_v2/sidecar_v2.dart';
+import 'package:e4pix/services/export/sidecar_service.dart';
+import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/state/providers.dart';
+
+const _grid = SourceInfo(600, 400);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory dir;
+  late ProviderContainer c;
+  late String path;
+  late File sidecar;
+
+  EditDocument exposed(EditDocument d, double v) => d.copyWith(develop: d.develop.copyWith(exposure: v));
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) async => _grid;
+    dir = Directory.systemTemp.createTempSync('e4pix_unknown_flag_');
+    c = ProviderContainer(
+      overrides: [
+        activeSourceInfoProvider.overrideWith((ref) => ref.watch(activeShotPathProvider) == null ? null : _grid),
+      ],
+    );
+    c.listen(documentProvider, (_, _) {});
+    addTearDown(() {
+      c.dispose();
+      SourceProbe.debugOverride = null;
+      dir.deleteSync(recursive: true);
+    });
+
+    path = (File(p.join(dir.path, 'a.jpg'))..writeAsBytesSync([0, 1, 2, 3])).path;
+    sidecar = File(SidecarService.sidecarPath(path));
+    final json = SidecarV2Codec.encodeEmbedded(SidecarV2(document: exposed(EditDocument.original(_grid), 0.5)));
+    sidecar.writeAsStringSync(jsonEncode({...json, 'flag': 'green'}));
+    await c.read(shotsNotifierProvider.notifier).addFiles([path]);
+  });
+
+  ShotsNotifier shots() => c.read(shotsNotifierProvider.notifier);
+  Future<Map> saved() async {
+    await c.read(sidecarSyncProvider.notifier).settle();
+    return jsonDecode(sidecar.readAsStringSync()) as Map;
+  }
+
+  test('读得出，编辑都在；改星级、批量同步之后还是原来的值', () async {
+    final shot = shots().shotByPath(path)!;
+    expect((shot.document?.develop.exposure, shot.flag), (0.5, ShotFlag.none));
+    shots().updateRating(path, 4);
+    var file = await saved();
+    expect((file['rating'], file['flag']), (4, 'green'));
+
+    await shots().syncToPaths({path}, exposed(EditDocument.original(_grid), 0.8), SyncItem.values.toSet());
+    file = await saved();
+    expect((((file['document'] as Map)['develop'] as Map)['exposure'], file['flag']), (0.8, 'green'));
+  });
+
+  test('全部重置：文件留着，值也在', () async {
+    c.read(documentProvider.notifier).apply((d) => EditDocument.original(d.source));
+    expect((await saved())['flag'], 'green');
+  });
+
+  test('自己设了旗标就换掉；再取消是没有旗标', () async {
+    shots().updateFlag(path, ShotFlag.pick);
+    expect((await saved())['flag'], 'pick');
+    shots().updateFlag(path, ShotFlag.none);
+    expect((await saved())['flag'], 'none');
+  });
+}

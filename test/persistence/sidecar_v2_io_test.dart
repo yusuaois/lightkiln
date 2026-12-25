@@ -314,6 +314,37 @@ void main() {
         expect(bak.lastModifiedSync(), bakTime);
       });
     }
+
+    for (final (what, existing, backups) in [
+      ('还没有备份', null, ['.v1.bak']),
+      ('已有的备份内容相同', v1FixtureBytes('everything'), ['.v1.bak']),
+      ('已有的备份内容不同', [1, 2, 3], ['.v1.bak', '.v1-2.bak']),
+    ]) {
+      test('全部重置、文件要删掉之前也备份；$what', () async {
+        final raw = p.join(dir.path, 'IMG.ARW');
+        final sidecar = SidecarV2Io.sidecarPath(raw);
+        final original = v1FixtureBytes('everything');
+        File(sidecar).writeAsBytesSync(original);
+        if (existing != null) File('$sidecar.v1.bak').writeAsBytesSync(existing);
+        final read = await SidecarV2Io.read(raw, source: kFixtureSource) as SidecarV2Loaded;
+
+        final result = await SidecarV2Io.write(
+          raw,
+          SidecarV2(document: EditDocument.original(kFixtureSource)),
+          expected: read.fingerprint,
+          writer: kTestWriter,
+        );
+        expect(result, isA<SidecarDeleted>());
+        expect(File(sidecar).existsSync(), isFalse);
+        final found = [
+          for (final f in dir.listSync().whereType<File>())
+            if (f.path.endsWith('.bak')) f.path.substring(sidecar.length),
+        ]..sort();
+        expect(found, unorderedEquals(backups));
+        expect(File('$sidecar${backups.last}').readAsBytesSync(), original);
+        if (existing != null) expect(File('$sidecar.v1.bak').readAsBytesSync(), existing);
+      });
+    }
   });
 
 

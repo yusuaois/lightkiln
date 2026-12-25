@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import '../core/geometry/source_info.dart';
 import 'asset_store.dart';
 import 'atomic_file.dart';
@@ -113,9 +115,9 @@ class SidecarEnvelope {
     return EnvelopeOk(root, version);
   }
 
-  /// 迁移前的原文件备份：`<sidecar>.v<N>.bak`
-  static String backupPath(String sidecarPath, int version) =>
-      '$sidecarPath.v$version.bak';
+  /// 迁移前的原文件备份：`<sidecar>.v<N>.bak`，第 [n] 份（从 2 起）是 `<sidecar>.v<N>-<n>.bak`
+  static String backupPath(String sidecarPath, int version, [int n = 1]) =>
+      '$sidecarPath.v$version${n == 1 ? '' : '-$n'}.bak';
 
   /// 读不出来的原文件改名后的位置：`<sidecar>.corrupt-<yyyyMMdd-HHmmss>`
   static String corruptPath(String sidecarPath, DateTime now) {
@@ -126,11 +128,17 @@ class SidecarEnvelope {
     return '$sidecarPath.corrupt-$ts';
   }
 
-  /// 第一次写入迁移后的内容前，把原文件复制成 `.v<N>.bak`。已存在就不再覆盖。
+  /// 覆盖或者删掉迁移前的原文件之前，把它复制成 `.v<N>.bak`。已有的备份从不覆盖：内容相同就不再备份，
+  /// 不同（照片的编辑文件换过一份）就用下一个名字
   static Future<void> backupOnce(String sidecarPath, int version) async {
-    final bak = backupPath(sidecarPath, version);
-    if (await File(bak).exists()) return;
-    await AtomicFile.copy(sidecarPath, bak);
+    final bytes = await AtomicFile.readBytes(sidecarPath);
+    for (var n = 1; ; n++) {
+      final bak = backupPath(sidecarPath, version, n);
+      if (await FileSystemEntity.type(bak) == FileSystemEntityType.notFound) {
+        return AtomicFile.writeBytes(bak, bytes);
+      }
+      if (await File(bak).exists() && listEquals(await AtomicFile.readBytes(bak), bytes)) return;
+    }
   }
 
   /// [quarantine]，并把选区栅格的旁路目录改成同样的后缀一起保留（否则下一次保存会把它们

@@ -489,7 +489,7 @@ void main() {
       expect((await SidecarService.read(rawPath))!.params.exposure, 0.5);
     });
 
-    test('迁移链骨架：缺 version 按 1；逐步迁移；版本更高时 TooNew；.bak 只备份一次', () async {
+    test('迁移链骨架：缺 version 按 1；逐步迁移；版本更高时 TooNew；备份从不覆盖，内容相同的不重复', () async {
       final v1 = utf8.encode(
         '﻿${jsonEncode({
           'params': {'exposure': 1.0},
@@ -528,6 +528,9 @@ void main() {
         File(SidecarEnvelope.backupPath(sidecar, 1)).readAsStringSync(),
         'v1 原文',
       );
+      expect(File(SidecarEnvelope.backupPath(sidecar, 1, 2)).readAsStringSync(), 'v2 内容');
+      await SidecarEnvelope.backupOnce(sidecar, 1);
+      expect(File(SidecarEnvelope.backupPath(sidecar, 1, 3)).existsSync(), isFalse);
     });
   });
 }

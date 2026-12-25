@@ -72,7 +72,7 @@ final class SidecarV2Failed extends SidecarV2Read {
 /// - 读不出来的原文件不会被覆盖，也不会被删除：全默认请求跳过；有内容要写时先改名为
 ///   `.corrupt-<时间戳>`（资产目录一起改名）；更新版本写出的文件拒绝写；
 /// - 全默认时才删除 sidecar，而且原来就没有 sidecar 时什么都不动；
-/// - 迁移过的文件第一次写入前备份成 `.v<N>.bak`（已存在就不再覆盖）；
+/// - 迁移过的文件第一次覆盖或者删掉之前备份成 `.v<N>.bak`（已有的备份从不覆盖）；
 /// - 编码、解码、迁移都在 isolate 里；JSON 原子写，资产先写、清理在 JSON 写成功之后
 abstract final class SidecarV2Io {
   static String sidecarPath(String rawPath) => '$rawPath.e4pix.json';
@@ -211,7 +211,12 @@ abstract final class SidecarV2Io {
 
       final store = AssetStore(path);
 
-      // 3. 全默认：删除 sidecar 和资产。原来就没有 sidecar 时什么都不动
+      // 3. 迁移过的文件第一次覆盖或者删掉之前备份
+      if (old is SidecarV2Loaded && oldVersion < kSidecarV2Version) {
+        await SidecarEnvelope.backupOnce(path, oldVersion);
+      }
+
+      // 4. 全默认：删除 sidecar 和资产。原来就没有 sidecar 时什么都不动
       if (file.isDefault && quarantinedTo == null) {
         if (oldBytes == null) return const SidecarDeleted();
         await File(path).delete();
@@ -219,15 +224,10 @@ abstract final class SidecarV2Io {
         return const SidecarDeleted();
       }
 
-      // 4. 编码；栅格 → 资产（旁路文件在 JSON 之前写）
+      // 5. 编码；栅格 → 资产（旁路文件在 JSON 之前写）
       final (docJson, assets) = SidecarV2Codec.encodeDocument(file);
       final table = await store.store(assets, carried: file.carriedAssets.cast());
       final json = SidecarV2Codec.assemble(file, docJson, table, writer: writer);
-
-      // 5. 迁移过的文件第一次写入前备份
-      if (old is SidecarV2Loaded && oldVersion < kSidecarV2Version) {
-        await SidecarEnvelope.backupOnce(path, oldVersion);
-      }
 
       // 6. 写 JSON，成功后清理不再引用的资产文件
       final bytes = SidecarV2Codec.toBytes(json);
