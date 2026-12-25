@@ -5,10 +5,13 @@ import '../../core/models/tone_curve.dart';
 class XmpExport {
   XmpExport._();
 
+  /// 写在 `x:xmptk` 上的工具名。没有它的旧版本把黑色写成相反的方向，读的时候换过来
+  static const toolkit = 'e4pix 2';
+
   static String serialize(AdjustmentParams p) {
     final buf = StringBuffer();
     buf.writeln('<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>');
-    buf.writeln('<x:xmpmeta xmlns:x="adobe:ns:meta/">');
+    buf.writeln('<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="$toolkit">');
     buf.writeln(
       '  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
     );

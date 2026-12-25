@@ -323,6 +323,21 @@ void main() {
     });
   }
 
+  test('保存预设 → 重新打开 → 再套用：黑色不变', () async {
+    await container.read(presetNotifierProvider.future);
+    await open(_docV2(_doc.copyWith(blacks: 30, curves: const RgbCurves())));
+    final saved = container.read(documentProvider).doc!.v1Global.blacks;
+    expect(saved.abs(), 30);
+    await container.read(presetNotifierProvider.notifier).saveCurrentAs('Saved Blacks');
+
+    await open(_docV2());
+    final reopened = ProviderContainer();
+    addTearDown(reopened.dispose);
+    final preset = (await reopened.read(presetNotifierProvider.future)).firstWhere((p) => p.id == 'Saved Blacks');
+    container.read(documentProvider.notifier).applyV1Global(preset.applyTo);
+    expect(container.read(documentProvider).doc!.v1Global.blacks, saved);
+  });
+
   test('保存预设 → 重新加载：曲线一致（.xmp 里是 0..255 整数，误差不超过半级）', () async {
     const curves = RgbCurves(
       master: ToneCurve([Offset2(0, 0), Offset2(0.25, 0.3), Offset2(1, 1)]),

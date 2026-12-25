@@ -15,7 +15,10 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/services/app/assets_init.dart';
+import 'package:e4pix/services/export/xmp_export.dart';
+import 'package:e4pix/services/export/xmp_import.dart';
 import 'package:e4pix/services/lens/lensfun_database.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
@@ -236,6 +239,57 @@ void main() {
     expect({for (final e in Directory(lens).listSync()) p.basename(e.path)}, bundled);
     expect(one.readAsBytesSync(), original);
     expect(prefs.getString('lensfun_db_sha'), isNull);
+  });
+
+  group('黑色', () {
+    // 2.10.1 和更早的版本写出来的样子
+    String old({String blacks = 'crs:Blacks2012="+30.00"', String tk = '', String body = '/>', String about = ''}) =>
+        '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"$tk>\n'
+        '  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+        '    <rdf:Description$about xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"\n'
+        '      crs:Exposure2012="+0.50"\n'
+        '      $blacks\n'
+        '    $body\n'
+        '  </rdf:RDF>\n'
+        '</x:xmpmeta>\n'
+        '<?xpacket end="w"?>\n';
+    double blacks(String xmp) => XmpImport.parse(xmp, AdjustmentParams.neutral).$1.blacks;
+
+    test('旧版 e4pix 写的反过来读，别的都照写的读', () {
+      expect(blacks(old()), -30);
+      expect(blacks('\uFEFF\n${old()}'), -30);
+      expect(blacks(old(blacks: 'crs:Blacks2012="-12.50"')), 12.5);
+      expect(blacks(old(tk: ' x:xmptk="e4pix 2"')), 30);
+      expect(blacks(old(tk: ' x:xmptk="Adobe XMP Core 7.0"', about: ' rdf:about=""')), 30);
+      expect(blacks(old(about: ' rdf:about=""')), 30);
+      const curve =
+          '>\n<crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 10</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012>'
+          '\n</rdf:Description>';
+      expect(blacks(old(body: curve)), 30);
+      // 去掉 xpacket 的（自带的预设就是这样写的）
+      expect(blacks(old().split('\n').where((l) => !l.startsWith('<?')).join('\n')), 30);
+    });
+
+    test('0 还是 0，没有写黑色的还是没有', () {
+      final zero = blacks(old(blacks: 'crs:Blacks2012="0"'));
+      expect(zero, 0);
+      expect(zero.isNegative, isFalse);
+      expect(blacks(old(blacks: 'crs:Whites2012="+5.00"')), 0);
+    });
+
+    test('自带的预设照写的读', () async {
+      for (final MapEntry(key: name, value: xmp) in (await shipped()).entries) {
+        final written = RegExp(r'crs:Blacks2012="([^"]+)"').firstMatch(xmp)?.group(1);
+        expect(blacks(xmp), written == null ? 0 : double.parse(written), reason: name);
+      }
+    });
+
+    test('现在写出来的带着工具名，读回来方向不变', () {
+      final xmp = XmpExport.serialize(AdjustmentParams.neutral.copyWith(blacks: 30));
+      expect(xmp, contains('x:xmptk="e4pix 2"'));
+      expect(blacks(xmp), 30);
+    });
   });
 
   group('重名', () {

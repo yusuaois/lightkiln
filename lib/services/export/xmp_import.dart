@@ -80,8 +80,9 @@ class XmpImport {
     }
 
     // 黑色 Blacks2012
-    final blacks = _d(values, 'Blacks2012');
+    var blacks = _d(values, 'Blacks2012');
     if (blacks != null) {
+      if (blacks != 0 && _isLegacyExport(xmpContent, doc)) blacks = -blacks;
       p = p.copyWith(blacks: blacks.clamp(-100.0, 100.0));
       hit.add(tr('black'));
     }
@@ -230,6 +231,21 @@ class XmpImport {
     final raw = values[key];
     if (raw == null) return null;
     return double.tryParse(raw.replaceAll('+', '').trim());
+  }
+
+  /// e4pix 2.10.1 和更早的版本写的：那时黑色的方向和 Lightroom 相反，数值原样写了进去。
+  /// 它们总带着这一行 xpacket，不写工具名、`rdf:about` 和曲线
+  static bool _isLegacyExport(String content, XmlDocument doc) {
+    final text = content.startsWith('\uFEFF') ? content.substring(1) : content;
+    if (!text.trim().startsWith('<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>')) return false;
+    for (final node in doc.descendantElements) {
+      final name = node.name;
+      if (name.qualified == 'x:xmpmeta' && node.getAttribute('x:xmptk') != null) return false;
+      if (name.qualified == 'rdf:Description' && node.getAttribute('rdf:about') != null) return false;
+      if (name.local.startsWith('ToneCurvePV2012')) return false;
+      if (node.attributes.any((a) => a.name.local.startsWith('ToneCurvePV2012'))) return false;
+    }
+    return true;
   }
 
   /// 清理 XMP 文本，提高 XmlDocument.parse 的成功率：
