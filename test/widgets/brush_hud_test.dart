@@ -430,6 +430,10 @@ void main() {
         layers.add(e.renderObject!);
       }
       final painted = <RenderObject>[], built = <Element>[], all = <RenderObject>[];
+      addTearDown(() {
+        debugOnProfilePaint = null;
+        debugOnRebuildDirtyWidget = null;
+      });
       debugOnProfilePaint = (r) {
         all.add(r);
         if (layers.contains(r)) painted.add(r);
