@@ -99,6 +99,7 @@
 * 带降噪的导出更快：降噪统一走 GPU（2400 万像素 RAW 导出 JPEG 约 15 秒 → 11 秒）
 * 打开 JPEG 时读取 EXIF 不再把整张图额外解码一遍
 * 手机竖着用时连着画更顺：画完一笔，下面的面板只更新笔画数，不再整页重画（每笔少约 10–15 毫秒）
+* HDR 融合更快，占用的内存少了约四成
 
 ## 🛠️ 底层改进 (Under the Hood)
 * 新增 `StoragePermissionService` / `NotificationPermissionService` 集中权限申请

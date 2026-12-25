@@ -8,6 +8,8 @@ import '../../core/constants/hdr_constants.dart';
 /// 不需要相机响应曲线，直接融合各曝光的亮部/暗部
 /// 权重 = 对比度 × 饱和度 × 曝光良好度
 /// 融合方式：拉普拉斯金字塔混合（按 RGB 通道独立处理，保留色彩）
+///
+/// 几千万像素的图上，一份浮点的图就是一百来 MB：一张一张地算、算完就加进去，中间的结果只留一两行
 class HdrFusionService {
   HdrFusionService._();
 
@@ -17,6 +19,15 @@ class HdrFusionService {
   /// 曝光良好度高斯 sigma
   static const double _exposureSigma = 0.2;
   static const double _exposureSigmaSq2 = _exposureSigma * _exposureSigma * 2;
+
+  /// 权重算完、三个通道融合完时的进度
+  static const double _weighed = 0.4, _blended = 0.9;
+
+  /// 8 位的值 → 0–1，→ 曝光良好度
+  static final Float64List _unit = Float64List.fromList([for (var v = 0; v < 256; v++) v / 255.0]);
+  static final Float64List _wellExposed = Float64List.fromList([
+    for (final v in _unit) math.exp(-((v - 0.5) * (v - 0.5)) / _exposureSigmaSq2),
+  ]);
 
   /// 金字塔的层数：一直减半到短边不到 16 为止（两千四百万像素的 10 层）。
   ///
@@ -36,184 +47,109 @@ class HdrFusionService {
   /// [onProgress] 进度回调 0.0~1.0
   ///
   /// 返回融合后的 RGBA 像素
-  static Uint8List fuse(
-    List<Uint8List> images,
-    int w,
-    int h, {
-    void Function(double)? onProgress,
-  }) {
+  static Uint8List fuse(List<Uint8List> images, int w, int h, {void Function(double)? onProgress}) {
     final n = images.length;
     if (n == 0) throw ArgumentError('No images');
     if (n == 1) return images[0];
 
     final pixelCount = w * h;
-    final levels = levelsFor(w, h);
+    // 每一层的宽高
+    final sizes = [(w, h)];
+    for (var l = levelsFor(w, h); l > 1; l--) {
+      final (lw, lh) = sizes.last;
+      sizes.add(((lw + 1) ~/ 2, (lh + 1) ~/ 2));
+    }
 
-    // 计算每张图的权重图（单通道），占总进度 0%~40%
+    // 每张图的权重（单通道）。它们的高斯金字塔三个通道共用
     final weights = <Float32List>[];
     for (int i = 0; i < n; i++) {
       weights.add(_computeWeight(images[i], w, h));
-      onProgress?.call(0.4 * (i + 1) / n);
+      onProgress?.call(_weighed * (i + 1) / n);
     }
     _normalizeWeights(weights, pixelCount);
-    // 权重的高斯金字塔三个通道共用
-    final weightPyramids = [for (final weight in weights) _buildGaussianPyramid(weight, w, h, levels)];
+    final weightPyramids = [for (final weight in weights) _gaussianPyramid(weight, sizes)];
 
-    // 按 RGB 通道独立融合，占总进度 40%~90%
+    // 按 RGB 通道独立融合
     final result = Uint8List(pixelCount * 4);
     for (int ch = 0; ch < 3; ch++) {
-      // 提取每个通道的浮点数据
-      final channelData = <Float32List>[];
-      for (final img in images) {
+      final blended = [for (final (lw, lh) in sizes) Float32List(lw * lh)];
+      for (final (i, image) in images.indexed) {
         final data = Float32List(pixelCount);
-        for (int i = 0; i < pixelCount; i++) {
-          data[i] = img[i * 4 + ch] / 255.0;
+        for (int p = 0, at = ch; p < pixelCount; p++, at += 4) {
+          data[p] = _unit[image[at]];
         }
-        channelData.add(data);
+        _addWeighted(data, weightPyramids[i], sizes, blended);
+        onProgress?.call(_weighed + (_blended - _weighed) * (ch * n + i + 1) / (3 * n));
       }
-
-      // 拉普拉斯金字塔融合
-      final fused = _fuseChannel(channelData, weightPyramids, w, h, levels);
-
-      // 写回结果
-      for (int i = 0; i < pixelCount; i++) {
-        result[i * 4 + ch] = (fused[i].clamp(0.0, 1.0) * 255).round();
+      final fused = _reconstruct(blended, sizes);
+      for (int p = 0, at = ch; p < pixelCount; p++, at += 4) {
+        final v = fused[p];
+        result[at] = v <= 0 ? 0 : (v >= 1 ? 255 : (v * 255).round());
       }
-
-      onProgress?.call(0.4 + 0.5 * (ch + 1) / 3);
     }
 
     // Alpha 通道
-    for (int i = 0; i < pixelCount; i++) {
-      result[i * 4 + 3] = 255;
+    for (int at = 3; at < result.length; at += 4) {
+      result[at] = 255;
     }
 
     onProgress?.call(1.0);
     return result;
   }
 
-  /// 单通道融合：拉普拉斯金字塔混合
-  static Float32List _fuseChannel(
-    List<Float32List> channelData,
-    List<List<Float32List>> gaussPyramids,
-    int w,
-    int h,
-    int levels,
-  ) {
-    final n = channelData.length;
-
-    // 构建每张图的拉普拉斯金字塔
-    final lapPyramids = <List<Float32List>>[];
-    for (final data in channelData) {
-      lapPyramids.add(_buildLaplacianPyramid(data, w, h, levels));
-    }
-
-    // 金字塔融合
-    final blended = <Float32List>[];
-    for (int l = 0; l < levels; l++) {
-      // 直接使用金字塔实际尺寸，避免与下采样链的舍入不一致
-      final size = lapPyramids[0][l].length;
-      final result = Float32List(size);
-      for (int img = 0; img < n; img++) {
-        final lap = lapPyramids[img][l];
-        final gauss = gaussPyramids[img][l];
-        for (int i = 0; i < size; i++) {
-          result[i] += lap[i] * gauss[i];
-        }
-      }
-      blended.add(result);
-    }
-
-    // 重建
-    return _reconstruct(blended, w, h, levels);
-  }
-
-  /// 权重 = 对比度 × 饱和度 × 曝光良好度
+  /// 权重 = 对比度 × 饱和度 × 曝光良好度。对比度是亮度的拉普拉斯，只看画面里有的邻居
   static Float32List _computeWeight(Uint8List rgba, int w, int h) {
     final weight = Float32List(w * h);
-    final contrast = _laplacianContrast(rgba, w, h);
-    final saturation = _computeSaturation(rgba, w, h);
-    final exposure = _computeWellExposedness(rgba, w, h);
-    for (int i = 0; i < w * h; i++) {
-      weight[i] = contrast[i] * saturation[i] * exposure[i];
+    // 上一行、这一行、下一行的亮度，轮着用
+    var above = Float64List(w), here = Float64List(w), below = Float64List(w);
+    _luma(rgba, w, 0, here);
+    // 三项各自先收成单精度再乘
+    final factors = Float32List(3);
+    for (int y = 0; y < h; y++) {
+      if (y < h - 1) _luma(rgba, w, y + 1, below);
+      for (int x = 0, i = y * w, p = i * 4; x < w; x++, i++, p += 4) {
+        double lap = 0;
+        int count = 0;
+        if (x > 0) {
+          lap -= here[x - 1];
+          count++;
+        }
+        if (x < w - 1) {
+          lap -= here[x + 1];
+          count++;
+        }
+        if (y > 0) {
+          lap -= above[x];
+          count++;
+        }
+        if (y < h - 1) {
+          lap -= below[x];
+          count++;
+        }
+        lap += count * here[x];
+        factors[0] = lap.abs() + _weightEpsilon;
+
+        final r = _unit[rgba[p]], g = _unit[rgba[p + 1]], b = _unit[rgba[p + 2]];
+        final mean = (r + g + b) / 3.0;
+        final variance = (r - mean) * (r - mean) + (g - mean) * (g - mean) + (b - mean) * (b - mean);
+        factors[1] = math.sqrt(variance / 3.0) + _weightEpsilon;
+
+        factors[2] = _wellExposed[rgba[p]] * _wellExposed[rgba[p + 1]] * _wellExposed[rgba[p + 2]] + _weightEpsilon;
+        weight[i] = factors[0] * factors[1] * factors[2];
+      }
+      final spare = above;
+      above = here;
+      here = below;
+      below = spare;
     }
     return weight;
   }
 
-  /// 拉普拉斯对比度
-  static Float32List _laplacianContrast(Uint8List rgba, int w, int h) {
-    final result = Float32List(w * h);
-    for (int y = 0; y < h; y++) {
-      for (int x = 0; x < w; x++) {
-        final idx = y * w + x;
-        final i4 = idx * 4;
-        final lum =
-            kLumaR * rgba[i4] + kLumaG * rgba[i4 + 1] + kLumaB * rgba[i4 + 2];
-        double lap = 0;
-        int count = 0;
-        if (x > 0) {
-          final li = (y * w + x - 1) * 4;
-          lap -=
-              kLumaR * rgba[li] + kLumaG * rgba[li + 1] + kLumaB * rgba[li + 2];
-          count++;
-        }
-        if (x < w - 1) {
-          final ri = (y * w + x + 1) * 4;
-          lap -=
-              kLumaR * rgba[ri] + kLumaG * rgba[ri + 1] + kLumaB * rgba[ri + 2];
-          count++;
-        }
-        if (y > 0) {
-          final ti = ((y - 1) * w + x) * 4;
-          lap -=
-              kLumaR * rgba[ti] + kLumaG * rgba[ti + 1] + kLumaB * rgba[ti + 2];
-          count++;
-        }
-        if (y < h - 1) {
-          final bi = ((y + 1) * w + x) * 4;
-          lap -=
-              kLumaR * rgba[bi] + kLumaG * rgba[bi + 1] + kLumaB * rgba[bi + 2];
-          count++;
-        }
-        lap += count * lum;
-        result[idx] = (lap.abs() + _weightEpsilon);
-      }
+  /// 第 [y] 行的亮度（0–255）
+  static void _luma(Uint8List rgba, int w, int y, Float64List out) {
+    for (int x = 0, p = y * w * 4; x < w; x++, p += 4) {
+      out[x] = kLumaR * rgba[p] + kLumaG * rgba[p + 1] + kLumaB * rgba[p + 2];
     }
-    return result;
-  }
-
-  /// 饱和度
-  static Float32List _computeSaturation(Uint8List rgba, int w, int h) {
-    final result = Float32List(w * h);
-    for (int i = 0; i < w * h; i++) {
-      final i4 = i * 4;
-      final r = rgba[i4] / 255.0;
-      final g = rgba[i4 + 1] / 255.0;
-      final b = rgba[i4 + 2] / 255.0;
-      final mean = (r + g + b) / 3.0;
-      final variance =
-          (r - mean) * (r - mean) +
-          (g - mean) * (g - mean) +
-          (b - mean) * (b - mean);
-      result[i] = (math.sqrt(variance / 3.0) + _weightEpsilon);
-    }
-    return result;
-  }
-
-  /// 曝光良好度
-  static Float32List _computeWellExposedness(Uint8List rgba, int w, int h) {
-    final result = Float32List(w * h);
-    for (int i = 0; i < w * h; i++) {
-      final i4 = i * 4;
-      final r = rgba[i4] / 255.0;
-      final g = rgba[i4 + 1] / 255.0;
-      final b = rgba[i4 + 2] / 255.0;
-      final er = math.exp(-((r - 0.5) * (r - 0.5)) / _exposureSigmaSq2);
-      final eg = math.exp(-((g - 0.5) * (g - 0.5)) / _exposureSigmaSq2);
-      final eb = math.exp(-((b - 0.5) * (b - 0.5)) / _exposureSigmaSq2);
-      result[i] = (er * eg * eb + _weightEpsilon);
-    }
-    return result;
   }
 
   /// 归一化权重
@@ -231,158 +167,125 @@ class HdrFusionService {
     }
   }
 
-  /// 高斯金字塔
-  static List<Float32List> _buildGaussianPyramid(
-    Float32List data,
-    int w,
-    int h,
-    int levels,
-  ) {
-    final pyramid = <Float32List>[data];
-    int cw = w, ch = h;
-    Float32List current = data;
-    for (int l = 1; l < levels; l++) {
-      current = _downsample(current, cw, ch);
-      pyramid.add(current);
-      cw = (cw + 1) ~/ 2;
-      ch = (ch + 1) ~/ 2;
+  /// 高斯金字塔，第一层就是 [data] 自己
+  static List<Float32List> _gaussianPyramid(Float32List data, List<(int, int)> sizes) {
+    final pyramid = [data];
+    for (int l = 0; l < sizes.length - 1; l++) {
+      pyramid.add(_downsample(pyramid.last, sizes[l]));
     }
     return pyramid;
   }
 
-  /// 拉普拉斯金字塔
-  static List<Float32List> _buildLaplacianPyramid(
+  /// [data] 的拉普拉斯金字塔乘权重，一层一层加进 [blended]
+  static void _addWeighted(
     Float32List data,
-    int w,
-    int h,
-    int levels,
+    List<Float32List> weights,
+    List<(int, int)> sizes,
+    List<Float32List> blended,
   ) {
-    final pyramid = <Float32List>[];
-    int cw = w, ch = h;
-    Float32List current = data;
-
-    for (int l = 0; l < levels - 1; l++) {
-      final down = _downsample(current, cw, ch);
-      final up = _upsample(down, cw, ch);
-      final lap = Float32List(cw * ch);
-      for (int i = 0; i < cw * ch; i++) {
-        lap[i] = current[i] - up[i];
+    var current = data;
+    for (int l = 0; l < sizes.length; l++) {
+      final weight = weights[l], sum = blended[l];
+      if (l == sizes.length - 1) {
+        for (int i = 0; i < sum.length; i++) {
+          sum[i] += current[i] * weight[i];
+        }
+        return;
       }
-      pyramid.add(lap);
-      cw = (cw + 1) ~/ 2;
-      ch = (ch + 1) ~/ 2;
+      final (w, h) = sizes[l];
+      final down = _downsample(current, sizes[l]);
+      final row = Float32List(w);
+      for (int y = 0; y < h; y++) {
+        _upsampleRow(down, sizes[l + 1], y, row);
+        for (int x = 0, i = y * w; x < w; x++, i++) {
+          row[x] = current[i] - row[x];
+          sum[i] += row[x] * weight[i];
+        }
+      }
       current = down;
     }
-    pyramid.add(current);
-    return pyramid;
   }
 
-  /// 下采样（5-tap 高斯核 [1,4,6,4,1]/16）
-  ///
-  /// 使用 5×5 可分离高斯核（先列后行合并为 2D 查找），
-  /// 比简单 2×2 平均更平滑，减少金字塔重建时的混叠伪影
-  static Float32List _downsample(Float32List src, int w, int h) {
-    final nw = (w + 1) ~/ 2;
-    final nh = (h + 1) ~/ 2;
-    final result = Float32List(nw * nh);
-
-    for (int y = 0; y < nh; y++) {
-      for (int x = 0; x < nw; x++) {
-        // 源坐标（2x 采样）
-        final sx = x * 2;
-        final sy = y * 2;
-        double sum = 0;
-        double wSum = 0;
-
-        // 5-tap 高斯核：行方向 [1,4,6,4,1]，列方向同理
-        // 等价于 5×5 核，但用可分离实现：先列后行
-        for (int dy = -2; dy <= 2; dy++) {
-          final py = sy + dy;
-          if (py < 0 || py >= h) continue;
-          final ky = _gaussianTap5(dy);
-          for (int dx = -2; dx <= 2; dx++) {
-            final px = sx + dx;
-            if (px < 0 || px >= w) continue;
-            final kx = _gaussianTap5(dx);
-            final k = ky * kx;
-            sum += src[py * w + px] * k;
-            wSum += k;
-          }
+  /// 从拉普拉斯金字塔重建，结果写在最细的一层里
+  static Float32List _reconstruct(List<Float32List> pyramid, List<(int, int)> sizes) {
+    for (int l = sizes.length - 2; l >= 0; l--) {
+      final (w, h) = sizes[l];
+      final layer = pyramid[l];
+      final row = Float32List(w);
+      for (int y = 0; y < h; y++) {
+        _upsampleRow(pyramid[l + 1], sizes[l + 1], y, row);
+        for (int x = 0, i = y * w; x < w; x++, i++) {
+          layer[i] += row[x];
         }
-        result[y * nw + x] = wSum > 0 ? sum / wSum : 0;
+      }
+    }
+    return pyramid.first;
+  }
+
+  /// 下采样：5×5 的高斯核（两个方向都是 [1, 4, 6, 4, 1]），画面外的不算、按剩下的权重归一。
+  /// 比 2×2 平均平滑，重建时少一些混叠
+  static Float32List _downsample(Float32List src, (int, int) size) {
+    final (w, h) = size;
+    final nw = (w + 1) ~/ 2, nh = (h + 1) ~/ 2;
+    final result = Float32List(nw * nh);
+    // 横着收好的五行，轮着用：结果的一行要源图上它自己和上下各两行
+    final rows = [for (int i = 0; i < 5; i++) Float64List(nw)];
+    final sum = Float64List(nw), across = Float64List(nw);
+    for (int x = 0; x < nw; x++) {
+      for (int d = -2; d <= 2; d++) {
+        if (x * 2 + d >= 0 && x * 2 + d < w) across[x] += _tap5[d + 2];
+      }
+    }
+    int ready = 0;
+    for (int y = 0; y < nh; y++) {
+      sum.fillRange(0, nw, 0);
+      double down = 0;
+      for (int d = -2; d <= 2; d++) {
+        final from = y * 2 + d;
+        if (from < 0 || from >= h) continue;
+        for (; ready <= from; ready++) {
+          _downsampleRow(src, ready * w, w, rows[ready % 5]);
+        }
+        final row = rows[from % 5];
+        final k = _tap5[d + 2];
+        down += k;
+        for (int x = 0; x < nw; x++) {
+          sum[x] += row[x] * k;
+        }
+      }
+      for (int x = 0, i = y * nw; x < nw; x++, i++) {
+        result[i] = sum[x] / (across[x] * down);
       }
     }
     return result;
   }
 
-  /// 5-tap 高斯核权重：[1, 4, 6, 4, 1] / 16
-  static double _gaussianTap5(int offset) {
-    switch (offset.abs()) {
-      case 0:
-        return 6.0;
-      case 1:
-        return 4.0;
-      case 2:
-        return 1.0;
-      default:
-        return 0.0;
+  static const List<double> _tap5 = [1, 4, 6, 4, 1];
+
+  /// 从 [start] 起的一行，横着收成一半（没有归一）
+  static void _downsampleRow(Float32List src, int start, int w, Float64List out) {
+    for (int x = 0; x < out.length; x++) {
+      final at = x * 2, p = start + at;
+      if (at >= 2 && at + 2 < w) {
+        out[x] = src[p - 2] + 4 * src[p - 1] + 6 * src[p] + 4 * src[p + 1] + src[p + 2];
+        continue;
+      }
+      double sum = 0;
+      for (int d = -2; d <= 2; d++) {
+        if (at + d >= 0 && at + d < w) sum += src[p + d] * _tap5[d + 2];
+      }
+      out[x] = sum;
     }
   }
 
-  /// 上采样（双线性插值）
-  static Float32List _upsample(Float32List src, int targetW, int targetH) {
-    final srcW = (targetW + 1) ~/ 2;
-    final srcH = (targetH + 1) ~/ 2;
-    final result = Float32List(targetW * targetH);
-    for (int y = 0; y < targetH; y++) {
-      for (int x = 0; x < targetW; x++) {
-        final sx = x / 2.0;
-        final sy = y / 2.0;
-        final x0 = sx.floor().clamp(0, srcW - 1);
-        final y0 = sy.floor().clamp(0, srcH - 1);
-        final x1 = (x0 + 1).clamp(0, srcW - 1);
-        final y1 = (y0 + 1).clamp(0, srcH - 1);
-        final fx = sx - x0;
-        final fy = sy - y0;
-        result[y * targetW + x] =
-            src[y0 * srcW + x0] * (1 - fx) * (1 - fy) +
-            src[y0 * srcW + x1] * fx * (1 - fy) +
-            src[y1 * srcW + x0] * (1 - fx) * fy +
-            src[y1 * srcW + x1] * fx * fy;
-      }
+  /// 上采样（双线性）出来的第 [y] 行。偶数的位置正好在源图的像素上，奇数的在两个中间
+  static void _upsampleRow(Float32List src, (int, int) size, int y, Float32List out) {
+    final (srcW, srcH) = size;
+    final a = (y >> 1) * srcW, last = srcW - 1;
+    final b = y.isEven ? a : math.min((y >> 1) + 1, srcH - 1) * srcW;
+    for (int x = 0; x < out.length; x++) {
+      final x0 = x >> 1, x1 = x.isEven || x0 == last ? x0 : x0 + 1;
+      out[x] = (src[a + x0] + src[a + x1] + src[b + x0] + src[b + x1]) / 4;
     }
-    return result;
-  }
-
-  /// 从拉普拉斯金字塔重建
-  static Float32List _reconstruct(
-    List<Float32List> pyramid,
-    int w,
-    int h,
-    int levels,
-  ) {
-    // 预推算每层的精确尺寸（与 _downsample 的 (c+1)~/2 链一致）
-    final levelW = List<int>.filled(levels, 0);
-    final levelH = List<int>.filled(levels, 0);
-    int cw = w, ch = h;
-    for (int l = 0; l < levels; l++) {
-      levelW[l] = cw;
-      levelH[l] = ch;
-      cw = (cw + 1) ~/ 2;
-      ch = (ch + 1) ~/ 2;
-    }
-
-    Float32List current = pyramid[levels - 1];
-    for (int l = levels - 2; l >= 0; l--) {
-      final targetW = levelW[l];
-      final targetH = levelH[l];
-      final up = _upsample(current, targetW, targetH);
-      final lap = pyramid[l];
-      current = Float32List(targetW * targetH);
-      for (int i = 0; i < targetW * targetH; i++) {
-        current[i] = lap[i] + (i < up.length ? up[i] : 0);
-      }
-    }
-    return current;
   }
 }

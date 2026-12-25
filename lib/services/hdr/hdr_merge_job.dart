@@ -101,16 +101,12 @@ class HdrMergeJob {
   @visibleForTesting
   Future<void> get workerExited => _workerExited.future;
 
-  /// 每个像素要的字节：每张源图 [kBytesPerSource]，再加 [kBytesOnce]。数对齐、融合里的数组得来的保守值：数到还被引用
-  /// 着的约 22.7n + 18.3，这边手里还有 4n，多出来的是对齐里已经没人用、但不一定收走了的
-  static const kBytesPerSource = 31, kBytesOnce = 17;
+  /// 每个像素要的字节：每张源图 [kBytesPerSource]，再加 [kBytesOnce]。是融合时的峰值再往上放一点，改了融合的写法要重新量。
+  /// 解码要的不另加：那时还没有开始融合，已经解好的加上正在解的一张到不了这么多
+  static const kBytesPerSource = 14, kBytesOnce = 30;
 
-  /// 全尺寸解码一张 RAW 时每个像素要的字节（峰值）
-  static const kBytesRawDecode = 16;
-
-  /// 合成 [count] 张 [pixels] 个像素的图大约要多少内存（字节）。[raw]：里面有 RAW
-  static int estimateBytes(int pixels, int count, {required bool raw}) =>
-      pixels * (kBytesPerSource * count + kBytesOnce + (raw ? kBytesRawDecode : 0));
+  /// 合成 [count] 张 [pixels] 个像素的图大约要多少内存（字节）
+  static int estimateBytes(int pixels, int count) => pixels * (kBytesPerSource * count + kBytesOnce);
 
   /// 回答「继续」：没能对齐的照原样融合。没有在问时什么都不做
   void goOn() {
@@ -195,7 +191,7 @@ class HdrMergeJob {
   void _ensureMemory(int pixels) {
     final available = _availableMemory();
     if (available == null) return;
-    final required = estimateBytes(pixels, paths.length, raw: !paths.every(RawFormats.isStandard));
+    final required = estimateBytes(pixels, paths.length);
     final reserve = Platform.isAndroid ? SrService.kSrMemoryReserveAndroid : SrService.kSrMemoryReserveDesktop;
     if (required + reserve > available) {
       throw HdrNotEnoughMemoryException(requiredBytes: required, availableBytes: available, reserveBytes: reserve);
@@ -256,6 +252,8 @@ class HdrMergeJob {
       onError: port.sendPort,
       onExit: port.sendPort,
     );
+    // 那边拿到的是拷过去的一份，这边的放掉
+    images.clear();
     // 正在开的时候取消了：那时还没有可以 kill 的
     if (_cancelled) worker.kill(priority: Isolate.immediate);
     if (!progress.value.asks) startTimer();

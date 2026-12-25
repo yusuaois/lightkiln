@@ -64,7 +64,7 @@ const _halfPixelAllowed = <String, int>{
   // SAM 输入缩放、mask 回采样里的像素中心（阶段 5b 改走 samGuide + RasterFrame）
   'lib/services/local/sam_session.dart': 8,
   // HDR 合成（与编辑几何无关的独立工具）
-  'lib/services/hdr/hdr_fusion_service.dart': 7,
+  'lib/services/hdr/hdr_fusion_service.dart': 2,
   // 直方图柱宽补缝（UI 绘制，不是坐标换算）
   'lib/widgets/develop/histogram_panel.dart': 2,
   // AI 调色提示词文本里的「+0.5 EV」（字符串，不是代码）

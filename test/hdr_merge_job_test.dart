@@ -142,11 +142,11 @@ void main() {
     test('内存不够：不解码，说清楚要多少', () async {
       SourceProbe.debugOverride = (_) async => const SourceInfo(6000, 4000);
       const pixels = 6000 * 4000;
-      for (final (names, raw) in [
-        (['a.jpg', 'b.jpg', 'c.jpg'], 0),
-        (['a.jpg', 'b.arw', 'c.jpg'], 16),
+      for (final names in [
+        ['a.jpg', 'b.jpg', 'c.jpg'],
+        ['a.jpg', 'b.arw'],
       ]) {
-        final need = pixels * (31 * 3 + 17 + raw);
+        final need = pixels * (14 * names.length + 30);
         await expectLater(
           job(names, availableMemory: () => need + SrService.kSrMemoryReserveDesktop - 1).run(),
           throwsA(
@@ -170,7 +170,7 @@ void main() {
 
     test('刚好够：照常合成', () async {
       SourceProbe.debugOverride = (_) async => const SourceInfo(_w, _h);
-      final need = HdrMergeJob.estimateBytes(_w * _h, 2, raw: false) + SrService.kSrMemoryReserveDesktop;
+      final need = HdrMergeJob.estimateBytes(_w * _h, 2) + SrService.kSrMemoryReserveDesktop;
       final file = await job(['a.jpg', 'b.jpg'], availableMemory: () => need).run();
       expect(p.basename(file!.path), 'a_HDR.jpg');
       expect(files(), ['a_HDR.jpg']);
