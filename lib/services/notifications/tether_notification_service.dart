@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:easy_localization/easy_localization.dart';
 
@@ -9,6 +10,10 @@ class TetherNotificationService {
   // FlutterLocalNotificationsPlugin
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+
+  /// 测试用：不发、不消（主机测试里没有通知的插件，没有人等的那几句会抛出来）
+  @visibleForTesting
+  static bool debugDisabled = false;
 
   // 固定 ID，确保原地刷新
   static const int _cameraNotificationId = 2001;
@@ -54,6 +59,7 @@ class TetherNotificationService {
     required String model,
     required String saveFolder,
   }) async {
+    if (debugDisabled) return;
     await _ensureInit();
 
     await _plugin.show(
@@ -69,6 +75,7 @@ class TetherNotificationService {
 
   /// 消除 相机联机通知
   Future<void> dismissCameraOngoing() async {
+    if (debugDisabled) return;
     await _plugin.cancel(id: _cameraNotificationId);
   }
 
@@ -76,6 +83,7 @@ class TetherNotificationService {
 
   /// 显示/更新 文件夹监听常驻通知
   Future<void> showWatcherOngoing({required String watchPath}) async {
+    if (debugDisabled) return;
     await _ensureInit();
 
     await _plugin.show(
@@ -91,6 +99,7 @@ class TetherNotificationService {
 
   /// 消除 文件夹监听通知
   Future<void> dismissWatcherOngoing() async {
+    if (debugDisabled) return;
     await _plugin.cancel(id: _watcherNotificationId);
   }
 

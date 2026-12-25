@@ -46,12 +46,17 @@ class CameraNotifier extends Notifier<CameraState> {
   StreamSubscription<CameraEvent>? _sub;
   final _shutterDebouncer = Debouncer();
 
+  /// 与 state 里的相同；onDispose 里不能读 state，所以另存一份
+  CameraController? _controller;
+
   @override
   CameraState build() {
     ref.onDispose(() async {
+      final controller = _controller;
+      _controller = null;
       _shutterDebouncer.dispose();
       await _sub?.cancel();
-      await state.controller?.stopTether();
+      await controller?.stopTether();
     });
     return const CameraState();
   }
@@ -74,6 +79,7 @@ class CameraNotifier extends Notifier<CameraState> {
         .read(tetherSessionNotifierProvider.notifier)
         .start(saveFolder, suppressNotification: true);
 
+    _controller = controller;
     state = state.copyWith(
       controller: controller,
       modelName: camera.model,
@@ -116,11 +122,14 @@ class CameraNotifier extends Notifier<CameraState> {
     await _sub?.cancel();
     _sub = null;
     final ctrl = state.controller;
+    _controller = null;
     state = state.copyWith(clearController: true);
-    await ctrl?.stopTether();
-
-    // 销毁通知
-    TetherNotificationService.instance.dismissCameraOngoing();
+    try {
+      await ctrl?.stopTether();
+    } finally {
+      // 销毁通知
+      TetherNotificationService.instance.dismissCameraOngoing();
+    }
   }
 
   // Riverpod 通过 ref.onDispose 异步清理；此方法供同步场景调用
@@ -141,3 +150,21 @@ class CameraNotifier extends Notifier<CameraState> {
 final cameraNotifierProvider = NotifierProvider<CameraNotifier, CameraState>(
   CameraNotifier.new,
 );
+
+/// 相机或者文件夹监听开着。只是问一声：没有用过的不为此建出来
+bool isTethering(ProviderContainer c) =>
+    c.exists(cameraNotifierProvider) && c.read(cameraNotifierProvider).isActive ||
+    c.exists(tetherSessionNotifierProvider) && c.read(tetherSessionNotifierProvider) != null;
+
+/// 停掉相机和文件夹监听；没有开着的不碰
+Future<void> stopTethering(ProviderContainer c) async {
+  try {
+    if (c.exists(cameraNotifierProvider) && c.read(cameraNotifierProvider).isActive) {
+      await c.read(cameraNotifierProvider.notifier).stop();
+    }
+  } finally {
+    if (c.exists(tetherSessionNotifierProvider) && c.read(tetherSessionNotifierProvider) != null) {
+      await c.read(tetherSessionNotifierProvider.notifier).stop();
+    }
+  }
+}

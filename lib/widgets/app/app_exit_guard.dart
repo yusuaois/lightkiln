@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
+import 'blocking_dialog.dart';
 
 /// 全局退出拦截器：拦截窗口关闭请求，若有必要则弹出确认对话框；应用进后台、退出时把还没写盘的编辑写掉
 ///
@@ -21,6 +22,10 @@ import '../../state/providers.dart';
 /// - 以前没存上的，进后台、退出时都再试一次；
 /// - 写不进去的照平时的规则提示（`SidecarService.notices` → 提示条）；退出时提示条来不及看，所以还有没存上的、
 ///   或者 [exitWait] 之内没有写完，就另外问一次「仍然退出？」。
+///
+/// **联机**：答应退出之前停掉相机和文件夹监听（[_stopTether]）。界面没了，原生那一边还在用相机的话，再打开、再连接
+/// 时会闪退。
+///
 /// 拦不住也兜不住的：进程被直接结束（任务管理器、系统关机时不等应用）而且编辑是最后 500 ms 之内做的
 class AppExitGuard extends ConsumerStatefulWidget {
   const AppExitGuard({super.key, required this.child});
@@ -32,39 +37,80 @@ class AppExitGuard extends ConsumerStatefulWidget {
   /// 退出最多等保存这么久：文件夹连不上时，一张就可能卡几十秒
   static const exitWait = Duration(seconds: 15);
 
+  /// 停联机最多等这么久；停的时候又改的，存盘也最多等这么久
+  static const tetherWait = Duration(seconds: 5);
+
+  /// 等了这么久还没好，盖一个「正在保存」
+  static const _noticeAfter = Duration(seconds: 1);
+
+  /// 正在走的那一次退出，跟着容器记
+  static final _leaving = Expando<Future<bool>>();
+
   /// 退出的唯一入口（Windows 关窗口的 `didRequestAppExit`、Android 返回键 / 手势的 `PopScope`）：
-  /// 确认 → 提交还开着的事务 → 把等着的保存立即写盘并等它写完。返回 `true` 才可以退出。
+  /// 确认 → 提交还开着的事务 → 把等着的保存立即写盘并等它写完 → 停联机。返回 `true` 才可以退出。
   ///
   /// 有编辑没存上（[SidecarSyncNotifier.flushAll] 返回 false，原因由提示条再说一次），或者等了 [exitWait]
-  /// 还没写完时再问一次。没写完的在后面照写
-  static Future<bool> confirmExit(BuildContext context, WidgetRef ref) async {
+  /// 还没写完时再问一次。没写完的在后面照写。
+  ///
+  /// 正在走的时候又来一次（再点一次关闭、再按返回）：不再走一遍，回那一次的结果
+  static Future<bool> confirmExit(BuildContext context, WidgetRef ref) {
     // 之后有 await：WidgetRef 在控件卸载后不能再用，先把容器取出来
     final container = ProviderScope.containerOf(context, listen: false);
-    if (!await _showExitConfirmDialog(context, ref)) return false;
-    final saved = await _commitAndFlush(
+    return _leaving[container] ??= _confirmExit(
+      context,
+      ref,
       container,
-      remind: true,
-    ).then<bool?>((saved) => saved).timeout(exitWait, onTimeout: () => null);
-    if (saved == true) return true;
+    ).whenComplete(() => _leaving[container] = null);
+  }
+
+  static Future<bool> _confirmExit(BuildContext context, WidgetRef ref, ProviderContainer container) async {
+    if (!await _showExitConfirmDialog(context, ref)) return false;
     if (!context.mounted) return false;
-    final leave = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(tr('exitUnsavedTitle')),
-        content: Text(tr(saved == null ? 'exitStillSaving' : 'exitUnsavedBody')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(tr('cancel')),
+    var notice = _SavingNotice(context);
+    try {
+      final saved = await _commitAndFlush(
+        container,
+        remind: true,
+      ).then<bool?>((saved) => saved).timeout(exitWait, onTimeout: () => null);
+      if (saved != true) {
+        notice.close();
+        if (!context.mounted) return false;
+        final leave = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(tr('exitUnsavedTitle')),
+            content: Text(tr(saved == null ? 'exitStillSaving' : 'exitUnsavedBody')),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(tr('cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(tr('exitAnyway')),
+              ),
+            ],
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(tr('exitAnyway')),
-          ),
-        ],
-      ),
-    );
-    return leave ?? false;
+        );
+        if (leave != true || !context.mounted) return false;
+        notice = _SavingNotice(context);
+      }
+      await _stopTether(container);
+      return true;
+    } finally {
+      notice.close();
+    }
+  }
+
+  /// 停掉联机，再存一次：停的那几秒里界面还能改。出错、停不下来都不拦着退出。没有在联机时什么都不做
+  static Future<void> _stopTether(ProviderContainer container) async {
+    if (!isTethering(container)) return;
+    try {
+      await stopTethering(container).timeout(tetherWait);
+    } catch (e) {
+      debugPrint('[Tether] 退出时没有停好：$e');
+    }
+    await _commitAndFlush(container).timeout(tetherWait, onTimeout: () => false);
   }
 
   /// 提交还开着的事务，然后把等着的保存立即写盘（不等防抖）。返回是不是都存上了
@@ -125,7 +171,7 @@ class AppExitGuard extends ConsumerStatefulWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(tr('exitConfirmBody')),
+              Text(tr(ref.read(sidecarEnabledProvider) ? 'exitConfirmBody' : 'exitConfirmBodyNoSave')),
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -162,6 +208,40 @@ class AppExitGuard extends ConsumerStatefulWidget {
       ref.read(skipExitConfirmProvider.notifier).set(true);
     }
     return result ?? false;
+  }
+}
+
+/// 等得久了才盖上的「正在保存」；很快就好的不闪
+class _SavingNotice {
+  _SavingNotice(BuildContext context) {
+    _timer = Timer(AppExitGuard._noticeAfter, () {
+      if (!context.mounted) return;
+      _close = showBlockingDialog(
+        context,
+        (_) => Dialog(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 16),
+                Flexible(child: Text(tr('exitSaving'))),
+              ],
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  late final Timer _timer;
+  VoidCallback? _close;
+
+  void close() {
+    _timer.cancel();
+    _close?.call();
+    _close = null;
   }
 }
 

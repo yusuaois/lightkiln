@@ -236,13 +236,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     }
   }
 
-  Future<void> _stopAllTether() async {
-    final camActive = ref.read(cameraNotifierProvider).isActive;
-    if (camActive) {
-      await ref.read(cameraNotifierProvider.notifier).stop();
-    }
-    await ref.read(tetherSessionNotifierProvider.notifier).stop();
-  }
+  Future<void> _stopAllTether() => stopTethering(ProviderScope.containerOf(context, listen: false));
 
   /// 全局调色面板的修改：写回文档的全局部分（滑块拖动中预览、松手提交）
   void _onParamsChanged(AdjustmentParams p) {
