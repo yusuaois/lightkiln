@@ -1,6 +1,7 @@
 // 按着空格、按着鼠标中键拖动：平移画面，画面上的东西不接
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -192,6 +193,58 @@ void main() {
       expect(identical(doc(h), before), isTrue);
     });
   }
+
+  /// 触摸板双指滑动 [_delta]
+  Future<void> swipe(DevelopHarness h, {bool end = true}) async {
+    final g = await h.tester.createGesture(kind: PointerDeviceKind.trackpad);
+    final from = h.rect.center;
+    await g.panZoomStart(from);
+    await h.tester.pump(const Duration(milliseconds: 16));
+    for (var i = 1; i <= 8; i++) {
+      await g.panZoomUpdate(from, pan: _delta * (i / 8), timeStamp: Duration(milliseconds: 16 * i));
+      await h.tester.pump(const Duration(milliseconds: 16));
+    }
+    await h.tester.pump(const Duration(milliseconds: 200));
+    await g.panZoomEnd(timeStamp: const Duration(milliseconds: 600));
+    await h.settle();
+  }
+
+  for (final (name, tool) in [('局部画笔', DevelopTool.local), ('仿制', DevelopTool.spotRemove)]) {
+    testWidgets('触摸板双指滑动，$name 在手：画面跟着走，不画；光标不变，滑完照常画', (tester) async {
+      final h = await start(tester, tool, components: [if (tool == DevelopTool.local) brush]);
+      if (tool == DevelopTool.spotRemove) h.c.read(retouchToolProvider.notifier).setSource(const Vec2(1000, 1000));
+      await h.settle();
+      final before = doc(h), t = at(h);
+      await swipe(h);
+      expect(at(h) - t, offsetMoreOrLessEquals(_delta, epsilon: 1));
+      expect(doc(h), before);
+      final t2 = at(h);
+      await drag(h, h.rect.center);
+      expect(at(h), t2, reason: '左键照旧是画');
+      expect(doc(h), isNot(before));
+      await h.finish();
+    });
+  }
+
+  testWidgets('触摸板双指滑动：一笔正在画时画面不动，这一笔照常画完', (tester) async {
+    final h = await start(tester, DevelopTool.local, components: const [brush]);
+    final t = at(h);
+    await drag(h, h.rect.center, midway: () => swipe(h));
+    expect(at(h), t);
+    expect((doc(h).locals.single.components.single as BrushComponent).strokes.single.points.length, 9);
+    // 滑到一半应用离开：没有收到结束也不留着
+    final g = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await g.panZoomStart(h.rect.center);
+    await tester.pump();
+    InteractiveViewer viewer() => tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+    expect(viewer().panEnabled, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(viewer().panEnabled, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await g.panZoomEnd();
+    await h.finish();
+  });
 
   testWidgets('笔的第二个侧键（和中键是同一位）不算中键', (tester) async {
     final h = await start(tester, DevelopTool.local, components: [brush]);

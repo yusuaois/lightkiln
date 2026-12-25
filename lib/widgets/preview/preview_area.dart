@@ -983,6 +983,19 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     _settle.stop();
   }
 
+  /// 触摸板双指正在滑动：画笔在手时也平移。只让 panEnabled 为真——光标不变，画面上的东西照常接指针。
+  /// 开始时有一笔正在画的不算
+  bool _trackpadPan = false;
+
+  void _onPanZoomStart(PointerPanZoomStartEvent e) {
+    if (!widget.zoomEnabled || ref.read(renderSchedulerProvider).interacting) return;
+    setState(() => _trackpadPan = true);
+  }
+
+  void _onPanZoomEnd(PointerPanZoomEndEvent e) {
+    if (_trackpadPan) setState(() => _trackpadPan = false);
+  }
+
   void _onPointerGone(PointerEvent e) {
     if (e is PointerUpEvent) _onPointerAt(e);
     if (_panPointers.contains(e.pointer)) setState(() => _panPointers.remove(e.pointer));
@@ -1128,6 +1141,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
     if (state == AppLifecycleState.resumed) return;
     _down.clear();
     if (_panPointers.isNotEmpty) setState(_panPointers.clear);
+    if (_trackpadPan) setState(() => _trackpadPan = false);
     if (!_palm && _touches.isEmpty) return;
     final wasPalm = _palm;
     _palmReset();
@@ -1278,6 +1292,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
           onPointerDown: _onPointerDown,
           onPointerUp: _onPointerGone,
           onPointerCancel: _onPointerGone,
+          onPointerPanZoomStart: _onPanZoomStart,
+          onPointerPanZoomEnd: _onPanZoomEnd,
           child: GestureDetector(
             onDoubleTap: _scale > kFitZoomTolerance && !panHold ? _reset : null, // 放大状态双击复位
             // 未放大进全屏；触控笔模式下画笔工具激活时手指单击不进（先落的手掌轻碰一下与单击分不开）
@@ -1286,7 +1302,7 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
               transformationController: _tc,
               minScale: 1,
               maxScale: _frame!.maxZoom,
-              panEnabled: widget.zoomEnabled && !_palm && (stylusMode || !brushTool || panning),
+              panEnabled: widget.zoomEnabled && !_palm && (stylusMode || !brushTool || panning || _trackpadPan),
               scaleEnabled: widget.zoomEnabled && !_palm,
               clipBehavior: Clip.hardEdge,
               onInteractionStart: _onInteractionStart,
