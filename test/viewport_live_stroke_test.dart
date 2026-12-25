@@ -1046,6 +1046,12 @@ void main() {
     Future<void> firstReal(ViewportHarness h, Stroke s) async {
       feedTo(h, s, 3);
       await h.liveFrame();
+      // 落笔时这一块还没有备好：先是笔迹，备好之后才换成真实结果。主机上备料在一帧之内做完，真机上要隔几帧
+      final mask = h.notifier.debugLiveMaskSession;
+      await pumpUntil(
+        () => h.notifier.debugLiveSettled && effectPoints(h) == 3 && (mask == null || maskPoints(h) == 3),
+        '第一次真实结果',
+      );
       expect(h.state.liveTraces, isEmpty);
       for (final x in [h.notifier.debugLiveSession, h.notifier.debugLiveMaskSession]) {
         if (x != null) gates[x] = Completer<void>();
