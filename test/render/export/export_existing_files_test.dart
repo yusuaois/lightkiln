@@ -29,6 +29,8 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
+  // 最近一次导出报上来的输出步骤。编码之前报，报完到编码之后才有下一个检查点
+  var stages = const <String>[];
   Future<File> export({String? outputDir, bool Function()? isCancelled, void Function(double, String)? onProgress}) =>
       Exporter.exportDocument(
         inputPath: photo.path,
@@ -40,6 +42,7 @@ void main() {
         document: null,
         onProgress: onProgress,
         isCancelled: isCancelled,
+        onManifest: (manifest) => stages = manifest.outputStages,
       );
 
   List<String> names() => [for (final e in dir.listSync()) p.basename(e.path)]..sort();
@@ -74,10 +77,12 @@ void main() {
     );
     out.listSync().single.deleteSync();
     var seen = 0;
+    stages = const [];
     await expectLater(
       export(outputDir: out.path, isCancelled: () => ++seen == checks),
       throwsA(isA<ExportCancelledException>()),
     );
+    expect(stages, contains('encode:jpg'));
     expect(out.listSync(), isEmpty);
   });
 }

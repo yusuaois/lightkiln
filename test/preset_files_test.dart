@@ -43,8 +43,9 @@ String _sha(String content) => sha256.convert(utf8.encode(content.replaceAll('\r
 
 /// 让产品代码在假时钟里启动的文件读写往前走，直到 [done]，再把界面动画走完
 Future<void> _pumpUntil(WidgetTester tester, bool Function() done) async {
-  for (var i = 0; !done(); i++) {
-    if (i == 500) fail('等不到');
+  final waited = Stopwatch()..start();
+  while (!done()) {
+    if (waited.elapsed > const Duration(seconds: 10)) fail('等不到');
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
     await tester.pump();
   }
@@ -189,6 +190,15 @@ void main() {
       expect(names(), isNot(contains('Vintage Warm')));
       expect(read('vintage warm'), content);
     });
+
+    test('用只差大小写的名字换掉自带的，再删掉，升级之后不放回来', () async {
+      final (notifier, container) = await launch('A');
+      await notifier.saveCurrentAs('vintage warm', replace: true);
+      final saved = listed(container).singleWhere((name) => name.toLowerCase() == 'vintage warm');
+      await notifier.delete(saved);
+      await launch('B');
+      expect([for (final name in names()) name.toLowerCase()], isNot(contains('vintage warm')));
+    }, skip: Platform.isWindows ? false : '只有不分大小写的文件系统才会撞上');
 
     test('自带的内容换了：没人改过的换成新的，改过的不动', () async {
       const old = 'old content';

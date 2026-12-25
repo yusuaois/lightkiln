@@ -70,7 +70,7 @@ class AssetsInit {
     return ReleaseResult.released;
   }
 
-  /// 用户删掉、改名或者接手了 [filename]：去掉它的记录，升级时不再当成我们放的
+  /// 用户删掉或者改名了 [filename]：去掉它的记录，升级时不再当成我们放的
   static Future<void> forget({required String namespace, required String filename}) async {
     final prefs = await SharedPreferences.getInstance();
     final hashes = _loadHashes(prefs, namespace);
@@ -102,9 +102,11 @@ class AssetsInit {
     Set<String> deletedBasenames,
   ) async {
     final hashes = _loadHashes(prefs, namespace);
+    // 不分大小写：用户的 warm 换掉了自带的 Warm，再删掉，名单里记的是 warm
+    final deleted = {for (final name in deletedBasenames) name.toLowerCase()};
 
     for (final MapEntry(key: filename, value: assetKey) in assets.entries) {
-      if (deletedBasenames.contains(p.basenameWithoutExtension(filename))) continue;
+      if (deleted.contains(p.basenameWithoutExtension(filename).toLowerCase())) continue;
       try {
         final bytes = await _loadAsset(assetKey);
         final shipped = _hash(bytes);
