@@ -76,7 +76,7 @@ void hdrFuseIsolate(HdrIsolateParams p) {
       images = alignResult.images;
       w = alignResult.width;
       h = alignResult.height;
-      debugPrint('[HDR:isolate] Alignment done: ${w}x$h');
+      debugPrint('[HDR:isolate] Alignment done: ${w}x$h, ${alignResult.unaligned} not aligned');
     } else {
       // 通知 screen：无对齐阶段，直接进入融合
       p.progressPort?.send(-1.0);

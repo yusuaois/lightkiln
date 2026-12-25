@@ -1,327 +1,234 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
+import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
+
+import '../../core/constants/hdr_constants.dart';
 import 'feature_detector.dart';
+import 'gray_level.dart';
 import 'image_warper.dart';
 import 'transform_estimator.dart';
 
-/// 图像对齐结果
+/// 对齐的结果
 class AlignmentResult {
-  /// 对齐后的 RGBA 像素列表（已裁剪到有效区域）
+  /// 对齐后的 RGBA，都裁到每一张都有像素的那一块
   final List<Uint8List> images;
+  final int width, height;
 
-  /// 输出宽度（有效区域宽度）
-  final int width;
+  /// 每一张 → 参考图的矩阵（原图的下标，3×3 行优先）。参考图和没有动过的是单位矩阵；没有对上、照原样留着的是 null
+  final List<List<double>?> transforms;
 
-  /// 输出高度（有效区域高度）
-  final int height;
+  const AlignmentResult({required this.images, required this.width, required this.height, required this.transforms});
 
-  const AlignmentResult({
-    required this.images,
-    required this.width,
-    required this.height,
-  });
+  /// 没有对上的有几张
+  int get unaligned => transforms.where((m) => m == null).length;
 }
 
-/// 图像对齐服务
+/// 估计出来的变换怎么用
+enum AlignmentMotion {
+  /// 四角都没怎么动：不重新取样
+  still,
+
+  /// 动了：重新取样
+  moved,
+
+  /// 动得不像是同一组连拍：当作没对上
+  excessive,
+}
+
+/// 把手持拍的一组不同曝光对到一起。
 ///
-/// 将多张不同曝光的图像对齐到同一坐标系，
-/// 消除手持拍摄时相机抖动导致的重影
+/// 每一张单独对参考图，分两级：600 的一级在大范围里找，只用来去掉配错的；2400 的一级从那里起再找一遍，用它估计变换。
+/// 相机转一点，画面做的是单应性变换；点太少、太挤时退回相似变换。对不上的照原样留着，由调用的人告诉用户
 class ImageAlignmentService {
   ImageAlignmentService._();
 
-  /// 特征检测降采样长边
-  static const int _defaultTargetLongEdge = 600;
+  static const _identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-  /// 搜索窗口半径占图像短边比例
-  static const double _searchRadiusFraction = 0.05;
-  static const int _searchRadiusMin = 10;
-  static const int _searchRadiusMax = 50;
+  /// 进度：缩小、配点、重新取样各占到哪里
+  static const double _shrunk = 0.2, _matched = 0.5;
 
-  /// 最少匹配对数（仿射变换至少需要 3 对）
-  static const int _minMatchesForAlignment = 3;
-
-  /// 内部进度阶段边界
-  static const double _progGrayscaleEnd = 0.05;
-  static const double _progRefSelectEnd = 0.08;
-  static const double _progAlignRange = 0.72;
-  static const double _progWarpStart = 0.80;
-  static const double _progWarpRange = 0.15;
-
-  /// 对齐图像
-  ///
-  /// [images]：RGBA 像素列表（所有图像尺寸必须一致）
-  /// [width], [height]：图像宽高
-  /// [targetLongEdge]：特征检测用降采样长边（默认 600）
-  /// [onProgress]：进度回调 0.0~1.0
-  ///
-  /// 返回对齐后的 [AlignmentResult]
-  /// 若对齐失败，返回原图（无变换）
+  /// [images]：尺寸都是 [width]×[height] 的 RGBA。对好一张就在这个列表里换掉一张，原来的马上能收走：两千四百万像素的
+  /// 一张是 96 MB，不留两份
   static AlignmentResult align({
     required List<Uint8List> images,
     required int width,
     required int height,
-    int targetLongEdge = _defaultTargetLongEdge,
     void Function(double)? onProgress,
   }) {
     final n = images.length;
-    if (n <= 1) {
-      return AlignmentResult(images: images, width: width, height: height);
+    AlignmentResult untouched(List<List<double>?> transforms) =>
+        AlignmentResult(images: images, width: width, height: height, transforms: transforms);
+    if (n < 2) return untouched([for (final _ in images) _identity]);
+
+    // 参考图要先看过每一张才知道是哪张，所以每张的两级小图都留着（两千四百万像素的一张约 16 MB）
+    final levels = <List<GrayLevel>>[];
+    for (final image in images) {
+      levels.add(GrayLevel.shrink(image, width, height, const [kAlignFineEdge, kAlignCoarseEdge]));
+      onProgress?.call(_shrunk * levels.length / n);
+    }
+    final reference = pickReference([for (final [_, coarse] in levels) coarse.mean]);
+
+    final transforms = <List<double>?>[];
+    for (var i = 0; i < n; i++) {
+      final m = i == reference ? _identity : _estimate(levels[reference], levels[i], width, height, '${i + 1}/$n');
+      transforms.add(m);
+      onProgress?.call(_shrunk + (_matched - _shrunk) * (i + 1) / n);
     }
 
-    // ── 阶段 1：灰度降采样（0%~5%） ──
-    final longEdge = math.max(width, height);
-    final scale = longEdge > targetLongEdge ? targetLongEdge / longEdge : 1.0;
-    final dsW = (width * scale).round().clamp(1, width);
-    final dsH = (height * scale).round().clamp(1, height);
-    final dsScale = width / dsW; // 实际缩放比
+    final moved = [
+      for (final m in transforms)
+        if (m != null && !identical(m, _identity)) m,
+    ];
+    if (moved.isEmpty) return untouched(transforms);
+    final region = ImageWarper.validRegion(moved, width, height);
+    // 又细又长的图上，动得不算多也可能没有一块是每张都有的：都不动
+    if (region == null) return untouched([for (final m in transforms) identical(m, _identity) ? m : null]);
 
-    final grayImages = <Float32List>[];
-    for (int i = 0; i < n; i++) {
-      grayImages.add(_downsampleGrayscale(images[i], width, height, dsW, dsH));
-      onProgress?.call(_progGrayscaleEnd * (i + 1) / n);
+    for (var i = 0; i < n; i++) {
+      final m = transforms[i];
+      images[i] = m == null || identical(m, _identity)
+          ? ImageWarper.crop(images[i], width, region)
+          : ImageWarper.warp(rgba: images[i], width: width, height: height, matrix: m, region: region);
+      onProgress?.call(_matched + (1 - _matched) * (i + 1) / n);
     }
-
-    // ── 阶段 2：参考图选择（5%~8%） ──
-    // 选对比度最高的图（Laplacian 方差最大）
-    int refIdx = 0;
-    double bestContrast = -1;
-    for (int i = 0; i < n; i++) {
-      final c = _laplacianVariance(grayImages[i], dsW, dsH);
-      if (c > bestContrast) {
-        bestContrast = c;
-        refIdx = i;
-      }
-    }
-    onProgress?.call(_progRefSelectEnd);
-
-    // ── 阶段 3：逐图对齐（8%~80%） ──
-    // 保存到 reference 的变换矩阵（source → reference 坐标）
-    final forwardTransforms = <int, List<double>>{};
-
-    final refGray = grayImages[refIdx];
-    final refFeatures = FeatureDetector.detectCorners(refGray, dsW, dsH);
-
-    for (int i = 0; i < n; i++) {
-      if (i == refIdx) {
-        onProgress?.call(_progRefSelectEnd + _progAlignRange * (i + 1) / n);
-        continue;
-      }
-
-      final progress0 = _progRefSelectEnd + _progAlignRange * i / n;
-      final progress1 = _progRefSelectEnd + _progAlignRange * (i + 1) / n;
-
-      // 检测源图角点
-      final srcFeatures = FeatureDetector.detectCorners(
-        grayImages[i],
-        dsW,
-        dsH,
-      );
-      onProgress?.call(progress0 + (progress1 - progress0) * 0.3);
-
-      if (srcFeatures.isEmpty || refFeatures.isEmpty) {
-        // 特征不足，跳过对齐
-        onProgress?.call(progress1);
-        continue;
-      }
-
-      // NCC 块匹配
-      final searchRadius = (dsW * _searchRadiusFraction).round().clamp(
-        _searchRadiusMin,
-        _searchRadiusMax,
-      );
-      final matches = FeatureDetector.matchFeatures(
-        srcGray: grayImages[i],
-        srcW: dsW,
-        srcH: dsH,
-        srcFeatures: srcFeatures,
-        dstGray: refGray,
-        dstW: dsW,
-        dstH: dsH,
-        searchRadius: searchRadius,
-      );
-      onProgress?.call(progress0 + (progress1 - progress0) * 0.6);
-
-      if (matches.length < _minMatchesForAlignment) {
-        onProgress?.call(progress1);
-        continue;
-      }
-
-      // RANSAC 在降采样坐标系中运行（坐标一致性）
-      final srcPoints = matches.map((m) => m.src).toList();
-      final dstPoints = matches.map((m) => m.dst).toList();
-
-      // RANSAC 估计变换
-      final estimated = TransformEstimator.ransacEstimate(
-        srcPoints: srcPoints,
-        dstPoints: dstPoints,
-        targetType: TransformType.affine,
-      );
-
-      if (estimated != null) {
-        // 只放大平移分量：旋转/缩放/剪切与坐标尺度无关
-        final m = List<double>.from(estimated.matrix);
-        m[2] *= dsScale; // tx
-        m[5] *= dsScale; // ty
-        forwardTransforms[i] = m;
-      }
-      onProgress?.call(progress1);
-    }
-
-    // ── 阶段 4：全分辨率变换（80%~95%） ──
-    final warped = List<Uint8List>.of(images);
-    final sourceTransforms = <List<double>>[];
-
-    for (int i = 0; i < n; i++) {
-      if (i == refIdx) continue;
-      final tf = forwardTransforms[i];
-      if (tf != null) {
-        sourceTransforms.add(tf);
-      }
-    }
-
-    if (sourceTransforms.isNotEmpty) {
-      for (int i = 0; i < n; i++) {
-        if (i == refIdx) continue;
-        final tf = forwardTransforms[i];
-        if (tf != null) {
-          warped[i] = ImageWarper.warpAffine(
-            rgba: images[i],
-            srcW: width,
-            srcH: height,
-            matrix: tf,
-            outW: width,
-            outH: height,
-          );
-        }
-        onProgress?.call(_progWarpStart + _progWarpRange * (i + 1) / n);
-      }
-    } else {
-      onProgress?.call(0.95);
-    }
-
-    // ── 阶段 5：裁剪有效区域（95%~100%） ──
-    onProgress?.call(0.96);
-
-    ValidRegion? validRegion;
-    if (sourceTransforms.isNotEmpty) {
-      validRegion = ImageWarper.computeValidRegion(
-        transforms: sourceTransforms,
-        srcW: width,
-        srcH: height,
-        refW: width,
-        refH: height,
-      );
-    }
-
-    final int outW, outH;
-    final List<Uint8List> cropped;
-
-    if (validRegion != null &&
-        validRegion.width > 0 &&
-        validRegion.height > 0) {
-      outW = validRegion.width;
-      outH = validRegion.height;
-      cropped = <Uint8List>[];
-      for (int i = 0; i < n; i++) {
-        cropped.add(
-          ImageWarper.cropRgba(warped[i], width, height, validRegion),
-        );
-      }
-    } else {
-      // 无法计算有效区域，保持原图
-      outW = width;
-      outH = height;
-      cropped = warped;
-    }
-
-    onProgress?.call(1.0);
-    return AlignmentResult(images: cropped, width: outW, height: outH);
+    return AlignmentResult(images: images, width: region.width, height: region.height, transforms: transforms);
   }
 
-  /// 降采样 RGBA → 灰度 Float32（双线性插值）
-  /// 当降采样比例 > 2.0 时，先做 3×3 box blur 抗锯齿
-  static Float32List _downsampleGrayscale(
-    Uint8List rgba,
-    int srcW,
-    int srcH,
-    int dstW,
-    int dstH,
-  ) {
-    if (dstW >= srcW && dstH >= srcH) {
-      return FeatureDetector.toGrayscale(rgba, srcW, srcH);
-    }
-
-    // 先转灰度
-    Float32List gray = FeatureDetector.toGrayscale(rgba, srcW, srcH);
-
-    final sx = srcW / dstW;
-    final sy = srcH / dstH;
-
-    // 降采样比例过大时，做 3×3 box blur 抗锯齿
-    if (sx > 2.0 || sy > 2.0) {
-      final blurred = Float32List(srcW * srcH);
-      for (int y = 0; y < srcH; y++) {
-        for (int x = 0; x < srcW; x++) {
-          double sum = 0;
-          int count = 0;
-          for (int dy = -1; dy <= 1; dy++) {
-            final ny = y + dy;
-            if (ny < 0 || ny >= srcH) continue;
-            for (int dx = -1; dx <= 1; dx++) {
-              final nx = x + dx;
-              if (nx < 0 || nx >= srcW) continue;
-              sum += gray[ny * srcW + nx];
-              count++;
-            }
-          }
-          blurred[y * srcW + x] = sum / count;
-        }
-      }
-      gray = blurred;
-    }
-
-    // 双线性插值降采样
-    final result = Float32List(dstW * dstH);
-    for (int dy = 0; dy < dstH; dy++) {
-      final srcY = dy * sy;
-      final y0 = srcY.floor().clamp(0, srcH - 1);
-      final y1 = (y0 + 1).clamp(0, srcH - 1);
-      final fy = srcY - y0;
-
-      for (int dx = 0; dx < dstW; dx++) {
-        final srcX = dx * sx;
-        final x0 = srcX.floor().clamp(0, srcW - 1);
-        final x1 = (x0 + 1).clamp(0, srcW - 1);
-        final fx = srcX - x0;
-
-        result[dy * dstW + dx] =
-            gray[y0 * srcW + x0] * (1 - fx) * (1 - fy) +
-            gray[y0 * srcW + x1] * fx * (1 - fy) +
-            gray[y1 * srcW + x0] * (1 - fx) * fy +
-            gray[y1 * srcW + x1] * fx * fy;
-      }
-    }
-    return result;
+  /// 参考图：平均亮度排在中间的那一张，偶数张取中间偏暗的，一样亮的取在前的。最亮、最暗的都有大片死白、死黑，别的张在那里配不上
+  @visibleForTesting
+  static int pickReference(List<double> means) {
+    final order = [for (var i = 0; i < means.length; i++) i]
+      ..sort((a, b) {
+        final byMean = means[a].compareTo(means[b]);
+        return byMean != 0 ? byMean : a.compareTo(b);
+      });
+    return order[(means.length - 1) ~/ 2];
   }
 
-  /// Laplacian 方差（对比度度量）
-  static double _laplacianVariance(Float32List gray, int w, int h) {
-    double sum = 0;
-    int count = 0;
-    for (int y = 1; y < h - 1; y++) {
-      for (int x = 1; x < w - 1; x++) {
-        final c = gray[y * w + x];
-        final lap =
-            gray[(y - 1) * w + x] +
-            gray[(y + 1) * w + x] +
-            gray[y * w + x - 1] +
-            gray[y * w + x + 1] -
-            4 * c;
-        sum += lap * lap;
-        count++;
-      }
+  /// [src] → [ref] 的矩阵（原图的下标）；没有动过是 [_identity] 本身，没有对上是 null。两边都是 `[细, 粗]`
+  static List<double>? _estimate(List<GrayLevel> ref, List<GrayLevel> src, int width, int height, String name) {
+    final [refFine, refCoarse] = ref;
+    final [srcFine, srcCoarse] = src;
+
+    final corners = FeatureDetector.detectCorners(srcCoarse);
+    final coarse = FeatureDetector.matchPatches(
+      src: srcCoarse,
+      ref: refCoarse,
+      points: corners,
+      predicted: corners,
+      searchRadius: (math.max(srcCoarse.width, srcCoarse.height) * kCoarseSearch).round().clamp(10, 50),
+      patchRadius: kCoarsePatchRadius,
+      minNcc: kCoarseMinNcc,
+    );
+    final kept = _enough(coarse, TransformType.similarity, distance: kCoarseInlierDistance, iterations: 500);
+    if (kept == null) {
+      debugPrint('[HDR:align] $name: not aligned, ${coarse.src.length} of ${corners.length} corners matched');
+      return null;
     }
-    return count > 0 ? sum / count : 0;
+
+    // 每个点从它自己在粗的一级找到的位置起再找，不用拟合出来的：那是相似变换，边上可能差得比搜索的范围还远
+    PixelAt toFine(Offset p) {
+      final full = TransformEstimator.apply(srcCoarse.toFull, p);
+      return (
+        x: ((full.dx - (srcFine.scaleX - 1) / 2) / srcFine.scaleX).round(),
+        y: ((full.dy - (srcFine.scaleY - 1) / 2) / srcFine.scaleY).round(),
+      );
+    }
+
+    final fine = FeatureDetector.matchPatches(
+      src: srcFine,
+      ref: refFine,
+      points: [for (final i in kept.inliers) toFine(coarse.src[i])],
+      predicted: [for (final i in kept.inliers) toFine(coarse.dst[i])],
+      searchRadius: kFineSearchRadius,
+      patchRadius: kFinePatchRadius,
+      minNcc: kFineMinNcc,
+    );
+    final homography = _homography(fine, srcFine.width, srcFine.height);
+    final fitted =
+        homography ?? _enough(fine, TransformType.similarity, distance: kFineInlierDistance, iterations: 500);
+    if (fitted == null) {
+      debugPrint('[HDR:align] $name: not aligned, ${fine.src.length} of ${kept.inliers.length} points refined');
+      return null;
+    }
+
+    final toFull = srcFine.toFull;
+    final m = TransformEstimator.multiply(
+      toFull,
+      TransformEstimator.multiply(fitted.matrix, ImageWarper.invert(toFull)!),
+    );
+    final matrix = [for (final v in m) v / m[8]];
+    final motion = judge(matrix, width, height);
+    debugPrint(
+      '[HDR:align] $name: ${motion.name}, ${homography != null ? 'homography' : 'similarity'}, '
+      '${fitted.inliers.length} of ${fine.src.length} points',
+    );
+    return switch (motion) {
+      AlignmentMotion.still => _identity,
+      AlignmentMotion.moved => matrix,
+      AlignmentMotion.excessive => null,
+    };
+  }
+
+  /// RANSAC，内点够多才算
+  static RobustFit? _enough(
+    PointPairs pairs,
+    TransformType type, {
+    required double distance,
+    required int iterations,
+    int least = kMinInliers,
+  }) {
+    final n = pairs.src.length;
+    if (n < least) return null;
+    final fit = TransformEstimator.ransac(pairs.src, pairs.dst, type, distance: distance, iterations: iterations);
+    return fit == null || fit.inliers.length < math.max(least, n * kMinInlierRatio) ? null : fit;
+  }
+
+  /// 单应性。点不够多、不够散的回 null：那时它在没有点的地方会乱跑
+  static RobustFit? _homography(PointPairs pairs, int width, int height) {
+    int cells(Iterable<Offset> points) => {for (final p in points) (p.dx * 4 ~/ width, p.dy * 4 ~/ height)}.length;
+    if (pairs.src.length < kHomographyMinInliers || cells(pairs.src) < kHomographyMinCells) return null;
+    final fit = _enough(
+      pairs,
+      TransformType.homography,
+      distance: kFineInlierDistance,
+      iterations: 1000,
+      least: kHomographyMinInliers,
+    );
+    if (fit == null) return null;
+    final inliers = [for (final i in fit.inliers) pairs.src[i]];
+    final spreadEnough = spread(inliers) >= kHomographyMinSpread * math.max(width, height);
+    return cells(inliers) >= kHomographyMinCells && spreadEnough ? fit : null;
+  }
+
+  /// 点在自己最窄的那个方向上的均方根散开
+  @visibleForTesting
+  static double spread(List<Offset> points) {
+    final center = points.reduce((a, b) => a + b) / points.length.toDouble();
+    var xx = 0.0, yy = 0.0, xy = 0.0;
+    for (final p in points) {
+      final d = p - center;
+      xx += d.dx * d.dx;
+      yy += d.dy * d.dy;
+      xy += d.dx * d.dy;
+    }
+    // 2×2 协方差的小的那个特征值
+    final least = (xx + yy) / 2 - Offset((xx - yy) / 2, xy).distance;
+    return math.sqrt(math.max(0, least) / points.length);
+  }
+
+  /// [matrix]（原图的下标）让四角动了多少
+  @visibleForTesting
+  static AlignmentMotion judge(List<double> matrix, int width, int height) {
+    final x = width - 1.0, y = height - 1.0;
+    Offset shift(Offset p) => TransformEstimator.apply(matrix, p) - p;
+    final center = shift(Offset(x / 2, y / 2));
+    final corners = [Offset.zero, Offset(x, 0), Offset(0, y), Offset(x, y)].map(shift).toList();
+    // 写成「都在以内」：算出来不是有限数的，也算动得太多
+    if (!corners.every((d) => (d - center).distance <= kMaxCornerShift * math.max(width, height))) {
+      return AlignmentMotion.excessive;
+    }
+    return corners.every((d) => d.distance < kStillCornerShift) ? AlignmentMotion.still : AlignmentMotion.moved;
   }
 }

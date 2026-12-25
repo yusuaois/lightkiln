@@ -3,284 +3,189 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import '../../core/constants/hdr_constants.dart';
+import 'gray_level.dart';
 
-/// 检测到的特征点
-class DetectedFeature {
-  final double x;
-  final double y;
-  final double response;
+/// 小图上的一个像素
+typedef PixelAt = ({int x, int y});
 
-  const DetectedFeature(this.x, this.y, this.response);
-}
+/// 配好的点：[src] 里的第 i 个对 [dst] 里的第 i 个
+typedef PointPairs = ({List<Offset> src, List<Offset> dst});
 
-/// 特征匹配对
-class FeatureMatch {
-  final Offset src;
-  final Offset dst;
-  final double ncc;
-
-  const FeatureMatch(this.src, this.dst, this.ncc);
-}
-
-/// 特征检测与匹配
+/// 角点检测和块匹配
 class FeatureDetector {
   FeatureDetector._();
 
   static const double _harrisK = 0.04;
-  static const int _harrisWindow = 5;
+  static const int _harrisRadius = 2;
   static const double _harrisSigma = 1.5;
-  static const double _harrisThresholdRatio = 0.01;
   static const int _nmsRadius = 3;
-  static const int _patchRadius = 5;
-  static const double _minNcc = 0.6;
-  static const double _minStdEpsilon = 1e-8;
 
-  /// RGBA → 灰度 Float32List [0, 1]
-  static Float32List toGrayscale(Uint8List rgba, int w, int h) {
-    final gray = Float32List(w * h);
-    for (int i = 0; i < w * h; i++) {
-      final idx = i * 4;
-      gray[i] =
-          (kLumaR * rgba[idx] +
-              kLumaG * rgba[idx + 1] +
-              kLumaB * rgba[idx + 2]) /
-          255.0;
+  /// 块里的方差（总和）不到这么多：平的，没有东西可配
+  static const double _flat = 1e-9;
+
+  /// Harris 角点，响应大的在前，一样大的按位置。分格取，每格有名额
+  static List<PixelAt> detectCorners(GrayLevel level) {
+    final gray = level.data, w = level.width, h = level.height;
+    final response = _harris(gray, w, h);
+    final max = response.fold(0.0, math.max);
+    if (max <= 0) return [];
+
+    final least = max * kCornerMinRatio;
+    final candidates = [
+      for (var i = 0; i < response.length; i++)
+        if (response[i] > least) i,
+    ];
+    candidates.sort((a, b) {
+      final byResponse = response[b].compareTo(response[a]);
+      return byResponse != 0 ? byResponse : a.compareTo(b);
+    });
+
+    final cellsX = w >= h ? kCornerCellsLong : kCornerCellsShort;
+    final cellsY = w >= h ? kCornerCellsShort : kCornerCellsLong;
+    final taken = Int32List(cellsX * cellsY);
+    final suppressed = Uint8List(w * h);
+    final out = <PixelAt>[];
+    for (final i in candidates) {
+      final x = i % w, y = i ~/ w;
+      final cell = y * cellsY ~/ h * cellsX + x * cellsX ~/ w;
+      if (suppressed[i] != 0 || taken[cell] >= kCornersPerCell) continue;
+      taken[cell]++;
+      out.add((x: x, y: y));
+      if (out.length >= kMaxCorners) break;
+      final from = math.max(0, x - _nmsRadius), to = math.min(w, x + _nmsRadius + 1);
+      for (var yy = math.max(0, y - _nmsRadius); yy < math.min(h, y + _nmsRadius + 1); yy++) {
+        suppressed.fillRange(yy * w + from, yy * w + to, 1);
+      }
     }
-    return gray;
+    return out;
   }
 
-  /// Harris 角点检测
-  ///
-  /// 返回按响应强度降序排列的角点列表
-  /// [maxFeatures] 上限（默认 500）
-  static List<DetectedFeature> detectCorners(
-    Float32List gray,
-    int w,
-    int h, {
-    int maxFeatures = 500,
-  }) {
-    // 计算梯度（Sobel 3×3）
-    final ix = Float32List(w * h);
-    final iy = Float32List(w * h);
-
-    for (int y = 1; y < h - 1; y++) {
-      for (int x = 1; x < w - 1; x++) {
-        final tl = gray[(y - 1) * w + x - 1];
-        final tc = gray[(y - 1) * w + x];
-        final tr = gray[(y - 1) * w + x + 1];
-        final ml = gray[y * w + x - 1];
-        final mr = gray[y * w + x + 1];
-        final bl = gray[(y + 1) * w + x - 1];
-        final bc = gray[(y + 1) * w + x];
-        final br = gray[(y + 1) * w + x + 1];
-        ix[y * w + x] = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
-        iy[y * w + x] = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
+  /// Harris 响应：Sobel 3×3 的梯度，5×5 高斯窗；窗口出了画面的是 0
+  static Float32List _harris(Float32List gray, int w, int h) {
+    final ix = Float32List(w * h), iy = Float32List(w * h);
+    for (var y = 1; y < h - 1; y++) {
+      for (var x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+        final tl = gray[i - w - 1], tc = gray[i - w], tr = gray[i - w + 1];
+        final ml = gray[i - 1], mr = gray[i + 1];
+        final bl = gray[i + w - 1], bc = gray[i + w], br = gray[i + w + 1];
+        ix[i] = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
+        iy[i] = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
       }
     }
 
-    // Harris 响应（5×5 高斯加权窗口）
+    const r = _harrisRadius;
+    final kernel = [for (var d = -r; d <= r; d++) math.exp(-d * d / (2 * _harrisSigma * _harrisSigma))];
+    final sum = kernel.reduce((a, b) => a + b);
+    final weights = [
+      for (final a in kernel)
+        for (final b in kernel) a * b / (sum * sum),
+    ];
     final response = Float32List(w * h);
-    final hw = _harrisWindow ~/ 2;
-    // 高斯权重
-    final gaussWeights = _buildGaussianWeights2D(_harrisWindow, _harrisSigma);
-
-    for (int y = hw; y < h - hw; y++) {
-      for (int x = hw; x < w - hw; x++) {
-        double sxx = 0, syy = 0, sxy = 0;
-        for (int dy = -hw; dy <= hw; dy++) {
-          for (int dx = -hw; dx <= hw; dx++) {
-            final idx = (y + dy) * w + x + dx;
-            final gw = gaussWeights[(dy + hw) * _harrisWindow + dx + hw];
-            final gx = ix[idx];
-            final gy = iy[idx];
-            sxx += gx * gx * gw;
-            syy += gy * gy * gw;
-            sxy += gx * gy * gw;
+    for (var y = r; y < h - r; y++) {
+      for (var x = r; x < w - r; x++) {
+        var xx = 0.0, yy = 0.0, xy = 0.0;
+        for (var dy = -r, k = 0; dy <= r; dy++) {
+          for (var i = (y + dy) * w + x - r, end = i + 2 * r; i <= end; i++, k++) {
+            final gx = ix[i], gy = iy[i], weight = weights[k];
+            xx += gx * gx * weight;
+            yy += gy * gy * weight;
+            xy += gx * gy * weight;
           }
         }
-        final det = sxx * syy - sxy * sxy;
-        final trace = sxx + syy;
-        response[y * w + x] = det - _harrisK * trace * trace;
+        final trace = xx + yy;
+        response[y * w + x] = xx * yy - xy * xy - _harrisK * trace * trace;
       }
     }
-
-    // 阈值
-    double maxResp = 0;
-    for (int i = 0; i < w * h; i++) {
-      if (response[i] > maxResp) maxResp = response[i];
-    }
-    final threshold = maxResp * _harrisThresholdRatio;
-    if (threshold <= 0) return [];
-
-    // 收集角点候选
-    final candidates = <DetectedFeature>[];
-    for (int y = hw; y < h - hw; y++) {
-      for (int x = hw; x < w - hw; x++) {
-        final r = response[y * w + x];
-        if (r > threshold) {
-          candidates.add(DetectedFeature(x.toDouble(), y.toDouble(), r));
-        }
-      }
-    }
-
-    // 非极大值抑制（NMS）
-    candidates.sort((a, b) => b.response.compareTo(a.response));
-    final result = <DetectedFeature>[];
-    final suppressed = List<bool>.filled(w * h, false);
-
-    for (final c in candidates) {
-      final px = c.x.round();
-      final py = c.y.round();
-      if (px < 0 || px >= w || py < 0 || py >= h) continue;
-      if (suppressed[py * w + px]) continue;
-
-      result.add(c);
-      if (result.length >= maxFeatures) break;
-
-      // 抑制邻域
-      for (int dy = -_nmsRadius; dy <= _nmsRadius; dy++) {
-        for (int dx = -_nmsRadius; dx <= _nmsRadius; dx++) {
-          final nx = px + dx;
-          final ny = py + dy;
-          if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
-            suppressed[ny * w + nx] = true;
-          }
-        }
-      }
-    }
-
-    return result;
+    return response;
   }
 
-  /// NCC 块匹配
-  ///
-  /// [srcGray] / [dstGray]：源图和目标图灰度数据
-  /// [srcFeatures]：源图角点
-  /// [dstGray]：目标图灰度
-  /// [searchRadius]：搜索窗口半径（像素）
-  ///
-  /// 返回匹配对列表（坐标为原图坐标）
-  static List<FeatureMatch> matchFeatures({
-    required Float32List srcGray,
-    required int srcW,
-    required int srcH,
-    required List<DetectedFeature> srcFeatures,
-    required Float32List dstGray,
-    required int dstW,
-    required int dstH,
-    int searchRadius = 20,
+  /// 块匹配：[src] 里 [points] 的每一个，在 [ref] 里 [predicted] 前后左右 [searchRadius] 以内找归一化互相关（NCC）
+  /// 最大的，再用三点抛物线取到小数。NCC 不到 [minNcc]、最大的落在窗口边上（不是一个峰）的不要
+  static PointPairs matchPatches({
+    required GrayLevel src,
+    required GrayLevel ref,
+    required List<PixelAt> points,
+    required List<PixelAt> predicted,
+    required int searchRadius,
+    required int patchRadius,
+    required double minNcc,
   }) {
-    final matches = <FeatureMatch>[];
-    final pr = _patchRadius;
-    final patchSize = pr * 2 + 1;
+    final r = patchRadius, w = src.width, h = src.height, side = 2 * r + 1;
+    final pairs = (src: <Offset>[], dst: <Offset>[]);
+    final patch = Float64List(side * side);
+    final window = 2 * searchRadius + 1;
+    final scores = Float64List(window * window);
 
-    for (final feat in srcFeatures) {
-      final cx = feat.x.round();
-      final cy = feat.y.round();
+    for (var n = 0; n < points.length; n++) {
+      final (:x, :y) = points[n];
+      if (x < r || x >= w - r || y < r || y >= h - r) continue;
+      final variance = _centerPatch(src.data, w, x, y, r, patch);
+      if (variance < _flat) continue;
 
-      // 源 patch 越界检查
-      if (cx - pr < 0 || cx + pr >= srcW || cy - pr < 0 || cy + pr >= srcH) {
-        continue;
-      }
+      final left = math.max(r, predicted[n].x - searchRadius);
+      final right = math.min(ref.width - r - 1, predicted[n].x + searchRadius);
+      final top = math.max(r, predicted[n].y - searchRadius);
+      final bottom = math.min(ref.height - r - 1, predicted[n].y + searchRadius);
+      // 至少 3×3 个位置才说得上哪个是峰
+      final columns = right - left + 1, rows = bottom - top + 1;
+      if (columns < 3 || rows < 3) continue;
 
-      // 提取源 patch 并预计算统计量
-      final srcPatch = Float32List(patchSize * patchSize);
-      double srcSum = 0;
-      for (int dy = -pr; dy <= pr; dy++) {
-        for (int dx = -pr; dx <= pr; dx++) {
-          final v = srcGray[(cy + dy) * srcW + cx + dx];
-          srcPatch[(dy + pr) * patchSize + dx + pr] = v;
-          srcSum += v;
+      var best = 0;
+      for (var row = 0, i = 0; row < rows; row++) {
+        for (var column = 0; column < columns; column++, i++) {
+          scores[i] = _ncc(patch, variance, ref.data, ref.width, left + column, top + row, r);
+          if (scores[i] > scores[best]) best = i;
         }
       }
-      final srcMean = srcSum / srcPatch.length;
-      double srcVarSum = 0;
-      for (int i = 0; i < srcPatch.length; i++) {
-        final d = srcPatch[i] - srcMean;
-        srcVarSum += d * d;
-      }
-      final srcStd = math.sqrt(srcVarSum);
-      if (srcStd < _minStdEpsilon) continue; // 无纹理 patch
-
-      // 在搜索窗口中找最佳匹配
-      double bestNcc = _minNcc;
-      int bestDx = 0, bestDy = 0;
-      bool found = false;
-
-      final sr = searchRadius;
-      final minX = math.max(pr, cx - sr);
-      final maxX = math.min(dstW - pr - 1, cx + sr);
-      final minY = math.max(pr, cy - sr);
-      final maxY = math.min(dstH - pr - 1, cy + sr);
-
-      for (int sy = minY; sy <= maxY; sy++) {
-        for (int sx = minX; sx <= maxX; sx++) {
-          // 计算 NCC
-          double dstSum = 0;
-          for (int dy = -pr; dy <= pr; dy++) {
-            for (int dx = -pr; dx <= pr; dx++) {
-              dstSum += dstGray[(sy + dy) * dstW + sx + dx];
-            }
-          }
-          final dstMean = dstSum / srcPatch.length;
-
-          double dot = 0, dstVarSum = 0;
-          for (int dy = -pr; dy <= pr; dy++) {
-            for (int dx = -pr; dx <= pr; dx++) {
-              final d = dstGray[(sy + dy) * dstW + sx + dx] - dstMean;
-              final s = srcPatch[(dy + pr) * patchSize + dx + pr] - srcMean;
-              dot += s * d;
-              dstVarSum += d * d;
-            }
-          }
-          final dstStd = math.sqrt(dstVarSum);
-          if (dstStd < _minStdEpsilon) continue;
-
-          final ncc = dot / (srcStd * dstStd);
-          if (ncc > bestNcc) {
-            bestNcc = ncc;
-            bestDx = sx;
-            bestDy = sy;
-            found = true;
-          }
-        }
-      }
-
-      if (found) {
-        matches.add(
-          FeatureMatch(
-            Offset(feat.x, feat.y),
-            Offset(bestDx.toDouble(), bestDy.toDouble()),
-            bestNcc,
-          ),
-        );
-      }
+      final column = best % columns, row = best ~/ columns, score = scores[best];
+      if (score <= minNcc) continue;
+      if (column == 0 || column == columns - 1 || row == 0 || row == rows - 1) continue;
+      pairs.src.add(Offset(x.toDouble(), y.toDouble()));
+      pairs.dst.add(
+        Offset(
+          left + column + _peak(scores[best - 1], score, scores[best + 1]),
+          top + row + _peak(scores[best - columns], score, scores[best + columns]),
+        ),
+      );
     }
-
-    return matches;
+    return pairs;
   }
 
-  /// 构建 2D 高斯权重
-  static Float32List _buildGaussianWeights2D(int size, double sigma) {
-    final weights = Float32List(size * size);
-    final center = size ~/ 2;
-    final s2 = 2 * sigma * sigma;
-    double sum = 0;
-
-    for (int y = 0; y < size; y++) {
-      for (int x = 0; x < size; x++) {
-        final dy = y - center;
-        final dx = x - center;
-        final w = math.exp(-(dx * dx + dy * dy) / s2);
-        weights[y * size + x] = w;
-        sum += w;
+  /// ([x], [y]) 周围的一块减去它的平均写进 [out]，回平方和
+  static double _centerPatch(Float32List gray, int w, int x, int y, int r, Float64List out) {
+    var sum = 0.0;
+    for (var dy = -r, k = 0; dy <= r; dy++) {
+      for (var i = (y + dy) * w + x - r, end = i + 2 * r; i <= end; i++, k++) {
+        sum += out[k] = gray[i];
       }
     }
-
-    // 归一化
-    for (int i = 0; i < weights.length; i++) {
-      weights[i] /= sum;
+    final mean = sum / out.length;
+    var squares = 0.0;
+    for (var k = 0; k < out.length; k++) {
+      final d = out[k] -= mean;
+      squares += d * d;
     }
-    return weights;
+    return squares;
+  }
+
+  /// [patch]（已经减去平均，平方和是 [variance]）和 [gray] 里 ([x], [y]) 周围那一块的 NCC；那一块是平的回 0
+  static double _ncc(Float64List patch, double variance, Float32List gray, int w, int x, int y, int r) {
+    var sum = 0.0, squares = 0.0, dot = 0.0;
+    for (var dy = -r, k = 0; dy <= r; dy++) {
+      for (var i = (y + dy) * w + x - r, end = i + 2 * r; i <= end; i++, k++) {
+        final v = gray[i];
+        sum += v;
+        squares += v * v;
+        dot += patch[k] * v;
+      }
+    }
+    final other = squares - sum * sum / patch.length;
+    return other < _flat ? 0 : dot / math.sqrt(variance * other);
+  }
+
+  /// 三点抛物线的顶点离中间那个多远
+  static double _peak(double before, double at, double after) {
+    final curve = before - 2 * at + after;
+    return curve == 0 ? 0 : ((before - after) / (2 * curve)).clamp(-1 / 2, 1 / 2);
   }
 }

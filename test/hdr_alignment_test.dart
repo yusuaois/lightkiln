@@ -1,0 +1,283 @@
+// HDR 的对齐：手持拍的一组不同曝光，对到一起差不到半个像素；对不上的照原样留着，说得出有几张
+
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/constants/hdr_constants.dart';
+import 'package:e4pix/services/hdr/gray_level.dart';
+import 'package:e4pix/services/hdr/image_alignment_service.dart';
+import 'package:e4pix/services/hdr/image_warper.dart';
+import 'package:e4pix/services/hdr/transform_estimator.dart';
+
+import 'helpers/hdr_scenes.dart';
+
+AlignmentResult _align(List<Uint8List> grays, int w, int h) =>
+    ImageAlignmentService.align(images: [for (final gray in grays) grayRgba(gray)], width: w, height: h);
+
+void main() {
+  test('画面的帮手和算好的数一致', () {
+    expect(lattice(3, 7, 1), closeTo(0.179110399, 1e-9));
+    expect(lattice(-5, 12, 3), closeTo(0.180163272, 1e-9));
+    expect(noise(10.3, 4.6, 2), closeTo(0.461092451, 1e-9));
+  });
+
+  group('缩小', () {
+    test('整倍数：每个像素是它那一块的平均；两级共用减半的几步，和单独缩的一样', () {
+      const w = 80, h = 60;
+      final random = math.Random(5);
+      final gray = Uint8List.fromList([for (var i = 0; i < w * h; i++) random.nextInt(256)]);
+      final [fine, coarse] = GrayLevel.shrink(grayRgba(gray), w, h, const [40, 20]);
+      for (final (level, k) in [(fine, 2), (coarse, 4)]) {
+        expect((level.width, level.height, level.scaleX, level.scaleY), (w ~/ k, h ~/ k, k, k));
+        for (var i = 0; i < level.data.length; i++) {
+          final x = i % level.width * k, y = i ~/ level.width * k;
+          final block = [
+            for (var yy = y; yy < y + k; yy++)
+              for (var xx = x; xx < x + k; xx++) gray[yy * w + xx],
+          ];
+          expect(level.data[i], closeTo(block.reduce((a, b) => a + b) / (k * k * 255), 1e-6));
+        }
+      }
+      expect(GrayLevel.shrink(grayRgba(gray), w, h, const [20]).single.data, coarse.data);
+    });
+
+    test('不是整倍数：换回原图，位置对得上', () {
+      const w = 769, h = 515;
+      const center = Offset(401.3, 220.8);
+      final rgba = grayRgba(
+        Uint8List.fromList([
+          for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+              (250 * math.exp(-(Offset(x + 0.0, y + 0.0) - center).distanceSquared / 800)).round(),
+        ]),
+      );
+      final levels = GrayLevel.shrink(rgba, w, h, const [500, 150]);
+      expect([for (final level in levels) (level.width, level.height)], [(500, 335), (150, 100)]);
+      for (final level in levels) {
+        var sum = 0.0, at = Offset.zero;
+        for (final (i, v) in level.data.indexed) {
+          sum += v;
+          at += Offset(i % level.width * v, i ~/ level.width * v);
+        }
+        final found = TransformEstimator.apply(level.toFull, at / sum);
+        expect((found - center).distance, lessThan(0.05), reason: '${level.width}');
+      }
+    });
+
+    test('比要的还小：原尺寸', () {
+      final gray = texture(64, 48);
+      for (final level in GrayLevel.shrink(grayRgba(gray), 64, 48, const [2400, 600])) {
+        expect((level.width, level.height), (64, 48));
+        expect(level.toFull, identity3);
+        expect(level.data.first, closeTo(gray.first / 255, 1e-6));
+      }
+    });
+  });
+
+  group('估计变换', () {
+    final random = math.Random(1);
+    final truth = inverse(cameraTurn(2400, 1600, 24, 0.8, -0.5, 0.8));
+    List<Offset> somewhere(int n) => [
+      for (var i = 0; i < n; i++) Offset(random.nextDouble() * 2399, random.nextDouble() * 1599),
+    ];
+
+    test('四个点定的单应性，坐标到 2400 也准', () {
+      for (var i = 0; i < 20; i++) {
+        final src = [
+          for (final (x, y) in [(0, 0), (1700, 0), (0, 1100), (1700, 1100)])
+            Offset(x + random.nextDouble() * 600, y + random.nextDouble() * 400),
+        ];
+        final dst = [for (final p in src) TransformEstimator.apply(truth, p)];
+        final fitted = TransformEstimator.fit(src, dst, TransformType.homography)!;
+        expect(cornerError(fitted, truth, 2400, 1600), lessThan(1e-6));
+      }
+    });
+
+    test('有零点几个像素的误差、三成是配错的，照样估得准', () {
+      final src = somewhere(200);
+      final dst = [
+        for (final (i, p) in src.indexed)
+          i % 10 < 3
+              ? somewhere(1).single
+              : TransformEstimator.apply(truth, p) +
+                    Offset(random.nextDouble() * 0.4 - 0.2, random.nextDouble() * 0.4 - 0.2),
+      ];
+      final fit = TransformEstimator.ransac(src, dst, TransformType.homography, distance: 1, iterations: 1000)!;
+      expect(cornerError(fit.matrix, truth, 2400, 1600), lessThan(0.5));
+      expect(fit.inliers.length, inInclusiveRange(135, 145));
+    });
+
+    test('定不出来的回 null，不抛错', () {
+      List<double>? fit(List<Offset> src, TransformType type) =>
+          TransformEstimator.fit(src, [for (final p in src) TransformEstimator.apply(truth, p)], type);
+      Offset online(double t) => Offset(100 + 900 * t, 200 + 700 * t);
+
+      expect(fit([for (var i = 0; i < 9; i++) online(i / 8)], TransformType.homography), isNull);
+      expect(fit([online(0), online(0.3), online(1), const Offset(2000, 10)], TransformType.homography), isNull);
+      expect(fit(somewhere(3), TransformType.homography), isNull);
+      expect(fit([online(0.4), online(0.4)], TransformType.similarity), isNull);
+      expect(fit([online(0.4)], TransformType.similarity), isNull);
+      // 共线的点定得下相似变换
+      expect(fit([online(0), online(1)], TransformType.similarity), isNotNull);
+      expect(
+        TransformEstimator.ransac(somewhere(3), somewhere(3), TransformType.homography, distance: 1, iterations: 9),
+        isNull,
+      );
+    });
+  });
+
+  group('对齐', () {
+    /// 参考 → 源 的几种动法
+    Map<String, List<double>> moves(int w, int h) => {
+      '不动': identity3,
+      '平移 12.4 / -7.3': translation(12.4, -7.3),
+      '24 mm 转 0.3 / -0.4 / 0.3 度': cameraTurn(w, h, 24, 0.3, -0.4, 0.3),
+      '24 mm 转 1 / 0.5 / 1.5 度': cameraTurn(w, h, 24, 1, 0.5, 1.5),
+    };
+
+    for (final (w, h, only) in [(640, 480, 0), (480, 640, 2), (1200, 800, 2)]) {
+      for (final MapEntry(:key, :value) in moves(w, h).entries.skip(only)) {
+        test('$w×$h，$key，亮 2.2 倍', () {
+          final truth = inverse(value);
+          final result = _align([texture(w, h), texture(w, h, toScene: truth, gain: 2.2)], w, h);
+          expect(result.unaligned, 0);
+          // 两张里偏暗的是参考图
+          expect(result.transforms.first, identity3);
+          expect(cornerError(result.transforms.last!, truth, w, h), lessThan(0.5));
+          if (key == '不动') {
+            expect((result.width, result.height), (w, h));
+          } else {
+            expect(result.width, lessThan(w));
+            expect(result.height, lessThan(h));
+          }
+        });
+      }
+    }
+
+    test('画面的三成自己在动：照别的地方对', () {
+      const w = 1200, h = 800;
+      final truth = inverse(cameraTurn(w, h, 24, 0.3, -0.4, 0.3));
+      final source = texture(w, h, toScene: truth, gain: 2.2);
+      final elsewhere = texture(w, h, toScene: TransformEstimator.multiply(truth, translation(-25, 10)), gain: 2.2);
+      for (var y = h * 2 ~/ 5; y < h; y++) {
+        source.setRange(y * w, y * w + w ~/ 2, elsewhere, y * w);
+      }
+      final result = _align([texture(w, h), source], w, h);
+      expect(cornerError(result.transforms.last!, truth, w, h), lessThan(0.8));
+    });
+
+    test('不相干的、全黑的：没有对上，图原样留着', () {
+      const w = 640, h = 480;
+      final base = texture(w, h);
+      for (final other in [texture(w, h, toScene: translation(5000, 9000)), Uint8List(w * h)]) {
+        final (first, second) = (grayRgba(base), grayRgba(other));
+        final result = ImageAlignmentService.align(images: [first, second], width: w, height: h);
+        expect(result.unaligned, 1);
+        expect((result.width, result.height), (w, h));
+        expect(result.images, [same(first), same(second)]);
+      }
+    });
+
+    test('三张里有一张不相干：另外两张照样对齐，这一张也裁到同一块', () {
+      const w = 640, h = 480;
+      final truth = inverse(cameraTurn(w, h, 24, 0.3, -0.4, 0.3));
+      final stranger = texture(w, h, toScene: translation(5000, 9000), gain: 2.2);
+      final result = _align([texture(w, h), texture(w, h, toScene: truth, gain: 0.45), stranger], w, h);
+      expect(result.unaligned, 1);
+      expect(result.transforms.last, isNull);
+      expect(cornerError(result.transforms[1]!, truth, w, h), lessThan(0.5));
+      final region = ImageWarper.validRegion([result.transforms[1]!], w, h)!;
+      expect((result.width, result.height), (region.width, region.height));
+      expect(result.images.last, ImageWarper.crop(grayRgba(stranger), w, region));
+    });
+
+    test('一张图、没有图：原样', () {
+      final image = grayRgba(texture(8, 6));
+      expect(ImageAlignmentService.align(images: [image], width: 8, height: 6).images.single, same(image));
+      expect(ImageAlignmentService.align(images: const [], width: 8, height: 6).images, isEmpty);
+    });
+  });
+
+  test('参考图是亮度排在中间的那一张，偶数张取中间偏暗的', () {
+    int pick(List<double> means) => ImageAlignmentService.pickReference(means);
+    expect(pick([0.4, 0.2, 0.7]), 0);
+    expect(pick([0.4, 0.2]), 1);
+    expect(pick([0.7, 0.1, 0.4, 0.2]), 3);
+    expect(pick([0.3, 0.3, 0.3, 0.3]), 1);
+    expect(pick([0.3]), 0);
+  });
+
+  test('动了多少算动了，多少算对不上', () {
+    const w = 6000, h = 4000;
+    AlignmentMotion judge(List<double> m) => ImageAlignmentService.judge(m, w, h);
+    expect(judge(translation(0.2, 0.2)), AlignmentMotion.still);
+    expect(judge(translation(0.3, 0.1)), AlignmentMotion.moved);
+    expect(judge(translation(700, 400)), AlignmentMotion.moved);
+    expect(judge(cameraTurn(w, h, 24, 0, 0, 7)), AlignmentMotion.moved);
+    expect(judge(cameraTurn(w, h, 24, 0, 0, 8)), AlignmentMotion.excessive);
+    expect(judge(zoomed(1.12, w, h)), AlignmentMotion.moved);
+    expect(judge(zoomed(1.15, w, h)), AlignmentMotion.excessive);
+    expect(judge([1, 0, 0, 0, 1, 0, double.nan, 0, 1]), AlignmentMotion.excessive);
+  });
+
+  group('每一张都有像素的那一块', () {
+    const w = 600, h = 400;
+    for (final (name, matrix, region) in [
+      ('绕中心转 1 度', cameraTurn(w, h, 24, 0, 0, 1), (x: 4, y: 6, width: 592, height: 388)),
+      ('平移 12.4 / -7.3', translation(12.4, -7.3), (x: 13, y: 0, width: 587, height: 392)),
+      ('24 mm 转 0.5 / 0.3 / 1 度', inverse(cameraTurn(w, h, 24, 0.5, 0.3, 1)), (x: 0, y: 7, width: 590, height: 389)),
+    ]) {
+      test(name, () {
+        expect(ImageWarper.validRegion([matrix], w, h), region);
+        final back = inverse(matrix);
+        bool covered(int x, int y) {
+          final p = TransformEstimator.apply(back, Offset(x.toDouble(), y.toDouble()));
+          return x >= 0 &&
+              x < w &&
+              y >= 0 &&
+              y < h &&
+              p.dx >= -1e-6 &&
+              p.dx <= w - 1 + 1e-6 &&
+              p.dy >= -1e-6 &&
+              p.dy <= h - 1 + 1e-6;
+        }
+
+        final (:x, :y, :width, :height) = region;
+        final columns = [for (var i = x; i < x + width; i++) i], rows = [for (var i = y; i < y + height; i++) i];
+        expect(rows.every((yy) => columns.every((xx) => covered(xx, yy))), isTrue);
+        // 再往外一行就有缺的
+        expect(columns.every((xx) => covered(xx, y - 1)), isFalse);
+        expect(columns.every((xx) => covered(xx, y + height)), isFalse);
+        expect(rows.every((yy) => covered(x - 1, yy)), isFalse);
+        expect(rows.every((yy) => covered(x + width, yy)), isFalse);
+
+        // 取样出来的，里面没有空的
+        final white = Uint8List(w * h * 4)..fillRange(0, w * h * 4, 255);
+        final warped = ImageWarper.warp(rgba: white, width: w, height: h, matrix: matrix, region: region);
+        expect(warped.every((v) => v == 255), isTrue);
+      });
+    }
+
+    test('几张取都有的；没有这样的一块回 null', () {
+      expect(ImageWarper.validRegion([translation(10, 0), translation(-20, 5)], w, h), (
+        x: 10,
+        y: 5,
+        width: 570,
+        height: 395,
+      ));
+      expect(ImageWarper.validRegion([translation(400, 0), translation(-300, 0)], w, h), isNull);
+    });
+  });
+
+  test('内点散开多少', () {
+    // 一条线、一个方块
+    expect(ImageAlignmentService.spread([for (var i = 0; i < 9; i++) Offset(i * 3, i * 4)]), closeTo(0, 1e-6));
+    expect(
+      ImageAlignmentService.spread(const [Offset(0, 0), Offset(10, 0), Offset(0, 4), Offset(10, 4)]),
+      closeTo(2, 1e-9),
+    );
+    expect(kHomographyMinSpread, 0.01);
+  });
+}

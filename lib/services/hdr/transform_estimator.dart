@@ -1,398 +1,179 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui';
 
-/// 变换类型（按复杂度递增）
+/// 变换的种类
 enum TransformType {
-  /// 纯平移（1 对点）
-  translation,
+  /// 相似变换：平移、旋转、均匀缩放，两对点定一个
+  similarity(2),
 
-  /// 相似变换：平移 + 旋转 + 均匀缩放（2 对点）
-  similarity,
+  /// 单应性：四对点定一个。相机转动时画面就是这样变的；广角上用相似变换代替，边上会差出几十个像素
+  homography(4);
 
-  /// 仿射变换：平移 + 旋转 + 缩放 + 剪切（3 对点）
-  affine,
+  const TransformType(this.points);
 
-  /// 单应性：透视变换（4 对点）
-  homography,
+  /// 定下来要几对点
+  final int points;
 }
 
-/// 对齐变换结果
-class AlignmentTransform {
-  /// 3×3 行优先矩阵（source → reference 坐标变换）
-  final List<double> matrix;
+/// 估计出来的变换：3×3 行优先的矩阵（源 → 参考），和支持它的点（在传进来的点里的下标）
+typedef RobustFit = ({List<double> matrix, List<int> inliers});
 
-  /// 变换类型
-  final TransformType type;
-
-  /// 内点率 [0, 1]
-  final double inlierRatio;
-
-  /// 内点数
-  final int inlierCount;
-
-  const AlignmentTransform({
-    required this.matrix,
-    required this.type,
-    required this.inlierRatio,
-    required this.inlierCount,
-  });
-
-  /// 单位矩阵（无变换）
-  static const AlignmentTransform identity = AlignmentTransform(
-    matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-    type: TransformType.translation,
-    inlierRatio: 1.0,
-    inlierCount: 0,
-  );
-}
-
-/// 变换估计器：RANSAC + 最小二乘
+/// 从配好的点估计变换：RANSAC 去掉配错的，剩下的最小二乘
 class TransformEstimator {
   TransformEstimator._();
 
-  static const double _inlierThreshold = 2.5;
-  static const int _maxIterations = 2000;
-  static const double _minInlierRatio = 0.3;
-  static const double _earlyTerminationRatio = 0.8;
   static const int _ransacSeed = 42;
-  static const int _iterationMultiplier = 20;
 
-  /// RANSAC 估计最佳变换
-  ///
-  /// [srcPoints] / [dstPoints]：匹配对（全分辨率坐标）
-  /// [targetType]：目标变换类型
-  ///
-  /// 返回最佳 [AlignmentTransform]，若匹配不足或内点率过低返回 null
-  static AlignmentTransform? ransacEstimate({
-    required List<Offset> srcPoints,
-    required List<Offset> dstPoints,
-    TransformType targetType = TransformType.affine,
+  /// 解方程时主元不到最大对角元的这么多：当作奇异
+  static const double _singular = 1e-10;
+
+  /// 随机抽 [iterations] 次，取在 [distance] 以内的点最多的那次，再用这些点一起拟合一遍。点不够、算不出来回 null
+  static RobustFit? ransac(
+    List<Offset> src,
+    List<Offset> dst,
+    TransformType type, {
+    required double distance,
+    required int iterations,
   }) {
-    final n = srcPoints.length;
-    if (n < _minSamples(targetType)) return null;
-
-    // 按复杂度递增尝试
-    final typesToTry = _typesUpTo(targetType);
-
-    AlignmentTransform? best;
-    for (final type in typesToTry) {
-      final result = _ransacForType(srcPoints, dstPoints, type);
-      if (result == null) continue;
-      if (best == null || result.inlierCount > best.inlierCount) {
-        best = result;
+    final n = src.length, k = type.points;
+    if (n < k) return null;
+    // 种子固定：同一组图每次对齐出来都一样
+    final random = math.Random(_ransacSeed);
+    var best = const <int>[];
+    final sample = <int>{};
+    for (var i = 0; i < iterations; i++) {
+      sample.clear();
+      while (sample.length < k) {
+        sample.add(random.nextInt(n));
       }
-      // 内点率足够高，不需要尝试更复杂类型
-      if (result.inlierRatio > _earlyTerminationRatio) break;
-    }
-
-    if (best != null && best.inlierRatio >= _minInlierRatio) return best;
-    return null;
-  }
-
-  static List<TransformType> _typesUpTo(TransformType type) {
-    switch (type) {
-      case TransformType.translation:
-        return [TransformType.translation];
-      case TransformType.similarity:
-        return [TransformType.translation, TransformType.similarity];
-      case TransformType.affine:
-        return [
-          TransformType.translation,
-          TransformType.similarity,
-          TransformType.affine,
-        ];
-      case TransformType.homography:
-        return [
-          TransformType.translation,
-          TransformType.similarity,
-          TransformType.affine,
-          TransformType.homography,
-        ];
-    }
-  }
-
-  static int _minSamples(TransformType type) {
-    switch (type) {
-      case TransformType.translation:
-        return 1;
-      case TransformType.similarity:
-        return 2;
-      case TransformType.affine:
-        return 3;
-      case TransformType.homography:
-        return 4;
-    }
-  }
-
-  static AlignmentTransform? _ransacForType(
-    List<Offset> src,
-    List<Offset> dst,
-    TransformType type,
-  ) {
-    final n = src.length;
-    final minN = _minSamples(type);
-    if (n < minN) return null;
-
-    final rng = math.Random(_ransacSeed);
-    final iterations = math.min(_maxIterations, n * _iterationMultiplier);
-
-    int bestInliers = 0;
-    List<double>? bestMatrix;
-
-    for (int iter = 0; iter < iterations; iter++) {
-      // 采样不重复的点
-      final indices = <int>{};
-      while (indices.length < minN) {
-        indices.add(rng.nextInt(n));
-      }
-      final sample = indices.toList();
-
-      // 用采样点拟合变换
-      final matrix = _fitTransform(
-        sample.map((i) => src[i]).toList(),
-        sample.map((i) => dst[i]).toList(),
-        type,
-      );
+      final matrix = fit([for (final p in sample) src[p]], [for (final p in sample) dst[p]], type);
       if (matrix == null) continue;
-
-      // 计算内点数
-      int inliers = 0;
-      for (int i = 0; i < n; i++) {
-        final dx = src[i].dx;
-        final dy = src[i].dy;
-        final w = matrix[6] * dx + matrix[7] * dy + matrix[8];
-        if (w.abs() < 1e-10) continue;
-        final tx = (matrix[0] * dx + matrix[1] * dy + matrix[2]) / w;
-        final ty = (matrix[3] * dx + matrix[4] * dy + matrix[5]) / w;
-        final err = math.sqrt(
-          (tx - dst[i].dx) * (tx - dst[i].dx) +
-              (ty - dst[i].dy) * (ty - dst[i].dy),
-        );
-        if (err < _inlierThreshold) inliers++;
-      }
-
-      if (inliers > bestInliers) {
-        bestInliers = inliers;
-        bestMatrix = matrix;
-      }
+      final inliers = [
+        for (var p = 0; p < n; p++)
+          if ((apply(matrix, src[p]) - dst[p]).distance < distance) p,
+      ];
+      if (inliers.length > best.length) best = inliers;
     }
-
-    if (bestMatrix == null || bestInliers < minN) return null;
-
-    // 用所有内点重新拟合（最小二乘）
-    final inlierSrc = <Offset>[];
-    final inlierDst = <Offset>[];
-    for (int i = 0; i < n; i++) {
-      final dx = src[i].dx;
-      final dy = src[i].dy;
-      final w = bestMatrix[6] * dx + bestMatrix[7] * dy + bestMatrix[8];
-      if (w.abs() < 1e-10) continue;
-      final tx = (bestMatrix[0] * dx + bestMatrix[1] * dy + bestMatrix[2]) / w;
-      final ty = (bestMatrix[3] * dx + bestMatrix[4] * dy + bestMatrix[5]) / w;
-      final err = math.sqrt(
-        (tx - dst[i].dx) * (tx - dst[i].dx) +
-            (ty - dst[i].dy) * (ty - dst[i].dy),
-      );
-      if (err < _inlierThreshold) {
-        inlierSrc.add(src[i]);
-        inlierDst.add(dst[i]);
-      }
-    }
-
-    final refined = _fitTransform(inlierSrc, inlierDst, type);
-    if (refined == null) return null;
-
-    return AlignmentTransform(
-      matrix: refined,
-      type: type,
-      inlierRatio: bestInliers / n,
-      inlierCount: bestInliers,
-    );
+    if (best.length < k) return null;
+    final matrix = fit([for (final p in best) src[p]], [for (final p in best) dst[p]], type);
+    return matrix == null ? null : (matrix: matrix, inliers: best);
   }
 
-  /// 用最小二乘拟合指定类型的变换
-  static List<double>? _fitTransform(
-    List<Offset> src,
-    List<Offset> dst,
-    TransformType type,
-  ) {
-    switch (type) {
-      case TransformType.translation:
-        return _fitTranslation(src, dst);
-      case TransformType.similarity:
-        return _fitSimilarity(src, dst);
-      case TransformType.affine:
-        return _fitAffine(src, dst);
-      case TransformType.homography:
-        return _fitHomography(src, dst);
-    }
-  }
-
-  /// 平移：T * [x,y,1] = [x+tx, y+ty, 1]
-  static List<double>? _fitTranslation(List<Offset> src, List<Offset> dst) {
-    double sumDx = 0, sumDy = 0;
-    for (int i = 0; i < src.length; i++) {
-      sumDx += dst[i].dx - src[i].dx;
-      sumDy += dst[i].dy - src[i].dy;
-    }
-    final tx = sumDx / src.length;
-    final ty = sumDy / src.length;
-    return [1, 0, tx, 0, 1, ty, 0, 0, 1];
-  }
-
-  /// 相似变换：s*R*[x,y] + [tx,ty]
-  static List<double>? _fitSimilarity(List<Offset> src, List<Offset> dst) {
-    if (src.length < 2) return null;
-
-    // 构建超定方程组 A * [a, b, tx, ty]^T = b
-    // [x, -y, 1, 0] [a ]   [x']
-    // [y,  x, 0, 1] [b ] = [y']
-    final n = src.length;
-    // A^T * A (4×4)
-    final ata = List<double>.filled(16, 0);
-    final atb = List<double>.filled(4, 0);
-
-    for (int i = 0; i < n; i++) {
-      final x = src[i].dx, y = src[i].dy;
-      final xp = dst[i].dx, yp = dst[i].dy;
-      // Row 0: [x, -y, 1, 0] → xp
-      _addToNormal(ata, atb, [x, -y, 1, 0], xp, 4);
-      // Row 1: [y, x, 0, 1] → yp
-      _addToNormal(ata, atb, [y, x, 0, 1], yp, 4);
-    }
-
-    final sol = _solveLinear(ata, atb, 4);
-    if (sol == null) return null;
-    final a = sol[0], b = sol[1], tx = sol[2], ty = sol[3];
-    return [a, -b, tx, b, a, ty, 0, 0, 1];
-  }
-
-  /// 仿射变换（6 参数）
-  static List<double>? _fitAffine(List<Offset> src, List<Offset> dst) {
-    if (src.length < 3) return null;
-
-    final n = src.length;
-    final ata = List<double>.filled(36, 0);
-    final atb = List<double>.filled(6, 0);
-
-    for (int i = 0; i < n; i++) {
-      final x = src[i].dx, y = src[i].dy;
-      // Row 0: [x, y, 1, 0, 0, 0] → xp
-      _addToNormal(ata, atb, [x, y, 1, 0, 0, 0], dst[i].dx, 6);
-      // Row 1: [0, 0, 0, x, y, 1] → yp
-      _addToNormal(ata, atb, [0, 0, 0, x, y, 1], dst[i].dy, 6);
-    }
-
-    final sol = _solveLinear(ata, atb, 6);
-    if (sol == null) return null;
-    return [sol[0], sol[1], sol[2], sol[3], sol[4], sol[5], 0, 0, 1];
-  }
-
-  /// 单应性（固定 h[8]=1，求解 8 参数）
+  /// 最小二乘。点不够、或者定不出一个变换（相似变换的点都重合，单应性的点共线）回 null。
   ///
-  /// h = [h0..h7, 1]，方程：
-  ///   x' = (h0*x + h1*y + h2 - h6*x*x' - h7*y*x')   → rhs = x'
-  ///   y' = (h3*x + h4*y + h5 - h6*x*y' - h7*y*y')   → rhs = y'
-  static List<double>? _fitHomography(List<Offset> src, List<Offset> dst) {
-    if (src.length < 4) return null;
-
-    final n = src.length;
-    // 8×8 法方程矩阵
-    final ata = List<double>.filled(64, 0);
-    final atb = List<double>.filled(8, 0);
-
-    for (int i = 0; i < n; i++) {
-      final x = src[i].dx, y = src[i].dy;
-      final xp = dst[i].dx, yp = dst[i].dy;
-      // X 轴方程: [x, y, 1, 0, 0, 0, -x*xp, -y*xp] → xp
-      _addToNormal(ata, atb, [x, y, 1, 0, 0, 0, -x * xp, -y * xp], xp, 8);
-      // Y 轴方程: [0, 0, 0, x, y, 1, -x*yp, -y*yp] → yp
-      _addToNormal(ata, atb, [0, 0, 0, x, y, 1, -x * yp, -y * yp], yp, 8);
+  /// 两边的点先各自移到重心、除以最大的坐标差：直接拿两千四百像素宽的坐标列单应性的法方程，条件数约 1e14，算出来的不能用
+  static List<double>? fit(List<Offset> src, List<Offset> dst, TransformType type) {
+    if (src.length < type.points) return null;
+    final from = _normalizer(src), to = _normalizer(dst);
+    final n = type == TransformType.homography ? 8 : 4;
+    final normal = _NormalEquations(n);
+    for (var i = 0; i < src.length; i++) {
+      final a = from.map(src[i]), b = to.map(dst[i]);
+      final x = a.dx, y = a.dy, u = b.dx, v = b.dy;
+      if (type == TransformType.homography) {
+        normal.add([x, y, 1, 0, 0, 0, -x * u, -y * u], u);
+        normal.add([0, 0, 0, x, y, 1, -x * v, -y * v], v);
+      } else {
+        normal.add([x, -y, 1, 0], u);
+        normal.add([y, x, 0, 1], v);
+      }
     }
-
-    final sol = _solveLinear(ata, atb, 8);
-    if (sol == null) return null;
-    return [
-      sol[0],
-      sol[1],
-      sol[2],
-      sol[3],
-      sol[4],
-      sol[5],
-      sol[6],
-      sol[7],
-      1.0,
-    ];
+    final q = normal.solve(_singular);
+    if (q == null) return null;
+    final fitted = type == TransformType.homography
+        ? [...q, 1.0]
+        : [q[0], -q[1], q[2], q[1], q[0], q[3], 0.0, 0.0, 1.0];
+    final m = multiply(to.inverse, multiply(fitted, from.matrix));
+    return m[8].abs() < 1e-12 ? null : [for (final v in m) v / m[8]];
   }
 
-  /// A^T * A 累加
-  static void _addToNormal(
-    List<double> ata,
-    List<double> atb,
-    List<double> row,
-    double rhs,
-    int n,
-  ) {
-    for (int i = 0; i < n; i++) {
-      for (int j = 0; j < n; j++) {
-        ata[i * n + j] += row[i] * row[j];
+  /// [p] 变换之后在哪里。落在无穷远的回一个不是有限数的位置，和谁比都不近
+  static Offset apply(List<double> m, Offset p) {
+    final w = m[6] * p.dx + m[7] * p.dy + m[8];
+    return Offset((m[0] * p.dx + m[1] * p.dy + m[2]) / w, (m[3] * p.dx + m[4] * p.dy + m[5]) / w);
+  }
+
+  /// 先做 [b] 再做 [a]
+  static List<double> multiply(List<double> a, List<double> b) => [
+    for (var r = 0; r < 9; r += 3)
+      for (var c = 0; c < 3; c++) a[r] * b[c] + a[r + 1] * b[c + 3] + a[r + 2] * b[c + 6],
+  ];
+
+  static _Normalizer _normalizer(List<Offset> points) {
+    final center = points.reduce((a, b) => a + b) / points.length.toDouble();
+    final reach = [
+      for (final p in points) math.max((p.dx - center.dx).abs(), (p.dy - center.dy).abs()),
+    ].reduce(math.max);
+    return _Normalizer(center, 1 / math.max(1e-9, reach));
+  }
+}
+
+/// 移到 [center]、乘 [scale]
+class _Normalizer {
+  const _Normalizer(this.center, this.scale);
+  final Offset center;
+  final double scale;
+
+  Offset map(Offset p) => (p - center) * scale;
+  List<double> get matrix => [scale, 0, -scale * center.dx, 0, scale, -scale * center.dy, 0, 0, 1];
+  List<double> get inverse => [1 / scale, 0, center.dx, 0, 1 / scale, center.dy, 0, 0, 1];
+}
+
+/// 最小二乘的法方程 AᵀA x = Aᵀb，一行一行地加
+class _NormalEquations {
+  _NormalEquations(this.n) : a = Float64List(n * n), b = Float64List(n);
+  final int n;
+  final Float64List a, b;
+
+  void add(List<double> row, double value) {
+    for (var i = 0; i < n; i++) {
+      if (row[i] == 0) continue;
+      for (var j = 0; j < n; j++) {
+        a[i * n + j] += row[i] * row[j];
       }
-      atb[i] += row[i] * rhs;
+      b[i] += row[i] * value;
     }
   }
 
-  /// 高斯消元求解 n×n 线性方程组
-  static List<double>? _solveLinear(List<double> ata, List<double> atb, int n) {
-    // 复制矩阵
-    final a = List<double>.from(ata);
-    final b = List<double>.from(atb);
-
-    for (int col = 0; col < n; col++) {
-      // 部分主元选取
-      int maxRow = col;
-      double maxVal = a[col * n + col].abs();
-      for (int row = col + 1; row < n; row++) {
-        final val = a[row * n + col].abs();
-        if (val > maxVal) {
-          maxVal = val;
-          maxRow = row;
-        }
+  /// 高斯消元，选主元。主元不到最大对角元的 [singular] 倍回 null。算完 [a]、[b] 就不能再用了
+  List<double>? solve(double singular) {
+    var top = 0.0;
+    for (var i = 0; i < n; i++) {
+      top = math.max(top, a[i * n + i].abs());
+    }
+    for (var c = 0; c < n; c++) {
+      var pivot = c;
+      for (var r = c + 1; r < n; r++) {
+        if (a[r * n + c].abs() > a[pivot * n + c].abs()) pivot = r;
       }
-      if (maxVal < 1e-12) return null; // 奇异矩阵
-
-      // 交换行
-      if (maxRow != col) {
-        for (int j = col; j < n; j++) {
-          final tmp = a[col * n + j];
-          a[col * n + j] = a[maxRow * n + j];
-          a[maxRow * n + j] = tmp;
+      // 写成「不大于」：不是数（NaN）的也算奇异
+      if (!(a[pivot * n + c].abs() > singular * top)) return null;
+      if (pivot != c) {
+        for (var j = c; j < n; j++) {
+          final t = a[c * n + j];
+          a[c * n + j] = a[pivot * n + j];
+          a[pivot * n + j] = t;
         }
-        final tmp = b[col];
-        b[col] = b[maxRow];
-        b[maxRow] = tmp;
+        final t = b[c];
+        b[c] = b[pivot];
+        b[pivot] = t;
       }
-
-      // 消元
-      final pivot = a[col * n + col];
-      for (int row = col + 1; row < n; row++) {
-        final factor = a[row * n + col] / pivot;
-        for (int j = col; j < n; j++) {
-          a[row * n + j] -= factor * a[col * n + j];
+      for (var r = c + 1; r < n; r++) {
+        final f = a[r * n + c] / a[c * n + c];
+        for (var j = c; j < n; j++) {
+          a[r * n + j] -= f * a[c * n + j];
         }
-        b[row] -= factor * b[col];
+        b[r] -= f * b[c];
       }
     }
-
-    // 回代
     final x = List<double>.filled(n, 0);
-    for (int i = n - 1; i >= 0; i--) {
-      double sum = b[i];
-      for (int j = i + 1; j < n; j++) {
-        sum -= a[i * n + j] * x[j];
+    for (var r = n - 1; r >= 0; r--) {
+      var v = b[r];
+      for (var j = r + 1; j < n; j++) {
+        v -= a[r * n + j] * x[j];
       }
-      final diag = a[i * n + i];
-      if (diag.abs() < 1e-12) return null;
-      x[i] = sum / diag;
+      x[r] = v / a[r * n + r];
     }
     return x;
   }

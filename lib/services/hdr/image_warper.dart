@@ -1,207 +1,95 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui';
 
-/// 有效区域（参考坐标系中的矩形）
-class ValidRegion {
-  final int x;
-  final int y;
-  final int width;
-  final int height;
+import 'transform_estimator.dart';
 
-  const ValidRegion(this.x, this.y, this.width, this.height);
-}
+/// 参考图上的一块矩形（像素）
+typedef PixelRect = ({int x, int y, int width, int height});
 
-/// 图像变换器：仿射/透视变换 + 有效区域裁剪
+/// 按矩阵重新取样、裁剪
 class ImageWarper {
   ImageWarper._();
 
-  static const double _perspectiveEpsilon = 1e-10;
-  static const double _determinantEpsilon = 1e-12;
-  static const int _boundarySamples = 20;
+  /// 角变换到的位置离整数像素这么近的，当作就在那里
+  static const double _onEdge = 1e-6;
 
-  /// 双线性插值仿射变换
-  ///
-  /// [rgba]：源图像 RGBA 像素
-  /// [srcW], [srcH]：源图像尺寸
-  /// [matrix]：3×3 行优先变换矩阵（source → reference）
-  /// 返回变换后的 RGBA 像素（尺寸为 [outW] × [outH]，边界填黑）
-  static Uint8List warpAffine({
+  /// 取样的位置出了源图不到这么多的，照边上的取。要比 [_onEdge] 宽：那样选出来的边，反算回去可能差一点点
+  static const double _slack = 1e-3;
+
+  /// [rgba] 变换到参考图上，只取 [region] 那一块。[matrix]：源 → 参考（3×3，行优先）。双线性；落在源图外面的是全 0，
+  /// [region] 不超过 [validRegion] 时没有这样的
+  static Uint8List warp({
     required Uint8List rgba,
-    required int srcW,
-    required int srcH,
+    required int width,
+    required int height,
     required List<double> matrix,
-    required int outW,
-    required int outH,
+    required PixelRect region,
   }) {
-    // 计算逆矩阵（reference → source）
-    final inv = invertMatrix3(matrix);
-    if (inv == null) {
-      // 矩阵不可逆，返回黑图
-      return Uint8List(outW * outH * 4);
-    }
-
-    final out = Uint8List(outW * outH * 4);
-    final srcW1 = srcW - 1;
-    final srcH1 = srcH - 1;
-
-    for (int oy = 0; oy < outH; oy++) {
-      for (int ox = 0; ox < outW; ox++) {
-        // 逆变换：输出坐标 → 源坐标
-        final w = inv[6] * ox + inv[7] * oy + inv[8];
-        if (w.abs() < _perspectiveEpsilon) continue;
-        final sx = (inv[0] * ox + inv[1] * oy + inv[2]) / w;
-        final sy = (inv[3] * ox + inv[4] * oy + inv[5]) / w;
-
-        // 半像素边界：双线性插值需要邻近像素，-0.5 确保不越界
-        if (sx < -0.5 || sx > srcW - 0.5 || sy < -0.5 || sy > srcH - 0.5) {
-          continue; // 黑色（默认 0）
-        }
-
-        // 双线性插值
-        final x0 = sx.floor().clamp(0, srcW1);
-        final y0 = sy.floor().clamp(0, srcH1);
-        final x1 = (x0 + 1).clamp(0, srcW1);
-        final y1 = (y0 + 1).clamp(0, srcH1);
-        final fx = sx - x0;
-        final fy = sy - y0;
-
-        final i00 = (y0 * srcW + x0) * 4;
-        final i10 = (y0 * srcW + x1) * 4;
-        final i01 = (y1 * srcW + x0) * 4;
-        final i11 = (y1 * srcW + x1) * 4;
-        final oIdx = (oy * outW + ox) * 4;
-
-        // R, G, B, A 各通道双线性插值
-        for (int ch = 0; ch < 4; ch++) {
-          final v =
-              rgba[i00 + ch] * (1 - fx) * (1 - fy) +
-              rgba[i10 + ch] * fx * (1 - fy) +
-              rgba[i01 + ch] * (1 - fx) * fy +
-              rgba[i11 + ch] * fx * fy;
-          out[oIdx + ch] = v.round().clamp(0, 255);
-        }
-      }
-    }
-
-    return out;
-  }
-
-  /// 计算所有变换后的有效区域交集
-  ///
-  /// [transforms]：每张源图的变换矩阵（source → reference）
-  /// [srcW], [srcH]：源图尺寸（假设所有源图尺寸相同）
-  /// [refW], [refH]：参考图尺寸
-  ///
-  /// 返回所有变换后非黑区域的交集矩形
-  static ValidRegion? computeValidRegion({
-    required List<List<double>> transforms,
-    required int srcW,
-    required int srcH,
-    required int refW,
-    required int refH,
-  }) {
-    int minX = 0, minY = 0, maxX = refW, maxY = refH;
-
-    for (final matrix in transforms) {
-      // 采样源图边界点，变换到参考坐标系
-      double tMinX = double.infinity, tMinY = double.infinity;
-      double tMaxX = double.negativeInfinity, tMaxY = double.negativeInfinity;
-
-      void updateBounds(double x, double y) {
-        if (x < tMinX) tMinX = x;
-        if (x > tMaxX) tMaxX = x;
-        if (y < tMinY) tMinY = y;
-        if (y > tMaxY) tMaxY = y;
-      }
-
-      // 上边 (y=0)
-      for (int i = 0; i <= _boundarySamples; i++) {
-        final sx = srcW * i / _boundarySamples;
-        _transformPoint(matrix, sx, 0, updateBounds);
-      }
-      // 下边 (y=srcH)
-      for (int i = 0; i <= _boundarySamples; i++) {
-        final sx = srcW * i / _boundarySamples;
-        _transformPoint(matrix, sx, srcH.toDouble(), updateBounds);
-      }
-      // 左边 (x=0)
-      for (int i = 0; i <= _boundarySamples; i++) {
-        final sy = srcH * i / _boundarySamples;
-        _transformPoint(matrix, 0, sy, updateBounds);
-      }
-      // 右边 (x=srcW)
-      for (int i = 0; i <= _boundarySamples; i++) {
-        final sy = srcH * i / _boundarySamples;
-        _transformPoint(matrix, srcW.toDouble(), sy, updateBounds);
-      }
-
-      // 与当前有效区域取交集
-      minX = math.max(minX, tMinX.ceil());
-      minY = math.max(minY, tMinY.ceil());
-      maxX = math.min(maxX, tMaxX.floor());
-      maxY = math.min(maxY, tMaxY.floor());
-    }
-
-    final w = maxX - minX;
-    final h = maxY - minY;
-    if (w <= 0 || h <= 0) return null;
-    return ValidRegion(minX, minY, w, h);
-  }
-
-  static void _transformPoint(
-    List<double> m,
-    double x,
-    double y,
-    void Function(double, double) update,
-  ) {
-    final w = m[6] * x + m[7] * y + m[8];
-    if (w.abs() < 1e-10) return;
-    update((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w);
-  }
-
-  /// 裁剪 RGBA 图像到指定区域
-  static Uint8List cropRgba(
-    Uint8List rgba,
-    int srcW,
-    int srcH,
-    ValidRegion region,
-  ) {
     final out = Uint8List(region.width * region.height * 4);
-    for (int y = 0; y < region.height; y++) {
-      final srcRow = (y + region.y) * srcW + region.x;
-      final dstRow = y * region.width;
-      final byteLen = region.width * 4;
-      final srcStart = srcRow * 4;
-      final dstStart = dstRow * 4;
-      if (srcStart >= 0 &&
-          srcStart + byteLen <= rgba.length &&
-          dstStart + byteLen <= out.length) {
-        out.setRange(dstStart, dstStart + byteLen, rgba, srcStart);
+    final m = invert(matrix);
+    if (m == null) return out;
+    final maxX = width - 1, maxY = height - 1;
+    for (var y = region.y, i = 0; y < region.y + region.height; y++) {
+      for (var x = region.x; x < region.x + region.width; x++, i += 4) {
+        final w = m[6] * x + m[7] * y + m[8];
+        final sx = (m[0] * x + m[1] * y + m[2]) / w, sy = (m[3] * x + m[4] * y + m[5]) / w;
+        if (!(sx >= -_slack && sx <= maxX + _slack && sy >= -_slack && sy <= maxY + _slack)) continue;
+        final x0 = sx.toInt(), y0 = sy.toInt();
+        final right = x0 < maxX ? 4 : 0, below = y0 < maxY ? width * 4 : 0;
+        final fx = sx - x0, fy = sy - y0;
+        final a = (1 - fx) * (1 - fy), b = fx * (1 - fy), c = (1 - fx) * fy, d = fx * fy;
+        final p = (y0 * width + x0) * 4;
+        for (var ch = 0; ch < 4; ch++) {
+          final at = p + ch;
+          final v = rgba[at] * a + rgba[at + right] * b + rgba[at + below] * c + rgba[at + right + below] * d;
+          out[i + ch] = v.round().clamp(0, 255);
+        }
       }
     }
     return out;
   }
 
-  /// 3×3 矩阵求逆（行优先存储）
-  static List<double>? invertMatrix3(List<double> m) {
-    final a = m[0], b = m[1], c = m[2];
-    final d = m[3], e = m[4], f = m[5];
-    final g = m[6], h = m[7], i = m[8];
+  /// 每一张变换过来都有像素的矩形；没有这样的一块回 null。
+  ///
+  /// 直边变换之后还是直边，所以看四个角就够：左边取左边两个角里靠右的那个，别的三边一样
+  static PixelRect? validRegion(Iterable<List<double>> matrices, int width, int height) {
+    final maxX = width - 1.0, maxY = height - 1.0;
+    var left = 0, top = 0, right = width - 1, bottom = height - 1;
+    for (final m in matrices) {
+      final topLeft = TransformEstimator.apply(m, Offset.zero), topRight = TransformEstimator.apply(m, Offset(maxX, 0));
+      final bottomLeft = TransformEstimator.apply(m, Offset(0, maxY));
+      final bottomRight = TransformEstimator.apply(m, Offset(maxX, maxY));
+      left = math.max(left, (math.max(topLeft.dx, bottomLeft.dx) - _onEdge).ceil());
+      top = math.max(top, (math.max(topLeft.dy, topRight.dy) - _onEdge).ceil());
+      right = math.min(right, (math.min(topRight.dx, bottomRight.dx) + _onEdge).floor());
+      bottom = math.min(bottom, (math.min(bottomLeft.dy, bottomRight.dy) + _onEdge).floor());
+    }
+    if (right < left || bottom < top) return null;
+    return (x: left, y: top, width: right - left + 1, height: bottom - top + 1);
+  }
 
+  static Uint8List crop(Uint8List rgba, int width, PixelRect region) {
+    final row = region.width * 4;
+    final out = Uint8List(row * region.height);
+    for (var y = 0; y < region.height; y++) {
+      out.setRange(y * row, (y + 1) * row, rgba, ((region.y + y) * width + region.x) * 4);
+    }
+    return out;
+  }
+
+  /// 3×3 求逆；不可逆回 null
+  static List<double>? invert(List<double> m) {
+    final [a, b, c, d, e, f, g, h, i] = m;
     final det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-    if (det.abs() < _determinantEpsilon) return null;
-    final invDet = 1.0 / det;
-
+    if (det.abs() < 1e-12) return null;
     return [
-      (e * i - f * h) * invDet,
-      (c * h - b * i) * invDet,
-      (b * f - c * e) * invDet,
-      (f * g - d * i) * invDet,
-      (a * i - c * g) * invDet,
-      (c * d - a * f) * invDet,
-      (d * h - e * g) * invDet,
-      (b * g - a * h) * invDet,
-      (a * e - b * d) * invDet,
+      for (final v in [
+        e * i - f * h, c * h - b * i, b * f - c * e, //
+        f * g - d * i, a * i - c * g, c * d - a * f,
+        d * h - e * g, b * g - a * h, a * e - b * d,
+      ])
+        v / det,
     ];
   }
 }
