@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -669,14 +670,52 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
 
-    testWidgets('英文、手机竖屏的宽度：标签和「Hardness」一样高', (tester) async {
+    /// 用真的 Roboto 量字宽；找不到字体文件时这一条跳过
+    Future<bool> loadRoboto(WidgetTester tester) async {
       final root = Platform.environment['FLUTTER_ROOT'];
       final font = File('$root/bin/cache/artifacts/material_fonts/roboto-regular.ttf');
-      if (root != null && font.existsSync()) {
-        final bytes = await tester.runAsync(() => font.readAsBytes());
-        final loader = FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(bytes!)));
-        await tester.runAsync(loader.load);
+      if (root == null || !font.existsSync()) {
+        markTestSkipped('没有 Roboto 的字体文件');
+        return false;
       }
+      final bytes = await tester.runAsync(() => font.readAsBytes());
+      final loader = FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(bytes!)));
+      await tester.runAsync(loader.load);
+      return true;
+    }
+
+    for (final scale in [1.0, 1.15, 1.3]) {
+      testWidgets('英文、手机竖屏的宽度、系统字号 $scale 倍：画笔设置里每个标签和数值都只有一行', (tester) async {
+        if (!await loadRoboto(tester)) return;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        SharedPreferences.setMockInitialValues({'stroke_smoothing': 1.0});
+        loadTranslations('en-US');
+        final c = ProviderContainer();
+        addTearDown(c.dispose);
+        await tester.pumpWidget(panel(c, const BrushStrokeSettings(), width: 320));
+        await tester.pump();
+        for (final text in ['Mode', 'Size', 'Hardness', 'Flow', 'Smoothing', '100']) {
+          for (final e in find.text(text).evaluate()) {
+            final p = e.renderObject! as RenderParagraph;
+            final line = TextPainter(text: p.text, textDirection: TextDirection.ltr, textScaler: p.textScaler)..layout();
+            expect(p.size.height, line.height, reason: text);
+            line.dispose();
+          }
+          expect(find.text(text), findsWidgets);
+        }
+        expect(tester.takeException(), isNull);
+        if (scale == 1) {
+          final row = find.widgetWithText(MiniSlider, 'Smoothing');
+          double left(Finder f) => tester.getTopLeft(f).dx;
+          expect(left(find.descendant(of: row, matching: find.byType(Slider))) - left(find.text('Smoothing')), 64);
+        }
+        await tester.pump(const Duration(seconds: 1));
+      });
+    }
+
+    testWidgets('英文、手机竖屏的宽度：标签和「Hardness」一样高', (tester) async {
+      if (!await loadRoboto(tester)) return;
       SharedPreferences.setMockInitialValues({});
       loadTranslations('en-US');
       final c = ProviderContainer();

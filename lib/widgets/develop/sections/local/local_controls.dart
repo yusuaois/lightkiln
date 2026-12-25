@@ -73,6 +73,7 @@ class LocalMaskControls extends ConsumerWidget {
           onChanged: readOnly ? null : (v) => update((l) => l.copyWith(amount: v)),
         ),
         _switchRow(
+          context,
           tr('invert'),
           local.invert,
           readOnly ? null : (v) => apply((l) => l.copyWith(invert: v)),
@@ -107,12 +108,15 @@ class LocalMaskControls extends ConsumerWidget {
   }
 }
 
-Widget _switchRow(String label, bool value, ValueChanged<bool>? onChanged) =>
+Widget _switchRow(BuildContext context, String label, bool value, ValueChanged<bool>? onChanged) =>
     Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Row(
         children: [
-          SizedBox(width: 64, child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2))),
+          SizedBox(
+            width: textCellWidth(context, 64),
+            child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2)),
+          ),
           Switch(
             value: value,
             onChanged: onChanged,
@@ -320,6 +324,7 @@ class _ComponentControls extends ConsumerWidget {
               ),
             ),
             _switchRow(
+              context,
               tr('invert'),
               c.inverted,
               (v) => edit(
@@ -396,8 +401,8 @@ class BrushControls extends ConsumerWidget {
             },
           ),
         ),
-        if (mode == BrushMode.wand) _wandControls(ref, brush),
-        if (mode == BrushMode.subject) _subjectControls(ref, brush),
+        if (mode == BrushMode.wand) _wandControls(context, ref, brush),
+        if (mode == BrushMode.subject) _subjectControls(context, ref, brush),
         if (mode == BrushMode.paint) const BrushStrokeSettings(showAutoMask: true),
         _StrokeCount(
           local: local.id,
@@ -421,7 +426,7 @@ class BrushControls extends ConsumerWidget {
     ),
   );
 
-  Widget _wandControls(WidgetRef ref, BrushSettings brush) => Column(
+  Widget _wandControls(BuildContext context, WidgetRef ref, BrushSettings brush) => Column(
     children: [
       _hint(
         brush.wandBusy ? Icons.hourglass_top : Icons.touch_app,
@@ -436,6 +441,7 @@ class BrushControls extends ConsumerWidget {
         onChanged: (v) => ref.read(brushSettingsProvider.notifier).setWandTolerance(v),
       ),
       _switchRow(
+        context,
         tr('localBrushInverse'),
         brush.wandInvert,
         (v) => ref.read(brushSettingsProvider.notifier).setWandInvert(v),
@@ -443,7 +449,7 @@ class BrushControls extends ConsumerWidget {
     ],
   );
 
-  Widget _subjectControls(WidgetRef ref, BrushSettings brush) => Column(
+  Widget _subjectControls(BuildContext context, WidgetRef ref, BrushSettings brush) => Column(
     children: [
       _hint(
         brush.samBusy ? Icons.hourglass_top : Icons.touch_app,
@@ -469,6 +475,7 @@ class BrushControls extends ConsumerWidget {
         ),
       ),
       _switchRow(
+        context,
         tr('localBrushInverse'),
         brush.wandInvert,
         (v) => ref.read(brushSettingsProvider.notifier).setWandInvert(v),
@@ -544,7 +551,7 @@ class BrushStrokeSettings extends ConsumerWidget {
             child: Row(
               children: [
                 SizedBox(
-                  width: 64,
+                  width: textCellWidth(context, 64),
                   child: Text(tr('localBrushMode'), style: AppTypography.label.copyWith(color: AppColors.text2)),
                 ),
                 Expanded(
@@ -608,7 +615,7 @@ class BrushStrokeSettings extends ConsumerWidget {
             child: Row(
               children: [
                 SizedBox(
-                  width: 64,
+                  width: textCellWidth(context, 64),
                   child: Text(tr('localBrushAutoMask'), style: AppTypography.label.copyWith(color: AppColors.text2)),
                 ),
                 Switch(

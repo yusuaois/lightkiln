@@ -305,6 +305,9 @@ class LocalRow extends ConsumerWidget {
   }
 }
 
+/// 面板里标签、数值的格宽：[width] 是系统字号 1 倍时的，跟着系统字号放大
+double textCellWidth(BuildContext context, double width) => width * MediaQuery.textScalerOf(context).scale(12) / 12;
+
 /// 一行小滑块（局部调整面板用）
 class MiniSlider extends StatelessWidget {
   final String label;
@@ -338,7 +341,7 @@ class MiniSlider extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(
-            width: 64,
+            width: textCellWidth(context, 64),
             child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2)),
           ),
           Expanded(
@@ -360,7 +363,7 @@ class MiniSlider extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: 42,
+            width: textCellWidth(context, 42),
             child: Text(
               formatter != null ? formatter!(value) : value.round().toString(),
               textAlign: TextAlign.right,
