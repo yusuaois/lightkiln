@@ -163,9 +163,13 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
   /// 用户输入的预设名 → 能当文件名的名字；空的就是没有输入
   static String cleanName(String input) => ExportTemplate.sanitize(input);
 
-  /// 把当前的调整存成预设 [name]。已经有这个名字时不写，除非 [replace]。
+  /// 当前照片现在的全局参数
+  AdjustmentParams currentParams() => ref.read(documentProvider).doc?.v1Global ?? AdjustmentParams.neutral;
+
+  /// 把 [params]（不给就是当前照片现在的调整）存成预设 [name]。已经有这个名字时不写，除非 [replace]。
   /// 有没有看磁盘，不看列表：Windows 不分大小写，读不出来的文件也不在列表里
-  Future<PresetNameResult> saveCurrentAs(String name, {bool replace = false}) async {
+  Future<PresetNameResult> saveCurrentAs(String name, {AdjustmentParams? params, bool replace = false}) async {
+    final current = params ?? currentParams();
     name = cleanName(name);
     if (name.isEmpty) return PresetNameResult.empty;
     if (name == _originId) return PresetNameResult.reserved;
@@ -174,8 +178,6 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     if (!replace && await FileSystemEntity.type(path) != FileSystemEntityType.notFound) {
       return PresetNameResult.taken;
     }
-    final current =
-        ref.read(documentProvider).doc?.v1Global ?? AdjustmentParams.neutral;
     final clean = current.copyWith(crop: CropParams.identity, locals: const []);
     final xmp = XmpExport.serialize(clean);
     await AtomicFile.writeBytes(path, utf8.encode(xmp));

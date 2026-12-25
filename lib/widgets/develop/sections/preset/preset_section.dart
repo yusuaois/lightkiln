@@ -388,6 +388,8 @@ Future<void> showSavePresetDialog(
   PresetNotifier notifier,
 ) async {
   final controller = TextEditingController();
+  // 存的是这一刻的照片的调整：输名字的时候，联机来了新照片会切过去
+  final params = notifier.currentParams();
   try {
     final name = await showDialog<String>(
       context: ctx,
@@ -412,7 +414,7 @@ Future<void> showSavePresetDialog(
       ),
     );
     if (name == null) return;
-    final result = await notifier.saveCurrentAs(name);
+    final result = await notifier.saveCurrentAs(name, params: params);
     if (!ctx.mounted) return;
     final cleaned = PresetNotifier.cleanName(name);
     switch (result) {
@@ -422,7 +424,7 @@ Future<void> showSavePresetDialog(
         _presetNameTaken(ctx, cleaned);
       case PresetNameResult.taken:
         if (await _confirmReplacePreset(ctx, cleaned)) {
-          await notifier.saveCurrentAs(name, replace: true);
+          await notifier.saveCurrentAs(name, params: params, replace: true);
         }
     }
   } finally {

@@ -15,7 +15,9 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/adjustment_params.dart';
+import 'package:e4pix/core/models/v1_document_interop.dart';
 import 'package:e4pix/services/app/assets_init.dart';
 import 'package:e4pix/services/export/xmp_export.dart';
 import 'package:e4pix/services/export/xmp_import.dart';
@@ -49,6 +51,18 @@ Future<void> _pumpUntil(WidgetTester tester, bool Function() done) async {
   await tester.pumpAndSettle();
 }
 
+/// 当前照片的文档，由测试换
+class _ShownDocument extends DocumentNotifier {
+  @override
+  DocumentState build() => const DocumentState();
+
+  void show(String path, double exposure) => state = DocumentState(
+    path: path,
+    doc: EditDocument.original(const SourceInfo(60, 40))
+        .withV1Global(AdjustmentParams.neutral.copyWith(exposure: exposure)),
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
@@ -72,7 +86,7 @@ void main() {
   });
 
   /// 用 [version] 这一版打开一次，回预设的 notifier（列表已经读完）
-  Future<(PresetNotifier, ProviderContainer)> launch(String version) async {
+  Future<(PresetNotifier, ProviderContainer)> launch(String version, {_ShownDocument? shown}) async {
     PackageInfo.setMockInitialValues(
       appName: 'e4pix',
       packageName: 'e4pix',
@@ -80,7 +94,9 @@ void main() {
       buildNumber: '0',
       buildSignature: '',
     );
-    final container = ProviderContainer();
+    final container = ProviderContainer(
+      overrides: [if (shown != null) documentProvider.overrideWith(() => shown)],
+    );
     addTearDown(container.dispose);
     await container.read(presetNotifierProvider.future);
     return (container.read(presetNotifierProvider.notifier), container);
@@ -340,8 +356,14 @@ void main() {
     // 最近一次保存还没有做完
     var saving = false;
 
-    /// 打开保存预设的对话框，输入 [name]，按「保存」，等到问要不要替换或者做完
-    Future<void> saveInDialog(WidgetTester tester, PresetNotifier notifier, String name) async {
+    /// 打开保存预设的对话框，输入 [name]，按「保存」，等到问要不要替换或者做完。
+    /// [whileOpen]：对话框开着的时候发生的事
+    Future<void> saveInDialog(
+      WidgetTester tester,
+      PresetNotifier notifier,
+      String name, {
+      void Function()? whileOpen,
+    }) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -360,6 +382,7 @@ void main() {
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), name);
+      whileOpen?.call();
       await tester.tap(find.text('save'));
       await _pumpUntil(tester, () => !saving || find.text('presetReplaceTitle').evaluate().isNotEmpty);
     }
@@ -381,6 +404,25 @@ void main() {
       await _pumpUntil(tester, () => !saving);
       expect(read('My Look'), isNot(_xmp('+0.50')));
       expect(listed(container), before);
+    });
+
+    testWidgets('输名字的时候换了照片：存下的是点「保存预设」那一刻的那一张', (tester) async {
+      final shown = _ShownDocument();
+      final (notifier, container) = (await tester.runAsync(() => launch('A', shown: shown)))!;
+      container.read(documentProvider);
+      double saved() => XmpImport.parse(read('My Look'), AdjustmentParams.neutral).$1.exposure;
+
+      shown.show('a.jpg', 1.0);
+      await saveInDialog(tester, notifier, 'My Look', whileOpen: () => shown.show('b.jpg', -2.0));
+      expect(saved(), 1.0);
+
+      shown.show('a.jpg', 0.5);
+      await saveInDialog(tester, notifier, 'My Look', whileOpen: () => shown.show('b.jpg', -2.0));
+      expect(find.text('presetReplaceTitle'), findsOneWidget);
+      shown.show('c.jpg', 3.0);
+      await tester.tap(find.text('presetReplace'));
+      await _pumpUntil(tester, () => !saving);
+      expect(saved(), 0.5);
     });
 
     testWidgets('保存成「原图」占着的名字：提示已有，不给替换', (tester) async {
