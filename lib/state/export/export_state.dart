@@ -80,16 +80,16 @@ class ExportTask {
   final EditDocument? document;
   final String filename;
 
-  /// 多选里：存过的编辑读不出来，内存里也没有编辑
-  final bool editsUnreadable;
+  /// 多选里：文档里没有编辑，而编辑文件没有读到（读失败，或者打开自动保存之后还没轮到它）
+  final bool editsUnread;
   const ExportTask({
     required this.path,
     required this.document,
     required this.filename,
-    this.editsUnreadable = false,
+    this.editsUnread = false,
   });
 
-  /// 排进队列的任务，文档和编辑读没读出来都是这一刻的。[batchId]：每一批不同
+  /// 排进队列的任务，文档和 [editsUnread] 都是打开导出对话框那一刻的。[batchId]：每一批不同
   static List<ExportJob> toJobs(List<ExportTask> tasks, ExportConfig config, {required int batchId}) => [
     for (final (i, task) in tasks.indexed)
       ExportJob(
@@ -97,7 +97,7 @@ class ExportTask {
         inputPath: task.path,
         displayName: p.basename(task.path),
         document: task.document,
-        editsUnreadable: task.editsUnreadable,
+        editsUnread: task.editsUnread,
         config: config,
         seq: i + 1,
       ),
@@ -110,6 +110,14 @@ final exportTasksProvider = Provider<List<ExportTask>>((ref) {
 
   if (selection.multiSelectMode && selection.selectedPaths.isNotEmpty) {
     final sidecars = ref.watch(sidecarSyncProvider);
+    final autoSave = ref.watch(sidecarEnabledProvider);
+    bool unread(TetheredShot s) =>
+        SidecarV2.isDefaultDocument(s.document) &&
+        switch (sidecars[s.path]) {
+          SidecarLoadFailed() => true,
+          SidecarNotLoaded() || null => autoSave,
+          _ => false,
+        };
     return [
       for (final s in shots)
         if (selection.selectedPaths.contains(s.path))
@@ -117,7 +125,7 @@ final exportTasksProvider = Provider<List<ExportTask>>((ref) {
             path: s.path,
             document: s.document,
             filename: s.filename,
-            editsUnreadable: sidecars[s.path] is SidecarLoadFailed && SidecarV2.isDefaultDocument(s.document),
+            editsUnread: unread(s),
           ),
     ];
   }

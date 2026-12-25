@@ -1,5 +1,6 @@
 // 缺了东西的不导出：存过的编辑读不出来的、用到的 LUT 找不到的，任务失败并说明，不留下一张缺了编辑的图
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -81,12 +82,13 @@ void main() {
       await c.read(shotsNotifierProvider.notifier).addFiles([good, broken]);
     });
 
-    void selectBoth() {
+    void select(Iterable<String> paths) {
       final selection = c.read(exportSelectionNotifierProvider.notifier);
       selection.toggleMode();
-      selection.selectAll([good, broken]);
+      selection.selectAll(paths);
     }
 
+    var batch = 0;
     Future<Map<String, ExportJob>> run() async {
       final config = ExportConfig(
         format: ExportFormat.jpeg,
@@ -95,7 +97,7 @@ void main() {
         outputDir: out.path,
         writeExif: false,
       );
-      c.read(exportQueueProvider.notifier).enqueue(ExportTask.toJobs(c.read(exportTasksProvider), config, batchId: 1));
+      c.read(exportQueueProvider.notifier).enqueue(ExportTask.toJobs(c.read(exportTasksProvider), config, batchId: ++batch));
       while (c.read(exportQueueProvider).any((j) => !j.isFinished)) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
@@ -103,23 +105,77 @@ void main() {
     }
 
     test('多选：这个任务失败、有说明、没有输出文件，别的照常', () async {
-      selectBoth();
+      select([good, broken]);
       final jobs = await run();
       expect(jobs['good.jpg']!.status, ExportJobStatus.done);
       expect(jobs['broken.jpg']!.status, ExportJobStatus.failed);
       expect(jobs['broken.jpg']!.error, '这张照片存过的编辑读不出来，没有导出');
-      expect(jobs['broken.jpg']!.editsUnreadable, isTrue, reason: '状态改过几次，记号还在');
+      expect(jobs['broken.jpg']!.editsUnread, isTrue, reason: '状态改过几次，记号还在');
       expect(written(), ['good.jpg']);
     });
 
     test('多选，内存里又改过的：照内存里的导出', () async {
       c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(broken)!);
       c.read(documentProvider.notifier).apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 0.5)));
-      selectBoth();
+      select([good, broken]);
       final jobs = await run();
       expect(jobs['broken.jpg']!.status, ExportJobStatus.done);
       expect(jobs['broken.jpg']!.document!.develop.exposure, 0.5);
       expect(written(), ['broken.jpg', 'good.jpg']);
+    });
+
+    /// 编辑文件里曝光加两档的照片，在单独一个文件夹里
+    (String, Directory) brighter(String name) {
+      final folder = Directory(p.join(dir.path, 'card'))..createSync();
+      final path = p.join(folder.path, name);
+      File(photo(name)).renameSync(path);
+      File(SidecarService.sidecarPath(path)).writeAsStringSync('{"version": 1, "params": {"exposure": 2.0}}');
+      return (path, folder);
+    }
+
+    int red(String name) => img.decodeJpg(File(p.join(out.path, name)).readAsBytesSync())!.getPixel(4, 4).r.toInt();
+
+    test('读的时候盘不在、现在接回来了：再读一次，有编辑的带着编辑，没有的照常', () async {
+      final (edited, folder) = brighter('edited.jpg');
+      final plain = p.join(folder.path, 'plain.jpg');
+      File(photo('plain.jpg')).renameSync(plain);
+      final autosave = c.read(sidecarEnabledProvider.notifier);
+      await autosave.set(false);
+      await c.read(shotsNotifierProvider.notifier).addFiles([edited, plain]);
+      final away = folder.renameSync(p.join(dir.path, 'away'));
+      await autosave.set(true);
+      await c.read(sidecarSyncProvider.notifier).settle();
+      expect(c.read(sidecarSyncProvider)[plain], isA<SidecarLoadFailed>());
+
+      select([edited, plain]);
+      expect((await run()).values.map((j) => j.status), everyElement(ExportJobStatus.failed), reason: '盘还没接回来');
+      away.renameSync(folder.path);
+      await run();
+      expect(written(), ['edited.jpg', 'plain.jpg']);
+      expect(red('plain.jpg'), closeTo(90, 4));
+      expect(red('edited.jpg'), greaterThan(140));
+    });
+
+    test('打开自动保存、还没读到这一张：导出时自己读', () async {
+      final (edited, _) = brighter('edited.jpg');
+      final slow = photo('slow.jpg');
+      File(SidecarService.sidecarPath(slow)).writeAsStringSync('{"version": 1, "params": {}}');
+      final autosave = c.read(sidecarEnabledProvider.notifier);
+      await autosave.set(false);
+      await c.read(shotsNotifierProvider.notifier).addFiles([slow, edited]);
+      final hold = Completer<void>();
+      SourceProbe.debugOverride = (path) async {
+        if (path == slow) await hold.future;
+        return _grid;
+      };
+      await autosave.set(true);
+      await pumpEventQueue();
+      expect(c.read(sidecarSyncProvider)[edited], isA<SidecarNotLoaded>());
+
+      select([edited]);
+      await run();
+      expect(red('edited.jpg'), greaterThan(140));
+      hold.complete();
     });
 
     test('只导出当前这一张：看到什么就导出什么', () async {

@@ -1,11 +1,14 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/document/document.dart';
 import '../../core/models/export_errors.dart';
 import '../../core/models/export_job.dart';
+import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../render/export/exporter.dart';
 import '../../services/app/app_settings.dart';
 import '../../services/app/user_error.dart';
+import '../../services/image/source_probe.dart';
 import '../../services/notifications/export_notification_service.dart';
 import '../providers.dart';
 
@@ -153,6 +156,17 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     }
   }
 
+  /// 应用没有读到的编辑，自己读一次：可能盘接回来了。只管这一次导出，照片的状态不变
+  static Future<EditDocument?> _readEdits(String path) async {
+    final source = await SourceProbe.of(path);
+    final read = source == null ? null : await SidecarV2Io.read(path, source: source);
+    return switch (read) {
+      SidecarV2Loaded(:final file) => file.document,
+      SidecarV2Absent() => null,
+      SidecarV2Failed() || null => throw const ExportEditsUnreadableException(),
+    };
+  }
+
   Future<void> _runJob(ExportJob job) async {
     // job 已被 _claimNext 标记为 running
 
@@ -170,7 +184,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     final cfg = job.config;
 
     try {
-      if (job.editsUnreadable) throw const ExportEditsUnreadableException();
+      final document = job.editsUnread ? await _readEdits(job.inputPath) : job.document;
       final file = await Exporter.exportDocument(
         inputPath: job.inputPath,
         outputDir: cfg.outputDir,
@@ -178,7 +192,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         seq: job.seq,
         format: cfg.format,
         shaders: shaders,
-        document: job.document,
+        document: document,
         jpegQuality: cfg.jpegQuality,
         writeExif: cfg.writeExif,
         onProgress: (f, s) => _patch(job.id, progress: f, stage: s),
