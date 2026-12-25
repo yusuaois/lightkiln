@@ -102,6 +102,10 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
   String? _dir;
   static const _spKey = 'e4pix_deleted_presets';
   static const _namespace = 'presets';
+  static const _assetPrefix = 'assets/presets/';
+
+  /// 自带的预设的名字：照打包的清单，不看目录里的文件是不是我们放的
+  Set<String> _bundled = const {};
 
   /// 2.10.1 和更早的版本放下的自带预设（那时不记放下过什么）：文件名 → sha256，换行按 LF 算。
   /// 内容还是这样的就是没有人改过，升级时换成现在自带的
@@ -134,13 +138,14 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     final deleted = await _loadDeleted();
     await AssetsInit.releaseIfNeeded(
       namespace: _namespace,
-      assetPrefix: 'assets/presets/',
+      assetPrefix: _assetPrefix,
       fileExtension: '.xmp',
       targetDirPath: dir,
       owner: AssetsOwner.user,
       deletedBasenames: deleted,
       releasedBeforeRecords: _releasedBeforeRecords,
     );
+    _bundled = await AssetsInit.bundledBasenames(assetPrefix: _assetPrefix, fileExtension: '.xmp');
     return _load(dir);
   }
 
@@ -155,7 +160,8 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     ...await _loadFromDir(dir),
   ];
 
-  /// 从用户目录加载 .xmp
+  /// 从用户目录加载 .xmp：自己的在前，自带的在后，各自按名字排。
+  /// 改了名的自带预设算自己的；用同名换掉的还算自带的
   Future<List<Preset>> _loadFromDir(String dir) async {
     final presets = <Preset>[];
     final entries = Directory(dir).listSync().whereType<File>();
@@ -168,7 +174,10 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
         presets.add(Preset(id: id, name: id, params: params));
       } catch (_) {}
     }
-    presets.sort((a, b) => a.id.compareTo(b.id));
+    presets.sort((a, b) {
+      final bundled = _bundled.contains(a.id);
+      return bundled == _bundled.contains(b.id) ? a.id.compareTo(b.id) : (bundled ? 1 : -1);
+    });
     return presets;
   }
 

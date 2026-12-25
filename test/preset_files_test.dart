@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/core/models/v1_document_interop.dart';
+import 'package:e4pix/render/thumbnail_renderer.dart';
 import 'package:e4pix/services/app/assets_init.dart';
 import 'package:e4pix/services/export/xmp_export.dart';
 import 'package:e4pix/services/export/xmp_import.dart';
@@ -64,6 +65,12 @@ class _ShownDocument extends DocumentNotifier {
   );
 }
 
+/// 不听换图、换 shader（真的那个在容器释放时还要读自己的状态）
+class _Thumbnails extends ThumbnailRenderer {
+  @override
+  ThumbnailRenderState build() => const ThumbnailRenderState();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
@@ -96,7 +103,10 @@ void main() {
       buildSignature: '',
     );
     final container = ProviderContainer(
-      overrides: [if (shown != null) documentProvider.overrideWith(() => shown)],
+      overrides: [
+        thumbnailRendererProvider.overrideWith(_Thumbnails.new),
+        if (shown != null) documentProvider.overrideWith(() => shown),
+      ],
     );
     addTearDown(container.dispose);
     await container.read(presetNotifierProvider.future);
@@ -308,6 +318,56 @@ void main() {
       write('Gone Changed', _xmp('1'));
       await launch('C');
       expect(read('Gone Changed'), _xmp('1'));
+    });
+  });
+
+  group('次序：', () {
+    /// 列表里的名字，照列表的次序，不含「原图」
+    List<String> ordered(ProviderContainer c) =>
+        [for (final preset in c.read(presetNotifierProvider).requireValue) preset.id].skip(1).toList();
+
+    test('「原图」、自己的、自带的，各自按名字；改了名的算自己的，用同名换掉的还算自带的', () async {
+      final builtin = (await shipped()).keys.toList()..sort();
+      write('Zebra', _xmp('+0.50'));
+      write('A Look', _xmp('+0.50'));
+      final (notifier, container) = await launch('A');
+      expect(container.read(presetNotifierProvider).requireValue.first.id, 'origin');
+      expect(ordered(container), ['A Look', 'Zebra', ...builtin]);
+
+      await notifier.saveCurrentAs('My Look');
+      await notifier.rename('Clean Portrait', 'Portrait 2');
+      await notifier.saveCurrentAs('Bright Food', replace: true);
+      final expected = ['A Look', 'My Look', 'Portrait 2', 'Zebra', ...builtin.where((n) => n != 'Clean Portrait')];
+      expect(ordered(container), expected);
+
+      final (_, reopened) = await launch('A');
+      expect(ordered(reopened), expected);
+    });
+
+    testWidgets('网格和横条的次序一样', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(6000, 3000);
+      addTearDown(tester.view.reset);
+      write('Zebra', _xmp('+0.50'));
+      final (_, container) = (await tester.runAsync(() => launch('A')))!;
+      final expected = container.read(presetNotifierProvider).requireValue.map((preset) => preset.name).toList();
+
+      for (final list in [const PresetBar(), const PresetGrid()]) {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(home: Scaffold(body: list)),
+          ),
+        );
+        await tester.pump();
+        final shown = [
+          for (final text in tester.widgetList<Text>(find.byType(Text)))
+            if (expected.contains(text.data)) text.data,
+        ];
+        expect(shown, expected, reason: '${list.runtimeType}');
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
     });
   });
 

@@ -57,11 +57,7 @@ class AssetsInit {
 
     await Directory(targetDirPath).create(recursive: true);
 
-    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
-    final assets = {
-      for (final key in manifest.listAssets())
-        if (key.startsWith(assetPrefix) && key.endsWith(fileExtension)) p.basename(key): key,
-    };
+    final assets = await _bundled(assetPrefix, fileExtension);
     switch (owner) {
       case AssetsOwner.app:
         await _releaseOwn(assets, targetDirPath, fileExtension);
@@ -76,6 +72,20 @@ class AssetsInit {
     await onReleased?.call(prefs);
     await prefs.setString(versionKey, currentVersion);
     return ReleaseResult.released;
+  }
+
+  /// 打包的清单里 [assetPrefix] 下的文件名（不带扩展名）
+  static Future<Set<String>> bundledBasenames({required String assetPrefix, required String fileExtension}) async => {
+    for (final filename in (await _bundled(assetPrefix, fileExtension)).keys) p.basenameWithoutExtension(filename),
+  };
+
+  /// 文件名 → 资源的键
+  static Future<Map<String, String>> _bundled(String assetPrefix, String fileExtension) async {
+    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+    return {
+      for (final key in manifest.listAssets())
+        if (key.startsWith(assetPrefix) && key.endsWith(fileExtension)) p.basename(key): key,
+    };
   }
 
   /// 用户删掉或者改名了 [filename]：去掉它的记录，升级时不再当成我们放的
