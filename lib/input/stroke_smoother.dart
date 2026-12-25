@@ -40,6 +40,8 @@ final class StrokeSmoother {
   double _tipPressure = 1;
   Offset _pointer = Offset.zero;
   double _pointerPressure = 1;
+
+  /// 事件到过的最晚时刻
   Duration _time = Duration.zero;
   bool _started = false;
 
@@ -61,10 +63,10 @@ final class StrokeSmoother {
     _started = true;
   }
 
-  /// 指针到了 [position]：笔尖跟过去一段。时间倒退的按没有过时间算
+  /// 指针到了 [position]：笔尖跟过去一段。时间倒退的按没有过时间算，后面的从到过的最晚时刻算起
   void follow(Offset position, Duration timeStamp, double pressure) {
     final dtMs = math.max(0, (timeStamp - _time).inMicroseconds) / 1000;
-    _time = timeStamp;
+    if (timeStamp > _time) _time = timeStamp;
     _pointer = position;
     _pointerPressure = pressure;
     final d = position - _tip;

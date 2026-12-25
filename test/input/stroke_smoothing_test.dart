@@ -264,6 +264,29 @@ void main() {
       }
     });
 
+    test('时间倒退的事件按没有过时间算；它后面那个从到过的最晚时刻算起', () {
+      const at = [Offset(100, 100), Offset(103, 100), Offset(106, 101), Offset(108, 103), Offset(111, 104), Offset(113, 104)];
+      List<Offset> tips(List<int> ms) {
+        final f = StrokeSmoother(strength: 0.5, zoom: 1)..start(at[0], Duration(milliseconds: ms[0]), 1);
+        return [
+          for (var i = 1; i < at.length; i++)
+            () {
+              f.follow(at[i], Duration(milliseconds: ms[i]), 1);
+              return f.tip;
+            }(),
+        ];
+      }
+
+      const back = [0, 8, 16, 24, 19, 32];
+      expect(tips(back), tips(const [0, 8, 16, 24, 24, 32]));
+
+      final s = _sampler(0.5);
+      for (final (i, p) in at.indexed) {
+        s.add(_event(i == 0, p, back[i]));
+      }
+      expect(s.toStrokePoints().dt, [0, 8, 8, 8, 0, 8]);
+    });
+
     test('点一下、位置不动：压力和不平滑时一样', () {
       final s = _sampler(1), plain = _sampler(0);
       for (final (i, q) in const [0.03, 0.1, 0.22, 0.35, 0.35, 0.3, 0.12, 0.0].indexed) {
