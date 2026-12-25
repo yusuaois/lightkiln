@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:image/image.dart' as img_pkg;
 import '../../native/raw_bridge.dart';
 
@@ -17,11 +19,18 @@ void writeExifToImage(img_pkg.Image image, RawMetadata m) {
   ifd0[0x0131] = img_pkg.IfdValueAscii('e4pix');
 
   // ── EXIF 子 IFD ──
+  // 导出的像素都是 sRGB
+  exifIfd[0xA001] = img_pkg.IfdValueShort(1);
   if (m.iso > 0) {
-    exifIfd[0x8827] = img_pkg.IfdValueShort(m.iso);
+    // 这一格只有 16 位：超过的写满它，真的数写进「推荐曝光指数」（0x8832），0x8830 说明是哪一种
+    exifIfd[0x8827] = img_pkg.IfdValueShort(math.min(m.iso, 0xFFFF));
+    if (m.iso > 0xFFFF) {
+      exifIfd[0x8830] = img_pkg.IfdValueShort(2);
+      exifIfd[0x8832] = img_pkg.IfdValueLong(m.iso);
+    }
   }
   if (m.shutter > 0) {
-    if (m.shutter >= 1.0) {
+    if (m.shutterInSeconds) {
       exifIfd[0x829A] = img_pkg.IfdValueRational(
         (m.shutter * 1000).round(),
         1000,

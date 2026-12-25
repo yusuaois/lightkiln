@@ -169,8 +169,16 @@ class ImageLoader {
       String lens = '';
       DateTime? ts;
 
-      final isoVal = exifIfd[0x8827]; // ISOSpeedRatings
-      if (isoVal != null) iso = isoVal.toInt();
+      iso = exifIfd[0x8827]?.toInt() ?? 0; // PhotographicSensitivity
+      if (iso == 0 || iso == 0xFFFF) {
+        // 没有，或者 16 位写满了：真的数在 RecommendedExposureIndex、ISOSpeed、StandardOutputSensitivity 里的一格
+        for (final tag in const [0x8832, 0x8833, 0x8831]) {
+          final value = exifIfd[tag]?.toInt() ?? 0;
+          if (value <= 0) continue;
+          iso = value;
+          break;
+        }
+      }
       final expVal = exifIfd[0x829A]; // ExposureTime
       if (expVal != null) shutter = expVal.toDouble();
       final fnumVal = exifIfd[0x829D]; // FNumber

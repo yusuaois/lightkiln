@@ -179,8 +179,16 @@ class RawMetadata {
 
   String get shutterDisplay {
     if (shutter <= 0) return '—';
-    if (shutter >= 1) return '${shutter.toStringAsFixed(1)}s';
+    if (shutterInSeconds) return '${shutter.toStringAsFixed(1)}s';
     return '1/${(1 / shutter).round()}';
+  }
+
+  /// 快门写成小数的秒，不写成几分之一：一秒以上的，和相机上 0.3、0.4、0.6、0.8 秒这几档，它们离整的几分之一差得远
+  bool get shutterInSeconds {
+    if (shutter >= 1) return true;
+    if (shutter <= 0.26) return false;
+    final parts = 1 / shutter, whole = parts.round();
+    return whole == 1 || (parts / whole - 1).abs() > 0.02;
   }
 
   @override
