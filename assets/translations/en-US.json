@@ -39,6 +39,7 @@
   "stopCameraTether": "Stop Tethering",
   "cameraModelUnknown": "Camera",
   "cameraConnected": "{} connected (Click to disconnect)",
+  "photoShrunk": "This photo is too large to open at full size. It was opened at {}, and exports will be that size too.",
   "tetherFailed": "Unable to monitor: {}",
   "tetherPermissionDenied": "Android requires \"All files access\" permission to monitor other apps' photos.",
   "tetherFolderNotExist": "Folder does not exist: {}",

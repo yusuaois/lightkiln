@@ -518,6 +518,10 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       if (prevPath != null && nextPath != null && prevPath != nextPath) {
         exitCurrentTool(ref);
       }
+      final image = next.value;
+      if (image?.shrunkFrom != null && !identical(image, prev?.value)) {
+        _snack(tr('photoShrunk', args: ['${image!.width} × ${image.height}']));
+      }
     });
   }
 

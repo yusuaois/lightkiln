@@ -550,10 +550,22 @@ void main() {
       Exporter.debugBlockEdge = 4096;
       final (ref, rw, rh) = await reference();
       Exporter.debugBlockEdge = null;
-      GpuLimits.debugMaxTextureSize = 300;
-      final f = await export('small_limit', ExportFormat.png);
-      final j = await export('small_limit', ExportFormat.jpeg);
-      GpuLimits.debugMaxTextureSize = null;
+      // 源图解出来之后才调小：照片自己比上限大时，解码就把它缩小了
+      Future<File> limited(ExportFormat format) async {
+        final file = await export(
+          'small_limit',
+          format,
+          onProgress: (v, _) {
+            if (v > 0.05) GpuLimits.debugMaxTextureSize = 300;
+          },
+        );
+        GpuLimits.debugMaxTextureSize = null;
+        return file;
+      }
+
+      final f = await limited(ExportFormat.png);
+      expect(Exporter.debugLastBlocks, greaterThan(3));
+      final j = await limited(ExportFormat.jpeg);
       expect(math.max(rw, rh), greaterThan(300));
       final codec = await ui.instantiateImageCodec(f.readAsBytesSync());
       final out = (await codec.getNextFrame()).image;

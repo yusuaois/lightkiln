@@ -39,6 +39,7 @@
   "stopCameraTether": "停止联机",
   "cameraModelUnknown": "相机",
   "cameraConnected": "{} 已联机（点击断开）",
+  "photoShrunk": "这张照片太大，已缩小到 {} 打开，导出也是这个尺寸",
   "tetherFailed": "无法监控: {}",
   "tetherPermissionDenied": "Android 端需要\"所有文件访问权限\"才能监听其他 App 的照片。",
   "tetherFolderNotExist": "文件夹不存在: {}",

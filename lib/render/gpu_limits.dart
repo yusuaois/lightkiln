@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -49,6 +50,21 @@ abstract final class GpuLimits {
   static void check(int width, int height) {
     final max = maxTextureSize ?? _candidates.first;
     if (width > max || height > max) throw TextureTooLarge(width, height, maxTextureSize);
+  }
+
+  /// [width]×[height] 按比例缩到一张纹理放得下；放得下的原样返回。
+  /// 解码照片用：不自己缩的话，Android 的引擎把两条边各自压到上限，照片会变形
+  static Future<(int, int)> fitted(int width, int height) async {
+    if (maxTextureSize == null && math.max(width, height) <= _candidates.last) return (width, height);
+    return fit(width, height, maxTextureSize ?? await probe());
+  }
+
+  /// [width]×[height] 按比例缩到长边不超过 [max]；不超过的原样返回
+  static (int, int) fit(int width, int height, int max) {
+    final long = math.max(width, height);
+    if (long <= max) return (width, height);
+    int scaled(int v) => math.max(1, (v * max / long).round());
+    return (scaled(width), scaled(height));
   }
 
   /// 需要一张超过 4096 的渲染目标之前调用：先保证探测过，再检查

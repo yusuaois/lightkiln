@@ -78,6 +78,9 @@ class DecodedImageState {
   /// RAW：现在这份像素是哪种去马赛克的结果（`Demosaic.ppg` 先到，`Demosaic.ahd` 在后台解完替换）；标准图为 null
   final String? demosaic;
 
+  /// 标准图比一张纹理放得下的还大、缩小了打开的：文件里原来的宽高。从解码缓存取回来的不再带着它
+  final (int, int)? shrunkFrom;
+
   const DecodedImageState({
     required this.path,
     required this.uiImage,
@@ -90,6 +93,7 @@ class DecodedImageState {
     this.isPreliminary = false,
     this.pixels,
     this.demosaic,
+    this.shrunkFrom,
   });
 
   /// 可以渲染全尺寸了：标准图一直可以；RAW 要等全尺寸的像素
@@ -514,7 +518,8 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
 
   Future<DecodedImageState?> _buildStandard(String path, int gen) async {
     final sw = Stopwatch()..start();
-    final (image, meta) = await ImageLoader.decodeFull(path);
+    (int, int)? shrunkFrom;
+    final (image, meta) = await ImageLoader.decodeFull(path, onShrunk: (w, h) => shrunkFrom = (w, h));
     sw.stop();
     if (gen != _generation) {
       _scheduleDispose(image);
@@ -542,6 +547,7 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
       decodeTime: sw.elapsed,
       convertTime: Duration.zero,
       isPreliminary: false,
+      shrunkFrom: shrunkFrom,
     );
   }
 }

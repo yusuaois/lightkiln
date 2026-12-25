@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/constants/raw_formats.dart';
 import '../../core/geometry/source_info.dart';
 import '../../native/raw_bridge.dart';
+import '../../render/gpu_limits.dart';
 import 'image_loader.dart';
 
 /// 不解码像素就拿到一张图的规范空间网格（S0，§3.1.2）：读 v1 sidecar 时迁移要用它
@@ -15,7 +16,7 @@ import 'image_loader.dart';
 /// - RAW：`e4pix_read_metadata`（阶段 5a 补上的 S0，按 flip 交换后的非 half-size 输出尺寸）。
 ///   文档记录的解码器是导出用的 AHD；预览用 PPG，网格相同（S4），几何不受影响
 /// - 标准图：`ImageDescriptor.encoded` 的宽高（与 `instantiateImageCodec` 解出的网格相同，
-///   S4 ①）；读不出时（Android 上的 TIFF）完整解码一次
+///   S4 ①；太大的和解码时一样缩小）；读不出时（Android 上的 TIFF）完整解码一次
 ///
 /// 结果按路径缓存（同一会话里文件不会换成另一张图）。读不出时返回 null
 abstract final class SourceProbe {
@@ -71,8 +72,7 @@ abstract final class SourceProbe {
     try {
       final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
       final d = await ui.ImageDescriptor.encoded(buf);
-      w = d.width;
-      h = d.height;
+      (w, h) = await GpuLimits.fitted(d.width, d.height);
       d.dispose();
       buf.dispose();
       // Android 上 TIFF 由 package:image 解码（ImageLoader），Flutter 自己的描述符不可信

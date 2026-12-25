@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img_pkg;
 
 import '../../native/raw_bridge.dart';
+import '../../render/gpu_limits.dart';
 import '../debug/debug_log_service.dart';
 
 /// 图片加载：RAW LibRaw，标准图片 Flutter 原生解码
@@ -30,15 +32,18 @@ class ImageLoader {
   /// 全分辨率解码为 8-bit sRGB ui.Image
   /// 返回 (image, metadata)：JPG 读 EXIF，PNG / 失败用 emptyMetadata；metadata 的 S0 是解码出的
   /// 图像尺寸（标准图的规范空间就是 `ui.instantiateImageCodec` 的结果，见 [decodeBytes]）。
-  /// EXIF 解析在 Isolate 中执行，避免主线程阻塞
-  static Future<(ui.Image, RawMetadata)> decodeFull(String path) async {
+  /// EXIF 解析在 Isolate 中执行，避免主线程阻塞。[onShrunk] 见 [decodeBytes]
+  static Future<(ui.Image, RawMetadata)> decodeFull(
+    String path, {
+    void Function(int width, int height)? onShrunk,
+  }) async {
     final bytes = await File(path).readAsBytes();
     final logPath = DebugLogService.instance.logFilePath;
     final metaFuture = Isolate.run(() {
       DebugLogService.setupIsolateLogging(logFilePath: logPath);
       return readExif(bytes);
     });
-    final image = await decodeBytes(bytes);
+    final image = await decodeBytes(bytes, onShrunk: onShrunk);
     final meta = await metaFuture ?? emptyMetadata;
     return (image, meta.withS0(image.width, image.height));
   }
@@ -58,28 +63,53 @@ class ImageLoader {
   /// TIFF：Flutter 在 Android 上没有 TIFF 解码器（S4：`Invalid image data`），在 Windows
   /// 上能解、不应用 EXIF 方向。Android 上 TIFF 直接用 package:image 解码；其他平台
   /// Flutter 解不了时也回退到它。package:image 解 TIFF 同样不应用方向，所以两条路径
-  /// 得到同一个像素网格（S4 ①：标准图的规范空间是 Flutter 解出的网格，不按 EXIF 摆正）
+  /// 得到同一个像素网格（S4 ①：标准图的规范空间是 Flutter 解出的网格，不按 EXIF 摆正）。
+  ///
+  /// 没有给 [targetWidth]、照片又比一张纹理放得下的还大时，按比例缩小（[GpuLimits.fitted]），
+  /// 并用原来的宽高调一次 [onShrunk]
   static Future<ui.Image> decodeBytes(
     Uint8List bytes, {
     int? targetWidth,
+    void Function(int width, int height)? onShrunk,
   }) async {
     final tiff = isTiff(bytes);
     if (tiff && defaultTargetPlatform == TargetPlatform.android) {
-      return _decodeTiff(bytes, targetWidth: targetWidth);
+      return _decodeTiff(bytes, targetWidth: targetWidth, onShrunk: onShrunk);
     }
     try {
-      final codec = await ui.instantiateImageCodec(
-        bytes,
-        targetWidth: targetWidth,
-        allowUpscaling: false,
-      );
-      final frame = await codec.getNextFrame();
-      codec.dispose();
-      return frame.image;
+      return await _decodeWithEngine(bytes, targetWidth: targetWidth, onShrunk: onShrunk);
     } catch (e) {
       if (!tiff) rethrow;
       debugPrint('[ImageLoader] Flutter 解不了这个 TIFF，改用 package:image：$e');
-      return _decodeTiff(bytes, targetWidth: targetWidth);
+      return _decodeTiff(bytes, targetWidth: targetWidth, onShrunk: onShrunk);
+    }
+  }
+
+  static Future<ui.Image> _decodeWithEngine(
+    Uint8List bytes, {
+    int? targetWidth,
+    void Function(int width, int height)? onShrunk,
+  }) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    ui.ImageDescriptor? descriptor;
+    try {
+      final d = descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final ui.Codec codec;
+      if (targetWidth != null) {
+        codec = await d.instantiateCodec(targetWidth: math.min(targetWidth, d.width));
+      } else {
+        final (w, h) = await GpuLimits.fitted(d.width, d.height);
+        if (w != d.width || h != d.height) onShrunk?.call(d.width, d.height);
+        codec = await d.instantiateCodec(targetWidth: w, targetHeight: h);
+      }
+      try {
+        return (await codec.getNextFrame()).image;
+      } finally {
+        codec.dispose();
+      }
+    } finally {
+      descriptor?.dispose();
+      buffer.dispose();
     }
   }
 
@@ -100,15 +130,18 @@ class ImageLoader {
   static int debugTiffFallbackCount = 0;
 
   /// package:image 解 TIFF（后台 isolate）：只取第一页，转成 8 位 RGBA，不应用 EXIF 方向。
-  /// 有 [targetWidth] 且比原图窄时按面积平均缩小（不放大）
+  /// 有 [targetWidth] 且比原图窄时按面积平均缩小（不放大）；没有给它时，比纹理放得下的还大才缩
   static Future<ui.Image> _decodeTiff(
     Uint8List bytes, {
     int? targetWidth,
+    void Function(int width, int height)? onShrunk,
   }) async {
     debugTiffFallbackCount++;
-    final (rgba, w, h) = await Isolate.run(
-      () => _tiffToRgba(bytes, targetWidth),
+    final maxEdge = targetWidth != null ? null : GpuLimits.maxTextureSize ?? await GpuLimits.probe();
+    final (rgba, w, h, shrunkFrom) = await Isolate.run(
+      () => _tiffToRgba(bytes, targetWidth, maxEdge),
     );
+    if (shrunkFrom case (final width, final height)?) onShrunk?.call(width, height);
     final buffer = await ui.ImmutableBuffer.fromUint8List(rgba);
     final descriptor = ui.ImageDescriptor.raw(
       buffer,
@@ -127,12 +160,19 @@ class ImageLoader {
     }
   }
 
-  static (Uint8List, int, int) _tiffToRgba(Uint8List bytes, int? targetWidth) {
+  /// 第四项：长边超过 [maxEdge]、缩小了的，原来的宽高
+  static (Uint8List, int, int, (int, int)?) _tiffToRgba(Uint8List bytes, int? targetWidth, int? maxEdge) {
     final decoded = img_pkg.decodeTiff(bytes, frame: 0);
     if (decoded == null) {
       throw const FormatException('Invalid image data (TIFF)');
     }
     var image = decoded.convert(format: img_pkg.Format.uint8, numChannels: 4);
+    (int, int)? shrunkFrom;
+    if (maxEdge != null && math.max(image.width, image.height) > maxEdge) {
+      final (w, h) = GpuLimits.fit(image.width, image.height, maxEdge);
+      shrunkFrom = (image.width, image.height);
+      image = img_pkg.copyResize(image, width: w, height: h, interpolation: img_pkg.Interpolation.average);
+    }
     if (targetWidth != null && targetWidth > 0 && targetWidth < image.width) {
       image = img_pkg.copyResize(
         image,
@@ -141,7 +181,7 @@ class ImageLoader {
       );
     }
     final rgba = image.getBytes(order: img_pkg.ChannelOrder.rgba);
-    return (rgba, image.width, image.height);
+    return (rgba, image.width, image.height, shrunkFrom);
   }
 
   /// 从 JPG 的 EXIF 读 metadata（失败/无 EXIF 返回 null）。
