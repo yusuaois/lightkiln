@@ -151,7 +151,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       // 递增渲染代数，通知 overlay / 超清 / 性能脚本「这一帧已经出来了」
       ref.read(renderedPreviewGenerationProvider.notifier).increment();
 
-      // 首次渲染后按节点类型后台预热（内容不重要，只需一张纹理作 sampler）
+      // 首次渲染后趁空闲按节点类型预热（内容不重要，只需一张纹理作 sampler）
       if (!_hasWarmedUp) {
         _hasWarmedUp = true;
         _runWarmup(result.image);
@@ -215,7 +215,14 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       clone.dispose();
       return;
     }
-    runWarmupChain(tasks, clone, isMounted: () => mounted);
+    unawaited(
+      runWarmupChain(
+        tasks,
+        clone,
+        isMounted: () => mounted,
+        idle: () => ref.read(renderSchedulerProvider).idleFor(RenderScheduler.kIdleBeforePrefetch),
+      ),
+    );
   }
 
   @override

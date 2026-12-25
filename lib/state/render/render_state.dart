@@ -34,7 +34,7 @@ final renderCacheProvider = Provider<TileCache>((ref) {
 });
 
 /// 启动时预加载所有 shader 文件到内存（CPU 侧），不执行 GPU PSO 创建
-/// GPU 预热由 [MultiPassPreview] 在首次渲染后按节点类型逐帧触发
+/// GPU 预热在第一张图出来之后趁空闲做（[runWarmupChain]）
 /// 应在 [E4pixApp.build] 中尽早 watch
 final shaderWarmupProvider = FutureProvider<void>((ref) async {
   await ref.watch(shaderRegistryProvider.future);

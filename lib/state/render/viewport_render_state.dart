@@ -388,7 +388,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   @visibleForTesting
   static int? debugFinestLod;
 
-  /// 测试用：第一帧之后不做着色器预热（它靠真的帧一步一步走，没有帧的测试里走不完）
+  /// 测试用：第一帧之后不做着色器预热（它在后台等空闲，测试结束时可能还没做完）
   @visibleForTesting
   static bool debugWarmup = true;
 
@@ -1654,7 +1654,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       // 递增渲染代数，通知 overlay / 性能脚本「这一帧已经出来了」
       ref.read(renderedPreviewGenerationProvider.notifier).increment();
 
-      // 首次渲染后按节点类型后台预热（内容不重要，只需一张纹理作 sampler）
+      // 首次渲染后趁空闲按节点类型预热（内容不重要，只需一张纹理作 sampler）
       if (!_warmedUp && debugWarmup) {
         _warmedUp = true;
         _runWarmup(shaders, result.image);
@@ -1759,7 +1759,14 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       clone.dispose();
       return;
     }
-    runWarmupChain(tasks, clone, isMounted: () => !_disposed);
+    unawaited(
+      runWarmupChain(
+        tasks,
+        clone,
+        isMounted: () => !_disposed,
+        idle: () => _scheduler.idleFor(RenderScheduler.kIdleBeforePrefetch),
+      ),
+    );
   }
 
 

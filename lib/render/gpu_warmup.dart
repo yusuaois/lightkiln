@@ -158,7 +158,7 @@ List<(String, Future<void> Function())> buildWarmupTasks({
               outputLod: 0,
             ),
           );
-          r.dispose();
+          await _settled(r);
         },
       ),
     // 蒙版显示：`mask_compose.frag` 只在把蒙版画成图时用（6i 起出效果时蒙版在 local_apply 里折叠）
@@ -175,73 +175,65 @@ List<(String, Future<void> Function())> buildWarmupTasks({
             outputLod: 0,
           ),
         );
-        r.dispose();
+        await _settled(r);
       },
     ),
   ];
+}
+
+/// 等栅格线程把这一份做完（着色器在那里编译）：小的 pass 不逐个等，执行器返回时它们可能还排着
+Future<void> _settled(DocRenderResult r) async {
+  try {
+    await settlePass(r.image);
+  } finally {
+    r.dispose();
+  }
 }
 
 /// Session 级守卫——整个 app 生命周期内只预热一次
 bool _warmupDone = false;
 bool _warmupRunning = false;
 
-/// 递归 addPostFrameCallback 链——每帧执行一个任务，与 UI 光栅化错开
-/// [devClone] 在链完成或提前终止时由内部 dispose
-void runWarmupChain(
+/// 测试：当作还没有预热过
+@visibleForTesting
+void debugResetWarmup() => _warmupDone = _warmupRunning = false;
+
+/// 还没空下来时，隔多久再问一次
+const Duration _kWarmupPoll = Duration(milliseconds: 40);
+
+/// 一份一份预热：每一份等 [idle]（没有人在画、在拖，画面也都出来了）才做，栅格线程做完了才看下一份。
+///
+/// **自己往下走，不靠帧推着**：排在「下一帧之后」做的话，画面静止之后没有帧，剩下的几份会留到用户动手的头几帧里，
+/// 而一份在 Windows 上要编译几百毫秒的着色器，那几帧就停住那么久。
+///
+/// [sample] 做完、提前停下时在这里释放
+Future<void> runWarmupChain(
   List<(String, Future<void> Function())> tasks,
-  ui.Image devClone, {
+  ui.Image sample, {
   required bool Function() isMounted,
-  void Function()? onComplete,
-}) {
+  required bool Function() idle,
+}) async {
   if (_warmupDone || _warmupRunning) {
-    devClone.dispose();
-    onComplete?.call();
+    sample.dispose();
     return;
   }
   _warmupRunning = true;
-  _step(tasks, 0, devClone, isMounted: isMounted, onComplete: onComplete);
-}
-
-void _step(
-  List<(String, Future<void> Function())> tasks,
-  int index,
-  ui.Image devClone, {
-  required bool Function() isMounted,
-  void Function()? onComplete,
-}) {
-  if (!isMounted()) {
-    devClone.dispose();
+  try {
+    for (final (i, (name, task)) in tasks.indexed) {
+      while (isMounted() && !idle()) {
+        await Future<void>.delayed(_kWarmupPoll);
+      }
+      if (!isMounted()) return;
+      debugPrint('[Warmup] $name (${i + 1}/${tasks.length})');
+      try {
+        await task();
+      } catch (e) {
+        debugPrint('[Warmup] $name failed: $e');
+      }
+    }
+    _warmupDone = true;
+  } finally {
+    sample.dispose();
     _warmupRunning = false;
-    onComplete?.call();
-    return;
   }
-  WidgetsBinding.instance.addPostFrameCallback((_) async {
-    if (!isMounted()) {
-      devClone.dispose();
-      _warmupRunning = false;
-      onComplete?.call();
-      return;
-    }
-    if (index >= tasks.length) {
-      devClone.dispose();
-      _warmupDone = true;
-      _warmupRunning = false;
-      onComplete?.call();
-      return;
-    }
-    final (name, task) = tasks[index];
-    try {
-      debugPrint('[Warmup] $name (${index + 1}/${tasks.length})');
-      await task();
-    } catch (e) {
-      debugPrint('[Warmup] $name failed: $e');
-    }
-    _step(
-      tasks,
-      index + 1,
-      devClone,
-      isMounted: isMounted,
-      onComplete: onComplete,
-    );
-  });
 }
