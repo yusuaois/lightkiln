@@ -13,7 +13,6 @@ class HdrIsolateParams {
   final List<Uint8List> images;
   final int width;
   final int height;
-  final int levels;
   final bool align;
   final SendPort? progressPort;
   final String? logFilePath;
@@ -22,7 +21,6 @@ class HdrIsolateParams {
     required this.images,
     required this.width,
     required this.height,
-    this.levels = 5,
     this.align = true,
     this.progressPort,
     this.logFilePath,
@@ -102,7 +100,6 @@ Future<void> hdrFuseIsolate(HdrIsolateParams p) async {
       images,
       w,
       h,
-      levels: p.levels,
       onProgress: (progress) {
         // 融合从 fusionStart 到 kProgressFusionEnd
         p.progressPort?.send(

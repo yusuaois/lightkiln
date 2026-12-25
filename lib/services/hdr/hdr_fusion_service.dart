@@ -18,11 +18,21 @@ class HdrFusionService {
   static const double _exposureSigma = 0.2;
   static const double _exposureSigmaSq2 = _exposureSigma * _exposureSigma * 2;
 
+  /// 金字塔的层数：一直减半到短边不到 16 为止（两千四百万像素的 10 层）。
+  ///
+  /// 停得早的话，最粗一层还分得出细节，几张在那里各取各的，平滑的天空里就有一团一团像烟一样的花纹
+  static int levelsFor(int w, int h) {
+    var levels = 1;
+    for (var side = math.min(w, h); side >= 16; side = (side + 1) ~/ 2) {
+      levels++;
+    }
+    return levels;
+  }
+
   /// 曝光融合
   ///
   /// [images] RGBA 像素列表，所有图片尺寸必须一致
   /// [w], [h] 图片宽高
-  /// [levels] 金字塔层数（默认 5）
   /// [onProgress] 进度回调 0.0~1.0
   ///
   /// 返回融合后的 RGBA 像素
@@ -30,7 +40,6 @@ class HdrFusionService {
     List<Uint8List> images,
     int w,
     int h, {
-    int levels = 5,
     void Function(double)? onProgress,
   }) {
     final n = images.length;
@@ -38,6 +47,7 @@ class HdrFusionService {
     if (n == 1) return images[0];
 
     final pixelCount = w * h;
+    final levels = levelsFor(w, h);
 
     // 计算每张图的权重图（单通道），占总进度 0%~40%
     final weights = <Float32List>[];
@@ -46,6 +56,8 @@ class HdrFusionService {
       onProgress?.call(0.4 * (i + 1) / n);
     }
     _normalizeWeights(weights, pixelCount);
+    // 权重的高斯金字塔三个通道共用
+    final weightPyramids = [for (final weight in weights) _buildGaussianPyramid(weight, w, h, levels)];
 
     // 按 RGB 通道独立融合，占总进度 40%~90%
     final result = Uint8List(pixelCount * 4);
@@ -61,7 +73,7 @@ class HdrFusionService {
       }
 
       // 拉普拉斯金字塔融合
-      final fused = _fuseChannel(channelData, weights, w, h, levels);
+      final fused = _fuseChannel(channelData, weightPyramids, w, h, levels);
 
       // 写回结果
       for (int i = 0; i < pixelCount; i++) {
@@ -83,7 +95,7 @@ class HdrFusionService {
   /// 单通道融合：拉普拉斯金字塔混合
   static Float32List _fuseChannel(
     List<Float32List> channelData,
-    List<Float32List> weights,
+    List<List<Float32List>> gaussPyramids,
     int w,
     int h,
     int levels,
@@ -94,12 +106,6 @@ class HdrFusionService {
     final lapPyramids = <List<Float32List>>[];
     for (final data in channelData) {
       lapPyramids.add(_buildLaplacianPyramid(data, w, h, levels));
-    }
-
-    // 构建每张权重图的高斯金字塔
-    final gaussPyramids = <List<Float32List>>[];
-    for (final weight in weights) {
-      gaussPyramids.add(_buildGaussianPyramid(weight, w, h, levels));
     }
 
     // 金字塔融合

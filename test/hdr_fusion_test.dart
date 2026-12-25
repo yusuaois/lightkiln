@@ -1,0 +1,258 @@
+// HDR 的融合：平滑的地方不出花纹；对齐、裁、融合从线程的入口走一遍，和没有动过的一组比
+
+import 'dart:async';
+import 'dart:isolate';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/services/hdr/hdr_fusion_service.dart';
+import 'package:e4pix/services/hdr/hdr_isolate.dart';
+import 'package:e4pix/services/hdr/image_warper.dart';
+
+import 'helpers/hdr_scenes.dart';
+
+/// 走一遍线程的入口（就在这个 isolate 里），回它发出来的结果。[unaligned]：它停下来问的时候说有几张没能对齐，没有问是 0
+Future<({HdrFusionResult result, int unaligned})> _merge(List<Uint8List> images, int w, int h) async {
+  final port = ReceivePort();
+  // 它会把列表里的换成对好的；真的开线程时拿到的也是拷过去的一份
+  unawaited(hdrFuseIsolate(HdrIsolateParams(sendPort: port.sendPort, images: [...images], width: w, height: h)));
+  var unaligned = 0;
+  await for (final message in port) {
+    if (message is HdrUnaligned) {
+      unaligned = message.count;
+      message.goOn.send(null);
+      continue;
+    }
+    expect(message, isA<HdrFusionResult>());
+    return (result: message as HdrFusionResult, unaligned: unaligned);
+  }
+  throw StateError('no result');
+}
+
+typedef _Layer = ({List<double> data, int w, int h});
+
+/// 照定义直写的融合：双精度，每一层都留着整张。只求对，不管快慢和内存
+Uint8List _plainFuse(List<Uint8List> images, int w, int h) {
+  _Layer layer(int w, int h, double Function(int x, int y) at) => (
+    data: [
+      for (var y = 0; y < h; y++)
+        for (var x = 0; x < w; x++) at(x, y),
+    ],
+    w: w,
+    h: h,
+  );
+
+  // 5×5 的高斯核隔一个取一个，画面外的不算
+  _Layer down(_Layer s) => layer((s.w + 1) ~/ 2, (s.h + 1) ~/ 2, (x, y) {
+    const tap = [1, 4, 6, 4, 1];
+    var sum = 0.0, weight = 0.0;
+    for (var yy = math.max(0, 2 * y - 2); yy <= math.min(s.h - 1, 2 * y + 2); yy++) {
+      for (var xx = math.max(0, 2 * x - 2); xx <= math.min(s.w - 1, 2 * x + 2); xx++) {
+        final k = tap[yy - 2 * y + 2] * tap[xx - 2 * x + 2];
+        sum += k * s.data[yy * s.w + xx];
+        weight += k;
+      }
+    }
+    return sum / weight;
+  });
+  // 双线性放大到 w×h：单数的在两个中间
+  _Layer up(_Layer s, int w, int h) => layer(w, h, (x, y) {
+    double at(int x, int y) => s.data[math.min(y, s.h - 1) * s.w + math.min(x, s.w - 1)];
+    return (at(x ~/ 2, y ~/ 2) + at((x + 1) ~/ 2, y ~/ 2) + at(x ~/ 2, (y + 1) ~/ 2) + at((x + 1) ~/ 2, (y + 1) ~/ 2)) /
+        4;
+  });
+  List<_Layer> gaussian(_Layer s) {
+    final out = [s];
+    while (out.length < HdrFusionService.levelsFor(w, h)) {
+      out.add(down(out.last));
+    }
+    return out;
+  }
+
+  // 权重：对比度 × 饱和度 × 曝光良好度，几张加起来是 1
+  double weightAt(Uint8List rgba, int x, int y) {
+    double luma(int x, int y) {
+      final p = (y * w + x) * 4;
+      return 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2];
+    }
+
+    final contrast = [
+      for (final (dx, dy) in const [(-1, 0), (1, 0), (0, -1), (0, 1)])
+        if (x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h) luma(x, y) - luma(x + dx, y + dy),
+    ].reduce((a, b) => a + b).abs();
+    final rgb = [for (var ch = 0; ch < 3; ch++) rgba[(y * w + x) * 4 + ch] / 255];
+    final mean = (rgb[0] + rgb[1] + rgb[2]) / 3;
+    final saturation = math.sqrt([for (final v in rgb) (v - mean) * (v - mean)].reduce((a, b) => a + b) / 3);
+    final exposed = [for (final v in rgb) math.exp(-math.pow(v - 1 / 2, 2) / 0.08)].reduce((a, b) => a * b);
+    return (contrast + 1e-6) * (saturation + 1e-6) * (exposed + 1e-6);
+  }
+
+  final weights = [for (final rgba in images) layer(w, h, (x, y) => weightAt(rgba, x, y))];
+  for (var i = 0; i < w * h; i++) {
+    final sum = [for (final weight in weights) weight.data[i]].reduce((a, b) => a + b);
+    for (final weight in weights) {
+      weight.data[i] /= sum;
+    }
+  }
+  final weightPyramids = [for (final weight in weights) gaussian(weight)];
+
+  final out = Uint8List(w * h * 4)..fillRange(0, w * h * 4, 255);
+  for (var ch = 0; ch < 3; ch++) {
+    final pyramids = [for (final rgba in images) gaussian(layer(w, h, (x, y) => rgba[(y * w + x) * 4 + ch] / 255))];
+    _Layer? fused;
+    for (var l = pyramids.first.length - 1; l >= 0; l--) {
+      final (data: _, w: lw, h: lh) = pyramids.first[l];
+      final detail = [
+        for (final pyramid in pyramids)
+          (pyramid[l].data, l + 1 < pyramid.length ? up(pyramid[l + 1], lw, lh).data : null),
+      ];
+      final below = fused == null ? null : up(fused, lw, lh).data;
+      fused = layer(lw, lh, (x, y) {
+        final i = y * lw + x;
+        var sum = below?[i] ?? 0;
+        for (final (n, (data, coarse)) in detail.indexed) {
+          sum += weightPyramids[n][l].data[i] * (data[i] - (coarse?[i] ?? 0));
+        }
+        return sum;
+      });
+    }
+    for (var i = 0; i < w * h; i++) {
+      out[i * 4 + ch] = (fused!.data[i].clamp(0, 1) * 255).round();
+    }
+  }
+  return out;
+}
+
+/// 三个颜色通道的平均差（级）
+double _difference(Uint8List a, Uint8List b) {
+  expect(a.length, b.length);
+  var sum = 0;
+  for (var i = 0; i < a.length; i++) {
+    sum += (a[i] - b[i]).abs();
+  }
+  return sum / (a.length * 3 / 4);
+}
+
+void main() {
+  test('层数：一直减半到短边不到 16', () {
+    for (final (w, h, levels) in [
+      (6048, 4032, 10),
+      (9504, 6336, 10),
+      (1600, 1200, 8),
+      (1200, 800, 7),
+      (20000, 300, 6),
+      (64, 48, 3),
+      (16, 9, 1),
+      (7, 5, 1),
+    ]) {
+      expect(HdrFusionService.levelsFor(w, h), levels, reason: '$w×$h');
+      expect(HdrFusionService.levelsFor(h, w), levels, reason: '$h×$w');
+    }
+  });
+
+  test('和照定义直写的一样', () {
+    // 单双数的宽高、各种层数都有
+    for (final (w, h) in [(64, 48), (97, 61), (130, 33), (17, 90), (9, 7), (5, 40)]) {
+      final images = [
+        for (final gain in [1.0, 0.45, 2.2]) tinted(texture(w, h, gain: gain)),
+      ];
+      final fused = HdrFusionService.fuse(images, w, h), plain = _plainFuse(images, w, h);
+      var off = 0;
+      for (var i = 0; i < plain.length; i++) {
+        // 单精度的舍入：正好在两级中间的可能差一级
+        expect(fused[i], closeTo(plain[i], 1), reason: '$w×$h，$i');
+        if (fused[i] != plain[i]) off++;
+      }
+      expect(off, lessThanOrEqualTo(2), reason: '$w×$h');
+    }
+  });
+
+  test('平滑的天空融合出来还是平滑的', () {
+    const w = 1600, h = 1200;
+    final fused = HdrFusionService.fuse(
+      [
+        for (final stops in [-3.0, 0.0, 3.0]) sky(w, h, stops),
+      ],
+      w,
+      h,
+    );
+    expect(ripple(fused, w, h), lessThan(8));
+  });
+
+  group('从头到尾', () {
+    const w = 1200, h = 800;
+    const gains = [1.0, 0.45, 2.2];
+
+    test('手持的一组：和没有动过的几乎一样，四边没有暗边', () async {
+      // 这两个转法裁出来的边都落在两个像素中间，差零点一二个像素不会多裁少裁一行
+      final turns = [identity3, cameraTurn(w, h, 24, 0.38, -0.3, 0.4), cameraTurn(w, h, 24, -0.5, 0.28, -0.6)];
+      final (:result, :unaligned) = await _merge(
+        [for (final (i, turn) in turns.indexed) tinted(texture(w, h, toScene: inverse(turn), gain: gains[i]))],
+        w,
+        h,
+      );
+      expect(unaligned, 0);
+      final region = ImageWarper.validRegion([for (final turn in turns.skip(1)) inverse(turn)], w, h)!;
+      expect(region, (x: 17, y: 9, width: 1173, height: 779));
+      expect((result.width, result.height), (region.width, region.height));
+
+      // 参考图是第一张：没有动过的一组，裁同一块再融合
+      final expected = HdrFusionService.fuse(
+        [for (final gain in gains) ImageWarper.crop(tinted(texture(w, h, gain: gain)), w, region)],
+        region.width,
+        region.height,
+      );
+      expect(_difference(result.rgba, expected), lessThan(1));
+
+      double meanOf(int x0, int y0, int x1, int y1) {
+        var sum = 0;
+        for (var y = y0; y < y1; y++) {
+          for (var x = x0; x < x1; x++) {
+            sum += result.rgba[(y * result.width + x) * 4 + 1];
+          }
+        }
+        return sum / ((x1 - x0) * (y1 - y0));
+      }
+
+      // 每条边上的一行和它里面一点的平均亮度：没有一条是暗的
+      final (rw, rh) = (result.width, result.height);
+      for (final (edge, inside) in [
+        ((0, 0, rw, 1), (0, 3, rw, 9)),
+        ((0, rh - 1, rw, rh), (0, rh - 9, rw, rh - 3)),
+        ((0, 0, 1, rh), (3, 0, 9, rh)),
+        ((rw - 1, 0, rw, rh), (rw - 9, 0, rw - 3, rh)),
+      ]) {
+        expect(
+          meanOf(edge.$1, edge.$2, edge.$3, edge.$4),
+          closeTo(meanOf(inside.$1, inside.$2, inside.$3, inside.$4), 6),
+        );
+      }
+    });
+
+    test('三脚架拍的一组，各有一点噪声：不重新取样、不裁，和直接融合一个字节不差', () async {
+      final random = math.Random(3);
+      final images = [
+        for (final gain in gains)
+          tinted(
+            Uint8List.fromList([for (final v in texture(w, h, gain: gain)) (v + random.nextInt(3) - 1).clamp(0, 255)]),
+          ),
+      ];
+      final (:result, :unaligned) = await _merge(images, w, h);
+      expect((result.width, result.height, unaligned), (w, h, 0));
+      expect(result.rgba, HdrFusionService.fuse(images, w, h));
+    });
+
+    test('有一张对不上：先问；继续了，照它原样融合', () async {
+      final images = [
+        tinted(texture(320, 240)),
+        tinted(texture(320, 240, toScene: translation(5000, 9000), gain: 0.45)),
+        tinted(texture(320, 240, gain: 2.2)),
+      ];
+      final (:result, :unaligned) = await _merge(images, 320, 240);
+      expect((result.width, result.height, unaligned), (320, 240, 1));
+      expect(result.rgba, HdrFusionService.fuse(images, 320, 240));
+    });
+  });
+}
