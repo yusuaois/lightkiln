@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
 
@@ -22,9 +23,18 @@ class _Viewport extends FakeViewport {
   void detachBase() {}
 }
 
+/// 选中的项里原来就有的一笔（没有可擦的时候擦除不收）
+final _old = Stroke(
+  id: const NodeId('s_old'),
+  points: StrokePoints.fromVecs(const [Vec2(100, 100), Vec2(300, 100)]),
+  radius: 40,
+  hardness: 0.5,
+  flow: 1,
+);
+
 LocalAdjustment _item({LocalEffect? effect}) => LocalAdjustment(
   id: _local,
-  components: const [BrushComponent(id: NodeId('c_a'))],
+  components: [BrushComponent(id: const NodeId('c_a'), strokes: [_old])],
   effect: effect ?? ParamsEffect(LocalParamValues(const {'exposure': 1})),
 );
 
@@ -48,9 +58,11 @@ void main() {
 
   FakeViewport viewport(DevelopHarness h) => FakeViewport.of(h.c);
   DocumentState doc(DevelopHarness h) => h.c.read(documentProvider);
+  /// 画上去的（不算 [_old]）
   List<StrokeMode> modes(DevelopHarness h, [NodeId id = _local]) => [
     for (final b in doc(h).doc!.localById(id)!.components.whereType<BrushComponent>())
-      for (final s in b.strokes) s.mode,
+      for (final s in b.strokes)
+        if (s.id != _old.id) s.mode,
   ];
 
   /// 鼠标画一笔；[midway]：画到一半时做的事
@@ -221,6 +233,39 @@ void main() {
       expect(h.c.read(historyPanelProvider).brushSource, isNotNull);
       await expectNothing(h, locals: 1);
     });
+  });
+
+  group('在选中的项上，要落的画笔组件里一笔都没有：擦除什么都不做', () {
+    const empty = BrushComponent(id: NodeId('c_a'));
+    const gradient = LinearGradientComponent(id: NodeId('c_g'), start: Vec2(100, 100), end: Vec2(900, 100));
+    final painted = BrushComponent(id: const NodeId('c_b'), strokes: [_old]);
+    for (final (name, components, selected, erases) in [
+      ('空的画笔组件', <MaskComponent>[empty], null, false),
+      ('一个组件都没有', <MaskComponent>[], null, false),
+      ('选中的画笔组件是空的，别的有笔画', <MaskComponent>[empty, painted], 'c_a', false),
+      ('选中的是渐变，落到有笔画的画笔组件', <MaskComponent>[painted, gradient], 'c_g', true),
+    ]) {
+      testWidgets('$name：${erases ? '照常擦除' : '不收'}', (tester) async {
+        final h = await open(tester, DevelopTool.local, locals: [_item().copyWith(components: components)], selected: _local);
+        h.c.read(selectedComponentIdProvider.notifier).set(selected == null ? null : NodeId(selected));
+        await h.settle();
+        final before = doc(h), live = viewport(h).strokes.length;
+        await down(h);
+        await paint(h);
+        await up(h);
+        if (erases) {
+          expect(modes(h), [StrokeMode.erase]);
+        } else {
+          expect(doc(h).doc, before.doc);
+          expect((doc(h).history.length, doc(h).index), (before.history.length, before.index));
+          expect(viewport(h).strokes.length, live, reason: '没有笔迹');
+        }
+        expect(h.c.read(renderSchedulerProvider).interacting, isFalse);
+        await paint(h);
+        expect(modes(h).last, StrokeMode.paint, reason: '涂抹照常');
+        await h.finish();
+      });
+    }
   });
 
   testWidgets('光标上的减号：不动鼠标，按下 Alt 就出来，松开就没；这一笔画着时跟着这一笔', (tester) async {

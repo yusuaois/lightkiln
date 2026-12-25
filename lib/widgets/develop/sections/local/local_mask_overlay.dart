@@ -635,8 +635,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     _noSourceAt = intent == null ? e.localPosition : null;
     if (intent == null) return;
     final brush = ref.read(brushSettingsProvider), erase = _erases(brush);
-    // 要新建一项的擦除：新的一项里没有可擦的，不收
-    if (erase && intent.placement.selectsLocal) return;
+    // 没有可擦的擦除不收：要新建一项，或者要落的画笔组件里一笔都没有
+    if (erase && !_canErase(intent.placement)) return;
     _strokeZoom = ref.read(zoomScaleProvider);
     _stroke = StrokeInputSampler(
       toCanonical: (d) => _toC(chain, d),
@@ -688,6 +688,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     _cursorScreen = null;
     if (had) _viewport.liveCancel();
     if (mounted) setState(() {});
+  }
+
+  bool _canErase(BrushStrokePlacement p) {
+    final local = p.local;
+    return !p.selectsLocal && local != null && LocalAdjustmentActions(ref).canErase(local);
   }
 
   bool _onPicture(Offset at) => (Offset.zero & widget.imageDisplaySize).contains(at);

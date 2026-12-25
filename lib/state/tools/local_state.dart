@@ -267,6 +267,18 @@ class LocalAdjustmentActions {
   void addStroke(NodeId id, Stroke stroke, {EdgeRefine? refine}) =>
       commitStroke(placementFor(id, refine: refine), stroke);
 
+  /// 往 [l] 里画的一笔落到哪个画笔组件：选中的（[selected]）那个，它不是画笔时最后一个；没有画笔组件时为 null
+  static BrushComponent? _brushTarget(LocalAdjustment l, NodeId? selected) {
+    final sel = selected == null ? null : l.componentById(selected);
+    return sel is BrushComponent ? sel : l.components.whereType<BrushComponent>().lastOrNull;
+  }
+
+  /// 现在往 [id] 里画的一笔擦除有没有可擦的：它要落的画笔组件里有笔画
+  bool canErase(NodeId id) {
+    final local = _read(documentProvider).doc?.localById(id);
+    return local != null && (_brushTarget(local, _read(selectedComponentIdProvider))?.strokes.isNotEmpty ?? false);
+  }
+
   /// 现在往 [id] 里画一笔会落在哪里（[addStroke] 的规则），作为一个放法
   BrushStrokePlacement placementFor(NodeId id, {EdgeRefine? refine}) {
     final selected = _read(selectedComponentIdProvider);
@@ -277,22 +289,10 @@ class LocalAdjustmentActions {
       labelKeys: const ['brush'],
       key: ('local', id, selected, refine),
       apply: (d, stroke) => d.updateLocal(id, (l) {
-        BrushComponent? target;
-        final sel = selected == null ? null : l.componentById(selected);
-        if (sel is BrushComponent) {
-          target = sel;
-        } else {
-          for (final c in l.components.reversed) {
-            if (c is BrushComponent) {
-              target = c;
-              break;
-            }
-          }
-        }
-        if (target == null) {
+        final t = _brushTarget(l, selected);
+        if (t == null) {
           return l.addComponent(BrushComponent(id: fresh, strokes: [stroke], refine: refine));
         }
-        final t = target;
         return l.updateComponent(t.id, (_) {
           final next = t.copyWith(strokes: [...t.strokes, stroke]);
           // 边缘感知（阶段 7 才渲染）：打开时写进组件，关掉时不去掉已有的
