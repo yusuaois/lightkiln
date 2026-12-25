@@ -55,9 +55,11 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   // 依赖未就绪时的暂存请求
   final _pendingLuts = <String, LutEntry>{};
 
-  // 预设批量防抖
+  // 预设批量防抖；一批排成队，一张接一张画
   final _presetDebouncer = Debouncer();
-  final _pendingPresets = <String, _PresetRequest>{};
+  final _pendingPresets = <String, DevelopParams>{};
+  final _presetQueue = <_PresetTask>[];
+  bool _presetRunning = false;
 
   // 新管线的执行器，随 shader 注册表重建。LUT / 预设的色卡各是一份派生文档，只画一次，不进缓存
   DocRenderExecutor? _executor;
@@ -117,6 +119,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       _executor = null;
       _fullExecutor = null;
       _fullQueue.clear();
+      _presetQueue.clear();
     });
     return const ThumbnailRenderState();
   }
@@ -155,14 +158,14 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   }
 
   /// 预设缩略图：只渲染全局调色（预设是 v1 形状的全局参数，见 [swatchDocument]），首帧防抖批量触发
-  void request(String id, AdjustmentParams params, {int w = 80, int h = 56}) {
+  void request(String id, AdjustmentParams params) {
     final key = 'preset:$id';
     if (_disposed ||
         state.thumbs.containsKey(key) ||
         state.rendering.contains(key)) {
       return;
     }
-    _pendingPresets[key] = _PresetRequest(develop: params.toDevelop(), w: w, h: h);
+    _pendingPresets[key] = params.toDevelop();
     _presetDebouncer.run(const Duration(milliseconds: 100), () {
       _renderPresetBatch(Map.of(_pendingPresets));
     });
@@ -269,52 +272,50 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
 
   // 预设渲染
 
-  void _renderPresetBatch(Map<String, _PresetRequest> batch) {
+  void _renderPresetBatch(Map<String, DevelopParams> batch) {
     final image = ref.read(imageNotifierProvider).value;
     final shaders = ref.read(shaderRegistryProvider).value;
     if (_disposed || image == null || shaders == null) return;
-    final gen = ++_gen;
     final sourceKey = _sourceKey(image.uiImage);
-    final keys = batch.keys.toList();
-    state = state.copyWith(rendering: {...state.rendering, ...keys});
-    _pendingPresets.removeWhere((k, _) => keys.contains(k));
+    state = state.copyWith(rendering: {...state.rendering, ...batch.keys});
+    _pendingPresets.removeWhere((k, _) => batch.containsKey(k));
+    _presetQueue.addAll([
+      for (final MapEntry(:key, :value) in batch.entries) _PresetTask(key, value, image.uiImage, shaders, sourceKey),
+    ]);
+    _pumpPresets();
+  }
 
-    for (final entry in batch.entries) {
-      _renderPreset(
-        entry.key,
-        entry.value.develop,
-        image.uiImage,
-        shaders,
-        gen,
-        sourceKey,
-      );
+  /// 预设缩略图排队，一张接一张画，每张之前让出一帧：换照片时整批重画，一次全发出去会和预览抢 GPU。
+  /// 换照片时队列清空，正在画的那一张丢掉
+  Future<void> _pumpPresets() async {
+    if (_presetRunning) return;
+    _presetRunning = true;
+    try {
+      while (_presetQueue.isNotEmpty && !_disposed) {
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+        if (_disposed || _presetQueue.isEmpty) break;
+        await _renderPreset(_presetQueue.removeAt(0));
+      }
+    } finally {
+      _presetRunning = false;
     }
   }
 
-  Future<void> _renderPreset(
-    String key,
-    DevelopParams develop,
-    ui.Image source,
-    ShaderRegistry shaders,
-    int gen,
-    int sourceKey,
-  ) async {
-    await Future.delayed(const Duration(milliseconds: 16));
-    if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
-      state = state.copyWith(rendering: {...state.rendering}..remove(key));
-      return;
-    }
-    final safe = source.clone();
+  Future<void> _renderPreset(_PresetTask t) async {
+    bool stale() => _disposed || t.sourceKey != _lastSourceKey;
+    if (stale()) return;
+    final safe = t.source.clone();
     try {
-      final result = await _renderSwatch(shaders, safe, develop);
-      if (_disposed || gen != _gen || sourceKey != _lastSourceKey) {
+      final result = await _renderSwatch(t.shaders, safe, t.develop);
+      if (stale()) {
         result?.dispose();
-        return;
+      } else if (result != null) {
+        _commit(t.key, result);
       }
-      if (result != null) _commit(key, result);
     } catch (_) {
     } finally {
-      state = state.copyWith(rendering: {...state.rendering}..remove(key));
+      // 过时的不碰状态：换照片时已经整个清掉，同一个键可能又排上了
+      if (!stale()) state = state.copyWith(rendering: {...state.rendering}..remove(t.key));
       safe.dispose();
     }
   }
@@ -388,8 +389,8 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
 
   // LUT / 预设缩略图
 
-  /// 「这个风格在这张图上什么样」：只保留全局调色（develop），去掉 LUT B、曲线、几何、
-  /// 局部调整、修饰、降噪和锐化，与以前只跑 develop pass 的结果相同。
+  /// 「这个风格在这张图上什么样」：只保留全局调色（develop），去掉 LUT B、几何、局部调整、修饰、
+  /// 降噪和锐化（这么小看不出）。预设的（没有 [lutNameA]）带着它的曲线，LUT 的不带。
   /// 渲染这份派生文档的完整渲染图（只剩 develop）
   static EditDocument swatchDocument(
     SourceInfo source,
@@ -402,7 +403,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       lutIntensityA: lutNameA.isEmpty ? 0.0 : 1.0,
       lutNameB: '',
       lutIntensityB: 0.0,
-      curves: RgbCurves.identity,
+      curves: lutNameA.isEmpty ? develop.curves : RgbCurves.identity,
       sharpenAmount: 0,
       denoiseLuma: 0,
       denoiseColor: 0,
@@ -474,6 +475,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     _pendingLuts.clear();
     _presetDebouncer.cancel();
     _pendingPresets.clear();
+    _presetQueue.clear();
 
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (_disposed) return;
@@ -524,13 +526,11 @@ class _LutTask {
   });
 }
 
-class _PresetRequest {
+class _PresetTask {
+  final String key;
   final DevelopParams develop;
-  final int w;
-  final int h;
-  const _PresetRequest({
-    required this.develop,
-    required this.w,
-    required this.h,
-  });
+  final ui.Image source;
+  final ShaderRegistry shaders;
+  final int sourceKey;
+  const _PresetTask(this.key, this.develop, this.source, this.shaders, this.sourceKey);
 }
