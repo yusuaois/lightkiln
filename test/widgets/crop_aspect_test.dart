@@ -1,0 +1,40 @@
+// 裁剪里选比例：只换框，转过的、翻转的、拉直的都留着；框在画面上真的是那个比例
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/models/crop_params.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/develop_harness.dart';
+
+void main() {
+  for (final before in const [
+    CropParams(orientation: 1, straighten: 3, flipH: true, x: 0.1, width: 0.5),
+    CropParams(orientation: 3, flipV: true),
+    CropParams(orientation: 2, straighten: -10),
+    CropParams.identity,
+  ]) {
+    testWidgets('转 ${before.orientation * 90}°，拉直 ${before.straighten}°', (tester) async {
+      // 和 harness 里那张图（8 × 6）同一个宽高比
+      const source = SourceInfo(800, 600);
+      final h = await DevelopHarness.pump(tester, source: source);
+      h.c.read(cropDraftProvider.notifier).reset(before);
+      h.c.read(cropEditModeProvider.notifier).set(true);
+      await h.settle();
+      for (final (label, aspect) in const [('1:1', 1.0), ('3:2', 1.5), ('16:9', 16 / 9)]) {
+        await tester.ensureVisible(find.text(label));
+        await tester.tap(find.text(label));
+        await tester.pump();
+        final after = h.c.read(cropDraftProvider);
+        expect(
+          (after.orientation, after.straighten, after.flipH, after.flipV),
+          (before.orientation, before.straighten, before.flipH, before.flipV),
+          reason: label,
+        );
+        expect(after.outAspectFor(800, 600), closeTo(aspect, 0.01), reason: label);
+        expect(after.width == 1 || after.height == 1, isTrue, reason: '框尽量大');
+        expect((after.x + after.width / 2, after.y + after.height / 2), (0.5, 0.5), reason: '框在正中');
+      }
+      await h.settle();
+    });
+  }
+}

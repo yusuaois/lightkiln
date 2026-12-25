@@ -301,7 +301,11 @@ class _AspectChip extends ConsumerWidget {
     if (targetAspect == null) return;
     if (imageWidth <= 0 || imageHeight <= 0) return;
 
-    final imgAspect = imageWidth / imageHeight;
+    final draft = ref.read(cropDraftProvider);
+    // 裁剪框画在转过 90° 之后的画面上
+    final imgAspect = draft.orientationSwapsAxes
+        ? imageHeight / imageWidth
+        : imageWidth / imageHeight;
     double w, h;
     if (targetAspect! >= imgAspect) {
       w = 1.0;
@@ -313,7 +317,7 @@ class _AspectChip extends ConsumerWidget {
     ref
         .read(cropDraftProvider.notifier)
         .update(
-          CropParams(x: 0.5 - w / 2, y: 0.5 - h / 2, width: w, height: h),
+          draft.copyWith(x: 0.5 - w / 2, y: 0.5 - h / 2, width: w, height: h),
         );
   }
 }
