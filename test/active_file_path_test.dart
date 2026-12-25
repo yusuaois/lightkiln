@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/services/image/source_probe.dart';
+import 'package:e4pix/render/cache/lut_texture_cache.dart';
 import 'package:e4pix/state/providers.dart';
 
 import 'helpers/temp_dir.dart';
@@ -22,7 +23,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late ProviderContainer c;
   late Completer<void> gate;
-  late String slow, plain;
+  late String slow, plain, lutName;
 
   /// [slow] 用了一个 LUT，要等 [gate] 才读得到；[plain] 没有用
   setUp(() async {
@@ -31,6 +32,7 @@ void main() {
     SourceProbe.debugOverride = (_) async => _grid;
     addTearDown(() => SourceProbe.debugOverride = null);
     final lut = await TestLut.create();
+    lutName = lut.name;
     final support = (await getApplicationSupportDirectory()).path;
     gate = Completer<void>();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -93,7 +95,11 @@ void main() {
     c.read(selectShotProvider)(shots.shotByPath(slow)!);
     c.read(selectShotProvider)(shots.shotByPath(plain)!);
     gate.complete();
-    await pumpEventQueue(times: 50);
+    // 前一张的 LUT 读完了，切到它的那一次才走得完
+    while (LutTextureCache.instance.peek(lutName) == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    await pumpEventQueue();
     expect(shown(), plain);
     expect(c.read(documentProvider).path, plain);
   });
