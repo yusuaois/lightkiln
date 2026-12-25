@@ -14,6 +14,7 @@ import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
 import 'package:e4pix/screens/keybinding_settings_screen.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/translations.dart';
@@ -75,6 +76,56 @@ void main() {
   String size(DevelopHarness h) => formatBrushSize(brush(h).radius);
   RetouchBrush retouch(DevelopHarness h, RetouchToolKind k) => h.c.read(retouchToolProvider).brushOf(k);
   String permille(DevelopHarness h, RetouchToolKind k) => (retouch(h, k).radius * 1000).toStringAsFixed(0);
+
+  testWidgets('关掉下拉菜单、弹出菜单、改名的对话框之后，按键照常有反应；按着平移键打开时放开它', (tester) async {
+    final h = await open(
+      tester,
+      DevelopTool.local,
+      locals: [
+        _brushLocal().copyWith(components: const [BrushComponent(id: NodeId('c_a')), BrushComponent(id: NodeId('c_b'))]),
+      ],
+      selected: _local,
+    );
+    final op = find.byType(DropdownButton<MaskOp>), rename = find.byIcon(Icons.edit_outlined);
+    final add = find.descendant(of: find.byType(LocalPanel), matching: find.byType(PopupMenuButton<String>));
+    final menuItem = find.byType(DropdownMenuItem<MaskOp>);
+    final items = menuItem.evaluate().length;
+    for (final (name, opener, isOpen, close) in [
+      ('下拉菜单，选一项', op, () => menuItem.evaluate().length > items, () => tester.tap(menuItem.last)),
+      ('下拉菜单，Esc', op, () => menuItem.evaluate().length > items, () => press(h, LogicalKeyboardKey.escape)),
+      ('弹出菜单，点别处', add, () => find.byType(PopupMenuItem<String>).evaluate().isNotEmpty, () => tester.tapAt(const Offset(4, 4))),
+      ('改名，确定', rename, () => find.byType(AlertDialog).evaluate().isNotEmpty, () => tester.tap(find.byType(TextButton).last)),
+      ('改名，Esc', rename, () => find.byType(AlertDialog).evaluate().isNotEmpty, () => press(h, LogicalKeyboardKey.escape)),
+    ]) {
+      for (final space in [false, true]) {
+        final why = '$name${space ? '，按着平移键打开' : ''}';
+        if (space) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+          expect(h.c.read(previewPanHoldProvider), isTrue, reason: why);
+        }
+        await tester.ensureVisible(opener.first);
+        await tester.tap(opener.first);
+        await h.settle();
+        expect(isOpen(), isTrue, reason: why);
+        expect(h.c.read(previewPanHoldProvider), isFalse, reason: why);
+        if (space) await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+        await close();
+        await h.settle();
+        expect(isOpen(), isFalse, reason: why);
+
+        final before = size(h);
+        expect(await press(h, _larger), isTrue, reason: why);
+        expect(size(h), isNot(before), reason: why);
+        expect(await press(h, LogicalKeyboardKey.digit1, held: const [_ctrl]), isTrue, reason: why);
+        await h.settle();
+        expect(h.zoom, greaterThan(1.5), reason: why);
+        await press(h, LogicalKeyboardKey.digit0, held: const [_ctrl]);
+        await h.settle();
+        expect(h.zoom, closeTo(1, 1e-6), reason: why);
+      }
+    }
+    await h.finish();
+  });
 
   testWidgets('从最小按到最大、再按回来：每一下面板上的数字都动，两端收住', (tester) async {
     final h = await open(tester, DevelopTool.dodgeBurn);

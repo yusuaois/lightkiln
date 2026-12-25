@@ -270,30 +270,10 @@ class LocalRow extends ConsumerWidget {
   );
 
   Future<void> _rename(BuildContext context, WidgetRef ref, _RowView row) async {
-    final ctrl = TextEditingController(text: row.given.isEmpty ? row.shown : row.given);
     final newName = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(tr('rename')),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(tr('cancel')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: Text(tr('confirm')),
-          ),
-        ],
-      ),
+      builder: (_) => _RenameDialog(initial: row.given.isEmpty ? row.shown : row.given),
     );
-    ctrl.dispose();
     // 名字和界面显示的默认名相同：仍然留空（不把某种语言写进文件）
     if (newName == null || newName == row.given) return;
     final value = newName == row.shown ? '' : newName;
@@ -303,6 +283,42 @@ class LocalRow extends ConsumerWidget {
       labelKeys: const ['rename'],
     );
   }
+}
+
+/// 改名的对话框：确定时返回去掉两头空白的名字，取消时返回 null。输入框的控制器跟着对话框走：关掉时的动画里还要用它
+class _RenameDialog extends StatefulWidget {
+  const _RenameDialog({required this.initial});
+  final String initial;
+
+  @override
+  State<_RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<_RenameDialog> {
+  late final _ctrl = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _done() => Navigator.pop(context, _ctrl.text.trim());
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('rename')),
+    content: TextField(
+      controller: _ctrl,
+      autofocus: true,
+      textInputAction: TextInputAction.done,
+      onSubmitted: (_) => _done(),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('cancel'))),
+      TextButton(onPressed: _done, child: Text(tr('confirm'))),
+    ],
+  );
 }
 
 /// 面板里标签、数值的格宽：[width] 是系统字号 1 倍时的，跟着系统字号放大
