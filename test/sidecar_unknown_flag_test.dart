@@ -74,6 +74,30 @@ void main() {
     expect((await saved())['flag'], 'green');
   });
 
+  test('写失败、再写成之后还在', () async {
+    final bytes = sidecar.readAsBytesSync();
+    sidecar.deleteSync();
+    final blocked = Directory(sidecar.path)..createSync();
+    c.read(documentProvider.notifier).apply((d) => exposed(d, 0.7));
+    final sync = c.read(sidecarSyncProvider.notifier);
+    expect(await sync.flushAll(), isFalse);
+    blocked.deleteSync();
+    sidecar.writeAsBytesSync(bytes);
+    expect(await sync.flushAll(), isTrue);
+    final file = await saved();
+    expect((((file['document'] as Map)['develop'] as Map)['exposure'], file['flag']), (0.7, 'green'));
+  });
+
+  test('按比例重映射之后还在', () async {
+    const other = SourceInfo(300, 200);
+    final b = (File(p.join(dir.path, 'b.jpg'))..writeAsBytesSync([0, 1, 2, 3])).path;
+    final json = SidecarV2Codec.encodeEmbedded(SidecarV2(document: exposed(EditDocument.original(other), 0.5)));
+    final file = File(SidecarService.sidecarPath(b))..writeAsStringSync(jsonEncode({...json, 'flag': 'green'}));
+    await shots().addFiles([b]);
+    expect(await c.read(sidecarSyncProvider.notifier).remapToSource(b, _grid), isNotNull);
+    expect((jsonDecode(file.readAsStringSync()) as Map)['flag'], 'green');
+  });
+
   test('自己设了旗标就换掉；再取消是没有旗标', () async {
     shots().updateFlag(path, ShotFlag.pick);
     expect((await saved())['flag'], 'pick');

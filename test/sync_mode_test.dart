@@ -216,6 +216,58 @@ void main() {
     c.dispose();
   });
 
+  test('批量同步过的、重新读取过的，之后不再跟着变', () async {
+    final [a, b, d, e] = [photo('a.jpg'), photo('b.jpg'), photo('d.jpg'), photo('e.jpg')];
+    await shots().addFiles([a, b, d, e]);
+    edit(a, 0.5);
+    await pumpEventQueue();
+    await settle();
+    final src = EditDocument.original(_grid);
+    await shots().syncToPaths({b}, src.copyWith(develop: src.develop.copyWith(exposure: 0.3)), {SyncItem.tone});
+    await c.read(sidecarSyncProvider.notifier).reload(d);
+    edit(a, 0.6);
+    await settle();
+    expect([b, d, e].map(inMemory), [0.3, 0.5, 0.6]);
+    expect([b, d, e].map(onDisk), [0.3, 0.5, 0.6]);
+    c.dispose();
+  });
+
+  test('对不上的、源图尺寸不符的不跟着变', () async {
+    final [a, b, other] = [photo('a.jpg'), photo('b.jpg'), photo('other.jpg')];
+    // 只打过星，记的尺寸不是这张图的
+    final mismatched = SidecarV2(document: EditDocument.original(const SourceInfo(300, 200)), rating: 3);
+    sidecarOf(other).writeAsStringSync(jsonEncode(SidecarV2Codec.encodeEmbedded(mismatched)));
+    await shots().addFiles([a, b, other]);
+    edit(a, 0.5);
+    await pumpEventQueue();
+    await settle();
+    putSidecar(b, 1.0); // 别的程序改了它的编辑文件
+    final before = {for (final path in [b, other]) path: sidecarOf(path).readAsBytesSync()};
+    edit(a, 0.6);
+    await settle();
+    expect(c.read(sidecarSyncProvider)[b], isA<SidecarConflict>());
+    edit(a, 0.7);
+    await settle();
+    expect([inMemory(b), inMemory(other)], [0.6, 0.0]);
+    for (final MapEntry(key: path, value: bytes) in before.entries) {
+      expect(sidecarOf(path).readAsBytesSync(), bytes, reason: p.basename(path));
+    }
+    c.dispose();
+  });
+
+  test('自动保存关着：照样跟着变，磁盘上不写', () async {
+    await c.read(sidecarEnabledProvider.notifier).set(false);
+    final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+    await shots().addFiles([a, b]);
+    edit(a, 0.5);
+    await pumpEventQueue();
+    edit(a, 0.6);
+    await settle();
+    expect(inMemory(b), 0.6);
+    expect([sidecarOf(a).existsSync(), sidecarOf(b).existsSync()], [false, false]);
+    c.dispose();
+  });
+
   test('尺寸不同的照片，换过去的文档是它自己的网格', () async {
     grids['b.jpg'] = const SourceInfo(300, 200);
     final [a, b] = [photo('a.jpg'), photo('b.jpg')];
@@ -448,7 +500,24 @@ void main() {
       c.dispose();
     });
 
-    test('探测途中单独改过的，不再换', () async {
+    test('排在后面等着探测时被批量同步的，轮到它时不再换', () async {
+      final [a, slow, b] = [photo('a.jpg'), photo('slow.jpg'), photo('b.jpg')];
+      SourceProbe.debugOverride = (path) async {
+        if (path == slow) await probing.future;
+        return gridOf(path);
+      };
+      await shots().addFiles([a, slow, b]);
+      edit(a, 0.5);
+      final src = EditDocument.original(_grid);
+      await shots().syncToPaths({b}, src.copyWith(develop: src.develop.copyWith(exposure: 0.3)), {SyncItem.tone});
+      probing.complete();
+      await pumpEventQueue();
+      await settle();
+      expect([inMemory(slow), inMemory(b), onDisk(b)], [0.5, 0.3, 0.3]);
+      c.dispose();
+    });
+
+    test('切过去时换上、接着单独改过的，探测完不再换', () async {
       final [a, b] = [photo('a.jpg'), photo('b.jpg')];
       await shots().addFiles([a, b]);
       edit(a, 0.5);

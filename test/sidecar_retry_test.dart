@@ -343,6 +343,114 @@ void main() {
       c.dispose();
     });
 
+    testWidgets('正在重新读取的：到点的再试、进后台都不把内存里旧的那份写出去', (tester) async {
+      final [path] = await import(tester, ['a.jpg']);
+      edit(path, 0.6);
+      await tester.pump(const Duration(milliseconds: 500));
+      await until(tester, () => diskExposure(path) == 0.6, '先存过一次');
+      final sidecar = File(SidecarService.sidecarPath(path));
+      final bytes = sidecar.readAsBytesSync();
+      sidecar.deleteSync();
+      block(path);
+      edit(path, 0.7);
+      await tester.pump(const Duration(milliseconds: 500));
+      await until(tester, () => sync().debugRetryScheduled, '写失败');
+      unblock(path);
+      sidecar.writeAsBytesSync(bytes);
+
+      final probe = Completer<SourceInfo?>();
+      SourceProbe.debugClear();
+      SourceProbe.debugOverride = (_) => probe.future;
+      var reloaded = false;
+      unawaited(sync().reload(path).then((_) => reloaded = true));
+      await step(tester);
+      await tester.pump(const Duration(seconds: 2));
+      bool? flushed;
+      unawaited(sync().flushAll().then((v) => flushed = v));
+      await until(tester, () => flushed != null, '进后台的那一次');
+      expect(flushed, isTrue);
+      expect(sidecar.readAsBytesSync(), bytes);
+      expect(reloaded, isFalse);
+      probe.complete(_grid);
+      await until(tester, () => reloaded, '读完');
+      expect(shots().shotByPath(path)!.document?.develop.exposure, 0.6);
+      expect(sidecar.readAsBytesSync(), bytes);
+      c.dispose();
+    });
+
+    test('正在补读的：进后台时等它读完，磁盘上的不变', () async {
+      final path = p.join(dir.path, 'a.jpg');
+      File(path).writeAsBytesSync([0, 1, 2, 3]);
+      final sidecar = File(SidecarService.sidecarPath(path))
+        ..writeAsStringSync(jsonEncode({'version': 1, 'params': {'exposure': 0.9}, 'rating': 0, 'flag': 'none'}));
+      final bytes = sidecar.readAsBytesSync();
+      await c.read(sidecarEnabledProvider.notifier).set(false);
+      await shots().addFiles([path]);
+      final probe = Completer<SourceInfo?>();
+      SourceProbe.debugClear();
+      SourceProbe.debugOverride = (_) => probe.future;
+      await c.read(sidecarEnabledProvider.notifier).set(true);
+      final flushed = sync().flushAll();
+      await pumpEventQueue();
+      expect(sidecar.readAsBytesSync(), bytes);
+      probe.complete(_grid);
+      expect(await flushed, isTrue);
+      expect(shots().shotByPath(path)!.document?.develop.exposure, 0.9);
+      expect(sidecar.readAsBytesSync(), bytes);
+      c.dispose();
+    });
+
+    test('名额占满时：空出一个，先写当前这张', () async {
+      final paths = [for (final name in ['0', '1', '2', '3', '4', 'other', 'current']) p.join(dir.path, '$name.jpg')];
+      for (final path in paths) {
+        File(path).writeAsBytesSync([0, 1, 2, 3]);
+      }
+      await shots().addFiles(paths);
+      final busy = paths.sublist(1, 5), other = paths[5], current = paths[6];
+      c.read(selectShotProvider)(shots().shotByPath(current)!);
+      final probes = {for (final path in [...busy, other]) path: Completer<SourceInfo?>()};
+      final asked = <String>[];
+      bool? currentWritten;
+      SourceProbe.debugOverride = (path) {
+        asked.add(path);
+        if (path == other) currentWritten = onDisk(current) != null;
+        return probes[path]!.future;
+      };
+      for (final path in [...busy, other, current]) {
+        shots().updateRating(path, 3);
+      }
+      await pumpEventQueue();
+      expect(asked, busy);
+      expect(onDisk(current), isNull);
+      probes[busy.first]!.complete(_grid);
+      for (var i = 0; i < 500 && currentWritten == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(currentWritten, isTrue);
+      for (final probe in probes.values.where((probe) => !probe.isCompleted)) {
+        probe.complete(_grid);
+      }
+      await sync().settle();
+      expect(onDisk(other)?['rating'], 3);
+      c.dispose();
+    });
+
+    test('写的时候才发现对不上：这一次回 false，再叫一次回 true', () async {
+      final path = p.join(dir.path, 'a.jpg');
+      File(path).writeAsBytesSync([0, 1, 2, 3]);
+      await shots().addFiles([path]);
+      edit(path, 0.6);
+      expect(await sync().flushAll(), isTrue);
+      final sidecar = File(SidecarService.sidecarPath(path))
+        ..writeAsStringSync(jsonEncode({'version': 1, 'params': {'exposure': 0.9}, 'rating': 0, 'flag': 'none'}));
+      final bytes = sidecar.readAsBytesSync();
+      edit(path, 0.7);
+      expect(await sync().flushAll(), isFalse);
+      expect(await sync().flushAll(), isTrue);
+      expect(sidecar.readAsBytesSync(), bytes);
+      c.dispose();
+    });
+
     testWidgets('再试的时候，还在防抖的不动', (tester) async {
       final [a, b] = await import(tester, ['a.jpg', 'b.jpg']);
       block(a);

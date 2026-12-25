@@ -191,6 +191,28 @@ void main() {
       expect(read('vintage warm'), content);
     });
 
+    test('删掉的名字大小写不同也不放回来', () async {
+      final target = Directory(p.join(docs.path, 'released'))..createSync();
+      PackageInfo.setMockInitialValues(
+        appName: 'e4pix',
+        packageName: 'e4pix',
+        version: 'A',
+        buildNumber: '1',
+        buildSignature: '',
+      );
+      await AssetsInit.releaseIfNeeded(
+        namespace: 'deleted_case',
+        assetPrefix: 'assets/presets/',
+        fileExtension: '.xmp',
+        targetDirPath: target.path,
+        owner: AssetsOwner.user,
+        deletedBasenames: const {'vintage warm'},
+      );
+      final released = [for (final f in target.listSync()) p.basenameWithoutExtension(f.path)];
+      expect(released, isNotEmpty);
+      expect(released, isNot(contains('Vintage Warm')));
+    });
+
     test('用只差大小写的名字换掉自带的，再删掉，升级之后不放回来', () async {
       final (notifier, container) = await launch('A');
       await notifier.saveCurrentAs('vintage warm', replace: true);
