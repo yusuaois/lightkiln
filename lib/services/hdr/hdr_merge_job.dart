@@ -58,8 +58,9 @@ typedef HdrSource = ({Uint8List rgba, int width, int height});
 /// 开始解码 [path]。[cancel]：结果没有人要了，能早点停就早点停（怎么结束都行）
 typedef HdrDecode = ({Future<HdrSource> result, void Function() cancel}) Function(String path);
 
-/// 进行到哪里。[value]：0–1；[cancellable]：还能不能取消（开始存了就停不下来）
-typedef HdrMergeProgress = ({double value, String text, bool cancellable});
+/// 进行到哪里。[value]：0–1；[cancellable]：还能不能取消（开始存了就停不下来）；[asks]：有照片没能对齐，停下来等回答，
+/// [text] 是问的话（[HdrMergeJob.goOn] 是继续，不继续就取消）
+typedef HdrMergeProgress = ({double value, String text, bool cancellable, bool asks});
 
 /// 一次 HDR 合成：先看尺寸和内存，一张一张解码，在单独的 isolate 里对齐、融合，存到第一张旁边。
 ///
@@ -87,10 +88,12 @@ class HdrMergeJob {
     value: 0,
     text: tr('hdrMergeProgress'),
     cancellable: true,
+    asks: false,
   ));
 
   bool _cancelled = false;
   void Function()? _cancelDecode;
+  void Function()? _goOn;
   Isolate? _worker;
   final _workerExited = Completer<void>();
 
@@ -109,10 +112,18 @@ class HdrMergeJob {
   static int estimateBytes(int pixels, int count, {required bool raw}) =>
       pixels * (kBytesPerSource * count + kBytesOnce + (raw ? kBytesRawDecode : 0));
 
+  /// 回答「继续」：没能对齐的照原样融合。没有在问时什么都不做
+  void goOn() {
+    final answer = _goOn;
+    _goOn = null;
+    answer?.call();
+  }
+
   /// 开始存结果之前随时可以取消：[run] 以 null 结束，不留文件。来不及了（在存、跑完了）回 false
   bool cancel() {
     if (!progress.value.cancellable) return false;
     _cancelled = true;
+    _goOn = null;
     _cancelDecode?.call();
     _worker?.kill(priority: Isolate.immediate);
     return true;
@@ -191,12 +202,21 @@ class HdrMergeJob {
     }
   }
 
-  /// 在单独的 isolate 里对齐、融合。它发回来的：进度（double）、结果、错误（String），没有接住的错误（List），
-  /// 退出（null，在所有别的之后）
+  /// 在单独的 isolate 里对齐、融合。它发回来的：进度（double）、[HdrUnaligned]、结果、错误（String），没有接住的错误
+  /// （List），退出（null，在所有别的之后）
   Future<HdrFusionResult> _fuse(List<Uint8List> images, int width, int height) async {
     final port = ReceivePort();
     final replied = Completer<Object?>();
     var aligning = true;
+    // 太久没有结果就停掉。等人回答的时间不算
+    Timer? timer;
+    void startTimer() {
+      timer?.cancel();
+      timer = Timer(_timeout, () {
+        if (!replied.isCompleted) replied.completeError(TimeoutException('HDR merge', _timeout));
+      });
+    }
+
     port.listen((message) {
       if (message is double) {
         if (message < 0) {
@@ -204,6 +224,17 @@ class HdrMergeJob {
         } else if (!_cancelled) {
           _report(message, aligning && message < kProgressAlignEnd ? 'hdrAlignConverting' : 'hdrMergeFusing');
         }
+        return;
+      }
+      if (message is HdrUnaligned) {
+        if (_cancelled) return;
+        timer?.cancel();
+        _goOn = () {
+          startTimer();
+          _report(kProgressAlignEnd, 'hdrMergeFusing');
+          message.goOn.send(null);
+        };
+        _report(kProgressAlignEnd, 'hdrMergeUnaligned', args: ['${message.count}'], asks: true);
         return;
       }
       if (!replied.isCompleted) replied.complete(message);
@@ -227,20 +258,23 @@ class HdrMergeJob {
     );
     // 正在开的时候取消了：那时还没有可以 kill 的
     if (_cancelled) worker.kill(priority: Isolate.immediate);
+    if (!progress.value.asks) startTimer();
     final Object? message;
     try {
-      message = await replied.future.timeout(_timeout);
+      message = await replied.future;
     } on TimeoutException {
       debugPrint('[HDR] Timed out');
       worker.kill(priority: Isolate.immediate);
       rethrow;
+    } finally {
+      timer?.cancel();
     }
     if (message is HdrFusionResult) return message;
     throw Exception(message is List ? '${message.first}' : message ?? 'the worker exited without a result');
   }
 
-  void _report(double value, String key, {List<String>? args, bool cancellable = true}) =>
-      progress.value = (value: value, text: tr(key, args: args), cancellable: cancellable);
+  void _report(double value, String key, {List<String>? args, bool cancellable = true, bool asks = false}) =>
+      progress.value = (value: value, text: tr(key, args: args), cancellable: cancellable, asks: asks);
 
   /// 解码 [path]。RAW 用导出的那一种（AHD，8 位 sRGB），也经过全进程的解码名额
   static ({Future<HdrSource> result, void Function() cancel}) decodeSource(String path) {

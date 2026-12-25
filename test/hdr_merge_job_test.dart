@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -55,6 +56,23 @@ void _echo(HdrIsolateParams p) =>
 /// 说一声开始了，然后一直算不完
 void _forever(HdrIsolateParams p) {
   p.progressPort!.send(0.31);
+  while (true) {}
+}
+
+/// 有两张没能对齐：问一句，等到回答再接着
+Future<void> _asks(HdrIsolateParams p) async {
+  final answer = ReceivePort();
+  p.sendPort.send(HdrUnaligned(2, answer.sendPort));
+  await answer.first;
+  p.progressPort!.send(0.6);
+  _echo(p);
+}
+
+/// 问完了又一直算不完
+Future<void> _asksForever(HdrIsolateParams p) async {
+  final answer = ReceivePort();
+  p.sendPort.send(HdrUnaligned(1, answer.sendPort));
+  await answer.first;
   while (true) {}
 }
 
@@ -214,6 +232,44 @@ void main() {
       expect(merge.cancel(), isFalse);
       expect(p.basename((await run)!.path), 'a_HDR.jpg');
       expect(merge.cancel(), isFalse);
+    });
+  });
+
+  group('有没能对齐的：停下来问', () {
+    test('继续：照原样接着融合。等的时间不算在里面', () async {
+      final merge = job(['a.jpg', 'b.jpg', 'c.jpg'], entry: _asks, timeout: const Duration(seconds: 2));
+      final run = merge.run();
+      await until(merge, (progress) => progress.asks);
+      expect(merge.progress.value, (value: 0.5, text: 'hdrMergeUnaligned', cancellable: true, asks: true));
+      await Future<void>.delayed(const Duration(milliseconds: 2500));
+      expect(merge.progress.value.asks, isTrue);
+      expect(files(), isEmpty);
+
+      merge.goOn();
+      expect(merge.progress.value, (value: 0.5, text: 'hdrMergeFusing', cancellable: true, asks: false));
+      // 多点一下没有用
+      merge.goOn();
+      expect(p.basename((await run)!.path), 'a_HDR.jpg');
+    });
+
+    test('不继续：不留文件，isolate 停掉；之后再点继续也没有用', () async {
+      final merge = job(['a.jpg', 'b.jpg'], entry: _asks);
+      final run = merge.run();
+      await until(merge, (progress) => progress.asks);
+      expect(merge.cancel(), isTrue);
+      merge.goOn();
+      expect(await run, isNull);
+      await merge.workerExited;
+      expect(files(), isEmpty);
+    });
+
+    test('继续之后还是太久：照样报失败', () async {
+      final merge = job(['a.jpg', 'b.jpg'], entry: _asksForever, timeout: const Duration(milliseconds: 300));
+      final run = merge.run();
+      await until(merge, (progress) => progress.asks);
+      merge.goOn();
+      await expectLater(run, throwsA(isA<TimeoutException>()));
+      await merge.workerExited;
     });
   });
 

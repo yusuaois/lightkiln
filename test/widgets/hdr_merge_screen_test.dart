@@ -10,6 +10,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import '../helpers/develop_harness.dart';
+import '../helpers/hdr_scenes.dart';
 
 void main() {
   /// 真的读写文件、解码在真的时钟里走，画面在假时钟里动：轮流来，到 [done]
@@ -21,12 +22,14 @@ void main() {
     expect(done(), isTrue);
   }
 
-  /// 选中 [paths] 点「HDR 融合」，等到提示 [notice] 出来。[probe]：不解码就知道的尺寸
+  /// 选中 [paths] 点「HDR 融合」，等到提示 [notice] 出来；null 是没有提示，对话框收起就算完。[answer]：中间会问要不要
+  /// 继续，点写着它的那个按钮。[probe]：不解码就知道的尺寸
   Future<void> merge(
     WidgetTester tester,
     DevelopHarness h,
     List<String> paths,
-    String notice, {
+    String? notice, {
+    String? answer,
     SourceInfo? Function(String path)? probe,
   }) async {
     final selection = h.c.read(exportSelectionNotifierProvider.notifier);
@@ -38,28 +41,46 @@ void main() {
     SourceProbe.debugOverride = (path) async => probe?.call(path);
     await tester.tap(find.byIcon(Icons.hdr_on));
     await tester.pump();
-    final shown = find.widgetWithText(SnackBar, notice);
-    await until(tester, () => shown.evaluate().isNotEmpty);
+    if (answer != null) {
+      await until(tester, () => find.text('hdrMergeUnaligned').evaluate().isNotEmpty);
+      await tester.tap(find.text(answer));
+    }
+    if (notice != null) await until(tester, () => find.widgetWithText(SnackBar, notice).evaluate().isNotEmpty);
     await h.settle();
     expect(find.byType(AlertDialog), findsNothing);
   }
 
   Set<String> listed(DevelopHarness h) => {for (final s in h.c.read(shotsNotifierProvider)) p.basename(s.path)};
 
-  testWidgets('合成好的加进列表', (tester) async {
+  testWidgets('合成好的加进列表；有对不上的先问，不继续就什么都不留', (tester) async {
+    const w = 160, h0 = 120;
     final h = await DevelopHarness.pump(tester);
     final dir = p.dirname(h.a);
-    final paths = [p.join(dir, 'x.png'), p.join(dir, 'y.png')];
-    await tester.runAsync(() async {
-      for (final (i, path) in paths.indexed) {
-        final image = img.Image(width: 48, height: 32)..clear(img.ColorRgb8(60 + i * 90, 80, 90));
-        File(path).writeAsBytesSync(img.encodePng(image));
-      }
-      await h.c.read(shotsNotifierProvider.notifier).addFiles(paths);
-    });
-    await merge(tester, h, paths, 'hdrMergeComplete');
-    expect(File(p.join(dir, 'x_HDR.png')).existsSync(), isTrue);
-    await until(tester, () => listed(h).contains('x_HDR.png'));
+    // 另一个地方拍的
+    final stranger = texture(w, h0, toScene: translation(5000, 9000), gain: 0.45);
+    for (final (name, second, answer) in [
+      ('x', texture(w, h0, gain: 0.45), null),
+      ('y', stranger, 'cancel'),
+      ('z', stranger, 'hdrMergeAnyway'),
+    ]) {
+      final paths = [p.join(dir, '$name.png'), p.join(dir, '${name}2.png')];
+      await tester.runAsync(() async {
+        for (final (i, gray) in [texture(w, h0), second].indexed) {
+          final image = img.Image.fromBytes(width: w, height: h0, bytes: tinted(gray).buffer, numChannels: 4);
+          File(paths[i]).writeAsBytesSync(img.encodePng(image));
+        }
+        await h.c.read(shotsNotifierProvider.notifier).addFiles(paths);
+      });
+      final stopped = answer == 'cancel';
+      await merge(tester, h, paths, stopped ? null : 'hdrMergeComplete', answer: answer);
+      if (!stopped) await until(tester, () => listed(h).contains('${name}_HDR.png'));
+      h.c.read(exportSelectionNotifierProvider.notifier).toggleMode();
+      await tester.pump(const Duration(seconds: 5));
+      await h.settle();
+    }
+    final names = {'a.jpg', 'b.jpg', 'x.png', 'x2.png', 'x_HDR.png', 'y.png', 'y2.png', 'z.png', 'z2.png', 'z_HDR.png'};
+    expect(listed(h), names);
+    expect({for (final e in Directory(dir).listSync()) p.basename(e.path)}, names);
     await h.finish();
   });
 

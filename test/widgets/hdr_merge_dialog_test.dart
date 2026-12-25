@@ -13,8 +13,12 @@ class _Job extends HdrMergeJob {
   final done = Completer<File?>();
   @override
   Future<File?> run() => done.future;
-  void at(double value, {bool cancellable = true}) =>
-      progress.value = (value: value, text: '$value', cancellable: cancellable);
+  void at(double value, {bool cancellable = true, bool asks = false}) =>
+      progress.value = (value: value, text: '$value', cancellable: cancellable, asks: asks);
+
+  var wentOn = 0;
+  @override
+  void goOn() => wentOn++;
 }
 
 void main() {
@@ -77,6 +81,37 @@ void main() {
     job.done.complete(null);
     await tester.pumpAndSettle();
     await result;
+  });
+
+  testWidgets('有没能对齐的：停下来问。「继续」接着做，「取消」收起', (tester) async {
+    for (final goesOn in [true, false]) {
+      final result = await start(tester);
+      expect(find.byType(FilledButton), findsNothing);
+      job.at(0.5, asks: true);
+      await tester.pump();
+      expect(find.text('0.5'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'hdrMergeAnyway'), findsOneWidget);
+      // 返回键不算回答
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      await tester.tap(find.byType(goesOn ? FilledButton : TextButton));
+      await tester.pumpAndSettle();
+      expect(job.wentOn, goesOn ? 1 : 0);
+      expect(find.byType(AlertDialog), goesOn ? findsOneWidget : findsNothing);
+      if (goesOn) {
+        job.at(0.6);
+        await tester.pump();
+        expect(find.byType(FilledButton), findsNothing);
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      }
+      job.done.complete(null);
+      await tester.pumpAndSettle();
+      expect(await result, isNull);
+      expect(find.byType(AlertDialog), findsNothing);
+    }
   });
 
   testWidgets('跑完时上面还开着别的页面：只收起自己这一层', (tester) async {

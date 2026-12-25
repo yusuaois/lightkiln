@@ -568,6 +568,8 @@
   "hdrMergeDecodeFailed": "Failed to decode one or more images",
   "hdrMergeFailed": "HDR merge failed",
   "hdrMergeComplete": "HDR merge complete",
+  "hdrMergeUnaligned": "{} photo(s) couldn't be aligned, so the result may show ghosting. Merge anyway?",
+  "hdrMergeAnyway": "Merge anyway",
   "hdrMergeDecoding": "Decoding {}/{}...",
   "hdrMergeFusing": "Fusing exposures...",
   "hdrMergeSaving": "Saving result...",

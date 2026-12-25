@@ -568,6 +568,8 @@
   "hdrMergeDecodeFailed": "解码图片失败",
   "hdrMergeFailed": "HDR 融合失败",
   "hdrMergeComplete": "HDR 融合完成",
+  "hdrMergeUnaligned": "有 {} 张没能对齐，融合后可能有重影。要继续吗？",
+  "hdrMergeAnyway": "继续",
   "hdrMergeDecoding": "正在解码 {}/{}...",
   "hdrMergeFusing": "正在融合曝光...",
   "hdrMergeSaving": "正在保存结果...",

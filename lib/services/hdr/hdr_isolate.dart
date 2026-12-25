@@ -37,10 +37,17 @@ class HdrFusionResult {
   const HdrFusionResult({required this.rgba, required this.width, required this.height});
 }
 
+/// 有 [count] 张没能对齐，停下来等：往 [goOn] 发什么都行，就照它们原样接着融合；不要了就把这个 isolate kill 掉
+class HdrUnaligned {
+  final int count;
+  final SendPort goOn;
+  const HdrUnaligned(this.count, this.goOn);
+}
+
 /// Isolate 入口：执行图像对齐 + Mertens 曝光融合
-/// 成功发送 [HdrFusionResult]，失败发送 String（错误信息）
+/// 成功发送 [HdrFusionResult]，失败发送 String（错误信息）；有没能对齐的，融合之前先发 [HdrUnaligned]、等到回答
 /// 通过 progressPort 发送 0.0~1.0 进度（0~0.3 对齐，0.3~0.9 融合）
-void hdrFuseIsolate(HdrIsolateParams p) {
+Future<void> hdrFuseIsolate(HdrIsolateParams p) async {
   DebugLogService.setupIsolateLogging(logFilePath: p.logFilePath);
   try {
     debugPrint(
@@ -76,7 +83,13 @@ void hdrFuseIsolate(HdrIsolateParams p) {
       images = alignResult.images;
       w = alignResult.width;
       h = alignResult.height;
-      debugPrint('[HDR:isolate] Alignment done: ${w}x$h, ${alignResult.unaligned} not aligned');
+      final unaligned = alignResult.unaligned;
+      debugPrint('[HDR:isolate] Alignment done: ${w}x$h, $unaligned not aligned');
+      if (unaligned > 0) {
+        final answer = ReceivePort();
+        p.sendPort.send(HdrUnaligned(unaligned, answer.sendPort));
+        await answer.first;
+      }
     } else {
       // 通知 screen：无对齐阶段，直接进入融合
       p.progressPort?.send(-1.0);

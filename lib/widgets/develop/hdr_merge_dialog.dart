@@ -8,7 +8,8 @@ import '../../core/theme/app_typography.dart';
 import '../../services/hdr/hdr_merge_job.dart';
 import '../app/blocking_dialog.dart';
 
-/// 跑一次 HDR 合成，期间开着进度对话框。回存下来的文件，取消了回 null；失败时对话框也收起，错误照抛
+/// 跑一次 HDR 合成，期间开着进度对话框，有照片没能对齐时在里面问要不要继续。回存下来的文件，取消了回 null；失败时
+/// 对话框也收起，错误照抛
 Future<File?> runHdrMerge(BuildContext context, HdrMergeJob job) async {
   final close = showBlockingDialog(context, (_) => _HdrMergeDialog(job));
   try {
@@ -30,12 +31,14 @@ class _HdrMergeDialog extends StatelessWidget {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          LinearProgressIndicator(
-            value: progress.value,
-            minHeight: 4,
-            borderRadius: BorderRadius.circular(2),
-          ),
-          const SizedBox(height: 16),
+          if (!progress.asks) ...[
+            LinearProgressIndicator(
+              value: progress.value,
+              minHeight: 4,
+              borderRadius: BorderRadius.circular(2),
+            ),
+            const SizedBox(height: 16),
+          ],
           Text(progress.text, style: AppTypography.bodyLarge),
         ],
       ),
@@ -49,6 +52,7 @@ class _HdrMergeDialog extends StatelessWidget {
               : null,
           child: Text(tr('cancel')),
         ),
+        if (progress.asks) FilledButton(onPressed: job.goOn, child: Text(tr('hdrMergeAnyway'))),
       ],
     ),
   );
