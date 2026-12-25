@@ -1,6 +1,8 @@
 // 全图超分的运行状态：取消、失败、isolate 意外退出之后，下一次超分都会真的执行；
 // 同一时间只跑一个，后来的请求排队等待，不会被跳过。
 //
+// 取消先请 isolate 自己放干净、退出（kill 不还原生内存），过了等的时间才 kill；真的退出了才轮到下一次。
+//
 // 走真实的 Isolate.spawn / kill；只把 isolate 里的推理换成假的（不需要 ONNX）。
 // 假推理按源图宽度决定行为。最后一组走真实的 Exporter.exportDocument（app 的导出入口，标准图片路径）。
 //
@@ -9,11 +11,13 @@
 // test/utils/system_memory_test.dart）。设备上也跑（设备套件的 sr 组）。
 
 import 'dart:async';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -32,6 +36,17 @@ const _slow = 4; // 约 600ms 后返回结果
 const _dies = 5; // isolate 没给结果就退出（模拟被 kill、崩溃）
 const _reports = 6; // 自己捕获错误、发回错误描述（和真实入口一样）
 const _never = 7; // 不该启动：假推理不认识这个宽度，isolate 什么都不发就退出（会报成别的失败）
+const _stops = 8; // 一直算到请求被取消，马上退出
+const _stopsLate = 9; // 一直算到请求被取消，再过 400ms 才退出
+const _lingers = 10; // 马上返回结果，再过 400ms 才退出
+const _stays = 11; // 马上返回结果，一直不退出
+
+/// 一张宽 [behavior]、高 2 的图，头 8 个字节是 [exitFlag] 的地址：慢退出的假推理在退出之前往那里写 1
+Uint8List _marked(int behavior, Pointer<Uint8> exitFlag) {
+  final rgba = Uint8List(behavior * 2 * 4);
+  ByteData.sublistView(rgba).setInt64(0, exitFlag.address);
+  return rgba;
+}
 
 void _fakeEntry(SrIsolateParams p) {
   void busyFor(Duration d) {
@@ -47,7 +62,29 @@ void _fakeEntry(SrIsolateParams p) {
     ),
   );
 
+  void untilCancelled() {
+    while (!p.cancelled) {
+      sleep(const Duration(milliseconds: 20)); // 一块
+    }
+  }
+
+  void exitLate() {
+    busyFor(const Duration(milliseconds: 400));
+    Pointer<Uint8>.fromAddress(ByteData.sublistView(p.srcBytes).getInt64(0)).value = 1;
+  }
+
   switch (p.srcW) {
+    case _stops:
+      untilCancelled();
+    case _stopsLate:
+      untilCancelled();
+      exitLate();
+    case _lingers:
+      reply();
+      exitLate();
+    case _stays:
+      reply();
+      ReceivePort();
     case _hang:
       busyFor(const Duration(seconds: 60));
       reply();
@@ -102,6 +139,54 @@ void main() {
 
     final out = await run(_quick);
     expect([out.width, out.height], [_quick * 2, 4]);
+  });
+
+  test('取消：isolate 看到记号自己退出，不用等到 kill', () async {
+    // 等的时间放得很长：是 kill 掉的话，要一分钟才回来
+    sr = SrService.forTesting(_fakeEntry, exitGrace: const Duration(minutes: 1));
+    var cancel = false;
+    Timer(const Duration(milliseconds: 300), () => cancel = true);
+    final sw = Stopwatch()..start();
+    await expectLater(run(_stops, isCancelled: () => cancel), throwsA(isA<SrCancelledException>()));
+    expect(sw.elapsed, lessThan(const Duration(seconds: 5)));
+  });
+
+  test('前一个的 isolate 真的退出了，下一次才查内存、才开始', () async {
+    final exited = calloc<Uint8>();
+    addTearDown(() => calloc.free(exited));
+    for (final behavior in [_stopsLate, _lingers]) {
+      exited.value = 0;
+      final seen = <int>[];
+      final service = SrService.forTesting(
+        _fakeEntry,
+        exitGrace: const Duration(minutes: 1),
+        availableMemory: () {
+          seen.add(exited.value);
+          return 1 << 40;
+        },
+      );
+      var cancel = false;
+      if (behavior == _stopsLate) Timer(const Duration(milliseconds: 300), () => cancel = true);
+      final first = service.upscaleFull(
+        rgba: _marked(behavior, exited),
+        width: behavior,
+        height: 2,
+        isCancelled: () => cancel,
+      );
+      final next = service.upscaleFull(rgba: Uint8List(_quick * 2 * 4), width: _quick, height: 2);
+      if (behavior == _stopsLate) {
+        await expectLater(first, throwsA(isA<SrCancelledException>()));
+      } else {
+        expect((await first).width, behavior * 2);
+      }
+      expect((await next).width, _quick * 2);
+      expect(seen, [0, 1], reason: '行为 $behavior');
+    }
+  });
+
+  test('给了结果却一直不退出：过了等的时间 kill 掉，结果照用', () async {
+    expect((await run(_stays)).width, _stays * 2);
+    expect((await run(_quick)).width, _quick * 2);
   });
 
   test('推理出错、自己报告错误、isolate 意外退出：都报失败，之后照样执行', () async {

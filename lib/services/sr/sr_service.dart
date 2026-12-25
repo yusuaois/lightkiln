@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io' show Platform;
 import 'dart:isolate';
 import 'dart:ui' as ui;
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
@@ -48,7 +50,8 @@ class SrInsufficientMemoryException extends SrFailedException {
   static String _gb(int bytes) => (bytes / (1 << 30)).toStringAsFixed(1);
 }
 
-/// 全图超分 isolate 的入口
+/// 全图超分 isolate 的入口。约定：每算一块之前看一次 [SrIsolateParams.cancelled]，要停就放干净、什么都不发、退出；
+/// 自己建的原生对象都放掉了，才把结果发回去
 typedef SrIsolateEntry = void Function(SrIsolateParams params);
 
 /// 超分辨率推理服务
@@ -59,14 +62,20 @@ class SrService {
   static final instance = SrService._(_isolateUpscale);
   SrService._(this._entry)
     : _forTesting = false,
+      _exitGrace = const Duration(seconds: 10),
       _availableMemory = SystemMemory.availableBytes,
       _memoryReserve = Platform.isAndroid ? kSrMemoryReserveAndroid : kSrMemoryReserveDesktop;
 
   /// 测试用：全图超分的 isolate 跑 [entry]，不加载 ONNX 模型。[availableMemory] 代替读系统的可用内存
-  /// （不给 = 读不到，不做内存检查），[memoryReserve] 是要留着的量
+  /// （不给 = 读不到，不做内存检查），[memoryReserve] 是要留着的量，[exitGrace] 是取消之后等 isolate 自己退出的时间
   @visibleForTesting
-  SrService.forTesting(this._entry, {int? Function()? availableMemory, int memoryReserve = 0})
-    : _forTesting = true,
+  SrService.forTesting(
+    this._entry, {
+    int? Function()? availableMemory,
+    int memoryReserve = 0,
+    Duration exitGrace = const Duration(milliseconds: 300),
+  }) : _forTesting = true,
+      _exitGrace = exitGrace,
       _availableMemory = availableMemory ?? _unknownMemory,
       _memoryReserve = memoryReserve;
 
@@ -76,6 +85,9 @@ class SrService {
   static const int _tileSize = 128;
   static const int _overlap = 8;
   static const _pollInterval = Duration(milliseconds: 200);
+
+  /// kill 之后最多再等这么久。kill 打断不了原生调用：卡住一次，后面的超分不能一直排着
+  static const _killGrace = Duration(seconds: 5);
 
   /// 全图超分每个**输入**像素占的内存（字节），都在超分的 isolate 里：
   /// - 发给 isolate 的那份输入：4；
@@ -102,6 +114,9 @@ class SrService {
   final bool _forTesting;
   final int? Function() _availableMemory;
   final int _memoryReserve;
+
+  /// 等 isolate 自己放干净、退出的时间，过了就 kill
+  final Duration _exitGrace;
   OrtSession? _session;
   String? _inputName;
   bool _initTried = false;
@@ -163,26 +178,34 @@ class SrService {
     required int height,
   }) async {
     if (!await ensureLoaded()) return null;
+    OrtRunOptions? options;
     try {
-      final input = _rgbaToNchw(rgbaBytes, width, height);
-      final tensor = OrtValueTensor.createTensorWithDataList(input, [
-        1,
-        3,
-        height,
-        width,
-      ]);
-      final outputs = _session!.run(OrtRunOptions(), {_inputName!: tensor});
-      if (outputs.isEmpty) return null;
-      final outTensor = outputs.first as OrtValueTensor?;
-      if (outTensor == null) return null;
-      return _rgbaToUiImage(
-        _nchwToRgba(outTensor.value, width * 2, height * 2),
-        width * 2,
-        height * 2,
-      );
+      options = OrtRunOptions();
+      final out = _infer(_session!, options, _inputName!, _rgbaToNchw(rgbaBytes, width, height), width, height);
+      if (out == null) return null;
+      return _rgbaToUiImage(_nchwToRgba(out, width * 2, height * 2), width * 2, height * 2);
     } catch (e) {
       debugPrint('[SrService] upscaleRegion failed: $e');
       return null;
+    } finally {
+      options?.release();
+    }
+  }
+
+  /// 推理一块（[nchw]，[w]×[h]），取出第一个输出的数据；没有输出时为 null。
+  /// 输入、输出占的是原生内存，包里没有终结器，不 release 就一直占到进程结束。取出来的是拷贝，所以在这里就放掉
+  static Float64List? _infer(OrtSession session, OrtRunOptions options, String inputName, Float32List nchw, int w, int h) {
+    final input = OrtValueTensor.createTensorWithDataList(nchw, [1, 3, h, w]);
+    var outputs = const <OrtValue?>[];
+    try {
+      outputs = session.run(options, {inputName: input});
+      final first = outputs.isEmpty ? null : outputs.first;
+      return first == null ? null : _flatten(first.value);
+    } finally {
+      for (final v in outputs) {
+        v?.release();
+      }
+      input.release();
     }
   }
 
@@ -215,9 +238,10 @@ class SrService {
   /// （阶段 6 子步骤 f），2 倍之后的尺寸也可以超过 GPU 的最大纹理边长。[rgba] 在发给 isolate 时拷贝一份，
   /// 返回之后调用方就可以释放自己的那份。
   ///
-  /// 同一时间只跑一个：前面还有请求时排队等它结束，不会跳过。
-  /// [isCancelled] 返回 true 时（排队中或运行中）结束本次请求、kill 它自己的
-  /// isolate，抛 [SrCancelledException]；没能完成时抛 [SrFailedException]。
+  /// 同一时间只跑一个：前面还有请求时排队等它的 isolate 退出，不会跳过。
+  /// [isCancelled] 返回 true 时（排队中或运行中）结束本次请求，抛 [SrCancelledException]：先请它自己的 isolate
+  /// 放干净、退出，[_exitGrace] 之内没有退出才 kill（kill 时手上的原生内存就不还了）。
+  /// 没能完成时抛 [SrFailedException]。
   /// 轮到它时先检查内存（[ensureMemoryFor]）：不够就抛 [SrInsufficientMemoryException]（也是
   /// [SrFailedException]），不启动 isolate。
   /// 无论哪种结局，下一个请求都能正常执行
@@ -245,29 +269,19 @@ class SrService {
 
   /// 等 [future] 完成，期间每 [_pollInterval] 检查一次 [isCancelled]。
   /// 完成返回 true，被取消返回 false
-  Future<bool> _untilDone(Future<void> future, bool Function()? isCancelled) {
-    return _firstOrCancel(future.then((_) => true), isCancelled, false);
-  }
-
-  Future<T> _firstOrCancel<T>(
-    Future<T> future,
-    bool Function()? isCancelled,
-    T onCancel,
-  ) async {
+  Future<bool> _untilDone(Future<void> future, bool Function()? isCancelled) async {
     var finished = false;
-    late T value;
-    final tracked = future.then((v) {
-      finished = true;
-      value = v;
-    });
-    // 取消后没人再等它（ReceivePort 关闭后 first 会以 StateError 结束）
-    tracked.ignore();
+    final tracked = future.then((_) => finished = true);
     while (!finished) {
-      if (isCancelled?.call() ?? false) return onCancel;
+      if (isCancelled?.call() ?? false) return false;
       await Future.any([tracked, Future<void>.delayed(_pollInterval)]);
     }
-    return value;
+    return true;
   }
+
+  /// [future] 在 [limit] 之内完成没有
+  static Future<bool> _within(Future<void> future, Duration limit) =>
+      future.then((_) => true).timeout(limit, onTimeout: () => false);
 
   Future<SrIsolateResult> _runFull(
     Uint8List srcBytes,
@@ -294,9 +308,17 @@ class SrService {
     );
 
     final sw = Stopwatch()..start();
-    // 结果、isolate 里的错误、isolate 退出（包括被 kill）都送到这个端口，
-    // 所以等待一定会结束
+    // 结果、isolate 里的错误、isolate 退出（包括被 kill）都送到这个端口，所以等待一定会结束。
+    // 退出的那一条是 null，在它发的所有消息之后
     final port = ReceivePort();
+    Object? message;
+    final replied = Completer<void>(), exited = Completer<void>();
+    port.listen((m) {
+      message ??= m;
+      if (!replied.isCompleted) replied.complete();
+      if (m == null) exited.complete();
+    });
+    final cancel = calloc<Uint8>();
     final isolate = await Isolate.spawn(
       _entry,
       SrIsolateParams(
@@ -307,36 +329,42 @@ class SrService {
         srcH: srcH,
         tileSize: _tileSize,
         overlap: _overlap,
+        cancelAddress: cancel.address,
         logFilePath: DebugLogService.instance.logFilePath,
       ),
       onExit: port.sendPort,
       onError: port.sendPort,
     );
-    final Object? message;
+    var cancelled = true;
     try {
-      message = await _firstOrCancel<Object?>(
-        port.first,
-        isCancelled,
-        const SrCancelledException(),
-      );
+      cancelled = !await _untilDone(replied.future, isCancelled);
     } finally {
-      // 已经退出的 isolate 上 kill 没有效果
-      isolate.kill(priority: Isolate.immediate);
+      if (cancelled) cancel.value = 1;
+      // 等它真的退出才算结束：排在后面的那一次开始之前要查内存
+      if (await _within(exited.future, _exitGrace)) {
+        calloc.free(cancel);
+      } else {
+        // [cancel] 不放：它可能还在原生代码里，回来还会看
+        debugPrint('[SrService] SR isolate did not exit in time, killing it');
+        isolate.kill(priority: Isolate.immediate);
+        await _within(exited.future, _killGrace);
+      }
       port.close();
+    }
+    if (cancelled) {
+      debugPrint('[SrService] upscaleFull cancelled');
+      throw const SrCancelledException();
     }
 
     switch (message) {
-      case SrCancelledException():
-        debugPrint('[SrService] Killed SR isolate (cancelled)');
-        throw message;
-      case SrIsolateResult():
+      case final SrIsolateResult result:
         final secs = (sw.elapsedMilliseconds / 1000).toStringAsFixed(1);
         debugPrint('[SrService] Done in ${secs}s');
-        return message;
-      case String():
+        return result;
+      case final String error:
         // isolate 自己捕获的错误
-        debugPrint('[SrService] upscaleFull failed: $message');
-        throw SrFailedException(message);
+        debugPrint('[SrService] upscaleFull failed: $error');
+        throw SrFailedException(error);
       case [final error, _]:
         // isolate 里未捕获的错误（onError）
         debugPrint('[SrService] upscaleFull failed: $error');
@@ -422,6 +450,9 @@ class SrIsolateParams {
   final int srcH;
   final int tileSize;
   final int overlap;
+
+  /// 主 isolate 要它停时写 1 的那个字节的地址
+  final int cancelAddress;
   final String? logFilePath;
   const SrIsolateParams({
     required this.sendPort,
@@ -431,21 +462,43 @@ class SrIsolateParams {
     required this.srcH,
     required this.tileSize,
     required this.overlap,
+    required this.cancelAddress,
     this.logFilePath,
   });
+
+  /// 请求被取消了
+  bool get cancelled => Pointer<Uint8>.fromAddress(cancelAddress).value != 0;
 }
 
-/// Isolate 入口：接收参数，处理完后通过 SendPort 发回结果
-void _isolateUpscale(SrIsolateParams p) {
+/// Isolate 入口：接收参数，处理完后通过 SendPort 发回结果；被取消时什么都不发
+Future<void> _isolateUpscale(SrIsolateParams p) async {
   DebugLogService.setupIsolateLogging(logFilePath: p.logFilePath);
+  Object? reply;
   try {
-    OrtEnv.instance.init();
-    final options = OrtSessionOptions();
+    reply = await _upscaleTiles(p);
+  } catch (e) {
+    debugPrint('[SrService:isolate] Failed: $e');
+    reply = '$e';
+  }
+  // 会话在这之前已经放掉
+  if (reply != null) p.sendPort.send(reply);
+}
+
+/// 切成小块推理、拼起来；被取消时为 null。会话和运行选项只在这里的 finally 放（放两次会闪退）
+Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
+  OrtEnv.instance.init();
+  final options = OrtSessionOptions();
+  final OrtSession session;
+  try {
     options.appendDefaultProviders();
     options.setIntraOpNumThreads(4);
-    final session = OrtSession.fromBuffer(p.modelBytes, options);
-    final inputName = session.inputNames.first;
+    session = OrtSession.fromBuffer(p.modelBytes, options);
+  } finally {
     options.release();
+  }
+  final runOptions = OrtRunOptions();
+  try {
+    final inputName = session.inputNames.first;
 
     final srcW = p.srcW;
     final srcH = p.srcH;
@@ -468,6 +521,10 @@ void _isolateUpscale(SrIsolateParams p) {
     int processed = 0;
     for (int ty = 0; ty < tilesY; ty++) {
       for (int tx = 0; tx < tilesX; tx++) {
+        if (p.cancelled) {
+          debugPrint('[SrService:isolate] Cancelled at $processed/$totalTiles');
+          return null;
+        }
         final x0 = (tx * effectiveTile - overlap).clamp(0, srcW);
         final y0 = (ty * effectiveTile - overlap).clamp(0, srcH);
         final x1 = (x0 + tileSize).clamp(0, srcW);
@@ -501,45 +558,34 @@ void _isolateUpscale(SrIsolateParams p) {
         }
 
         // 推理（使用 padding 后的尺寸）
-        final tensor = OrtValueTensor.createTensorWithDataList(input, [
-          1,
-          3,
-          padH,
-          padW,
-        ]);
-        final outputs = session.run(OrtRunOptions(), {inputName: tensor});
-
-        if (outputs.isNotEmpty) {
-          final outTensor = outputs.first as OrtValueTensor?;
-          if (outTensor != null) {
-            final flat = SrService._flatten(outTensor.value);
-            // 输出尺寸基于实际 tile 大小（不含 padding）
-            final oTw = tw * 2;
-            final oTh = th * 2;
-            // 模型输出基于 padding 后的尺寸
-            final oPadW = padW * 2;
-            final oPadH = padH * 2;
-            final oPlanePad = oPadH * oPadW;
-            final overlapPx = overlap * 2;
-            for (int y = 0; y < oTh; y++) {
-              for (int x = 0; x < oTw; x++) {
-                double w = 1.0;
-                if (overlapPx > 0) {
-                  final dx = x < oTw - x ? x : oTw - 1 - x;
-                  final dy = y < oTh - y ? y : oTh - 1 - y;
-                  final edge = dx < dy ? dx : dy;
-                  if (edge < overlapPx) w = (edge + 1) / (overlapPx + 1);
-                }
-                final outIdx = ((y0 * 2 + y) * outW + (x0 * 2 + x)) * 4;
-                // 从 padded 输出中读取（跳过 padding 区域）
-                final srcIdx = y * oPadW + x;
-                for (int c = 0; c < 3; c++) {
-                  final v = flat[oPlanePad * c + srcIdx].clamp(0.0, 1.0) * 255;
-                  outAccum[outIdx + c] += v * w;
-                }
-                outAccum[outIdx + 3] = 255;
-                weightMap[(y0 * 2 + y) * outW + (x0 * 2 + x)] += w;
+        final flat = SrService._infer(session, runOptions, inputName, input, padW, padH);
+        if (flat != null) {
+          // 输出尺寸基于实际 tile 大小（不含 padding）
+          final oTw = tw * 2;
+          final oTh = th * 2;
+          // 模型输出基于 padding 后的尺寸
+          final oPadW = padW * 2;
+          final oPadH = padH * 2;
+          final oPlanePad = oPadH * oPadW;
+          final overlapPx = overlap * 2;
+          for (int y = 0; y < oTh; y++) {
+            for (int x = 0; x < oTw; x++) {
+              double w = 1.0;
+              if (overlapPx > 0) {
+                final dx = x < oTw - x ? x : oTw - 1 - x;
+                final dy = y < oTh - y ? y : oTh - 1 - y;
+                final edge = dx < dy ? dx : dy;
+                if (edge < overlapPx) w = (edge + 1) / (overlapPx + 1);
               }
+              final outIdx = ((y0 * 2 + y) * outW + (x0 * 2 + x)) * 4;
+              // 从 padded 输出中读取（跳过 padding 区域）
+              final srcIdx = y * oPadW + x;
+              for (int c = 0; c < 3; c++) {
+                final v = flat[oPlanePad * c + srcIdx].clamp(0.0, 1.0) * 255;
+                outAccum[outIdx + c] += v * w;
+              }
+              outAccum[outIdx + 3] = 255;
+              weightMap[(y0 * 2 + y) * outW + (x0 * 2 + x)] += w;
             }
           }
         }
@@ -568,12 +614,10 @@ void _isolateUpscale(SrIsolateParams p) {
     }
 
     debugPrint('[SrService:isolate] Complete ${outW}x$outH');
-    p.sendPort.send(
-      SrIsolateResult(bytes: outBytes, width: outW, height: outH),
-    );
-  } catch (e) {
-    debugPrint('[SrService:isolate] Failed: $e');
-    p.sendPort.send('$e');
+    return SrIsolateResult(bytes: outBytes, width: outW, height: outH);
+  } finally {
+    runOptions.release();
+    await session.release();
   }
 }
 
