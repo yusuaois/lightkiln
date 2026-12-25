@@ -344,6 +344,52 @@ void main() {
     expect(noticed<SidecarConflictNotice>(), [both]);
   });
 
+  group('打开时文件夹连不上', () {
+    late Directory card, away;
+    late String a, b;
+
+    /// 关着自动保存导入 a、b，只改 a；然后文件夹连不上，打开自动保存
+    Future<void> openWhileAway() async {
+      await setAutoSave(false);
+      await import([a, b]);
+      select(a);
+      edit(0.5);
+      card.renameSync(away.path);
+      await setAutoSave(true);
+      await settle();
+    }
+
+    setUp(() {
+      card = Directory(p.join(dir.path, 'card'))..createSync();
+      away = Directory(p.join(dir.path, 'away'));
+      a = photo(p.join('card', 'a.jpg'));
+      b = photo(p.join('card', 'b.jpg'));
+    });
+
+    test('关着时改过的不算读取失败，一直再试；接回来自己写上。没有改过的是读取失败', () async {
+      await openWhileAway();
+      expect(status(a), isNot(isA<SidecarLoadFailed>()));
+      expect(status(b), isA<SidecarLoadFailed>());
+      expect(await sync().flushAll(), isFalse);
+      expect(sync().debugRetryScheduled, isTrue);
+      away.renameSync(card.path);
+      expect(await sync().flushAll(), isTrue);
+      expect([diskExposure(a), shotExposure(a)], [0.5, 0.5]);
+      expect(sidecarOf(b).existsSync(), isFalse);
+    });
+
+    test('那里原来就有编辑文件：接回来是对不上，两边都留着', () async {
+      final before = putSidecar(a, exposure: 1.5);
+      await openWhileAway();
+      expect(await sync().flushAll(), isFalse);
+      away.renameSync(card.path);
+      await sync().flushAll();
+      expect(status(a), isA<SidecarConflict>());
+      expect(sidecarOf(a).readAsBytesSync(), before);
+      expect([docExposure(), shotExposure(a)], [0.5, 0.5]);
+    });
+  });
+
   test('打开之后马上退出：等补读完，关着时改的写上了才算都存上', () async {
     final names = [for (var i = 0; i < 4; i++) photo('$i.jpg')];
     for (final path in names.take(3)) {

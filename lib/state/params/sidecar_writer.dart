@@ -610,7 +610,10 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   }
 
   /// 打开 sidecar 时补读导入时没读的图。没改过的图以磁盘为准；sidecar 关闭
-  /// 期间改过、磁盘上也有编辑的图两边都不覆盖，记为对不上并提示。补读完，关着的时候改的都写出去
+  /// 期间改过、磁盘上也有编辑的图两边都不覆盖，记为对不上并提示。补读完，关着的时候改的都写出去。
+  ///
+  /// 改过、文件夹又不在（盘断开了）的不读，当成没有编辑文件：记成读取失败的话，那些修改再也不写，退出也不问。
+  /// 当成没有就一直再试，接回来那里原来有的，写的时候是对不上
   Future<void> _loadNotLoaded() async {
     final shots = ref.read(shotsNotifierProvider.notifier);
     final paths = [
@@ -621,13 +624,18 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     _loading.addAll(paths);
     try {
       for (final path in paths) {
+        if (_isTouched(shots.shotByPath(path)) && !await File(SidecarV2Io.sidecarPath(path)).parent.exists()) {
+          if (!ref.mounted) return;
+          _files.remove(path);
+          _set(path, const SidecarAbsent());
+          _loading.remove(path);
+          continue;
+        }
         final data = await load(path);
         if (!ref.mounted) return;
         final shot = shots.shotByPath(path);
         if (shot != null && statusOf(path) is SidecarLoaded) {
-          final untouched =
-              !shot.hasEdits && shot.rating == 0 && shot.flag == ShotFlag.none;
-          if (untouched) {
+          if (!_isTouched(shot)) {
             _apply(path, data!);
           } else {
             _conflicts++;
@@ -642,6 +650,10 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     }
     _requestUnsaved();
   }
+
+  /// 有编辑，或者打过星、标过旗标
+  static bool _isTouched(TetheredShot? shot) =>
+      shot != null && (shot.hasEdits || shot.rating != 0 || shot.flag != ShotFlag.none);
 
   void _apply(String path, LoadedSidecar data) {
     ref
