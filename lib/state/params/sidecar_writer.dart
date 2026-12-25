@@ -569,6 +569,8 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       case SidecarDiscarded():
         _files.remove(path);
         _set(path, const SidecarAbsent());
+        // 又存得了了：没改过的在同步模式里换上这一组的调整
+        if (ref.read(activeShotPathProvider) == path) ref.read(documentProvider.notifier).joinGroup();
         saveNow(path);
       case SidecarWriteConflict(:final found):
         _set(

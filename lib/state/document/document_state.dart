@@ -7,6 +7,7 @@ import '../../core/constants/raw_formats.dart';
 import '../../core/document/document.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/models/v1_document_interop.dart';
+import '../../persistence/codec_v2/sidecar_v2.dart';
 import '../../persistence/migrations/v1_locals.dart';
 import '../../services/image/source_probe.dart';
 import '../../utils/debouncer.dart';
@@ -107,16 +108,23 @@ class DocumentNotifier extends Notifier<DocumentState> {
       if (next != null) _onSourceKnown(next);
     });
     ref.listen<bool>(isUserDraggingSliderProvider, (prev, next) {
-      if (prev == true && !next) commit();
+      if (prev == true && !next) {
+        commit();
+        joinGroup();
+      }
     });
-    return _stateFor(ref.read(activeShotPathProvider));
+    // 同步模式刚生效。联机会话每来一张照片就换一次，只听有没有
+    ref.listen<bool>(tetherSessionNotifierProvider.select((s) => s != null), (_, _) => joinGroup());
+    ref.listen<bool>(preserveParamsProvider, (_, _) => joinGroup());
+    return _stateFor(ref.read(activeShotPathProvider), building: true);
   }
 
   // ── 切图 ──
 
-  DocumentState _stateFor(String? path) {
+  /// [building]：在 [build] 里，不能改别的 provider，不换上同步来的
+  DocumentState _stateFor(String? path, {bool building = false}) {
     if (path == null) return const DocumentState();
-    final doc = _docFor(path);
+    final doc = _docFor(path, building: building);
     final saved = ref.read(preserveHistoryProvider) ? _saved[path] : null;
     if (saved != null && doc != null && identical(saved.$1[saved.$2].doc, doc)) {
       return DocumentState(
@@ -135,18 +143,20 @@ class DocumentNotifier extends Notifier<DocumentState> {
     );
   }
 
-  EditDocument? _docFor(String path) {
+  EditDocument? _docFor(String path, {required bool building}) {
     final shot = ref.read(shotsNotifierProvider.notifier).shotByPath(path);
     final doc = shot?.document;
     if (doc != null) return doc;
     final src = ref.read(activeSourceInfoProvider);
-    return src == null ? null : _firstDocFor(path, src);
+    return src == null ? null : _firstDocFor(path, src, building: building);
   }
 
-  /// 知道了 [path] 的网格，它还没有文档：等着这个网格的同步（同步模式）现在换上，没有就是原始文档
-  EditDocument _firstDocFor(String path, SourceInfo source) {
+  /// 知道了 [path] 的网格，它还没有文档：同步模式里该换上的现在换上（[ShotsNotifier.syncOnSourceKnown]），
+  /// 没有就是原始文档
+  EditDocument _firstDocFor(String path, SourceInfo source, {bool building = false}) {
     SourceProbe.remember(path, source);
-    return ref.read(shotsNotifierProvider.notifier).syncOnSourceKnown(path) ?? EditDocument.original(source);
+    final synced = building ? null : ref.read(shotsNotifierProvider.notifier).syncOnSourceKnown(path);
+    return synced ?? EditDocument.original(source);
   }
 
   void _switchTo(String? prev, String? next) {
@@ -160,7 +170,16 @@ class DocumentNotifier extends Notifier<DocumentState> {
     }
     // activeSourceInfoProvider 也在等这次通知，现在读到的还是前一张的网格：先让它重算
     ref.invalidate(activeSourceInfoProvider);
+    if (next != null) ref.read(shotsNotifierProvider.notifier).joinGroup(next);
     state = _stateFor(next);
+  }
+
+  /// 同步模式：当前这张没有编辑、这一组有（[ShotsNotifier.canJoinGroup]）时换上，历史从换上的那一份开始。
+  /// 正在拖的时候不换：下一个事件写的是换之前的整套参数，松手时会带给整组。等事务结束、松手时再来
+  void joinGroup() {
+    final path = state.path;
+    if (path == null || state.inTransaction || ref.read(isUserDraggingSliderProvider)) return;
+    if (ref.read(shotsNotifierProvider.notifier).joinGroup(path)) state = _stateFor(path);
   }
 
   /// 当前图解码完成，还没有文档时建一份（[_firstDocFor]；不算编辑）
@@ -223,9 +242,12 @@ class DocumentNotifier extends Notifier<DocumentState> {
     state = state.copyWith(doc: next.copyWith(revision: base.revision + 1));
   }
 
-  /// 松手：没有变化时只结束事务；否则 revision + 1、生成一条历史、写回、安排保存
+  /// 松手：没有变化时只结束事务；否则 revision + 1、生成一条历史、写回、安排保存。
+  /// 事务中间同步模式生效、当前这张该换上这一组的调整时丢掉这一下：它是在「没有编辑」上改的，提交了就带给整组
   void commit() {
     if (!state.inTransaction) return;
+    final path = state.path;
+    if (path != null && ref.read(shotsNotifierProvider.notifier).canJoinGroup(path)) return cancel();
     final base = _txBase;
     final labels = _txLabels;
     _txBase = null;
@@ -247,6 +269,12 @@ class DocumentNotifier extends Notifier<DocumentState> {
 
   /// Esc：回到事务开始前
   void cancel() {
+    if (!state.inTransaction) return;
+    _dropTransaction();
+    joinGroup();
+  }
+
+  void _dropTransaction() {
     if (!state.inTransaction) return;
     final base = _txBase;
     _txBase = null;
@@ -300,11 +328,22 @@ class DocumentNotifier extends Notifier<DocumentState> {
   }
 
   /// 重新读取 sidecar 后载入（[doc] 为 null：磁盘上没有 sidecar，回到原图）：算一次可以撤销的
-  /// 编辑，但不写回（图的文档已由调用方换成读到的内容）
+  /// 编辑，但不写回（图的文档已由调用方换成读到的内容）。开着的事务丢掉：再提交，图的文档又成了旧的那份。
+  ///
+  /// 载入的没有编辑、而同步模式里这一组有时，换成这一组的（[ShotsNotifier.joinGroup]）。原来也没有编辑的不进历史：
+  /// 撤销一下，「没有编辑」就带给整组
   void applyLoaded(EditDocument? doc) {
-    commit();
+    _dropTransaction();
     final path = state.path;
     if (path == null) return;
+    final shots = ref.read(shotsNotifierProvider.notifier);
+    if (SidecarV2.isDefaultDocument(doc) && shots.joinGroup(path)) {
+      if (SidecarV2.isDefaultDocument(state.doc)) {
+        state = _stateFor(path);
+        return;
+      }
+      doc = shots.shotByPath(path)!.document;
+    }
     final next = doc ?? _originalFor(path);
     if (next == null) {
       state = _stateFor(path);

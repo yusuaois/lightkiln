@@ -12,6 +12,8 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/models/sync_options.dart';
+import 'package:e4pix/persistence/codec_v2/sidecar_v2.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/services/tether/tether_watcher.dart';
@@ -228,6 +230,45 @@ void main() {
     c.dispose();
   });
 
+  group('拖着滑块的时候换掉了文档：这一下丢掉，画面、列表、磁盘一样', () {
+    late String y;
+    double? shown() => c.read(documentProvider).doc?.develop.exposure;
+
+    setUp(() async {
+      syncMode(false);
+      y = photo('y.jpg');
+      putSidecar(y, 1.0);
+      await shots().addFiles([y]);
+      docs().begin();
+      docs().preview((d) => d.copyWith(develop: d.develop.copyWith(exposure: 1.5)));
+      expect(shown(), 1.5);
+    });
+
+    test('重新读取', () async {
+      putSidecar(y, 0.8);
+      final bytes = sidecarOf(y).readAsBytesSync();
+      await c.read(sidecarSyncProvider.notifier).reload(y);
+      docs().commit();
+      await settle();
+      expect([shown(), inMemory(y)], [0.8, 0.8]);
+      expect(sidecarOf(y).readAsBytesSync(), bytes);
+      c.dispose();
+    });
+
+    test('批量同步', () async {
+      final src = EditDocument.original(_grid);
+      await shots().syncToPaths(
+        {y},
+        src.copyWith(develop: src.develop.copyWith(exposure: 0.3)),
+        SyncItem.values.toSet(),
+      );
+      docs().commit();
+      await settle();
+      expect([shown(), inMemory(y), onDisk(y)], [0.3, 0.3, 0.3]);
+      c.dispose();
+    });
+  });
+
   group('联机来的新照片', () {
     test('沿用当前照片的调整，也存盘，之后继续跟着变；带着编辑文件来的用自己的', () async {
       final [a, fresh, own] = [photo('a.jpg'), photo('fresh.jpg'), photo('own.jpg')];
@@ -243,6 +284,24 @@ void main() {
       edit(a, 0.6);
       await settle();
       expect([inMemory(fresh), onDisk(fresh), inMemory(own)], [0.6, 0.6, 1.0]);
+      c.dispose();
+    });
+
+    test('正停在单独调过的一张上：沿用这一组的，不是眼前这张的', () async {
+      final [a, b, y, fresh] = [photo('a.jpg'), photo('b.jpg'), photo('y.jpg'), photo('fresh.jpg')];
+      putSidecar(y, -1.0);
+      await shots().addFiles([a, b, y]);
+      edit(a, 0.5);
+      await pumpEventQueue();
+      select(y);
+      await shots().onNewShot(File(fresh));
+      expect([inMemory(fresh), c.read(documentProvider).doc?.develop.exposure], [0.5, 0.5]);
+      docs().apply((d) => d.copyWith(develop: d.develop.copyWith(contrast: 20)));
+      await settle();
+      for (final path in [a, b, fresh]) {
+        expect([inMemory(path), onDisk(path)], [0.5, 0.5], reason: p.basename(path));
+      }
+      expect(inMemory(y), -1.0);
       c.dispose();
     });
 
@@ -329,6 +388,19 @@ void main() {
       await settle();
       expect(listed(), ['own.jpg', 'a.jpg', 'x.arw']);
       expect([inMemory(raw), onDisk(jpg)], [null, 0.7]);
+      c.dispose();
+    });
+
+    test('JPG 是单独调过的：RAW 沿用这一组的，JPG 上改的照样存上', () async {
+      syncMode(false);
+      await shots().onNewShot(File(jpg));
+      edit(jpg, 0.7);
+      syncMode(true);
+      await shots().onNewShot(File(raw));
+      await settle();
+      expect(listed(), ['own.jpg', 'a.jpg', 'x.arw']);
+      expect([inMemory(raw), onDisk(raw), onDisk(jpg)], [0.5, 0.5, 0.7]);
+      expect(activeListed, everyElement(isTrue));
       c.dispose();
     });
 
@@ -442,6 +514,259 @@ void main() {
         c.dispose();
       });
     }
+  });
+
+  group('还没有编辑的照片，打开时换上这一组现在的调整', () {
+    void contrast(double v) => docs().apply((d) => d.copyWith(develop: d.develop.copyWith(contrast: v)));
+    (double?, double?) shown() {
+      final develop = c.read(documentProvider).doc?.develop;
+      return (develop?.exposure, develop?.contrast);
+    }
+
+    (double?, double?) memory(String path) {
+      final develop = shots().shotByPath(path)!.document?.develop;
+      return (develop?.exposure, develop?.contrast);
+    }
+
+    (double?, double?) disk(String path) {
+      final develop = ((jsonDecode(sidecarOf(path).readAsStringSync()) as Map)['document'] as Map)['develop'] as Map;
+      return (develop['exposure'] as double?, develop['contrast'] as double?);
+    }
+
+    int historyLength() => c.read(documentProvider).history.length;
+
+    /// a 调成 0.5，b 跟着变
+    Future<(String, String)> group() async {
+      final [a, b] = [photo('a.jpg'), photo('b.jpg')];
+      await shots().addFiles([a, b]);
+      edit(a, 0.5);
+      await settle();
+      expect([inMemory(a), inMemory(b)], [0.5, 0.5]);
+      return (a, b);
+    }
+
+    /// 导入 [path]，先停在另一张上：它在列表里还没有编辑
+    Future<void> import(String path) async {
+      final other = photo('other.jpg');
+      putSidecar(other, 2.0);
+      await shots().addFiles([other, path]);
+      expect(SidecarV2.isDefaultDocument(shots().shotByPath(path)!.document), isTrue);
+    }
+
+    /// 在 x 上改对比度再撤销：曝光一直都在
+    Future<void> tweakAndUndo(List<String> all) async {
+      expect(shown(), (0.5, 0.0));
+      expect([historyLength(), c.read(documentProvider).canUndo], [1, false]);
+      contrast(20);
+      await settle();
+      expect([for (final path in all) memory(path)], everyElement((0.5, 20.0)));
+      expect([for (final path in all) disk(path)], everyElement((0.5, 20.0)));
+      docs().undo();
+      await settle();
+      expect([for (final path in all) memory(path)], everyElement((0.5, 0.0)));
+      expect([for (final path in all) onDisk(path)], everyElement(0.5));
+    }
+
+    test('导入一张再改：别的照片原来的调整还在', () async {
+      final (a, b) = await group();
+      final x = photo('x.jpg');
+      await import(x);
+      select(x);
+      await tweakAndUndo([a, b, x]);
+      c.dispose();
+    });
+
+    test('打开了什么都不改：也存上，之后跟着变；尺寸不同的，文档是它自己的网格', () async {
+      final (a, _) = await group();
+      grids['x.jpg'] = const SourceInfo(300, 200);
+      final x = photo('x.jpg');
+      await import(x);
+      select(x);
+      await settle();
+      expect([memory(x), disk(x)], everyElement((0.5, 0.0)));
+      final state = c.read(documentProvider);
+      expect((state.doc!.source.width, state.doc!.source.height, state.readOnly), (300, 200, false));
+      edit(a, 0.6);
+      await settle();
+      expect([inMemory(x), onDisk(x)], [0.6, 0.6]);
+      c.dispose();
+    });
+
+    test('没解码完就打开的，解码完换上', () async {
+      final (a, b) = await group();
+      final x = photo('x.jpg');
+      c.read(_decoding.notifier).start(x);
+      await shots().addFiles([x]);
+      expect(c.read(documentProvider).doc, isNull);
+      c.read(_decoding.notifier).finish(x);
+      await pumpEventQueue();
+      await tweakAndUndo([a, b, x]);
+      c.dispose();
+    });
+
+    test('只打过星的也换上，星级还在；有自己的编辑的用自己的', () async {
+      final (a, b) = await group();
+      final [x, own] = [photo('x.jpg'), photo('own.jpg')];
+      sidecarOf(x).writeAsStringSync(
+        jsonEncode({'version': 1, 'params': <String, dynamic>{}, 'rating': 4, 'flag': 'none'}),
+      );
+      putSidecar(own, 1.0);
+      await shots().addFiles([x]);
+      await tweakAndUndo([a, b, x]);
+      expect(shots().shotByPath(x)!.rating, 4);
+      expect((jsonDecode(sidecarOf(x).readAsStringSync()) as Map)['rating'], 4);
+
+      await shots().addFiles([own]);
+      expect(shown(), (1.0, 0.0));
+      edit(a, 0.6);
+      await settle();
+      expect([inMemory(x), inMemory(own)], [0.6, 1.0]);
+      c.dispose();
+    });
+
+    for (final (how, off, on) in [
+      ('打开同步模式', () => syncMode(false), () => syncMode(true)),
+      ('连上相机', () => session().disconnect(), () => session().connect()),
+    ]) {
+      test('$how的那一刻，眼前这一张换上，不能撤销', () async {
+        final (a, b) = await group();
+        off();
+        final x = photo('x.jpg');
+        await shots().addFiles([x]);
+        expect(shown(), (0.0, 0.0));
+        edit(x, 0.9);
+        docs().undo();
+        on();
+        await pumpEventQueue();
+        await tweakAndUndo([a, b, x]);
+        c.dispose();
+      });
+
+      test('$how时正在拖滑块：松手时丢掉这一下，换上', () async {
+        final (a, b) = await group();
+        off();
+        final x = photo('x.jpg');
+        await shots().addFiles([x]);
+        void drag(double v) => docs().edit((d) => d.copyWith(develop: d.develop.copyWith(contrast: v)));
+        final dragging = c.read(isUserDraggingSliderProvider.notifier)..set(true);
+        drag(10);
+        on();
+        await pumpEventQueue();
+        drag(20);
+        expect(shown(), (0.0, 20.0));
+        dragging.set(false);
+        expect(shown(), (0.5, 0.0));
+        await tweakAndUndo([a, b, x]);
+        c.dispose();
+      });
+
+      test('$how时按着滑块还没有拖：松手时换上', () async {
+        final (a, b) = await group();
+        off();
+        final x = photo('x.jpg');
+        await shots().addFiles([x]);
+        final dragging = c.read(isUserDraggingSliderProvider.notifier)..set(true);
+        on();
+        await pumpEventQueue();
+        expect(shown(), (0.0, 0.0));
+        dragging.set(false);
+        await tweakAndUndo([a, b, x]);
+        c.dispose();
+      });
+    }
+
+    test('编辑读不出的不换，在上面改也不带给别的；没改过就放弃它，马上换上', () async {
+      final (a, b) = await group();
+      final x = photo('x.jpg');
+      sidecarOf(x).writeAsStringSync('{"version": 1, "params": {"expo');
+      final bytes = sidecarOf(x).readAsBytesSync();
+      await import(x);
+      select(x);
+      expect(shown(), (0.0, 0.0));
+      contrast(20);
+      await settle();
+      expect([memory(a), memory(b), disk(a), disk(b)], everyElement((0.5, 0.0)));
+      expect(sidecarOf(x).readAsBytesSync(), bytes);
+      docs().undo();
+      await c.read(sidecarSyncProvider.notifier).discardCorrupt(x);
+      await tweakAndUndo([a, b, x]);
+      c.dispose();
+    });
+
+    test('有编辑的，磁盘上的编辑文件没了：重新读取换上，能撤销回原来的', () async {
+      await group();
+      final x = photo('x.jpg');
+      putSidecar(x, 0.9);
+      await shots().addFiles([x]);
+      expect(shown(), (0.9, 0.0));
+      sidecarOf(x).deleteSync();
+      await c.read(sidecarSyncProvider.notifier).reload(x);
+      expect([shown(), memory(x)], everyElement((0.5, 0.0)));
+      await settle();
+      expect(disk(x), (0.5, 0.0));
+      docs().undo();
+      expect(shown(), (0.9, 0.0));
+      await settle();
+      c.dispose();
+    });
+
+    test('没有编辑的：重新读取换上，不能撤销', () async {
+      final (a, b) = await group();
+      final x = photo('x.jpg');
+      sidecarOf(x).writeAsStringSync('{"version": 1, "params": {"expo');
+      await shots().addFiles([x]);
+      expect(shown(), (0.0, 0.0));
+      sidecarOf(x).deleteSync();
+      await c.read(sidecarSyncProvider.notifier).reload(x);
+      await tweakAndUndo([a, b, x]);
+      c.dispose();
+    });
+
+    test('这一组撤销到没有编辑，新照片沿用了单独调过的那一张：回来打开的跟着它，改了不会把它的换掉', () async {
+      final (a, b) = await group();
+      docs().undo();
+      final y = photo('y.jpg');
+      putSidecar(y, -1.0);
+      await shots().addFiles([y]);
+      final n = photo('n.jpg');
+      await shots().onNewShot(File(n));
+      expect(inMemory(n), -1.0);
+      select(a);
+      expect([shown(), memory(a)], everyElement((-1.0, 0.0)));
+      contrast(20);
+      await settle();
+      expect([for (final path in [a, b, n]) memory(path)], everyElement((-1.0, 20.0)));
+      expect(memory(y), (-1.0, 0.0));
+      c.dispose();
+    });
+
+    test('这一组每一张都单独改过了：没有可以换上的', () async {
+      final (a, b) = await group();
+      syncMode(false);
+      edit(a, 0.6);
+      edit(b, 0.7);
+      syncMode(true);
+      final x = photo('x.jpg');
+      await shots().addFiles([x]);
+      await pumpEventQueue();
+      expect(shown(), (0.0, 0.0));
+      expect(SidecarV2.isDefaultDocument(shots().shotByPath(x)!.document), isTrue);
+      c.dispose();
+    });
+
+    test('只有刚拍的那张跟着变：换上的是它沿用的那一份', () async {
+      final [y, n, x] = [photo('y.jpg'), photo('n.jpg'), photo('x.jpg')];
+      putSidecar(y, 0.5);
+      await shots().addFiles([y]);
+      await shots().onNewShot(File(n));
+      expect(inMemory(n), 0.5);
+      await shots().addFiles([x]);
+      expect(shown(), (0.5, 0.0));
+      contrast(20);
+      await settle();
+      expect([memory(n), memory(y)], [(0.5, 20.0), (0.5, 0.0)]);
+      c.dispose();
+    });
   });
 
   testWidgets('跟着变的三秒之后才写；这期间单独改了它，写的是单独改的', (tester) async {
