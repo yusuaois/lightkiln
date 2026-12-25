@@ -10,6 +10,7 @@
 // `.v1.bak`。照片是假字节：源图网格由 SourceProbe 的测试钩子给，「当前图解码完成」由覆盖
 // activeSourceInfoProvider 模拟
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -431,6 +432,61 @@ void main() {
     expect([for (final path in paths) status(path)], everyElement(isA<SidecarLoaded>()));
     expect(paths.map(shotExposure), everyElement(1.0));
     expect(noticed<SidecarConflictNotice>(), isEmpty);
+  });
+
+  test('补读到的换上之后，还等着写的旧内容不写出去', () async {
+    final a = photo('a.jpg');
+    final original = putSidecar(a);
+    await setAutoSave(false);
+    await import([a]);
+    select(a);
+    edit(0.5);
+    // 正在补读的时候重置：等着写的是「没有编辑」
+    SourceProbe.debugClear();
+    final reading = Completer<void>(), hold = Completer<void>();
+    SourceProbe.debugOverride = (_) async {
+      reading.complete();
+      await hold.future;
+      return _grid;
+    };
+    await setAutoSave(true);
+    await reading.future;
+    c.read(documentProvider.notifier).apply((d) => EditDocument.original(d.source));
+    hold.complete();
+    await settle();
+    expect([docExposure(), shotExposure(a)], [1.0, 1.0]);
+    expect(sidecarOf(a).readAsBytesSync(), original);
+  });
+
+  test('别的照片补读完的时候，正在重新读取的那一张：还等着写的不写出去', () async {
+    final a = photo('a.jpg'), b = photo('b.jpg');
+    final original = putSidecar(a);
+    putSidecar(b);
+    await setAutoSave(false);
+    await import([a, b]);
+    // 补读过 a，停在 b 上；然后又重新读取 a，也停住
+    final readingB = Completer<void>(), holdA = Completer<void>(), holdB = Completer<void>();
+    SourceProbe.debugOverride = (path) async {
+      if (path == b) {
+        readingB.complete();
+        await holdB.future;
+      } else if (readingB.isCompleted) {
+        await holdA.future;
+      }
+      return _grid;
+    };
+    await setAutoSave(true);
+    await readingB.future;
+    select(a);
+    edit(0.5);
+    SourceProbe.debugClear();
+    final reading = sync().reload(a);
+    holdB.complete();
+    await settle();
+    holdA.complete();
+    await reading;
+    expect([docExposure(), shotExposure(a)], [1.0, 1.0]);
+    expect(sidecarOf(a).readAsBytesSync(), original);
   });
 
   test('切图不写入：浏览已读到的图不改写 sidecar', () async {

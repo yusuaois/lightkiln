@@ -621,14 +621,14 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
         if (e.value is SidecarNotLoaded && shots.shotByPath(e.key) != null)
           e.key,
     ];
-    _loading.addAll(paths);
-    try {
-      for (final path in paths) {
+    for (final path in paths) {
+      // 轮到哪一张标哪一张：别的照片可能正在重新读取，它的标记不能一起拿掉
+      _loading.add(path);
+      try {
         if (_isTouched(shots.shotByPath(path)) && !await File(SidecarV2Io.sidecarPath(path)).parent.exists()) {
           if (!ref.mounted) return;
           _files.remove(path);
           _set(path, const SidecarAbsent());
-          _loading.remove(path);
           continue;
         }
         final data = await load(path);
@@ -643,10 +643,9 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
             SidecarService.reportConflict(path, SidecarConflictKind.editedWhileOff);
           }
         }
+      } finally {
         _loading.remove(path);
       }
-    } finally {
-      _loading.removeAll(paths);
     }
     _requestUnsaved();
   }
@@ -655,7 +654,9 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   static bool _isTouched(TetheredShot? shot) =>
       shot != null && (shot.hasEdits || shot.rating != 0 || shot.flag != ShotFlag.none);
 
+  /// 换上磁盘上的。还等着写的是换之前的内容，不再写出去（[_applyAbsent] 也是）
   void _apply(String path, LoadedSidecar data) {
+    _writer.cancel(path);
     ref
         .read(shotsNotifierProvider.notifier)
         .applySidecar(path, data.document, data.rating, data.flag);
@@ -665,6 +666,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   }
 
   void _applyAbsent(String path) {
+    _writer.cancel(path);
     ref
         .read(shotsNotifierProvider.notifier)
         .applySidecar(path, null, 0, ShotFlag.none);
