@@ -88,6 +88,8 @@ class DocumentState {
 /// - 提交边界是显式的：[begin] / [preview] / [commit] / [cancel]；离散操作用 [apply]。
 ///   滑块用 [edit]：拖动中（`isUserDraggingSliderProvider`）预览，松手时提交。
 ///   不再有 300 ms 防抖，快速连续的两笔是两步撤销
+/// - 一次拖动只属于一张照片，只在一个事务里。按着滑块时文档换了（换照片、撤销、重新读取），[edit] 不写剩下的；
+///   自己开事务的控件（曲线）拿着 [begin] 给的编号，用 [previewIn]、[commitIn] 写，事务不是它的了就不写
 /// - 提交：revision + 1、追加一条历史、写回这张图（`ShotsNotifier.commitDocument`，同步模式里
 ///   跟着变的照片也换上）、安排写 sidecar。事务中的预览只参与渲染，不进历史、不写盘
 /// - 每张图的历史只在内存里；「保留编辑历史」打开时切图保留，批量同步过的照片不看这个开关（[recordSynced]）
@@ -96,6 +98,12 @@ class DocumentNotifier extends Notifier<DocumentState> {
 
   EditDocument? _txBase;
   List<String>? _txLabels;
+
+  /// 上一次开的事务的编号
+  int _txId = 0;
+
+  /// 按着滑块时文档换了：这次拖动剩下的不写。下一次拖动重新算
+  bool _dragVoided = false;
   int _entryCounter = 0;
   final _saved = <String, (List<DocHistoryEntry>, int)>{};
 
@@ -113,10 +121,10 @@ class DocumentNotifier extends Notifier<DocumentState> {
       if (next != null) _onSourceKnown(next);
     });
     ref.listen<bool>(isUserDraggingSliderProvider, (prev, next) {
-      if (prev == true && !next) {
-        commit();
-        joinGroup();
-      }
+      final released = prev == true && !next;
+      if (released) commit();
+      _dragVoided = false;
+      if (released) joinGroup();
     });
     // 同步模式刚生效。联机会话每来一张照片就换一次，只听有没有
     ref.listen<bool>(tetherSessionNotifierProvider.select((s) => s != null), (_, _) => joinGroup());
@@ -165,6 +173,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
   }
 
   void _switchTo(String? prev, String? next) {
+    _voidDrag();
     commit();
     if (prev != null && state.history.isNotEmpty) {
       if (_keepsHistory(prev)) {
@@ -227,13 +236,33 @@ class DocumentNotifier extends Notifier<DocumentState> {
   /// 现在能不能改（有文档、不是只读）
   bool get canEdit => state.doc != null && !state.readOnly;
 
-  /// 开始一个事务（滑块按下 / 落笔 / 开始拖手柄）。已有事务时先提交它
-  void begin({List<String>? labelKeys}) {
-    if (!canEdit) return;
+  /// 开始一个事务（滑块按下 / 落笔 / 开始拖手柄）。已有事务时先提交它。返回它的编号，现在不能改时返回 null
+  int? begin({List<String>? labelKeys}) {
+    if (!canEdit) return null;
     if (state.inTransaction) commit();
     _txBase = state.doc;
     _txLabels = labelKeys;
     state = state.copyWith(inTransaction: true);
+    return ++_txId;
+  }
+
+  bool _isOpen(int id) => state.inTransaction && _txId == id;
+
+  /// 在编号是 [id] 的事务里 [preview]。返回这个事务还在不在（不是有没有变）；不在了什么都不做
+  bool previewIn(int id, EditDocument Function(EditDocument doc) f) {
+    if (!_isOpen(id)) return false;
+    preview(f);
+    return true;
+  }
+
+  /// 提交编号是 [id] 的事务；开着的不是它时什么都不做
+  void commitIn(int id) {
+    if (_isOpen(id)) commit();
+  }
+
+  /// 文档要换成别的了：按着滑块的话，这次拖动剩下的不写
+  void _voidDrag() {
+    if (ref.read(isUserDraggingSliderProvider)) _dragVoided = true;
   }
 
   /// 事务内的中间状态：参与渲染，不进历史，不写盘。没有事务时什么都不做
@@ -300,7 +329,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
   }
 
   /// 滑块类的修改：拖动中（`isUserDraggingSliderProvider`）放进事务预览，松手时提交；
-  /// 不在拖动时与 [apply] 相同
+  /// 不在拖动时与 [apply] 相同。拖着的时候文档换了（换照片、撤销、重新读取）：剩下的不写
   void edit(
     EditDocument Function(EditDocument doc) f, {
     List<String>? labelKeys,
@@ -309,6 +338,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
     if (state.inTransaction) {
       preview(f);
     } else if (ref.read(isUserDraggingSliderProvider)) {
+      if (_dragVoided) return;
       begin(labelKeys: labelKeys);
       preview(f);
     } else {
@@ -339,6 +369,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
   /// 载入的没有编辑、而同步模式里这一组有时，换成这一组的（[ShotsNotifier.joinGroup]）。原来也没有编辑的不进历史：
   /// 撤销一下，「没有编辑」就带给整组
   void applyLoaded(EditDocument? doc, {List<String> labelKeys = const ['sidecarReload']}) {
+    _voidDrag();
     _dropTransaction();
     final path = state.path;
     if (path == null) return;
@@ -440,8 +471,16 @@ class DocumentNotifier extends Notifier<DocumentState> {
 
   // ── 撤销 / 重做 ──
 
-  void undo() => jumpTo(state.index - 1);
-  void redo() => jumpTo(state.index + 1);
+  /// 事务开着时先提交，再按提交之后的位置走：撤销只退掉这一次的修改
+  void undo() {
+    commit();
+    jumpTo(state.index - 1);
+  }
+
+  void redo() {
+    commit();
+    jumpTo(state.index + 1);
+  }
 
   /// 跳到第 [i] 条历史（历史面板点条目）。后面的条目保留，直到下一次新的编辑
   void jumpTo(int i) {
@@ -449,6 +488,7 @@ class DocumentNotifier extends Notifier<DocumentState> {
     final path = state.path;
     if (path == null || state.readOnly) return;
     if (i < 0 || i >= state.history.length || i == state.index) return;
+    _voidDrag();
     final doc = state.history[i].doc;
     state = state.copyWith(doc: doc, index: i);
     _writeBack(path, doc, save: true, change: DocumentChange.history);

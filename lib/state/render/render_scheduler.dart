@@ -36,7 +36,7 @@ enum RenderLane {
 ///    开始画的时候，正在画的整图预览、预加载、直方图在下一个节点停下，把 GPU 让给它。
 ///    低优先级的任务只在检查点停，不会被抢断在一个 pass 中间。一个任务结束之后 [kPresentGrace] 里，比它低的几档
 ///    仍然等着：显示它的结果的那一帧先走。
-/// 2. **交互**（[interactionBegan] / [interactionEnded]，以及拖滑块）：用户正在画一笔、拖滑块。这期间
+/// 2. **交互**（[interactionBegan] / [interactionEnded]，以及拖滑块、拖曲线）：用户正在画一笔、拖滑块、拖曲线。这期间
 ///    - 预加载不开始（[canPrefetch]），正在做的在下一个检查点取消（[RenderTicket.cancelled]）；
 ///    - 画笔期间按帧限量的积压上限调小（[GpuPacer.kInteractiveBacklogMs]）：还在画的重的渲染（上一笔的 tile）
 ///      积在 GPU 上的工作更少，笔迹的示意等得更短。
@@ -61,13 +61,14 @@ final class RenderScheduler {
   RenderLane _graceLane = RenderLane.prefetch;
   Timer? _graceTimer;
   int _interactions = 0;
+  int _handleDrags = 0;
   bool _dragging = false;
 
   /// 上一次「忙」的时刻（单调时钟）；还没有忙过时为 null
   Duration? _lastBusy;
 
-  /// 用户正在画一笔 / 拖滑块
-  bool get interacting => _interactions > 0 || _dragging;
+  /// 用户正在画一笔 / 拖滑块 / 拖曲线
+  bool get interacting => _interactions > 0 || _handleDrags > 0 || _dragging;
 
   /// 现在可以做预加载这一类「没有人在等」的工作：没有交互，也没有实时会话、可见的 tile、整图预览在画
   bool get canPrefetch =>
@@ -91,7 +92,7 @@ final class RenderScheduler {
     return '在进行 ${[for (final l in RenderLane.values) if (_running[l.index] > 0) '${l.name}×${_running[l.index]}'].join(' ')}；'
         '在等 ${[for (final w in _waiters) w.lane.name].join(' ')}；'
         '宽限期 ${_graceLane.name} 还剩 ${left.inMicroseconds} µs，定时器${_graceTimer == null ? '没有' : '在'}；'
-        '交互 $_interactions${_dragging ? '、在拖滑块' : ''}';
+        '交互 $_interactions、拖着的点 $_handleDrags${_dragging ? '、在拖滑块' : ''}';
   }
 
   /// 开始一个任务。结束时（无论成功、取消、出错）必须 [RenderTicket.end]
@@ -190,6 +191,18 @@ final class RenderScheduler {
 
   void interactionEnded() {
     if (_interactions > 0) _interactions--;
+    _applyInteraction();
+  }
+
+  /// 用户开始拖一个自己开事务的控件（曲线上的点）。与 [handleDragEnded] 成对。只算「正在交互」：积压上限和拖滑块时
+  /// 一样不调小，预览也不画粗一级
+  void handleDragBegan() {
+    _handleDrags++;
+    _applyInteraction();
+  }
+
+  void handleDragEnded() {
+    if (_handleDrags > 0) _handleDrags--;
     _applyInteraction();
   }
 

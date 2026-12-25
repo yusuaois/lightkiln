@@ -169,6 +169,121 @@ void main() {
     });
   }
 
+  group('事务开着时撤销、重做', () {
+    setUp(() async {
+      await open('a.jpg');
+      docs().apply(setExposure(0.3));
+    });
+
+    test('改过了：只退掉这一次，重做能回来', () {
+      docs()
+        ..begin()
+        ..preview(setExposure(0.5))
+        ..undo();
+      expect(exposure(), 0.3);
+      expect(st().inTransaction, isFalse);
+      docs().redo();
+      expect(exposure(), 0.5);
+    });
+
+    test('没改过：照旧退一步', () {
+      docs()
+        ..begin()
+        ..undo();
+      expect(exposure(), 0);
+      expect(st().history, hasLength(2));
+    });
+
+    test('改过了再重做：后面的已经截掉，停在这一次上', () {
+      docs()
+        ..undo()
+        ..begin()
+        ..preview(setExposure(0.5))
+        ..redo();
+      expect(exposure(), 0.5);
+      expect(st().history, hasLength(2));
+    });
+  });
+
+  group('拖着滑块时文档换了：剩下的拖动不算', () {
+    void drag(bool v) => c.read(isUserDraggingSliderProvider.notifier).set(v);
+    void editEach(List<double> values) {
+      for (final v in values) {
+        docs().edit(setExposure(v));
+      }
+    }
+
+    EditDocument docOf(String path) => c.read(shotsNotifierProvider.notifier).shotByPath(path)!.document!;
+    void select(String path) => c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(path)!);
+
+    for (final before in const [
+      [0.1, 0.2, 0.3],
+      <double>[],
+    ]) {
+      test('换了照片（${before.isEmpty ? '第一下之前' : '拖到一半'}）：新照片不变，在它上面重新拖照常', () async {
+        await c.read(preserveHistoryProvider.notifier).set(true);
+        final b = await open('b.jpg');
+        docs().apply(setExposure(-1));
+        final docB = docOf(b);
+        final a = await open('a.jpg');
+
+        drag(true);
+        editEach(before);
+        select(b);
+        final history = st().history.length;
+        editEach([0.7, 0.8, 0.9]);
+        drag(false);
+        expect(identical(st().doc, docB), isTrue);
+        expect(identical(docOf(b), docB), isTrue);
+        expect(st().history, hasLength(history));
+
+        drag(true);
+        editEach([0.4, 0.6]);
+        drag(false);
+        expect(exposure(), 0.6);
+        expect(st().history, hasLength(history + 1));
+
+        select(a);
+        expect(exposure(), before.isEmpty ? 0 : before.last);
+        expect(st().history, hasLength(before.isEmpty ? 1 : 2));
+      });
+    }
+
+    for (final (name, change, left) in <(String, void Function(), double)>[
+      ('撤销', () => docs().undo(), 0.3),
+      ('点了历史里的一条', () => docs().jumpTo(0), 0),
+      ('重新读取', () => docs().applyLoaded(setExposure(2)(const EditDocument(source: _grid))), 2),
+    ]) {
+      test('$name：停在那之后的样子，不多出历史', () async {
+        await open('a.jpg');
+        docs().apply(setExposure(0.3));
+        drag(true);
+        editEach([0.4, 0.5]);
+        change();
+        final history = st().history.length, index = st().index;
+        editEach([0.7, 0.8, 0.9]);
+        drag(false);
+        expect(exposure(), left);
+        expect(st().inTransaction, isFalse);
+        expect((st().history.length, st().index), (history, index));
+        drag(true);
+        editEach([1.5]);
+        drag(false);
+        expect(exposure(), 1.5);
+      });
+    }
+
+    test('重做、没有可重做的：文档没有换，剩下的照常写', () async {
+      await open('a.jpg');
+      drag(true);
+      editEach([0.4, 0.5]);
+      docs().redo();
+      editEach([0.7, 0.8]);
+      drag(false);
+      expect(exposure(), 0.8);
+    });
+  });
+
   test('只读（sidecar 记录的网格与这张图不符）：编辑、撤销都被拒绝', () async {
     await open('a.jpg');
     final path = st().path!;

@@ -383,16 +383,13 @@ void main() {
       final disk = await onDisk(tester, a);
       expect(((disk!['document'] as Map)['develop'] as Map)['exposure'], 0.6);
 
-      // 手指还按着滑块（标志仍是 true）：接着拖是新图上的一个新事务，松手提交
+      // 手指还按着滑块（标志仍是 true）：剩下的拖动不写到新图上
       expect(dragging(), isTrue);
       docs().edit(setExposure(0.2));
-      expect(st().inTransaction, isTrue);
+      expect(st().inTransaction, isFalse);
       c.read(isUserDraggingSliderProvider.notifier).set(false);
-      expect(st().history, hasLength(2));
-      expect(
-        c.read(shotsNotifierProvider.notifier).shotByPath(bPath)!.document!.develop.exposure,
-        0.2,
-      );
+      expect(st().history, hasLength(1));
+      expect(st().doc!.develop.exposure, 0);
       await tester.runAsync(() => c.read(sidecarSyncProvider.notifier).settle());
       // Riverpod 在切图时排的零延时刷新
       await tester.pump(const Duration(milliseconds: 1));

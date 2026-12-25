@@ -268,6 +268,8 @@ KeyEventResult _handleAction(
 }
 
 KeyEventResult _switchImage(WidgetRef ref, int delta) {
+  // 一笔正在画、正在拖：不换，也不漏给别的控件
+  if (ref.read(renderSchedulerProvider).interacting) return KeyEventResult.handled;
   final shots = ref.read(shotsNotifierProvider);
   if (shots.isEmpty) return KeyEventResult.ignored;
   final activePath = ref.read(activeShotPathProvider);
