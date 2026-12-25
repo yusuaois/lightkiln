@@ -13,16 +13,17 @@
 // --dart-define=EXPORT_CONFIG=/sdcard/Download/<…>.json` 构建一次，之后改文件、`am start`、看 logcat 里的 `EXP|` 行；
 // 测量期间主机不用跑 flutter 工具。
 //
-// 文档（几何为恒等）：
+// 文档（除了 sr，几何都是恒等）：
 //   neutral  空文档；
 //   ds       降噪 50 / 50 + 锐化 60 / 1.2；
+//   sr       超分 2 倍，裁到中间四分之一的面积（整幅太慢）；renderMs 里含超分；
 //   n<N>     tool/perf/synthetic_doc.dart 的合成文档：N 条局部画笔笔画（3 个局部调整）+ 100 笔仿制；
 //   n<N>@A   n<N> 的快照 A / B / C（synthetic_doc.dart 的 syntheticSnapshot，第 0 次）的快照子文档的代理（snapshotSubDocument）。
 //   n<N>r<P>@A  n<N> 里真放一个恢复历史画面，引用快照 A / B / C 的第 0 次（synthetic_doc.dart 的 withHistoryRestore）：
 //            P = 100 蒙版盖满整幅，否则是画面正中一个面积占 P % 的圆。结果里另记每个请求准备子执行状态的时间（subPrep）。
 // EXPORT_WATERMARK=true：每项再带默认的水印 / 边框（模糊背景）导出一次。EXPORT_WM_ASPECT=9_16：水印的画布比例用 9:16
 // （横图配竖长的画布，画布的高超过图宽的 1.78 倍：45MP 以上时超过 16384，用来验证输出超过最大纹理边长）。
-// PNG 的结果里另记输出的宽高（outW / outH，读文件头）。
+// PNG 的结果里另记输出的宽高（outW / outH，读文件头）。每次导出之后等 2 秒再记一次 RSS（rssAfterMB）：一次比一次高就是有没还的。
 // 每项先跑一次（冷），再跑 EXPORT_REPEAT 次。阶段的起点取自进度回调里阶段名第一次出现的时刻，渲染的终点是清单
 // 回调（编码之前）。输出每行 `EXP|<json>`；全部结束后进程退出。
 //
@@ -39,6 +40,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart' show CropBox;
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/native/raw_bridge.dart';
 import 'package:e4pix/persistence/migrations/v1_to_v2.dart';
@@ -163,6 +165,13 @@ Future<void> probe() async {
           develop: const DevelopParams(denoiseLuma: 50, denoiseColor: 50, sharpenAmount: 60, sharpenRadius: 1.2),
         );
       }
+      if (label == 'sr') {
+        return EditDocument(
+          source: info,
+          geometry: const DocumentGeometry(crop: CropBox(x: 0.25, y: 0.25, width: 0.5, height: 0.5)),
+          output: const OutputParams(srEnabled: true),
+        );
+      }
       final v1 = syntheticDocument(strokes: int.parse(label.substring(1)), srcW: info.width, srcH: info.height);
       final json = {'version': kSidecarVersion, 'params': v1.toJson(), 'rating': 0, 'flag': 'none'};
       return V1ToV2.toModel(json, info, const {}).document;
@@ -236,6 +245,8 @@ Future<void> probe() async {
                 if (traced && subPrep.length > sp0) 'subPrep': subPrep.sublist(sp0),
               });
               file.deleteSync();
+              await Future<void>.delayed(const Duration(seconds: 2));
+              runs.last['rssAfterMB'] = ProcessInfo.currentRss >> 20;
             } on ExportCancelledException {
               failure = '导出中 MemAvailable < $_abortMb MB，已取消（最低 $minMem MB，${t.elapsedMilliseconds} ms，阶段 ${stages.keys.join(' → ')}）';
             } catch (e) {
