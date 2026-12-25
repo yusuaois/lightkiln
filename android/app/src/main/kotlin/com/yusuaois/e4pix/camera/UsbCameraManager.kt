@@ -11,8 +11,8 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.util.Log
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 class UsbCameraManager(private val context: Context) {
 
@@ -86,7 +86,7 @@ class UsbCameraManager(private val context: Context) {
             return true
         }
 
-        return suspendCoroutine { cont ->
+        return suspendCancellableCoroutine { cont ->
             val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
                 PendingIntent.FLAG_MUTABLE
             else 0
@@ -102,8 +102,8 @@ class UsbCameraManager(private val context: Context) {
                         UsbManager.EXTRA_PERMISSION_GRANTED, false
                     )
                     Log.i(TAG, "Permission result: $granted")
-                    try { c.unregisterReceiver(this) } catch (_: Exception) {}
-                    cont.resume(granted)
+                    try { context.unregisterReceiver(this) } catch (_: Exception) {}
+                    if (cont.isActive) cont.resume(granted)
                 }
             }
             val filter = IntentFilter(ACTION_PERMISSION)
@@ -112,6 +112,9 @@ class UsbCameraManager(private val context: Context) {
             } else {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
                 context.registerReceiver(receiver, filter)
+            }
+            cont.invokeOnCancellation {
+                try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
             }
             usbManager.requestPermission(device, pendingIntent)
         }

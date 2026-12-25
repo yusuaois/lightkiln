@@ -8,7 +8,15 @@ import 'camera_controller.dart';
 /// Android 端 USB 联机
 class LibGphoto2AndroidController implements CameraController {
   static const _channel = MethodChannel('e4pix/camera');
-  static const _eventChannel = EventChannel('e4pix/camera/events');
+
+  /// 所有控制器共用一个：各开一个的话，前一个收尾时会把后一个的也关掉
+  static final Stream<dynamic> _nativeEvents = const EventChannel(
+    'e4pix/camera/events',
+  ).receiveBroadcastStream();
+
+  /// 每次联机一个号，事件里带着：停得慢的上一次，它的事件会在这一次开始之后才到
+  static int _lastSession = 0;
+  int _session = 0;
 
   StreamController<CameraEvent>? _events;
   StreamSubscription<dynamic>? _eventSub;
@@ -56,8 +64,9 @@ class LibGphoto2AndroidController implements CameraController {
       throw CameraException(tr('cameraActiveSession'));
     }
     _active = true;
+    _session = ++_lastSession;
     _events = StreamController<CameraEvent>.broadcast();
-    _eventSub = _eventChannel.receiveBroadcastStream().listen(
+    _eventSub = _nativeEvents.listen(
       _onNativeEvent,
       onError: (Object err, StackTrace _) {
         _events?.add(
@@ -68,6 +77,7 @@ class LibGphoto2AndroidController implements CameraController {
 
     _channel
         .invokeMethod<void>('startTether', {
+          'session': _session,
           'port': camera.port,
           'saveFolder': saveFolder,
         })
@@ -84,7 +94,7 @@ class LibGphoto2AndroidController implements CameraController {
   }
 
   void _onNativeEvent(dynamic data) {
-    if (data is! Map) return;
+    if (data is! Map || data['session'] != _session) return;
     final m = Map<String, dynamic>.from(data);
     final type = m['type'] as String?;
     if (type == null) return;
@@ -124,9 +134,9 @@ class LibGphoto2AndroidController implements CameraController {
       _events?.add(
         CameraError(tr('cameraStopFailed', args: [e.message ?? e.code])),
       );
-      _events?.add(const CameraDisconnected());
-      _cleanup();
     }
+    _events?.add(const CameraDisconnected());
+    _cleanup();
   }
 
   void _cleanup() {

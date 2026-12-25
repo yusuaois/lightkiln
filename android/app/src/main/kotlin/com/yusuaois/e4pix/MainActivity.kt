@@ -11,6 +11,8 @@ import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
 
+    private var camera: E4pixCameraPlugin? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -25,7 +27,13 @@ class MainActivity : FlutterActivity() {
         }
 
         // Register MethodChannel
-        E4pixCameraPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+        camera = E4pixCameraPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        camera?.dispose()
+        camera = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
