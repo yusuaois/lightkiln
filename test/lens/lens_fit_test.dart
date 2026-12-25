@@ -1,0 +1,258 @@
+// 标定之间的插值、换算成我们的参数。
+//
+// 第一组的数来自 Lensfun 自己的回归测试（tests/test_modifier_regression.cpp）：1500×1000 的图上四个点
+
+import 'dart:math' as math;
+
+import 'package:e4pix/services/lens/lens_fit.dart';
+import 'package:e4pix/services/lens/lens_match.dart';
+import 'package:e4pix/services/lens/lensfun_xml.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _w = 1500.0, _h = 1000.0;
+const _points = [(0.0, 0.0), (751.0, 497.0), (810.0, 937.0), (1270.0, 100.0)];
+
+/// Lensfun 的坐标是像素下标：中心在 ((W − 1) / 2, (H − 1) / 2)
+const _cx = (_w - 1) / 2, _cy = (_h - 1) / 2;
+final _halfDiagonal = math.sqrt(_w * _w + _h * _h) / 2;
+
+const _noLens = [0.0, 0.0, 0.0, 0.0, 0.0];
+
+/// 我们的多项式：源图半径 [x] 处的内容画到哪里（没有乘缩放）
+double _forward(List<double> k, double x) {
+  final x2 = x * x;
+  return x * (1 + x2 * (k[0] + x2 * (k[1] + x2 * (k[2] + x2 * (k[3] + x2 * k[4])))));
+}
+
+void main() {
+  group('Lensfun 的回归测试', () {
+    late final LensfunData db;
+    setUpAll(() async => db = await readLensfunDir('assets/lensfun/data/db'));
+
+    LensfunLens lens(String name) => db.lenses.firstWhere((l) => l.models.contains(name));
+    double corner(LensfunLens l, double crop) => math.sqrt(l.aspect * l.aspect + 1) * l.crop / crop;
+
+    /// 每个点离中心的半径，半对角线 = 1
+    double radius((double, double) p) => math.sqrt(math.pow(p.$1 - _cx, 2) + math.pow(p.$2 - _cy, 2)) / _halfDiagonal;
+
+    void near(double got, double want, String where) => expect(got, closeTo(want, 0.001), reason: where);
+
+    test('畸变：三种模型', () {
+      for (final (name, focal, crop, want) in [
+        (
+          'smc Pentax-DA 50-200mm f/4-5.6 DA ED',
+          80.89,
+          1.534,
+          [(-14.016061, -9.3409109), (751.0, 497.0), (810.27203, 938.96729), (1275.1655, 96.035286)],
+        ),
+        (
+          'Canon PowerShot G12 & compatibles (Standard)',
+          10.89,
+          4.6,
+          [(28.805828, 19.197506), (751.0, 497.0), (809.50531, 933.42279), (1260.1396, 107.56808)],
+        ),
+        (
+          'Pentax-F 28-80mm f/3.5-4.5',
+          30.89,
+          1.534,
+          [(29.019449, 19.339846), (750.99969, 497.00046), (808.74231, 927.90521), (1255.1388, 111.40639)],
+        ),
+      ]) {
+        final l = lens(name);
+        final cal = interpolateFocal(l.distortion, focal)!;
+        for (final (i, p) in _points.indexed) {
+          final r = radius(p);
+          final s = lensfunSourceRadius(cal, r, corner(l, crop)) / r;
+          near(_cx + (p.$1 - _cx) * s, want[i].$1, '$name 的第 $i 个点，x');
+          near(_cy + (p.$2 - _cy) * s, want[i].$2, '$name 的第 $i 个点，y');
+        }
+      }
+    });
+
+    test('横向色差', () {
+      final l = lens('Olympus Zuiko Digital ED 14-42mm f/3.5-5.6');
+      final [vr, vb, cr, cb, br, bb] = interpolateFocal(l.tca, 26.89, plain: 2)!.k;
+      const want = [
+        (-0.05537901, -0.03692452, 0.01445518, 0.00962087),
+        (751.00061, 496.99902, 750.99982, 497.00031),
+        (810.01898, 937.13733, 809.99390, 936.95599),
+        (1270.11572, 99.91123, 1269.96375, 100.02781),
+      ];
+      for (final (i, p) in _points.indexed) {
+        final r = radius(p) * corner(l, 2);
+        final red = vr + cr * r + br * r * r, blue = vb + cb * r + bb * r * r;
+        final (rx, ry, bx, by) = want[i];
+        near(_cx + (p.$1 - _cx) * red, rx, '红，第 $i 个点，x');
+        near(_cy + (p.$2 - _cy) * red, ry, '红，第 $i 个点，y');
+        near(_cx + (p.$1 - _cx) * blue, bx, '蓝，第 $i 个点，x');
+        near(_cy + (p.$2 - _cy) * blue, by, '蓝，第 $i 个点，y');
+      }
+    });
+
+    test('暗角', () {
+      final l = lens('Olympus Zuiko Digital ED 14-42mm f/3.5-5.6');
+      final v = interpolateVignetting(l.vignetting, 17.89, 5, focalSpan: l.maxFocal - l.minFocal)!;
+      // 那份测试拿 16 位的同一个数接着乘，乘数截到 1/1024
+      var px = 16000;
+      final got = <int>[];
+      for (final p in _points) {
+        final r = radius(p) * l.crop / 2, r2 = r * r;
+        px = (px * (1024 / (1 + r2 * (v[0] + r2 * (v[1] + r2 * v[2])))).floor() / 1024).round();
+        got.add(px);
+      }
+      expect(got, [22406, 22406, 24156, 28803]);
+    });
+  });
+
+  group('标定之间插值', () {
+    const a = FocalCalibration(FocalModel.ptlens, 20, [0.02, -0.05, 0]);
+    const b = FocalCalibration(FocalModel.ptlens, 40, [0.01, -0.01, 0.02]);
+
+    test('正好标定过的用它，两头之外用头上的那一条', () {
+      expect(interpolateFocal(const [a, b], 20), same(a));
+      expect(interpolateFocal(const [a, b], 15), same(a));
+      expect(interpolateFocal(const [a, b], 50), same(b));
+      expect(interpolateFocal(const [], 50), isNull);
+    });
+
+    test('只有两条时，系数 × 焦距是线性的；前几个不乘焦距的直接线性', () {
+      final k = interpolateFocal(const [a, b], 25)!.k;
+      for (var i = 0; i < 3; i++) {
+        expect(k[i] * 25, closeTo(a.k[i] * 20 * 0.75 + b.k[i] * 40 * 0.25, 1e-12));
+      }
+      const c = FocalCalibration(FocalModel.tcaPoly3, 20, [1.001, 0.999, 0, 0, 1e-4, 0]);
+      const d = FocalCalibration(FocalModel.tcaPoly3, 40, [1.003, 0.998, 0, 0, 2e-4, 0]);
+      final t = interpolateFocal(const [d, c], 25, plain: 2)!.k;
+      expect(t[0], closeTo(1.0015, 1e-12));
+      expect(t[1], closeTo(0.99875, 1e-12));
+      expect(t[4] * 25, closeTo(1e-4 * 20 * 0.75 + 2e-4 * 40 * 0.25, 1e-15));
+    });
+
+    test('混着几种模型时只用第一条的那一种', () {
+      const other = FocalCalibration(FocalModel.poly3, 30, [-0.03]);
+      final got = interpolateFocal(const [a, other, b], 30)!;
+      expect(got.model, FocalModel.ptlens);
+      expect(got.k, hasLength(3));
+    });
+
+    test('暗角：正好标定过的用它；离得太远、光圈不知道就不做', () {
+      const f28 = VignettingCalibration(24, 2.8, 1000, [-1.0, 0.5, -0.1]);
+      const f8 = VignettingCalibration(24, 8, 1000, [-0.3, 0.1, 0]);
+      List<double>? at(double focal, double aperture) =>
+          interpolateVignetting(const [f28, f8], focal, aperture, focalSpan: 46);
+      expect(at(24, 2.8), same(f28.k));
+      expect(at(24, 0), isNull);
+      expect(at(24, 0.7), isNull, reason: '光圈差太多');
+      expect(at(100, 8), isNull, reason: '焦距差太多');
+      final k = at(24, 5.6)!;
+      expect(k[0], inExclusiveRange(-1.0, -0.3));
+      expect((k[0] - f8.k[0]).abs(), lessThan((k[0] - f28.k[0]).abs()), reason: '离 f/8 近');
+      expect(interpolateVignetting(const [], 24, 4, focalSpan: 46), isNull);
+    });
+  });
+
+  group('畸变反过来', () {
+    // 全画幅标定、全画幅机身，3:2
+    final corner = math.sqrt(1.5 * 1.5 + 1);
+
+    test('桶形往外拉、可以缩小一点；枕形往里收、要放大', () {
+      // 库里：校正后半径 r 处的内容在源图的 r·(1 + k1·r² …)。桶形的源图被压向中心
+      final barrel = fitDistortion(const FocalCalibration(FocalModel.poly3, 24, [-0.03]), corner: corner, aspect: 1.5)!;
+      expect(barrel.k[0], greaterThan(0.02));
+      expect(barrel.scale, lessThan(1));
+      final pincushion = fitDistortion(
+        const FocalCalibration(FocalModel.poly3, 24, [0.02]),
+        corner: corner,
+        aspect: 1.5,
+      )!;
+      expect(pincushion.k[0], lessThan(-0.01));
+      expect(pincushion.scale, greaterThan(1));
+    });
+
+    test('校正后的位置和库里说的只差一个缩放；画面边上刚好铺满', () {
+      for (final cal in const [
+        FocalCalibration(FocalModel.poly3, 24, [-0.03]),
+        FocalCalibration(FocalModel.poly5, 24, [-0.02, 0.004]),
+        FocalCalibration(FocalModel.ptlens, 24, [0.017263, -0.049244, 0]),
+        FocalCalibration(FocalModel.ptlens, 70, [0, 0.012, 0]),
+      ]) {
+        for (final aspect in const [1.5, 4 / 3, 16 / 9, 1.0]) {
+          final fit = fitDistortion(cal, corner: corner, aspect: aspect)!;
+          // 校正后半径 r 处的内容在源图的 s(r)，我们把它画到 scale·f(s(r))
+          final ratios = [
+            for (var i = 1; i <= 50; i++)
+              if (lensfunSourceRadius(cal, i / 50, corner) case final s when s <= 1)
+                fit.scale * _forward(fit.k, s) / (i / 50),
+          ];
+          final spread = ratios.reduce(math.max) - ratios.reduce(math.min);
+          expect(spread, lessThan(0.001), reason: '$aspect ${cal.k}');
+
+          // 边上每一点画到的地方都不在画面里面，最近的一点正好在边上
+          final near = 1 / math.sqrt(aspect * aspect + 1);
+          final edge = [
+            for (var i = 0; i <= 256; i++)
+              if (near + (1 - near) * i / 256 case final e) fit.scale * _forward(fit.k, e) / e,
+          ];
+          expect(edge.reduce(math.min), closeTo(1, 1e-5), reason: '$aspect ${cal.k}');
+        }
+      }
+    });
+
+    test('源图没有到角上的标定、表示不了的，都不做', () {
+      // 校正后不到 1 倍半对角线就折回
+      expect(
+        fitDistortion(const FocalCalibration(FocalModel.poly5, 8, [-0.3, 0]), corner: corner, aspect: 1.5),
+        isNull,
+      );
+    });
+  });
+
+  group('暗角', () {
+    test('同一种传感器、不做畸变：原样', () {
+      const v = [-0.5, 0.2, -0.1];
+      expect(fitVignetting(v, corner: 1, lensK: _noLens), same(v));
+    });
+
+    test('标定的传感器比机身大：半径按比例缩', () {
+      const v = [-0.5, 0.2, -0.1];
+      final got = fitVignetting(v, corner: 0.62, lensK: _noLens);
+      expect(got[0], closeTo(-0.5 * math.pow(0.62, 2), 1e-9));
+      expect(got[1], closeTo(0.2 * math.pow(0.62, 4), 1e-9));
+      expect(got[2], closeTo(-0.1 * math.pow(0.62, 6), 1e-9));
+    });
+
+    test('同时校正畸变：源图同一点上除的还是库里的那个数', () {
+      const v = [-0.546, -0.2245, -0.0825], k = [0.127388, -0.092313, 0.058389, -0.051415, 0.018623];
+      final got = fitVignetting(v, corner: 1, lensK: k);
+      double at(List<double> c, double r) => 1 + r * r * (c[0] + r * r * (c[1] + r * r * c[2]));
+      for (var i = 1; i <= 20; i++) {
+        final x = i / 20;
+        expect(at(got, _forward(k, x)) / at(v, x), closeTo(1, 0.01), reason: '源图半径 $x');
+      }
+    });
+  });
+
+  test('横向色差并成一个倍数：画面里偏的距离按面积算最小', () {
+    const cal = FocalCalibration(FocalModel.tcaPoly3, 24, [1.0011673, 1.000182, 1e-4, 0, -3.36e-5, -8.57e-5]);
+    const corner = 1.80277564;
+    final (red, blue) = averageTca(cal, corner);
+    double left(double v, double c, double b, double k) {
+      var sum = 0.0;
+      for (var i = 0; i < 2000; i++) {
+        final r = (i + 0.5) / 2000, x = r * corner;
+        sum += math.pow(r * (v + c * x + b * x * x - k), 2) * r;
+      }
+      return sum;
+    }
+
+    final [vr, vb, cr, cb, br, bb] = cal.k;
+    for (final d in const [-1e-6, 1e-6]) {
+      expect(left(vr, cr, br, red + d), greaterThan(left(vr, cr, br, red)));
+      expect(left(vb, cb, bb, blue + d), greaterThan(left(vb, cb, bb, blue)));
+    }
+    expect(averageTca(const FocalCalibration(FocalModel.tcaLinear, 24, [1.0005, 0.9995, 0, 0, 0, 0]), corner), (
+      1.0005,
+      0.9995,
+    ));
+  });
+}
