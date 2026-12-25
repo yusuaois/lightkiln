@@ -140,7 +140,9 @@ class DocumentNotifier extends Notifier<DocumentState> {
     final doc = shot?.document;
     if (doc != null) return doc;
     final src = ref.read(activeSourceInfoProvider);
-    return src == null ? null : EditDocument.original(src);
+    if (src == null) return null;
+    SourceProbe.remember(path, src);
+    return EditDocument.original(src);
   }
 
   void _switchTo(String? prev, String? next) {
@@ -152,13 +154,16 @@ class DocumentNotifier extends Notifier<DocumentState> {
         _saved.remove(prev);
       }
     }
+    // activeSourceInfoProvider 也在等这次通知，现在读到的还是前一张的网格：先让它重算
+    ref.invalidate(activeSourceInfoProvider);
     state = _stateFor(next);
   }
 
   /// 没有 sidecar 的图解码完成：按解码出的网格建原始文档（不算编辑、不写盘）
   void _onSourceKnown(SourceInfo source) {
     final path = state.path;
-    if (path == null) return;
+    // 正在切图（[_switchTo] 里重算时通知到这里）：网格是新的一张的，由 [_stateFor] 用
+    if (path == null || path != ref.read(activeShotPathProvider)) return;
     SourceProbe.remember(path, source);
     if (state.doc == null) {
       final doc = EditDocument.original(source);
