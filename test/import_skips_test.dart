@@ -1,0 +1,43 @@
+// 选了却没有导入的有几张：和筛的那一个函数对得上，编辑文件和已经在列表里的不算
+import 'dart:math' as math;
+
+import 'package:e4pix/core/constants/raw_formats.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('每种导入模式下的原因', () {
+    const paths = ['/p/a.arw', '/p/a.jpg', '/p/A.png', '/p/b.jpg', '/p/c.heic', '/p/a.arw.e4pix.json', '/p/a.xmp'];
+    expect(importSkips(paths, ImportMode.rawPriority), {ImportSkip.rawTwin: 2, ImportSkip.unsupported: 1});
+    expect(importSkips(paths, ImportMode.rawOnly), {ImportSkip.notRaw: 3, ImportSkip.unsupported: 1});
+    expect(importSkips(paths, ImportMode.all), {ImportSkip.unsupported: 1});
+    expect(importSkips(paths, ImportMode.rawPriority, listed: {'/p/a.jpg'}), {
+      ImportSkip.rawTwin: 1,
+      ImportSkip.unsupported: 1,
+    });
+  });
+
+  test('随便选什么：导入的加没导入的，正好是选的', () {
+    final rng = math.Random(7);
+    const names = ['a', 'b', 'C', 'c'];
+    const exts = ['.arw', '.ARW', '.jpg', '.JPEG', '.png', '.heic', '.mp4', '.xmp', '.arw.e4pix.json'];
+    for (var i = 0; i < 500; i++) {
+      final paths = {
+        for (var k = rng.nextInt(12); k > 0; k--) '/p/${names[rng.nextInt(4)]}${exts[rng.nextInt(exts.length)]}',
+      }.toList();
+      final listed = {for (final path in paths) if (rng.nextInt(4) == 0) path};
+      for (final mode in ImportMode.values) {
+        final kept = filterByImportMode(paths, mode);
+        final skips = importSkips(paths, mode, listed: listed);
+        final quiet = paths.where(
+          (path) => !kept.contains(path) && (listed.contains(path) || path.endsWith('.xmp') || path.endsWith('.json')),
+        );
+        final counted = skips.values.fold(0, (a, b) => a + b);
+        expect(kept.length + quiet.length + counted, paths.length, reason: '$mode $paths');
+        if (mode != ImportMode.rawPriority) expect(skips, isNot(contains(ImportSkip.rawTwin)));
+        if (mode != ImportMode.rawOnly) expect(skips, isNot(contains(ImportSkip.notRaw)));
+        if (!kept.any(RawFormats.isRaw)) expect(skips, isNot(contains(ImportSkip.rawTwin)));
+      }
+    }
+  });
+}

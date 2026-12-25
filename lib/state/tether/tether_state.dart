@@ -855,3 +855,22 @@ List<String> filterByImportMode(List<String> paths, ImportMode mode) {
       }).toList();
   }
 }
+
+/// 选了却没有导入的原因：和一起选的 RAW 同名、导入模式不收、打不开的格式
+enum ImportSkip { rawTwin, notRaw, unsupported }
+
+/// [paths] 里被 [filterByImportMode] 筛掉的，每种原因几个。已经在列表里的（[listed]）不算；放在照片旁边的编辑文件也不算，
+/// 整个文件夹全选时它们会一起选进来
+Map<ImportSkip, int> importSkips(List<String> paths, ImportMode mode, {Set<String> listed = const {}}) {
+  final kept = filterByImportMode(paths, mode).toSet();
+  final editFile = RegExp(r'\.e4pix\.json|\.xmp$', caseSensitive: false);
+  final counts = <ImportSkip, int>{};
+  for (final path in paths) {
+    if (kept.contains(path) || listed.contains(path) || editFile.hasMatch(p.basename(path))) continue;
+    final why = !RawFormats.isSupported(path)
+        ? ImportSkip.unsupported
+        : (mode == ImportMode.rawOnly ? ImportSkip.notRaw : ImportSkip.rawTwin);
+    counts[why] = (counts[why] ?? 0) + 1;
+  }
+  return counts;
+}

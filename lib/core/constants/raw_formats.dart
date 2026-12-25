@@ -75,6 +75,9 @@ class RawFormats {
     return (dot < 0 ? name : name.substring(0, dot)).toLowerCase();
   }
 
-  static String get displayList =>
-      extensions.map((e) => e.substring(1).toUpperCase()).join(' · ');
+  /// 能导入的格式，开始页上滚动的那一行：RAW 按厂商的扩展名列，别的按 [nameOf]
+  static String get displayList => {
+    for (final ext in extensions) ext.substring(1).toUpperCase(),
+    for (final ext in standardExtensions) nameOf(ext),
+  }.join(' · ');
 }

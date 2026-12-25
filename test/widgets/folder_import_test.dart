@@ -1,30 +1,47 @@
-// 导入页的缩略图：只留看得见的那几行附近的，滚远了就放掉；不是 RAW 的标出格式
+// 安卓从文件夹导入的那一页。缩略图只留看得见的那几行附近的，滚远了就放掉；不是 RAW 的标出格式；
+// 只列按导入模式会导入的，没列的说有几张：按钮上的张数就是导入之后多出来的张数
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:e4pix/core/models/tethered_shot.dart';
 import 'package:e4pix/screens/folder_import_screen.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/app/file_name_text.dart';
 import 'package:e4pix/widgets/app/format_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img_pkg;
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/temp_dir.dart';
+import '../helpers/translations.dart';
 
 void main() {
+  setUp(() => loadTranslations('zh-CN'));
+
   const count = 80;
 
   final photo = img_pkg.encodeJpg(img_pkg.Image(width: 640, height: 480));
   final many = {for (var i = 0; i < count; i++) '${'$i'.padLeft(3, '0')}.jpg': photo};
 
+  late Directory dir;
+
+  /// 按「导入」之后页面回的
+  late Future<List<String>?> picked;
+
   /// 打开一个有 [files] 的文件夹，回它的滚动位置
-  Future<ScrollPosition> open(WidgetTester tester, Map<String, List<int>> files) async {
+  Future<ScrollPosition> open(
+    WidgetTester tester,
+    Map<String, List<int>> files, {
+    ImportMode mode = ImportMode.all,
+  }) async {
     tester.view.physicalSize = const Size(700, 600) * tester.view.devicePixelRatio;
     addTearDown(tester.view.resetPhysicalSize);
-    final dir = Directory.systemTemp.createTempSync('e4pix_folder_import_');
+    dir = Directory.systemTemp.createTempSync('e4pix_folder_import_');
     addTearDown(() => deleteTempDir(dir));
     for (final MapEntry(key: name, value: bytes) in files.entries) {
       File(p.join(dir.path, name)).writeAsBytesSync(bytes);
@@ -35,10 +52,10 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
     final nav = GlobalKey<NavigatorState>();
     await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const SizedBox()));
-    unawaited(openFolderImport(nav.currentState!));
+    picked = openFolderImport(nav.currentState!, mode);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    for (var i = 0; i < 100 && find.byType(GridView).evaluate().isEmpty; i++) {
+    for (var i = 0; i < 100 && find.byType(RefreshIndicator).evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump();
     }
@@ -125,5 +142,93 @@ void main() {
       'c.png': ['PNG'],
       'd.dng': isEmpty,
     });
+  });
+
+  /// 格子上的文件名，按排的顺序
+  List<String> names(WidgetTester tester) => [
+    for (final w in tester.widgetList<FileNameText>(find.byType(FileNameText))) w.name,
+  ];
+
+  /// 假的照片：只看列不列，不看图
+  Map<String, List<int>> fake(List<String> names) => {for (final name in names) name: const [0, 1, 2, 3]};
+
+  const folder = ['a.arw', 'a.arw.e4pix.json', 'a.jpg', 'b.arw', 'b.JPG', 'b.png', 'c.jpg', 'd.tif', '说明.txt'];
+  for (final (mode, listed, note) in const [
+    (ImportMode.rawPriority, ['a.arw', 'b.arw', 'c.jpg', 'd.tif'], '有 3 张照片和 RAW 同名，只列了 RAW'),
+    (ImportMode.rawOnly, ['a.arw', 'b.arw'], '导入模式是「仅 RAW」，有 5 张没列'),
+    (ImportMode.all, ['a.arw', 'a.jpg', 'b.arw', 'b.JPG', 'b.png', 'c.jpg', 'd.tif'], null),
+  ]) {
+    testWidgets('${mode.name}：只列会导入的；全选了导入，多出来的就是按钮上的张数', (tester) async {
+      await open(tester, fake(folder), mode: mode);
+      await waitFor(tester, loaded);
+      expect(names(tester), listed);
+      expect(find.textContaining('同名'), note?.contains('同名') ?? false ? findsOneWidget : findsNothing);
+      expect(find.textContaining('没列'), note?.contains('没列') ?? false ? findsOneWidget : findsNothing);
+      if (note != null) expect(find.text(note), findsOneWidget);
+
+      await tester.tap(find.text('全选'));
+      await tester.pump();
+      await tester.tap(find.text('导入 ${listed.length} 张'));
+      await tester.pumpAndSettle();
+      final paths = (await picked)!;
+      SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      await tester.runAsync(() async {
+        await c.read(importModeProvider.notifier).set(mode);
+        await c.read(shotsNotifierProvider.notifier).addFiles(paths);
+      });
+      expect([for (final s in c.read(shotsNotifierProvider)) s.filename], listed);
+      expect(importSkips(paths, mode), isEmpty, reason: '页面上说过了，导入完不再说一遍');
+    });
+  }
+
+  testWidgets('一张都不能导入：说没有，也说没列的有几张', (tester) async {
+    await open(tester, fake(['a.jpg', 'b.png']), mode: ImportMode.rawOnly);
+    expect(find.text('这个文件夹没有能导入的照片'), findsOneWidget);
+    expect(find.text('导入模式是「仅 RAW」，有 2 张没列'), findsOneWidget);
+    expect(find.text('全选'), findsNothing);
+  });
+
+  Future<void> refresh(WidgetTester tester) async {
+    var done = false;
+    unawaited(tester.state<RefreshIndicatorState>(find.byType(RefreshIndicator)).show().then((_) => done = true));
+    await waitFor(tester, () => done);
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  testWidgets('下拉刷新：没有了的不再算在按钮里；文件夹一时读不到，读到了就恢复', (tester) async {
+    await open(tester, fake(['a.arw', 'b.arw', 'c.arw', 'c.jpg']), mode: ImportMode.rawPriority);
+    await waitFor(tester, loaded);
+    await tester.tap(find.text('全选'));
+    await tester.pump();
+    expect(find.text('导入 3 张'), findsOneWidget);
+
+    File(p.join(dir.path, 'b.arw')).deleteSync();
+    await refresh(tester);
+    expect(names(tester), ['a.arw', 'c.arw']);
+    expect(find.text('导入 2 张'), findsOneWidget);
+    expect(find.text('取消全选'), findsOneWidget);
+
+    final away = dir.renameSync('${dir.path}_away');
+    await refresh(tester);
+    expect(find.text('文件夹不存在或无法访问'), findsOneWidget);
+    expect(find.textContaining('同名'), findsNothing);
+    away.renameSync(dir.path);
+    await refresh(tester);
+    expect(find.text('文件夹不存在或无法访问'), findsNothing);
+    expect(names(tester), ['a.arw', 'c.arw']);
+    expect(find.text('有 1 张照片和 RAW 同名，只列了 RAW'), findsOneWidget);
+  });
+
+  testWidgets('下拉刷新之后多出一行说明：列表停在原来的地方', (tester) async {
+    final position = await open(tester, many, mode: ImportMode.rawPriority);
+    await waitFor(tester, loaded);
+    expect(find.textContaining('同名'), findsNothing);
+    position.jumpTo(300);
+    File(p.join(dir.path, '000.arw')).writeAsBytesSync([0, 1, 2, 3]);
+    await refresh(tester);
+    expect(find.text('有 1 张照片和 RAW 同名，只列了 RAW'), findsOneWidget);
+    expect(tester.state<ScrollableState>(find.byType(Scrollable).last).position.pixels, 300);
   });
 }

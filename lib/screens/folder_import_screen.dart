@@ -7,14 +7,17 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/theme/app_colors.dart';
+import '../core/theme/app_spacing.dart';
 import '../core/theme/app_typography.dart';
 import '../core/constants/raw_formats.dart';
 import '../core/models/tethered_shot.dart';
 import '../services/permission/storage_permission_service.dart';
+import '../state/providers.dart';
 import '../widgets/app/file_name_text.dart';
 import '../widgets/app/format_label.dart';
 
-Future<List<String>?> openFolderImport(NavigatorState navigator) async {
+/// 选一个文件夹，在它里面挑照片。只列按 [mode] 会导入的
+Future<List<String>?> openFolderImport(NavigatorState navigator, ImportMode mode) async {
   // Android：RAW 按文件路径读取需要「所有文件访问」权限
   if (Platform.isAndroid &&
       !await StoragePermissionService.requestAllFilesAccess()) {
@@ -26,13 +29,14 @@ Future<List<String>?> openFolderImport(NavigatorState navigator) async {
   if (dir == null || dir.isEmpty || dir == '/') return null;
 
   return navigator.push<List<String>>(
-    MaterialPageRoute(builder: (_) => _FolderImportScreen(dirPath: dir)),
+    MaterialPageRoute(builder: (_) => _FolderImportScreen(dirPath: dir, mode: mode)),
   );
 }
 
 class _FolderImportScreen extends StatefulWidget {
   final String dirPath;
-  const _FolderImportScreen({required this.dirPath});
+  final ImportMode mode;
+  const _FolderImportScreen({required this.dirPath, required this.mode});
 
   @override
   State<_FolderImportScreen> createState() => _FolderImportScreenState();
@@ -40,6 +44,9 @@ class _FolderImportScreen extends StatefulWidget {
 
 class _FolderImportScreenState extends State<_FolderImportScreen> {
   List<String> _rawPaths = [];
+
+  /// 按导入模式不会导入、没列出来的有几张
+  int _hidden = 0;
   final Set<String> _selected = {};
   bool _loading = true;
   String? _error;
@@ -72,7 +79,11 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _rawPaths = paths;
+        _rawPaths = filterByImportMode(paths, widget.mode);
+        _hidden = paths.length - _rawPaths.length;
+        // 刷新之后文件可能少了
+        _selected.retainAll(_rawPaths);
+        _error = null;
         _loading = false;
       });
     } catch (e) {
@@ -132,7 +143,7 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
-    return RefreshIndicator(
+    final list = RefreshIndicator(
       onRefresh: _refresh,
       child: _error != null
           ? _buildScrollableMessage(
@@ -150,6 +161,22 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
               ),
             )
           : _buildGrid(),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_hidden > 0 && _error == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xs),
+            child: Text(
+              widget.mode == ImportMode.rawOnly
+                  ? tr('folderImportNotRaw', args: ['$_hidden'])
+                  : tr('folderImportTwins', args: ['$_hidden']),
+              style: AppTypography.label.copyWith(color: AppColors.text2),
+            ),
+          ),
+        Expanded(child: list),
+      ],
     );
   }
 

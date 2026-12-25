@@ -1,4 +1,5 @@
-// 选照片导入（测试在电脑上跑，走的是选文件那一条）：几处按钮是同一件事
+// 选照片导入（测试在电脑上跑，走的是选文件那一条）：几处按钮是同一件事；有没导入的，说有几张、为什么
+import 'dart:async';
 import 'dart:io';
 
 import 'package:e4pix/state/providers.dart';
@@ -12,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/temp_dir.dart';
+import '../helpers/translations.dart';
 
 class _Image extends ImageNotifier {
   _Image(this.error);
@@ -19,20 +21,27 @@ class _Image extends ImageNotifier {
 
   @override
   Future<DecodedImageState?> build() async => error == null ? null : throw error!;
+
+  void clear() => state = const AsyncData(null);
 }
 
 void main() {
-  /// 选文件时选了 [paths]；null 是取消
-  void pick(WidgetTester tester, List<String>? paths) {
+  setUp(() => loadTranslations('zh-CN'));
+
+  /// 选文件时选了 [paths]，null 是取消；[until] 之后才选好
+  void pick(WidgetTester tester, List<String>? paths, {Future<void>? until}) {
     const picker = MethodChannel('miguelruivo.flutter.plugins.filepicker');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
       picker,
-      (_) async => paths == null
-          ? null
-          : [
-              for (final path in paths) {'path': path, 'name': p.basename(path), 'size': 4},
-            ],
+      (_) async {
+        await until;
+        return paths == null
+            ? null
+            : [
+                for (final path in paths) {'path': path, 'name': p.basename(path), 'size': 4},
+              ];
+      },
     );
     addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
   }
@@ -66,26 +75,106 @@ void main() {
     });
   }
 
+  /// 只有预览区的页面：没有照片，或者照片打不开（[error]）。[files] 是文件夹里的
+  Future<(ProviderContainer, String Function(String name))> preview(
+    WidgetTester tester, {
+    Object? error,
+    List<String> files = const [],
+    ImportMode mode = ImportMode.rawPriority,
+  }) async {
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false, 'import_mode': mode.name});
+    final dir = Directory.systemTemp.createTempSync('e4pix_import_button_');
+    addTearDown(() => deleteTempDir(dir));
+    String at(String name) => p.join(dir.path, name);
+    for (final name in files) {
+      File(at(name)).writeAsBytesSync([0, 1, 2, 3]);
+    }
+    final c = ProviderContainer(overrides: [imageNotifierProvider.overrideWith(() => _Image(error))]);
+    addTearDown(c.dispose);
+    c.read(importModeProvider);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: const MaterialApp(home: Scaffold(body: PreviewArea())),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    return (c, at);
+  }
+
   for (final (name, error) in [('开始页', null), ('打不开的提示', StateError('打不开'))]) {
     testWidgets('$name上的按钮', (tester) async {
-      SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
-      final dir = Directory.systemTemp.createTempSync('e4pix_import_button_');
-      addTearDown(() => deleteTempDir(dir));
-      final path = p.join(dir.path, 'a.jpg');
-      File(path).writeAsBytesSync([0, 1, 2, 3]);
-      final c = ProviderContainer(overrides: [imageNotifierProvider.overrideWith(() => _Image(error))]);
-      addTearDown(c.dispose);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: c,
-          child: const MaterialApp(home: Scaffold(body: PreviewArea())),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-      pick(tester, [path]);
+      final (c, at) = await preview(tester, error: error, files: ['a.jpg']);
+      pick(tester, [at('a.jpg')]);
       await tapImport(tester, find.byIcon(Icons.folder_open));
       expect(listed(c), ['a.jpg']);
+      expect(find.byType(SnackBar), findsNothing);
     });
   }
+
+  for (final (name, mode, picked, added, notice) in const [
+    (
+      'RAW 优先，和 RAW 同名的',
+      ImportMode.rawPriority,
+      ['a.arw', 'a.JPG', 'b.jpg'],
+      ['a.arw', 'b.jpg'],
+      '有 1 张和 RAW 同名，只导入了 RAW',
+    ),
+    ('仅 RAW，别的', ImportMode.rawOnly, ['a.arw', 'a.jpg', 'b.png'], ['a.arw'], '导入模式是「仅 RAW」，有 2 张没导入'),
+    ('仅 RAW，一张 RAW 都没有', ImportMode.rawOnly, ['b.png'], <String>[], '导入模式是「仅 RAW」，有 1 张没导入'),
+    ('打不开的格式', ImportMode.all, ['a.heic', 'b.mov', 'c.jpg'], ['c.jpg'], '有 2 个文件打不开，没导入'),
+    (
+      '两种原因都有',
+      ImportMode.rawPriority,
+      ['a.heic', 'b.arw', 'b.jpg'],
+      ['b.arw'],
+      '有 1 张和 RAW 同名，只导入了 RAW\n有 1 个文件打不开，没导入',
+    ),
+    ('都导入了', ImportMode.all, ['a.arw', 'a.jpg', 'b.tif'], ['a.arw', 'a.jpg', 'b.tif'], null),
+    (
+      '整个文件夹全选，编辑文件不算',
+      ImportMode.all,
+      ['a.arw', 'a.arw.e4pix.json', 'a.arw.e4pix.json.v1.bak', 'a.XMP'],
+      ['a.arw'],
+      null,
+    ),
+  ]) {
+    testWidgets('没导入的：$name', (tester) async {
+      final (c, at) = await preview(tester, files: picked, mode: mode);
+      pick(tester, [for (final name in picked) at(name)]);
+      await tapImport(tester, find.byIcon(Icons.folder_open));
+      expect(listed(c), added);
+      expect(find.byType(SnackBar), notice == null ? findsNothing : findsOneWidget);
+      if (notice != null) expect(find.text(notice), findsOneWidget);
+    });
+  }
+
+  testWidgets('没导入的：已经在列表里的不算', (tester) async {
+    final (c, at) = await preview(tester, files: ['a.arw', 'a.jpg']);
+    await tester.runAsync(() => c.read(shotsNotifierProvider.notifier).addFiles([at('a.jpg')]));
+    pick(tester, [at('a.arw'), at('a.jpg')]);
+    await tapImport(tester, find.byIcon(Icons.folder_open));
+    expect(listed(c), ['a.jpg', 'a.arw']);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('选文件的时候按钮那一块换掉了：照样导入，照样说', (tester) async {
+    final (c, at) = await preview(tester, error: StateError('打不开'), files: ['a.arw', 'a.jpg']);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
+    final chosen = Completer<void>();
+    pick(tester, [at('a.arw'), at('a.jpg')], until: chosen.future);
+    await tester.tap(find.byIcon(Icons.folder_open));
+    await tester.pump();
+    (c.read(imageNotifierProvider.notifier) as _Image).clear();
+    await tester.pump();
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    chosen.complete();
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(listed(c), ['a.arw']);
+    expect(find.text('有 1 张和 RAW 同名，只导入了 RAW'), findsOneWidget);
+  });
 }
