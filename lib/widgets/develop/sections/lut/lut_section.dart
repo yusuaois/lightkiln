@@ -236,7 +236,7 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
 
   Widget _buildIntensitySlider(BuildContext context) {
     return DevelopSliderTile(
-      label: tr('lutIntensity'),
+      label: tr('intensity'),
       value: widget.intensity * 100,
       min: 0,
       max: 100,
