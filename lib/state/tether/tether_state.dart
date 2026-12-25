@@ -45,6 +45,9 @@ class TetherSessionNotifier extends Notifier<TetherSession?> {
   /// 与 state 里的相同；onDispose 里不能读 state，所以另存一份
   TetherWatcher? _watcher;
 
+  /// 正在开始，[state] 还是 null。文件夹大时要等几秒，这时再来的一次不算：两个监听只有后一个停得掉
+  bool _starting = false;
+
   @override
   TetherSession? build() {
     ref.onDispose(() async {
@@ -61,10 +64,15 @@ class TetherSessionNotifier extends Notifier<TetherSession?> {
     String watchPath, {
     bool suppressNotification = false,
   }) async {
-    if (state != null) return;
+    if (state != null || _starting) return;
     debugPrint('[Tether] Starting session: $watchPath');
     final watcher = TetherWatcher(watchPath);
-    await watcher.start();
+    _starting = true;
+    try {
+      await watcher.start();
+    } finally {
+      _starting = false;
+    }
 
     _sub = watcher.onShot.listen((file) {
       ref.read(shotsNotifierProvider.notifier).onNewShot(file);

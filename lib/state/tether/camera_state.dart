@@ -49,6 +49,9 @@ class CameraNotifier extends Notifier<CameraState> {
   /// 与 state 里的相同；onDispose 里不能读 state，所以另存一份
   CameraController? _controller;
 
+  /// 正在开始：文件夹监听还没有就绪。这时再来的一次不算
+  bool _starting = false;
+
   @override
   CameraState build() {
     ref.onDispose(() async {
@@ -73,11 +76,16 @@ class CameraNotifier extends Notifier<CameraState> {
     required DetectedCamera camera,
     required String saveFolder,
   }) async {
-    if (state.isActive) return;
+    if (state.isActive || _starting) return;
 
-    await ref
-        .read(tetherSessionNotifierProvider.notifier)
-        .start(saveFolder, suppressNotification: true);
+    _starting = true;
+    try {
+      await ref
+          .read(tetherSessionNotifierProvider.notifier)
+          .start(saveFolder, suppressNotification: true);
+    } finally {
+      _starting = false;
+    }
 
     _controller = controller;
     state = state.copyWith(
