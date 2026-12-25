@@ -137,36 +137,60 @@ final bool _s7Stylus = (_cfg['s7Stylus'] as bool?) ?? (_s7Pressure != null);
 
 /// `"s7Pressure": "off" | "size" | "both"`：压力的场景——画笔场景的笔画用笔的合成事件（等于同时给了 `"s7Stylus"`），
 /// 一笔里压力 0.2 → 0.8 → 0.2；压感的选项按这个写进偏好（都关 / 只开大小 / 大小和流量，别的用默认值）。不给时合成
-/// 事件的压力照旧是 1。压感的选项、「收到过笔」的偏好每一轮开始、结束都删掉（设备上不留；没有这些设置的代码不读它们）
+/// 事件的压力照旧是 1。没有这些设置的代码不读它们。偏好怎么动见 [_setPref]
 final String? _s7Pressure = _cfg['s7Pressure'] as String?;
 
-Future<void> _setPressurePrefs(String? mode) async {
+/// 动过的偏好原来的值记在这个偏好里（JSON，null 是原来没有）。这台机器上可能是用户自己设的，跑完放回去；记在内存里的话，
+/// 中途被停掉的一轮就放不回去了（[_restorePrefs]）
+const _prefsBeforeKey = 'perf_prefs_before';
+
+Map<String, Object?> _prefsBefore(SharedPreferences prefs) =>
+    jsonDecode(prefs.getString(_prefsBeforeKey) ?? '{}') as Map<String, Object?>;
+
+/// 这一轮里 [key] 是 [value]，null 是删掉（用默认值）。第一次动它之前记下原来的
+Future<void> _setPref(String key, Object? value) async {
   final prefs = await SharedPreferences.getInstance();
-  for (final k in const ['pen_seen', 'pressure_size', 'pressure_flow', 'pressure_gamma', 'pressure_min_size', 'pressure_min_flow']) {
-    await prefs.remove(k);
+  final before = _prefsBefore(prefs);
+  if (!before.containsKey(key)) {
+    await prefs.setString(_prefsBeforeKey, jsonEncode({...before, key: prefs.get(key)}));
   }
-  if (mode == 'size' || mode == 'both') await prefs.setBool('pressure_size', true);
-  if (mode == 'both') await prefs.setBool('pressure_flow', true);
+  await _writePref(prefs, key, value);
 }
 
-/// `"s7Smooth"`：画笔的平滑，0..100，不给时是 0（关）。偏好每一轮开始、结束都删掉，没有这个设置的代码不读它
+Future<void> _writePref(SharedPreferences prefs, String key, Object? value) => switch (value) {
+  null => prefs.remove(key),
+  final bool v => prefs.setBool(key, v),
+  final double v => prefs.setDouble(key, v),
+  final int v => prefs.setInt(key, v),
+  final String v => prefs.setString(key, v),
+  _ => throw ArgumentError.value(value, key),
+};
+
+/// 动过的偏好都放回去。开头也放一次：上一轮中途被停掉的话，留下的值会被当成原来的记下来
+Future<void> _restorePrefs() async {
+  final prefs = await SharedPreferences.getInstance();
+  for (final MapEntry(:key, :value) in _prefsBefore(prefs).entries) {
+    await _writePref(prefs, key, value);
+  }
+  await prefs.remove(_prefsBeforeKey);
+}
+
+Future<void> _setPressurePrefs(String? mode) async {
+  for (final k in const ['pen_seen', 'pressure_gamma', 'pressure_min_size', 'pressure_min_flow']) {
+    await _setPref(k, null);
+  }
+  await _setPref('pressure_size', mode == 'size' || mode == 'both' ? true : null);
+  await _setPref('pressure_flow', mode == 'both' ? true : null);
+}
+
+/// `"s7Smooth"`：画笔的平滑，0..100，不给时是 0（关）。没有这个设置的代码不读它
 final double _s7Smooth = ((_cfg['s7Smooth'] as num?) ?? 0).toDouble();
 
-Future<void> _setSmoothingPref(double percent) async {
-  final prefs = await SharedPreferences.getInstance();
-  await prefs.remove('stroke_smoothing');
-  if (percent > 0) await prefs.setDouble('stroke_smoothing', percent / 100);
-}
+Future<void> _setSmoothingPref(double percent) => _setPref('stroke_smoothing', percent > 0 ? percent / 100 : null);
 
 Future<void> _setStylusPrefs(bool on) async {
-  final prefs = await SharedPreferences.getInstance();
-  if (on) {
-    await prefs.setBool('stylus_mode', true);
-    await prefs.setBool('stylus_mode_prompted', true);
-  } else {
-    await prefs.remove('stylus_mode');
-    await prefs.remove('stylus_mode_prompted');
-  }
+  await _setPref('stylus_mode', on ? true : null);
+  await _setPref('stylus_mode_prompted', on ? true : null);
 }
 
 /// `"spotWorkers": n`：污点修复打分用几个 worker（`DocRenderExecutor.spotScoreWorkers`；不给时按核数）。调查用：
@@ -1578,7 +1602,8 @@ Future<void> main() async {
   await DebugLogService.instance.ensureLoaded();
   await NotificationManager.instance.init();
   // 触控笔模式的偏好跟着包留在设备上（之后装上的 app 也读）：默认的轮次先删掉（关、没提示过，合成的是触摸事件，不会
-  // 提示）；[_s7Stylus] 的轮次写上开、已经提示过（不弹第一次用笔的提示）。跑完都删掉。没有这个设置的代码不读这两个键
+  // 提示）；[_s7Stylus] 的轮次写上开、已经提示过（不弹第一次用笔的提示）。没有这个设置的代码不读这两个键
+  await _restorePrefs();
   await _setStylusPrefs(_s7Stylus);
   await _setPressurePrefs(_s7Pressure);
   await _setSmoothingPref(_s7Smooth);
@@ -1643,10 +1668,8 @@ Future<void> main() async {
       out({'n': label, 'error': '$e', 'stack': '$st'.split('\n').take(6).join(' | ')});
     }
   }
-  // 跑的过程中可能打开过（`"s7Stylus"`、录屏的第一次用笔）：设备上不留
-  await _setStylusPrefs(false);
-  await _setPressurePrefs(null);
-  await _setSmoothingPref(0);
+  // 跑的过程中可能也改过（录屏的第一次用笔）
+  await _restorePrefs();
   out({'event': 'done', 'maxRssMB': ProcessInfo.maxRss >> 20});
   await sleep(2000);
   exit(0);
