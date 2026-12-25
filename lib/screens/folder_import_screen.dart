@@ -1,6 +1,4 @@
-import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
@@ -11,8 +9,7 @@ import 'package:path/path.dart' as p;
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../core/constants/raw_formats.dart';
-import '../native/raw_bridge.dart';
-import '../services/image/image_loader.dart';
+import '../core/models/tethered_shot.dart';
 import '../services/permission/storage_permission_service.dart';
 
 Future<List<String>?> openFolderImport(NavigatorState navigator) async {
@@ -221,61 +218,24 @@ class _RawGridTile extends StatefulWidget {
   State<_RawGridTile> createState() => _RawGridTileState();
 }
 
-class _RawGridTileState extends State<_RawGridTile>
-    with AutomaticKeepAliveClientMixin {
-  Future<ui.Image>? _thumbFuture;
-
-  @override
-  bool get wantKeepAlive => true;
+class _RawGridTileState extends State<_RawGridTile> {
+  late final Future<({ui.Image? thumbnail, String? error})> _thumb;
 
   @override
   void initState() {
     super.initState();
-    _thumbFuture = _loadThumb(widget.path);
-  }
-
-  /// 缩略图加载
-  Future<ui.Image> _loadThumb(String path) async {
-    if (RawFormats.isStandard(path)) {
-      // 标准图片：与全图同一个解码入口（Android 上 TIFF 要走 package:image）
-      return ImageLoader.decodeThumbnail(path, maxEdge: 320);
-    }
-    // RAW：LibRaw 内嵌缩略图 → ui.Image
-    final raw = await RawBridge.extractThumbnail(path);
-    if (raw.isJpegEncoded) {
-      final codec = await ui.instantiateImageCodec(raw.pixels as Uint8List);
-      return (await codec.getNextFrame()).image;
-    }
-    // RGB 裸数据 → 补 alpha → ui.Image
-    final px = raw.pixels as Uint8List;
-    final rgba = Uint8List(raw.width * raw.height * 4);
-    for (int i = 0, j = 0; i < px.length; i += 3, j += 4) {
-      rgba[j] = px[i];
-      rgba[j + 1] = px[i + 1];
-      rgba[j + 2] = px[i + 2];
-      rgba[j + 3] = 255;
-    }
-    final c = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-      rgba,
-      raw.width,
-      raw.height,
-      ui.PixelFormat.rgba8888,
-      c.complete,
-    );
-    return c.future;
+    _thumb = TetheredShot.loadThumbnail(widget.path, width: 320);
   }
 
   @override
   void dispose() {
     // 释放已解码缩略图
-    _thumbFuture?.then((img) => img.dispose()).catchError((_) {});
+    _thumb.then((r) => r.thumbnail?.dispose());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    super.build(context);
     final primary = Theme.of(context).colorScheme.primary;
     return GestureDetector(
       onTap: widget.onTap,
@@ -296,8 +256,8 @@ class _RawGridTileState extends State<_RawGridTile>
       borderRadius: BorderRadius.circular(6),
       child: Container(
         color: AppColors.hairline,
-        child: FutureBuilder<ui.Image>(
-          future: _thumbFuture,
+        child: FutureBuilder(
+          future: _thumb,
           builder: (ctx, snap) {
             if (snap.connectionState != ConnectionState.done) {
               return const Center(
@@ -308,7 +268,8 @@ class _RawGridTileState extends State<_RawGridTile>
                 ),
               );
             }
-            if (snap.hasError || !snap.hasData) {
+            final image = snap.data?.thumbnail;
+            if (image == null) {
               return const Center(
                 child: Icon(
                   Icons.broken_image_outlined,
@@ -317,7 +278,7 @@ class _RawGridTileState extends State<_RawGridTile>
                 ),
               );
             }
-            return RawImage(image: snap.data, fit: BoxFit.cover);
+            return RawImage(image: image, fit: BoxFit.cover);
           },
         ),
       ),

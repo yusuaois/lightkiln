@@ -314,6 +314,29 @@ void main() {
     });
   });
 
+  test('标准图的缩略图：比要的宽才缩，窄的不放大', () async {
+    final dir = Directory.systemTemp.createTempSync('e4pix_thumbnail_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Future<(int, int)> sizeOf(int width, int height, {int? limit}) async {
+      final path = p.join(dir.path, '$width.png');
+      File(path).writeAsBytesSync(img_pkg.encodePng(img_pkg.Image(width: width, height: height)));
+      final (:thumbnail, :error) = limit == null
+          ? await TetheredShot.loadThumbnail(path)
+          : await TetheredShot.loadThumbnail(path, width: limit);
+      expect(error, isNull);
+      try {
+        return (thumbnail!.width, thumbnail.height);
+      } finally {
+        thumbnail?.dispose();
+      }
+    }
+
+    expect(await sizeOf(1600, 1200), (512, 384));
+    expect(await sizeOf(1600, 1200, limit: 320), (320, 240));
+    expect(await sizeOf(200, 150), (200, 150));
+    expect(await sizeOf(200, 150, limit: 320), (200, 150));
+  });
+
   group('RAW 的缩略图', () {
     RawDecodedImage embedded(int width, int height, TypedData pixels, {bool jpeg = false}) => RawDecodedImage(
       width: width,
@@ -340,6 +363,9 @@ void main() {
 
       final turned = img_pkg.Image(width: 1536, height: 1024)..exif.imageIfd['Orientation'] = 6;
       expect(await sizeOf(embedded(1536, 1024, img_pkg.encodeJpg(turned), jpeg: true)), (512, 768), reason: '竖拍的');
+
+      final narrow = img_pkg.encodeJpg(img_pkg.Image(width: 160, height: 120));
+      expect(await sizeOf(embedded(160, 120, narrow, jpeg: true)), (160, 120), reason: '本来就窄的不放大');
     });
 
     test('没有压缩的同样限到 512，颜色不变；本来就窄的不放大', () async {

@@ -53,7 +53,7 @@ class ImageLoader {
   }
 
   /// 标准图解码的唯一入口（全图、缩略图都走这里）。[targetWidth] 同
-  /// `ui.instantiateImageCodec`：按宽缩放、保持比例。
+  /// `ui.instantiateImageCodec`：按宽缩小、保持比例，比它窄的不放大。
   ///
   /// TIFF：Flutter 在 Android 上没有 TIFF 解码器（S4：`Invalid image data`），在 Windows
   /// 上能解、不应用 EXIF 方向。Android 上 TIFF 直接用 package:image 解码；其他平台
@@ -71,6 +71,7 @@ class ImageLoader {
       final codec = await ui.instantiateImageCodec(
         bytes,
         targetWidth: targetWidth,
+        allowUpscaling: false,
       );
       final frame = await codec.getNextFrame();
       codec.dispose();
