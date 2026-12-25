@@ -150,6 +150,7 @@
   "deleteCurrentLUT": "删除当前 LUT",
   "importCube": "导入 .cube",
   "deleteLUT": "删除 LUT",
+  "deletePreset": "删除预设",
   "confirmDeleteLUT": "确定删除「{}」吗？此操作不可撤销。",
   "lutVltHint": "适用于 V-Log 素材",
   "intensity": "强度",

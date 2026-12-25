@@ -150,6 +150,7 @@
   "deleteCurrentLUT": "Delete current LUT",
   "importCube": "Import .cube",
   "deleteLUT": "Delete LUT",
+  "deletePreset": "Delete Preset",
   "confirmDeleteLUT": "Are you sure you want to delete \"{}\"? This action cannot be undone.",
   "lutVltHint": "Suitable for V-Log footage",
   "intensity": "Intensity",

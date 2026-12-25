@@ -226,8 +226,11 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
               icon: const Icon(Icons.delete_outline, size: 16),
               visualDensity: VisualDensity.compact,
               tooltip: tr("deleteCurrentLUT"),
-              onPressed: () =>
-                  _confirmDelete(context, ref, selected, _onDeleteEntry),
+              onPressed: () async {
+                if (await confirmDelete(context, title: tr('deleteLUT'), name: selected.name)) {
+                  await _onDeleteEntry(selected);
+                }
+              },
             ),
           IconButton(
             icon: const Icon(Icons.file_upload_outlined, size: 18),
@@ -374,35 +377,6 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
         style: AppTypography.caption.copyWith(color: AppColors.text2),
       ),
     );
-  }
-
-  Future<void> _confirmDelete(
-    BuildContext ctx,
-    WidgetRef ref,
-    LutEntry entry,
-    Future<void> Function(LutEntry) onDelete,
-  ) async {
-    final ok = await showDialog<bool>(
-      context: ctx,
-      builder: (_) => AlertDialog(
-        title: Text(tr('deleteLUT')),
-        content: Text(tr('confirmDeleteLUT', args: [entry.name])),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(tr("cancel")),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.error,
-            ),
-            child: Text(tr("delete")),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) await onDelete(entry);
   }
 }
 

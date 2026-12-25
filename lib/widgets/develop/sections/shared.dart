@@ -1,3 +1,4 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import '../../../core/constants/math_constants.dart';
 import '../../../core/theme/app_colors.dart';
@@ -118,6 +119,28 @@ class DevelopSliderTile extends StatelessWidget {
   /// 轨道中心离行底的距离：和原来「字 + 24 高的滑块 + 下边距 4」一样
   static const _trackFromBottom = 16.0;
 }
+
+/// 删 [name] 之前先问一句
+Future<bool> confirmDelete(BuildContext context, {required String title, required String name}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(tr('confirmDeleteLUT', args: [name])),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: Text(tr('delete')),
+          ),
+        ],
+      ),
+    ) ??
+    false;
 
 /// 编辑面板的分区标识：固定的英文大写，故意不翻译，也不进翻译文件（中文界面也显示这些）
 class SectionTags {

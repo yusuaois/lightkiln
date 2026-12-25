@@ -489,7 +489,10 @@ Future<void> showPresetOptions(
   );
   if (!ctx.mounted) return;
   if (action == 'delete') {
-    await ref.read(presetNotifierProvider.notifier).delete(preset.id);
+    final notifier = ref.read(presetNotifierProvider.notifier);
+    if (await confirmDelete(ctx, title: tr('deletePreset'), name: preset.name)) {
+      await notifier.delete(preset.id);
+    }
   } else if (action == 'rename') {
     final controller = TextEditingController(text: preset.name);
     try {

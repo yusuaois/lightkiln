@@ -457,6 +457,45 @@ void main() {
       expect(saved(), 0.5);
     });
 
+    testWidgets('删除先问一句：取消还在，确定才删', (tester) async {
+      write('My Look', _xmp('+0.50'));
+      final (notifier, container) = (await tester.runAsync(() => launch('A')))!;
+      final mine = container.read(presetNotifierProvider).value!.firstWhere((p) => p.id == 'My Look');
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (ctx, ref, _) => TextButton(
+                  onPressed: () => showPresetOptions(ctx, ref, mine),
+                  child: const Text('options'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> delete({required String then}) async {
+        await tester.tap(find.text('options'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('delete'));
+        await tester.pumpAndSettle();
+        expect(find.text('deletePreset'), findsOneWidget);
+        await tester.tap(find.text(then));
+        await tester.pumpAndSettle();
+      }
+
+      await delete(then: 'cancel');
+      expect(file('My Look').existsSync(), isTrue);
+      expect(listed(container), contains('My Look'));
+
+      await delete(then: 'delete');
+      await _pumpUntil(tester, () => !listed(container).contains('My Look'));
+      expect(file('My Look').existsSync(), isFalse);
+      expect(notifier.state.value, isNotEmpty);
+    });
+
     testWidgets('保存成「原图」占着的名字：提示已有，不给替换', (tester) async {
       final (notifier, _) = (await tester.runAsync(() => launch('A')))!;
       await saveInDialog(tester, notifier, 'origin');
