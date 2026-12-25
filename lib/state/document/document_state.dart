@@ -87,8 +87,8 @@ class DocumentState {
 /// - 提交边界是显式的：[begin] / [preview] / [commit] / [cancel]；离散操作用 [apply]。
 ///   滑块用 [edit]：拖动中（`isUserDraggingSliderProvider`）预览，松手时提交。
 ///   不再有 300 ms 防抖，快速连续的两笔是两步撤销
-/// - 提交：revision + 1、追加一条历史、写回这张图（`ShotsNotifier.commitDocument`，联机沿用参数时
-///   同时换到其他图上）、安排写 sidecar。事务中的预览只参与渲染，不进历史、不写盘
+/// - 提交：revision + 1、追加一条历史、写回这张图（`ShotsNotifier.commitDocument`，同步模式里
+///   跟着变的照片也换上）、安排写 sidecar。事务中的预览只参与渲染，不进历史、不写盘
 /// - 每张图的历史只在内存里；「保留编辑历史」打开时切图保留
 class DocumentNotifier extends Notifier<DocumentState> {
   static const maxHistory = 100;
@@ -140,9 +140,13 @@ class DocumentNotifier extends Notifier<DocumentState> {
     final doc = shot?.document;
     if (doc != null) return doc;
     final src = ref.read(activeSourceInfoProvider);
-    if (src == null) return null;
-    SourceProbe.remember(path, src);
-    return EditDocument.original(src);
+    return src == null ? null : _firstDocFor(path, src);
+  }
+
+  /// 知道了 [path] 的网格，它还没有文档：等着这个网格的同步（同步模式）现在换上，没有就是原始文档
+  EditDocument _firstDocFor(String path, SourceInfo source) {
+    SourceProbe.remember(path, source);
+    return ref.read(shotsNotifierProvider.notifier).syncOnSourceKnown(path) ?? EditDocument.original(source);
   }
 
   void _switchTo(String? prev, String? next) {
@@ -159,20 +163,20 @@ class DocumentNotifier extends Notifier<DocumentState> {
     state = _stateFor(next);
   }
 
-  /// 没有 sidecar 的图解码完成：按解码出的网格建原始文档（不算编辑、不写盘）
+  /// 当前图解码完成，还没有文档时建一份（[_firstDocFor]；不算编辑）
   void _onSourceKnown(SourceInfo source) {
     final path = state.path;
     // 正在切图（[_switchTo] 里重算时通知到这里）：网格是新的一张的，由 [_stateFor] 用
     if (path == null || path != ref.read(activeShotPathProvider)) return;
-    SourceProbe.remember(path, source);
     if (state.doc == null) {
-      final doc = EditDocument.original(source);
+      final doc = _firstDocFor(path, source);
       state = DocumentState(
         path: path,
         doc: doc,
         history: [_entry(doc, const [])],
       );
     } else {
+      SourceProbe.remember(path, source);
       _refreshReadOnly();
     }
   }

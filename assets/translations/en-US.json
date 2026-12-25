@@ -123,7 +123,7 @@
   "shotCount": "{} photos",
   "preserveMode": "Auto-Sync",
   "isolateMode": "Single Edit",
-  "preserveModeDescription": "Auto-Sync: Adjustments apply to all selected photos. Click to switch to Single Edit.",
+  "preserveModeDescription": "Auto-Sync: adjustments also apply to photos you haven't edited on their own. Click to switch to Single Edit.",
   "isolateModeDescription": "Single Edit: Adjustments apply only to the current photo. Click to switch to Auto-Sync.",
   "multiSelect": "Multi-select",
   "multiSelectExit": "Exit Multi-select",

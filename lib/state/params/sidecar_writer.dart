@@ -388,13 +388,20 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     }
   }
 
-  /// 用户改了编辑：防抖写入
-  void schedule(String path) => _request(path, now: false);
+  /// 这张照片的文档能不能换成别的照片的。读取失败、对不上、源图尺寸不符的不能：换了也存不了。
+  /// 还没有读过的可以，只在内存里
+  bool acceptsEdits(String path) {
+    final status = statusOf(path);
+    return status is SidecarNotLoaded || status.expected != null;
+  }
+
+  /// 用户改了编辑：防抖写入，等 [delay]（不给就是 500 ms）
+  void schedule(String path, {Duration? delay}) => _request(path, now: false, delay: delay);
 
   /// 用户改了星级 / 旗标、同步了设置：立即写入
   void saveNow(String path) => _request(path, now: true);
 
-  void _request(String path, {required bool now}) {
+  void _request(String path, {required bool now, Duration? delay}) {
     if (!ref.read(sidecarEnabledProvider)) return;
     final shot = ref.read(shotsNotifierProvider.notifier).shotByPath(path);
     if (shot == null) return;
@@ -402,7 +409,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     if (now) {
       _writer.writeNow(path, request);
     } else {
-      _writer.schedule(path, request);
+      _writer.schedule(path, request, delay: delay);
     }
   }
 
