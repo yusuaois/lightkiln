@@ -2044,6 +2044,52 @@ void main() {
         await h.quiet(what: '放弃');
       });
 
+      test('第一次结果还没画过就又来了点：下一帧画的是它，不整个重算；再下一帧跟上（fit=$fit）', () async {
+        final (h, intent, s) = await ready(fit);
+        final frames0 = h.notifier.debugLiveFrames;
+        final updates = h.notifier.debugLiveWork['effect']!;
+        final p = h.notifier.liveStart(intent);
+        final first = strokePrefix(s, 2);
+        h.notifier.liveUpdate(first);
+        expect(await _until(() => h.notifier.debugLiveShownPoints == 2, timeoutMs: 8000), isTrue);
+        final updates0 = updates[0];
+        for (final n in const [4, 7]) {
+          h.notifier.liveUpdate(strokePrefix(s, n));
+        }
+        await pumpFrame();
+        expect(updates[0], updates0, reason: '这一帧不更新会话');
+        expect(h.notifier.debugLiveFrames - frames0, 1);
+        expect(h.notifier.debugLiveShownPoints, 2);
+        await h.expectLiveShows(p.apply(doc, first), '第一次结果（fit=$fit）');
+        expect(h.notifier.debugLiveFrames - frames0, 1);
+        await pumpFrame();
+        expect(await _until(() => h.notifier.debugLiveShownPoints == 7, timeoutMs: 8000), isTrue);
+        await h.expectLiveShows(p.apply(doc, strokePrefix(s, 7)), '后来的点（fit=$fit）');
+        expect(h.notifier.debugLiveFrames - frames0, 2);
+        expect(h.notifier.debugTraceFrames, 0);
+        h.notifier.liveCancel();
+        await h.quiet(what: '放弃');
+      });
+
+      test('第一次结果画过一帧之后才来的点：下一帧就跟上（fit=$fit）', () async {
+        final (h, intent, s) = await ready(fit);
+        final frames0 = h.notifier.debugLiveFrames;
+        final updates = h.notifier.debugLiveWork['effect']!;
+        final p = h.notifier.liveStart(intent);
+        h.notifier.liveUpdate(strokePrefix(s, 2));
+        expect(await _until(() => h.notifier.debugLiveShownPoints == 2, timeoutMs: 8000), isTrue);
+        await pumpFrame();
+        final updates0 = updates[0];
+        h.notifier.liveUpdate(strokePrefix(s, 7));
+        await pumpFrame();
+        expect(updates[0], updates0 + 1, reason: '不多等一帧');
+        expect(await _until(() => h.notifier.debugLiveShownPoints == 7, timeoutMs: 8000), isTrue);
+        await h.expectLiveShows(p.apply(doc, strokePrefix(s, 7)), '后来的点（fit=$fit）');
+        expect(h.notifier.debugLiveFrames - frames0, 2);
+        h.notifier.liveCancel();
+        await h.quiet(what: '放弃');
+      });
+
       test('落笔后没有走帧就放弃：画面是落笔前的，缓存里什么都不多（fit=$fit）', () async {
         final (h, intent, s) = await ready(fit);
         final cache = h.container.read(renderCacheProvider);

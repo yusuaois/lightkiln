@@ -2357,6 +2357,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   bool _liveFrameQueued = false;
   bool _liveBusy = false;
 
+  /// 落笔时直接算的那一次结果（[liveUpdate]）换上了，还没有哪一帧画过它
+  bool _firstWaiting = false;
+
   /// 这一笔现在显示的笔迹（真实结果出不来的帧，7b 第四段）；松手时还没有真实结果的笔的笔迹，留到画面上的文档
   /// 包含那一笔（`seen`：文档里已经有过它——之后文档里又没有了就是撤销了）
   LiveTrace? _liveTrace;
@@ -2650,6 +2653,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _strokeReal = false;
     _tracePending = false;
     _liveDecided = false;
+    _firstWaiting = false;
     _liveDisplay = null;
     _selEvent('lstart');
     _holdLiveLane();
@@ -3070,6 +3074,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _liveFrameQueued = true;
     SchedulerBinding.instance.scheduleFrameCallback((_) {
       _liveFrameQueued = false;
+      // 第一次结果还没画过：这一帧画它，后来的点下一帧一起算。整个重算一遍的话，两遍都排在 GPU 的队列里，第一帧更晚
+      if (_firstWaiting) return _queueLiveFrame();
       _liveFrame();
     });
   }
@@ -3202,6 +3208,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       final shown = [for (final (slot, o, _) in reached) if (o != null) slot];
       reached.clear();
       final anyShown = shown.isNotEmpty;
+      if (first && anyShown) {
+        _firstWaiting = true;
+        SchedulerBinding.instance.addPostFrameCallback((_) => _firstWaiting = false);
+      }
       // 不要 tile 了、缩小之前的那些还留着（[_evictLater]）：会话的整图换上的这一次更新里放掉，不让它们盖在上面
       final evict = !_fineNow() && shown.any((e) => e.onBase) && (state.tiles.isNotEmpty || _maskTiles.isNotEmpty);
       if (!pending && anyShown) {
