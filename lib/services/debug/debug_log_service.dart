@@ -1,11 +1,15 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../persistence/atomic_file.dart';
 
 class LogEntry {
   final DateTime time;
@@ -27,10 +31,17 @@ class LogEntry {
 }
 
 class DebugLogService {
-  static final instance = DebugLogService._();
-  DebugLogService._();
+  static final instance = DebugLogService();
+
+  /// 应用里只用 [instance]；测试各建各的
+  @visibleForTesting
+  DebugLogService();
 
   static const maxEntries = 2000;
+
+  /// 启动时只读日志文件末尾这么多；文件超过 [_shrinkAbove] 就只留下这么多
+  static const _tailBytes = 1 << 20;
+  static const _shrinkAbove = 4 << 20;
 
   /// [YYYY-MM-DD HH:MM:SS] message
   static final _linePatternNew = RegExp(
@@ -54,14 +65,18 @@ class DebugLogService {
     );
   }
 
-  /// 主 Isolate 保存日志文件路径，供子 Isolate 使用
-  static String? _logFilePath;
+  /// 日志文件的路径，主 Isolate 传给子 Isolate 用。关着时是 null：谁都不写
+  String? get logFilePath => _enabled ? _logFile?.path : null;
 
-  /// 获取日志文件路径，供主 Isolate 传给子 Isolate
-  String? get logFilePath => _logFilePath;
-
-  /// 子 Isolate 写入后，主 Isolate 上次同步到的文件偏移量
+  /// 日志文件读到了哪里。只有读的那一步往前推
   int _lastSyncedOffset = 0;
+
+  /// 主 Isolate 写进文件、还没有读回来的行（一条有几行的只记第一行）：内存里已经有了，读到时跳过
+  final _ownLines = ListQueue<String>();
+  bool _syncing = false;
+
+  /// [clear] 过几次：正在读的那一次读完时，如果清空过就不要了
+  int _cleared = 0;
 
   /// 从原始日志消息中解析 tag 和 level（用于 LogEntry 构造）
   static (String?, String) parseTagAndLevel(String message) {
@@ -116,13 +131,12 @@ class DebugLogService {
   /// 为子 Isolate 设置 debugPrint 拦截
   ///
   /// 在 `Isolate.run()` 回调的开头调用
-  /// [logFilePath] 由主 Isolate 传入（Dart Isolate 不共享静态变量）
+  /// [logFilePath] 由主 Isolate 传入（Dart Isolate 不共享静态变量），null 时什么都不做
   /// 子 Isolate 无法使用平台通道获取文档目录，因此通过主 Isolate
   /// 传递的路径直接写文件
   static void setupIsolateLogging({String? logFilePath}) {
-    final path = logFilePath ?? _logFilePath;
-    if (path == null) return;
-    final file = File(path);
+    if (logFilePath == null) return;
+    final file = File(logFilePath);
 
     debugPrint = (String? message, {int? wrapWidth}) {
       final msg = message ?? '';
@@ -152,32 +166,39 @@ class DebugLogService {
       _enabled = prefs.getBool(_prefKey) ?? false;
 
       final dir = await getApplicationDocumentsDirectory();
-      _logFile = File(p.join(dir.path, 'debug_log.txt'));
-      _logFilePath = _logFile!.path;
-      if (await _logFile!.exists()) {
-        final lines = await _logFile!.readAsLines();
-        for (final line in lines) {
-          final entry = _parseLine(line);
-          if (entry != null) {
-            _entries.add(entry);
-          }
-        }
-        // 超过上限时截断旧日志
-        while (_entries.length > maxEntries) {
-          _entries.removeAt(0);
-        }
-        logCount.value = _entries.length;
-      }
-      // 记录初始文件偏移量，后续增量同步
-      try {
-        if (_logFile != null && await _logFile!.exists()) {
-          _lastSyncedOffset = await _logFile!.length();
-        }
-      } catch (_) {}
+      final file = _logFile = File(p.join(dir.path, 'debug_log.txt'));
+      if (await file.exists()) await _loadTail(file);
     } catch (e) {
       debugPrint('[DebugLog] Failed to load log file: $e');
     }
   }
+
+  Future<void> _loadTail(File file) async {
+    final size = await file.length();
+    final start = max(0, size - _tailBytes);
+    var tail = await _read(file, start, size);
+    // 从中间读起的：第一行多半不完整
+    if (start > 0) tail = Uint8List.sublistView(tail, tail.indexOf(_newline) + 1);
+    final entries = [for (final line in _decodeLines(tail)) ?_parseLine(line)];
+    _entries.addAll(entries.skip(max(0, entries.length - maxEntries)));
+    logCount.value = _entries.length;
+    if (size > _shrinkAbove) await AtomicFile.writeBytes(file.path, tail);
+    _lastSyncedOffset = await file.length();
+  }
+
+  static const _newline = 0x0A;
+
+  static Future<Uint8List> _read(File file, int start, int end) async {
+    final raf = await file.open();
+    try {
+      await raf.setPosition(start);
+      return await raf.read(end - start);
+    } finally {
+      await raf.close();
+    }
+  }
+
+  static List<String> _decodeLines(List<int> bytes) => utf8.decode(bytes, allowMalformed: true).split('\n');
 
   void add(String message) {
     if (!enabled) return;
@@ -191,67 +212,83 @@ class DebugLogService {
     logCount.value = _entries.length;
 
     // 同步写入磁盘
-    final bytesWritten = _writeLine(entry.toLine());
-    // 主 Isolate 写入的行也更新偏移量，避免 syncNewEntriesFromDisk 重复读取
-    _lastSyncedOffset += bytesWritten;
+    _writeLine(entry.toLine());
   }
 
-  /// 同步追加一行到日志文件，返回写入的字节数
-  int _writeLine(String line) {
+  /// 同步追加一行到日志文件
+  void _writeLine(String line) {
+    final file = _logFile;
+    if (file == null) return;
     try {
-      if (_logFile != null) {
-        final data = '$line\n';
-        _logFile!.writeAsStringSync(data, mode: FileMode.append, flush: true);
-        return data.length;
-      }
+      final data = utf8.encode('$line\n');
+      file.writeAsBytesSync(data, mode: FileMode.append, flush: true);
+      // 记读回来会是的样子：半个代理对这种编不进 UTF-8
+      _ownLines.add(_decodeLines(data).first);
     } catch (_) {}
-    return 0;
+    // 日志页没有开着时没有人来读，不让它一直涨
+    if (_ownLines.length > maxEntries) syncNewEntriesFromDisk();
   }
 
   /// 从磁盘增量读取子 Isolate 写入的新日志，追加到内存列表
   ///
   /// 由 UI 层定期调用（如 Timer.periodic），确保子 Isolate 写入文件的
-  /// 日本能实时显示在 Debug Log Manager 中
+  /// 日志能实时显示在 Debug Log Manager 中
   Future<void> syncNewEntriesFromDisk() async {
-    if (_logFile == null || !enabled) return;
+    final file = _logFile;
+    if (file == null || !enabled || _syncing) return;
+    _syncing = true;
+    final cleared = _cleared;
+    var own = _ownLines.length;
     try {
-      if (!await _logFile!.exists()) return;
-      final size = await _logFile!.length();
-      if (size <= _lastSyncedOffset) return;
-
-      // 读取新增部分
-      final raf = await _logFile!.open(mode: FileMode.read);
-      await raf.setPosition(_lastSyncedOffset);
-      final newBytes = await raf.read(size - _lastSyncedOffset);
-      await raf.close();
-
-      final newContent = utf8.decode(newBytes);
-      final lines = newContent.split('\n');
-      final prevCount = _entries.length;
-      for (final line in lines) {
-        if (line.isEmpty) continue;
-        final entry = _parseLine(line);
-        if (entry != null) _entries.add(entry);
+      final size = await file.length();
+      if (cleared != _cleared) return;
+      if (size < _lastSyncedOffset) {
+        // 文件被换掉、清空过：之前写的那些读不回来了
+        _lastSyncedOffset = size;
+        _ownLines.clear();
+        own = 0;
       }
-      _lastSyncedOffset = size;
+      if (size == _lastSyncedOffset) return;
+
+      final bytes = await _read(file, _lastSyncedOffset, size);
+      if (cleared != _cleared) return;
+      // 最后一行可能还没有写完，留到下一次
+      final end = bytes.lastIndexOf(_newline) + 1;
+      _lastSyncedOffset += end;
+      final prevCount = _entries.length;
+      for (final line in _decodeLines(Uint8List.sublistView(bytes, 0, end))) {
+        if (_ownLines.isNotEmpty && line == _ownLines.first) {
+          _ownLines.removeFirst();
+          own--;
+        } else if (_parseLine(line) case final entry?) {
+          _entries.add(entry);
+        }
+      }
+
+      // 开始读之前写的都在这一段里。还没有对上的不再等它：和别的 Isolate 没写完的一行混在一起了
+      for (; own > 0; own--) {
+        _ownLines.removeFirst();
+      }
 
       // 超过上限时截断旧日志
-      while (_entries.length > maxEntries) {
-        _entries.removeAt(0);
-      }
+      if (_entries.length > maxEntries) _entries.removeRange(0, _entries.length - maxEntries);
       if (_entries.length != prevCount) logCount.value = _entries.length;
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _syncing = false;
+    }
   }
 
   Future<void> clear() async {
+    _cleared++;
     _entries.clear();
+    _ownLines.clear();
     _lastSyncedOffset = 0;
     logCount.value = 0;
-    // 清空文件
+    // 清空文件。同步地做：中间插不进新的行
     try {
-      if (_logFile != null && await _logFile!.exists()) {
-        await _logFile!.writeAsString('');
-      }
+      final file = _logFile;
+      if (file != null && file.existsSync()) file.writeAsBytesSync(const []);
     } catch (_) {}
   }
 

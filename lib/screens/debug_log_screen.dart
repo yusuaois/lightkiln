@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
@@ -7,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
+import '../persistence/new_file.dart';
 import '../services/debug/debug_log_service.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -328,6 +330,14 @@ class DebugLogScreen extends StatefulWidget {
   @override
   State<DebugLogScreen> createState() => _DebugLogScreenState();
 }
+
+/// 把导出好的日志 [source] 放进 [dir]；同名的已经有了就换名字（一分钟里导出两次，名字一样）
+Future<File> saveExportedLog(String dir, File source) => NewFile.create(
+  dir: dir,
+  base: p.basenameWithoutExtension(source.path),
+  extension: p.extension(source.path).substring(1),
+  write: (file) => source.copy(file.path),
+);
 
 class _DebugLogScreenState extends State<DebugLogScreen> {
   final _service = DebugLogService.instance;
@@ -972,7 +982,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
         dialogTitle: tr('debugExport'),
       );
       if (dir == null) return;
-      final dest = await tempFile.copy(p.join(dir, p.basename(tempFile.path)));
+      final dest = await saveExportedLog(dir, tempFile);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

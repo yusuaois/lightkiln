@@ -1,0 +1,220 @@
+// 调试日志：关着就谁都不写；启动只读文件末尾；后台 Isolate 写进文件的行读回来，不丢也不重
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/screens/debug_log_screen.dart';
+import 'package:e4pix/services/debug/debug_log_service.dart';
+
+import 'helpers/temp_dir.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+  late File log;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('e4pix_debug_log_');
+    log = File(p.join(dir.path, 'debug_log.txt'));
+    addTearDown(() => deleteTempDir(dir));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => dir.path,
+    );
+  });
+
+  /// 打开应用：每次都是新的服务，读同一个文件
+  Future<DebugLogService> start({bool enabled = true}) async {
+    SharedPreferences.setMockInitialValues({'debug_log_enabled': enabled});
+    final service = DebugLogService();
+    await service.ensureLoaded();
+    return service;
+  }
+
+  /// 在后台 Isolate 里照应用的办法记一条
+  Future<void> background(DebugLogService service, String message) {
+    final path = service.logFilePath;
+    return Isolate.run(() {
+      DebugLogService.setupIsolateLogging(logFilePath: path);
+      debugPrint(message);
+    });
+  }
+
+  List<String> messages(DebugLogService service) => [for (final e in service.entries) e.message];
+
+  test('关着：没有路径可给，主线程、后台都不写；打开之后都写', () async {
+    final service = await start(enabled: false);
+    expect(service.logFilePath, isNull);
+    service.add('main');
+    await background(service, 'worker');
+    expect(log.existsSync(), isFalse);
+
+    service.enabled = true;
+    expect(service.logFilePath, log.path);
+    service.add('main');
+    await background(service, 'worker');
+    expect(log.readAsLinesSync().map((l) => l.substring(l.indexOf('] ') + 2)), ['main', 'worker']);
+
+    service.enabled = false;
+    expect(service.logFilePath, isNull);
+    await background(service, 'worker again');
+    expect(log.readAsLinesSync(), hasLength(2));
+  });
+
+  test('旧的日志有 5 MB：只留下末尾，最后 2000 条都对，第一条是完整的一行', () async {
+    String line(int i) => '[2026-03-04 05:06:07] [照片] 第 $i 条 ${'x' * 60}';
+    var count = 0;
+    final sink = log.openSync(mode: FileMode.writeOnly);
+    while (sink.positionSync() < 5 << 20) {
+      sink.writeStringSync([for (var i = 0; i < 1000; i++) '${line(count + i)}\n'].join());
+      count += 1000;
+    }
+    sink.closeSync();
+
+    final service = await start();
+    expect(service.length, DebugLogService.maxEntries);
+    for (final (i, e) in service.entries.indexed) {
+      expect(e.toLine(), line(count - DebugLogService.maxEntries + i));
+    }
+    final kept = log.readAsLinesSync();
+    expect(log.lengthSync(), inInclusiveRange((1 << 20) - 200, 1 << 20));
+    expect(kept.last, line(count - 1));
+    expect(kept.first, line(count - kept.length));
+
+    // 接着写、接着读，都对得上
+    service.add('new');
+    await background(service, 'worker');
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service).sublist(DebugLogService.maxEntries - 2), ['new', 'worker']);
+  });
+
+  test('不到 4 MB 的不动它', () async {
+    final text = [for (var i = 0; i < 40000; i++) '[2026-03-04 05:06:07] line $i\n'].join();
+    log.writeAsStringSync(text);
+    expect(log.lengthSync(), greaterThan(1 << 20));
+    final service = await start();
+    expect(service.length, DebugLogService.maxEntries);
+    expect(service.entries.last.message, 'line 39999');
+    expect(log.readAsStringSync(), text);
+  });
+
+  for (final mainFirst in [true, false]) {
+    test('主线程写一行（有中文）、后台写一行，${mainFirst ? '主线程' : '后台'}先：读回来各一次', () async {
+      final service = await start();
+      if (mainFirst) service.add('[Sidecar] 存好了');
+      await background(service, '[RawBridge] 解码 照片.ARW');
+      if (!mainFirst) service.add('[Sidecar] 存好了');
+      for (var i = 0; i < 2; i++) {
+        await service.syncNewEntriesFromDisk();
+        expect(messages(service)..sort(), ['[RawBridge] 解码 照片.ARW', '[Sidecar] 存好了']);
+      }
+      // 之后的也都读得到
+      await background(service, '再来一条');
+      service.add('main');
+      await background(service, '最后一条');
+      await service.syncNewEntriesFromDisk();
+      expect(messages(service), hasLength(5));
+      expect(messages(service).toSet(), hasLength(5));
+    });
+  }
+
+  test('一条有几行、有编不进 UTF-8 的字：不重复，后面的对得上', () async {
+    final service = await start();
+    service.add('[Error] 第一行\n第二行\r\n[2026] 第三行');
+    service.add('半个\uD800代理');
+    service.add('after');
+    await background(service, 'worker');
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service), ['[Error] 第一行\n第二行\r\n[2026] 第三行', '半个\uD800代理', 'after', 'worker']);
+  });
+
+  test('后台写了一半的一行：等它写完再读，中文不会被切开', () async {
+    final service = await start();
+    final bytes = utf8.encode('[2026-03-04 05:06:07] 写完了\n');
+    log.writeAsBytesSync(bytes.sublist(0, 25));
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service), isEmpty);
+    log.writeAsBytesSync(bytes.sublist(25), mode: FileMode.append);
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service), ['写完了']);
+  });
+
+  test('写了一半的一行后面接上了主线程的：只有那一条受影响', () async {
+    final service = await start();
+    log.writeAsStringSync('[2026-03-04 05:06:07] half');
+    service.add('main 1');
+    await service.syncNewEntriesFromDisk();
+    service.add('main 2');
+    await background(service, 'worker');
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service).where((m) => m == 'main 2' || m == 'worker'), hasLength(2));
+  });
+
+  test('有坏的字节：照样读，后面的不丢', () async {
+    final service = await start();
+    log.writeAsBytesSync([...utf8.encode('[2026-03-04 05:06:07] '), 0xff, 0xfe, 10]);
+    await background(service, 'worker');
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service).last, 'worker');
+  });
+
+  test('文件被别的程序换短了：从那里接着读', () async {
+    final service = await start();
+    service.add('a long line, longer than the new content');
+    service.add('another one');
+    await service.syncNewEntriesFromDisk();
+    service.add('not read back yet');
+    log.writeAsStringSync('');
+    await service.syncNewEntriesFromDisk();
+    service.add('after');
+    await background(service, 'worker');
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service).sublist(3), ['after', 'worker']);
+  });
+
+  test('清空：文件也空了；清空的时候正在读的那一次不算数', () async {
+    final service = await start();
+    await background(service, 'old');
+    final reading = service.syncNewEntriesFromDisk();
+    await service.clear();
+    await reading;
+    expect(service.entries, isEmpty);
+    expect(log.lengthSync(), 0);
+    service.add('new');
+    await background(service, 'worker');
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service), ['new', 'worker']);
+  });
+
+  test('没有人开着日志页，写了很多条：最多留 2000 条，不丢后台的、不重复', () async {
+    final service = await start();
+    await background(service, 'worker');
+    for (var i = 0; i < 2 * DebugLogService.maxEntries + 100; i++) {
+      service.add('main $i');
+      if (i % 500 == 0) await pumpEventQueue();
+    }
+    await service.syncNewEntriesFromDisk();
+    await service.syncNewEntriesFromDisk();
+    expect(service.length, DebugLogService.maxEntries);
+    expect(messages(service).toSet(), hasLength(DebugLogService.maxEntries));
+    expect(messages(service).last, 'main ${2 * DebugLogService.maxEntries + 99}');
+  });
+
+  test('同一分钟里导出两次：两份都在', () async {
+    final target = Directory(p.join(dir.path, 'out'))..createSync();
+    final source = File(p.join(dir.path, 'e4pix_log_20260304_0506.txt'));
+    for (final (text, name) in [('one', 'e4pix_log_20260304_0506.txt'), ('two', 'e4pix_log_20260304_0506_1.txt')]) {
+      source.writeAsStringSync(text);
+      final saved = await saveExportedLog(target.path, source);
+      expect(p.basename(saved.path), name);
+      expect(saved.readAsStringSync(), text);
+    }
+    expect(File(p.join(target.path, 'e4pix_log_20260304_0506.txt')).readAsStringSync(), 'one');
+  });
+}
