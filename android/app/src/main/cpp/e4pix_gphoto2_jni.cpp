@@ -3,11 +3,18 @@
 
 #include <jni.h>
 #include <android/log.h>
+#include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
 #include <gphoto2/gphoto2.h>
 #include <gphoto2/gphoto2-port-info-list.h>
 #include <gphoto2/gphoto2-version.h>
@@ -255,6 +262,83 @@ JNI_FN(jobject, nativeWaitForEvent)(JNIEnv *env, jclass, jint timeoutMs)
     return map;
 }
 
+// Does the file at `path` hold exactly these bytes?
+static bool same_content(const std::string &path, const char *data, size_t size)
+{
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_size != size)
+        return false;
+    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    std::vector<char> buf(1 << 18);
+    size_t at = 0;
+    while (at < size)
+    {
+        ssize_t n = read(fd, buf.data(), std::min(buf.size(), size - at));
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0 || memcmp(buf.data(), data + at, n) != 0)
+            break;
+        at += n;
+    }
+    close(fd);
+    return at == size;
+}
+
+// Writes the bytes to a new file in `dir`, never over an existing one: cameras reuse their file
+// names after a counter reset or a card change. When the name is in use, a file with the same
+// content is kept as it is, otherwise _1, _2, … goes in front of the extension.
+// Returns the path of the file, empty on failure (nothing is left behind then).
+static std::string save_new_file(const std::string &dir, const std::string &name, const char *data, size_t size)
+{
+    std::string prefix = dir;
+    if (!prefix.empty() && prefix.back() != '/')
+        prefix += '/';
+    const size_t dot = name.rfind('.');
+    const bool has_ext = dot != std::string::npos && dot > 0;
+    const std::string stem = has_ext ? name.substr(0, dot) : name;
+    const std::string ext = has_ext ? name.substr(dot) : "";
+
+    for (int n = 0;; n++)
+    {
+        const std::string path = prefix + stem + (n ? "_" + std::to_string(n) : "") + ext;
+        int fd;
+        do
+            fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        while (fd < 0 && errno == EINTR);
+        if (fd < 0)
+        {
+            if (errno == EEXIST)
+            {
+                if (same_content(path, data, size))
+                    return path;
+                continue;
+            }
+            LOGE("create %s: %s", path.c_str(), strerror(errno));
+            return "";
+        }
+
+        size_t at = 0;
+        int err = 0;
+        while (at < size && !err)
+        {
+            ssize_t w = write(fd, data + at, size - at);
+            if (w > 0)
+                at += w;
+            else if (w == 0 || errno != EINTR)
+                err = w == 0 ? EIO : errno;
+        }
+        if (close(fd) != 0 && !err)
+            err = errno;
+        if (!err)
+            return path;
+        LOGE("write %s: %s", path.c_str(), strerror(err));
+        unlink(path.c_str());
+        return "";
+    }
+}
+
 JNI_FN(jstring, nativeDownloadFile)
 (JNIEnv *env, jclass, jstring jfolder, jstring jname, jstring joutDir)
 {
@@ -271,11 +355,6 @@ JNI_FN(jstring, nativeDownloadFile)
         cam = g_session.cam;
         ctx = g_session.ctx;
     }
-
-    std::string localPath = outDir;
-    if (!localPath.empty() && localPath.back() != '/')
-        localPath += '/';
-    localPath += name;
 
     CameraFile *file = nullptr;
     if (gp_file_new(&file) < GP_OK)
@@ -294,14 +373,19 @@ JNI_FN(jstring, nativeDownloadFile)
         return nullptr;
     }
 
-    ret = gp_file_save(file, localPath.c_str());
-    if (ret < GP_OK)
+    const char *data = nullptr;
+    unsigned long size = 0;
+    ret = gp_file_get_data_and_size(file, &data, &size);
+    if (ret < GP_OK || !data)
     {
-        log_err("gp_file_save", ret);
+        log_err("gp_file_get_data_and_size", ret);
         gp_file_unref(file);
         return nullptr;
     }
+    const std::string localPath = save_new_file(outDir, name, data, size);
     gp_file_unref(file);
+    if (localPath.empty())
+        return nullptr;
 
     LOGI("Saved → %s", localPath.c_str());
     return env->NewStringUTF(localPath.c_str());

@@ -179,7 +179,7 @@ class E4pixCameraPlugin(
                             if (saved != null) {
                                 emit(mapOf(
                                     "type" to "shotSaved",
-                                    "filename" to name,
+                                    "filename" to File(saved).name,
                                     "path" to saved,
                                 ))
                             } else {
