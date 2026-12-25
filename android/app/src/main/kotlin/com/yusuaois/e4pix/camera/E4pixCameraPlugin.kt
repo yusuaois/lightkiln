@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 class E4pixCameraPlugin(
@@ -23,6 +24,11 @@ class E4pixCameraPlugin(
          * 收尾）。只等「上一次」不够：那一次可能自己也没有等到，真正在用的是更早的
          */
         private val cameraInUse = Mutex()
+
+        /** 没有哪一次联机还在收尾了就跑 [block]，在主线程上；不会在这次调用里就跑 */
+        fun whenCameraClosed(block: () -> Unit) {
+            CoroutineScope(Dispatchers.Main).launch { cameraInUse.withLock { block() } }
+        }
     }
 
     private val methodChannel = MethodChannel(messenger, "e4pix/camera")

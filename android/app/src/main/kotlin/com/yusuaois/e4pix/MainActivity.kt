@@ -2,6 +2,7 @@ package com.yusuaois.e4pix
 
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.util.Log
 import android.view.WindowManager
 import com.yusuaois.e4pix.camera.E4pixCameraPlugin
@@ -10,6 +11,11 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
+
+    private companion object {
+        /** 还没有销毁的页面有几个：旧的还在销毁时又打开了，会有两个 */
+        var alive = 0
+    }
 
     private var camera: E4pixCameraPlugin? = null
 
@@ -37,6 +43,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        alive++
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
@@ -44,5 +51,15 @@ class MainActivity : FlutterActivity() {
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+    }
+
+    /**
+     * 退出之后把进程也结束。后台 isolate 会比引擎活得久，它结束时要放掉的图还指着已经拆掉的显卡设备：
+     * 进程留着，再打开就可能闪退。相机还在收尾的等它收完，这时又打开了的不结束
+     */
+    override fun onDestroy() {
+        super.onDestroy()
+        alive--
+        if (isFinishing) E4pixCameraPlugin.whenCameraClosed { if (alive == 0) Process.killProcess(Process.myPid()) }
     }
 }
