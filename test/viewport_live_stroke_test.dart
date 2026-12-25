@@ -5119,6 +5119,88 @@ void main() {
       await h.expectMaskShows(d1, _local, 'M⑳ 提交之后', via: 'whole');
     }, timeout: const Timeout(Duration(minutes: 3)));
 
+    // 缩回适应窗口之后，不再需要的 tile 过 2 s 放掉；会话停稳时已经按整图另开过了，和它们无关
+    for (final mask in [false, true]) {
+      for (final again in [false, true]) {
+        test('M⑳ 补 缩回适应窗口${again ? '、放大又缩回来' : ''}：tile 放掉时备好的会话留着，落笔第一帧就是真实结果'
+            '（${mask ? '带' : '不带'}蒙版提示）', () async {
+          ViewportRenderNotifier.debugRecordSelEvents = true;
+          addTearDown(() => ViewportRenderNotifier.debugRecordSelEvents = false);
+          final h = await harness();
+          h.setDoc(doc);
+          final zoom = zoomFor(h, doc, 0);
+          h.view(zoom);
+          if (mask) h.notifier.showMask(_local);
+          h.container.read(selectedLocalIdProvider.notifier).set(_local);
+          final p = placeInto(_local, _comp);
+          final intent = LiveBrushIntent(p, mask: mask ? const LiveMaskTarget(_local) : null);
+          await h.quiet(what: '打开');
+          h.notifier.liveArm(intent);
+          await h.quiet(what: '备会话');
+          expect(h.notifier.debugLiveReady, isTrue);
+
+          Map<TileId, ui.Image> tiles() => h.container.read(viewportRenderProvider).tiles;
+          Future<void> fitAndReady() async {
+            final old = h.notifier.debugLiveSession;
+            h.view(1);
+            expect(
+              await _until(() => !identical(h.notifier.debugLiveSession, old) && h.notifier.debugLiveReady),
+              isTrue,
+              reason: '停稳之后按整图另开，备好',
+            );
+          }
+
+          final since = Stopwatch()..start();
+          await fitAndReady();
+          if (again) {
+            final old = h.notifier.debugLiveSession;
+            h.view(zoom);
+            expect(await _until(() => !identical(h.notifier.debugLiveSession, old) && h.notifier.debugLiveReady), isTrue);
+            // 第二次缩回来紧挨着第一次安排的「放掉」：那一刻视口还没有停稳，备好的还是按 tile 的
+            final left = 1950 - since.elapsedMilliseconds;
+            if (left > 0) await Future<void>.delayed(Duration(milliseconds: left));
+            h.view(1);
+            expect(await _until(() => tiles().isEmpty), isTrue, reason: 'tile 放掉了');
+            await h.quiet(what: '放掉之后');
+          } else {
+            expect(tiles(), isNotEmpty, reason: '还在宽限期里');
+          }
+          final session = h.notifier.debugLiveSession, maskSession = h.notifier.debugLiveMaskSession;
+          expect(session, isNotNull);
+          expect(maskSession != null, mask);
+          final cache = h.container.read(renderCacheProvider);
+          final held = cache.debugHeldEntries;
+          int opens() => h.notifier.debugSelEvents.where((e) => e.$1 == 'open').length;
+          final opened = opens();
+          expect(opened, greaterThan(0));
+
+          expect(await _until(() => tiles().isEmpty), isTrue, reason: 'tile 放掉了');
+          await h.quiet(what: '放掉之后');
+          // 过了又一个宽限期：没有来回触发
+          await Future<void>.delayed(const Duration(milliseconds: 2200));
+          await h.quiet(what: '又过了一会儿');
+          expect(tiles(), isEmpty);
+          expect(opens(), opened, reason: '没有再开会话');
+          expect(identical(h.notifier.debugLiveSession, session), isTrue, reason: '会话不重开');
+          expect(identical(h.notifier.debugLiveMaskSession, maskSession), isTrue, reason: '蒙版那一侧的也不重开');
+          expect(held.containsAll(cache.debugHeldEntries), isTrue, reason: '留着的检查点没有多');
+          expect(h.notifier.debugLiveReady, isTrue);
+
+          final s = walk(47, 1.6, id: 's_fit');
+          h.notifier.liveStart(intent);
+          await paint(h, s, const [1], p, trace: true);
+          expect(h.notifier.debugLiveShownPoints, 1, reason: '第一帧就是真实结果');
+          expect(identical(h.notifier.debugLiveSession, session), isTrue);
+          await paint(h, s, const [30], p, trace: true);
+          final part = p.apply(doc, strokePrefix(s, 30));
+          await h.expectLiveShows(part, 'M⑳ 补 前 30 个点');
+          if (mask) await h.expectMaskShows(part, _local, 'M⑳ 补 前 30 个点');
+          h.notifier.liveCancel();
+          await h.quiet(what: '放弃');
+        }, timeout: const Timeout(Duration(minutes: 3)));
+      }
+    }
+
     test('M⑮ 平移回看过的地方、蒙版提示那一半出错（它的 shader 没有加载上）：从缓存补上的效果 tile 照常显示', () async {
       // 局部调整的效果是中性的：效果那一侧的图里没有它，用不到 mask_compose；它的蒙版显示用得到
       final all = await loadShaderRegistry();

@@ -1458,7 +1458,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _armPrefetch();
   }
 
-  void _evictNow({bool notify = true}) {
+  /// 画面上的 tile 现在就放掉。[keepLive]：备好的会话留着
+  void _evictNow({bool notify = true, bool keepLive = false}) {
     _disposeTiles(state.tiles.values);
     _keys.clear();
     // 蒙版提示的 tile 跟着走（同一层、同样的位置）；不要 tile 了，「只按整图显示」也就不作数了
@@ -1472,7 +1473,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     // 基层重新看得见了
     _wakeBase();
     // 备好的会话的目标没有了（涂抹中的不动：视口停稳之后按那时的情况另开）
-    if (_strokeIntent == null) _dropLiveGroup();
+    if (!keepLive && _strokeIntent == null) _dropLiveGroup();
   }
 
   /// 不再需要 tile 之后延迟放掉画面上的（2 s 宽限，避免来回缩放时闪）。缓存不动：它有自己的预算
@@ -1480,7 +1481,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final tiles = state.tiles;
     Future.delayed(const Duration(seconds: 2), () {
       if (_disposed) return;
-      if (!_fineNow() && identical(state.tiles, tiles)) _evictNow();
+      if (_fineNow() || !identical(state.tiles, tiles)) return;
+      // 视口停稳时会话已经按整图另开过了（[_liveViewChanged]），和这些 tile 无关：不撤，由 [_armLive] 比键，对不上才换
+      _evictNow(keepLive: true);
+      _armLive();
     });
   }
 
