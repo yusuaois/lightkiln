@@ -101,14 +101,17 @@ abstract final class SidecarV2Io {
     }
   }
 
-  /// 磁盘上的 sidecar；没有这个文件时返回 null。连它所在的文件夹都不在时照样抛错：盘拔掉了、网络路径
-  /// 连不上，系统报的也是「找不到」，那不是文件被删了
+  /// 磁盘上的 sidecar；没有这个文件时返回 null。盘拔掉了、网络路径连不上，系统报的也是「找不到」，那不是文件
+  /// 被删了：它所在的文件夹在读的前后都在才算没有，不在的照样抛错。只看一次不够：盘可能在读和看之间接回来
   static Future<List<int>?> _readFile(String path) async {
-    try {
-      return await AtomicFile.readBytes(path);
-    } on PathNotFoundException {
-      if (await File(path).parent.exists()) return null;
-      rethrow;
+    final folder = File(path).parent;
+    for (var present = false; ; present = true) {
+      try {
+        return await AtomicFile.readBytes(path);
+      } on PathNotFoundException {
+        if (!await folder.exists()) rethrow;
+        if (present) return null;
+      }
     }
   }
 
@@ -225,7 +228,7 @@ abstract final class SidecarV2Io {
       if (file.isDefault && quarantinedTo == null) {
         if (oldBytes == null) return const SidecarDeleted();
         await File(path).delete();
-        await store.cleanup(const {});
+        await _cleanup(store, const {});
         return const SidecarDeleted();
       }
 
@@ -237,14 +240,10 @@ abstract final class SidecarV2Io {
       // 6. 写 JSON，成功后清理不再引用的资产文件
       final bytes = SidecarV2Codec.toBytes(json);
       await AtomicFile.writeBytes(path, bytes);
-      try {
-        await store.cleanup({
-          for (final e in table.entries)
-            if (e.value is Map && (e.value as Map).containsKey('file')) e.key,
-        });
-      } catch (_) {
-        // 清理失败只留下孤儿文件，不影响数据
-      }
+      await _cleanup(store, {
+        for (final e in table.entries)
+          if (e.value is Map && (e.value as Map).containsKey('file')) e.key,
+      });
       return SidecarWritten(
         SidecarFingerprint.ofBytes(bytes),
         quarantinedTo: quarantinedTo,
@@ -254,6 +253,13 @@ abstract final class SidecarV2Io {
     } catch (e) {
       return SidecarWriteFailed('$e');
     }
+  }
+
+  /// 清理 [keep] 以外的资产文件。清理不掉的只是孤儿文件，不影响数据；编辑文件已经写好或删掉了，不能算写失败
+  static Future<void> _cleanup(AssetStore store, Set<String> keep) async {
+    try {
+      await store.cleanup(keep);
+    } catch (_) {}
   }
 
   /// 放弃读不懂的 sidecar（[SidecarV2Failed.canDiscard]）：原文件改名为 `.corrupt-<时间戳>`

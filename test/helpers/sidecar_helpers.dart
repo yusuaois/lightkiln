@@ -55,3 +55,17 @@ Future<Future<void> Function()?> denyWrites(Directory d) async {
     return restore;
   }
 }
+
+/// 把文件夹改名，当作盘断开、接回来。返回改成了没有：Windows 上里面有文件正开着时改不了，隔 2 ms 再试，
+/// 一共 [tries] 次
+bool moveFolder(String from, String to, {int tries = 100}) {
+  for (var i = 1; ; i++) {
+    try {
+      Directory(from).renameSync(to);
+      return true;
+    } on FileSystemException {
+      if (i >= tries) return false;
+      sleep(const Duration(milliseconds: 2));
+    }
+  }
+}

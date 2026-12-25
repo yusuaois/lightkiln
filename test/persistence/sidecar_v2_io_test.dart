@@ -226,6 +226,46 @@ void main() {
       expect(assetsDir.existsSync(), isFalse);
     });
 
+    test('全默认：编辑文件删掉了、旁路的资产清理不掉：算删掉了', () async {
+      final w = await write(_noiseFile(2), SidecarFingerprint.absent) as SidecarWritten;
+      final assets = Directory(AssetStore(sidecar.path).dirPath);
+      // 清理不掉：Windows 上里面的文件正被打开着，别处是只读的文件夹
+      final Future<void> Function()? restore;
+      if (Platform.isWindows) {
+        restore = (await (assets.listSync().first as File).open()).close;
+      } else {
+        restore = await denyWrites(assets);
+      }
+      if (restore == null) {
+        markTestSkipped('无法在本平台 / 当前用户下构造只读目录');
+        return;
+      }
+      try {
+        expect(await write(empty(), w.fingerprint), isA<SidecarDeleted>());
+      } finally {
+        await restore();
+      }
+      expect(sidecar.existsSync(), isFalse);
+      expect(assets.existsSync(), isTrue, reason: '确实没有清理掉');
+    });
+
+    test('读的时候盘断开、马上又接上：读失败或者读到，不算没有', () async {
+      final card = p.join(dir.path, 'card'), away = p.join(dir.path, 'away');
+      Directory(card).createSync();
+      final raw = p.join(card, 'a.ARW');
+      await SidecarV2Io.write(raw, sampleFile(), expected: SidecarFingerprint.absent, writer: kTestWriter);
+      for (var i = 0; i < 200; i++) {
+        expect(moveFolder(card, away), isTrue);
+        final reading = SidecarV2Io.read(raw, source: kSampleSource);
+        // 接上的那一刻落在读的不同地方
+        for (var k = 0; k < i % 4; k++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(moveFolder(away, card), isTrue);
+        expect(await reading, isNot(isA<SidecarV2Absent>()), reason: '第 ${i + 1} 次');
+      }
+    });
+
     test('只读目录：写入失败时返回错误，原文件不变', () async {
       final w = await write(sampleFile(), SidecarFingerprint.absent) as SidecarWritten;
       final before = sidecar.readAsBytesSync();

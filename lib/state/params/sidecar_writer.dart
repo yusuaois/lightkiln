@@ -359,8 +359,8 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     // 同一路径还有没写完的（例如移除后又导入）：先写完再读
     await _writer.flush(path, runPending: true);
     final file = File(SidecarV2Io.sidecarPath(path));
-    // 文件夹也不在（盘断开了）的不算没有，往下走，读出来的就是读失败
-    final absent = !await file.exists() && await file.parent.exists();
+    // 文件夹也不在（盘断开了）的不算没有，往下走，读出来的就是读失败。盘可能刚接回来：文件夹在的再看一次文件
+    final absent = !await file.exists() && await file.parent.exists() && !await file.exists();
     if (!ref.mounted) return null;
     if (absent) {
       _files.remove(path);
