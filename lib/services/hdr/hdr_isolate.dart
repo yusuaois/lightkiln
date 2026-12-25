@@ -29,8 +29,16 @@ class HdrIsolateParams {
   });
 }
 
+/// 融合好的图：8 位 RGBA。对齐会把不是每张都有的边裁掉，所以可能比源图小
+class HdrFusionResult {
+  final Uint8List rgba;
+  final int width;
+  final int height;
+  const HdrFusionResult({required this.rgba, required this.width, required this.height});
+}
+
 /// Isolate 入口：执行图像对齐 + Mertens 曝光融合
-/// 成功发送 Uint8List，失败发送 String（错误信息）
+/// 成功发送 [HdrFusionResult]，失败发送 String（错误信息）
 /// 通过 progressPort 发送 0.0~1.0 进度（0~0.3 对齐，0.3~0.9 融合）
 void hdrFuseIsolate(HdrIsolateParams p) {
   DebugLogService.setupIsolateLogging(logFilePath: p.logFilePath);
@@ -90,7 +98,7 @@ void hdrFuseIsolate(HdrIsolateParams p) {
       },
     );
     debugPrint('[HDR:isolate] Fusion complete: ${result.length} bytes');
-    p.sendPort.send(result);
+    p.sendPort.send(HdrFusionResult(rgba: result, width: w, height: h));
   } catch (e, st) {
     debugPrint('[HDR:isolate] Failed: $e');
     debugPrint('[HDR:isolate] Stack: $st');

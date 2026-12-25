@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import '../../core/models/export_errors.dart';
 import '../../core/registry/display_names.dart';
 import '../../native/raw_bridge.dart';
+import '../hdr/hdr_merge_job.dart';
 import '../sr/sr_service.dart';
 
 /// RAW 用的压缩格式解码器不支持（[RawUnsupportedCompressionException]）：参数是文件名、压缩格式的名字
@@ -11,6 +12,12 @@ const kRawUnsupportedCompressionKey = 'rawUnsupportedCompression';
 
 /// 全图超分的内存不够（[SrInsufficientMemoryException]）：参数是「要有多少可用内存」「现在有多少」（GB）
 const kSuperResNotEnoughMemoryKey = 'superResNotEnoughMemory';
+
+/// HDR 合成的内存不够（[HdrNotEnoughMemoryException]）：参数同 [kSuperResNotEnoughMemoryKey]
+const kHdrNotEnoughMemoryKey = 'hdrNotEnoughMemory';
+
+/// 要合成的图尺寸不一样（[HdrSizeMismatchException]）
+const kHdrSizeMismatchKey = 'hdrMergeSizeMismatch';
 
 /// 导出的照片存过的编辑读不出来（[ExportEditsUnreadableException]）
 const kExportEditsUnreadableKey = 'exportEditsUnreadable';
@@ -24,13 +31,20 @@ DisplayName userErrorMessage(Object error, {String? path}) {
   if (error is RawUnsupportedCompressionException && path != null) {
     return DisplayName.key(kRawUnsupportedCompressionKey, [_fileName(path), error.compression]);
   }
+  String gb(int bytes) => (bytes / (1 << 30)).toStringAsFixed(1);
   if (error is SrInsufficientMemoryException) {
-    String gb(int bytes) => (bytes / (1 << 30)).toStringAsFixed(1);
     return DisplayName.key(kSuperResNotEnoughMemoryKey, [
       gb(error.requiredBytes + error.reserveBytes),
       gb(error.availableBytes),
     ]);
   }
+  if (error is HdrNotEnoughMemoryException) {
+    return DisplayName.key(kHdrNotEnoughMemoryKey, [
+      gb(error.requiredBytes + error.reserveBytes),
+      gb(error.availableBytes),
+    ]);
+  }
+  if (error is HdrSizeMismatchException) return const DisplayName.key(kHdrSizeMismatchKey);
   if (error is ExportEditsUnreadableException) return const DisplayName.key(kExportEditsUnreadableKey);
   if (error is LutMissingException) return DisplayName.key(kExportLutMissingKey, [error.name]);
   return DisplayName.literal(error.toString());

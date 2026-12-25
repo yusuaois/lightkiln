@@ -561,6 +561,7 @@
   "hdrMerge": "HDR Merge",
   "hdrMergeProgress": "Merging exposures...",
   "hdrMergeSizeMismatch": "All images must have the same dimensions",
+  "hdrNotEnoughMemory": "Not enough memory to merge these photos: about {} GB needed, {} GB free. Select fewer photos, or close other apps and try again",
   "hdrMergeDecodeFailed": "Failed to decode one or more images",
   "hdrMergeFailed": "HDR merge failed",
   "hdrMergeComplete": "HDR merge complete",

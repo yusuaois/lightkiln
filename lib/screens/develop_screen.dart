@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
-import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
@@ -11,8 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/document/document.dart';
-import '../core/constants/hdr_constants.dart';
-import '../core/constants/raw_formats.dart';
 import '../core/models/adjustment_params.dart';
 import '../core/models/v1_document_interop.dart';
 import '../core/models/export_config.dart';
@@ -22,11 +18,7 @@ import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../native/raw_bridge.dart';
 import '../render/graph/shader_registry.dart';
-import '../render/raw_to_ui_image.dart';
-import '../services/hdr/hdr_isolate.dart';
-import '../services/hdr/hdr_result.dart';
-import '../services/image/image_loader.dart';
-import '../services/debug/debug_log_service.dart';
+import '../services/hdr/hdr_merge_job.dart';
 import '../services/export/sidecar_service.dart';
 import '../services/ai/ai_color_service.dart';
 import '../services/ai/ai_input_renderer.dart';
@@ -44,6 +36,7 @@ import '../widgets/ai/ai_suggestion_dialog.dart';
 import '../widgets/tether/camera_picker_dialog.dart';
 import '../widgets/develop/develop_misc_widgets.dart';
 import '../widgets/develop/develop_top_bar.dart';
+import '../widgets/develop/hdr_merge_dialog.dart';
 import '../widgets/export/export_dialog.dart';
 import '../widgets/preview/preview_area.dart';
 import '../core/keybindings/develop_key_handler.dart';
@@ -73,9 +66,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   static const _bottomPanelMinHeight = 250.0;
   static const _bottomPanelMaxHeight = 520.0;
   static const _handleBarHeight = 14.0; // 拖拽手柄高度
-
-  // HDR 进度对话框的 StateSetter
-  StateSetter? _hdrDialogSetState;
 
   // 底部面板折叠状态（仅隐藏图片滑块，不改变面板高度）
   bool _bottomPanelCollapsed = false;
@@ -1077,196 +1067,25 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   }
 
   Future<void> _hdrMergeSelected() async {
-    final selection = ref.read(exportSelectionNotifierProvider);
-    final paths = selection.selectedPaths.toList();
+    final paths = ref.read(exportSelectionNotifierProvider).selectedPaths.toList();
     if (paths.length < 2) return;
-
-    // 进度状态
-    double progress = 0;
-    String phaseText = tr('hdrMergeProgress');
-
-    void updateProgress(double p, String phase) {
-      progress = p;
-      phaseText = phase;
-      _hdrDialogSetState?.call(() {});
-    }
-
-    bool isStarted = false;
+    final shots = ref.read(shotsNotifierProvider.notifier);
     try {
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => StatefulBuilder(
-          builder: (context, setDialogState) {
-            _hdrDialogSetState = setDialogState;
-
-            if (!isStarted) {
-              isStarted = true;
-              Future.microtask(() => _hdrMergeExecute(paths, updateProgress));
-            }
-            return AlertDialog(
-              backgroundColor: AppColors.elevatedBg,
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  LinearProgressIndicator(
-                    value: progress,
-                    minHeight: 4,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(phaseText, style: AppTypography.bodyLarge),
-                ],
-              ),
-            );
-          },
-        ),
-      );
-    } catch (e, st) {
-      debugPrint('[HDR] Unexpected: $e');
-      debugPrint('[HDR] Stack: $st');
-    } finally {
-      _hdrDialogSetState = null;
-    }
-  }
-
-  Future<void> _hdrMergeExecute(
-    List<String> paths,
-    void Function(double, String) updateProgress,
-  ) async {
-    // 正在解码的那一张：解码失败时提示里要带文件名
-    String? decoding;
-    try {
-      // 阶段 1：解码图片（0%~kProgressDecodeEnd）
-      debugPrint('[HDR] Merging ${paths.length} images');
-      final images = <Uint8List>[];
-      late int w, h;
-      for (int i = 0; i < paths.length; i++) {
-        decoding = paths[i];
-        updateProgress(
-          kProgressDecodeEnd * i / paths.length,
-          tr('hdrMergeDecoding', args: ['${i + 1}', '${paths.length}']),
-        );
-        debugPrint('[HDR] Decoding ${i + 1}/${paths.length}: ${paths[i]}');
-        final ui.Image img;
-        if (RawFormats.isStandard(paths[i])) {
-          img = (await ImageLoader.decodeFull(paths[i])).$1;
-        } else {
-          final raw = await RawBridge.decodeFull(paths[i]);
-          img = await rawToUiImage(raw, maxEdge: -1);
-        }
-        final imgW = img.width;
-        final imgH = img.height;
-        debugPrint('[HDR] Decoded ${imgW}x$imgH');
-        final byteData = await img.toByteData(
-          format: ui.ImageByteFormat.rawRgba,
-        );
-        // 复制像素数据后释放图像（byteData 底层缓冲区随 dispose 失效）
-        final pixels = byteData?.buffer.asUint8List();
-        img.dispose();
-        if (pixels == null) throw Exception('Decode failed for ${paths[i]}');
-        if (i == 0) {
-          w = imgW;
-          h = imgH;
-        } else if (imgW != w || imgH != h) {
-          throw Exception('Size mismatch: ${imgW}x$imgH vs ${w}x$h');
-        }
-        images.add(Uint8List.fromList(pixels));
-        debugPrint('[HDR] Image ${i + 1} ready, ${pixels.length} bytes');
-      }
-      decoding = null;
-      updateProgress(kProgressDecodeEnd, tr('hdrMergeFusing'));
-
-      // 阶段 2：Isolate 对齐 + 融合（kProgressDecodeEnd~kProgressFusionEnd）
-      debugPrint('[HDR] Launching Isolate for ${w}x$h alignment + fusion...');
-      final receivePort = ReceivePort();
-      final progressPort = ReceivePort();
-      try {
-        await Isolate.spawn(
-          hdrFuseIsolate,
-          HdrIsolateParams(
-            sendPort: receivePort.sendPort,
-            images: images,
-            width: w,
-            height: h,
-            align: true,
-            progressPort: progressPort.sendPort,
-            logFilePath: DebugLogService.instance.logFilePath,
-          ),
-        );
-      } catch (spawnError) {
-        debugPrint('[HDR] Isolate spawn failed: $spawnError');
-        receivePort.close();
-        progressPort.close();
-        throw Exception('Isolate spawn failed: $spawnError');
-      }
-      debugPrint('[HDR] Isolate spawned, waiting for result...');
-
-      // 监听对齐/融合进度
-      bool alignSkipped = false;
-      progressPort.listen((Object? msg) {
-        if (msg is double) {
-          if (msg < 0) {
-            alignSkipped = true;
-            return;
-          }
-          final phase = (!alignSkipped && msg < kProgressAlignEnd)
-              ? tr('hdrAlignConverting')
-              : tr('hdrMergeFusing');
-          updateProgress(msg, phase);
-        }
-      });
-
-      final Object? rawResult = await receivePort.first.timeout(
-        const Duration(minutes: 10),
-        onTimeout: () {
-          debugPrint('[HDR] Isolate timed out');
-          receivePort.close();
-          progressPort.close();
-          return 'HDR fusion timed out';
-        },
-      );
-      receivePort.close();
-      progressPort.close();
-
-      if (rawResult is String) {
-        debugPrint('[HDR] Isolate error: $rawResult');
-        throw Exception(rawResult);
-      }
-
-      final result = rawResult as Uint8List;
-      debugPrint('[HDR] Isolate returned: ${result.length} bytes');
-
-      // 阶段 3：保存（kProgressSaveStart~100%）
-      updateProgress(kProgressSaveStart, tr('hdrMergeSaving'));
-      final saved = await saveHdrResult(
-        firstSource: paths.first,
-        rgba: result,
-        width: w,
-        height: h,
-      );
-      final outPath = saved.path;
-      debugPrint('[HDR] Saved: $outPath');
-
-      updateProgress(1.0, tr('hdrMergeComplete'));
-
-      // 关闭 dialog
-      if (mounted) Navigator.of(context).pop();
-
-      // 添加到 shot list
-      ref.read(shotsNotifierProvider.notifier).addFiles([outPath]);
+      final file = await runHdrMerge(context, HdrMergeJob(paths));
+      if (file == null) return;
+      shots.addFiles([file.path]);
       _snack(tr('hdrMergeComplete'), floating: true);
     } catch (e, st) {
-      debugPrint('[HDR] Execute failed: $e');
-      debugPrint('[HDR] Stack: $st');
-      if (mounted) Navigator.of(context).pop();
-      // 某一张用的是不支持的压缩格式：说明是哪一张、什么原因；其余的失败照旧
-      final failed = decoding;
-      _snack(
-        e is RawUnsupportedCompressionException && failed != null
-            ? userErrorText(e, path: failed)
-            : tr('hdrMergeFailed'),
-      );
+      debugPrint('[HDR] Merge failed: $e\n$st');
+      _snack(switch (e) {
+        HdrSizeMismatchException() || HdrNotEnoughMemoryException() => userErrorText(e),
+        // 用的是不支持的压缩格式：说明是哪一张、什么格式
+        HdrDecodeException(:final path, cause: final RawUnsupportedCompressionException cause) => userErrorText(
+          cause,
+          path: path,
+        ),
+        _ => tr('hdrMergeFailed'),
+      });
     }
   }
 
