@@ -29,11 +29,14 @@ enum AssetsOwner {
 /// - 内容和记录一样（我们放的，没有人改过）：换成新的，记下
 /// - 其余（用户改过，或者没有记录而内容不同）：不动，不记
 ///
-/// 自带清单里没有的文件，只有记录里有、内容也没变过的才删
+/// 自带清单里没有的文件，只有记录里有、内容也没变过的才删。
+///
+/// 开始记录之前的版本放下的，靠调用方给的那一份认（[releaseIfNeeded] 的 `releasedBeforeRecords`）
 class AssetsInit {
   /// 检查 app 版本，变了就把 [assetPrefix] 下匹配 [fileExtension] 的文件释放到 [targetDirPath]。
   ///
   /// [deletedBasenames]（不带扩展名）是用户删掉或者改过名的，不再放。
+  /// [releasedBeforeRecords]（文件名 → sha256）是开始记录之前放下过的内容：偏好里还没有记录时拿它当记录。
   /// [onReleased] 在释放之后、版本号记下之前调用：中途被结束时，下次启动会连它一起重来
   static Future<ReleaseResult> releaseIfNeeded({
     required String namespace,
@@ -42,6 +45,7 @@ class AssetsInit {
     required String targetDirPath,
     required AssetsOwner owner,
     Set<String> deletedBasenames = const {},
+    Map<String, String> releasedBeforeRecords = const {},
     Future<void> Function(SharedPreferences prefs)? onReleased,
   }) async {
     final prefs = await SharedPreferences.getInstance();
@@ -62,7 +66,11 @@ class AssetsInit {
       case AssetsOwner.app:
         await _releaseOwn(assets, targetDirPath, fileExtension);
       case AssetsOwner.user:
-        await _releaseAmongUserFiles(prefs, namespace, assets, targetDirPath, fileExtension, deletedBasenames);
+        final hashes = prefs.containsKey(_hashesKey(namespace))
+            ? _loadHashes(prefs, namespace)
+            : {...releasedBeforeRecords};
+        await _releaseAmongUserFiles(hashes, assets, targetDirPath, fileExtension, deletedBasenames);
+        await _saveHashes(prefs, namespace, hashes);
     }
 
     await onReleased?.call(prefs);
@@ -93,15 +101,14 @@ class AssetsInit {
     }
   }
 
+  /// [hashes]：放下过的文件的记录，照放下、删掉的改好
   static Future<void> _releaseAmongUserFiles(
-    SharedPreferences prefs,
-    String namespace,
+    Map<String, String> hashes,
     Map<String, String> assets,
     String dir,
     String extension,
     Set<String> deletedBasenames,
   ) async {
-    final hashes = _loadHashes(prefs, namespace);
     // 不分大小写：用户的 warm 换掉了自带的 Warm，再删掉，名单里记的是 warm
     final deleted = {for (final name in deletedBasenames) name.toLowerCase()};
 
@@ -142,8 +149,6 @@ class AssetsInit {
         debugPrint('[AssetsInit] Failed to remove $filename: $e');
       }
     }
-
-    await _saveHashes(prefs, namespace, hashes);
   }
 
   static Future<Uint8List> _loadAsset(String key) async {

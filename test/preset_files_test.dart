@@ -237,6 +237,62 @@ void main() {
       expect(read('Bright Food'), _xmp('+0.30'));
     });
 
+    group('开始记录之前放下的：', () {
+      const old = 'old line 1\nold line 2\n';
+      const versionKey = 'assets_release_version_untracked', hashesKey = 'assets_release_hashes_untracked';
+      late Directory target;
+      File released(String name) => File(p.join(target.path, '$name.xmp'));
+
+      setUp(() => target = Directory(p.join(docs.path, 'untracked'))..createSync());
+
+      Future<void> release({Set<String> deleted = const {}}) async {
+        PackageInfo.setMockInitialValues(
+          appName: 'e4pix',
+          packageName: 'e4pix',
+          version: 'B',
+          buildNumber: '1',
+          buildSignature: '',
+        );
+        await AssetsInit.releaseIfNeeded(
+          namespace: 'untracked',
+          assetPrefix: 'assets/presets/',
+          fileExtension: '.xmp',
+          targetDirPath: target.path,
+          owner: AssetsOwner.user,
+          deletedBasenames: deleted,
+          releasedBeforeRecords: {
+            for (final name in ['Vintage Warm', 'Bright Food', 'Clean Portrait']) '$name.xmp': _sha(old),
+          },
+        );
+      }
+
+      test('没人改过的（LF、CRLF 都算）换成新的，改过的不动，删掉的不放回来', () async {
+        final builtin = await shipped();
+        released('Vintage Warm').writeAsStringSync(old);
+        released('Bright Food').writeAsStringSync(old.replaceAll('\n', '\r\n'));
+        released('Clean Portrait').writeAsStringSync('$old+1');
+        await release(deleted: {'Moody Landscape'});
+        expect(released('Vintage Warm').readAsStringSync(), builtin['Vintage Warm']);
+        expect(released('Bright Food').readAsStringSync(), builtin['Bright Food']);
+        expect(released('Clean Portrait').readAsStringSync(), '$old+1');
+        expect(released('Moody Landscape').existsSync(), isFalse);
+
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString(versionKey), 'B');
+        expect(
+          jsonDecode(prefs.getString(hashesKey)!),
+          containsPair('Vintage Warm.xmp', _sha(builtin['Vintage Warm']!)),
+        );
+      });
+
+      test('已经有记录时只看记录', () async {
+        SharedPreferences.setMockInitialValues({versionKey: 'A', hashesKey: jsonEncode(<String, String>{})});
+        released('Vintage Warm').writeAsStringSync(old);
+        await release();
+        expect(released('Vintage Warm').readAsStringSync(), old);
+      });
+    });
+
     test('自带清单里去掉了的：没人改过的删掉，改过的留着，从此是用户的', () async {
       SharedPreferences.setMockInitialValues({
         _versionKey: 'A',

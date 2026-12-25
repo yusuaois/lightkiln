@@ -103,6 +103,19 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
   static const _spKey = 'e4pix_deleted_presets';
   static const _namespace = 'presets';
 
+  /// 2.10.1 和更早的版本放下的自带预设（那时不记放下过什么）：文件名 → sha256，换行按 LF 算。
+  /// 内容还是这样的就是没有人改过，升级时换成现在自带的
+  static const _releasedBeforeRecords = {
+    'Bright Food.xmp': '873d339ff5bc2ece270e7bb782001f4fa3c9df4f5bd99292cfab89958ee539dd',
+    'Cinematic Teal Orange.xmp': 'fb623074e3013a2d6c90443e863dec242d145876986022a5618ca57e0c95d506',
+    'Clean Portrait.xmp': 'e72af8ddc2f8600b87086b81c5b337f245165aa0464de7ec303dc40c5a5655db',
+    'Fuji Classic Chrome.xmp': '7958390fdc1745b6ebda81b841f96f0553e724f0ce202887e118d4d82f5c8a6b',
+    'Kodak Portra 400.xmp': '4826869aaf079500f5da9553c498b7103bb0874058ee13251d10a1ab9455b9da',
+    'Kodak Tri-X 400.xmp': '4b26cb8a7204e5c00e3f5289468d3fcc95acad6986a4048dbcd84c34622017e4',
+    'Moody Landscape.xmp': '45e57c3b34a3b6591c99faf0e120f55a4631b3ed1f8f32dcd70acd736081d316',
+    'Vintage Warm.xmp': '73edeb4885d678ea8d34df5f803dcaa76462ace626b8ffab0bbf95894aa41464',
+  };
+
   /// 「原图」的 id：不是文件，保存、改名都不能用它
   static const _originId = 'origin';
 
@@ -126,6 +139,7 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
       targetDirPath: dir,
       owner: AssetsOwner.user,
       deletedBasenames: deleted,
+      releasedBeforeRecords: _releasedBeforeRecords,
     );
     return _load(dir);
   }
