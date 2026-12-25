@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:xml/xml.dart';
 
 import '../app/assets_init.dart';
+import 'lensfun_update_service.dart';
 
 /// Lensfun XML 解析结果 —— 单组校正系数
 class LensfunCalibration {
@@ -280,19 +281,35 @@ class LensfunDatabase {
   Future<void> ensureLoaded() async {
     if (_loaded) return;
 
-    final dir = await _lensfunDir();
-
-    // 首次启动/升级时将 assets/lensfun/data/db/*.xml 释放到可写目录
-    await AssetsInit.releaseIfNeeded(
-      namespace: 'lensfun',
-      assetPrefix: 'assets/lensfun/data/db/',
-      fileExtension: '.xml',
-      targetDirPath: dir,
-    );
-
-    await _loadFromDir(dir);
+    await ensureReleased();
+    await _loadFromDir(await _lensfunDir());
     _loaded = true;
   }
+
+  Future<void>? _released;
+
+  /// 首次启动 / 升级时把自带的数据库释放到可写目录。一个进程只做一次；
+  /// 读数据库和检查更新都先等它，不会同时写同一批文件
+  Future<void> ensureReleased() => _released ??= () async {
+    try {
+      await releaseBundled(await _lensfunDir());
+    } catch (_) {
+      _released = null;
+      rethrow;
+    }
+  }();
+
+  /// 自带的数据库换进 [dir]。换过之后目录里不再是下载来的那一份，它的版本记录一起清掉，
+  /// 检查更新时才会重新下载
+  @visibleForTesting
+  static Future<ReleaseResult> releaseBundled(String dir) => AssetsInit.releaseIfNeeded(
+    namespace: 'lensfun',
+    assetPrefix: 'assets/lensfun/data/db/',
+    fileExtension: '.xml',
+    targetDirPath: dir,
+    owner: AssetsOwner.app,
+    onReleased: LensfunUpdateService.clearLocalSha,
+  );
 
   Future<String> _lensfunDir() async {
     final base = await getApplicationSupportDirectory();

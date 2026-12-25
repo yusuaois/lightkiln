@@ -410,13 +410,51 @@ Future<void> showSavePresetDialog(
         ],
       ),
     );
-    if (name != null && name.isNotEmpty) {
-      await notifier.saveCurrentAs(name);
+    if (name == null) return;
+    final result = await notifier.saveCurrentAs(name);
+    if (!ctx.mounted) return;
+    final cleaned = PresetNotifier.cleanName(name);
+    switch (result) {
+      case PresetNameResult.ok || PresetNameResult.empty:
+        break;
+      case PresetNameResult.reserved:
+        _presetNameTaken(ctx, cleaned);
+      case PresetNameResult.taken:
+        if (await _confirmReplacePreset(ctx, cleaned)) {
+          await notifier.saveCurrentAs(name, replace: true);
+        }
     }
   } finally {
     WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
   }
 }
+
+Future<bool> _confirmReplacePreset(BuildContext ctx, String name) async =>
+    await showDialog<bool>(
+      context: ctx,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('presetReplaceTitle', args: [name])),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(tr('cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(tr('presetReplace')),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
+void _presetNameTaken(BuildContext ctx, String name) =>
+    ScaffoldMessenger.of(ctx).showSnackBar(
+      SnackBar(
+        content: Text(tr('presetNameTaken', args: [name])),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
 
 Future<void> showPresetOptions(
   BuildContext ctx,
@@ -474,10 +512,14 @@ Future<void> showPresetOptions(
           ],
         ),
       );
-      if (newName != null && newName.isNotEmpty && newName != preset.name) {
-        await ref
-            .read(presetNotifierProvider.notifier)
-            .rename(preset.id, newName);
+      if (newName == null) return;
+      final result = await ref
+          .read(presetNotifierProvider.notifier)
+          .rename(preset.id, newName);
+      if (!ctx.mounted) return;
+      if (result == PresetNameResult.taken ||
+          result == PresetNameResult.reserved) {
+        _presetNameTaken(ctx, PresetNotifier.cleanName(newName));
       }
     } finally {
       WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());

@@ -154,6 +154,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         return;
       }
       debugPrint('[LensfunDB] Startup check: latest SHA=$latestSha');
+      await LensfunDatabase.instance.ensureReleased();
       final localSha = await LensfunUpdateService.localSha();
       if (localSha == latestSha) {
         debugPrint('[LensfunDB] Startup check: already up to date ($localSha)');

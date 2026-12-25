@@ -11,6 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/models/adjustment_params.dart';
 import '../../core/models/crop_params.dart';
+import '../../persistence/atomic_file.dart';
+import '../../render/export/export_template.dart';
 import '../../services/app/assets_init.dart';
 import '../../services/export/xmp_export.dart';
 import '../../services/export/xmp_import.dart';
@@ -82,9 +84,27 @@ class Preset {
         );
 }
 
+/// 保存、改名用的名字行不行
+enum PresetNameResult {
+  ok,
+
+  /// 清理完是空的：当作没有输入
+  empty,
+
+  /// 磁盘上已经有这个名字
+  taken,
+
+  /// 「原图」占着的名字，不能替换
+  reserved,
+}
+
 class PresetNotifier extends AsyncNotifier<List<Preset>> {
   String? _dir;
   static const _spKey = 'e4pix_deleted_presets';
+  static const _namespace = 'presets';
+
+  /// 「原图」的 id：不是文件，保存、改名都不能用它
+  static const _originId = 'origin';
 
   Future<String> get _presetsDir async {
     if (_dir != null) return _dir!;
@@ -100,23 +120,26 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     // 首次启动或升级时将 assets/presets/*.xmp 释放到用户目录
     final deleted = await _loadDeleted();
     await AssetsInit.releaseIfNeeded(
-      namespace: 'presets',
+      namespace: _namespace,
       assetPrefix: 'assets/presets/',
       fileExtension: '.xmp',
       targetDirPath: dir,
+      owner: AssetsOwner.user,
       deletedBasenames: deleted,
     );
-    return [
-      Preset(
-        id: 'origin',
-        name: tr("origin"),
-        params: AdjustmentParams.neutral,
-        isBuiltin: true,
-        resetsAll: true,
-      ),
-      ...await _loadFromDir(dir),
-    ];
+    return _load(dir);
   }
+
+  Future<List<Preset>> _load(String dir) async => [
+    Preset(
+      id: _originId,
+      name: tr("origin"),
+      params: AdjustmentParams.neutral,
+      isBuiltin: true,
+      resetsAll: true,
+    ),
+    ...await _loadFromDir(dir),
+  ];
 
   /// 从用户目录加载 .xmp
   Future<List<Preset>> _loadFromDir(String dir) async {
@@ -137,33 +160,53 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
 
   // ── 操作 ──
 
-  Future<void> saveCurrentAs(String name) async {
+  /// 用户输入的预设名 → 能当文件名的名字；空的就是没有输入
+  static String cleanName(String input) => ExportTemplate.sanitize(input);
+
+  /// 把当前的调整存成预设 [name]。已经有这个名字时不写，除非 [replace]。
+  /// 有没有看磁盘，不看列表：Windows 不分大小写，读不出来的文件也不在列表里
+  Future<PresetNameResult> saveCurrentAs(String name, {bool replace = false}) async {
+    name = cleanName(name);
+    if (name.isEmpty) return PresetNameResult.empty;
+    if (name == _originId) return PresetNameResult.reserved;
     final dir = await _presetsDir;
+    final path = p.join(dir, '$name.xmp');
+    if (!replace && await FileSystemEntity.type(path) != FileSystemEntityType.notFound) {
+      return PresetNameResult.taken;
+    }
     final current =
         ref.read(documentProvider).doc?.v1Global ?? AdjustmentParams.neutral;
     final clean = current.copyWith(crop: CropParams.identity, locals: const []);
     final xmp = XmpExport.serialize(clean);
-    await File(p.join(dir, '$name.xmp')).writeAsString(xmp);
-    final list = await future;
-    state = AsyncData([...list, Preset(id: name, name: name, params: clean)]);
+    await AtomicFile.writeBytes(path, utf8.encode(xmp));
+    await future;
+    state = AsyncData(await _load(dir));
+    return PresetNameResult.ok;
   }
 
-  Future<void> rename(String oldId, String newName) async {
-    if (oldId == 'origin') return;
+  /// 改名。新名字已经有了就不改；只改大小写的照常改
+  Future<PresetNameResult> rename(String oldId, String newName) async {
+    newName = cleanName(newName);
+    if (newName.isEmpty) return PresetNameResult.empty;
+    if (oldId == _originId || newName == _originId) return PresetNameResult.reserved;
+    if (newName == oldId) return PresetNameResult.ok;
     final dir = await _presetsDir;
-    await File(p.join(dir, '$oldId.xmp')).rename(p.join(dir, '$newName.xmp'));
-    final list = await future;
-    state = AsyncData([
-      for (final p in list)
-        if (p.id == oldId)
-          Preset(id: newName, name: newName, params: p.params)
-        else
-          p,
-    ]);
+    final oldPath = p.join(dir, '$oldId.xmp');
+    final newPath = p.join(dir, '$newName.xmp');
+    if (await FileSystemEntity.type(newPath) != FileSystemEntityType.notFound &&
+        !await FileSystemEntity.identical(oldPath, newPath)) {
+      return PresetNameResult.taken;
+    }
+    await File(oldPath).rename(newPath);
+    // 旧名字的那个自带预设，升级时不再放一份
+    await _addDeleted(oldId);
+    await future;
+    state = AsyncData(await _load(dir));
+    return PresetNameResult.ok;
   }
 
   Future<void> delete(String id) async {
-    if (id == 'origin') return;
+    if (id == _originId) return;
     final dir = await _presetsDir;
     try {
       await File(p.join(dir, '$id.xmp')).delete();
@@ -184,11 +227,13 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
     }
   }
 
+  /// [id] 被用户删掉或者改了名：升级时不再放回来
   Future<void> _addDeleted(String id) async {
     final set = await _loadDeleted();
     set.add(id);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_spKey, jsonEncode(set.toList()));
+    await AssetsInit.forget(namespace: _namespace, filename: '$id.xmp');
   }
 
   void apply(String id) {

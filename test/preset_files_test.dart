@@ -1,0 +1,363 @@
+// 预设目录里的文件：升级时用户的预设不丢，重名不直接盖掉
+//
+// 走真实的路径：PresetNotifier.build 把自带的 .xmp 释放到临时的「文档目录」再解析，
+// 版本号由 PackageInfo 假造，偏好由 SharedPreferences 假造
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/services/app/assets_init.dart';
+import 'package:e4pix/services/lens/lensfun_database.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
+
+const _hashesKey = 'assets_release_hashes_presets';
+const _versionKey = 'assets_release_version_presets';
+
+/// 一份能读出来的预设，内容和自带的都不一样
+String _xmp(String exposure) =>
+    '''
+<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="test">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+      crs:Exposure2012="$exposure" />
+  </rdf:RDF>
+</x:xmpmeta>
+''';
+
+String _sha(String content) => sha256.convert(utf8.encode(content.replaceAll('\r\n', '\n'))).toString();
+
+/// 让产品代码在假时钟里启动的文件读写往前走，直到 [done]，再把界面动画走完
+Future<void> _pumpUntil(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; !done(); i++) {
+    if (i == 500) fail('等不到');
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+    await tester.pump();
+  }
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+  late Directory docs;
+  late String dir;
+
+  setUp(() async {
+    docs = await Directory.systemTemp.createTemp('e4pix_preset_files_');
+    dir = p.join(docs.path, 'presets');
+    await Directory(dir).create();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      pathProvider,
+      (_) async => docs.path,
+    );
+    SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
+  });
+
+  tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(pathProvider, null);
+    await docs.delete(recursive: true);
+  });
+
+  /// 用 [version] 这一版打开一次，回预设的 notifier（列表已经读完）
+  Future<(PresetNotifier, ProviderContainer)> launch(String version) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'e4pix',
+      packageName: 'e4pix',
+      version: version,
+      buildNumber: '0',
+      buildSignature: '',
+    );
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await container.read(presetNotifierProvider.future);
+    return (container.read(presetNotifierProvider.notifier), container);
+  }
+
+  File file(String name) => File(p.join(dir, '$name.xmp'));
+  void write(String name, String content) => file(name).writeAsStringSync(content);
+  String read(String name) => file(name).readAsStringSync();
+
+  /// 磁盘上真正的名字（不带扩展名），排好序
+  List<String> names() =>
+      [for (final e in Directory(dir).listSync()) p.basenameWithoutExtension(e.path)]..sort();
+
+  /// 列表里的名字，不含「原图」
+  List<String> listed(ProviderContainer c) => [
+    for (final preset in c.read(presetNotifierProvider).requireValue)
+      if (preset.id != 'origin') preset.id,
+  ]..sort();
+
+  /// 自带的预设：名字 → 内容（按打包的样子）
+  Future<Map<String, String>> shipped() async {
+    final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+    return {
+      for (final key in manifest.listAssets())
+        if (key.startsWith('assets/presets/') && key.endsWith('.xmp'))
+          p.basenameWithoutExtension(key): await rootBundle.loadString(key, cache: false),
+    };
+  }
+
+  group('升级', () {
+    test('自己存的、改过的、改过名的都不变；删掉的和改名之前的不回来', () async {
+      final builtin = await shipped();
+      final (notifier, _) = await launch('A');
+      expect(names(), [...builtin.keys]..sort());
+
+      await notifier.saveCurrentAs('My Look');
+      write('Vintage Warm', _xmp('+0.30'));
+      await notifier.delete('Bright Food');
+      await notifier.rename('Clean Portrait', 'Portrait 2');
+      final before = {for (final name in names()) name: read(name)};
+
+      final (_, container) = await launch('B');
+      expect({for (final name in names()) name: read(name)}, before);
+      expect(listed(container), before.keys);
+      expect(names(), isNot(contains('Bright Food')));
+      expect(names(), isNot(contains('Clean Portrait')));
+    });
+
+    test('从没有记录的旧版本升上来：什么都不删、不盖，旧的版本号不动', () async {
+      SharedPreferences.setMockInitialValues({'sidecar_enabled': false, 'assets_init_version_presets': '2.10.1'});
+      write('My Look', _xmp('+0.50'));
+      write('Vintage Warm', _xmp('+0.30'));
+      final builtin = await shipped();
+
+      await launch('B');
+      expect(read('My Look'), _xmp('+0.50'));
+      expect(read('Vintage Warm'), _xmp('+0.30'));
+      expect(names(), {...builtin.keys, 'My Look'}.toList()..sort());
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('assets_init_version_presets'), '2.10.1');
+
+      await launch('C');
+      expect(read('My Look'), _xmp('+0.50'));
+      expect(read('Vintage Warm'), _xmp('+0.30'));
+    });
+
+    test('只有换行不同的自带预设算没改过', () async {
+      final original = (await shipped())['Vintage Warm']!.replaceAll('\r\n', '\n');
+      write('Vintage Warm', original.replaceAll('\n', '\r\n'));
+      await launch('A');
+      final prefs = await SharedPreferences.getInstance();
+      expect(jsonDecode(prefs.getString(_hashesKey)!), containsPair('Vintage Warm.xmp', _sha(original)));
+    });
+
+    test('和自带的只差大小写的用户预设不变', () async {
+      write('vintage warm', _xmp('+0.30'));
+      await launch('A');
+      await launch('B');
+      expect(read('vintage warm'), _xmp('+0.30'));
+      expect(names(), contains('vintage warm'));
+    }, skip: Platform.isWindows ? false : '只有不分大小写的文件系统才会撞上');
+
+    test('把自带的只改大小写，升级之后还在', () async {
+      final (notifier, _) = await launch('A');
+      final content = read('Vintage Warm');
+      await notifier.rename('Vintage Warm', 'vintage warm');
+      await launch('B');
+      await launch('C');
+      expect(names(), contains('vintage warm'));
+      expect(names(), isNot(contains('Vintage Warm')));
+      expect(read('vintage warm'), content);
+    });
+
+    test('自带的内容换了：没人改过的换成新的，改过的不动', () async {
+      const old = 'old content';
+      SharedPreferences.setMockInitialValues({
+        _versionKey: 'A',
+        _hashesKey: jsonEncode({'Vintage Warm.xmp': _sha(old), 'Bright Food.xmp': _sha(old)}),
+      });
+      write('Vintage Warm', old);
+      write('Bright Food', _xmp('+0.30'));
+      final builtin = await shipped();
+
+      await launch('B');
+      expect(read('Vintage Warm'), builtin['Vintage Warm']);
+      expect(read('Bright Food'), _xmp('+0.30'));
+    });
+
+    test('自带清单里去掉了的：没人改过的删掉，改过的留着，从此是用户的', () async {
+      SharedPreferences.setMockInitialValues({
+        _versionKey: 'A',
+        _hashesKey: jsonEncode({'Gone.xmp': _sha(_xmp('1')), 'Gone Changed.xmp': _sha(_xmp('1'))}),
+      });
+      write('Gone', _xmp('1'));
+      write('Gone Changed', _xmp('2'));
+
+      await launch('B');
+      expect(names(), isNot(contains('Gone')));
+      expect(read('Gone Changed'), _xmp('2'));
+
+      write('Gone Changed', _xmp('1'));
+      await launch('C');
+      expect(read('Gone Changed'), _xmp('1'));
+    });
+  });
+
+  test('镜头库：换版本时盖掉同名的、清掉多的、下载的版本记录清掉；版本没变时都不动', () async {
+    final lens = p.join(docs.path, 'lensfun');
+    Future<ReleaseResult> release(String version) {
+      PackageInfo.setMockInitialValues(
+        appName: 'e4pix',
+        packageName: 'e4pix',
+        version: version,
+        buildNumber: '0',
+        buildSignature: '',
+      );
+      return LensfunDatabase.releaseBundled(lens);
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(await release('A'), ReleaseResult.released);
+    final bundled = {for (final e in Directory(lens).listSync()) p.basename(e.path)};
+    expect(bundled, isNotEmpty);
+
+    final one = File(p.join(lens, bundled.first));
+    final original = one.readAsBytesSync();
+    one.writeAsStringSync('downloaded');
+    File(p.join(lens, 'extra.xml')).writeAsStringSync('downloaded');
+    await prefs.setString('lensfun_db_sha', 'abc');
+
+    expect(await release('A'), ReleaseResult.skipped);
+    expect(prefs.getString('lensfun_db_sha'), 'abc');
+    expect(one.readAsStringSync(), 'downloaded');
+
+    expect(await release('B'), ReleaseResult.released);
+    expect({for (final e in Directory(lens).listSync()) p.basename(e.path)}, bundled);
+    expect(one.readAsBytesSync(), original);
+    expect(prefs.getString('lensfun_db_sha'), isNull);
+  });
+
+  group('重名', () {
+    test('保存成已有的名字：文件和列表都不变', () async {
+      write('My Look', _xmp('+0.50'));
+      final (notifier, container) = await launch('A');
+      final before = listed(container);
+      expect(await notifier.saveCurrentAs('My Look'), PresetNameResult.taken);
+      expect(read('My Look'), _xmp('+0.50'));
+      expect(listed(container), before);
+
+      expect(await notifier.saveCurrentAs('My Look', replace: true), PresetNameResult.ok);
+      expect(read('My Look'), isNot(_xmp('+0.50')));
+      expect(listed(container), before);
+    });
+
+    test('只差大小写的也算同名；替换之后还是一条', () async {
+      write('My Look', _xmp('+0.50'));
+      final (notifier, container) = await launch('A');
+      final count = listed(container).length;
+      expect(await notifier.saveCurrentAs('my look'), PresetNameResult.taken);
+      expect(read('My Look'), _xmp('+0.50'));
+      expect(await notifier.saveCurrentAs('my look', replace: true), PresetNameResult.ok);
+      expect(listed(container), hasLength(count));
+      expect(listed(container), names());
+    }, skip: Platform.isWindows ? false : '只有不分大小写的文件系统才会撞上');
+
+    test('「原图」占着的名字：保存、改名都不收；清理完是空的当作没有输入', () async {
+      final (notifier, container) = await launch('A');
+      final before = listed(container);
+      expect(await notifier.saveCurrentAs('origin', replace: true), PresetNameResult.reserved);
+      expect(await notifier.rename('Vintage Warm', 'origin'), PresetNameResult.reserved);
+      expect(await notifier.saveCurrentAs(' . '), PresetNameResult.empty);
+      expect(await notifier.rename('Vintage Warm', '..'), PresetNameResult.empty);
+      expect(names(), before);
+      expect(listed(container), before);
+    });
+
+    // 最近一次保存还没有做完
+    var saving = false;
+
+    /// 打开保存预设的对话框，输入 [name]，按「保存」，等到问要不要替换或者做完
+    Future<void> saveInDialog(WidgetTester tester, PresetNotifier notifier, String name) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => TextButton(
+                onPressed: () {
+                  saving = true;
+                  showSavePresetDialog(ctx, notifier).whenComplete(() => saving = false);
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), name);
+      await tester.tap(find.text('save'));
+      await _pumpUntil(tester, () => !saving || find.text('presetReplaceTitle').evaluate().isNotEmpty);
+    }
+
+    testWidgets('保存同名的先问：取消什么都不变，选替换才写', (tester) async {
+      write('My Look', _xmp('+0.50'));
+      final (notifier, container) = (await tester.runAsync(() => launch('A')))!;
+      final before = listed(container);
+
+      await saveInDialog(tester, notifier, 'My Look');
+      expect(find.text('presetReplaceTitle'), findsOneWidget);
+      await tester.tap(find.text('cancel'));
+      await _pumpUntil(tester, () => !saving);
+      expect(read('My Look'), _xmp('+0.50'));
+      expect(listed(container), before);
+
+      await saveInDialog(tester, notifier, 'My Look');
+      await tester.tap(find.text('presetReplace'));
+      await _pumpUntil(tester, () => !saving);
+      expect(read('My Look'), isNot(_xmp('+0.50')));
+      expect(listed(container), before);
+    });
+
+    testWidgets('保存成「原图」占着的名字：提示已有，不给替换', (tester) async {
+      final (notifier, _) = (await tester.runAsync(() => launch('A')))!;
+      await saveInDialog(tester, notifier, 'origin');
+      expect(find.text('presetReplaceTitle'), findsNothing);
+      expect(find.text('presetNameTaken'), findsOneWidget);
+      expect(file('origin').existsSync(), isFalse);
+    });
+
+    test('改成已有的名字：两个文件都不变', () async {
+      write('One', _xmp('1'));
+      write('Two', _xmp('2'));
+      final (notifier, container) = await launch('A');
+      final before = listed(container);
+      expect(await notifier.rename('One', 'Two'), PresetNameResult.taken);
+      expect(read('One'), _xmp('1'));
+      expect(read('Two'), _xmp('2'));
+      expect(listed(container), before);
+    });
+
+    test('改名只改大小写可以', () async {
+      write('My Look', _xmp('+0.50'));
+      final (notifier, container) = await launch('A');
+      expect(await notifier.rename('My Look', 'my look'), PresetNameResult.ok);
+      expect(names(), contains('my look'));
+      expect(names(), isNot(contains('My Look')));
+      expect(listed(container), contains('my look'));
+    });
+
+    test('文件名里不能用的字符换掉，存下来的名字能再读出来', () async {
+      final (notifier, container) = await launch('A');
+      await notifier.saveCurrentAs('a/b?');
+      expect(listed(container), contains('a_b_'));
+      await notifier.rename('a_b_', 'c:d');
+      expect(listed(container), contains('c_d'));
+
+      final (_, reopened) = await launch('A');
+      expect(listed(reopened), contains('c_d'));
+      expect(listed(reopened), isNot(contains('a_b_')));
+    });
+  });
+}

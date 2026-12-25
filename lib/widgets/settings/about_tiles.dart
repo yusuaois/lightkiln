@@ -9,6 +9,7 @@ import '../../core/constants/app_info.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../services/app/update_service.dart';
+import '../../services/lens/lensfun_database.dart';
 import '../../services/lens/lensfun_update_service.dart';
 
 class AboutTiles extends StatelessWidget {
@@ -163,10 +164,13 @@ class _LensfunDatabaseTileState extends State<LensfunDatabaseTile> {
         _showSnack(tr("updateCheckFailed"));
         return;
       }
+      // 释放自带的数据库会清掉这个记录，等它做完再读
+      await LensfunDatabase.instance.ensureReleased();
+      final local = await LensfunUpdateService.localSha();
       debugPrint(
-        '[LensfunDB] Manual check: latest SHA=$latest, local SHA=${_sha ?? "none"}',
+        '[LensfunDB] Manual check: latest SHA=$latest, local SHA=${local ?? "none"}',
       );
-      if (latest == _sha) {
+      if (latest == local) {
         debugPrint('[LensfunDB] Manual check: already up to date');
         _showSnack(tr("lensfunUpToDate"));
         return;

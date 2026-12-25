@@ -58,6 +58,9 @@ class LensfunUpdateService {
     }
   }
 
+  /// 目录里换回了自带的数据库：下载来的那一份已经不在
+  static Future<void> clearLocalSha(SharedPreferences prefs) => prefs.remove(_versionKey);
+
   // ── 下载 & 解压 ──────────────────────────────────────────────────
 
   /// 下载 zipball 并提取 XML 文件直接覆盖到 lensfun 目录
