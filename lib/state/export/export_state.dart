@@ -54,6 +54,12 @@ class ExportSelectionNotifier extends Notifier<ExportSelection> {
     state = state.copyWith(selectedPaths: paths.toSet());
   }
 
+  /// 只留下 [keep] 的
+  void retain(bool Function(String path) keep) {
+    final kept = state.selectedPaths.where(keep).toSet();
+    if (kept.length != state.selectedPaths.length) state = state.copyWith(selectedPaths: kept);
+  }
+
   void clearSelection() {
     state = state.copyWith(selectedPaths: const {});
   }

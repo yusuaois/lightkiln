@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/models/tethered_shot.dart';
 import '../../core/theme/app_typography.dart';
 import '../../screens/settings_screen.dart';
 import '../../state/providers.dart';
@@ -233,7 +232,7 @@ class DevelopTopBar extends ConsumerWidget {
                       _buildSelectionChip(context, selection, isVertical),
                       SizedBox(width: isVertical ? 2 : 4),
                     ],
-                    _buildSelectAllButton(ref, selection, shots, isVertical),
+                    _buildSelectAllButton(ref, selection, isVertical),
                   ],
                 )
               : Row(
@@ -543,15 +542,15 @@ class DevelopTopBar extends ConsumerWidget {
   Widget _buildSelectAllButton(
     WidgetRef ref,
     ExportSelection selection,
-    List<TetheredShot> shots,
     bool isVertical,
   ) {
-    final isAll = selection.selectedPaths.length == shots.length;
+    final visible = ref.watch(filteredShotsProvider);
+    final isAll = visible.isNotEmpty && visible.every((s) => selection.selectedPaths.contains(s.path));
     final label = isAll ? tr('selectNone') : tr('selectAll');
 
     return _iconBtn(isAll ? Icons.deselect : Icons.select_all, label, () {
       final n = ref.read(exportSelectionNotifierProvider.notifier);
-      isAll ? n.clearSelection() : n.selectAll(shots.map((s) => s.path));
+      isAll ? n.clearSelection() : n.selectAll(visible.map((s) => s.path));
     }, isVertical);
   }
 }

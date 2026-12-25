@@ -272,16 +272,13 @@ KeyEventResult _switchImage(WidgetRef ref, int delta) {
   if (ref.read(renderSchedulerProvider).interacting) return KeyEventResult.handled;
   final shots = ref.read(shotsNotifierProvider);
   if (shots.isEmpty) return KeyEventResult.ignored;
-  final activePath = ref.read(activeShotPathProvider);
-  if (activePath == null) {
-    // 无选中图时选第一张
-    ref.read(selectShotProvider)(shots.first);
-    return KeyEventResult.handled;
-  }
-  final idx = shots.indexWhere((s) => s.path == activePath);
-  if (idx < 0) return KeyEventResult.ignored;
-  final nextIdx = (idx + delta) % shots.length;
-  ref.read(selectShotProvider)(shots[nextIdx]);
+  final visible = ref.read(filteredShotsProvider);
+  if (visible.isEmpty) return KeyEventResult.ignored;
+  final active = ref.read(activeShotPathProvider);
+  // 无选中图时选第一张
+  final next = active == null ? visible.first.path : stepVisible(shots, visible, active, delta);
+  if (next == null) return KeyEventResult.ignored;
+  if (next != active) ref.read(selectShotProvider)(visible.firstWhere((s) => s.path == next));
   return KeyEventResult.handled;
 }
 

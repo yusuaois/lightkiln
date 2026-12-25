@@ -237,8 +237,15 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     return false;
   }
 
-  /// 选中用户自己导入的。手还按着时也等到手离开
-  void _selectImported(String path) {
+  /// 用户自己导入了 [paths]：选中里面第一张看得见的，一张都看不见就把筛选清掉、选第一张；都还没有进列表时什么都不选。
+  /// 手还按着时也等到手离开
+  void _selectImported(List<String> paths) {
+    final listed = paths.where(_byPath.containsKey);
+    if (listed.isEmpty) return;
+    final filter = ref.read(shotFilterProvider);
+    final shown = listed.where((path) => filter.matches(_byPath[path]!)).firstOrNull;
+    if (shown == null) ref.read(shotFilterProvider.notifier).reset();
+    final path = shown ?? listed.first;
     if (ref.read(activeShotPathProvider) == null) {
       _select(path);
     } else {
@@ -302,7 +309,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       final src = ref.read(preserveParamsProvider) && _follows(shot) ? await SourceProbe.of(path) : null;
       if (_isDisposed || rawFirst && _hasRawTwin(path)) return;
       final activePath = ref.read(activeShotPathProvider);
-      // 被 RAW 顶掉的到这一刻才移出：先移出的话，当前照片有一阵不在列表里，界面会改选别的，RAW 就沿用了别的
+      // 被 RAW 顶掉的到这一刻才移出：先移出的话，当前照片有一阵不在列表里
       final replaced = rawFirst ? _standardTwins(path) : const <String>{};
       final replacesActive = replaced.contains(activePath);
       if (replacesActive) ref.read(documentProvider.notifier).commit();
@@ -326,6 +333,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
           if (!replaced.contains(s.path)) s,
         if (!listed) shot,
       ]);
+      if (replaced.isNotEmpty) _deselectHidden();
       if (inherits && !listed) {
         if (group == null) _leader = replacesActive ? path : activePath;
         _syncing = source;
@@ -387,8 +395,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
         if (!_byPath.containsKey(path) && _reading.add(path)) path,
     ];
     if (fresh.isEmpty) {
-      final listed = paths.where(_byPath.containsKey).firstOrNull;
-      if (listed != null) _selectImported(listed);
+      _selectImported(paths);
       return;
     }
 
@@ -403,7 +410,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
         for (final shot in newShots)
           if (!_byPath.containsKey(shot.path)) shot,
       ]);
-      _selectImported(fresh.first);
+      _selectImported(fresh);
     } finally {
       _reading.removeAll(fresh);
     }
@@ -510,6 +517,7 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
         ),
       ),
     );
+    _deselectHidden();
   }
 
   /// 文档提交（由 [DocumentNotifier] 调用；[shotPath] 自己的保存由它安排）。联机会话中开着同步模式时，
@@ -670,16 +678,42 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
   void updateRating(String shotPath, int rating) {
     final entry = _byPath[shotPath];
     if (entry == null) return;
-    _setState(_replaceOne(state, entry.copyWith(rating: rating.clamp(0, 5))));
-    ref.read(sidecarSyncProvider.notifier).saveNow(shotPath);
+    _mark(entry, entry.copyWith(rating: rating.clamp(0, 5)));
   }
 
   /// 用户改旗标：更新并立即保存
   void updateFlag(String shotPath, ShotFlag flag) {
     final entry = _byPath[shotPath];
     if (entry == null) return;
-    _setState(_replaceOne(state, entry.copyWith(flag: flag)));
-    ref.read(sidecarSyncProvider.notifier).saveNow(shotPath);
+    _mark(entry, entry.copyWith(flag: flag));
+  }
+
+  void _mark(TetheredShot was, TetheredShot now) {
+    final shown = ref.read(shotFilterProvider).matches(was);
+    _setState(_replaceOne(state, now));
+    ref.read(sidecarSyncProvider.notifier).saveNow(now.path);
+    _deselectHidden();
+    if (shown && now.path == ref.read(activeShotPathProvider)) leaveHidden();
+  }
+
+  /// 换了筛选条件，或者当前这张刚改得不合条件：多选里看不见的拿掉；当前这张看不见，就换到近处看得见的一张，一张都看不见
+  /// 时不换。在改的那一刻做，不放在 [filteredShotsProvider] 的监听里：监听到的时候，别的 provider 正重算到一半
+  void leaveHidden() {
+    _deselectHidden();
+    final filter = ref.read(shotFilterProvider);
+    final shot = _byPath[ref.read(activeShotPathProvider)];
+    if (shot == null || filter.matches(shot)) return;
+    final next = nearestVisible(state, state.where(filter.matches).toList(), shot.path);
+    if (next != null) _select(next);
+  }
+
+  /// 多选里只留列表里有的、看得见的
+  void _deselectHidden() {
+    final filter = ref.read(shotFilterProvider);
+    ref.read(exportSelectionNotifierProvider.notifier).retain((path) {
+      final shot = _byPath[path];
+      return shot != null && filter.matches(shot);
+    });
   }
 
   void clear() {

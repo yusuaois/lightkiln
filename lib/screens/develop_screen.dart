@@ -520,9 +520,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       );
     });
     ref.listen(filteredShotsProvider, (prev, next) {
-      final active = ref.read(activeShotPathProvider);
-      if (next.isEmpty) return;
-      if (active == null || !next.any((s) => s.path == active)) {
+      // 当前这张不合筛选了换到哪一张，在 [ShotsNotifier.leaveHidden]
+      if (next.isNotEmpty && ref.read(activeShotPathProvider) == null) {
         final first = next.first;
         ref.read(activeShotPathProvider.notifier).set(first.path);
         ref.read(activeFilePathProvider.notifier).set(first.path);
