@@ -1434,6 +1434,47 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 3)));
 
+  for (final fit in [false, true]) {
+    test('⑭ 补：没备好就松手的一笔：下一笔要的覆盖率马上备，不等画面换成提交后的（fit=$fit）', () async {
+      final gate = Completer<void>();
+      addTearDown(() {
+        LiveSession.debugBeforePrepare = null;
+        DocRenderExecutor.debugStepDelay = null;
+      });
+      LiveSession.debugWaitForCoverage = false;
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      h.container.read(renderCacheProvider).clear();
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      expect(h.notifier.debugLiveReady, isFalse);
+      LiveSession.debugBeforePrepare = () => gate.future;
+      final p = h.notifier.liveStart(intent);
+      final s = walk(43, fit ? 1.6 : zoom, id: 's_quick');
+      await paint(h, s, const [1, 12, 30], p, trace: true);
+      // 涂抹中来叫的不开始，也没有别的事会替它再叫
+      h.container.read(selectedLocalIdProvider.notifier).set(_local);
+      expect(h.notifier.debugSelBusy, 0);
+      // 把渲染拖长：备料开始的时候画面还是落笔前的
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 30));
+      final f = strokeCommitted(strokePrefix(s, 30));
+      final d1 = p.apply(doc, f);
+      h.notifier.liveCommit(f);
+      h.setDoc(d1);
+      expect(await _until(() => h.notifier.debugSelBusy > 0), isTrue);
+      expect(identical(h.state.shownDoc, d1), isFalse, reason: '等到画面换成提交后的才开始备');
+      gate.complete();
+      DocRenderExecutor.debugStepDelay = null;
+      await h.quiet(what: '提交');
+      expect(h.notifier.debugLiveReady, isTrue);
+      await h.expectShowsCurrent('⑭ 补：提交之后（fit=$fit）');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
+
   test('⑭ 补：选中的覆盖率还在备时画笔工具指过来（只差留不留、蒙版那一层）：不作废，笔画不多画一遍；选中的项变了照旧作废', () async {
     ViewportRenderNotifier.debugRecordSelEvents = true;
     addTearDown(() {

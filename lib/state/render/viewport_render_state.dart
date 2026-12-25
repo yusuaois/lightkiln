@@ -732,6 +732,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           }
         }
         if (dropped) _set();
+        // 没备好就松手的一笔：下一笔要的覆盖率现在就备，不等基层画完再叫（[_runBase]）。一笔接一笔画得快时基层每次
+        // 都来不及画完，那样后面的每一笔都备不好、都只有笔迹
+        if (_keptTraces.isNotEmpty) _armSelectedCoverage();
       }
     });
     ref.listen(isUserDraggingSliderProvider, (prev, next) {
