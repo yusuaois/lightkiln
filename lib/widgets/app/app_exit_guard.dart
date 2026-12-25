@@ -18,8 +18,9 @@ import '../../state/providers.dart';
 ///   （[_commitAndFlush]）。进了后台的进程随时可能被冻结或杀掉：Android 从最近任务里划掉、系统回收内存都
 ///   拦不住，靠的就是这一步——只要进后台之后进程还活着那几十毫秒，编辑就在磁盘上；
 /// - 退出只有 [confirmExit] 这一个入口：确认之后提交、写盘、**写完**才答应退出；
-/// - 写不进去的照平时的规则提示（`SidecarService.notices` → 提示条）；退出时提示条来不及看，所以另外问一次
-///   「仍然退出？」。
+/// - 以前没存上的，进后台、退出时都再试一次；
+/// - 写不进去的照平时的规则提示（`SidecarService.notices` → 提示条）；退出时提示条来不及看，所以还有没存上的、
+///   或者 [exitWait] 之内没有写完，就另外问一次「仍然退出？」。
 /// 拦不住也兜不住的：进程被直接结束（任务管理器、系统关机时不等应用）而且编辑是最后 500 ms 之内做的
 class AppExitGuard extends ConsumerStatefulWidget {
   const AppExitGuard({super.key, required this.child});
@@ -28,21 +29,29 @@ class AppExitGuard extends ConsumerStatefulWidget {
   @override
   ConsumerState<AppExitGuard> createState() => _AppExitGuardState();
 
+  /// 退出最多等保存这么久：文件夹连不上时，一张就可能卡几十秒
+  static const exitWait = Duration(seconds: 15);
+
   /// 退出的唯一入口（Windows 关窗口的 `didRequestAppExit`、Android 返回键 / 手势的 `PopScope`）：
   /// 确认 → 提交还开着的事务 → 把等着的保存立即写盘并等它写完。返回 `true` 才可以退出。
   ///
-  /// 有编辑没写成时再问一次（[SidecarSyncNotifier.flushAll] 返回 false：失败的原因已经按平时的规则发了提示）
+  /// 有编辑没存上（[SidecarSyncNotifier.flushAll] 返回 false，原因由提示条再说一次），或者等了 [exitWait]
+  /// 还没写完时再问一次。没写完的在后面照写
   static Future<bool> confirmExit(BuildContext context, WidgetRef ref) async {
     // 之后有 await：WidgetRef 在控件卸载后不能再用，先把容器取出来
     final container = ProviderScope.containerOf(context, listen: false);
     if (!await _showExitConfirmDialog(context, ref)) return false;
-    if (await _commitAndFlush(container)) return true;
+    final saved = await _commitAndFlush(
+      container,
+      remind: true,
+    ).then<bool?>((saved) => saved).timeout(exitWait, onTimeout: () => null);
+    if (saved == true) return true;
     if (!context.mounted) return false;
     final leave = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(tr('exitUnsavedTitle')),
-        content: Text(tr('exitUnsavedBody')),
+        content: Text(tr(saved == null ? 'exitStillSaving' : 'exitUnsavedBody')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -58,13 +67,13 @@ class AppExitGuard extends ConsumerStatefulWidget {
     return leave ?? false;
   }
 
-  /// 提交还开着的事务，然后把等着的保存立即写盘（不等防抖）。返回是不是都写成了
-  static Future<bool> _commitAndFlush(ProviderContainer container) {
+  /// 提交还开着的事务，然后把等着的保存立即写盘（不等防抖）。返回是不是都存上了
+  static Future<bool> _commitAndFlush(ProviderContainer container, {bool remind = false}) {
     // 标志从 true 变 false 就是「松手」（提交由 DocumentNotifier 监听它完成）；不经过标志、
     // 直接 begin 的事务（曲线）由下一句提交
     container.read(isUserDraggingSliderProvider.notifier).set(false);
     container.read(documentProvider.notifier).commit();
-    return container.read(sidecarSyncProvider.notifier).flushAll();
+    return container.read(sidecarSyncProvider.notifier).flushAll(remind: remind);
   }
 
   /// 退出确认弹窗

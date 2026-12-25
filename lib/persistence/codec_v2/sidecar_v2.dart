@@ -48,21 +48,24 @@ final class SidecarV2 {
 
   /// 没有任何要保存的内容：文档没有编辑、星级 0、无旗标、没有读不懂的东西。
   /// 这时写入等于删除 sidecar（只在用户改回默认时发生，见 [SidecarV2Io]）
-  bool get isDefault {
-    final d = document;
-    return rating == 0 &&
-        flag == ShotFlag.none &&
-        extras.isEmpty &&
-        carriedAssets.isEmpty &&
-        d.develop == DevelopParams.neutral &&
-        d.geometry == DocumentGeometry.identity &&
-        d.retouch.layers.isEmpty &&
-        d.retouch.extras.isEmpty &&
-        d.locals.isEmpty &&
-        d.snapshots.isEmpty &&
-        d.output == OutputParams.neutral &&
-        d.extras.isEmpty;
-  }
+  bool get isDefault =>
+      rating == 0 &&
+      flag == ShotFlag.none &&
+      extras.isEmpty &&
+      carriedAssets.isEmpty &&
+      isDefaultDocument(document);
+
+  /// 文档里没有任何要保存的内容，读不懂的数据也没有。还没有文档的也算
+  static bool isDefaultDocument(EditDocument? d) =>
+      d == null ||
+      d.develop == DevelopParams.neutral &&
+          d.geometry == DocumentGeometry.identity &&
+          d.retouch.layers.isEmpty &&
+          d.retouch.extras.isEmpty &&
+          d.locals.isEmpty &&
+          d.snapshots.isEmpty &&
+          d.output == OutputParams.neutral &&
+          d.extras.isEmpty;
 }
 
 /// 写进文件的 `writer`

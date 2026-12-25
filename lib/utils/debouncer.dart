@@ -32,12 +32,15 @@ class KeyedDebouncer<T> {
 
   KeyedDebouncer(this._delay);
 
-  /// 对 [key] 调度防抖执行 [action]；若同一 key 已有挂起任务则重置计时
-  void schedule(T key, void Function() action) {
+  /// 对 [key] 调度防抖执行 [action]，等 [delay]（不给就是默认的时长）；若同一 key 已有挂起任务则顶掉它、重新计时
+  void schedule(T key, void Function() action, {Duration? delay}) {
     _timers[key]?.cancel();
     _actions[key] = action;
-    _timers[key] = Timer(_delay, () => runPending(key));
+    _timers[key] = Timer(delay ?? _delay, () => runPending(key));
   }
+
+  /// [key] 有没有挂起的任务
+  bool contains(T key) => _actions.containsKey(key);
 
   /// 立即执行 [action] 并取消 [key] 的挂起防抖
   void runNow(T key, void Function() action) {

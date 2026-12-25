@@ -491,10 +491,10 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
           'sidecarQuarantined',
           args: [name, p.basename(movedTo)],
         ),
-        SidecarWriteFailedNotice(:final result) => tr(
-          'sidecarWriteFailed',
-          args: [name, result.message],
-        ),
+        SidecarWriteFailedNotice(:final result, :final more) => [
+          tr('sidecarWriteFailed', args: [name, result.message]),
+          if (more > 0) tr('sidecarMoreUnsaved', args: ['$more']),
+        ].join('\n'),
         SidecarConflictNotice(:final kind) => tr(
           switch (kind) {
             SidecarConflictKind.changedOnDisk => 'sidecarChangedOnDisk',

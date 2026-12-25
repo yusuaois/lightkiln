@@ -87,6 +87,8 @@ void main() {
   Map<String, dynamic> onDisk(String path) =>
       jsonDecode(sidecarOf(path).readAsStringSync()) as Map<String, dynamic>;
 
+  int diskVersion(String path) => onDisk(path)['version'] as int;
+
   /// v2 文件里的曝光（develop 稀疏编码：中性值可能不写）
   double diskExposure(String path) =>
       ((onDisk(path)['document'] as Map)['develop'] as Map)['exposure'] as double? ??
@@ -279,6 +281,32 @@ void main() {
     shots().updateRating(b, 3);
     await settle();
     expect(sidecarOf(b).readAsBytesSync(), original);
+  });
+
+  test('关闭期间改过的：打开后不再改也写上；两边都有编辑的照旧不写', () async {
+    final read = photo('read.jpg'), fresh = photo('fresh.jpg'), starred = photo('starred.jpg'), both = photo('both.jpg');
+    putSidecar(read, exposure: 1.0);
+    final bothBytes = putSidecar(both, exposure: 2.0);
+    await import([read]);
+    await setAutoSave(false);
+    await import([fresh, starred, both]);
+    select(read);
+    edit(0.3);
+    select(fresh);
+    edit(0.4);
+    shots().updateRating(starred, 2);
+    select(both);
+    edit(0.5);
+    await settle();
+    expect([diskVersion(read), sidecarOf(fresh).existsSync(), sidecarOf(starred).existsSync()], [1, false, false]);
+
+    await setAutoSave(true);
+    await settle();
+    expect([diskExposure(read), diskExposure(fresh)], [0.3, 0.4]);
+    expect(onDisk(starred)['rating'], 2);
+    expect(status(both), isA<SidecarConflict>());
+    expect(sidecarOf(both).readAsBytesSync(), bothBytes);
+    expect(noticed<SidecarConflictNotice>(), [both]);
   });
 
   test('切图不写入：浏览已读到的图不改写 sidecar', () async {

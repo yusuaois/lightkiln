@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,21 +42,41 @@ class LoadedSidecar {
   });
 }
 
-/// sidecar 写入调度：参数变化防抖；同一路径同时只有一次写入在进行，
-/// 进行中又来的请求只保留最新的一个，等当前写入完成后再写一次。
-/// 每一次写入由 [_write] 完成（[SidecarSyncNotifier] 在里面检查状态、带上指纹）。
+/// sidecar 写入调度：参数变化防抖；同时最多写 [maxConcurrent] 张，别的排队，每张只留最新的一个请求。
+/// 名额只管不同的照片：同一张的下一次总是等它自己的上一次写完（两次同时写都对得上指纹，后落盘的可能是旧的）。
+/// 每一次写入由 [_write] 完成（[SidecarSyncNotifier] 在里面检查状态、带上指纹）；它抛错时交给 [onError]，
+/// 排在后面的照写
 class SidecarWriter {
-  SidecarWriter(this._write);
+  SidecarWriter(this._write, {this.first, this.onError, this.onIdle});
 
-  final Future<void> Function(String rawPath, SidecarWriteRequest request)
-  _write;
+  static const maxConcurrent = 4;
+
+  final Future<void> Function(String rawPath, SidecarWriteRequest request) _write;
+
+  /// 名额空出来时先写哪一张（它在排队的话）
+  final String? Function()? first;
+  final void Function(String rawPath, Object error)? onError;
+
+  /// 在写的、排队的都写完了
+  final void Function()? onIdle;
+
   final _debouncer = KeyedDebouncer<String>(const Duration(milliseconds: 500));
-  final _inFlight = <String, Future<void>>{};
-  final _pending = <String, SidecarWriteRequest>{};
 
-  /// 防抖写入（参数变化用）
-  void schedule(String rawPath, SidecarWriteRequest request) =>
-      _debouncer.schedule(rawPath, () => _enqueue(rawPath, request));
+  /// 等名额的，和等自己上一次写完的；先来的在前
+  final _queue = <String, SidecarWriteRequest>{};
+  final _writing = <String>{};
+
+  /// 等着「有一张写完、或者排队的被取消」的
+  final _waiters = <Completer<void>>[];
+
+  /// [rawPath] 还有没写完的：在防抖、在排队，或者正在写
+  bool isWaiting(String rawPath) =>
+      _debouncer.contains(rawPath) || _queue.containsKey(rawPath) || _writing.contains(rawPath);
+
+  /// 防抖写入（参数变化用）。[delay] 不给就是 500 ms。同一张后来的请求顶掉先来的，不管各自等多久：
+  /// 内容在请求的那一刻就拍下了，分开等的话旧的会后写
+  void schedule(String rawPath, SidecarWriteRequest request, {Duration? delay}) =>
+      _debouncer.schedule(rawPath, () => _enqueue(rawPath, request), delay: delay);
 
   /// 立即写（星标/旗标即时）
   void writeNow(String rawPath, SidecarWriteRequest request) =>
@@ -63,51 +85,74 @@ class SidecarWriter {
   /// 丢掉 [rawPath] 还没开始的写入（防抖中的和排队的）
   void cancel(String rawPath) {
     _debouncer.cancel(rawPath);
-    _pending.remove(rawPath);
+    if (_queue.remove(rawPath) != null) _notifyChanged();
   }
 
   /// 等 [rawPath] 当前的写入（包括排在后面的那一次）完成。
   /// [runPending] 时先让防抖中的写入立即开始
   Future<void> flush(String rawPath, {bool runPending = false}) async {
     if (runPending) _debouncer.runPending(rawPath);
-    for (
-      var running = _inFlight[rawPath];
-      running != null;
-      running = _inFlight[rawPath]
-    ) {
-      await running;
+    while (_queue.containsKey(rawPath) || _writing.contains(rawPath)) {
+      await _nextChange();
     }
   }
 
-  /// 让所有防抖中的写入立即开始，等全部完成
+  /// 让所有防抖中的写入立即开始，等全部完成（等的时候又来的也算）。写入抛错时不跟着抛
   Future<void> flushAll() async {
-    _debouncer.runAllPending();
-    while (_inFlight.isNotEmpty) {
-      await Future.wait(_inFlight.values.toList());
+    for (;;) {
+      _debouncer.runAllPending();
+      if (_queue.isEmpty && _writing.isEmpty) return;
+      await _nextChange();
     }
   }
 
   void _enqueue(String rawPath, SidecarWriteRequest request) {
-    if (_inFlight.containsKey(rawPath)) {
-      _pending[rawPath] = request;
-      return;
-    }
-    _inFlight[rawPath] = _drain(rawPath, request);
+    _queue[rawPath] = request;
+    _startNext();
   }
 
-  Future<void> _drain(String rawPath, SidecarWriteRequest first) async {
-    SidecarWriteRequest? next = first;
+  void _startNext() {
+    while (_writing.length < maxConcurrent) {
+      bool ready(String path) => _queue.containsKey(path) && !_writing.contains(path);
+      final preferred = first?.call();
+      final path = preferred != null && ready(preferred) ? preferred : _queue.keys.where(ready).firstOrNull;
+      if (path == null) return;
+      _writing.add(path);
+      unawaited(_run(path, _queue.remove(path)!));
+    }
+  }
+
+  Future<void> _run(String rawPath, SidecarWriteRequest request) async {
     try {
-      while (next != null) {
-        await _write(rawPath, next);
-        next = _pending.remove(rawPath);
-      }
-    } finally {
-      _inFlight.remove(rawPath);
+      await _write(rawPath, request);
+    } catch (e) {
+      onError?.call(rawPath, e);
+    }
+    _writing.remove(rawPath);
+    _startNext();
+    if (_queue.isEmpty && _writing.isEmpty) onIdle?.call();
+    _notifyChanged();
+  }
+
+  Future<void> _nextChange() {
+    final waiter = Completer<void>();
+    _waiters.add(waiter);
+    return waiter.future;
+  }
+
+  void _notifyChanged() {
+    final waiters = _waiters.toList();
+    _waiters.clear();
+    for (final waiter in waiters) {
+      waiter.complete();
     }
   }
 
-  void dispose() => _debouncer.dispose();
+  void dispose() {
+    _debouncer.dispose();
+    _queue.clear();
+    _notifyChanged();
+  }
 }
 
 /// 一张图的 sidecar 状态。只有「已读到」和「确认不存在」的图允许写入
@@ -174,22 +219,99 @@ final class SidecarConflict extends SidecarStatus {
 /// 写入只由用户的修改触发（文档提交、改星级 / 旗标、同步设置），切图不写。删除只会发生在
 /// 「已读到」之后、用户把编辑改回默认时
 class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
-  late final _writer = SidecarWriter(_write);
+  late final _writer = SidecarWriter(
+    _write,
+    first: () => ref.mounted ? ref.read(activeShotPathProvider) : null,
+    onError: (path, e) => SidecarService.reportWrite(path, SidecarWriteFailed('$e')),
+    onIdle: _retryLater,
+  );
   Future<void>? _catchUp;
 
-  /// 读到的文件（带着读不懂的顶层键、资产条目和 writer）：写入时以它为底，换上文档、星级、旗标
+  /// 上次读到或写成的文件（带着读不懂的顶层键、资产条目和 writer）：写入时以它为底，换上文档、星级、旗标；
+  /// 照片有没有存上也和它比。没有 sidecar 的照片不在里面
   final _files = <String, SidecarV2>{};
 
-  /// 到现在为止没写成的次数（写失败、对不上、读不出源图尺寸）：[flushAll] 用它回答「这一次是不是都写成了」
-  int _writeProblems = 0;
+  /// 正在重新读取、补读的照片：读到的内容换上之前，内存里旧的那份不能写出去
+  final _loading = <String>{};
+
+  /// 写的时候发现对不上的次数
+  int _conflicts = 0;
+
+  /// 没存上的隔多久再试一次；最后一个一直用下去
+  @visibleForTesting
+  static List<Duration> retryDelays = const [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 15),
+    Duration(seconds: 30),
+    Duration(seconds: 60),
+  ];
+  Timer? _retryTimer;
+  int _retries = 0;
 
   @override
   Map<String, SidecarStatus> build() {
-    ref.onDispose(_writer.dispose);
+    ref.onDispose(() {
+      _stopRetrying();
+      _writer.dispose();
+    });
     ref.listen<bool>(sidecarEnabledProvider, (prev, next) {
-      if (prev == false && next) _catchUp = _loadNotLoaded();
+      if (!next) {
+        _stopRetrying();
+      } else if (prev == false) {
+        _catchUp = _loadNotLoaded();
+      }
     });
     return const {};
+  }
+
+  // ── 没存上的 ──
+
+  /// 没存上：状态允许写，而现在的文档、星级、旗标和上次读到或写成的不一样。文档按对象比（改过就是新的
+  /// 对象）；两边都没有编辑也算一样。自动保存关着、照片不在列表里时不问这个
+  bool _isUnsaved(TetheredShot shot) {
+    if (_loading.contains(shot.path) || statusOf(shot.path).expected == null) return false;
+    final file = _files[shot.path];
+    return shot.rating != (file?.rating ?? 0) ||
+        shot.flag != (file?.flag ?? ShotFlag.none) ||
+        !identical(shot.document, file?.document) &&
+            !(SidecarV2.isDefaultDocument(shot.document) && SidecarV2.isDefaultDocument(file?.document));
+  }
+
+  List<String> _unsavedPaths() => [
+    if (ref.read(sidecarEnabledProvider))
+      for (final shot in ref.read(shotsNotifierProvider))
+        if (_isUnsaved(shot)) shot.path,
+  ];
+
+  /// 把没存上、又没有在等着写的排上，返回有没有。在防抖、在排队的不动：它们自己会写，重排只会往后推
+  bool _requestUnsaved() {
+    final paths = _unsavedPaths().where((path) => !_writer.isWaiting(path)).toList();
+    paths.forEach(saveNow);
+    return paths.isNotEmpty;
+  }
+
+  /// 一轮都有了结果：还有没存上的，隔一阵再排一次，一次比一次久；全都存上了就停，下次从头数
+  void _retryLater() {
+    if (!ref.mounted) return;
+    final unsaved = _unsavedPaths();
+    if (unsaved.isEmpty) return _stopRetrying();
+    if (_retryTimer != null || unsaved.every(_writer.isWaiting)) return;
+    _retryTimer = Timer(retryDelays[math.min(_retries, retryDelays.length - 1)], () {
+      _retryTimer = null;
+      _retries++;
+      if (!_requestUnsaved()) _retryLater();
+    });
+  }
+
+  /// 有没有在数下一次
+  @visibleForTesting
+  bool get debugRetryScheduled => _retryTimer != null;
+
+  void _stopRetrying() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retries = 0;
   }
 
   SidecarStatus statusOf(String path) =>
@@ -215,10 +337,10 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     }
     // 同一路径还有没写完的（例如移除后又导入）：先写完再读
     await _writer.flush(path, runPending: true);
-    _files.remove(path);
     final exists = await File(SidecarV2Io.sidecarPath(path)).exists();
     if (!ref.mounted) return null;
     if (!exists) {
+      _files.remove(path);
       _set(path, const SidecarAbsent());
       return null;
     }
@@ -230,6 +352,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     if (!ref.mounted) return null;
     switch (r) {
       case SidecarV2Absent():
+        _files.remove(path);
         _set(path, const SidecarAbsent());
         return null;
       case SidecarV2Failed(:final failure, :final detail, :final fingerprint):
@@ -239,6 +362,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
           detail,
           fingerprint: fingerprint,
         );
+        _files.remove(path);
         _set(path, SidecarLoadFailed(failure, fingerprint: fingerprint));
         return null;
       case SidecarV2Loaded(:final file, :final fingerprint):
@@ -293,7 +417,6 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     if (doc == null) {
       final source = await SourceProbe.of(path);
       if (source == null) {
-        _writeProblems++;
         SidecarService.reportWrite(
           path,
           const SidecarWriteFailed('读不出源图尺寸，无法写入'),
@@ -313,7 +436,6 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       writer: sidecarWriter(app: await AppInfo.version()),
     );
     SidecarService.reportWrite(path, result);
-    if (result is SidecarWriteFailed || result is SidecarWriteConflict) _writeProblems++;
     if (!ref.mounted) return;
     switch (result) {
       case SidecarWritten(:final fingerprint):
@@ -323,6 +445,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
         _files.remove(path);
         _set(path, const SidecarAbsent());
       case SidecarWriteConflict(:final found):
+        _conflicts++;
         _writer.cancel(path);
         _set(
           path,
@@ -433,21 +556,26 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   Future<void> reload(String path) async {
     if (!ref.read(sidecarEnabledProvider)) return;
     _writer.cancel(path);
-    await _writer.flush(path);
-    final data = await load(path);
-    if (!ref.mounted) return;
-    switch (statusOf(path)) {
-      case SidecarLoaded():
-        _apply(path, data!);
-      case SidecarAbsent():
-        _applyAbsent(path);
-      default:
-        break;
+    _loading.add(path);
+    try {
+      await _writer.flush(path);
+      final data = await load(path);
+      if (!ref.mounted) return;
+      switch (statusOf(path)) {
+        case SidecarLoaded():
+          _apply(path, data!);
+        case SidecarAbsent():
+          _applyAbsent(path);
+        default:
+          break;
+      }
+    } finally {
+      _loading.remove(path);
     }
   }
 
   /// 打开 sidecar 时补读导入时没读的图。没改过的图以磁盘为准；sidecar 关闭
-  /// 期间改过、磁盘上也有编辑的图两边都不覆盖，记为对不上并提示
+  /// 期间改过、磁盘上也有编辑的图两边都不覆盖，记为对不上并提示。补读完，关着的时候改的都写出去
   Future<void> _loadNotLoaded() async {
     final shots = ref.read(shotsNotifierProvider.notifier);
     final paths = [
@@ -455,20 +583,28 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
         if (e.value is SidecarNotLoaded && shots.shotByPath(e.key) != null)
           e.key,
     ];
-    for (final path in paths) {
-      final data = await load(path);
-      if (!ref.mounted) return;
-      final shot = shots.shotByPath(path);
-      if (shot == null || statusOf(path) is! SidecarLoaded) continue;
-      final untouched =
-          !shot.hasEdits && shot.rating == 0 && shot.flag == ShotFlag.none;
-      if (untouched) {
-        _apply(path, data!);
-      } else {
-        _set(path, const SidecarConflict(SidecarConflictKind.editedWhileOff));
-        SidecarService.reportConflict(path, SidecarConflictKind.editedWhileOff);
+    _loading.addAll(paths);
+    try {
+      for (final path in paths) {
+        final data = await load(path);
+        if (!ref.mounted) return;
+        final shot = shots.shotByPath(path);
+        if (shot != null && statusOf(path) is SidecarLoaded) {
+          final untouched =
+              !shot.hasEdits && shot.rating == 0 && shot.flag == ShotFlag.none;
+          if (untouched) {
+            _apply(path, data!);
+          } else {
+            _set(path, const SidecarConflict(SidecarConflictKind.editedWhileOff));
+            SidecarService.reportConflict(path, SidecarConflictKind.editedWhileOff);
+          }
+        }
+        _loading.remove(path);
       }
+    } finally {
+      _loading.removeAll(paths);
     }
+    _requestUnsaved();
   }
 
   void _apply(String path, LoadedSidecar data) {
@@ -492,12 +628,15 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   /// 把等着的保存立即写盘（防抖中的立即开始，不等那 500 ms），等全部写完。应用进后台、确认退出时用
   /// （`AppExitGuard`）：进了后台的进程随时可能被冻结或杀掉，退出之后更不会再写。
   ///
-  /// 返回这一次里是不是都写成了（没有等着的保存也算）。没写成的照平时的规则已经报过
-  /// （[SidecarService.notices]，界面上是提示条）；本来就不写的图（读取失败、对不上、只读）不算
-  Future<bool> flushAll() async {
-    final before = _writeProblems;
+  /// 以前没存上的也再试一次。返回现在是不是都存上了，而且这一次没有新发现对不上的；本来就不写的图
+  /// （读取失败、早就对不上、只读）不算。没写成的照平时的规则报（[SidecarService.notices]，界面上是提示条）：
+  /// 同一张、原因相同的只报一次，[remind] 时再报一次
+  Future<bool> flushAll({bool remind = false}) async {
+    final before = _conflicts;
+    if (remind) SidecarService.forgetWriteFailures(_unsavedPaths());
+    _requestUnsaved();
     await _writer.flushAll();
-    return _writeProblems == before;
+    return !ref.mounted || _conflicts == before && _unsavedPaths().isEmpty;
   }
 
   /// 等补读和所有写入完成（防抖中的立即开始）
@@ -515,5 +654,45 @@ final sidecarSyncProvider =
 
 /// sidecar 读写中需要提示用户的问题（读不出、写失败、原文件被改名、对不上）
 final sidecarNoticesProvider = StreamProvider<SidecarNotice>(
-  (ref) => SidecarService.notices,
+  (ref) => mergeWriteFailures(SidecarService.notices),
 );
+
+/// 很多张一起存不上时合成一条：第一条写失败来了之后等 [window]，这期间别的照片的也算在它里面
+/// （[SidecarWriteFailedNotice.more]）。别的提示不等、不并
+Stream<SidecarNotice> mergeWriteFailures(
+  Stream<SidecarNotice> source, {
+  Duration window = const Duration(milliseconds: 300),
+}) {
+  final held = <String, SidecarWriteFailedNotice>{};
+  Timer? timer;
+  StreamSubscription<SidecarNotice>? subscription;
+  late final StreamController<SidecarNotice> out;
+  void release() {
+    timer?.cancel();
+    timer = null;
+    if (held.isEmpty) return;
+    final first = held.values.first;
+    out.add(SidecarWriteFailedNotice(first.rawPath, first.result, more: held.length - 1));
+    held.clear();
+  }
+
+  out = StreamController(
+    onListen: () => subscription = source.listen(
+      (notice) {
+        if (notice is! SidecarWriteFailedNotice) return out.add(notice);
+        held.putIfAbsent(notice.rawPath, () => notice);
+        timer ??= Timer(window, release);
+      },
+      onError: out.addError,
+      onDone: () {
+        release();
+        out.close();
+      },
+    ),
+    onCancel: () {
+      timer?.cancel();
+      return subscription?.cancel();
+    },
+  );
+  return out.stream;
+}

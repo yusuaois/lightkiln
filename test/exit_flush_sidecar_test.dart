@@ -8,11 +8,13 @@
 //   - 生命周期变成 hidden / paused / detached：提交开着的事务，然后把等着的保存全部立即写盘（不等防抖）；
 //   - 退出确认之后（Windows 关窗口走 `didRequestAppExit`，Android 返回键 / 手势走 `DevelopScreen` 的 `PopScope`，
 //     两条路都只经过 `AppExitGuard.confirmExit`）：提交、写盘、**写完才退出**；
+//   - 以前没存上的，进后台、退出时都再试一次；
 //   - 写盘失败不是静默的：照平时的规则提示（`SidecarService.notices`，界面上是提示条）。退出时提示条来不及看，
-//     所以另外问一次「仍然退出？」。
+//     所以还有没存上的、或者 15 秒还没写完，就另外问一次「仍然退出？」。
 //
 // 真实的 `DocumentNotifier`、`SidecarSyncNotifier`、文件读写。测试在 `testWidgets` 的假时钟里：防抖的 500 ms
 // 计时器是假的，这里**从不推进假时钟**（`pump()` 不带时长），所以磁盘上出现了这次修改只能是因为立即写了盘。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
@@ -263,8 +265,18 @@ void main() {
     );
     expect(response, AppExitResponse.exit);
 
-    // 没有新的修改：没有等着的保存，退出不再问
-    expect(await requestExit(tester), AppExitResponse.exit);
+    // 没有新的修改，也还是没存上：再问，原因再提示一次
+    notices.clear();
+    response = await requestExit(
+      tester,
+      onDialog: () async {
+        expect(find.text('exitUnsavedBody'), findsOneWidget);
+        await tester.tap(find.text('cancel'));
+        await tester.pump();
+      },
+    );
+    expect(response, AppExitResponse.cancel);
+    expect(notices.map((n) => n.rawPath), [path]);
 
     // 进后台时的失败同样走平时的提示（同一路径连续的相同失败只提示一次是阶段 2 的规则，这里换一个原因看）
     notices.clear();
@@ -274,6 +286,52 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     expect(await until(tester, () => notices.isNotEmpty), isTrue, reason: '进后台时写不进去：照平时的规则提示');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(const SizedBox.shrink());
+    c.dispose();
+  });
+
+  testWidgets('失败过一次，问题解除之后不再编辑：退出时写上了，不问', (tester) async {
+    final path = await open(tester, 'a.jpg');
+    await pumpGuard(tester);
+    final notices = <SidecarNotice>[];
+    final sub = SidecarService.notices.listen(notices.add);
+    addTearDown(sub.cancel);
+    final blocker = Directory(SidecarService.sidecarPath(path))..createSync();
+    docs().apply(setExposure(0.6));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    expect(await until(tester, () => notices.isNotEmpty), isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    blocker.deleteSync();
+
+    expect(await requestExit(tester), AppExitResponse.exit);
+    expect(exposureOnDisk(path), 0.6);
+    await tester.pumpWidget(const SizedBox.shrink());
+    c.dispose();
+  });
+
+  testWidgets('写入一直没有结果：15 秒之后问；取消之后接着写，写成了', (tester) async {
+    final path = await open(tester, 'a.jpg');
+    await pumpGuard(tester);
+    // 还没有文档的照片只打了星：写的时候要先读出尺寸，让它一直读不完
+    final probe = Completer<SourceInfo?>();
+    SourceProbe.debugClear();
+    SourceProbe.debugOverride = (_) => probe.future;
+    c.read(shotsNotifierProvider.notifier).updateRating(path, 4);
+
+    AppExitResponse? response;
+    tester.binding.handleRequestAppExit().then((r) => response = r);
+    await step(tester);
+    await tester.pump(const Duration(milliseconds: 14900));
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('exitStillSaving'), findsOneWidget);
+    await tester.tap(find.text('cancel'));
+    expect(await until(tester, () => response != null), isTrue);
+    expect(response, AppExitResponse.cancel);
+
+    probe.complete(_grid);
+    final file = File(SidecarService.sidecarPath(path));
+    expect(await until(tester, () => file.existsSync() && file.readAsStringSync().contains('"rating":4')), isTrue);
   });
 
   test('退出的两条路（Windows 关窗口、Android 返回键 / 手势）都只经过 AppExitGuard.confirmExit', () {

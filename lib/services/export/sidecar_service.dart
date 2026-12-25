@@ -179,6 +179,9 @@ class SidecarService {
   static void reportWrite(String rawPath, SidecarWriteResult result) =>
       _report(rawPath, result);
 
+  /// 忘掉这几张上一次写失败的原因：再失败时重新提示，原因相同也提示
+  static void forgetWriteFailures(Iterable<String> rawPaths) => rawPaths.forEach(_lastWriteFailure.remove);
+
   /// v2 读取失败走同一条提示
   static void reportReadFailure(
     String rawPath,
@@ -528,7 +531,10 @@ class SidecarReadFailedNotice extends SidecarNotice {
 
 class SidecarWriteFailedNotice extends SidecarNotice {
   final SidecarWriteFailed result;
-  const SidecarWriteFailedNotice(super.rawPath, this.result);
+
+  /// 一起没存上的另外还有几张
+  final int more;
+  const SidecarWriteFailedNotice(super.rawPath, this.result, {this.more = 0});
 }
 
 class SidecarQuarantinedNotice extends SidecarNotice {
