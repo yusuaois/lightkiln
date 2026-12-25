@@ -5,7 +5,6 @@ import '../../../../core/models/rgb_curves.dart';
 import '../../../../core/models/tone_curve.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../state/providers.dart';
-import '../../../../utils/throttler.dart';
 import 'curve_gesture_utils.dart';
 import 'curve_section.dart';
 
@@ -19,42 +18,24 @@ class CurveOverlay extends ConsumerStatefulWidget {
 }
 
 class _CurveOverlayState extends ConsumerState<CurveOverlay> {
-  int? _dragIndex;
-  late final _throttle = Throttler<ToneCurve>();
-
-  /// 拖动中（自己 begin 的事务还开着）。拖动中被卸载时由 dispose 提交
-  bool _panning = false;
   late final DocumentNotifier _docs = ref.read(documentProvider.notifier);
+
+  /// dispose 里不能再 ref.read：先取好
+  late final CurvePointDrag _drag;
 
   @override
   void initState() {
     super.initState();
-    _docs; // dispose 里不能再 ref.read：先取好
+    _drag = CurvePointDrag(_docs, ref.read(renderSchedulerProvider));
   }
 
   /// 控制点外溢半径
   static const double _pointOverflow = 6.0;
 
-  int get _channel =>
-      (ref.watch(activeOverlayProvider) as CurveActiveOverlay).channel;
+  /// 现在编辑的通道；浮层关掉了、这里还没卸载时是 0
+  static int _channelOf(ActiveOverlay overlay) => overlay is CurveActiveOverlay ? overlay.channel : 0;
 
-  ToneCurve _curveOf(RgbCurves c) => switch (_channel) {
-    1 => c.red,
-    2 => c.green,
-    3 => c.blue,
-    4 => c.luminance,
-    _ => c.master,
-  };
-
-  RgbCurves _withChannel(RgbCurves c, ToneCurve nc) => switch (_channel) {
-    1 => c.copyWith(red: nc),
-    2 => c.copyWith(green: nc),
-    3 => c.copyWith(blue: nc),
-    4 => c.copyWith(luminance: nc),
-    _ => c.copyWith(master: nc),
-  };
-
-  Color _channelColor(BuildContext ctx) => switch (_channel) {
+  Color _channelColor(BuildContext ctx, int channel) => switch (channel) {
     1 => AppColors.curveRed,
     2 => AppColors.curveGreen,
     3 => AppColors.curveBlue,
@@ -64,8 +45,7 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
 
   @override
   void dispose() {
-    _throttle.cancel();
-    if (_panning) _docs.commitAfterUnmount();
+    _drag.dispose();
     super.dispose();
   }
 
@@ -76,18 +56,12 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
         (s) => s.doc?.develop.curves ?? RgbCurves.identity,
       ),
     );
-    final curve = _curveOf(curves);
-    final baseColor = _channelColor(context);
+    // 换了通道、浮层关了：正在拖的先提交
+    ref.listen(activeOverlayProvider, (_, _) => _drag.end());
+    final channel = _channelOf(ref.watch(activeOverlayProvider));
+    final curve = curveOfChannel(curves, channel);
+    final baseColor = _channelColor(context, channel);
     final lineColor = baseColor.withValues(alpha: 0.55);
-
-    void commit(ToneCurve next) {
-      ref.read(documentProvider.notifier).edit(
-        (d) => d.copyWith(
-          develop: d.develop.copyWith(curves: _withChannel(curves, next)),
-        ),
-        labelKeys: const ['curve'],
-      );
-    }
 
     return Stack(
       children: [
@@ -99,16 +73,12 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
             child: Container(color: Colors.transparent),
           ),
         ),
-        _buildCurveGrid(curve, lineColor, commit),
+        _buildCurveGrid(curve, channel, lineColor),
       ],
     );
   }
 
-  Widget _buildCurveGrid(
-    ToneCurve curve,
-    Color lineColor,
-    void Function(ToneCurve) commit,
-  ) {
+  Widget _buildCurveGrid(ToneCurve curve, int channel, Color lineColor) {
     return Align(
       alignment: Alignment.bottomCenter,
       child: Padding(
@@ -118,7 +88,7 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
           child: LayoutBuilder(
             builder: (ctx, constraints) {
               final size = Size(constraints.maxWidth, constraints.maxHeight);
-              return _buildGestureCurve(size, curve, lineColor, commit);
+              return _buildGestureCurve(size, curve, channel, lineColor);
             },
           ),
         ),
@@ -126,41 +96,19 @@ class _CurveOverlayState extends ConsumerState<CurveOverlay> {
     );
   }
 
-  Widget _buildGestureCurve(
-    Size size,
-    ToneCurve curve,
-    Color lineColor,
-    void Function(ToneCurve) commit,
-  ) {
+  Widget _buildGestureCurve(Size size, ToneCurve curve, int channel, Color lineColor) {
     return GestureDetector(
       onTapUp: (d) {
         final next = handleTapUp(d.localPosition, size, curve);
-        if (next != null) commit(next);
+        if (next != null) editCurve(_docs, channel, next);
       },
-      onPanStart: (d) {
-        _panning = true;
-        ref.read(documentProvider.notifier).begin(labelKeys: const ['curve']);
-        _dragIndex = hitTest(d.localPosition, size, curve);
-      },
-      onPanUpdate: (d) {
-        final next = handlePanUpdate(d.localPosition, size, curve, _dragIndex);
-        if (next != null) _throttle.throttle(next, commit);
-      },
-      onPanEnd: (_) {
-        _dragIndex = null;
-        _panning = false;
-        _throttle.flush(commit);
-        ref.read(documentProvider.notifier).commit();
-      },
-      onPanCancel: () {
-        _dragIndex = null;
-        _panning = false;
-        _throttle.flush(commit);
-        ref.read(documentProvider.notifier).commit();
-      },
+      onPanStart: (d) => _drag.start(hitTest(d.localPosition, size, curve), channel),
+      onPanUpdate: (d) => _drag.update(d.localPosition, size, curve),
+      onPanEnd: (_) => _drag.end(),
+      onPanCancel: _drag.end,
       onLongPressStart: (d) {
         final next = handleLongPress(d.localPosition, size, curve);
-        if (next != null) commit(next);
+        if (next != null) editCurve(_docs, channel, next);
       },
       child: OverflowBox(
         maxWidth: size.width + 2 * _pointOverflow,

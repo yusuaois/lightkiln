@@ -11,6 +11,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -291,16 +292,15 @@ void main() {
     final show = ValueNotifier(true);
     await tester.pumpWidget(host(show, const CurveSection()));
 
-    // 画布中间按下往上拖：拖动中间那一段，曲线上多出一个点
-    final canvas = find.descendant(
-      of: find.byType(CurveSection),
-      matching: find.byType(CustomPaint),
+    // 按住右上角的那个点往下拖
+    final canvas = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is CurvePainter);
+    final g = await tester.startGesture(
+      tester.getTopRight(canvas) + const Offset(-4, 4),
+      kind: PointerDeviceKind.mouse,
     );
-    final center = tester.getCenter(canvas.first);
-    final g = await tester.startGesture(center);
     await tester.pump(const Duration(milliseconds: 20));
     for (var i = 0; i < 6; i++) {
-      await g.moveBy(const Offset(0, -8));
+      await g.moveBy(const Offset(0, 8));
       await tester.pump(const Duration(milliseconds: 40));
     }
     expect(st().inTransaction, isTrue);
@@ -310,13 +310,9 @@ void main() {
     await tester.pump();
 
     expect(st().inTransaction, isFalse, reason: '事务要提交');
-    if (st().history.length > 1) {
-      expect(
-        identical(c.read(shotsNotifierProvider.notifier).shotByPath(path)!.document, st().doc),
-        isTrue,
-      );
-      expect(await onDisk(tester, path), isNotNull);
-    }
+    expect(st().history, hasLength(2));
+    expect(identical(c.read(shotsNotifierProvider.notifier).shotByPath(path)!.document, st().doc), isTrue);
+    expect(await onDisk(tester, path), isNotNull);
 
     await g.up();
     await tester.pump(const Duration(seconds: 1));

@@ -8,7 +8,6 @@ import '../../../../core/models/rgb_curves.dart';
 import '../../../../core/models/tone_curve.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../state/providers.dart';
-import '../../../../utils/throttler.dart';
 import '../shared.dart';
 import 'curve_gesture_utils.dart';
 
@@ -23,40 +22,22 @@ class CurveSection extends ConsumerStatefulWidget {
 
 class _CurveSectionState extends ConsumerState<CurveSection> {
   int _channel = 0; // 0主 1R 2G 3B
-  int? _dragIndex;
-  late final _throttle = Throttler<ToneCurve>();
   late final VoidCallback _restoreHistogram;
-
-  /// 拖动中（自己 begin 的事务还开着）。拖动中被卸载时由 dispose 提交
-  bool _panning = false;
   late final DocumentNotifier _docs = ref.read(documentProvider.notifier);
+
+  /// dispose 里不能再 ref.read：先取好
+  late final CurvePointDrag _drag;
 
   @override
   void initState() {
     super.initState();
-    _docs; // dispose 里不能再 ref.read：先取好
+    _drag = CurvePointDrag(_docs, ref.read(renderSchedulerProvider));
     final show = ref.read(histogramCollapsedProvider.notifier).show;
     _restoreHistogram = () => Future(show);
   }
 
   // 控制点外溢
   static const double _pointOverflow = 6.0;
-
-  ToneCurve _curveOf(RgbCurves c) => switch (_channel) {
-    1 => c.red,
-    2 => c.green,
-    3 => c.blue,
-    4 => c.luminance,
-    _ => c.master,
-  };
-
-  RgbCurves _withChannel(RgbCurves c, ToneCurve nc) => switch (_channel) {
-    1 => c.copyWith(red: nc),
-    2 => c.copyWith(green: nc),
-    3 => c.copyWith(blue: nc),
-    4 => c.copyWith(luminance: nc),
-    _ => c.copyWith(master: nc),
-  };
 
   Color _channelColor(BuildContext ctx) => switch (_channel) {
     1 => AppColors.curveRed,
@@ -68,8 +49,7 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
 
   @override
   void dispose() {
-    _throttle.cancel();
-    if (_panning) _docs.commitAfterUnmount();
+    _drag.dispose();
     _restoreHistogram();
     super.dispose();
   }
@@ -81,7 +61,7 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
         (s) => s.doc?.develop.curves ?? RgbCurves.identity,
       ),
     );
-    final curve = _curveOf(curves);
+    final curve = curveOfChannel(curves, _channel);
     final lineColor = _channelColor(context);
 
     return Column(
@@ -91,7 +71,7 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
         const SizedBox(height: 8),
         _buildChannelTabs(context),
         const SizedBox(height: 4),
-        _buildCurveEditor(context, curves, curve, lineColor),
+        _buildCurveEditor(context, curve, lineColor),
       ],
     );
   }
@@ -133,18 +113,10 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
 
   Widget _buildCurveEditor(
     BuildContext context,
-    RgbCurves curves,
     ToneCurve curve,
     Color lineColor,
   ) {
-    void commit(ToneCurve next) {
-      ref.read(documentProvider.notifier).edit(
-        (d) => d.copyWith(
-          develop: d.develop.copyWith(curves: _withChannel(curves, next)),
-        ),
-        labelKeys: const ['curve'],
-      );
-    }
+    void commit(ToneCurve next) => editCurve(_docs, _channel, next);
 
     return Expanded(
       child: Padding(
@@ -182,34 +154,10 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
                     final next = handleTapUp(d.localPosition, gridSize, curve);
                     if (next != null) commit(next);
                   },
-                  onPanStart: (d) {
-                    _panning = true;
-                    ref.read(documentProvider.notifier).begin(labelKeys: const ['curve']);
-                    _dragIndex = hitTest(d.localPosition, gridSize, curve);
-                  },
-                  onPanUpdate: (d) {
-                    final next = handlePanUpdate(
-                      d.localPosition,
-                      gridSize,
-                      curve,
-                      _dragIndex,
-                    );
-                    if (next != null) {
-                      _throttle.throttle(next, commit);
-                    }
-                  },
-                  onPanEnd: (_) {
-                    _dragIndex = null;
-                    _panning = false;
-                    _throttle.flush(commit);
-                    ref.read(documentProvider.notifier).commit();
-                  },
-                  onPanCancel: () {
-                    _dragIndex = null;
-                    _panning = false;
-                    _throttle.flush(commit);
-                    ref.read(documentProvider.notifier).commit();
-                  },
+                  onPanStart: (d) => _drag.start(hitTest(d.localPosition, gridSize, curve), _channel),
+                  onPanUpdate: (d) => _drag.update(d.localPosition, gridSize, curve),
+                  onPanEnd: (_) => _drag.end(),
+                  onPanCancel: _drag.end,
                   onLongPressStart: (d) {
                     final next = handleLongPress(
                       d.localPosition,
@@ -270,7 +218,10 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: () => setState(() => _channel = ch),
+          onTap: () {
+            _drag.end();
+            setState(() => _channel = ch);
+          },
           borderRadius: BorderRadius.circular(6),
           child: Container(
             margin: const EdgeInsets.symmetric(horizontal: 1.5),
