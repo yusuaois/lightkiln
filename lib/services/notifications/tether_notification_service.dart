@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:easy_localization/easy_localization.dart';
@@ -44,6 +46,11 @@ class TetherNotificationService {
     );
 
     await _plugin.initialize(settings: settings);
+    // 联机时进程被系统结束，常驻通知会留着，用户划不掉
+    if (Platform.isAndroid) {
+      await _plugin.cancel(id: _cameraNotificationId);
+      await _plugin.cancel(id: _watcherNotificationId);
+    }
 
     _initialized = true;
   }
