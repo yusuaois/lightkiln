@@ -61,6 +61,7 @@ import 'package:e4pix/render/graph/v2/doc_executor.dart'
 import 'package:e4pix/render/graph/v2/doc_lod.dart' show wholeImageLod;
 import 'package:e4pix/render/graph/v2/doc_purposes.dart' show DocPurpose;
 import 'package:e4pix/render/hi_res/hi_res_tiles.dart' show visibleTiles;
+import 'package:e4pix/render/raster/stroke_rasterizer.dart' show StrokeRasterizer;
 import 'package:e4pix/render/tiles/tile_cache.dart' show CacheKind, CachePriority, TileCache;
 import 'package:e4pix/render/tiles/tile_id.dart' show TileId, TileLayer;
 import 'package:image/image.dart' as img;

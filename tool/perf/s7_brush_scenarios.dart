@@ -28,7 +28,8 @@ final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 /// 历史，开始时改一次曝光、之后不改回；`spotgeom` 是同一次加的带几何校正的污点修复（几何由 `"s7Geom"` 选：`persp` /
 /// `lens` / 默认的旋转 + 拉直），1:1 和 4 倍各点一下 ×5、0.5 s 一笔 ×5）；`restore`：恢复历史画面的画笔（[_restore1to1]、
 /// [_restoreFit]），要点名才跑，与同一份里的 `stroke`、`multi`、`ready` 比；`resize`：改大小之后的下一笔（[_resizeGroup]），
-/// 要点名才跑，`"s7ResizeTools": "dodge,local"` 只跑这几支画笔
+/// 要点名才跑，`"s7ResizeTools": "dodge,local"` 只跑这几支画笔；`long`：一笔画很久，每 200 个点一段的帧时间
+/// （[_longGroup]），要点名才跑
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) => _s7Only.isEmpty
     ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan', 'history', 'restore'}
@@ -1919,6 +1920,173 @@ Future<void> _resizeGroup(String view, Future<void> Function(Future<Map<String, 
   }
   for (final tool in const [S7Tool.heal, S7Tool.clone].where(wanted)) {
     await run(() => s7ResizeContinuous(tool, view));
+    await sleep(800);
+  }
+}
+
+// ── 画得很久的一笔（`"s7Only"` 里点名 `long`）──
+
+/// `"s7LongBox": 110`：来回涂的那一块的边长（逻辑像素，默认 300；大片的那一笔不受影响）。同样的点数，块越小、笔越粗
+/// （`"brushRadius"`），压在笔尖底下的笔迹越多
+final double _s7LongBox = ((_cfg['s7LongBox'] as num?) ?? 300).toDouble();
+
+/// 在 [box] 里来回涂的 [n] 个点：横着一趟 [sweep] 个事件（两头慢、中间快），同时往下挪 [gap]（除得尽时；否则略小）；
+/// 到底之后沿直线回到顶上接着涂，中间不抬手。从中间一行的边上开始
+List<Offset> _scrubPath(Rect box, int n, {required double gap, required int sweep}) {
+  final rows = math.max(2, (box.height / gap).ceil()), down = rows * sweep;
+  Offset at(double row) =>
+      Offset(box.left + box.width * (1 - math.cos(math.pi * row)) / 2, box.top + box.height * row / rows);
+  final bottom = at(rows.toDouble()), start = rows ~/ 2 * sweep;
+  return [
+    for (var i = 0; i < n; i++)
+      switch ((start + i) % (down + sweep)) {
+        final k when k <= down => at(k / sweep),
+        final k => Offset.lerp(bottom, box.topLeft, (k - down) / sweep)!,
+      },
+  ];
+}
+
+/// [t0, t1) 里开始的帧：帧时间（build、raster 里长的那个）、超过一帧的帧数、build 和 raster 的 p90；[passes]（每一帧画完的
+/// 时刻、比上一帧多了几个笔画的中间 pass）在这一段里的总数和每帧的个数
+Map<String, Object?> _longSegment(int t0, int t1, List<(int, int)> passes) {
+  final fs = [
+    for (final f in _timings)
+      if (f.timestampInMicroseconds(ui.FramePhase.vsyncStart) + _clockOffset case final v when v >= t0 && v < t1) f,
+  ];
+  final build = [for (final f in fs) f.buildDuration.inMicroseconds / 1000];
+  final raster = [for (final f in fs) f.rasterDuration.inMicroseconds / 1000];
+  final frame = [for (var i = 0; i < fs.length; i++) math.max(build[i], raster[i])];
+  final perFrame = [for (final (t, k) in passes) if (t >= t0 && t < t1) k.toDouble()];
+  return {
+    'ms': _r((t1 - t0) / 1000), 'frames': fs.length,
+    'p50': _r(_pct(frame, .5)), 'p90': _r(_pct(frame, .9)), 'max': frame.isEmpty ? null : _r(frame.reduce(math.max)),
+    'over': frame.where((v) => v > 1000 / _refreshRate).length, 'over16_7': frame.where((v) => v > 16.7).length,
+    'build_p90': _r(_pct(build, .9)), 'raster_p90': _r(_pct(raster, .9)),
+    'passes': perFrame.fold(0.0, (a, b) => a + b).round(),
+    'passesPerFrame_p50': _r(_pct(perFrame, .5)),
+    'passesPerFrame_max': perFrame.isEmpty ? null : perFrame.reduce(math.max).round(),
+  };
+}
+
+/// [tool] 备好之后画 [count] 笔、每笔 [points] 个点（120 Hz，一直不抬手），每笔画完撤销、等备好再画下一笔。在画面中间
+/// 300 × 300 逻辑像素（[_s7LongBox]）的一块里来回涂（[wide]：900 × 600，横扫快一倍；画面没有这么大时收进画面里），
+/// 相邻两趟隔一个笔的半径。每 200 个点一段（[_longSegment]），`last200` 是最后 200 个点。x 不单调，不报延迟
+Future<Map<String, Object?>> s7LongStroke(
+  S7Tool tool,
+  String view, {
+  required int points,
+  int count = 1,
+  bool mask = true,
+  bool wide = false,
+}) => scenario('s7_long_${tool.name}_${view}_$points${wide ? '_wide' : ''}${mask ? '' : '_nomask'}', () async {
+  _retouchNeverReady = false;
+  final maskBefore = c.read(maskOverlayVisibleProvider);
+  c.read(maskOverlayVisibleProvider.notifier).set(mask);
+  await frames(3);
+  _Armed? arm;
+  try {
+    arm = await _armTool(tool);
+    if (arm == null) return {'error': 'overlay not found'};
+    final local = arm.local, area = arm.area;
+    final vpn = c.read(viewportRenderProvider.notifier);
+    // 仿制的取样偏移由开头不计的一笔定下
+    if (!_paintsLocal(tool)) {
+      final row = await _strokeOnce(tool, arm, seconds: 0.5, span: 0.4, waitReady: false, pointer: 160);
+      if (row['strokeCommitted'] == true) await _undoStroke(tool, local);
+    }
+    final radius = _toolRadius(tool) * arm.paint.size.width;
+    final box = Rect.fromCenter(
+      center: area.center,
+      width: math.min(wide ? 900 : _s7LongBox, area.width),
+      height: math.min(wide ? 600 : _s7LongBox, area.height),
+    );
+    // 约 1500 逻辑像素每秒，大片的 3000
+    final sweep = math.max(8, (box.width / (wide ? 25 : 12.5)).round());
+    List<int> lengths(EditDocument d) => [
+      if (_paintsLocal(tool))
+        for (final b in d.localById(local!)!.components.whereType<BrushComponent>())
+          for (final s in b.strokes) s.points.length
+      else
+        for (final s in d.retouchStrokes) s.stroke.points.length,
+    ];
+    final strokes = <Map<String, Object?>>[];
+    for (var k = 0; k < count; k++) {
+      final path = _scrubPath(box.shift(_readyShift(k)), points, gap: radius, sweep: sweep);
+      for (var i = 0; i < 40; i++) {
+        if (await waitFor(() => vpn.debugLiveReady, timeoutMs: 30000) == null) break;
+        await frames(2);
+        if (vpn.debugLiveReady) break;
+      }
+      final before = _strokesOf(tool, c.read(documentProvider).doc, local);
+      bool has(EditDocument d) => _strokesOf(tool, d, local) > before;
+      final ready = vpn.debugLiveReady, why = _notReadyWhy(vpn);
+      final live0 = vpn.debugLiveFrames, late0 = vpn.debugLiveLateFrames, trace0 = vpn.debugTraceFrames;
+      final tail0 = _tailFramesNow(vpn);
+      final passes = <(int, int)>[];
+      // ignore: invalid_use_of_visible_for_testing_member
+      var total = StrokeRasterizer.debugTotalIntermediatePasses;
+      _installFrameHook();
+      _frameHook = (t) {
+        // ignore: invalid_use_of_visible_for_testing_member
+        final now = StrokeRasterizer.debugTotalIntermediatePasses;
+        passes.add((t, now - total));
+        total = now;
+      };
+      final synth = await _synthStroke((i) => path[i], points, pointer: 161 + k);
+      final live = vpn.debugLiveFrames - live0, late = vpn.debugLiveLateFrames - late0;
+      final trace = vpn.debugTraceFrames - trace0, tail = tail0 == null ? null : _tailFramesNow(vpn)! - tail0;
+      await frames(2);
+      _frameHook = null;
+      final doc = c.read(documentProvider).doc!;
+      final committed = has(doc);
+      final shown = committed ? await _whenShown(has) : 0;
+      await sleep(1300);
+      int from(int i) => i >= points ? synth.up : synth.at[i];
+      strokes.add({
+        'strokeCommitted': committed,
+        // 提交的那一笔有几个点（文档里最长的一笔）；少于事件数：有的点落在没有原像的地方
+        'pointsCommitted': committed ? lengths(doc).reduce(math.max) : null,
+        'liveReadyAtDown': ready, 'notReadyAtDown': why,
+        'liveFrames': live, 'liveLateFrames': late, 'traceFrames': trace, 'tailFrames': tail,
+        'seconds': _r((synth.up - synth.down) / 1e6),
+        'dispatchLag_p90': _r(_pct(synth.lagMs, .9)), 'dispatchLag_max': _r(synth.lagMs.reduce(math.max)),
+        'segments': [for (var i = 0; i < points; i += 200) _longSegment(from(i), from(i + 200), passes)],
+        'last200': _longSegment(from(math.max(0, points - 200)), synth.up, passes),
+        'upToFinalOnScreenMs': _onScreenMs(synth.up, shown),
+        'undone': committed && await _undoStroke(tool, local),
+      });
+    }
+    return {
+      'tool': tool.name, 'view': view, 'points': points, 'mask': mask, 'budgetMs': _r(1000 / _refreshRate),
+      'boxPx': '${box.width.round()}x${box.height.round()}', 'radiusPx': _r(radius), 'sweepEvents': sweep,
+      'strokes': strokes,
+    };
+  } finally {
+    _frameHook = null;
+    if (arm != null) _disarmTool(arm.toolBefore);
+    c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
+  }
+});
+
+/// 画得很久的一组。500、2000 点各两笔，蒙版提示开着；N = 0 时另加：蒙版提示关着的 2000 点两笔，1:1 的 5000 点一笔、仿制
+/// 2000 点一笔，适应窗口的大片来回扫 2000 点一笔
+Future<void> _longGroup(
+  String label,
+  String view,
+  Future<void> Function(Future<Map<String, Object?>> Function() s) run,
+) async {
+  final fit = view == 'fit';
+  for (final s in [
+    () => s7LongStroke(S7Tool.local, view, points: 500, count: 2),
+    () => s7LongStroke(S7Tool.local, view, points: 2000, count: 2),
+    if (label == '0') ...[
+      () => s7LongStroke(S7Tool.local, view, points: 2000, count: 2, mask: false),
+      if (fit) () => s7LongStroke(S7Tool.local, view, points: 2000, wide: true),
+      if (!fit) () => s7LongStroke(S7Tool.local, view, points: 5000),
+      if (!fit) () => s7LongStroke(S7Tool.clone, view, points: 2000),
+    ],
+  ]) {
+    await run(s);
     await sleep(800);
   }
 }
@@ -3833,6 +4001,14 @@ Future<void> runS7(String label) async {
     tc.value = Matrix4.identity();
     await sleep(1500);
     await _resizeGroup('fit', run);
+    await recenter();
+  }
+  if (_s7Only.contains('long')) {
+    await recenter();
+    await _longGroup(label, '1to1', run);
+    tc.value = Matrix4.identity();
+    await sleep(1500);
+    await _longGroup(label, 'fit', run);
     await recenter();
   }
   if (_s7Only.contains('rel')) {
