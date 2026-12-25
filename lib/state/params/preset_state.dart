@@ -28,12 +28,16 @@ class Preset {
   /// 「原图」：应用时把全部调色参数重置为 [params]（中性值），见 [applyTo]
   final bool resetsAll;
 
+  /// 预设里写了的那几组修正；没写的，套用时保留照片现在的
+  final Set<PhotoCorrection> corrections;
+
   const Preset({
     required this.id,
     required this.name,
     required this.params,
     this.isBuiltin = false,
     this.resetsAll = false,
+    this.corrections = const {},
   });
 
   /// 把预设应用到 [current]。
@@ -42,46 +46,54 @@ class Preset {
   /// 修饰笔画（画笔 marks，包括读不懂的）和超分设置，其余参数全部取 [params]。
   /// 超分决定导出尺寸、不属于调色，回到「没调过色」时不该被关掉。
   ///
-  /// 普通预设：只替换 .xmp 预设能表达的全局参数，也就是 [XmpImport.parse]
+  /// 普通预设：只替换 .xmp 预设能表达的全局参数，也就是 [XmpImport.parsePreset]
   /// 映射的字段（预设里没写的取中性值，预设之间不叠加）。
+  /// 曝光、白平衡、锐化、降噪是对这一张照片的修正：预设没写的那一组（[corrections]）保留照片现在的。
   /// 曲线只换 master 和 RGB 通道，颗粒只换强度。
   /// 裁剪、局部调整、镜头校正、透视、画笔 marks（包括读不懂的）、LUT、
   /// 锐化蒙版、超分等其余编辑原样保留
-  AdjustmentParams applyTo(AdjustmentParams current) => resetsAll
-      ? params.copyWith(
-          crop: current.crop,
-          lensCorrection: current.lensCorrection,
-          perspective: current.perspective,
-          locals: current.locals,
-          brushMarks: current.brushMarks,
-          unknownBrushMarks: current.unknownBrushMarks,
-          srEnabled: current.srEnabled,
-          srScale: current.srScale,
-        )
-      : current.copyWith(
-          exposure: params.exposure,
-          temperature: params.temperature,
-          tint: params.tint,
-          contrast: params.contrast,
-          highlights: params.highlights,
-          shadows: params.shadows,
-          whites: params.whites,
-          blacks: params.blacks,
-          saturation: params.saturation,
-          vibrance: params.vibrance,
-          sharpenAmount: params.sharpenAmount,
-          sharpenRadius: params.sharpenRadius,
-          denoiseLuma: params.denoiseLuma,
-          denoiseColor: params.denoiseColor,
-          hsl: params.hsl,
-          curves: current.curves.copyWith(
-            master: params.curves.master,
-            red: params.curves.red,
-            green: params.curves.green,
-            blue: params.curves.blue,
-          ),
-          grain: current.grain.copyWith(amount: params.grain.amount),
-        );
+  AdjustmentParams applyTo(AdjustmentParams current) {
+    if (resetsAll) {
+      return params.copyWith(
+        crop: current.crop,
+        lensCorrection: current.lensCorrection,
+        perspective: current.perspective,
+        locals: current.locals,
+        brushMarks: current.brushMarks,
+        unknownBrushMarks: current.unknownBrushMarks,
+        srEnabled: current.srEnabled,
+        srScale: current.srScale,
+      );
+    }
+    AdjustmentParams from(PhotoCorrection group) => corrections.contains(group) ? params : current;
+    final whiteBalance = from(PhotoCorrection.whiteBalance);
+    final sharpen = from(PhotoCorrection.sharpen);
+    final denoise = from(PhotoCorrection.denoise);
+    return current.copyWith(
+      exposure: from(PhotoCorrection.exposure).exposure,
+      temperature: whiteBalance.temperature,
+      tint: whiteBalance.tint,
+      contrast: params.contrast,
+      highlights: params.highlights,
+      shadows: params.shadows,
+      whites: params.whites,
+      blacks: params.blacks,
+      saturation: params.saturation,
+      vibrance: params.vibrance,
+      sharpenAmount: sharpen.sharpenAmount,
+      sharpenRadius: sharpen.sharpenRadius,
+      denoiseLuma: denoise.denoiseLuma,
+      denoiseColor: denoise.denoiseColor,
+      hsl: params.hsl,
+      curves: current.curves.copyWith(
+        master: params.curves.master,
+        red: params.curves.red,
+        green: params.curves.green,
+        blue: params.curves.blue,
+      ),
+      grain: current.grain.copyWith(amount: params.grain.amount),
+    );
+  }
 }
 
 /// 保存、改名用的名字行不行
@@ -170,8 +182,8 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
       try {
         final id = p.basenameWithoutExtension(file.path);
         final content = await file.readAsString();
-        final (params, _) = XmpImport.parse(content, AdjustmentParams.neutral);
-        presets.add(Preset(id: id, name: id, params: params));
+        final (params, corrections) = XmpImport.parsePreset(content);
+        presets.add(Preset(id: id, name: id, params: params, corrections: corrections));
       } catch (_) {}
     }
     presets.sort((a, b) {

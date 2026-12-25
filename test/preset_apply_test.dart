@@ -1,4 +1,4 @@
-// 应用预设：只改 .xmp 预设能表达的全局参数，其余编辑原样保留；
+// 应用预设：只改 .xmp 预设能表达的全局参数，其余编辑原样保留；预设没写的曝光、白平衡、锐化、降噪也保留；
 // 「原图」重置全部调色参数，只保留几何、局部调整、修饰笔画和超分设置
 //
 // 走真实调用路径：PresetNotifier.build 把内置 .xmp 释放到临时「文档目录」再解析，
@@ -55,6 +55,20 @@ const _presetKeys = {
   'hsl',
   'curves',
   'grain',
+};
+
+/// 对一张照片的修正：.xmp 里的字段 → 参数的键。一组里一个都没写，整组保留照片现在的
+const _corrections = [
+  {'Exposure2012': 'exposure'},
+  {'Temperature': 'temperature', 'Tint': 'tint'},
+  {'Sharpness': 'sharpenAmount', 'SharpenRadius': 'sharpenRadius'},
+  {'LuminanceSmoothing': 'denoiseLuma', 'ColorNoiseReduction': 'denoiseColor'},
+];
+
+/// 套用 [xmp]（不是 e4pix 存的）时保留照片现在的那些键
+Set<String> _keptBy(String xmp) => {
+  for (final group in _corrections)
+    if (!group.keys.any((field) => xmp.contains('crs:$field='))) ...group.values,
 };
 
 /// 自定义预设：每类映射字段都有（基础、HSL、曲线、颗粒）
@@ -230,11 +244,12 @@ void main() {
 
   /// 打开文档、应用预设，返回结果（文档和它的 v1 全局视图）和预设本身解析出的参数
   Future<(AdjustmentParams, AdjustmentParams, EditDocument)> applyPreset(
-    String id,
-  ) async {
+    String id, {
+    AdjustmentParams? on,
+  }) async {
     final presets = await container.read(presetNotifierProvider.future);
     final preset = presets.firstWhere((p) => p.id == id);
-    before = _docV2();
+    before = _docV2(on);
     await open(before);
     container.read(presetNotifierProvider.notifier).apply(id);
     final after = container.read(documentProvider).doc!;
@@ -302,14 +317,16 @@ void main() {
         expect(after.crop, _doc.crop);
       });
 
-      test('预设能表达的全局参数全部取预设的值（预设没写的回到中性值）', () async {
+      test('预设能表达的全局参数取预设的值（没写的回到中性值，没写的修正保留照片现在的）', () async {
         final (after, preset, _) = await applyPreset(id);
-        final a = after.toJson(), p = preset.toJson();
+        final kept = _keptBy(File('${docs.path}/presets/$id.xmp').readAsStringSync());
+        expect(kept, isNotEmpty);
+        final a = after.toJson(), p = preset.toJson(), d = _doc.toJson();
         final differ = [
           for (final k in _presetKeys)
             if (k != 'curves' &&
                 k != 'grain' &&
-                jsonEncode(a[k]) != jsonEncode(p[k]))
+                jsonEncode(a[k]) != jsonEncode(kept.contains(k) ? d[k] : p[k]))
               k,
         ];
         expect(differ, isEmpty);
@@ -322,6 +339,90 @@ void main() {
       });
     });
   }
+
+  group('预设没写的修正：', () {
+    /// 调好了曝光、白平衡、锐化、降噪的照片
+    final corrected = AdjustmentParams.neutral.copyWith(
+      exposure: 1,
+      temperature: 6500,
+      tint: 8,
+      contrast: 30,
+      sharpenAmount: 40,
+      sharpenRadius: 1.5,
+      denoiseColor: 25,
+    );
+    const curve =
+        '<crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 20</rdf:li><rdf:li>255, 235</rdf:li></rdf:Seq></crs:ToneCurvePV2012>';
+
+    String xmp(String attributes, {String body = '', String tk = ''}) =>
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"$tk>'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" $attributes>$body</rdf:Description>'
+        '</rdf:RDF></x:xmpmeta>';
+
+    Future<AdjustmentParams> applyXmp(String content) async {
+      File('${docs.path}/presets/Mine.xmp').writeAsStringSync(content);
+      return (await applyPreset('Mine', on: corrected)).$1;
+    }
+
+    List<num> corrections(AdjustmentParams p) =>
+        [p.exposure, p.temperature, p.tint, p.sharpenAmount, p.sharpenRadius, p.denoiseLuma, p.denoiseColor];
+
+    test('只有曲线的：四组都保留，别的没写的回到中性值，撤销一次回到套之前', () async {
+      final after = await applyXmp(xmp('', body: curve));
+      expect(after.curves.master.points.first.y, closeTo(20 / 255, 1e-9));
+      expect(corrections(after), corrections(corrected));
+      expect(after.contrast, 0);
+
+      container.read(documentProvider.notifier).undo();
+      expect(container.read(documentProvider).doc!.develop, before.develop);
+    });
+
+    test('写了一个，整组照预设的，没写的那个是默认的', () async {
+      expect(corrections(await applyXmp(xmp('crs:Exposure2012="-0.50"'))), [-0.5, 6500, 8, 40, 1.5, 0, 25]);
+    });
+
+    test('只写了色调', () async {
+      expect(corrections(await applyXmp(xmp('crs:Tint="-5"'))), [1, 5500, -5, 40, 1.5, 0, 25]);
+    });
+
+    test('只写了锐化的数量', () async {
+      expect(corrections(await applyXmp(xmp('crs:Sharpness="30"'))), [1, 6500, 8, 20, 1, 0, 25]);
+    });
+
+    test('只写了明度降噪', () async {
+      expect(corrections(await applyXmp(xmp('crs:LuminanceSmoothing="10"'))), [1, 6500, 8, 40, 1.5, 10, 0]);
+    });
+
+    for (final (name, content) in [
+      ('现在的写法', xmp('crs:Contrast2012="+10.00"', tk: ' x:xmptk="e4pix 2"')),
+      (
+        '2.10.1 的写法',
+        '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n${xmp('crs:Contrast2012="+10.00"')}\n<?xpacket end="w"?>\n',
+      ),
+    ]) {
+      test('e4pix 自己存的，值是 0 的没有写进去：套上去带回 0（$name）', () async {
+        final after = await applyXmp(content);
+        expect(after.contrast, 10);
+        expect(corrections(after), corrections(AdjustmentParams.neutral));
+      });
+    }
+
+    test('存成预设再套到别的照片上：存的时候是什么样就是什么样', () async {
+      await container.read(presetNotifierProvider.future);
+      await container
+          .read(presetNotifierProvider.notifier)
+          .saveCurrentAs('Saved', params: AdjustmentParams.neutral.copyWith(contrast: 10));
+      final (after, _, _) = await applyPreset('Saved', on: corrected);
+      expect(after.contrast, 10);
+      expect(corrections(after), corrections(AdjustmentParams.neutral));
+    });
+
+    test('「原图」照旧全部重置', () async {
+      final (after, _, _) = await applyPreset('origin', on: corrected);
+      expect(corrections(after), corrections(AdjustmentParams.neutral));
+    });
+  });
 
   test('保存预设 → 重新打开 → 再套用：黑色不变', () async {
     await container.read(presetNotifierProvider.future);
@@ -390,10 +491,13 @@ void main() {
     // 预设没写的映射字段回到中性值，不和文档原来的值叠加
     expect(after.highlights, 0);
     expect(after.hsl.sats[0], 0);
+    // 白平衡写了色温，没写的色调也是中性值；锐化一个都没写，保留照片现在的
+    expect(after.tint, 0);
+    expect(after.sharpenAmount, _doc.sharpenAmount);
 
     final (triX, _, _) = await applyPreset('Kodak Tri-X 400');
     expect(triX.grain.amount, greaterThan(0));
-    expect(triX.temperature, AdjustmentParams.neutral.temperature);
+    expect(triX.temperature, _doc.temperature);
   });
 }
 

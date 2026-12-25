@@ -6,6 +6,21 @@ import '../../core/models/hsl_bands.dart';
 import '../../core/models/rgb_curves.dart';
 import '../../core/models/tone_curve.dart';
 
+/// 对这一张照片的修正，不是预设的样子。一组里写了一个字段，整组就算写了
+enum PhotoCorrection {
+  /// 曝光
+  exposure,
+
+  /// 色温、色调
+  whiteBalance,
+
+  /// 锐化的数量、半径
+  sharpen,
+
+  /// 明度、颜色降噪
+  denoise,
+}
+
 /// XMP（Adobe Camera Raw / Lightroom 边车）导入
 ///
 /// 解析 crs: 命名空间下的编辑参数，映射到 [AdjustmentParams]
@@ -29,6 +44,21 @@ class XmpImport {
     String xmpContent,
     AdjustmentParams base,
   ) {
+    final (params, hit, _) = _parse(xmpContent, base);
+    return (params, hit);
+  }
+
+  /// 把 XMP 当预设读：没写的字段是中性值，另外给出写了哪几组修正。
+  /// e4pix 自己存的四组都算写了：值是 0 的字段它不写，存的时候是什么样，套上去就该是什么样
+  static (AdjustmentParams, Set<PhotoCorrection>) parsePreset(String xmpContent) {
+    final (params, _, written) = _parse(xmpContent, AdjustmentParams.neutral);
+    return (params, written);
+  }
+
+  static (AdjustmentParams, List<String>, Set<PhotoCorrection>) _parse(
+    String xmpContent,
+    AdjustmentParams base,
+  ) {
     final cleaned = _sanitizeXmp(xmpContent);
     final XmlDocument doc;
     try {
@@ -43,6 +73,7 @@ class XmpImport {
     }
 
     final hit = <String>[];
+    final written = {if (_isOwnExport(xmpContent, doc)) ...PhotoCorrection.values};
     var p = base;
 
     // 曝光 Exposure2012（EV，-5..+5）
@@ -50,6 +81,7 @@ class XmpImport {
     if (exposure != null) {
       p = p.copyWith(exposure: exposure.clamp(-5.0, 5.0));
       hit.add(tr('exposure'));
+      written.add(PhotoCorrection.exposure);
     }
 
     // 对比度 Contrast2012（-100..100）
@@ -93,6 +125,7 @@ class XmpImport {
     if (temp != null && temp >= 1000 && temp <= 50000) {
       p = p.copyWith(temperature: temp.round().clamp(2000, 12000));
       hit.add(tr('whiteBalance'));
+      written.add(PhotoCorrection.whiteBalance);
     }
 
     // 色调 Tint
@@ -100,6 +133,7 @@ class XmpImport {
     if (tint != null) {
       p = p.copyWith(tint: tint.clamp(-100.0, 100.0));
       hit.add(tr('tint'));
+      written.add(PhotoCorrection.whiteBalance);
     }
 
     // 饱和度 Saturation
@@ -123,6 +157,7 @@ class XmpImport {
         sharpenAmount: (sharpness / 150.0 * 100.0).clamp(0.0, 100.0),
       );
       hit.add(tr('sharpenAmount'));
+      written.add(PhotoCorrection.sharpen);
     }
 
     // 锐化半径 SharpenRadius（Adobe 0.5..3.0，与 e4pix 一致）
@@ -130,6 +165,7 @@ class XmpImport {
     if (sharpenRadius != null) {
       p = p.copyWith(sharpenRadius: sharpenRadius.clamp(0.5, 3.0));
       hit.add(tr('sharpenRadius'));
+      written.add(PhotoCorrection.sharpen);
     }
 
     // 明度降噪 LuminanceSmoothing（0..100）
@@ -137,6 +173,7 @@ class XmpImport {
     if (lumaNr != null) {
       p = p.copyWith(denoiseLuma: lumaNr.clamp(0.0, 100.0));
       hit.add(tr('denoiseLuma'));
+      written.add(PhotoCorrection.denoise);
     }
 
     // 颜色降噪 ColorNoiseReduction（0..100）
@@ -144,6 +181,7 @@ class XmpImport {
     if (colorNr != null) {
       p = p.copyWith(denoiseColor: colorNr.clamp(0.0, 100.0));
       hit.add(tr('denoiseColor'));
+      written.add(PhotoCorrection.denoise);
     }
 
     final hues = List<double>.from(base.hsl.hues);
@@ -193,7 +231,7 @@ class XmpImport {
       hit.add(tr('grain'));
     }
 
-    return (p, hit);
+    return (p, hit, written);
   }
 
   /// 提取所有 crs: 命名空间字段，返回 {字段名(去前缀): 字符串值}
@@ -232,6 +270,13 @@ class XmpImport {
     if (raw == null) return null;
     return double.tryParse(raw.replaceAll('+', '').trim());
   }
+
+  /// e4pix 存的（现在的带着工具名，旧的见 [_isLegacyExport]）
+  static bool _isOwnExport(String content, XmlDocument doc) =>
+      doc.descendantElements.any(
+        (node) => node.name.qualified == 'x:xmpmeta' && (node.getAttribute('x:xmptk') ?? '').startsWith('e4pix '),
+      ) ||
+      _isLegacyExport(content, doc);
 
   /// e4pix 2.10.1 和更早的版本写的：那时黑色的方向和 Lightroom 相反，数值原样写了进去。
   /// 它们总带着这一行 xpacket，不写工具名、`rdf:about` 和曲线
