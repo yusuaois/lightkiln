@@ -1,0 +1,39 @@
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <!-- Values chosen for e4pix from public descriptions of the look; not derived from another preset or lookup table. -->
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+      crs:Contrast2012="+8"
+      crs:Saturation="+8"
+      crs:Vibrance="+5"
+      crs:HueAdjustmentGreen="-8"
+      crs:SaturationAdjustmentOrange="+3"
+      crs:SaturationAdjustmentYellow="+10"
+      crs:SaturationAdjustmentBlue="-5">
+      <crs:ToneCurvePV2012Red>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>64, 66</rdf:li>
+          <rdf:li>128, 132</rdf:li>
+          <rdf:li>192, 196</rdf:li>
+          <rdf:li>255, 255</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Red>
+      <crs:ToneCurvePV2012Green>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>128, 129</rdf:li>
+          <rdf:li>255, 255</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Green>
+      <crs:ToneCurvePV2012Blue>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>64, 62</rdf:li>
+          <rdf:li>128, 124</rdf:li>
+          <rdf:li>192, 188</rdf:li>
+          <rdf:li>255, 252</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Blue>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>

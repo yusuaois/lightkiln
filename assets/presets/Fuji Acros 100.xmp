@@ -1,0 +1,31 @@
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <!-- Fitted to "Fuji Neopan Acros 100.png" from the RawTherapee Film Simulation Collection (version 2015-09-20) by Pat David, Pavlov Dmitry and Michael Ezra, CC BY-SA 4.0. This preset is distributed under CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/ -->
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+      crs:Saturation="-100"
+      crs:LuminanceAdjustmentRed="-4"
+      crs:LuminanceAdjustmentOrange="-2"
+      crs:LuminanceAdjustmentGreen="+7"
+      crs:LuminanceAdjustmentAqua="+5"
+      crs:LuminanceAdjustmentBlue="+2"
+      crs:LuminanceAdjustmentPurple="-4"
+      crs:LuminanceAdjustmentMagenta="-2">
+      <crs:ToneCurvePV2012>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>16, 10</rdf:li>
+          <rdf:li>32, 21</rdf:li>
+          <rdf:li>48, 33</rdf:li>
+          <rdf:li>64, 45</rdf:li>
+          <rdf:li>96, 79</rdf:li>
+          <rdf:li>128, 114</rdf:li>
+          <rdf:li>160, 148</rdf:li>
+          <rdf:li>192, 182</rdf:li>
+          <rdf:li>224, 214</rdf:li>
+          <rdf:li>240, 231</rdf:li>
+          <rdf:li>255, 254</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>

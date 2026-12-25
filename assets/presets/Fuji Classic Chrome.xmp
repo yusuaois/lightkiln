@@ -1,17 +1,39 @@
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <!-- Values chosen for e4pix from the public description of the look (muted colour, hard shadow tone, suppressed magenta, cool shadows); not derived from another preset or lookup table. -->
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
     <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
-      crs:Exposure2012="+0.40"
-      crs:Contrast2012="+22"
-      crs:Highlights2012="-20"
-      crs:Shadows2012="+15"
+      crs:Contrast2012="+12"
+      crs:Highlights2012="-8"
+      crs:Shadows2012="-12"
       crs:Whites2012="+8"
-      crs:Blacks2012="-8"
-      crs:Temperature="5900"
-      crs:Tint="+5"
-      crs:Saturation="+12"
-      crs:Vibrance="+12"
-      crs:Sharpness="17"
-    />
+      crs:Saturation="-20"
+      crs:HueAdjustmentRed="+6"
+      crs:HueAdjustmentBlue="-14"
+      crs:SaturationAdjustmentRed="-10"
+      crs:SaturationAdjustmentGreen="-15"
+      crs:SaturationAdjustmentAqua="-10"
+      crs:SaturationAdjustmentBlue="-10"
+      crs:SaturationAdjustmentPurple="-20"
+      crs:SaturationAdjustmentMagenta="-35"
+      crs:LuminanceAdjustmentBlue="-12">
+      <crs:ToneCurvePV2012Red>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>32, 30</rdf:li>
+          <rdf:li>64, 63</rdf:li>
+          <rdf:li>128, 128</rdf:li>
+          <rdf:li>255, 255</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Red>
+      <crs:ToneCurvePV2012Blue>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>32, 35</rdf:li>
+          <rdf:li>64, 66</rdf:li>
+          <rdf:li>128, 128</rdf:li>
+          <rdf:li>255, 255</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Blue>
+    </rdf:Description>
   </rdf:RDF>
 </x:xmpmeta>

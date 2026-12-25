@@ -40,6 +40,26 @@ String _xmp(String exposure) =>
 </x:xmpmeta>
 ''';
 
+/// 2.10.1 自带的 Kodak Portra 400
+const _oldPortra = '''
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+      crs:Exposure2012="+0.35"
+      crs:Contrast2012="+4"
+      crs:Highlights2012="-15"
+      crs:Shadows2012="+8"
+      crs:Whites2012="+4"
+      crs:Blacks2012="-8"
+      crs:Temperature="6200"
+      crs:Tint="+8"
+      crs:Saturation="-8"
+      crs:Vibrance="+12"
+      crs:Sharpness="14"
+    />
+  </rdf:RDF>
+</x:xmpmeta>''';
+
 String _sha(String content) => sha256.convert(utf8.encode(content.replaceAll('\r\n', '\n'))).toString();
 
 /// 让产品代码在假时钟里启动的文件读写往前走，直到 [done]，再把界面动画走完
@@ -303,6 +323,54 @@ void main() {
       });
     });
 
+    group('从 2.10.1 升上来：', () {
+      const name = 'Kodak Portra 400';
+      const prefs = {'sidecar_enabled': false, 'assets_init_version_presets': '2.10.1'};
+      setUp(() => SharedPreferences.setMockInitialValues(prefs));
+
+      for (final (ending, content) in [('LF', _oldPortra), ('CRLF', _oldPortra.replaceAll('\n', '\r\n'))]) {
+        test('没改过的自带预设换成新的（$ending）', () async {
+          write(name, content);
+          await launch('B');
+          expect(read(name), (await shipped())[name]);
+          expect(read(name), isNot(contains('crs:Sharpness')));
+        });
+      }
+
+      test('改过一个数的不动', () async {
+        final changed = _oldPortra.replaceFirst(RegExp('crs:Contrast2012="[^"]*"'), 'crs:Contrast2012="+1"');
+        expect(changed, isNot(_oldPortra));
+        write(name, changed);
+        await launch('B');
+        expect(read(name), changed);
+      });
+
+      test('删掉过的不放回来，新加的照放', () async {
+        SharedPreferences.setMockInitialValues({...prefs, 'e4pix_deleted_presets': jsonEncode([name, 'Fuji Eterna'])});
+        await launch('B');
+        expect(names(), isNot(contains(name)));
+        expect(names(), isNot(contains('Fuji Eterna')));
+        expect(names(), contains('Fuji Provia 100F'));
+      });
+
+      test('已经有同名文件的新预设不盖', () async {
+        write('Fuji Eterna', _xmp('+0.30'));
+        await launch('B');
+        expect(read('Fuji Eterna'), _xmp('+0.30'));
+      });
+
+      test('已经有记录时只看记录', () async {
+        SharedPreferences.setMockInitialValues({
+          ...prefs,
+          _versionKey: 'A',
+          _hashesKey: jsonEncode({'$name.xmp': _sha('something else')}),
+        });
+        write(name, _oldPortra);
+        await launch('B');
+        expect(read(name), _oldPortra);
+      });
+    });
+
     test('自带清单里去掉了的：没人改过的删掉，改过的留着，从此是用户的', () async {
       SharedPreferences.setMockInitialValues({
         _versionKey: 'A',
@@ -319,6 +387,26 @@ void main() {
       await launch('C');
       expect(read('Gone Changed'), _xmp('1'));
     });
+  });
+
+  test('打包的预设：每个字段都认得，名字放得下，不写曝光、白平衡、锐化、降噪', () async {
+    final builtin = await shipped();
+    expect(builtin, hasLength(22));
+    for (final MapEntry(key: name, value: xmp) in builtin.entries) {
+      expect(name.length, lessThanOrEqualTo(21), reason: name);
+      final (params, corrections) = XmpImport.parsePreset(xmp);
+      expect(corrections, isEmpty, reason: name);
+      // 去掉一个字段，读出来的就不一样：没有写了又没人认得的
+      final fields = [
+        ...RegExp(r'crs:\w+="[^"]*"').allMatches(xmp),
+        ...RegExp(r'<crs:(\w+)>.*?</crs:\1>', dotAll: true).allMatches(xmp),
+      ];
+      expect(fields, isNotEmpty, reason: name);
+      for (final field in fields) {
+        final (without, _) = XmpImport.parsePreset(xmp.replaceRange(field.start, field.end, ''));
+        expect(jsonEncode(without.toJson()), isNot(jsonEncode(params.toJson())), reason: '$name：${field[0]}');
+      }
+    }
   });
 
   group('次序：', () {

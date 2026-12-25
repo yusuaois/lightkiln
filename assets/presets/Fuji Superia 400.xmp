@@ -1,0 +1,79 @@
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <!-- Fitted to "Fuji Superia 400 2.png" from the RawTherapee Film Simulation Collection (version 2015-09-20) by Pat David, Pavlov Dmitry and Michael Ezra, CC BY-SA 4.0. This preset is distributed under CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/ -->
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+      crs:Saturation="-4"
+      crs:Vibrance="-17"
+      crs:HueAdjustmentRed="+19"
+      crs:HueAdjustmentOrange="-8"
+      crs:HueAdjustmentYellow="+17"
+      crs:HueAdjustmentGreen="+33"
+      crs:HueAdjustmentAqua="+2"
+      crs:HueAdjustmentBlue="+34"
+      crs:HueAdjustmentPurple="+18"
+      crs:HueAdjustmentMagenta="+20"
+      crs:SaturationAdjustmentRed="+5"
+      crs:SaturationAdjustmentOrange="+28"
+      crs:SaturationAdjustmentYellow="-16"
+      crs:SaturationAdjustmentGreen="-35"
+      crs:SaturationAdjustmentAqua="-8"
+      crs:SaturationAdjustmentBlue="-11"
+      crs:SaturationAdjustmentPurple="-15"
+      crs:SaturationAdjustmentMagenta="-9"
+      crs:LuminanceAdjustmentRed="-6"
+      crs:LuminanceAdjustmentOrange="-5"
+      crs:LuminanceAdjustmentYellow="+8"
+      crs:LuminanceAdjustmentBlue="-3"
+      crs:LuminanceAdjustmentPurple="+7"
+      crs:LuminanceAdjustmentMagenta="+8">
+      <crs:ToneCurvePV2012Red>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>16, 1</rdf:li>
+          <rdf:li>32, 10</rdf:li>
+          <rdf:li>48, 28</rdf:li>
+          <rdf:li>64, 51</rdf:li>
+          <rdf:li>96, 109</rdf:li>
+          <rdf:li>128, 154</rdf:li>
+          <rdf:li>160, 190</rdf:li>
+          <rdf:li>192, 217</rdf:li>
+          <rdf:li>224, 237</rdf:li>
+          <rdf:li>240, 244</rdf:li>
+          <rdf:li>255, 250</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Red>
+      <crs:ToneCurvePV2012Green>
+        <rdf:Seq>
+          <rdf:li>0, 11</rdf:li>
+          <rdf:li>16, 17</rdf:li>
+          <rdf:li>32, 28</rdf:li>
+          <rdf:li>48, 42</rdf:li>
+          <rdf:li>64, 62</rdf:li>
+          <rdf:li>96, 116</rdf:li>
+          <rdf:li>128, 156</rdf:li>
+          <rdf:li>160, 187</rdf:li>
+          <rdf:li>192, 213</rdf:li>
+          <rdf:li>224, 234</rdf:li>
+          <rdf:li>240, 243</rdf:li>
+          <rdf:li>255, 250</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Green>
+      <crs:ToneCurvePV2012Blue>
+        <rdf:Seq>
+          <rdf:li>0, 9</rdf:li>
+          <rdf:li>16, 14</rdf:li>
+          <rdf:li>32, 23</rdf:li>
+          <rdf:li>48, 36</rdf:li>
+          <rdf:li>64, 55</rdf:li>
+          <rdf:li>96, 112</rdf:li>
+          <rdf:li>128, 154</rdf:li>
+          <rdf:li>160, 186</rdf:li>
+          <rdf:li>192, 212</rdf:li>
+          <rdf:li>224, 234</rdf:li>
+          <rdf:li>240, 242</rdf:li>
+          <rdf:li>255, 250</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Blue>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>

@@ -1,0 +1,81 @@
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <!-- Fitted to "Kodak Kodachrome 64.png" from the RawTherapee Film Simulation Collection (version 2015-09-20) by Pat David, Pavlov Dmitry and Michael Ezra, CC BY-SA 4.0. This preset is distributed under CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/ -->
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+      crs:Saturation="-18"
+      crs:Vibrance="-38"
+      crs:HueAdjustmentRed="+15"
+      crs:HueAdjustmentOrange="-9"
+      crs:HueAdjustmentYellow="-6"
+      crs:HueAdjustmentGreen="+25"
+      crs:HueAdjustmentAqua="+14"
+      crs:HueAdjustmentBlue="-6"
+      crs:HueAdjustmentPurple="+4"
+      crs:HueAdjustmentMagenta="+43"
+      crs:SaturationAdjustmentRed="+39"
+      crs:SaturationAdjustmentOrange="+25"
+      crs:SaturationAdjustmentYellow="-2"
+      crs:SaturationAdjustmentGreen="-6"
+      crs:SaturationAdjustmentAqua="+4"
+      crs:SaturationAdjustmentBlue="+16"
+      crs:SaturationAdjustmentPurple="+2"
+      crs:SaturationAdjustmentMagenta="+18"
+      crs:LuminanceAdjustmentRed="+5"
+      crs:LuminanceAdjustmentOrange="+12"
+      crs:LuminanceAdjustmentYellow="+12"
+      crs:LuminanceAdjustmentGreen="+8"
+      crs:LuminanceAdjustmentAqua="+4"
+      crs:LuminanceAdjustmentBlue="-5"
+      crs:LuminanceAdjustmentPurple="-7"
+      crs:LuminanceAdjustmentMagenta="-2">
+      <crs:ToneCurvePV2012Red>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>16, 6</rdf:li>
+          <rdf:li>32, 19</rdf:li>
+          <rdf:li>48, 35</rdf:li>
+          <rdf:li>64, 57</rdf:li>
+          <rdf:li>96, 109</rdf:li>
+          <rdf:li>128, 145</rdf:li>
+          <rdf:li>160, 176</rdf:li>
+          <rdf:li>192, 206</rdf:li>
+          <rdf:li>224, 235</rdf:li>
+          <rdf:li>240, 252</rdf:li>
+          <rdf:li>255, 255</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Red>
+      <crs:ToneCurvePV2012Green>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>16, 6</rdf:li>
+          <rdf:li>32, 17</rdf:li>
+          <rdf:li>48, 31</rdf:li>
+          <rdf:li>64, 49</rdf:li>
+          <rdf:li>96, 100</rdf:li>
+          <rdf:li>128, 135</rdf:li>
+          <rdf:li>160, 165</rdf:li>
+          <rdf:li>192, 194</rdf:li>
+          <rdf:li>224, 222</rdf:li>
+          <rdf:li>240, 235</rdf:li>
+          <rdf:li>255, 254</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Green>
+      <crs:ToneCurvePV2012Blue>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>16, 8</rdf:li>
+          <rdf:li>32, 19</rdf:li>
+          <rdf:li>48, 37</rdf:li>
+          <rdf:li>64, 59</rdf:li>
+          <rdf:li>96, 113</rdf:li>
+          <rdf:li>128, 149</rdf:li>
+          <rdf:li>160, 180</rdf:li>
+          <rdf:li>192, 211</rdf:li>
+          <rdf:li>224, 240</rdf:li>
+          <rdf:li>240, 250</rdf:li>
+          <rdf:li>255, 254</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012Blue>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>

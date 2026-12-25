@@ -1,16 +1,33 @@
 <x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <!-- Fitted to "Kodak TRI-X 400 2.png" from the RawTherapee Film Simulation Collection (version 2015-09-20) by Pat David, Pavlov Dmitry and Michael Ezra, CC BY-SA 4.0. This preset is distributed under CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/ -->
   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
     <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
-      crs:Exposure2012="+0.40"
-      crs:Contrast2012="+34"
-      crs:Highlights2012="+14"
-      crs:Shadows2012="-7"
-      crs:Whites2012="+12"
-      crs:Blacks2012="-23"
       crs:Saturation="-100"
-      crs:Vibrance="-50"
-      crs:Sharpness="27"
       crs:GrainAmount="25"
-    />
+      crs:LuminanceAdjustmentRed="+4"
+      crs:LuminanceAdjustmentOrange="+9"
+      crs:LuminanceAdjustmentYellow="-10"
+      crs:LuminanceAdjustmentGreen="-5"
+      crs:LuminanceAdjustmentAqua="+5"
+      crs:LuminanceAdjustmentBlue="+30"
+      crs:LuminanceAdjustmentPurple="+39"
+      crs:LuminanceAdjustmentMagenta="+31">
+      <crs:ToneCurvePV2012>
+        <rdf:Seq>
+          <rdf:li>0, 11</rdf:li>
+          <rdf:li>16, 17</rdf:li>
+          <rdf:li>32, 28</rdf:li>
+          <rdf:li>48, 43</rdf:li>
+          <rdf:li>64, 60</rdf:li>
+          <rdf:li>96, 103</rdf:li>
+          <rdf:li>128, 148</rdf:li>
+          <rdf:li>160, 187</rdf:li>
+          <rdf:li>192, 220</rdf:li>
+          <rdf:li>224, 244</rdf:li>
+          <rdf:li>240, 250</rdf:li>
+          <rdf:li>255, 253</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012>
+    </rdf:Description>
   </rdf:RDF>
 </x:xmpmeta>

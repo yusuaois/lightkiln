@@ -1,0 +1,33 @@
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+  <!-- Fitted to "Kodak T-Max 400.png" from the RawTherapee Film Simulation Collection (version 2015-09-20) by Pat David, Pavlov Dmitry and Michael Ezra, CC BY-SA 4.0. This preset is distributed under CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/ -->
+  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+      crs:Saturation="-100"
+      crs:GrainAmount="10"
+      crs:LuminanceAdjustmentRed="-28"
+      crs:LuminanceAdjustmentOrange="-20"
+      crs:LuminanceAdjustmentYellow="-7"
+      crs:LuminanceAdjustmentGreen="+4"
+      crs:LuminanceAdjustmentAqua="+10"
+      crs:LuminanceAdjustmentBlue="+22"
+      crs:LuminanceAdjustmentPurple="+6"
+      crs:LuminanceAdjustmentMagenta="-8">
+      <crs:ToneCurvePV2012>
+        <rdf:Seq>
+          <rdf:li>0, 0</rdf:li>
+          <rdf:li>16, 5</rdf:li>
+          <rdf:li>32, 17</rdf:li>
+          <rdf:li>48, 32</rdf:li>
+          <rdf:li>64, 49</rdf:li>
+          <rdf:li>96, 91</rdf:li>
+          <rdf:li>128, 132</rdf:li>
+          <rdf:li>160, 170</rdf:li>
+          <rdf:li>192, 203</rdf:li>
+          <rdf:li>224, 231</rdf:li>
+          <rdf:li>240, 243</rdf:li>
+          <rdf:li>255, 255</rdf:li>
+        </rdf:Seq>
+      </crs:ToneCurvePV2012>
+    </rdf:Description>
+  </rdf:RDF>
+</x:xmpmeta>
