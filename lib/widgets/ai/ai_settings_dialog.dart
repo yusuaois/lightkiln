@@ -1,17 +1,19 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../services/ai/ai_providers.dart';
 import '../../services/ai/ai_settings.dart';
+import '../../state/providers.dart';
 
-class AISettingsDialog extends StatefulWidget {
+class AISettingsDialog extends ConsumerStatefulWidget {
   const AISettingsDialog({super.key});
   @override
-  State<AISettingsDialog> createState() => _AISettingsDialogState();
+  ConsumerState<AISettingsDialog> createState() => _AISettingsDialogState();
 }
 
-class _AISettingsDialogState extends State<AISettingsDialog> {
+class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
   final _keyController = TextEditingController();
   final _endpointController = TextEditingController();
   final _customModelController = TextEditingController();
@@ -107,9 +109,10 @@ class _AISettingsDialogState extends State<AISettingsDialog> {
   }
 
   Future<void> _save() async {
+    final auto = ref.read(aiAutoNotifierProvider.notifier);
     await AISettings.setProvider(_presetId);
     await _saveCurrentPreset();
-    await AISettings.setAutoAI(_autoAI);
+    await auto.setEnabled(_autoAI);
     if (mounted) Navigator.pop(context, true);
   }
 

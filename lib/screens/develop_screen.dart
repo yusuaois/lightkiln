@@ -275,15 +275,10 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   }
 
   // AI Suggestion (manual + auto)
-  Future<void> _showAISettings() async {
-    await showDialog<bool>(
-      context: context,
-      builder: (_) => const AISettingsDialog(),
-    );
-    if (!mounted) return;
-    final auto = await AISettings.getAutoAI();
-    ref.read(aiAutoNotifierProvider.notifier).setEnabled(auto);
-  }
+  Future<void> _showAISettings() => showDialog<bool>(
+    context: context,
+    builder: (_) => const AISettingsDialog(),
+  );
 
   Future<void> _showAISuggestion() async {
     final hasKey = (await AISettings.getApiKey())?.isNotEmpty ?? false;
