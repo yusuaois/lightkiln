@@ -225,9 +225,11 @@ vec3 applyHsl8(vec3 rgb) {
     else              { iA = 7; iB = 0; t = (h - HC7) / (1.0  - HC7); }
 
     // 相邻两段权重 (1-t)、t；三项都乘以饱和度权重 satW：灰色（s = 0）的色相没有意义（rgb2hsl 返回 0，
-    // 落在红–橙段），低饱和像素的色相是噪声。s ≤ 0.02 时不调整，s ≥ 0.20 时全量（shader 审计 E1；
-    // 以前明度一项是加法、不看饱和度，红色明度 −100 把所有灰、白、黑压暗 0.3）
-    float satW = smoothstep(0.02, 0.20, hsl.y);
+    // 落在红–橙段），低饱和像素的色相是噪声。s ≤ 0.02 时不调整，s ≥ 0.20 时全量。
+    // 再乘一个按彩度（最大通道减最小通道）的权重：s 在接近白、接近黑时会冲到 1，差一两级就拿到全部调整，
+    // 浅色天空会出斑、暗部会冒彩点。彩度不小于 0.12（约 31 级）的像素这一项是 1，结果不变
+    float chroma = max(max(rgb.r, rgb.g), rgb.b) - min(min(rgb.r, rgb.g), rgb.b);
+    float satW = smoothstep(0.02, 0.20, hsl.y) * smoothstep(0.0, 0.12, chroma);
     float hAdj = satW * mix(pickBand(uHueROYG, uHueCBPM, iA),
                             pickBand(uHueROYG, uHueCBPM, iB), t);
     float sAdj = satW * mix(pickBand(uSatROYG, uSatCBPM, iA),

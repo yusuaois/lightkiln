@@ -1,8 +1,7 @@
-// HSL 三项调整都乘以饱和度权重 w = smoothstep(0.02, 0.20, s)（shader 审计 E1）
-//
-// 以前明度一项是加法、不看饱和度：灰色的色相是 0（落在红–橙段），红色明度 −100 把所有灰、白、黑压暗
-// 0.3；低饱和像素的色相是噪声，明度随色相跳。现在 HSL 饱和度 s ≤ 0.02 的像素三项都不动，
-// s ≥ 0.20 的像素与以前相同。
+// HSL 三项调整都乘以权重 smoothstep(0.02, 0.20, s) · smoothstep(0, 0.12, 彩度)：
+// - 按饱和度 s：灰色的色相没有意义，低饱和像素的色相是噪声，s ≤ 0.02 的像素三项都不动
+// - 按彩度（最大通道减最小通道）：s 在接近白、接近黑时会冲到 1，差一两级就拿到全部调整，相邻的像素会断开
+// s ≥ 0.20、彩度 ≥ 0.12 的像素拿到全部调整。
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -20,10 +19,10 @@ import '../../helpers/image_metrics.dart';
 import '../../helpers/m2_helpers.dart';
 import '../../helpers/render_helpers.dart';
 
-const _w = 256, _h = 4;
+const _w = 256, _h = 6;
 
 /// 第 0 行：灰阶 0..255；第 1 行：饱和度 1 % 的暖灰（s ≈ 0.01，在权重 0 区）；
-/// 第 2 行：纯红 → 暗红；第 3 行：饱和度 50 % 的红
+/// 第 2 行：纯红 → 暗红；第 3 行：饱和度 50 % 的红；第 4 行：白 → 很淡的蓝；第 5 行：黑 → 很深的蓝
 Uint8List _pixels() {
   final px = Uint8List(_w * _h * 4);
   for (var x = 0; x < _w; x++) {
@@ -40,6 +39,8 @@ Uint8List _pixels() {
     put(1, v + 1, v, v);
     put(2, 64 + x * 191 ~/ 255, 0, 0);
     put(3, 128 + x ~/ 4, 64 + x ~/ 8, 64 + x ~/ 8);
+    put(4, 255 - 48 * x ~/ 255, 255 - 24 * x ~/ 255, 255);
+    put(5, 24 * x ~/ 255, 24 * x ~/ 255, 48 * x ~/ 255);
   }
   return px;
 }
@@ -119,5 +120,33 @@ void main() {
     }
     expect(darker, _w, reason: '纯红一行全部明显变暗');
     expect(brighter, _w, reason: '纯红一行全部明显变亮');
+  });
+
+  /// 第 [y] 行相邻两个像素的三个通道里差得最多的
+  int largestStep(Rgba8 a, int y) {
+    var m = 0;
+    for (var x = 1; x < _w; x++) {
+      for (var c = 0; c < 3; c++) {
+        final i = (y * _w + x) * 4 + c;
+        final d = (a.px[i] - a.px[i - 4]).abs();
+        if (d > m) m = d;
+      }
+    }
+    return m;
+  }
+
+  test('接近白、接近黑的地方，调整跟着彩度渐渐加上去（蓝色明度）', () async {
+    for (final (y, lum) in [(4, -60.0), (4, -100.0), (5, 60.0), (5, 100.0)]) {
+      final out = await render(HslBands.neutral.setLum(5, lum));
+      expect(largestStep(out, y), lessThanOrEqualTo(10), reason: '${y == 4 ? '白 → 淡蓝' : '黑 → 深蓝'}，蓝色明度 $lum');
+    }
+  });
+
+  test('很淡、但彩度够的颜色照常调（淡蓝，蓝色明度 −60）', () async {
+    final out = await render(HslBands.neutral.setLum(5, -60));
+    const i = (4 * _w + _w - 1) * 4;
+    for (final (c, want) in [161, 208, 255].indexed) {
+      expect(out.px[i + c], closeTo(want, 1), reason: '通道 $c');
+    }
   });
 }
