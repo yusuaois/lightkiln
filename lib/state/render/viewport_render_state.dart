@@ -9,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
+import '../../core/geometry/raster_frame.dart' show pixelCenter;
 import '../../core/geometry/view_transform.dart';
 import '../../core/registry/retouch_tools.dart';
 import '../../render/gpu_warmup.dart';
@@ -18,6 +19,7 @@ import '../../render/graph/v2/doc_executor.dart';
 import '../../render/graph/v2/doc_graph.dart';
 import '../../render/graph/v2/doc_lod.dart';
 import '../../render/graph/v2/doc_purposes.dart';
+import '../../render/graph/v2/patch_average.dart';
 import '../../render/hi_res/hi_res_tiles.dart';
 import '../../render/tiles/tile_cache.dart';
 import '../../render/tiles/tile_id.dart';
@@ -878,6 +880,83 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _executorShaders = shaders;
     }
     return _executor!;
+  }
+
+  // ── 取样 ──
+
+  /// 取样的那一小块在屏幕上的边长（逻辑像素）
+  static const double sampleLogicalPixels = 3;
+
+  /// 取样的那一小块：以 L0 输出空间的点 [at] 为中心、边长 [l0Side]（L0 像素）的正方形里，输出 LOD [lod] 那一层上
+  /// 中心落在里面的像素；一个都没有时是这一点所在的那个像素。截在 [bounds] 里（点在外面时取最近的那个像素）
+  @visibleForTesting
+  static TileRect samplePatch(ui.Offset at, double l0Side, int lod, TileRect bounds) {
+    assert(!bounds.isEmpty);
+    final s = (1 << lod).toDouble();
+    (int, int) span(double c, int lo, int hi) {
+      // 像素 i 的中心在 pixelCenter(i)·s
+      final half = pixelCenter(0);
+      var a = ((c - l0Side / 2) / s - half).ceil(), b = ((c + l0Side / 2) / s - half).ceil();
+      if (b <= a) {
+        a = (c / s).floor();
+        b = a + 1;
+      }
+      a = a.clamp(lo, hi - 1);
+      return (a, b.clamp(a + 1, hi));
+    }
+
+    final (x0, x1) = span(at.dx, bounds.left, bounds.right);
+    final (y0, y1) = span(at.dy, bounds.top, bounds.bottom);
+    return TileRect(x0, y0, x1, y1);
+  }
+
+  /// 局部调整之前的画面（调色之后）上，L0 输出空间的点 [at] 周围一小块（[samplePatch]）的平均色，编码值 0–1。
+  ///
+  /// 和画面上看的是同一份：文档是 [debouncedDocumentProvider]；有 tile 时取看得见的那一层（拖滑块途中也取细的
+  /// 那一层），否则取基层。只画碰到的 tile；不带 `transient`：像素和画面上的一样，缓存里的用得上。
+  /// 没有源图、着色器、文档，或者渲染不成时回 null
+  Future<({double r, double g, double b})?> sampleDeveloped(ui.Offset at) async {
+    if (_disposed) return null;
+    final shaders = ref.read(shaderRegistryProvider).value;
+    final t = _target(coarse: false);
+    final doc = t?.doc ?? ref.read(debouncedDocumentProvider);
+    final src = t?.src ?? ref.read(previewSourceProvider);
+    if (shaders == null || doc == null || src == null) return null;
+    final lod = t?.lod ?? baseLodFor(doc, dragging: false);
+    final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.developedSample, lod);
+    if (layer.bounds.isEmpty) return null;
+    final display = ref.read(hiResDisplaySizeProvider);
+    final zoom = ref.read(zoomScaleProvider);
+    final side = display == null || display.width <= 0 || zoom <= 0
+        ? 0.0
+        : sampleLogicalPixels * doc.chain.outputSize.width / (display.width * zoom);
+    final patch = samplePatch(at, side, lod, layer.bounds);
+    final ticket = _scheduler.begin(RenderLane.visible);
+    try {
+      await ticket.turn();
+      if (_disposed) return null;
+      return await averageOverTiles(
+        _executorFor(shaders),
+        DocRenderRequest(
+          document: doc,
+          purpose: DocPurpose.developedSample,
+          source: CanonicalSource(src, doc.source),
+          outputLod: lod,
+          pause: ticket.pause,
+        ),
+        layer,
+        patch,
+      );
+    } on DocRenderCancelled {
+      return null;
+    } on DisposedImageException {
+      return null;
+    } catch (e) {
+      debugPrint('[ViewportRender] sample failed: $e');
+      return null;
+    } finally {
+      ticket.end(presents: false);
+    }
   }
 
   // ── 状态 ──

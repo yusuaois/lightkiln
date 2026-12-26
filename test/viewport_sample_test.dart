@@ -1,0 +1,235 @@
+// 在照片上取样：预览区读「局部调整之前的画面」上一小块的平均色（ViewportRenderNotifier.sampleDeveloped）。
+//
+// 取的是看得见的那一层：放大到有 tile 时是 tile 的那一层，适应窗口时是基层；拖滑块途中 tile 粗一层时也取细的
+// 那一层。途中换了照片、预览区没了：不抛错，图都释放。
+// 一小块的平均本身、取哪几个像素、缓存里用得上什么在 render/v2/developed_sample_test.dart。
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/render/graph/gpu_pacer.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/graph/v2/patch_average.dart';
+import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:e4pix/state/providers.dart';
+
+import 'helpers/doc_v2_samples.dart';
+import 'helpers/viewport_harness.dart';
+
+const int _w = 480, _h = 320;
+
+/// 显示尺寸：缩放 1 时画面占 120×80 个物理像素上下（基层 LOD 2 正好够），放大 2 倍要 LOD 1，4 倍要 LOD 0
+const _display = Size(40, 80 / 3);
+
+typedef _Rgb = ({double r, double g, double b});
+
+/// 等到 [ok] 为真；超时返回 false
+Future<bool> until(bool Function() ok, {int timeoutMs = 20000}) async {
+  final sw = Stopwatch()..start();
+  while (!ok()) {
+    if (sw.elapsedMilliseconds > timeoutMs) return false;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  return true;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late ui.Image image;
+  late EditDocument doc;
+
+  final coarseDefault = ViewportRenderNotifier.dragCoarserTiles;
+  final maxTileMsDefault = ViewportRenderNotifier.prefetchMaxTileMs;
+
+  setUpAll(() async {
+    image = await photoLikeSource(_w, _h, sensorNoise: 3);
+    doc = sampleDocs(_w, _h)['locals']!;
+    ViewportRenderNotifier.debugWarmup = false;
+  });
+  tearDownAll(() {
+    ViewportRenderNotifier.debugWarmup = true;
+    image.dispose();
+  });
+  setUp(() {
+    ViewportRenderNotifier.dragCoarserTiles = false;
+    ViewportRenderNotifier.prefetchMaxTileMs = double.infinity;
+    TileLayer.debugTileEdge = 64;
+    TileLayer.debugSingleTileMaxEdge = 96;
+    addTearDown(() {
+      ViewportRenderNotifier.dragCoarserTiles = coarseDefault;
+      ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
+      TileLayer.debugTileEdge = null;
+      TileLayer.debugSingleTileMaxEdge = null;
+    });
+  });
+
+  Future<ViewportHarness> harness({ui.Image? source}) async {
+    final h = await ViewportHarness.create(image: source ?? image, display: _display, idleEdge: 130, draggingEdge: 70);
+    addTearDown(h.dispose);
+    return h;
+  }
+
+  EditDocument exposed(EditDocument d, double v) => d.copyWith(develop: d.develop.copyWith(exposure: v));
+
+  /// 选中输出 LOD [lod] 的缩放（随测试环境的 DPR 不同，不能写死）
+  double zoomFor(ViewportHarness h, EditDocument d, int lod) {
+    for (var z = 1.0; z < 64; z *= 1.19) {
+      if (h.displayLod(d, z) == lod) return z;
+    }
+    fail('找不到选中 LOD $lod 的缩放');
+  }
+
+  /// 不带缓存另算：[d] 在输出 LOD [lod] 那一层上，缩放 [zoom] 时点 [at] 周围那一小块的平均
+  Future<_Rgb> cold(ViewportHarness h, EditDocument d, int lod, ui.Offset at, double zoom, {ui.Image? source}) async {
+    final layer = DocRenderExecutor.outputLayer(d, DocPurpose.developedSample, lod);
+    final side = ViewportRenderNotifier.sampleLogicalPixels * d.chain.outputSize.width / (_display.width * zoom);
+    final got = await averageOverTiles(
+      DocRenderExecutor(h.shaders),
+      DocRenderRequest(
+        document: d,
+        purpose: DocPurpose.developedSample,
+        source: CanonicalSource(source ?? image, d.source),
+        outputLod: lod,
+      ),
+      layer,
+      ViewportRenderNotifier.samplePatch(at, side, lod, layer.bounds),
+    );
+    return got!;
+  }
+
+  const at = ui.Offset(250.3, 131.8);
+
+  test('放大到有 tile 时取的是看得见的那一层；适应窗口时是基层', () async {
+    final h = await harness();
+    h.setDoc(doc);
+    expect(h.notifier.baseLodFor(doc, dragging: false), 2);
+    for (final lod in [0, 1]) {
+      final z = zoomFor(h, doc, lod);
+      h.view(z);
+      await h.quiet(what: '放大到 LOD $lod');
+      expect(h.state.levels, {lod});
+      final got = await h.notifier.sampleDeveloped(at);
+      expect(got, await cold(h, doc, lod, at, z), reason: 'LOD $lod');
+      for (final other in [0, 1, 2].where((l) => l != lod)) {
+        expect(got, isNot(await cold(h, doc, other, at, z)), reason: '用例里各层取到的数要不一样（LOD $lod / $other）');
+      }
+    }
+    h.view(1);
+    await h.quiet(what: '适应窗口');
+    final fit = await h.notifier.sampleDeveloped(at);
+    expect(fit, await cold(h, doc, 2, at, 1));
+    for (final other in [0, 1]) {
+      expect(fit, isNot(await cold(h, doc, other, at, 1)), reason: '用例里各层取到的数要不一样（LOD 2 / $other）');
+    }
+    // 照片外面的点：最近的那个像素
+    expect(await h.notifier.sampleDeveloped(const ui.Offset(-40, 9999)), await cold(h, doc, 2, const ui.Offset(0, _h - 1), 1e9));
+  });
+
+  test('取的是现在的文档：改了调色跟着变', () async {
+    final h = await harness();
+    h.setDoc(doc);
+    final z = zoomFor(h, doc, 0);
+    h.view(z);
+    await h.quiet(what: '放大');
+    final a = await h.notifier.sampleDeveloped(at);
+    final brighter = exposed(doc, doc.develop.exposure + 0.6);
+    h.setDoc(brighter);
+    await h.quiet(what: '改曝光');
+    final b = await h.notifier.sampleDeveloped(at);
+    expect(b, await cold(h, brighter, 0, at, z));
+    expect(b!.g, greaterThan(a!.g + 0.02));
+  });
+
+  test('拖滑块途中 tile 粗一层：取的还是细的那一层', () async {
+    ViewportRenderNotifier.dragCoarserTiles = true;
+    final h = await harness();
+    h.setDoc(doc);
+    final z = zoomFor(h, doc, 0);
+    h.view(z);
+    await h.quiet(what: '放大');
+    expect(h.state.levels, {0});
+    h.setDragging(true);
+    EditDocument? last;
+    for (var i = 1; i <= 5; i++) {
+      last = exposed(doc, 0.1 * i);
+      h.setDoc(last);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    }
+    expect(await until(() => identical(h.state.shownDoc, last)), isTrue, reason: '拖动中的最后一个值上屏');
+    expect(h.state.levels, {1}, reason: '拖动中画的是粗一层');
+    final got = await h.notifier.sampleDeveloped(at);
+    expect(got, await cold(h, last!, 0, at, z));
+    expect(got, isNot(await cold(h, last, 1, at, z)));
+    expect(h.state.levels, {1}, reason: '取样不把画面换回细的那一层');
+    h.setDragging(false);
+    await h.quiet(what: '松手之后');
+    await h.expectShowsCurrent('松手之后');
+  });
+
+  test('途中换了照片、预览区没了：不抛错，图都释放', () async {
+    final a = await photoLikeSource(_w, _h, seed: 5), b = await photoLikeSource(_w, _h, seed: 9);
+    addTearDown(b.dispose);
+    // 先跑一遍：进程里共用、不释放的东西不算泄漏
+    final warm = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70);
+    warm.setDoc(doc);
+    warm.view(2);
+    await warm.quiet(what: '预热');
+    await warm.notifier.sampleDeveloped(at);
+    await warm.dispose();
+
+    final live = LiveImages();
+    addTearDown(live.stop);
+    final runs0 = DocRenderExecutor.debugLiveRuns;
+    for (final zoomed in [true, false]) {
+      final where = zoomed ? '放大' : '适应窗口';
+      final h = await ViewportHarness.create(image: zoomed ? image : b, display: _display, idleEdge: 130, draggingEdge: 70);
+      h.setDoc(doc);
+      final z = zoomed ? zoomFor(h, doc, 0) : 1.0;
+      h.view(z);
+      await h.quiet(what: where);
+      if (zoomed) {
+        // 换照片：取到一半源图换了、旧的那一张释放了
+        h.setImage(a);
+        await h.quiet(what: '$where：换成 a');
+        final pending = [
+          h.notifier.sampleDeveloped(at),
+          h.notifier.sampleDeveloped(const ui.Offset(40, 40)),
+        ];
+        h.setImage(b);
+        a.dispose();
+        for (final f in pending) {
+          final got = await f;
+          expect(got == null || got.r.isFinite, isTrue, reason: where);
+        }
+        await h.quiet(what: '$where：换成 b');
+        expect(await h.notifier.sampleDeveloped(at), await cold(h, doc, 0, at, z, source: b), reason: '换了照片之后照常取');
+      }
+      // 预览区没了：取到一半、取之前
+      final notifier = h.notifier, scheduler = h.scheduler, cache = h.container.read(renderCacheProvider);
+      final pending = [notifier.sampleDeveloped(at), notifier.sampleDeveloped(const ui.Offset(400, 300))];
+      await h.dispose();
+      for (final f in pending) {
+        final got = await f;
+        expect(got == null || got.r.isFinite, isTrue, reason: where);
+      }
+      expect(await notifier.sampleDeveloped(at), isNull, reason: '$where：预览区没了之后');
+      for (var i = 0; i < 2000 && DocRenderExecutor.debugLiveRuns != runs0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(DocRenderExecutor.debugLiveRuns, runs0, reason: '$where：还有没结束的渲染');
+      cache.clear();
+      expect(scheduler.debugActiveTasks, 0, reason: '$where：调度器里还有任务');
+      for (var i = 0; i < 3; i++) {
+        await pumpFrame();
+      }
+      for (var i = 0; i < 400 && GpuPacer.debugOutstanding > 0; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await live.settle();
+      expect(live.count, 0, reason: '$where：还有 ${live.count} 个图句柄没有释放 ${live.describe()}');
+    }
+  });
+}

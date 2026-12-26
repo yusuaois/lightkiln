@@ -13,6 +13,9 @@ enum DocPurpose {
   colorPicker,
   aiInput,
   maskView,
+
+  /// 取样：局部调整之前的画面（调色之后）
+  developedSample,
   samGuide,
   smartRegionGuide,
   historySnapshot,
@@ -136,6 +139,13 @@ const Map<DocPurpose, DocPurposeSpec> docPurposeTable = {
   ),
   DocPurpose.maskView: DocPurposeSpec(
     tap: DocTapKind.mask,
+    document: _same,
+    space: GeoSpace.output,
+    lod: OutLodByCaller(),
+    tiles: true,
+  ),
+  DocPurpose.developedSample: DocPurposeSpec(
+    tap: DocTapKind.developed,
     document: _same,
     space: GeoSpace.output,
     lod: OutLodByCaller(),

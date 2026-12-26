@@ -66,6 +66,7 @@ import '../render/v2/alignment_matrix_test.dart' as alignment;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
+import '../render/v2/developed_sample_test.dart' as developed_sample;
 import '../render/v2/denoise_from_full_test.dart' as denoise_from_full;
 import '../render/v2/denoise_reference_test.dart' as denoise_reference;
 import '../render/v2/denoise_test.dart' as denoise;
@@ -120,6 +121,7 @@ import '../sr_service_test.dart' as sr_service;
 import '../utils/system_memory_test.dart' as system_memory;
 import '../viewport_live_stroke_test.dart' as viewport_live;
 import '../viewport_render_state_test.dart' as viewport_tiles;
+import '../viewport_sample_test.dart' as viewport_sample;
 import '../viewport_scheduling_test.dart' as viewport_scheduling;
 
 const _suite = String.fromEnvironment('SUITE');
@@ -157,6 +159,8 @@ void _sched() {
   group('pacer', gpu_pacer.main);
   group('tiles', viewport_tiles.main);
   group('scheduling', viewport_scheduling.main);
+  // 取样：取的是看得见的那一层，途中换照片 / 预览区没了不出错
+  group('sample', viewport_sample.main);
   group('random', schedule_random.main);
 }
 
@@ -258,6 +262,8 @@ void _mask() {
   group('edgeRefine', edge_refine.main);
   // 恢复历史画面的 pass：折叠、mix、量化逐像素对 Dart 的参照
   group('historyApply', history_apply_reference.main);
+  // 取样读的画面：一小块的平均 ≡ 整层上那几个像素的平均，刚渲染完就取时用得上缓存
+  group('developedSample', developed_sample.main);
 }
 
 void main() {
