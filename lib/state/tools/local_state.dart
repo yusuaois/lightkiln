@@ -177,6 +177,16 @@ class LocalAdjustmentActions {
     );
   }
 
+  /// 只有一个颜色范围的局部调整：选中这个组件，马上开着取样（还没有颜色时它什么都不选）
+  NodeId? addColorRange() {
+    final c = ColorRangeComponent(id: NodeId.generate(NodeId.component), op: MaskOp.add);
+    final id = _add(_newLocal([c]));
+    if (id == null) return null;
+    _read(selectedComponentIdProvider.notifier).set(c.id);
+    _read(componentSampleProvider.notifier).toggle(id, c.id);
+    return id;
+  }
+
   /// 空的画笔局部调整
   NodeId? addBrush() => _add(
     _newLocal([BrushComponent(id: NodeId.generate(NodeId.component))]),

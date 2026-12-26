@@ -111,6 +111,8 @@ class _AddButtons extends StatelessWidget {
           _button(tr('radial'), actions.addRadial),
           const SizedBox(width: 6),
           _button(tr('brush'), actions.addBrush),
+          const SizedBox(width: 6),
+          _button(tr('localColor'), actions.addColorRange),
         ],
       ),
     );

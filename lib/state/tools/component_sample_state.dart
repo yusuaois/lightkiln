@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/color/color_distance.dart';
 import '../../core/document/document.dart';
 import '../../render/graph/v2/mask_fold.dart';
 import '../document/document_state.dart';
@@ -34,9 +35,22 @@ LumCustomCurve sampledLumRange(double y) {
   return LumCustomCurve(lo: math.max(0, c - 10) / 100, hi: math.min(100, c + 10) / 100, feather: 0.10);
 }
 
-/// 取到的平均色 [rgb]（编码值）写进组件 [c]；不能取样的组件原样
+/// 取到的平均色 [rgb]（编码值）加在颜色范围 [c] 的颜色后面，每个分量取到四位小数；已经满了就原样
+ColorRangeComponent withSampledColor(ColorRangeComponent c, ({double r, double g, double b}) rgb) {
+  if (c.samples.length >= kColorRangeMaxSamples) return c;
+  double round(double v) => (v.clamp(0.0, 1.0) * 1e4).round() / 1e4;
+  return c.copyWith(
+    samples: [
+      ...c.samples,
+      [round(rgb.r), round(rgb.g), round(rgb.b)],
+    ],
+  );
+}
+
+/// 取到的平均色 [rgb]（编码值）写进组件 [c]；不能取样的、已经取满的组件原样（同一个对象）
 MaskComponent applySampledColor(MaskComponent c, ({double r, double g, double b}) rgb) => switch (c) {
   LuminanceRangeComponent() => c.copyWith(curve: sampledLumRange(MaskFoldItem.luminance(rgb.r, rgb.g, rgb.b))),
+  ColorRangeComponent() => withSampledColor(c, rgb),
   _ => c,
 };
 

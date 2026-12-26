@@ -186,6 +186,91 @@ void main() {
     }
   });
 
+  test('取到的颜色加进颜色范围：蒙版在点的那一片是满的，在另一片是 0；再取另一片，两片都是满的', () async {
+    // 左半边红，右半边绿
+    final bytes = Uint8List(_w * _h * 4);
+    for (var i = 0; i < _w * _h; i++) {
+      bytes.setRange(i * 4, i * 4 + 4, i % _w < _w ~/ 2 ? const [200, 40, 30, 255] : const [30, 170, 50, 255]);
+    }
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(bytes, _w, _h, ui.PixelFormat.rgba8888, done.complete);
+    final split = await done.future;
+    addTearDown(split.dispose);
+
+    const local = NodeId('l_range'), component = NodeId('c_color');
+    EditDocument docOf(MaskComponent c) => EditDocument(source: sourceOf(_w, _h), locals: [localOf(local.value, [c], {'exposure': 0.9})]);
+    const none = ColorRangeComponent(id: component, op: MaskOp.add);
+    final h = await harness(source: split);
+    h.setDoc(docOf(none));
+    await h.quiet(what: '左红右绿');
+
+    /// 这个局部调整的蒙版（在 alpha 里）
+    Future<Uint8List> maskOf(EditDocument d) async {
+      final r = await DocRenderExecutor(h.shaders).render(
+        DocRenderRequest(
+          document: d,
+          purpose: DocPurpose.maskView,
+          maskLocal: local,
+          source: CanonicalSource(split, d.source),
+          outputLod: 0,
+        ),
+      );
+      try {
+        return await pixelsOf(r.image);
+      } finally {
+        r.dispose();
+      }
+    }
+
+    int at(Uint8List px, int x, int y) => px[(y * _w + x) * 4 + 3];
+    void expectHalves(Uint8List px, {required int left, required int right, required String what}) {
+      for (final y in [8, _h ~/ 2, _h - 8]) {
+        for (final x in [8, _w ~/ 4, _w ~/ 2 - 8]) {
+          expect(at(px, x, y), left, reason: '$what：红的那一片（$x, $y）');
+        }
+        for (final x in [_w ~/ 2 + 8, _w * 3 ~/ 4, _w - 8]) {
+          expect(at(px, x, y), right, reason: '$what：绿的那一片（$x, $y）');
+        }
+      }
+    }
+
+    // 还没有颜色：这个局部调整不算数，画面和没有它一样
+    Future<Uint8List> pictureOf(EditDocument d) async {
+      final r = await DocRenderExecutor(h.shaders).render(
+        DocRenderRequest(
+          document: d,
+          purpose: DocPurpose.export,
+          source: CanonicalSource(split, d.source),
+        ),
+      );
+      try {
+        return await pixelsOf(r.image);
+      } finally {
+        r.dispose();
+      }
+    }
+
+    expect(await pictureOf(docOf(none)), await pictureOf(EditDocument(source: sourceOf(_w, _h))), reason: '没有颜色');
+
+    final red = await h.notifier.sampleDeveloped(const ui.Offset(_w * 0.25, _h * 0.5));
+    expect(red!.r, greaterThan(red.g + 0.3));
+    final one = applySampledColor(none, red) as ColorRangeComponent;
+    expect(one.samples, hasLength(1));
+    for (final v in one.samples.single) {
+      expect((v * 1e4).round() / 1e4, v);
+    }
+    h.setDoc(docOf(one));
+    await h.quiet(what: '一个颜色');
+    expectHalves(await maskOf(docOf(one)), left: 255, right: 0, what: '取了红的');
+
+    final green = await h.notifier.sampleDeveloped(const ui.Offset(_w * 0.75, _h * 0.5));
+    expect(green!.g, greaterThan(green.r + 0.3));
+    final two = applySampledColor(one, green) as ColorRangeComponent;
+    expect(two.samples, hasLength(2));
+    expect(two.samples.first, one.samples.single);
+    expectHalves(await maskOf(docOf(two)), left: 255, right: 255, what: '又取了绿的');
+  });
+
   test('取的是现在的文档：改了调色跟着变', () async {
     final h = await harness();
     h.setDoc(doc);

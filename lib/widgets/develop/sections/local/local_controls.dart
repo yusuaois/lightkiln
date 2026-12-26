@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/color/color_distance.dart';
 import '../../../../core/document/document.dart';
 import '../../../../core/keybindings/app_action.dart';
 import '../../../../core/geometry/vec.dart';
@@ -145,6 +146,7 @@ class _AddComponentMenu extends ConsumerWidget {
         PopupMenuItem(value: 'linear', child: Text(tr('linear'))),
         PopupMenuItem(value: 'radial', child: Text(tr('radial'))),
         PopupMenuItem(value: 'lumRange', child: Text(tr('localComponentLumRange'))),
+        PopupMenuItem(value: 'colorRange', child: Text(tr('localComponentColorRange'))),
       ],
     );
   }
@@ -184,6 +186,7 @@ class _AddComponentMenu extends ConsumerWidget {
         op: first ? MaskOp.add : MaskOp.intersect,
         curve: const LumPresetCurve(LumPreset.midtones),
       ),
+      'colorRange' => ColorRangeComponent(id: id, op: first ? MaskOp.add : MaskOp.intersect),
       _ => BrushComponent(id: id),
     };
     ref.read(documentProvider.notifier).apply(
@@ -191,6 +194,10 @@ class _AddComponentMenu extends ConsumerWidget {
       labelKeys: const ['local'],
     );
     ref.read(selectedComponentIdProvider.notifier).set(id);
+    // 还没有颜色的颜色范围什么都不选：加上就开着取样
+    if (c is ColorRangeComponent && ref.read(documentProvider).doc?.localById(local.id)?.componentById(id) != null) {
+      ref.read(componentSampleProvider.notifier).toggle(local.id, id);
+    }
   }
 }
 
@@ -296,7 +303,7 @@ class _ComponentRow extends ConsumerWidget {
 }
 
 /// 选中组件的设置：画笔（模式 / 大小 / 硬度 / 流量 / 自动蒙版、智能选区、主体）、径向（羽化 / 反相）、
-/// 明亮度范围（预设曲线）、栅格（清除）
+/// 明亮度范围（预设曲线）、颜色范围（取的颜色、范围）、栅格（清除）
 class _ComponentControls extends ConsumerWidget {
   final LocalAdjustment local;
   final MaskComponent component;
@@ -394,7 +401,59 @@ class _ComponentControls extends ConsumerWidget {
             ),
           ],
         );
-      case LinearGradientComponent() || RasterComponent() || ColorRangeComponent() || UnknownComponent():
+      case ColorRangeComponent():
+        final full = c.samples.length >= kColorRangeMaxSamples;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: _SampleRow(
+                local: local.id,
+                component: c.id,
+                hint: tr(
+                  full
+                      ? 'localColorRangeFull'
+                      : (c.samples.isEmpty ? 'localColorRangeEmpty' : 'localComponentColorRangeHint'),
+                ),
+                samplingHint: tr('localSampleColorHint'),
+                canSample: !full,
+              ),
+            ),
+            if (c.samples.isNotEmpty) ...[
+              _ColorSwatches(
+                samples: c.samples,
+                // 去掉的是点的那一个，别的次序不变
+                onRemove: (i) => ref
+                    .read(documentProvider.notifier)
+                    .apply(
+                      (d) => d.updateLocal(
+                        local.id,
+                        (l) => l.updateComponent(
+                          c.id,
+                          (x) => x is ColorRangeComponent && i < x.samples.length
+                              ? x.copyWith(samples: [...x.samples]..removeAt(i))
+                              : x,
+                        ),
+                      ),
+                      labelKeys: const ['local'],
+                    ),
+              ),
+              MiniSlider(
+                label: tr('localRange'),
+                value: c.range,
+                min: 0,
+                max: 1,
+                formatter: (v) => (v * 100).round().toString(),
+                onChanged: (v) {
+                  final r = _hundredth(v);
+                  if (r != c.range) edit((x) => x is ColorRangeComponent ? x.copyWith(range: r) : x);
+                },
+              ),
+            ],
+          ],
+        );
+      case LinearGradientComponent() || RasterComponent() || UnknownComponent():
         return const SizedBox.shrink();
     }
   }
@@ -404,26 +463,77 @@ class _ComponentControls extends ConsumerWidget {
 class _SampleRow extends ConsumerWidget {
   final NodeId local, component;
   final String hint, samplingHint;
-  const _SampleRow({required this.local, required this.component, required this.hint, required this.samplingHint});
+
+  /// 现在还能不能取：不能时没有按钮，只有说明
+  final bool canSample;
+  const _SampleRow({
+    required this.local,
+    required this.component,
+    required this.hint,
+    required this.samplingHint,
+    this.canSample = true,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final on = ref.watch(componentSampleProvider) == ComponentSampleTarget(local, component);
+    final on = canSample && ref.watch(componentSampleProvider) == ComponentSampleTarget(local, component);
     return Row(
       children: [
         Expanded(
           child: Text(on ? samplingHint : hint, style: AppTypography.caption.copyWith(color: AppColors.text3)),
         ),
-        const SizedBox(width: 8),
-        PillChip(
-          icon: Icons.colorize_outlined,
-          label: tr('localSample'),
-          isActive: on,
-          onTap: () => ref.read(componentSampleProvider.notifier).toggle(local, component),
-        ),
+        if (canSample) ...[
+          const SizedBox(width: 8),
+          PillChip(
+            icon: Icons.colorize_outlined,
+            label: tr('localSample'),
+            isActive: on,
+            onTap: () => ref.read(componentSampleProvider.notifier).toggle(local, component),
+          ),
+        ],
       ],
     );
   }
+}
+
+/// 颜色范围取的颜色：一格一个色块，右边的 ✕ 去掉它
+class _ColorSwatches extends StatelessWidget {
+  final List<List<double>> samples;
+  final void Function(int index) onRemove;
+  const _ColorSwatches({required this.samples, required this.onRemove});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 0, 8, 2),
+    child: Wrap(
+      spacing: 4,
+      children: [
+        for (final (i, s) in samples.indexed)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: Color.from(alpha: 1, red: s[0], green: s[1], blue: s[2]),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: AppColors.hairline),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close, size: 14, color: AppColors.text3),
+                tooltip: tr('localColorRemove'),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                onPressed: () => onRemove(i),
+              ),
+            ],
+          ),
+      ],
+    ),
+  );
 }
 
 /// 画笔组件的设置；模式里的「智能选区」「主体」点画面生成栅格组件（替换同一来源的那个）
