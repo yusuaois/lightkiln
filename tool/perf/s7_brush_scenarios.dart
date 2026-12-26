@@ -29,7 +29,8 @@ final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 /// `lens` / 默认的旋转 + 拉直），1:1 和 4 倍各点一下 ×5、0.5 s 一笔 ×5）；`restore`：恢复历史画面的画笔（[_restore1to1]、
 /// [_restoreFit]），要点名才跑，与同一份里的 `stroke`、`multi`、`ready` 比；`resize`：改大小之后的下一笔（[_resizeGroup]），
 /// 要点名才跑，`"s7ResizeTools": "dodge,local"` 只跑这几支画笔；`long`：一笔画很久，每 200 个点一段的帧时间
-/// （[_longGroup]），要点名才跑
+/// （[_longGroup]），要点名才跑；`range`：拖范围组件的滑块（[s7Range]：明亮度范围的上端、颜色范围的「范围」1 个 /
+/// 4 个颜色，1:1 和适应窗口各一遍），要点名才跑
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) => _s7Only.isEmpty
     ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan', 'history', 'restore'}
@@ -3263,6 +3264,279 @@ Future<Map<String, Object?>> s7Gradient(String name) => scenario('s7_gradient_dr
   };
 });
 
+// ── 5b：拖范围的滑块 ──
+
+/// 加一个只有范围组件的局部调整（曝光 +1），蒙版提示开着，把它的一个数匀速拖 2 s（和面板一样取到 0.01）。[kind]：`lum` =
+/// 明亮度范围的上端（0.30 → 0.90），`color1` / `color4` = 颜色范围的「范围」（0.20 → 0.80），颜色是在看得见的那一块里
+/// 取的 1 个 / 4 个。
+///
+/// 蒙版提示画到哪个数了是从图上认的：拖完之后（还算在拖）把这个数停在 13 个位置，各等蒙版提示不再变，记看得见的那一块
+/// 蒙版的平均值；拖动中每一帧画面上蒙版的平均值对回去，就是它画的是哪个数，再查这个数是什么时刻写进文档的。平均值
+/// 几乎不随这个数变的那几段对不回去，不计（`samples` 是计进去的帧数）
+Future<Map<String, Object?>> s7Range(String name, String kind) => scenario('s7_range_drag_${kind}_$name', () async {
+  const seconds = 2.0, steps = 12;
+  final v0 = kind == 'lum' ? 0.30 : 0.20, v1 = v0 + 0.60;
+  final docs = c.read(documentProvider.notifier);
+  final toolBefore = c.read(developToolProvider);
+  final vr = _viewerGlobalRect()!;
+  // 先借一个已有的局部调整把 overlay 显示出来，拿到显示坐标
+  final any = _brushLocal(0);
+  if (any == null) return {'error': 'no local'};
+  c.read(developToolProvider.notifier).set(DevelopTool.local);
+  c.read(selectedLocalIdProvider.notifier).set(any);
+  await frames(4);
+  var paint = _overlayPaint(retouch: false);
+  final out = c.read(documentProvider).doc?.chain.outputSize;
+  if (paint == null || out == null) {
+    _disarmTool(toolBefore);
+    return {'error': 'overlay not found'};
+  }
+  // 看得见的那一块，归一化的输出坐标
+  Rect visibleOf(RenderCustomPaint box) {
+    final g = _globalRectOf(box).intersect(vr);
+    Offset n(Offset p) {
+      final l = box.globalToLocal(p);
+      return Offset(l.dx / box.size.width, l.dy / box.size.height);
+    }
+
+    return Rect.fromPoints(n(g.topLeft), n(g.bottomRight));
+  }
+
+  final id = NodeId.generate(NodeId.local), comp = NodeId.generate(NodeId.component);
+  MaskComponent first = LuminanceRangeComponent(
+    id: comp,
+    op: MaskOp.add,
+    curve: LumCustomCurve(lo: 0, hi: v0, feather: 0.1),
+  );
+  if (kind != 'lum') {
+    var color = ColorRangeComponent(id: comp, op: MaskOp.add, range: v0);
+    final vis = visibleOf(paint);
+    const places = [Offset(0.30, 0.40), Offset(0.70, 0.30), Offset(0.50, 0.72), Offset(0.22, 0.78)];
+    for (final q in places.take(kind == 'color4' ? 4 : 1)) {
+      final rgb = await c
+          .read(viewportRenderProvider.notifier)
+          .sampleDeveloped(
+            Offset((vis.left + vis.width * q.dx) * out.width, (vis.top + vis.height * q.dy) * out.height),
+          );
+      if (rgb == null) {
+        _disarmTool(toolBefore);
+        return {'error': 'sample failed'};
+      }
+      color = withSampledColor(color, rgb);
+    }
+    first = color;
+  }
+  docs.apply(
+    (d) => d.addLocal(
+      LocalAdjustment(
+        id: id,
+        components: [first],
+        effect: ParamsEffect(LocalParamValues(const {'exposure': 1.0})),
+      ),
+    ),
+  );
+  final maskBefore = c.read(maskOverlayVisibleProvider);
+  c.read(maskOverlayVisibleProvider.notifier).set(true);
+  c.read(selectedLocalIdProvider.notifier).set(id);
+  c.read(selectedComponentIdProvider.notifier).set(comp);
+  await frames(4);
+  await waitFor(() => _maskParts(_overlayPaint(retouch: false)) != null, timeoutMs: 20000);
+  await _whenShown((d) => d.localById(id) != null, timeoutMs: 30000);
+  await sleep(600);
+  paint = _overlayPaint(retouch: false)!;
+  final vis = visibleOf(paint);
+
+  void set(double v) => docs.edit(
+    (d) => d.updateLocal(
+      id,
+      (l) => l.updateComponent(
+        comp,
+        (x) => switch (x) {
+          LuminanceRangeComponent(curve: final LumCustomCurve k) => x.copyWith(
+            curve: LumCustomCurve(lo: k.lo, hi: v, feather: k.feather),
+          ),
+          ColorRangeComponent() => x.copyWith(range: v),
+          _ => x,
+        },
+      ),
+    ),
+    labelKeys: const ['local'],
+  );
+
+  /// 画面上这几张蒙版图在看得见的那一块里的样子，缩成 128 × 128（拖完再读回来求平均）。粗的先画、细的盖在上面，
+  /// 与画面上一样
+  ui.Image shot(List<(ui.Image, Rect)> parts) {
+    const n = 128.0;
+    final rec = ui.PictureRecorder();
+    final canvas = Canvas(rec)
+      ..scale(n / vis.width, n / vis.height)
+      ..translate(-vis.left, -vis.top);
+    for (final (img, r) in parts) {
+      canvas.drawImageRect(
+        img,
+        Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+        r,
+        Paint()
+          ..filterQuality = FilterQuality.medium
+          ..blendMode = BlendMode.src,
+      );
+    }
+    final pic = rec.endRecording();
+    final small = pic.toImageSync(n.round(), n.round());
+    pic.dispose();
+    return small;
+  }
+
+  Future<double?> meanOf(ui.Image small) async {
+    final bd = await small.toByteData(format: ui.ImageByteFormat.rawRgba);
+    small.dispose();
+    if (bd == null) return null;
+    var sum = 0;
+    for (var i = 3; i < bd.lengthInBytes; i += 4) {
+      sum += bd.getUint8(i);
+    }
+    return sum / (bd.lengthInBytes ~/ 4) / 255;
+  }
+
+  // 每帧：时刻、蒙版图的序号
+  final frameLog = <(int, int)>[];
+  (int, int)? maskSize;
+  final maskTimes = <int>[], tileTimes = <int>[];
+  final shots = <ui.Image>[];
+  List<ui.Image>? lastViz;
+  _installFrameHook();
+  _frameHook = (t) {
+    final parts = _maskParts(paint);
+    final viz = parts == null ? null : [for (final q in parts) q.$1];
+    if (parts != null && !_sameImages(viz!, lastViz)) {
+      lastViz = viz;
+      if (parts.length == 1 && parts.single.$2 == _unitRect) {
+        maskSize ??= (parts.single.$1.width, parts.single.$1.height);
+      }
+      maskTimes.add(t);
+      shots.add(shot(parts));
+    }
+    frameLog.add((t, shots.length - 1));
+  };
+  var hiUpdates = 0;
+  final closeTiles = listenTiles(c, (_) {
+    hiUpdates++;
+    tileTimes.add(_now());
+  });
+  final gPrev = _gen;
+  // 这个数是什么时刻写进文档的
+  final setAt = <(int, double)>[(_now(), v0)];
+  c.read(isUserDraggingSliderProvider.notifier).set(true);
+  final tDrag = _now();
+  final sw = Stopwatch()..start();
+  while (sw.elapsedMicroseconds < seconds * 1e6) {
+    final v = ((v0 + (v1 - v0) * sw.elapsedMicroseconds / (seconds * 1e6)) * 100).round() / 100;
+    if (v != setAt.last.$2) {
+      set(v);
+      setAt.add((_now(), v));
+    }
+    await SchedulerBinding.instance.endOfFrame;
+    SchedulerBinding.instance.scheduleFrame();
+  }
+  final tEnd = _now();
+  final previews = _gen - gPrev;
+  await frames(3);
+  _frameHook = null;
+  closeTiles();
+  final dragShots = shots.length;
+
+  // 对照表：还算在拖（画法和拖动中一样），每个位置等蒙版提示换过、又 500 ms 不再变
+  Future<void> maskSettled() async {
+    final before = lastViz;
+    var seen = before;
+    var changed = false;
+    final from = _now();
+    var since = from;
+    while (_now() - from < 8000000) {
+      await frames(1);
+      final parts = _maskParts(paint);
+      final viz = parts == null ? <ui.Image>[] : [for (final q in parts) q.$1];
+      if (!_sameImages(viz, seen)) {
+        seen = viz;
+        changed = true;
+        since = _now();
+      } else if (_now() - since > (changed ? 500000 : 1500000)) {
+        break;
+      }
+    }
+    lastViz = seen;
+  }
+
+  final table = <(double, ui.Image?)>[];
+  for (var k = 0; k <= steps; k++) {
+    final v = ((v0 + (v1 - v0) * k / steps) * 100).round() / 100;
+    set(v);
+    await maskSettled();
+    final parts = _maskParts(paint);
+    table.add((v, parts == null ? null : shot(parts)));
+  }
+  c.read(isUserDraggingSliderProvider.notifier).set(false);
+  await sleep(1300);
+
+  final means = <double?>[for (final s in shots.take(dragShots)) await meanOf(s)];
+  final calib = <(double, double)>[];
+  for (final (v, s) in table) {
+    final m = s == null ? null : await meanOf(s);
+    if (m != null) calib.add((v, m));
+  }
+  // 平均值 → 这个数：只认对照表里单调、相邻两格差得够多的那几段
+  double? valueOf(double m) {
+    for (var k = 1; k < calib.length; k++) {
+      final (va, ma) = calib[k - 1];
+      final (vb, mb) = calib[k];
+      if ((mb - ma).abs() < 0.002) continue;
+      final f = (m - ma) / (mb - ma);
+      if (f >= 0 && f <= 1) return va + (vb - va) * f;
+    }
+    return null;
+  }
+
+  // 这个数是什么时刻写进文档的（两次写之间按直线）
+  double? timeOf(double v) {
+    for (var k = 1; k < setAt.length; k++) {
+      final (ta, va) = setAt[k - 1];
+      final (tb, vb) = setAt[k];
+      if (v >= va && v <= vb) return vb == va ? tb.toDouble() : ta + (tb - ta) * (v - va) / (vb - va);
+    }
+    return null;
+  }
+
+  final lag = <double>[];
+  for (final (t, i) in frameLog) {
+    if (t < tDrag || t > tEnd || i < 0 || i >= means.length) continue;
+    final shown = _rasterDoneOfFrameAt(t);
+    final m = means[i];
+    if (shown == null || m == null) continue;
+    final v = valueOf(m);
+    final at = v == null || v < v0 + 0.005 ? null : timeOf(v);
+    if (at != null) lag.add((shown - at) / 1000);
+  }
+  final fs = frameStats(tDrag, tEnd);
+  final vp = _vpBatches(tDrag, tEnd + 300000);
+  // 复原：删掉这个局部调整
+  docs.apply((d) => d.removeLocal(id));
+  _disarmTool(toolBefore);
+  c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
+  await sleep(300);
+  return {
+    'zoom': name, 'kind': kind, 'from': v0, 'to': v1, 'seconds': seconds,
+    'valueSteps': setAt.length - 1, 'maskImages': dragShots, 'maskUpdatesPerSec': _r(dragShots / seconds),
+    'valueToMask_p50': _r(_pct(lag, .5)), 'valueToMask_p90': _r(_pct(lag, .9)),
+    'valueToMask_max': lag.isEmpty ? null : _r(lag.reduce(math.max)), 'samples': lag.length,
+    'calib': [for (final (v, m) in calib) [v, double.parse(m.toStringAsFixed(4))]],
+    'tileUpdates': hiUpdates, 'previewRenders': previews,
+    ..._dragTimeline(tDrag, tEnd, maskSize, maskTimes, tileTimes),
+    'build_p90': fs['build_p90'], 'raster_p90': fs['raster_p90'], 'total_p90': fs['total_p90'],
+    'maxFrame': fs['maxFrame'], 'maxTotal': fs['maxTotal'], 'frames': fs['frames'],
+    'vp': vp,
+  };
+});
+
 // ── 4：松手前最后一帧示意 对 提交后的最终画面（截屏比较） ──
 
 /// 预览区的截屏（物理像素，RGBA）
@@ -4077,6 +4351,12 @@ Future<void> runS7(String label) async {
     await run(() => s7Gradient('1to1'));
     await sleep(1000);
   }
+  if (_s7Only.contains('range')) {
+    for (final kind in const ['lum', 'color1', 'color4']) {
+      await run(() => s7Range('1to1', kind));
+      await sleep(1000);
+    }
+  }
   if (_s7Has('coarse')) {
     await recenter();
     await run(s7CoarseFirstStep);
@@ -4169,6 +4449,12 @@ Future<void> runS7(String label) async {
     await sleep(1200);
     await run(() => s7SpotStroke('_fit', seconds: 0.5));
     await sleep(1500);
+  }
+  if (_s7Only.contains('range')) {
+    for (final kind in const ['lum', 'color1', 'color4']) {
+      await run(() => s7Range('fit', kind));
+      await sleep(1000);
+    }
   }
   if (_s7Has('fit')) {
     await run(() => s7Gradient('fit'));
