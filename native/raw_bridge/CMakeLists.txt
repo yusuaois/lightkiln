@@ -145,6 +145,7 @@ endif()
 # ============================================================================
 add_library(e4pix_raw SHARED
     src/e4pix_raw.cpp
+    src/hdr_merge.cpp
 )
 
 target_include_directories(e4pix_raw PUBLIC
@@ -156,7 +157,13 @@ if(MSVC)
     target_compile_options(e4pix_raw PRIVATE /utf-8 /wd4005)
 endif()
 
-target_link_libraries(e4pix_raw PRIVATE ${LIBRAW_LIB} e4pix_deflate)
+# 合成的结果要逐位可重复：不让编译器把乘和加并成一步
+if(NOT MSVC)
+    set_source_files_properties(src/hdr_merge.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
+find_package(Threads REQUIRED)
+target_link_libraries(e4pix_raw PRIVATE ${LIBRAW_LIB} e4pix_deflate Threads::Threads)
 # libdeflate 的接口自带「可见」的标记：不让它们从这个动态库里露出去（别的库可能带着自己的一份）
 if(UNIX AND NOT APPLE)
     target_link_options(e4pix_raw PRIVATE "LINKER:--exclude-libs,libe4pix_deflate.a")
@@ -199,4 +206,7 @@ if(E4PIX_RAW_TESTS)
 
     e4pix_raw_test(deflate_test)
     target_link_libraries(deflate_test PRIVATE e4pix_deflate)
+
+    e4pix_raw_test(hdr_merge_test src/hdr_merge.cpp)
+    target_link_libraries(hdr_merge_test PRIVATE Threads::Threads)
 endif()
