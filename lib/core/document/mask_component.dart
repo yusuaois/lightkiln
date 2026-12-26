@@ -438,10 +438,16 @@ final class RasterComponent extends MaskComponent {
 /// - shadows：`1 − smoothstep(0, 0.75, lum)`
 /// - midtones：`smoothstep(0, 0.5, lum) · (1 − smoothstep(0.5, 1, lum))`
 /// - highlights：`smoothstep(0.25, 1, lum)`
-/// - 自定义：`smoothstep(lo − feather, lo, lum) · (1 − smoothstep(hi, hi + feather, lum))`
+/// - 自定义：`smoothstep(lo − feather, lo, lum) · (1 − smoothstep(hi, hi + feather, lum))`；
+///   `hi ≥ 1` 时没有上限，羽化是 0 时两端都算在内（`lo ≤ lum ≤ hi`）
+///
+/// 三档就是三条自定义曲线（[range]）：代进自定义的算式，结果和各自的算式相同
 @immutable
 sealed class LumCurve {
   const LumCurve();
+
+  /// 两端和羽化
+  ({double lo, double hi, double feather}) get range;
 }
 
 enum LumPreset { shadows, midtones, highlights }
@@ -449,6 +455,13 @@ enum LumPreset { shadows, midtones, highlights }
 final class LumPresetCurve extends LumCurve {
   final LumPreset preset;
   const LumPresetCurve(this.preset);
+
+  @override
+  ({double lo, double hi, double feather}) get range => switch (preset) {
+    LumPreset.shadows => (lo: 0, hi: 0, feather: 0.75),
+    LumPreset.midtones => (lo: 0.5, hi: 0.5, feather: 0.5),
+    LumPreset.highlights => (lo: 1, hi: 1, feather: 0.75),
+  };
 
   @override
   bool operator ==(Object other) =>
@@ -463,6 +476,9 @@ final class LumCustomCurve extends LumCurve {
   final double hi;
   final double feather;
   const LumCustomCurve({required this.lo, required this.hi, this.feather = 0.1});
+
+  @override
+  ({double lo, double hi, double feather}) get range => (lo: lo, hi: hi, feather: feather);
 
   @override
   bool operator ==(Object other) =>

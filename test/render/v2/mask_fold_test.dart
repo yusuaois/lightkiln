@@ -12,7 +12,9 @@
 // ④ 蒙版处处为 0 的 tile 上这个局部调整不执行：画笔只在笔画碰到的 tile 上跑，渐变只在渐变之内的 tile 上跑；
 //    这些 tile 与整层渲染（那里跳不过）逐位相同；
 // ⑤ 缓存：改数量 / 反相 / 组件的运算和不透明度 / 渐变的手柄 / 明亮度范围，带纹理的组件不重新 warp；结果 ≡ 冷渲染；
-// ⑥ maskFoldGroups 的分组规则；MaskFoldItem.isZeroOn 是保守的（答「处处为 0」的矩形里渲染出来的蒙版确实全是 0）。
+// ⑥ maskFoldGroups 的分组规则；MaskFoldItem.isZeroOn 是保守的（答「处处为 0」的矩形里渲染出来的蒙版确实全是 0）；
+// ⑦ 明亮度范围自己定两端：蒙版对 Dart 里另算的参照；三档 ≡ 各自对应的那条自定义曲线；上端到 1 没有上限，
+//    羽化是 0 时两端都算在内。
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
@@ -34,6 +36,7 @@ import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/range_mask_reference.dart';
 import '../../helpers/render_helpers.dart';
 
 const int kW = 480, kH = 320;
@@ -128,6 +131,29 @@ Future<ui.Image> _flatGray(int w, int h, int level) {
   return c.future;
 }
 
+/// 上面四分之一是一条灰阶（0–255 每一级都有），下面是随机颜色
+Uint8List _rampAndColors(int w, int h) {
+  final r = math.Random(11);
+  final px = Uint8List(w * h * 4);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final o = (y * w + x) * 4;
+      final gray = x * 256 ~/ w;
+      for (var c = 0; c < 3; c++) {
+        px[o + c] = y < h ~/ 4 ? gray : r.nextInt(256);
+      }
+      px[o + 3] = 255;
+    }
+  }
+  return px;
+}
+
+Future<ui.Image> _imageOf(Uint8List rgba, int w, int h) {
+  final c = Completer<ui.Image>();
+  ui.decodeImageFromPixels(rgba, w, h, ui.PixelFormat.rgba8888, c.complete);
+  return c.future;
+}
+
 void main() {
   late ShaderRegistry shaders;
   late ui.Image image;
@@ -149,16 +175,16 @@ void main() {
   EditDocument docOf(List<LocalAdjustment> locals, {DevelopParams develop = const DevelopParams(exposure: 0.2)}) =>
       EditDocument(source: info, develop: develop, locals: locals);
 
-  DocRenderRequest request(EditDocument doc, {NodeId? mask}) => DocRenderRequest(
+  DocRenderRequest request(EditDocument doc, {NodeId? mask, CanonicalSource? on}) => DocRenderRequest(
     document: doc,
     purpose: mask == null ? DocPurpose.viewport : DocPurpose.maskView,
     maskLocal: mask,
-    source: source,
+    source: on ?? source,
     outputLod: 0,
   );
 
-  Future<Uint8List> render(EditDocument doc, {NodeId? mask, DocRenderExecutor? executor}) async {
-    final r = await (executor ?? DocRenderExecutor(shaders)).render(request(doc, mask: mask));
+  Future<Uint8List> render(EditDocument doc, {NodeId? mask, DocRenderExecutor? executor, CanonicalSource? on}) async {
+    final r = await (executor ?? DocRenderExecutor(shaders)).render(request(doc, mask: mask, on: on));
     try {
       return await _bytes(r.image);
     } finally {
@@ -166,11 +192,11 @@ void main() {
     }
   }
 
-  Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor ex, EditDocument doc, {NodeId? mask}) async {
+  Future<Map<TileId, Uint8List>> tiles(DocRenderExecutor ex, EditDocument doc, {NodeId? mask, CanonicalSource? on}) async {
     final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
     final images = <TileId, ui.Image>{};
     try {
-      await ex.renderTiles(request(doc, mask: mask), layer.tiles, (id, img) => images[id] = img);
+      await ex.renderTiles(request(doc, mask: mask, on: on), layer.tiles, (id, img) => images[id] = img);
       return {for (final e in images.entries) e.key: await _bytes(e.value)};
     } finally {
       for (final img in images.values) {
@@ -855,6 +881,222 @@ void main() {
   });
 
   // 让 GeometryChain 的 import 有用：有几何时渐变的锚点前向映射到输出空间，折叠照样成立
+  group('⑦ 明亮度范围：自己定两端', () {
+    // 没有调色、没有几何，LOD 0：调色之后的图就是源图
+    const plain = DevelopParams();
+    late Uint8List chartPx;
+    late ui.Image chartImage;
+    late CanonicalSource chart;
+
+    setUpAll(() async {
+      chartPx = _rampAndColors(kW, kH);
+      chartImage = await _imageOf(chartPx, kW, kH);
+      chart = CanonicalSource(chartImage, info);
+    });
+    tearDownAll(() => chartImage.dispose());
+
+    double lumAt(int i) => MaskFoldItem.luminance(chartPx[i * 4] / 255, chartPx[i * 4 + 1] / 255, chartPx[i * 4 + 2] / 255);
+    EditDocument rangeDoc(LumCurve curve) => docOf([
+      localOf('l_range', [LuminanceRangeComponent(id: const NodeId('lum'), op: MaskOp.add, curve: curve)], {'exposure': 0.9}),
+    ], develop: plain);
+    Future<Uint8List> maskOf(LumCurve curve) => render(rangeDoc(curve), mask: const NodeId('l_range'), on: chart);
+
+    /// 灰阶里灰度是 [level] 的那些像素的蒙版（都一样才回）
+    int onGray(Uint8List shown, int level) {
+      final seen = <int>{};
+      for (var x = 0; x < kW; x++) {
+        if (x * 256 ~/ kW == level) seen.add(shown[(10 * kW + x) * 4 + 3]);
+      }
+      expect(seen.length, 1, reason: '灰 $level 的蒙版不止一个值：$seen');
+      return seen.single;
+    }
+
+    test('没有局部调整时，渲染出来的就是源图', () async {
+      expect(await render(docOf(const [], develop: plain), on: chart), chartPx);
+      final levels = {for (var x = 0; x < kW; x++) chartPx[(10 * kW + x) * 4]};
+      expect(levels.length, 256);
+    });
+
+    for (final (lo, hi, feather) in const [
+      (0.2, 0.7, 0.05),
+      (0.5, 0.5, 0.1),
+      (0.3, 0.62, 0.0),
+      (0.0, 0.4, 0.2),
+      (0.6, 1.0, 0.2),
+      (0.6, 1.0, 0.0),
+      (0.0, 0.4, 0.0),
+      (0.0, 1.0, 0.0),
+    ]) {
+      test('蒙版 ≡ 参照：$lo–$hi，羽化 $feather', () async {
+        final shown = await maskOf(LumCustomCurve(lo: lo, hi: hi, feather: feather));
+        var worst = 0.0, full = 0, none = 0, between = 0, skipped = 0;
+        for (var i = 0; i < kW * kH; i++) {
+          final lum = lumAt(i);
+          // 一刀切时，亮度贴着那两条线的像素不算
+          if (feather < 1e-6 &&
+              ((lum - (lo - kHardEdgeSlack)).abs() < 1e-5 || (hi < 1 && (lum - (hi + kHardEdgeSlack)).abs() < 1e-5))) {
+            skipped++;
+            continue;
+          }
+          final want = 255 * customRangeOf(lo, hi, feather, lum);
+          final got = shown[i * 4 + 3];
+          worst = math.max(worst, (got - want).abs());
+          if (got == 255) {
+            full++;
+          } else if (got == 0) {
+            none++;
+          } else {
+            between++;
+          }
+        }
+        // 四舍五入的半级，加上 GPU 把浮点转成 8 位时允许的误差
+        expect(worst, lessThanOrEqualTo(0.5 + 0.13), reason: '蒙版与参照最多差 $worst 级');
+        // 两端重合时只有正好那一级灰是满的
+        expect(full, greaterThan(lo == hi ? 0 : kW * kH ~/ 50), reason: '用例里要有选满的像素');
+        if (lo > 0 || hi < 1) expect(none, greaterThan(kW * kH ~/ 50), reason: '用例里要有没选上的像素');
+        if (feather >= 0.05) expect(between, greaterThan(kW * kH ~/ 50), reason: '用例里要有过渡的像素');
+        expect(skipped, lessThan(kW * kH ~/ 100));
+      });
+    }
+
+    test('效果里用的覆盖率与蒙版显示一致；tile ≡ 整图', () async {
+      const curve = LumCustomCurve(lo: 0.2, hi: 0.7, feather: 0.05);
+      final doc = rangeDoc(curve);
+      final shown = await maskOf(curve);
+      final out = await render(doc, on: chart);
+      final all = await render(
+        docOf([
+          localOf('l_all', [linear('c_all', const Vec2(0, -2000), const Vec2(0, -1000))], {'exposure': 0.9}),
+        ], develop: plain),
+        on: chart,
+      );
+      var worst = 0.0, n = 0;
+      for (var i = 0; i < kW * kH; i++) {
+        var best = 0, ch = 0;
+        for (var k = 0; k < 3; k++) {
+          final d = (all[i * 4 + k] - chartPx[i * 4 + k]).abs();
+          if (d > best) {
+            best = d;
+            ch = k;
+          }
+        }
+        if (best < 40) continue;
+        final implied = (out[i * 4 + ch] - chartPx[i * 4 + ch]) / (all[i * 4 + ch] - chartPx[i * 4 + ch]);
+        worst = math.max(worst, (implied - shown[i * 4 + 3] / 255).abs());
+        n++;
+      }
+      expect(n, greaterThan(kW * kH ~/ 3));
+      expect(worst, lessThanOrEqualTo(0.04), reason: '效果里的覆盖率与蒙版显示最多差 $worst');
+
+      TileLayer.debugTileEdge = 96;
+      TileLayer.debugSingleTileMaxEdge = 96;
+      final layer = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 0);
+      expect(layer.tiles.length, greaterThan(4));
+      expect(differing(await render(doc, on: chart), layer, await tiles(DocRenderExecutor(shaders), doc, on: chart)), 0);
+      expect(
+        differing(
+          await render(doc, mask: const NodeId('l_range'), on: chart),
+          layer,
+          await tiles(DocRenderExecutor(shaders), doc, mask: const NodeId('l_range'), on: chart),
+        ),
+        0,
+      );
+    });
+
+    for (final preset in LumPreset.values) {
+      test('三档就是三条自定义曲线：${preset.name}', () async {
+        final r = LumPresetCurve(preset).range;
+        final custom = LumCustomCurve(lo: r.lo, hi: r.hi, feather: r.feather);
+        // (差了的像素数, 最多差几级)
+        (int, int) diff(Uint8List a, Uint8List b) {
+          var n = 0, worst = 0;
+          for (var i = 0; i < kW * kH; i++) {
+            var d = 0;
+            for (var c = 0; c < 4; c++) {
+              d = math.max(d, (a[i * 4 + c] - b[i * 4 + c]).abs());
+            }
+            if (d > 0) n++;
+            worst = math.max(worst, d);
+          }
+          return (n, worst);
+        }
+
+        final mask = diff(await maskOf(LumPresetCurve(preset)), await maskOf(custom));
+        final effect = diff(
+          await render(rangeDoc(LumPresetCurve(preset)), on: chart),
+          await render(rangeDoc(custom), on: chart),
+        );
+        // ignore: avoid_print
+        print('LUMRANGE|{"preset":"${preset.name}","mask":[${mask.$1},${mask.$2}],"effect":[${effect.$1},${effect.$2}]}');
+        // 算式相等。三档的边界在 shader 里是常量、自定义的是 uniform，编译出来容许差最后一位
+        for (final (n, worst) in [mask, effect]) {
+          expect(worst, lessThanOrEqualTo(1));
+          expect(n, lessThan(kW * kH ~/ 1000));
+        }
+        // 这条曲线真的选中了一部分
+        final shown = await maskOf(custom);
+        final (most, least) = switch (preset) {
+          LumPreset.shadows => (0, 255),
+          LumPreset.midtones => (128, 0),
+          LumPreset.highlights => (255, 0),
+        };
+        expect(onGray(shown, most), greaterThanOrEqualTo(254));
+        expect(onGray(shown, least), 0);
+      });
+    }
+
+    test('羽化是 0：两端都算在内，上端到 1 没有上限', () async {
+      Future<Uint8List> hard(double lo, double hi) => maskOf(LumCustomCurve(lo: lo, hi: hi, feather: 0));
+
+      var shown = await hard(0.6, 1);
+      expect(onGray(shown, 255), 255, reason: '0.6–1 选得上纯白');
+      expect(onGray(shown, 153), 255, reason: '灰 153 正好是 0.6');
+      expect(onGray(shown, 152), 0);
+
+      shown = await hard(0, 0.4);
+      expect(onGray(shown, 0), 255, reason: '0–0.4 选得上纯黑');
+      expect(onGray(shown, 102), 255, reason: '灰 102 正好是 0.4');
+      expect(onGray(shown, 103), 0);
+
+      shown = await hard(0.2, 0.4);
+      expect(onGray(shown, 51), 255, reason: '灰 51 正好是 0.2');
+      expect(onGray(shown, 50), 0);
+      expect(onGray(shown, 102), 255);
+      expect(onGray(shown, 103), 0);
+
+      shown = await hard(0, 0);
+      expect(onGray(shown, 0), 255);
+      expect(onGray(shown, 1), 0);
+      shown = await hard(1, 1);
+      expect(onGray(shown, 255), 255);
+      expect(onGray(shown, 254), 0);
+      // 整张图里也只有纯黑 / 纯白选得上
+      for (final (curveHi, level) in const [(0.0, 0), (1.0, 255)]) {
+        final only = await hard(curveHi, curveHi);
+        for (var i = 0; i < kW * kH; i++) {
+          final isIt = chartPx[i * 4] == level && chartPx[i * 4 + 1] == level && chartPx[i * 4 + 2] == level;
+          if (only[i * 4 + 3] != (isIt ? 255 : 0)) fail('像素 $i（${chartPx.sublist(i * 4, i * 4 + 3)}）的蒙版是 ${only[i * 4 + 3]}');
+        }
+      }
+    });
+
+    test('交给 shader 的数：三档照旧是 0 / 1 / 2，自定义的上端到 1 交 2，羽化是 0 时两端各让出一点', () {
+      (double, double, double, double) a(LumCurve curve) =>
+          MaskFoldItem.range(LuminanceRangeComponent(id: const NodeId('lum'), curve: curve)).a;
+      expect(a(const LumPresetCurve(LumPreset.shadows)), (0.0, 0.0, 0.0, 0.0));
+      expect(a(const LumPresetCurve(LumPreset.midtones)), (1.0, 0.0, 0.0, 0.0));
+      expect(a(const LumPresetCurve(LumPreset.highlights)), (2.0, 0.0, 0.0, 0.0));
+      expect(a(const LumCustomCurve(lo: 0.2, hi: 0.7, feather: 0.05)), (3.0, 0.2, 0.7, 0.05));
+      expect(a(const LumCustomCurve(lo: 0.6, hi: 1, feather: 0.2)), (3.0, 0.6, 2.0, 0.2));
+      expect(a(const LumCustomCurve(lo: 0.2, hi: 0.4, feather: 0)), (3.0, 0.2 - 1e-4, 0.4 + 1e-4, 0.0));
+      expect(a(const LumCustomCurve(lo: 1, hi: 1, feather: 0)), (3.0, 1 - 1e-4, 2.0, 0.0));
+      expect(const LumPresetCurve(LumPreset.shadows).range, (lo: 0.0, hi: 0.0, feather: 0.75));
+      expect(const LumPresetCurve(LumPreset.midtones).range, (lo: 0.5, hi: 0.5, feather: 0.5));
+      expect(const LumPresetCurve(LumPreset.highlights).range, (lo: 1.0, hi: 1.0, feather: 0.75));
+      expect(const LumCustomCurve(lo: 0.3, hi: 0.6, feather: 0.2).range, (lo: 0.3, hi: 0.6, feather: 0.2));
+    });
+  });
+
   test('② 补：旋转 + 裁剪之后，蒙版显示 ≡ 效果里的覆盖率', () async {
     const geometry = DocumentGeometry(
       orient: OrientGeometry(quarterTurns: 1, straighten: 4),

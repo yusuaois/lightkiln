@@ -29,6 +29,7 @@ import 'package:e4pix/render/graph/v2/named_uniforms.dart';
 import 'package:e4pix/render/graph/v2/passes.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
+import '../../helpers/range_mask_reference.dart';
 import '../../helpers/render_helpers.dart';
 
 /// 浮点运算的余量（级）：shader 里蒙版和 mix 用 float32 算，参照用 double
@@ -50,14 +51,6 @@ Future<Uint8List> _bytes(ui.Image image) async {
   final bd = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
   return bd!.buffer.asUint8List();
 }
-
-double _smoothstep(double e0, double e1, double x) {
-  final t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-  return t * t * (3 - 2 * t);
-}
-
-/// GLSL 的 step(edge, x)
-double _step(double edge, double x) => x < edge ? 0 : 1;
 
 /// 不透明的随机颜色
 Uint8List _randomRgb(int seed) {
@@ -107,7 +100,7 @@ final class _Comp {
       final dx = a.$3 - a.$1, dy = a.$4 - a.$2;
       final lenSq = dx * dx + dy * dy;
       if (lenSq < 1e-12) return 0;
-      return _smoothstep(0, 1, ((px - a.$1) * dx + (py - a.$2) * dy) / lenSq);
+      return glslSmoothstep(0, 1, ((px - a.$1) * dx + (py - a.$2) * dy) / lenSq);
     }
     if (source == MaskFoldItem.kRadial) {
       final lx0 = px - a.$1, ly0 = py - a.$2;
@@ -115,17 +108,12 @@ final class _Comp {
       final rx = math.max(a.$3, 1e-3), ry = math.max(a.$4, 1e-3);
       final d = lx * lx / (rx * rx) + ly * ly / (ry * ry);
       final feather = b.$3.clamp(0.0, 1.0);
-      final inside = feather < 1e-6 ? _step(d, 1) : 1 - _smoothstep(1 - feather, 1, d);
+      final inside = feather < 1e-6 ? glslStep(d, 1) : 1 - glslSmoothstep(1 - feather, 1, d);
       return b.$4 > 0.5 ? 1 - inside : inside;
     }
     final k = (j * _w + i) * 4;
     final lum = 0.2126 * developed[k] / 255 + 0.7152 * developed[k + 1] / 255 + 0.0722 * developed[k + 2] / 255;
-    if (a.$1 < 0.5) return 1 - _smoothstep(0, 0.75, lum);
-    if (a.$1 < 1.5) return _smoothstep(0, 0.5, lum) * (1 - _smoothstep(0.5, 1, lum));
-    if (a.$1 < 2.5) return _smoothstep(0.25, 1, lum);
-    double edgeUp(double lo, double hi, double x) => hi - lo < 1e-6 ? _step(hi, x) : _smoothstep(lo, hi, x);
-    final f = math.max(a.$4, 0.0);
-    return edgeUp(a.$2 - f, a.$2, lum) * (1 - edgeUp(a.$3, a.$3 + f, lum));
+    return rangeMaskOf(a, lum);
   }
 }
 

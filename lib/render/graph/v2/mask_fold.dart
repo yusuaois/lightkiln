@@ -94,10 +94,27 @@ final class MaskFoldItem {
       LumPresetCurve(preset: LumPreset.shadows) => (0.0, 0.0, 0.0, 0.0),
       LumPresetCurve(preset: LumPreset.midtones) => (1.0, 0.0, 0.0, 0.0),
       LumPresetCurve(preset: LumPreset.highlights) => (2.0, 0.0, 0.0, 0.0),
-      final LumCustomCurve cc => (3.0, cc.lo, cc.hi, cc.feather),
+      final LumCustomCurve cc => _customRange(cc),
     };
     return MaskFoldItem.analytic(c.op, c.opacity, kRange, a);
   }
+
+  /// 自定义曲线交给 shader 的 (3, lo, hi, 羽化)。上端到 1 就是没有上限：交 2，纯白也在里面。
+  /// 羽化是 0 时 shader 取的是 lo ≤ 亮度 < hi：两端各让出一点，正好落在两端上的灰也算在内，不看各家 GPU 怎么舍入
+  static (double, double, double, double) _customRange(LumCustomCurve c) {
+    final hard = c.feather < _hardEdge;
+    return (3.0, hard ? c.lo - _edgeSlack : c.lo, c.hi >= 1 ? 2.0 : (hard ? c.hi + _edgeSlack : c.hi), c.feather);
+  }
+
+  /// 羽化小于它时 shader 把过渡换成一刀切（`rangeEdgeUp`）
+  static const double _hardEdge = 1e-6;
+
+  /// 一刀切时两端让出的量：比 8 位的一级（1/255）小得多
+  static const double _edgeSlack = 1e-4;
+
+  /// 明亮度范围看的亮度：编码值的加权和，各通道先收进 0–1（和 shader 的 `rangeMask` 一样）
+  static double luminance(double r, double g, double b) =>
+      0.2126 * r.clamp(0.0, 1.0) + 0.7152 * g.clamp(0.0, 1.0) + 0.0722 * b.clamp(0.0, 1.0);
 
   /// 这一项的 x 在 L0 输出空间的矩形 [l0] 上是不是处处为 0。**只许保守**：答 true 时 shader 在这个矩形的每个
   /// 像素上算出来的必须恰好是 0（执行器据此整个跳过这个局部调整，跳过的结果要与不跳过逐位相同）；拿不准就答 false。
