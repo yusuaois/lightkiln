@@ -518,29 +518,38 @@ void main() {
     }
   });
 
-  test('蒙版折叠：mask_compose.frag、local_apply.frag、history_apply.frag 的实现逐字相同，容量与 Dart 的常量一致', () {
+  test('蒙版折叠、颜色的距离：mask_compose.frag、local_apply.frag、history_apply.frag 的实现逐字相同，容量与 Dart 的常量一致', () {
     const assets = [
       'assets/shaders/mask/mask_compose.frag',
       'assets/shaders/core/local_apply.frag',
       'assets/shaders/core/history_apply.frag',
     ];
-    String block(String asset) {
+    String block(String asset, String name) {
       final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
-      final a = src.indexOf('// ---- 蒙版折叠：');
-      final b = src.indexOf('// ---- 蒙版折叠（结束） ----');
-      expect(a, greaterThanOrEqualTo(0), reason: asset);
-      expect(b, greaterThan(a), reason: asset);
+      final a = src.indexOf('// ---- $name：');
+      final b = src.indexOf('// ---- $name（结束） ----');
+      expect(a, greaterThanOrEqualTo(0), reason: '$asset $name');
+      expect(b, greaterThan(a), reason: '$asset $name');
       return src.substring(a, b);
     }
 
-    final ref = block(assets.first);
-    for (final asset in assets.skip(1)) {
-      expect(block(asset), ref, reason: asset);
+    for (final name in ['蒙版折叠', '颜色的距离']) {
+      final ref = block(assets.first, name);
+      for (final asset in assets.skip(1)) {
+        expect(block(asset, name), ref, reason: '$asset $name');
+      }
     }
-    expect(ref, contains('const int MASK_COMPONENTS = $kMaskFoldComponents;'));
+    final fold = block(assets.first, '蒙版折叠'), distance = block(assets.first, '颜色的距离');
+    expect(fold, contains('const int MASK_COMPONENTS = $kMaskFoldComponents;'));
+    // 折叠里用的是那一段里的函数，自己不再写一份
+    expect(fold, contains('colorDistance('));
+    expect(fold, isNot(contains('float colorDistance(')));
+    expect(distance, contains('float colorDistance('));
+    expect(distance, contains('vec3 colorFeature('));
     for (final asset in assets) {
       final src = File(asset).readAsStringSync();
-      for (final name in ['uCompOp', 'uCompA', 'uCompB']) {
+      expect(src.indexOf('// ---- 颜色的距离：'), lessThan(src.indexOf('// ---- 蒙版折叠：')), reason: asset);
+      for (final name in ['uCompOp', 'uCompA', 'uCompB', 'uColorX', 'uColorU', 'uColorV', 'uColorR']) {
         expect(src, contains('uniform vec4 $name[$kMaskFoldComponents];'), reason: asset);
       }
       final cov = [
@@ -549,7 +558,7 @@ void main() {
       ];
       expect(cov, [for (var i = 0; i < kMaskFoldTextures; i++) 'uCov$i'], reason: asset);
     }
-    // 明亮度范围在折叠里求值：没有单独的 shader 了
+    // 明亮度范围、颜色范围在折叠里求值：没有单独的 shader
     expect(File('assets/shaders/mask/range_mask.frag').existsSync(), isFalse);
   });
 

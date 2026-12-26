@@ -490,8 +490,8 @@ void main() {
 
   final cx = kW / 2, cy = kH / 2;
 
-  /// 「全都有」的文档再加锐化，并让这一笔所在的局部调整带上相减的画笔组件和相交的明亮度范围
-  EditDocument rich() {
+  /// 「全都有」的文档再加锐化，并让这一笔所在的局部调整带上相减的画笔组件和相交的明亮度范围（[range]：换成别的范围组件）
+  EditDocument rich({MaskComponent? range}) {
     final d = docs['everything']!;
     return d.copyWith(
       develop: d.develop.copyWith(sharpenAmount: 60, sharpenRadius: 1.2),
@@ -507,11 +507,12 @@ void main() {
                   opacity: 0.7,
                   strokes: [strokeOf('s_sub', [Vec2(cx - 90, cy - 20), Vec2(cx + 40, cy + 30)], radius: 22)],
                 ),
-                const LuminanceRangeComponent(
-                  id: NodeId('c_range'),
-                  op: MaskOp.intersect,
-                  curve: LumPresetCurve(LumPreset.midtones),
-                ),
+                range ??
+                    const LuminanceRangeComponent(
+                      id: NodeId('c_range'),
+                      op: MaskOp.intersect,
+                      curve: LumPresetCurve(LumPreset.midtones),
+                    ),
               ],
             )
           else
@@ -1013,6 +1014,37 @@ void main() {
 
     test('带相减的画笔和相交的明亮度范围（蒙版读调色之后的图），L1', () async {
       await maskScenario('明亮度范围的蒙版 L1', rich(), _walk(16, Vec2(cx - 30, cy - 30), radius: 18), 1);
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('带相减的画笔和相交的颜色范围（取的是画面正中的颜色），L1', () async {
+      final plain = rich().copyWith(locals: const []);
+      final bounds = DocRenderExecutor.outputLayer(plain, DocPurpose.viewport, 1).bounds;
+      final px = (await cold(plain, 1, [bounds]))[bounds]!;
+      final at = ((bounds.height ~/ 2) * bounds.width + bounds.width ~/ 2) * 4;
+      final picked = [px[at] / 255, px[at + 1] / 255, px[at + 2] / 255];
+      final d = rich(
+        range: ColorRangeComponent(id: const NodeId('c_range'), op: MaskOp.intersect, samples: [picked]),
+      );
+      // 前提：只算颜色范围时，蒙版取得到 0、中间值、1
+      final only = (await cold(
+        d.updateLocal(
+          _local,
+          (l) => l.copyWith(
+            components: [
+              ColorRangeComponent(id: const NodeId('c_range'), op: MaskOp.add, samples: [picked]),
+            ],
+          ),
+        ),
+        1,
+        [bounds],
+        mask: _local,
+      ))[bounds]!;
+      var zero = 0, mid = 0, one = 0;
+      for (var i = 0; i < only.length; i += 4) {
+        only[i] == 0 ? zero++ : (only[i] == 255 ? one++ : mid++);
+      }
+      expect([zero, mid, one], everyElement(greaterThan(100)), reason: '蒙版里 0 / 中间值 / 1 的像素数');
+      await maskScenario('颜色范围的蒙版 L1', d, _walk(16, Vec2(cx - 30, cy - 30), radius: 18), 1);
     }, timeout: const Timeout(Duration(minutes: 20)));
   });
 

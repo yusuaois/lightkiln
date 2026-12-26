@@ -63,6 +63,7 @@ import '../render/export/export_blocks_test.dart' as export_blocks;
 import '../render/export/watermark_tiles_test.dart' as watermark_tiles;
 import '../render/tile_cache_test.dart' as tile_cache;
 import '../render/v2/alignment_matrix_test.dart' as alignment;
+import '../render/v2/color_range_fold_test.dart' as color_range_fold;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
 import '../render/v2/crop_contract_v2_test.dart' as crop;
@@ -264,6 +265,8 @@ void _mask() {
   group('historyApply', history_apply_reference.main);
   // 取样读的画面：一小块的平均 ≡ 整层上那几个像素的平均，刚渲染完就取时用得上缓存
   group('developedSample', developed_sample.main);
+  // 颜色范围：蒙版逐像素对 Dart 里按定义算的参照，和别的组件叠在一起、出效果、按 tile、没取颜色时
+  group('colorRange', color_range_fold.main);
 }
 
 void main() {

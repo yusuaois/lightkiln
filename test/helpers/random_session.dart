@@ -2,6 +2,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:e4pix/core/color/color_distance.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
@@ -37,7 +38,11 @@ class RandomEditSession {
   int _id = 0;
   final log = <String>[];
 
-  RandomEditSession(int seed, this.doc, {required this.w, required this.h}) : rnd = math.Random(seed) {
+  /// 随机的组件从前几种里挑（[component] 的次序）。默认不含颜色范围：已有的种子做的事不变
+  final int componentKinds;
+
+  RandomEditSession(int seed, this.doc, {required this.w, required this.h, this.componentKinds = 5})
+    : rnd = math.Random(seed) {
     history.add(doc);
   }
 
@@ -174,7 +179,7 @@ class RandomEditSession {
     );
   }
 
-  MaskComponent component(int kind) => switch (kind % 5) {
+  MaskComponent component(int kind) => switch (kind % 6) {
     0 => BrushComponent(id: NodeId(id('c')), op: pick(MaskOp.values), strokes: [stroke(), if (rnd.nextBool()) stroke()]),
     1 => LinearGradientComponent(id: NodeId(id('c')), op: pick(MaskOp.values), start: point(), end: point()),
     2 => RadialGradientComponent(
@@ -194,11 +199,22 @@ class RandomEditSession {
           ? LumPresetCurve(pick(LumPreset.values))
           : LumCustomCurve(lo: r(0, 0.4), hi: r(0.5, 1), feather: r(0.02, 0.2)),
     ),
+    5 => ColorRangeComponent(
+      id: NodeId(id('c')),
+      op: pick(MaskOp.values),
+      // 有时一个颜色都没有（当成没有这个组件）
+      samples: [for (var n = rnd.nextInt(kColorRangeMaxSamples + 1); n > 0; n--) [r(0, 1), r(0, 1), r(0, 1)]],
+      range: r(0.3, 1),
+      metric: pick(ColorMetric.values),
+    ),
     _ => halfRaster(id('c'), doc.source),
   };
 
   void newLocal({int? kind}) {
-    final comps = [component(kind ?? rnd.nextInt(5)), if (rnd.nextInt(3) == 0) component(rnd.nextInt(5))];
+    final comps = [
+      component(kind ?? rnd.nextInt(componentKinds)),
+      if (rnd.nextInt(3) == 0) component(rnd.nextInt(componentKinds)),
+    ];
     commit(
       '新建局部调整',
       doc.addLocal(
@@ -231,7 +247,7 @@ class RandomEditSession {
         if (l.effect is! ParamsEffect) return;
         return commit('改局部参数', doc.updateLocal(l.id, (l) => l.withParam(pick(['exposure', 'highlights', 'whites']), r(-1, 1))));
       case 5:
-        return commit('加组件', doc.updateLocal(l.id, (l) => l.addComponent(component(rnd.nextInt(5)))));
+        return commit('加组件', doc.updateLocal(l.id, (l) => l.addComponent(component(rnd.nextInt(componentKinds)))));
       case 6:
         if (l.components.length < 2) return;
         return commit('删组件', doc.updateLocal(l.id, (l) => l.removeComponent(pick(l.components).id)));

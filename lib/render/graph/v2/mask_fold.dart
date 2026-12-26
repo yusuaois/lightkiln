@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import '../../../core/color/color_distance.dart';
 import '../../../core/document/document.dart';
 import '../../../core/geometry/geometry_chain.dart';
 import '../../tiles/tile_id.dart';
@@ -12,7 +13,7 @@ import 'named_uniforms.dart';
 /// c 从 0 开始，逐个组件 c ← op(c, o·x)，最后反相、乘数量。x 的来源：
 /// - 画笔 / 栅格组件：warp 到输出空间的覆盖率（一张纹理）；
 /// - 线性 / 径向渐变：按像素的 L0 输出位置求值；
-/// - 明亮度范围：读调色之后的图。
+/// - 明亮度范围、颜色范围：读调色之后的图。
 ///
 /// 出效果时折叠在 `local_apply` 里当场做（一个局部调整一个 pass，没有「组合好的蒙版」这张 8 位的中间图）；
 /// 显示蒙版（`Tap.mask`）时由 `mask_compose` 把同样的折叠画成一张图。
@@ -31,20 +32,37 @@ final class MaskFoldItem {
   /// 带纹理的项：已经在输出空间的覆盖率（读 alpha）——画笔 / 栅格组件，或者前面几组折叠出来的中间结果
   final ui.Image? texture;
 
-  /// [texture] 为 null 时 x 的来源：[kLinear]、[kRadial]、[kRange]（shader 里 `uCompOp[i].z` 的值）
+  /// [texture] 为 null 时 x 的来源：[kLinear]、[kRadial]、[kRange]、[kColor]（shader 里 `uCompOp[i].z` 的值）
   final double source;
 
   /// `uCompA[i]` / `uCompB[i]`
   final (double, double, double, double) a, b;
 
+  /// 颜色范围的四个颜色：`uColorX[i]`、`uColorU[i]`、`uColorV[i]`、`uColorR[i]`。别的来源都是 0
+  final (double, double, double, double) colorX, colorU, colorV, colorR;
+
   const MaskFoldItem.texture(ui.Image this.texture, {this.op = MaskOp.add, this.opacity = 1})
     : source = 0,
       a = _zero,
-      b = _zero;
+      b = _zero,
+      colorX = _zero,
+      colorU = _zero,
+      colorV = _zero,
+      colorR = _zero;
 
-  const MaskFoldItem.analytic(this.op, this.opacity, this.source, this.a, [this.b = _zero]) : texture = null;
+  const MaskFoldItem.analytic(
+    this.op,
+    this.opacity,
+    this.source,
+    this.a, [
+    this.b = _zero,
+    this.colorX = _zero,
+    this.colorU = _zero,
+    this.colorV = _zero,
+    this.colorR = _zero,
+  ]) : texture = null;
 
-  static const double kLinear = 3, kRadial = 4, kRange = 5;
+  static const double kLinear = 3, kRadial = 4, kRange = 5, kColor = 6;
   static const _zero = (0.0, 0.0, 0.0, 0.0);
 
   /// 舍入到 float32：uniform 交给 shader 时就是这样舍入的
@@ -112,13 +130,46 @@ final class MaskFoldItem {
   /// 一刀切时两端让出的量：比 8 位的一级（1/255）小得多
   static const double _edgeSlack = 1e-4;
 
+  /// 颜色范围。至少要有一个颜色（没有颜色的不进图）；不够四个时用第一个补满，shader 里不用知道有几个。
+  /// 除法都在这里做完：交过去的是 1 / 羽化、1 / max(X, [kColorFollowFloor])
+  factory MaskFoldItem.color(ColorRangeComponent c) {
+    final m = c.metric;
+    final band = colorRangeBand(m, c.range);
+    final f = [for (final s in c.samples) colorFeature(m, s[0], s[1], s[2])];
+    (double, double, double, double) four(double Function(ColorFeature) of) => (
+      of(f[0]),
+      of(f.length > 1 ? f[1] : f[0]),
+      of(f.length > 2 ? f[2] : f[0]),
+      of(f.length > 3 ? f[3] : f[0]),
+    );
+    return MaskFoldItem.analytic(
+      c.op,
+      c.opacity,
+      kColor,
+      (band.threshold, 1 / band.feather, m.lumaWeight, m.follow),
+      (
+        switch (m) {
+          ColorMetric.srgb => 0,
+          ColorMetric.ycc => 1,
+        },
+        0,
+        0,
+        0,
+      ),
+      four((s) => s.x),
+      four((s) => s.u),
+      four((s) => s.v),
+      four((s) => 1 / math.max(s.x, kColorFollowFloor)),
+    );
+  }
+
   /// 明亮度范围看的亮度：编码值的加权和，各通道先收进 0–1（和 shader 的 `rangeMask` 一样）
   static double luminance(double r, double g, double b) =>
       0.2126 * r.clamp(0.0, 1.0) + 0.7152 * g.clamp(0.0, 1.0) + 0.0722 * b.clamp(0.0, 1.0);
 
   /// 这一项的 x 在 L0 输出空间的矩形 [l0] 上是不是处处为 0。**只许保守**：答 true 时 shader 在这个矩形的每个
   /// 像素上算出来的必须恰好是 0（执行器据此整个跳过这个局部调整，跳过的结果要与不跳过逐位相同）；拿不准就答 false。
-  /// 带纹理的项、明亮度范围这里不判断（false）
+  /// 带纹理的项、明亮度范围、颜色范围这里不判断（false）
   bool isZeroOn(ui.Rect l0) {
     if (texture != null) return false;
     if (source == kLinear) {
@@ -193,7 +244,7 @@ List<List<MaskComponent>> maskFoldGroups(List<MaskComponent> components) {
   return groups;
 }
 
-/// 绑定折叠的 uniform 和 sampler（`uOutput`、`uMask`、`uCompOp/A/B`、`uCov0..2`、`uDeveloped`）。
+/// 绑定折叠的 uniform 和 sampler（`uOutput`、`uMask`、`uCompOp/A/B`、`uColorX/U/V/R`、`uCov0..2`、`uDeveloped`）。
 /// [rect]：这次绘制的矩形（输出层 LOD 像素），[lodScale] = 2^k；[placeholder]：不用的 sampler 绑它（不读）。
 /// 中间结果的 pass 传 `amount: 1, invert: false`
 void bindMaskFold(
@@ -208,6 +259,7 @@ void bindMaskFold(
 }) {
   assert(items.length <= kMaskFoldComponents, '一个 pass 最多折叠 $kMaskFoldComponents 个组件');
   final ops = <double>[], a = <double>[], b = <double>[];
+  final colorX = <double>[], colorU = <double>[], colorV = <double>[], colorR = <double>[];
   final textures = <ui.Image>[];
   for (final it in items) {
     final double source;
@@ -229,6 +281,10 @@ void bindMaskFold(
     ]);
     a.addAll([it.a.$1, it.a.$2, it.a.$3, it.a.$4]);
     b.addAll([it.b.$1, it.b.$2, it.b.$3, it.b.$4]);
+    colorX.addAll([it.colorX.$1, it.colorX.$2, it.colorX.$3, it.colorX.$4]);
+    colorU.addAll([it.colorU.$1, it.colorU.$2, it.colorU.$3, it.colorU.$4]);
+    colorV.addAll([it.colorV.$1, it.colorV.$2, it.colorV.$3, it.colorV.$4]);
+    colorR.addAll([it.colorR.$1, it.colorR.$2, it.colorR.$3, it.colorR.$4]);
   }
   assert(textures.length <= kMaskFoldTextures, '一个 pass 最多 $kMaskFoldTextures 个带纹理的组件');
   // 这个矩形左上角的 L0 位置
@@ -237,6 +293,10 @@ void bindMaskFold(
   u.vec4Array('uCompOp', ops);
   u.vec4Array('uCompA', a);
   u.vec4Array('uCompB', b);
+  u.vec4Array('uColorX', colorX);
+  u.vec4Array('uColorU', colorU);
+  u.vec4Array('uColorV', colorV);
+  u.vec4Array('uColorR', colorR);
   for (var i = 0; i < kMaskFoldTextures; i++) {
     u.sampler('uCov$i', i < textures.length ? textures[i] : placeholder);
   }

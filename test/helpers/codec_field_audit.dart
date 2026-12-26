@@ -26,6 +26,7 @@ const _enumValues = <String, List<String>>{
   'mode': ['paint', 'erase'],
   'autoSource': ['pending', 'resolved'],
   'curve': ['shadows', 'midtones', 'highlights', 'linear', 'linear2'],
+  'metric': ['srgb', 'ycc'],
 };
 
 final class FieldAuditResult {

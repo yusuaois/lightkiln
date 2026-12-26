@@ -1,5 +1,5 @@
 // `history_apply.frag`（恢复历史画面的 pass）对 Dart 里独立算出的参照（设备套件的 mask 组）：蒙版的折叠（与
-// local_apply.frag 逐字相同的一段：画笔 / 栅格的覆盖率、线性 / 径向渐变、明亮度范围；加 / 减 / 交、不透明度、数量、
+// local_apply.frag 逐字相同的一段：画笔 / 栅格的覆盖率、线性 / 径向渐变、明亮度范围、颜色范围；加 / 减 / 交、不透明度、数量、
 // 反相）、mix(in, snap, c)、量化到 8 位。参照在测试里按 mask_compose.frag 文件头写的定义逐句用 double 算，不是两次
 // 渲染互比：2304FPN6DC 的 GPU 编译器会把一种合法的循环算错、不报错，同一台设备上两次渲染错得一样时比不出来。
 //
@@ -21,6 +21,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:e4pix/core/color/color_distance.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/render/dither.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
@@ -78,24 +79,45 @@ Uint8List _coverage(int seed, {double zeros = 0.25, double ones = 0.25}) {
   ]);
 }
 
-/// 一个组件：带纹理的（[coverage]，每个像素一个字节）或解析的（[MaskFoldItem] 的 source、a、b）
+/// 一个组件：带纹理的（[coverage]，每个像素一个字节）、解析的（[MaskFoldItem] 的 source、a、b），或颜色范围（[color]）
 final class _Comp {
   final MaskOp op;
   final double opacity;
   final Uint8List? coverage;
   final double source;
   final (double, double, double, double) a, b;
+  final ColorRangeComponent? color;
 
   const _Comp.texture(Uint8List this.coverage, {this.op = MaskOp.add, this.opacity = 1})
     : source = 0,
       a = (0, 0, 0, 0),
-      b = (0, 0, 0, 0);
+      b = (0, 0, 0, 0),
+      color = null;
 
-  const _Comp.analytic(this.op, this.opacity, this.source, this.a, [this.b = (0, 0, 0, 0)]) : coverage = null;
+  const _Comp.analytic(this.op, this.opacity, this.source, this.a, [this.b = (0, 0, 0, 0)])
+    : coverage = null,
+      color = null;
+
+  _Comp.color(ColorRangeComponent this.color)
+    : op = color.op,
+      opacity = color.opacity,
+      coverage = null,
+      source = MaskFoldItem.kColor,
+      a = (0, 0, 0, 0),
+      b = (0, 0, 0, 0);
 
   /// 折叠之前的 x（mask_compose.frag 的 linearMask / radialMask / rangeMask；带纹理的读 .a）。[px]、[py]：L0 输出位置
   double x(int i, int j, double px, double py, Uint8List developed) {
     if (coverage case final cov?) return cov[j * _w + i] / 255;
+    if (color case final c?) {
+      final k = (j * _w + i) * 4;
+      final p = colorFeature(c.metric, developed[k] / 255, developed[k + 1] / 255, developed[k + 2] / 255);
+      var d = double.infinity;
+      for (final s in c.samples) {
+        d = math.min(d, colorDistance(c.metric, p, colorFeature(c.metric, s[0], s[1], s[2])));
+      }
+      return colorRangeSelect(d, colorRangeBand(c.metric, c.range));
+    }
     if (source == MaskFoldItem.kLinear) {
       final dx = a.$3 - a.$1, dy = a.$4 - a.$2;
       final lenSq = dx * dx + dy * dy;
@@ -180,6 +202,8 @@ void main() {
           final img = await _toImage(rgba);
           textures.add(img);
           items.add(MaskFoldItem.texture(img, op: c.op, opacity: c.opacity));
+        } else if (c.color case final color?) {
+          items.add(MaskFoldItem.color(color));
         } else {
           items.add(MaskFoldItem.analytic(c.op, c.opacity, c.source, c.a, c.b));
         }
@@ -305,6 +329,42 @@ void main() {
     test('明亮度范围：预设 ${preset.toInt()}', () async {
       final s = _Setup([_Comp.analytic(MaskOp.add, 1, MaskFoldItem.kRange, (preset, 0, 0, 0))]);
       await check('range$preset', s, dither: false);
+    });
+  }
+
+  // 颜色范围（读调色之后的图）：颜色取自那张图上的几个像素；只有它一个，和别的组件叠在一起
+  ColorRangeComponent colorRange(ColorMetric metric, {MaskOp op = MaskOp.add, double opacity = 1}) {
+    List<double> at(int i) => [for (var c = 0; c < 3; c++) (developed[i * 4 + c] / 255 * 1e4).round() / 1e4];
+    return ColorRangeComponent(
+      id: const NodeId('col'),
+      op: op,
+      opacity: opacity,
+      samples: [at(100), at(900), at(1700), at(2500)],
+      range: 1,
+      metric: metric,
+    );
+  }
+
+  for (final metric in ColorMetric.values) {
+    test('颜色范围：${metric.name}', () async {
+      final stats = await check('color${metric.name}', _Setup([_Comp.color(colorRange(metric))]), dither: false);
+      final pixels = _w * _h;
+      expect(stats['maskOne'] as int, greaterThan(pixels ~/ 100), reason: '要有选满的像素');
+      expect(stats['maskZero'] as int, greaterThan(pixels ~/ 8), reason: '要有没选上的像素');
+      expect(pixels - (stats['maskOne'] as int) - (stats['maskZero'] as int), greaterThan(pixels ~/ 20), reason: '要有过渡的像素');
+    });
+  }
+  for (final dither in [false, true]) {
+    test('颜色范围和别的组件叠在一起：数量 0.7，反相（抖动${dither ? '开' : '关'}）', () async {
+      final comps = [
+        _Comp.texture(_coverage(301), opacity: 0.9),
+        _Comp.color(colorRange(ColorMetric.ycc, op: MaskOp.intersect, opacity: 0.8)),
+        const _Comp.analytic(MaskOp.add, 0.5, MaskFoldItem.kLinear, (5, 5, 60, 40)),
+      ];
+      final stats = await check('colorMixed', _Setup(comps, amount: 0.7, invert: true), dither: dither, alts: [1, 2]);
+      final apart = stats['altApart'] as List<int>;
+      expect(apart[0], greaterThan(_w * _h ~/ 4), reason: '只折叠第一个组件的参照应当与真参照差得开');
+      expect(apart[1], greaterThan(_w * _h ~/ 8), reason: '少折叠最后一个组件的参照应当与真参照差得开');
     });
   }
 

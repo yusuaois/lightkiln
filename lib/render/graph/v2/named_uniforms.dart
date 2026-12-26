@@ -185,7 +185,8 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uPts', 'uGroups', 'uChunkBox', 'uChunk', 'uLast', 'uTip', 'uOut', 'uPrevRect', 'uPrev',
   ],
   ShaderId.maskCompose: const [
-    'uOutput', 'uMask', 'uCompOp', 'uCompA', 'uCompB', 'uSize', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped',
+    'uOutput', 'uMask', 'uCompOp', 'uCompA', 'uCompB', 'uColorX', 'uColorU', 'uColorV', 'uColorR', 'uSize', //
+    'uCov0', 'uCov1', 'uCov2', 'uDeveloped',
   ],
   ShaderId.edgeRefineCoeff: const ['uGuideRect', 'uCovRect', 'uLayer', 'uParam', 'uGuide', 'uCov'],
   ShaderId.edgeRefineMean: const ['uCoeffRect', 'uGrid', 'uCoeff'],
@@ -202,6 +203,10 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uCompOp',
     'uCompA',
     'uCompB',
+    'uColorX',
+    'uColorU',
+    'uColorV',
+    'uColorR',
     'uDither',
     'uInput',
     'uCov0',
@@ -210,8 +215,8 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
     'uDeveloped',
   ],
   ShaderId.historyApply: const [
-    'uSize', 'uOutput', 'uMask', 'uCompOp', 'uCompA', 'uCompB', 'uDither', //
-    'uInput', 'uSnapshot', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped',
+    'uSize', 'uOutput', 'uMask', 'uCompOp', 'uCompA', 'uCompB', 'uColorX', 'uColorU', 'uColorV', 'uColorR', //
+    'uDither', 'uInput', 'uSnapshot', 'uCov0', 'uCov1', 'uCov2', 'uDeveloped',
   ],
   ShaderId.retouchClone: const [
     'uOffset', 'uCovFrame', 'uSrcLimit', 'uInRect', 'uValidRect', 'uInput', 'uCoverage',

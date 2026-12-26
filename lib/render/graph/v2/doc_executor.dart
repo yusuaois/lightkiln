@@ -5345,7 +5345,9 @@ class _Run {
               items.add(MaskFoldItem.gradient(c, chain));
             case LuminanceRangeComponent():
               items.add(MaskFoldItem.range(c));
-            case UnknownComponent() || ColorRangeComponent():
+            case ColorRangeComponent():
+              items.add(MaskFoldItem.color(c));
+            case UnknownComponent():
               break; // 不进图
           }
         }

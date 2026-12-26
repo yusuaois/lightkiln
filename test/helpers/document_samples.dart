@@ -161,6 +161,15 @@ EditDocument sampleDocument() {
       id: NodeId('c_lum2'),
       curve: LumCustomCurve(lo: 0.2, hi: 0.7, feather: 0.05),
     ),
+    const ColorRangeComponent(
+      id: NodeId('c_col1'),
+      opacity: 0.8,
+      samples: [
+        [0.2031, 0.4375, 0.7422],
+        [0.9102, 0.8516, 0.5],
+      ],
+      range: 0.375,
+    ),
   ]);
   final h2 = sampleLocal('l_hist', [
     BrushComponent(id: const NodeId('c_brush2'), strokes: [sampleStroke('s_c', x0: 2000)]),

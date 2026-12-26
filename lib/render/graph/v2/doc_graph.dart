@@ -287,10 +287,12 @@ final class AnalyticMaskNode extends DocNode {
   Set<ShaderId> get shaders => const {ShaderId.maskCompose};
 }
 
-/// 明亮度范围：读 Tap.developed（折叠时直接读调色之后的图，没有自己的 pass）
+/// 明亮度范围、颜色范围：读 Tap.developed（折叠时直接读调色之后的图，没有自己的 pass）
 final class RangeMaskNode extends DocNode {
   final NodeId local;
-  final LuminanceRangeComponent component;
+
+  /// [LuminanceRangeComponent] 或 [ColorRangeComponent]
+  final MaskComponent component;
   const RangeMaskNode(this.local, this.component);
   @override
   String get id => 'range:${local.value}:${component.id.value}';
@@ -537,9 +539,10 @@ abstract final class DocGraphBuilder {
       final shown = local.id == maskLocal;
       final applies = localApplies(local, doc);
       if (!applies && !shown) continue;
+      // 还没有取颜色的颜色范围当成没有这个组件：显示蒙版、反相时也一样
       final enabled = [
         for (final c in local.components)
-          if (c.enabled && c is! UnknownComponent && c is! ColorRangeComponent) c,
+          if (c.enabled && c is! UnknownComponent && !(c is ColorRangeComponent && c.samples.isEmpty)) c,
       ];
       if (enabled.isEmpty) continue;
       // 不起作用的组件不进图：结果与带着它们组合完全相同（mask_compose.frag 从 0 开始折叠）。
@@ -558,9 +561,9 @@ abstract final class DocGraphBuilder {
             nodes.add(CoverageWarpNode(local.id, c, chain));
           case LinearGradientComponent() || RadialGradientComponent():
             nodes.add(AnalyticMaskNode(local.id, c, chain));
-          case LuminanceRangeComponent():
+          case LuminanceRangeComponent() || ColorRangeComponent():
             nodes.add(RangeMaskNode(local.id, c));
-          case UnknownComponent() || ColorRangeComponent():
+          case UnknownComponent():
             break;
         }
       }

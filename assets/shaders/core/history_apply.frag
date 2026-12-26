@@ -11,8 +11,9 @@
 //   uSnapshot  快照的画面：sRGB 编码，预乘 alpha = 1，与 uInput 同尺寸、是输出层里同一个矩形；FilterQuality.none
 //   uCov0..2   带纹理的组件的覆盖率（预乘白色，读 .a），与 uInput 同尺寸；FilterQuality.none。不用的绑任意图
 //   uDeveloped 当前文档调色之后的图（Tap.developed）：sRGB 编码，预乘 alpha = 1（不透明），与 uInput 同尺寸；
-//              FilterQuality.none。明亮度范围组件读它；没有这种组件时绑任意图（不读）
-//   uMask、uCompOp[8]、uCompA[8]、uCompB[8]、uOutput  蒙版的折叠（见 mask_compose.frag）
+//              FilterQuality.none。明亮度范围、颜色范围组件读它；没有这两种组件时绑任意图（不读）
+//   uMask、uCompOp[8]、uCompA[8]、uCompB[8]、uColorX[8]、uColorU[8]、uColorV[8]、uColorR[8]、uOutput
+//              蒙版的折叠（见 mask_compose.frag）
 //   uDither    量化的抖动：x, y = 这个矩形左上角在输出层（这一 LOD）里的像素下标；z = 开关；w = 盐（见 quantize8）
 //   uSize      画布尺寸（像素）
 // 输出      (rgb, 1)
@@ -35,6 +36,10 @@ uniform vec4 uMask;
 uniform vec4 uCompOp[8];
 uniform vec4 uCompA[8];
 uniform vec4 uCompB[8];
+uniform vec4 uColorX[8];
+uniform vec4 uColorU[8];
+uniform vec4 uColorV[8];
+uniform vec4 uColorR[8];
 uniform vec4 uDither;
 
 uniform sampler2D uInput;
@@ -75,6 +80,29 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
     return mix(quantize8(v, pixel), ref, keep);
 }
 // ---- 8 位量化的抖动（结束） ----
+
+// ---- 颜色的距离：mask_compose.frag、local_apply.frag 与 history_apply.frag 逐字相同（architecture test 核对），
+// Dart 侧是 lib/core/color/color_distance.dart ----
+// 颜色范围：像素和取的颜色都换成明暗 X 和颜色 (u, v)，再比。metric < 0.5（srgb）：X、u、v = R、G、B 各除以 √3；
+// 否则（ycc）：X = BT.709 的亮度，u = (B − X) / 1.8556，v = (R − X) / 1.5748，都在 sRGB 编码值上算。
+// 一次比四个颜色（一个 vec4 是四个颜色的同一个分量），取最近的；r = 1 / max(X, 0.02)，在 Dart 里算好：
+//   g = 1 + λ·(Xp·r − 1)，d² = w·(Xp − X)² + (up − g·u)² + (vp − g·v)²
+vec3 colorFeature(vec3 srgb, float metric) {
+    vec3 c = clamp(srgb, 0.0, 1.0);
+    if (metric < 0.5) return c * 0.57735026918962576;
+    float x = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return vec3(x, (c.b - x) * 0.53890925, (c.r - x) * 0.63500127);
+}
+
+float colorDistance(vec3 p, vec4 x, vec4 u, vec4 v, vec4 r, float w, float lambda) {
+    vec4 g = vec4(1.0) + lambda * (p.x * r - vec4(1.0));
+    vec4 dx = vec4(p.x) - x;
+    vec4 du = vec4(p.y) - g * u;
+    vec4 dv = vec4(p.z) - g * v;
+    vec4 d2 = w * dx * dx + du * du + dv * dv;
+    return sqrt(max(min(min(d2.x, d2.y), min(d2.z, d2.w)), 0.0));
+}
+// ---- 颜色的距离（结束） ----
 
 // ---- 蒙版折叠：mask_compose.frag、local_apply.frag 与 history_apply.frag 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/graph/v2/mask_fold.dart ----
@@ -132,8 +160,14 @@ float foldMask(vec2 p, vec2 uv) {
             x = linearMask(p, uCompA[i]);
         } else if (op.z < 4.5) {
             x = radialMask(p, uCompA[i], uCompB[i]);
-        } else {
+        } else if (op.z < 5.5) {
             x = rangeMask(texture(uDeveloped, uv).rgb, uCompA[i]);
+        } else {
+            vec4 band = uCompA[i];
+            vec3 f = colorFeature(texture(uDeveloped, uv).rgb, uCompB[i].x);
+            float d = colorDistance(f, uColorX[i], uColorU[i], uColorV[i], uColorR[i], band.z, band.w);
+            float k = clamp((d - band.x) * band.y, 0.0, 1.0);
+            x = 1.0 - k * k * (3.0 - 2.0 * k);
         }
         float o = clamp(op.y, 0.0, 1.0);
         x = clamp(x, 0.0, 1.0) * o;

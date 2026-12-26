@@ -89,8 +89,12 @@ void main() {
   }
 
   /// [make]：这个种子用的缓存；[memory]：每一步之后系统的「可用内存」（模拟 Android 的硬下限）
-  Future<void> session(int seed, {required TileCache Function(RandomEditSession s, int? Function() avail) make}) async {
-    final s = RandomEditSession(seed, start(), w: _w, h: _h);
+  Future<void> session(
+    int seed, {
+    required TileCache Function(RandomEditSession s, int? Function() avail) make,
+    int componentKinds = 5,
+  }) async {
+    final s = RandomEditSession(seed, start(), w: _w, h: _h, componentKinds: componentKinds);
     int? avail;
     final cache = make(s, () => avail);
     addTearDown(cache.clear);
@@ -245,6 +249,10 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
+
+  test('随机编辑序列（种子 5，组件里有颜色范围）：带缓存的渲染 ≡ 冷渲染', () async {
+    await session(5, componentKinds: 6, make: (s, avail) => TileCache(availableMemory: () => null));
+  }, timeout: const Timeout(Duration(minutes: 30)));
 
   // 恢复历史画面：新建 / 删掉、换快照、改当前的调色、往它的画笔里加一笔、快照里一笔污点修复写回、撤销重做，
   // 拖动途中和正式的渲染交替——每一步带缓存的渲染（tile 和整层）≡ 冷渲染
