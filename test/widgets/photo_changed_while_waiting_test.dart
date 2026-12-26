@@ -16,6 +16,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/native/raw_bridge.dart';
+import 'package:e4pix/render/cache/lut_texture_cache.dart';
 import 'package:e4pix/services/ai/ai_color_service.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/services/lens/lensfun_database.dart';
@@ -180,6 +181,15 @@ void main() {
     }
   }
 
+  /// 等 [done] 成立。真的读写文件要多久说不准，最多等十秒（真实时间）
+  Future<void> wait(WidgetTester tester, bool Function() done) async {
+    final sw = Stopwatch()..start();
+    while (!done() && sw.elapsed < const Duration(seconds: 10)) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 3)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+  }
+
   /// 两张照片的 [read]
   (T, T) both<T>(T Function(EditDocument doc) read) {
     final shots = c.read(shotsNotifierProvider.notifier);
@@ -189,14 +199,18 @@ void main() {
   for (final switches in [true, false]) {
     final when = switches ? '照片换了' : '没有换';
 
-    /// 已经开始了。等着的时候（换照片），再放行
-    Future<void> then(WidgetTester tester, FutureOr<void> Function() go) async {
+    /// 已经开始了。等着的时候（换照片），再放行。放行之后要真的读写文件的给 [done]：等到它成立，再走一段
+    Future<void> then(WidgetTester tester, FutureOr<void> Function() go, {bool Function()? done}) async {
       await drain(tester);
       if (switches) switchPhoto();
       await tester.pump();
       await go();
+      if (done != null) await wait(tester, done);
       await drain(tester);
     }
+
+    /// 没有套用的那一句出来了
+    bool told() => find.text(_changed).evaluate().isNotEmpty;
 
     testWidgets('镜头「自动」，$when', (tester) async {
       gate = Completer<void>();
@@ -212,7 +226,13 @@ void main() {
       await tester.pumpAndSettle();
       gate = Completer<void>();
       await tester.tap(find.text(lut.name));
-      await then(tester, gate.complete);
+      await then(
+        tester,
+        gate.complete,
+        done: () => switches
+            ? LutTextureCache.instance.peek(lut.name) != null
+            : both((d) => d.develop.lutNameA).$1 == lut.name,
+      );
       expect(both((d) => d.develop.lutNameA), (switches ? '' : lut.name, ''));
       expect(find.text(_changed), findsNothing);
     });
@@ -222,7 +242,11 @@ void main() {
         ..writeAsStringSync(['LUT_3D_SIZE 2', for (var i = 0; i < 8; i++) '0 0 0'].join('\n'));
       await show(tester, const LutSection());
       await tester.tap(find.byTooltip('导入 .cube').first);
-      await then(tester, () => picked.complete(file.path));
+      await then(
+        tester,
+        () => picked.complete(file.path),
+        done: () => switches ? told() : both((d) => d.develop.lutNameA).$1 == 'mine',
+      );
       expect(both((d) => d.develop.lutNameA), (switches ? '' : 'mine', ''));
       expect(find.text(_changed), switches ? findsOneWidget : findsNothing);
       expect(c.read(lutLibraryNotifierProvider).value!.map((e) => e.name), contains('mine'), reason: '照样进库');
@@ -243,7 +267,11 @@ void main() {
         ),
       );
       await tester.tap(find.text('go'));
-      await then(tester, () => picked.complete(file.path));
+      await then(
+        tester,
+        () => picked.complete(file.path),
+        done: () => switches ? told() : both((d) => d.develop.exposure).$1 == 0.5,
+      );
       expect(both((d) => d.develop.exposure), (switches ? 0 : 0.5, 0));
       expect(find.text(_changed), switches ? findsOneWidget : findsNothing);
     });
