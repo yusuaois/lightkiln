@@ -7,6 +7,7 @@
 
 #define E4PIX_BUILDING_DLL
 #include "e4pix_raw.h"
+#include "raw_internal.h"
 
 #include <libraw/libraw.h>
 #include <cerrno>
@@ -21,50 +22,9 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
-// 取消令牌（e4pix_raw.h）：requested 由别的线程置位；raw 是正在用这个令牌解码的 LibRaw（mutex 保护）
-struct E4pixCancel
-{
-    std::atomic<int> requested{0};
-    std::mutex mutex;
-    LibRaw *raw = nullptr;
-};
-
 namespace
 {
-    // LibRaw 的进度回调：返回非 0 时 LibRaw 在这个检查点以 LIBRAW_CANCELLED_BY_CALLBACK 结束
-    // （dcraw_process 的各个阶段之间、PPG 的三步之间、AHD 的每一条带）
-    int cancel_progress_cb(void *data, enum LibRaw_progress, int, int)
-    {
-        auto *c = static_cast<E4pixCancel *>(data);
-        return c && c->requested.load(std::memory_order_relaxed) ? 1 : 0;
-    }
-
-    // 解码期间把 LibRaw 登记到令牌上：e4pix_cancel_request 对它 setCancelFlag（unpack 的逐行循环查这个标志，
-    // 进度回调在 unpack 里只在头尾各调一次）。离开作用域时取消登记——要在 LibRaw 析构之前，所以声明在它之后
-    struct CancelScope
-    {
-        E4pixCancel *c;
-        CancelScope(E4pixCancel *cancel, LibRaw &raw) : c(cancel)
-        {
-            if (!c)
-                return;
-            raw.set_progress_handler(cancel_progress_cb, c);
-            std::lock_guard<std::mutex> lock(c->mutex);
-            c->raw = &raw;
-            if (c->requested.load())
-                raw.setCancelFlag();
-        }
-        ~CancelScope()
-        {
-            if (!c)
-                return;
-            std::lock_guard<std::mutex> lock(c->mutex);
-            c->raw = nullptr;
-        }
-        CancelScope(const CancelScope &) = delete;
-        CancelScope &operator=(const CancelScope &) = delete;
-        bool requested() const { return c && c->requested.load(std::memory_order_relaxed); }
-    };
+    using e4pix::internal::CancelScope;
 
     // ---------- 内存与错误工具 ----------
     E4pixDecodeResult *alloc_result()
@@ -576,6 +536,16 @@ namespace
     }
 
 } // namespace
+
+bool e4pix::internal::open_raw(LibRaw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
+{
+    return open_file(raw, path, stream, result);
+}
+
+const char *e4pix::internal::missing_decoder(LibRaw &raw)
+{
+    return unsupported_compression(raw);
+}
 
 extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
 {

@@ -73,7 +73,8 @@ void main() {
     final body = source.substring(a, b);
     // 令牌的作用域声明在 LibRaw 之后（先于它析构），进度回调和 setCancelFlag 都由它接上
     expect(body.indexOf('LibRaw raw;'), lessThan(body.indexOf('CancelScope scope(cancel, raw);')));
-    expect(source, contains('raw.set_progress_handler(cancel_progress_cb, c);'));
+    final scope = File('native/raw_bridge/src/raw_internal.h').readAsStringSync();
+    expect(scope, contains('raw.set_progress_handler(cancel_progress_cb, c);'));
     expect(source, contains('cancel->raw->setCancelFlag();'));
     // unpack、dcraw_process、copy_mem_image 之后和转 8 位的循环里各查一次
     expect('scope.requested()'.allMatches(body).length, greaterThanOrEqualTo(4));
@@ -91,5 +92,13 @@ void main() {
     // read_lens_metadata：各在 unpack 之前查一次
     expect('if (reject_unsupported_compression(raw, result))'.allMatches(source).length, 3);
     expect('raw.unpack()'.allMatches(source).length, 3, reason: '多了一个调 unpack 的入口时，它也要先查压缩格式');
+    // 合成读 RAW 的入口：打开时查（open_and_check），在 unpack 之前
+    final merge = File('native/raw_bridge/src/merge_job.cpp').readAsStringSync();
+    expect('raw.unpack()'.allMatches(merge).length, 1);
+    final check = merge.indexOf('fail(info, E4PIX_ERR_UNSUPPORTED_COMPRESSION, name);');
+    final open = merge.indexOf('if (!open_and_check(raw, path, stream, info))', check);
+    expect(check, greaterThan(0));
+    expect(open, greaterThan(check));
+    expect(merge.indexOf('raw.unpack()'), greaterThan(open));
   });
 }
