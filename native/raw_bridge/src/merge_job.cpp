@@ -57,6 +57,8 @@ namespace
     constexpr int kGrayLevels = 2;
     constexpr int kGrayEdge[kGrayLevels] = {2400, 600};
     constexpr int kPreviewEdge = 1024;
+    // 各种马赛克的周期（2、6、8、16）的公倍数
+    constexpr int kPattern = 48;
     // 削顶的地方向外多算几个像素：解马赛克用到多远（2 × 2 的排列、更大的排列、不用解的）
     constexpr int kReachMosaic = 3, kReachWide = 8, kReachPlain = 3;
 
@@ -408,6 +410,8 @@ struct E4pixMergeFrame
     double file_line[3] = {1, 1, 1};
     // 解码器自己定死了满量程：不照数据收紧
     bool fixed_maximum = false;
+    // 马赛克的每个像素拍到的是哪个通道，kPattern × kPattern 是一个周期；空着 = 每个像素三个通道都是拍到的
+    std::vector<uint8_t> pattern;
     // 拍摄信息算的曝光（快门 × ISO ÷ 光圈²）；没有快门是 0
     double shot_exposure = 0;
     // 小图上绿通道的平均（线性值）
@@ -562,6 +566,17 @@ namespace
         f.height = info->height = m.height;
         f.maximum = m.maximum;
         f.data_maximum = m.data_maximum;
+        if (raw.imgdata.idata.filters != 0)
+        {
+            f.pattern.resize(kPattern * kPattern);
+            for (int y = 0; y < kPattern; y++)
+                for (int x = 0; x < kPattern; x++)
+                {
+                    // 第二个绿算绿
+                    const int at = raw.COLOR(y, x) & 3;
+                    f.pattern[static_cast<size_t>(y * kPattern + x)] = static_cast<uint8_t>(at == 3 ? 1 : at);
+                }
+        }
         const double black = open_maximum - f.maximum;
         for (int c = 0; c < 3; c++)
         {
@@ -740,42 +755,97 @@ namespace
         return f.maximum / f.data_maximum;
     }
 
-    // 参考张第一眼的样子：线性值 × gain × 白平衡（最小的系数 = 1）削到 1，转到 sRGB
-    void preview(const E4pixMergeFrame &f, double gain, std::vector<uint8_t> &out, int &out_w, int &out_h)
+    // 参考张第一眼的样子：线性值 × gain × 白平衡（最小的系数 = 1）削到 1，缩小，转到 sRGB。
+    // 削顶在缩小之前、也在插值之前：马赛克的每个像素只拿拍到的那个通道。反过来做的话，削顶的亮处和暗的细节
+    // 挨在一起时红、蓝被削而绿没有，会偏品红
+    int32_t preview(const E4pixMergeFrame &f, double gain, const E4pixCancel *cancel, std::vector<uint8_t> &out,
+                    int &out_w, int &out_h)
     {
-        const int cw = merge::cells(f.width), ch = merge::cells(f.height);
+        const int w = f.width, h = f.height;
+        const size_t sw = static_cast<size_t>(w);
+        const int cw = merge::cells(w), ch = merge::cells(h);
         fit(cw, ch, kPreviewEdge, out_w, out_h);
         out.assign(static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 3, 0);
+        // 临时文件里的值已经乘过白平衡：三个通道乘的数一样，削顶的线也一样
         const float least = std::min(f.wb[0], std::min(f.wb[1], f.wb[2]));
-        float mul[3];
-        for (int c = 0; c < 3; c++)
-            mul[c] = static_cast<float>(f.scale[c] * gain * f.wb[c] / least);
+        const double mul = gain / (65535.0 * least);
+        const uint32_t top = static_cast<uint32_t>(std::min(65535.0, std::floor(1 / mul)));
         float cam[9];
         for (int i = 0; i < 9; i++)
             cam[i] = static_cast<float>(f.rgb_cam[i]);
-        std::vector<float> row(static_cast<size_t>(cw) * 3);
-        Shrink shrink(cw, ch, out_w, out_h, 3);
+        const uint8_t *pattern = f.pattern.empty() ? nullptr : f.pattern.data();
+
+        // 每一格里每个通道拍到的值（削过顶）的和、个数
+        std::vector<uint32_t> sums(static_cast<size_t>(cw) * 3), counts(static_cast<size_t>(cw) * 3);
+        // 交给缩小的一行：每格三个通道的和（已经是 0–1 的线性值 × 个数）、三个个数
+        std::vector<float> row(static_cast<size_t>(cw) * 6);
+        Shrink shrink(cw, ch, out_w, out_h, 6);
         const auto emit = [&](int y, const float *line) {
             uint8_t *d = out.data() + static_cast<size_t>(y) * static_cast<size_t>(out_w) * 3;
-            for (size_t i = 0; i < static_cast<size_t>(out_w) * 3; i++)
-                d[i] = encode8(line[i]);
-        };
-        for (int y = 0; y < ch; y++)
-        {
-            const uint16_t *t = f.thumb.data() + static_cast<size_t>(y) * static_cast<size_t>(cw) * 3;
-            for (size_t x = 0; x < static_cast<size_t>(cw); x++)
+            for (size_t x = 0; x < static_cast<size_t>(out_w); x++)
             {
-                float v[3];
+                const float *p = line + x * 6;
+                // 图边上不满的格里可能有通道一个都没拍到：拿别的通道的平均顶上
+                float v[3], known = 0;
+                int n = 0;
                 for (size_t c = 0; c < 3; c++)
-                    v[c] = std::min(1.0f, static_cast<float>(t[x * 3 + c]) * mul[c]);
+                    if (p[3 + c] > 0)
+                    {
+                        v[c] = p[c] / p[3 + c];
+                        known += v[c];
+                        n++;
+                    }
                 for (size_t c = 0; c < 3; c++)
+                    if (!(p[3 + c] > 0))
+                        v[c] = n > 0 ? known / static_cast<float>(n) : 0.0f;
+                for (size_t c = 0; c < 3; c++)
+                    d[x * 3 + c] = encode8(cam[c * 3] * v[0] + cam[c * 3 + 1] * v[1] + cam[c * 3 + 2] * v[2]);
+            }
+        };
+        constexpr int kChunk = 64;
+        std::vector<uint16_t> chunk(sw * 3 * kChunk);
+        for (int y0 = 0; y0 < h; y0 += kChunk)
+        {
+            if (cancelled(cancel))
+                return E4PIX_ERR_CANCELLED;
+            const int rows = std::min(kChunk, h - y0);
+            if (!f.file.read_at(static_cast<uint64_t>(y0) * sw * 6, chunk.data(), static_cast<size_t>(rows) * sw * 6))
+                return E4PIX_ERR_MERGE_IO;
+            for (int y = y0; y < y0 + rows; y++)
+            {
+                const uint16_t *t = chunk.data() + static_cast<size_t>(y - y0) * sw * 3;
+                const uint8_t *shot = pattern ? pattern + static_cast<size_t>(y % kPattern) * kPattern : nullptr;
+                for (size_t x = 0; x < sw; x++)
                 {
-                    const float s = cam[c * 3] * v[0] + cam[c * 3 + 1] * v[1] + cam[c * 3 + 2] * v[2];
-                    row[x * 3 + c] = std::min(std::max(s, 0.0f), 1.0f);
+                    const size_t cell = (x / merge::kCell) * 3;
+                    if (shot)
+                    {
+                        const size_t c = shot[x % kPattern];
+                        sums[cell + c] += std::min<uint32_t>(t[x * 3 + c], top);
+                        counts[cell + c]++;
+                    }
+                    else
+                        for (size_t c = 0; c < 3; c++)
+                        {
+                            sums[cell + c] += std::min<uint32_t>(t[x * 3 + c], top);
+                            counts[cell + c]++;
+                        }
+                }
+                if (y % merge::kCell == merge::kCell - 1 || y == h - 1)
+                {
+                    for (size_t cx = 0; cx < static_cast<size_t>(cw); cx++)
+                        for (size_t c = 0; c < 3; c++)
+                        {
+                            row[cx * 6 + c] = static_cast<float>(sums[cx * 3 + c] * mul);
+                            row[cx * 6 + 3 + c] = static_cast<float>(counts[cx * 3 + c]);
+                        }
+                    std::fill(sums.begin(), sums.end(), 0u);
+                    std::fill(counts.begin(), counts.end(), 0u);
+                    shrink.feed(row.data(), emit);
                 }
             }
-            shrink.feed(row.data(), emit);
         }
+        return 0;
     }
 
     std::string date_text(int64_t timestamp)
@@ -829,7 +899,9 @@ namespace
 
         std::vector<uint8_t> first_look;
         wide::Meta meta;
-        preview(ref, gain, first_look, meta.preview_width, meta.preview_height);
+        const int32_t drawn = preview(ref, gain, cancel, first_look, meta.preview_width, meta.preview_height);
+        if (drawn != 0)
+            return fail(result, drawn, drawn == E4PIX_ERR_CANCELLED ? "Cancelled" : "Cannot read a temporary file");
         meta.preview = first_look.data();
         meta.width = ref.width;
         meta.height = ref.height;

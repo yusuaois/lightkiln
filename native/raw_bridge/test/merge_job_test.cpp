@@ -198,6 +198,9 @@ namespace
         bool spots = false;
         // 画面整体挪了多少
         double dx = 0, dy = 0;
+        // 一条竖带里是亮到满量程这么多倍的底，上面每 16 个像素有 8 个像素宽的暗竖线（亮天空前面的树枝）；0 = 没有。
+        // 线的边落在缩小时的一格中间
+        double fence = 0;
 
         // 白平衡之后的线性值，参考张的满量程 = 1
         double balanced(int c, double px, double py) const
@@ -213,8 +216,11 @@ namespace
                 const double a = (x - 0.7 * width) / (0.11 * width), b = (y - 0.35 * height) / (0.11 * width);
                 s += sun * std::exp(-0.5 * (a * a + b * b));
             }
+            if (in_fence(x))
+                s = (static_cast<int>(std::floor(x)) + 14) % 16 < 8 ? 0.03 : fence;
             return s;
         }
+        bool in_fence(double x) const { return fence > 0 && x > 0.15 * width && x < 0.45 * width; }
         // 不重复的纹理：一格一个位置、大小、深浅都不一样的圆斑（对齐要靠它；周期性的纹理会配到隔一个周期的地方去）
         static double spotted(double x, double y)
         {
@@ -699,6 +705,75 @@ namespace
         }
     }
 
+    // 合成结果里的预览和参考张平时解出来的图比：那张图在线性域里按面积缩到同样大小。尺寸不是 tw × th 时 count = 0。
+    // tint、lines：暗线那一带里的像素离灰色最远多少级、有多少个
+    Error preview_against_usual(const Group &g, const Scene &scene, int tw, int th, double *tint = nullptr,
+                                size_t *lines = nullptr)
+    {
+        Error e;
+        const std::unique_ptr<LibRaw> holder(new LibRaw);
+        LibRaw &raw = *holder;
+        CHECK(raw.open_file(g.output.c_str()) == LIBRAW_SUCCESS);
+        CHECK(raw.unpack_thumb() == LIBRAW_SUCCESS);
+        const auto &thumb = raw.imgdata.thumbnail;
+        CHECK(thumb.tformat == LIBRAW_THUMBNAIL_BITMAP);
+        CHECK(thumb.twidth == tw && thumb.theight == th);
+        CHECK(thumb.tcolors == 3 && thumb.tlength == static_cast<unsigned>(tw) * static_cast<unsigned>(th) * 3u);
+        if (thumb.tformat != LIBRAW_THUMBNAIL_BITMAP || thumb.twidth != tw || thumb.theight != th)
+            return e;
+        E4pixDecodeResult *decoded =
+            e4pix_decode_rgba8(g.inputs[static_cast<size_t>(g.result.reference)].c_str(), 1, lut(), nullptr);
+        CHECK(decoded && decoded->error_code == 0);
+        if (!decoded || decoded->error_code != 0)
+            return e;
+        std::vector<double> to_linear(256);
+        for (int i = 0; i < 256; i++)
+        {
+            const double v = i / 255.0;
+            to_linear[static_cast<size_t>(i)] = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+        }
+        const size_t sw = static_cast<size_t>(scene.width);
+        const double sx = static_cast<double>(scene.width) / tw, sy = static_cast<double>(scene.height) / th;
+        for (int y = 1; y < th - 1; y++)
+            for (int x = 1; x < tw - 1; x++)
+            {
+                const double left = x * sx, right = (x + 1) * sx, top = y * sy, bottom = (y + 1) * sy;
+                double sum[3] = {0, 0, 0}, area = 0;
+                for (int fy = static_cast<int>(top); fy < bottom; fy++)
+                    for (int fx = static_cast<int>(left); fx < right; fx++)
+                    {
+                        const double a = (std::min<double>(fx + 1, right) - std::max<double>(fx, left)) *
+                                         (std::min<double>(fy + 1, bottom) - std::max<double>(fy, top));
+                        const uint8_t *p =
+                            decoded->pixels + (static_cast<size_t>(fy) * sw + static_cast<size_t>(fx)) * 4;
+                        for (size_t c = 0; c < 3; c++)
+                            sum[c] += a * to_linear[p[c]];
+                        area += a;
+                    }
+                const uint8_t *ours =
+                    reinterpret_cast<const uint8_t *>(thumb.thumb) +
+                    (static_cast<size_t>(y) * static_cast<size_t>(tw) + static_cast<size_t>(x)) * 3;
+                for (size_t c = 0; c < 3; c++)
+                {
+                    const double v = sum[c] / area;
+                    const double diff =
+                        std::fabs(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055) - ours[c]);
+                    e.worst = std::max(e.worst, diff);
+                    e.mean += diff;
+                    e.count++;
+                }
+                if (tint && lines && scene.in_fence(left - 1) && scene.in_fence(right + 1))
+                {
+                    *tint = std::max(*tint, std::fabs(static_cast<double>(ours[0]) - ours[1]));
+                    *tint = std::max(*tint, std::fabs(static_cast<double>(ours[2]) - ours[1]));
+                    (*lines)++;
+                }
+            }
+        e.mean /= static_cast<double>(std::max<size_t>(1, e.count));
+        e4pix_free_result(decoded);
+        return e;
+    }
+
     // ---------- 检查 ----------
     void test_layout()
     {
@@ -717,7 +792,7 @@ namespace
         CHECK(sizeof(E4pixMergeResult) == 1944);
     }
 
-    // 四种输入：相机空间的值对得上真值；曝光比量得准；第一眼和参考张一样；颜色读回来一样
+    // 四种输入：相机空间的值对得上真值；曝光比量得准；第一眼和参考张一样；颜色读回来一样；预览是参考张缩小
     void test_kinds()
     {
         for (Kind kind : {Kind::bayer, Kind::six, Kind::mono, Kind::linear})
@@ -818,6 +893,13 @@ namespace
             CHECK(look.count > 100000);
             CHECK_OP(look.worst, <=, 2);
             CHECK_OP(look.mean, <, 0.2);
+
+            const Error small = preview_against_usual(g, scene, (scene.width + 3) / 4, (scene.height + 3) / 4);
+            std::printf("   preview: worst %.1f levels, mean %.2f levels over %zu samples\n", small.worst, small.mean,
+                        small.count);
+            CHECK(small.count > 50000);
+            CHECK_OP(small.worst, <, 9);
+            CHECK_OP(small.mean, <, 1);
 
             for (E4pixMergeFrame *f : g.frames)
                 e4pix_merge_frame_free(f);
@@ -975,61 +1057,38 @@ namespace
         CHECK(e4pix_merge_gray_size(g.frames[0], 2, nullptr, nullptr) != 0);
 
         // 预览：解码库从 IFD0 拿得到，尺寸对，内容是参考张第一眼的样子缩小
-        const std::unique_ptr<LibRaw> holder(new LibRaw);
-        LibRaw &raw = *holder;
-        CHECK(raw.open_file(g.output.c_str()) == LIBRAW_SUCCESS);
-        CHECK(raw.unpack_thumb() == LIBRAW_SUCCESS);
-        const auto &thumb = raw.imgdata.thumbnail;
-        CHECK(thumb.tformat == LIBRAW_THUMBNAIL_BITMAP);
-        CHECK(thumb.twidth == 1024 && thumb.theight == 81);
-        CHECK(thumb.tcolors == 3 && thumb.tlength == 1024u * 81u * 3u);
-        if (thumb.tformat != LIBRAW_THUMBNAIL_BITMAP || thumb.twidth != 1024 || thumb.theight != 81)
+        const Error e = preview_against_usual(g, scene, 1024, 81);
+        std::printf("   preview against the usual decode: worst %.1f levels, mean %.2f levels\n", e.worst, e.mean);
+        CHECK(e.count > 200000);
+        CHECK_OP(e.mean, <, 0.5);
+        CHECK_OP(e.worst, <, 5);
+    }
+
+    // 削顶的亮处前面有细的暗线：预览里这些地方不偏色，和平时解出来的图缩小之后一样
+    void test_preview_fine_detail()
+    {
+        SECTION("preview: dark lines against a blown sky");
+        Scene scene;
+        scene.width = 1640;
+        scene.height = 328;
+        scene.fence = 3.0;
+        const std::vector<Shot> shots = bracket(Kind::bayer, {4.0, 1.0, 0.25});
+        Group g;
+        CHECK(prepare(g, "fence", scene, shots) == 3);
+        if (g.frames.size() != 3)
             return;
-        E4pixDecodeResult *decoded = e4pix_decode_rgba8(g.inputs[1].c_str(), 1, lut(), nullptr);
-        CHECK(decoded && decoded->error_code == 0);
-        if (!decoded || decoded->error_code != 0)
-            return;
-        // 把平时解出来的图在线性域里缩到同样大小再比
-        std::vector<double> to_linear(256);
-        for (int i = 0; i < 256; i++)
-        {
-            const double e = i / 255.0;
-            to_linear[static_cast<size_t>(i)] = e <= 0.04045 ? e / 12.92 : std::pow((e + 0.055) / 1.055, 2.4);
-        }
-        const double sx = static_cast<double>(scene.width) / 1024, sy = static_cast<double>(scene.height) / 81;
-        double worst = 0, mean = 0;
-        size_t n = 0;
-        for (int y = 1; y < 80; y++)
-            for (int x = 1; x < 1023; x++)
-                for (int c = 0; c < 3; c++)
-                {
-                    double sum = 0;
-                    int count = 0;
-                    for (int fy = static_cast<int>(std::ceil(y * sy)); fy < static_cast<int>((y + 1) * sy); fy++)
-                        for (int fx = static_cast<int>(std::ceil(x * sx)); fx < static_cast<int>((x + 1) * sx); fx++)
-                        {
-                            sum +=
-                                to_linear[decoded->pixels[(static_cast<size_t>(fy) * static_cast<size_t>(scene.width) +
-                                                           static_cast<size_t>(fx)) *
-                                                              4 +
-                                                          static_cast<size_t>(c)]];
-                            count++;
-                        }
-                    const double v = sum / count;
-                    const double e = 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055);
-                    const double diff =
-                        std::fabs(e - static_cast<uint8_t>(
-                                          thumb.thumb[(static_cast<size_t>(y) * 1024 + static_cast<size_t>(x)) * 3 +
-                                                      static_cast<size_t>(c)]));
-                    worst = std::max(worst, diff);
-                    mean += diff;
-                    n++;
-                }
-        std::printf("   preview against the usual decode: worst %.1f levels, mean %.2f levels\n", worst,
-                    mean / static_cast<double>(n));
-        CHECK_OP(mean / static_cast<double>(n), <, 1.0);
-        CHECK_OP(worst, <, 12);
-        e4pix_free_result(decoded);
+        CHECK(merge(g, 2, 4) == 0);
+        double tint = 0;
+        size_t lines = 0;
+        const Error e = preview_against_usual(g, scene, 410, 82, &tint, &lines);
+        std::printf("   worst %.1f levels, mean %.2f levels; among the lines: %zu pixels, farthest from gray %.0f levels\n",
+                    e.worst, e.mean, lines, tint);
+        CHECK(e.count > 90000);
+        CHECK_OP(e.mean, <, 1.0);
+        // 线的边上，平时那条路的插值会把亮的和暗的混一点
+        CHECK_OP(e.worst, <, 40);
+        CHECK(lines > 5000);
+        CHECK_OP(tint, <=, 2);
     }
 
     // 对齐的矩阵用得上：一张的画面整体挪了几个像素，给了矩阵之后结果还是对得上真值
@@ -1373,6 +1432,7 @@ int main(int argc, char **argv)
     test_saturation();
     test_far_apart();
     test_small_images();
+    test_preview_fine_detail();
     test_matrices();
     test_refusals();
     test_cancel();
