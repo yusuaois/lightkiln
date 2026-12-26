@@ -875,6 +875,35 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 20)));
     }
 
+    for (final (name, base, put, lod, whole) in [
+      ('仿制，L0，tile', docs['develop']!, _clone(const Vec2(90, -50)), 0, false),
+      ('仿制，L1，只有基层，折好的图格子 64', docs['develop']!, _clone(const Vec2(90, -50)), 1, true),
+      (
+        '历史画笔，L0，tile',
+        docs['retouch']!.copyWith(develop: docs['develop']!.develop),
+        _history(const NodeId('h_before'), null),
+        0,
+        false,
+      ),
+    ]) {
+      test(name, () async {
+        StrokeFold.debugCellEdge = whole ? 64 : null;
+        var kept = 0;
+        await scenario(
+          '来回涂 $name',
+          base: base,
+          stroke: _scrub(35),
+          apply: put,
+          lod: lod,
+          whole: whole,
+          checkEvery: 50,
+          retouch: true,
+          onFrame: (_, s) async => kept = math.max(kept, s.debugFoldImages),
+        );
+        expect(kept, greaterThan(whole ? 1 : 0), reason: '$name：没有折过');
+      }, timeout: const Timeout(Duration(minutes: 20)));
+    }
+
     test('手头的已提交覆盖率是笔尖周围的一块，途中换了几块，L0，tile', () async {
       LiveSession.debugTipMargin = 8;
       var kept = 0;

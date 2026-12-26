@@ -188,6 +188,9 @@ class _LiveRetouch {
   /// 修复类：到目前为止的整笔最近一次算出来的补丁和膜（`LiveSession` 每次更新换一次；归这里）
   _HealPatch? heal;
 
+  /// 仿制、历史画笔：这一笔已经定下来的那些块折好的结果（归这里）。修复的膜是整笔求的，每次更新整笔重算，不用它
+  StrokeFold? fold;
+
   /// [cover] 把备好的范围扩到包住这一笔时，在它要的范围外面各多留这么多像素（之后的几次更新不用再扩）
   static const int kGrow = 128;
 
@@ -408,6 +411,7 @@ class _LiveRetouch {
     ..heal = heal?.clone();
 
   void dispose() {
+    fold?.dispose();
     before?.image.dispose();
     src?.image.dispose();
     snap?.image.dispose();
@@ -605,7 +609,7 @@ final class LiveSession {
 
   /// 测试：折好的部分现在留着几张图
   @visibleForTesting
-  int get debugFoldImages => _fold?.debugImages ?? 0;
+  int get debugFoldImages => (_fold ?? _retouch?.fold)?.debugImages ?? 0;
 
   /// 还没有定进底图的补丁，和这些帧里这个组件在输出空间的覆盖率（各盖住补丁外扩 halo 的矩形）
   final _patches = <_LivePatch>[];
@@ -1664,7 +1668,13 @@ final class LiveSession {
           lr.rt.hasMembranes
               // 修复：这一次更新算好的整笔的补丁盖在落笔前的内容上（[_healAdvance]）
               ? await run.liveHealRegion(lr, cin, deferred: true)
-              : await run.liveRetouchRegion(lr, cin, _retouchStroke(stroke), deferred: true),
+              : await run.liveRetouchRegion(
+                  lr,
+                  cin,
+                  _retouchStroke(stroke),
+                  deferred: true,
+                  fold: lr.fold ??= StrokeFold(run.canonFrame, lr.region.toRect(), tracker: _tracker),
+                ),
         );
         run._canonRect = cin == whole ? null : cin;
         try {

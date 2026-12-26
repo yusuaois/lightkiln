@@ -7,6 +7,7 @@ import '../core/geometry/vec.dart';
 import '../core/registry/retouch_tools.dart';
 import '../render/graph/shader_registry.dart';
 import '../render/graph/v2/named_uniforms.dart';
+import '../render/raster/stroke_fold.dart';
 import '../render/raster/stroke_rasterizer.dart';
 import '../render/tiles/tile_id.dart';
 import 'clone_tool.dart';
@@ -148,6 +149,9 @@ final class RetouchPaintContext {
   /// 一个都不等（`LiveSession`）。画布自己的 pass 由调用方按同样的办法栅格化
   final bool deferred;
 
+  /// 涂抹中的一笔已经定下来的那些块折好的结果（`StrokeRasterizer.rasterize` 的 `fold`；不归这里）：只有实时会话画这一笔时给
+  final StrokeFold? fold;
+
   /// 录制进画布的 draw 引用的图：段栅格化之后由执行器释放
   final List<ui.Image> keepAlive = [];
 
@@ -163,6 +167,7 @@ final class RetouchPaintContext {
     this.clip,
     this.membranes,
     this.deferred = false,
+    this.fold,
   });
 
   /// C 像素 → 画布像素的比例（frame 各向同性时两者相等）
@@ -191,7 +196,7 @@ final class RetouchPaintContext {
     var r = retouchCoverageRect(s, frame, halo: halo);
     if (r != null && clip != null) r = r.intersect(clip!);
     if (r == null || r.isEmpty) return null;
-    final img = await rasterizer.rasterize(frame, [s], region: r.toRect(), deferred: deferred);
+    final img = await rasterizer.rasterize(frame, [s], region: r.toRect(), fold: fold, deferred: deferred);
     return (img, r.toRect());
   }
 }

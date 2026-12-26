@@ -4602,7 +4602,8 @@ class _Run {
   ///   原有的混合补丁）。这一层原来就有单元时，层输入和落笔前的最终内容每帧现拼（没有界面能把修饰层调成半透明，
   ///   只会从文件里来）。
   ///
-  /// [deferred]：pass 不等提交（涂抹中的帧）。现拼的那几种情形照常等
+  /// [deferred]：pass 不等提交（涂抹中的帧）。现拼的那几种情形照常等。[fold]：这一笔已经定下来的那些块折好的结果
+  /// （逐帧画的仿制、历史画笔；存回去的那一份从头画，不给）
   ///
   /// **修复类的工具**（膜是整笔求的）：[q] 要包住这一笔的整个覆盖率矩形——这一笔不能裁。每次更新在覆盖率矩形上算
   /// 一次（[liveHealPatch]），各块的内容从那一张拼（[liveHealRegion]）。[membranes]：交给工具的膜的回调
@@ -4612,6 +4613,7 @@ class _Run {
     TileRect q,
     RetouchStroke rs, {
     required bool deferred,
+    StrokeFold? fold,
     Future<List<ui.Image>> Function(RetouchStroke s, Future<List<ui.Image>> Function() compute)? membranes,
   }) async {
     final rt = lr.rt;
@@ -4673,6 +4675,7 @@ class _Run {
           snapshot: (id, rect) async => snap == null ? null : (image: snap.image, rect: snap.rect),
           membranes: membranes,
           deferred: deferred,
+          fold: fold,
         );
         try {
           await rt.paint(ctx, rs);
