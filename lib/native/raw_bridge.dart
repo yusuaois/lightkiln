@@ -328,20 +328,23 @@ class RawBridge {
     return _bindings!;
   }
 
-  static DynamicLibrary _openLibrary() {
+  /// 原生库：同一个库的别的绑定（`RawMergeBindings`）用。每个 isolate 各开各的，不打日志
+  static DynamicLibrary openLibrary() => _openLibrary(log: false);
+
+  static DynamicLibrary _openLibrary({bool log = true}) {
     if (Platform.isWindows) {
-      debugPrint('[RawBridge] Opening e4pix_raw.dll');
+      if (log) debugPrint('[RawBridge] Opening e4pix_raw.dll');
       return DynamicLibrary.open('e4pix_raw.dll');
     } else if (Platform.isMacOS) {
-      debugPrint('[RawBridge] Opening e4pix_raw.framework');
+      if (log) debugPrint('[RawBridge] Opening e4pix_raw.framework');
       return DynamicLibrary.open(
         '@executable_path/../Frameworks/e4pix_raw.framework/e4pix_raw',
       );
     } else if (Platform.isLinux) {
-      debugPrint('[RawBridge] Opening libe4pix_raw.so');
+      if (log) debugPrint('[RawBridge] Opening libe4pix_raw.so');
       return DynamicLibrary.open('libe4pix_raw.so');
     } else if (Platform.isAndroid) {
-      debugPrint('[RawBridge] Opening libe4pix_raw.so (Android)');
+      if (log) debugPrint('[RawBridge] Opening libe4pix_raw.so (Android)');
       return DynamicLibrary.open('libe4pix_raw.so');
     }
     throw UnsupportedError(

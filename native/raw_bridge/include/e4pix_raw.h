@@ -244,6 +244,9 @@ extern "C"
     char error_message[256];
   } E4pixMergeResult;
 
+  // dir（UTF-8）所在的盘还能写多少字节；量不出来回 −1。临时文件每张每个像素 6 字节，输出另算
+  E4PIX_API int64_t e4pix_free_space(const char *dir);
+
   // which：0 = E4pixMergeInfo，1 = E4pixMergeProgress，2 = E4pixMergePlan，3 = E4pixMergeResult；别的回 0
   E4PIX_API int32_t e4pix_merge_sizeof(int32_t which);
 

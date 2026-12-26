@@ -191,6 +191,9 @@ const _wallClockAllowed = <String, Map<String, String>>{
   'lib/services/camera/gphoto2_camera_controller.dart': {
     'now ?? (() => DateTime.now())': '联机收件夹的名字；以前留下的收件夹是不是一天没有动过（和文件的修改时间比）',
   },
+  'lib/services/hdr/raw_merge_job.dart': {
+    r'$pid-${DateTime.now().microsecondsSinceEpoch}-': '合成 RAW 时临时文件名里的时间：只为不和别的一次重名',
+  },
   'lib/services/watermark/watermark_asset_manager.dart': {
     'final stamp = DateTime.now().millisecondsSinceEpoch;': '导入的水印素材的文件名',
   },

@@ -924,6 +924,11 @@ static_assert(E4PIX_MERGE_HIST_BINS == merge::kHistBins, "histogram bins");
 static_assert(sizeof(E4pixMergeInfo) == 560 && sizeof(E4pixMergeProgress) == 16, "layout");
 static_assert(sizeof(E4pixMergePlan) == 376 && sizeof(E4pixMergeResult) == 1944, "layout");
 
+extern "C" int64_t e4pix_free_space(const char *dir)
+{
+    return e4pix::File::free_space(dir);
+}
+
 extern "C" int32_t e4pix_merge_sizeof(int32_t which)
 {
     static const size_t kSizes[4] = {sizeof(E4pixMergeInfo), sizeof(E4pixMergeProgress), sizeof(E4pixMergePlan),

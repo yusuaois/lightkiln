@@ -95,6 +95,27 @@ class ImageAlignmentService {
     return AlignmentResult(images: images, width: region.width, height: region.height, transforms: transforms);
   }
 
+  /// 只估计、不重新取样。[levels]：每一张的 `[细, 粗]` 两级小图（调用的人已经把亮度拉平了），都对着第 [reference] 张；
+  /// [width]×[height] 是原图的尺寸。回每一张 → 参考图的矩阵（原图的下标，3×3 行优先）：参考图和没有动过的是单位矩阵，
+  /// 没有对上的是 null
+  static List<List<double>?> estimate({
+    required List<List<GrayLevel>> levels,
+    required int reference,
+    required int width,
+    required int height,
+    void Function(double)? onProgress,
+  }) {
+    final n = levels.length;
+    final transforms = <List<double>?>[];
+    for (var i = 0; i < n; i++) {
+      transforms.add(
+        i == reference ? _identity : _estimate(levels[reference], levels[i], width, height, '${i + 1}/$n'),
+      );
+      onProgress?.call((i + 1) / n);
+    }
+    return transforms;
+  }
+
   /// 参考图：平均亮度排在中间的那一张，偶数张取中间偏暗的，一样亮的取在前的。最亮、最暗的都有大片死白、死黑，别的张在那里配不上
   @visibleForTesting
   static int pickReference(List<double> means) {

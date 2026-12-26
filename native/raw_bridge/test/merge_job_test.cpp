@@ -2,6 +2,9 @@
 // 过解码库、合成、写文件，再读回来对真值、对参考张平时解出来的样子。
 // 用法：merge_job_test            跑全部检查
 //       merge_job_test time <宽> <高> <张数> [线程数]   造一组大的，量每一步的时间
+//       merge_job_test write <文件夹>                  往文件夹里写一组三张、互相挪了几个像素的（给 Dart 那边
+//                                                      从头到尾的测试用）
+//       merge_job_test verify <合成出来的文件>         那一组合出来的结果对不对得上真值
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -191,6 +194,8 @@ namespace
         // 最亮的平常的地方（白平衡之后）到满量程的多少
         double level = 0.5;
         bool gray = false;
+        // 用不重复的纹理
+        bool spots = false;
         // 画面整体挪了多少
         double dx = 0, dy = 0;
 
@@ -201,7 +206,8 @@ namespace
             const double u = x / width, v = y / height;
             double s = 0.02 + level * (0.15 + 0.85 * u) * (0.55 + 0.45 * v);
             const double tint = gray ? 1.0 : 1.0 + 0.25 * std::sin(2 * kPi * (1.3 * u + 0.7 * v + c / 3.0));
-            s *= tint * (1.0 + 0.04 * std::sin(2 * kPi * x / 23.0) * std::sin(2 * kPi * y / 31.0));
+            s *= tint *
+                 (spots ? spotted(x, y) : 1.0 + 0.04 * std::sin(2 * kPi * x / 23.0) * std::sin(2 * kPi * y / 31.0));
             if (sun > 0)
             {
                 const double a = (x - 0.7 * width) / (0.11 * width), b = (y - 0.35 * height) / (0.11 * width);
@@ -209,6 +215,30 @@ namespace
             }
             return s;
         }
+        // 不重复的纹理：一格一个位置、大小、深浅都不一样的圆斑（对齐要靠它；周期性的纹理会配到隔一个周期的地方去）
+        static double spotted(double x, double y)
+        {
+            constexpr double kGrid = 48;
+            const auto hash = [](int i, int j, int k) {
+                uint32_t h = static_cast<uint32_t>(i) * 374761393u + static_cast<uint32_t>(j) * 668265263u +
+                             static_cast<uint32_t>(k) * 2246822519u;
+                h = (h ^ (h >> 13)) * 1274126177u;
+                return static_cast<double>((h ^ (h >> 16)) & 0xffff) / 65535.0;
+            };
+            const int gx = static_cast<int>(std::floor(x / kGrid)), gy = static_cast<int>(std::floor(y / kGrid));
+            double s = 1;
+            for (int j = gy - 1; j <= gy + 1; j++)
+                for (int i = gx - 1; i <= gx + 1; i++)
+                {
+                    const double cx = (i + 0.2 + 0.6 * hash(i, j, 0)) * kGrid,
+                                 cy = (j + 0.2 + 0.6 * hash(i, j, 1)) * kGrid;
+                    const double radius = 5 + 5 * hash(i, j, 2), depth = 0.5 * hash(i, j, 3) - 0.25;
+                    const double d = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) / (radius * radius);
+                    s += depth * std::exp(-0.5 * d);
+                }
+            return s;
+        }
+
         // 相机里的线性值
         double camera(int c, double x, double y) const
         {
@@ -678,6 +708,9 @@ namespace
         CHECK(e4pix_merge_sizeof(2) == static_cast<int32_t>(sizeof(E4pixMergePlan)));
         CHECK(e4pix_merge_sizeof(3) == static_cast<int32_t>(sizeof(E4pixMergeResult)));
         CHECK(e4pix_merge_sizeof(4) == 0);
+        CHECK_OP(e4pix_free_space(temp_path("").substr(0, temp_path("").rfind('/')).c_str()), >, 0);
+        CHECK(e4pix_free_space(temp_path("no-such-folder/deeper").c_str()) == -1);
+        CHECK(e4pix_free_space(nullptr) == -1);
         CHECK(sizeof(E4pixMergeInfo) == 560);
         CHECK(sizeof(E4pixMergeProgress) == 16);
         CHECK(sizeof(E4pixMergePlan) == 376);
@@ -1186,6 +1219,51 @@ namespace
         CHECK(exists(g.output));
     }
 
+    // ---------- 写一组样张，核对它们合出来的结果 ----------
+    Scene sample_scene()
+    {
+        Scene scene;
+        scene.width = 1210;
+        scene.height = 806;
+        scene.sun = 3.0;
+        scene.spots = true;
+        return scene;
+    }
+
+    // 三张：第 1 张（曝光居中）是参考，另外两张的画面各挪了几个像素，像手持拍的
+    int write_samples(const std::string &dir)
+    {
+        const std::vector<Shot> shots = bracket(Kind::bayer, {4.0, 1.0, 0.25});
+        const double shift[3][2] = {{6.5, -3.25}, {0, 0}, {-4.75, 5.5}};
+        for (size_t i = 0; i < shots.size(); i++)
+        {
+            Scene scene = sample_scene();
+            scene.dx = shift[i][0];
+            scene.dy = shift[i][1];
+            if (!write_shot(dir + "/bracket-" + std::to_string(i) + ".dng", scene, shots[i]))
+                return 2;
+        }
+        return 0;
+    }
+
+    int verify_samples(const std::string &path)
+    {
+        Wide image;
+        const Tags tags = read_tags(path);
+        if (!tags.ok || !read_wide(path, image))
+        {
+            std::printf("cannot read %s\n", path.c_str());
+            return 2;
+        }
+        const Scene scene = sample_scene();
+        const Error truth = against_truth(image, scene, static_cast<int>(std::lround(tags.baseline)), 24);
+        std::printf("%d x %d, baseline %.3f; truth: worst %.3f %%, mean %.4f %%\n", image.width, image.height,
+                    static_cast<double>(tags.baseline), 100 * truth.worst, 100 * truth.mean);
+        return image.width == scene.width && image.height == scene.height && truth.worst < 0.03 && truth.mean < 0.002
+                   ? 0
+                   : 1;
+    }
+
     // ---------- 量时间 ----------
     double seconds()
     {
@@ -1283,6 +1361,10 @@ namespace
 
 int main(int argc, char **argv)
 {
+    if (argc >= 3 && std::strcmp(argv[1], "write") == 0)
+        return write_samples(argv[2]);
+    if (argc >= 3 && std::strcmp(argv[1], "verify") == 0)
+        return verify_samples(argv[2]);
     if (argc >= 5 && std::strcmp(argv[1], "time") == 0)
         return time_run(std::atoi(argv[2]), std::atoi(argv[3]), std::atoi(argv[4]), argc >= 6 ? std::atoi(argv[5]) : 4);
     test_layout();

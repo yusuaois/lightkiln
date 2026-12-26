@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <unistd.h>
 #endif
@@ -15,6 +16,7 @@
 #include "file_io.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <new>
 
 namespace e4pix
@@ -126,6 +128,15 @@ namespace e4pix
         std::wstring path;
         return widen(utf8_path, path) && DeleteFileW(path.c_str()) != 0;
     }
+
+    int64_t File::free_space(const char *utf8_dir)
+    {
+        std::wstring path;
+        ULARGE_INTEGER available;
+        if (!widen(utf8_dir, path) || !GetDiskFreeSpaceExW(path.c_str(), &available, nullptr, nullptr))
+            return -1;
+        return static_cast<int64_t>(std::min<ULONGLONG>(available.QuadPart, INT64_MAX));
+    }
 #else
     static_assert(sizeof(off_t) >= 8, "file offsets must be 64 bits");
 
@@ -211,5 +222,14 @@ namespace e4pix
     }
 
     bool File::remove(const char *utf8_path) { return utf8_path && *utf8_path && ::unlink(utf8_path) == 0; }
+
+    int64_t File::free_space(const char *utf8_dir)
+    {
+        struct statvfs s;
+        if (!utf8_dir || !*utf8_dir || ::statvfs(utf8_dir, &s) != 0)
+            return -1;
+        const uint64_t bytes = static_cast<uint64_t>(s.f_bavail) * static_cast<uint64_t>(s.f_frsize);
+        return static_cast<int64_t>(std::min<uint64_t>(bytes, INT64_MAX));
+    }
 #endif
 } // namespace e4pix

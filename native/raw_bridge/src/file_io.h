@@ -35,6 +35,8 @@ namespace e4pix
         void close();
 
         static bool remove(const char *utf8_path);
+        // 这个文件夹所在的盘还能写多少字节；量不出来回 −1
+        static int64_t free_space(const char *utf8_dir);
 
       private:
 #ifdef _WIN32
