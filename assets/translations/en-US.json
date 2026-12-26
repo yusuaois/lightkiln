@@ -680,6 +680,8 @@
   "zoomFit": "Fit to Window",
   "localComponentLumRangeHint": "Only affects pixels in the selected brightness range",
   "localRange": "Range",
+  "localSample": "Sample",
+  "localSampleLumHint": "Pick a spot on the photo to use its brightness",
   "strokeSmoothing": "Smoothing",
   "pressureSize": "Pressure controls size",
   "pressureFlow": "Pressure controls flow",

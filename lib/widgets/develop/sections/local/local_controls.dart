@@ -358,9 +358,11 @@ class _ComponentControls extends ConsumerWidget {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      tr('localComponentLumRangeHint'),
-                      style: AppTypography.caption.copyWith(color: AppColors.text3),
+                    child: _SampleRow(
+                      local: local.id,
+                      component: c.id,
+                      hint: tr('localComponentLumRangeHint'),
+                      samplingHint: tr('localSampleLumHint'),
                     ),
                   ),
                   _lumPresetButtons(ref, local, c, preset),
@@ -393,6 +395,32 @@ class _ComponentControls extends ConsumerWidget {
       case LinearGradientComponent() || RasterComponent() || UnknownComponent():
         return const SizedBox.shrink();
     }
+  }
+}
+
+/// 组件的说明和右边的「取样」按钮：开着时按钮亮着，说明换成 [samplingHint]。这一行自己听取样的开关
+class _SampleRow extends ConsumerWidget {
+  final NodeId local, component;
+  final String hint, samplingHint;
+  const _SampleRow({required this.local, required this.component, required this.hint, required this.samplingHint});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final on = ref.watch(componentSampleProvider) == ComponentSampleTarget(local, component);
+    return Row(
+      children: [
+        Expanded(
+          child: Text(on ? samplingHint : hint, style: AppTypography.caption.copyWith(color: AppColors.text3)),
+        ),
+        const SizedBox(width: 8),
+        PillChip(
+          icon: Icons.colorize_outlined,
+          label: tr('localSample'),
+          isActive: on,
+          onTap: () => ref.read(componentSampleProvider.notifier).toggle(local, component),
+        ),
+      ],
+    );
   }
 }
 

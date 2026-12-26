@@ -173,6 +173,14 @@ KeyEventResult handleDevelopKeyEvent(
     }
   }
 
+  // Esc：收起在照片上取样
+  if (event is KeyDownEvent &&
+      event.logicalKey == LogicalKeyboardKey.escape &&
+      ref.read(componentSampleProvider) != null) {
+    ref.read(componentSampleProvider.notifier).close();
+    return KeyEventResult.handled;
+  }
+
   // 自定义动作
   final action = _actionOf(event, keys);
   if (action == null) return KeyEventResult.ignored;

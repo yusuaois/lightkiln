@@ -1,6 +1,6 @@
 // 假的预览区调度（阶段 7b）：局部调整的 overlay 把涂抹中的一笔交给 `ViewportRenderNotifier` 的 live* 接口，
 // 控件测试里没有真的渲染——这个替身只把调用记下来。7d 起蒙版提示由视口渲染：overlay 报「显示哪个局部调整的蒙版
-// 提示」（[showMask]），这里同样记下来。
+// 提示」（[showMask]），这里同样记下来。在照片上取样问的点也记下来，答案由测试给。
 // 用法：`viewportRenderProvider.overrideWith(FakeViewport.new)`，再 `FakeViewport.of(container)`。
 
 import 'dart:ui' as ui;
@@ -34,8 +34,20 @@ class FakeViewport extends ViewportRenderNotifier {
   final maskLog = <String>[];
   Object? maskOwner;
 
+  /// 取样（[sampleDeveloped]）：按顺序记下问的每一点（L0 输出空间）。答什么由 [sampleAnswer] 定：不给时马上答
+  /// [sampleColor]；给了就由测试决定什么时候答、答什么（null = 读不到）
+  final samples = <ui.Offset>[];
+  ({double r, double g, double b}) sampleColor = (r: 0.5, g: 0.5, b: 0.5);
+  Future<({double r, double g, double b})?> Function(ui.Offset at)? sampleAnswer;
+
   @override
   ViewportRenderState build() => const ViewportRenderState();
+
+  @override
+  Future<({double r, double g, double b})?> sampleDeveloped(ui.Offset at) {
+    samples.add(at);
+    return sampleAnswer?.call(at) ?? Future.value(sampleColor);
+  }
 
   @override
   void liveArm(LiveBrushIntent? intent, {Object? owner}) {

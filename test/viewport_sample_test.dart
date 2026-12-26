@@ -3,6 +3,8 @@
 // 取的是看得见的那一层：放大到有 tile 时是 tile 的那一层，适应窗口时是基层；拖滑块途中 tile 粗一层时也取细的
 // 那一层。途中换了照片、预览区没了：不抛错，图都释放。
 // 一小块的平均本身、取哪几个像素、缓存里用得上什么在 render/v2/developed_sample_test.dart。
+import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -126,6 +128,62 @@ void main() {
     }
     // 照片外面的点：最近的那个像素
     expect(await h.notifier.sampleDeveloped(const ui.Offset(-40, 9999)), await cold(h, doc, 2, const ui.Offset(0, _h - 1), 1e9));
+  });
+
+  test('取到的亮度写进明亮度范围：蒙版在点的那一片是满的，在另一片是 0', () async {
+    // 左半边黑，右半边中灰
+    final bytes = Uint8List(_w * _h * 4);
+    for (var i = 0; i < _w * _h; i++) {
+      final v = i % _w < _w ~/ 2 ? 0 : 128;
+      bytes.setRange(i * 4, i * 4 + 4, [v, v, v, 255]);
+    }
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(bytes, _w, _h, ui.PixelFormat.rgba8888, done.complete);
+    final split = await done.future;
+    addTearDown(split.dispose);
+
+    const local = NodeId('l_range'), component = NodeId('c_lum');
+    EditDocument docOf(MaskComponent c) => EditDocument(source: sourceOf(_w, _h), locals: [localOf(local.value, [c], {'exposure': 0.9})]);
+    const before = LuminanceRangeComponent(id: component, op: MaskOp.add, curve: LumPresetCurve(LumPreset.shadows));
+    final h = await harness(source: split);
+    h.setDoc(docOf(before));
+    await h.quiet(what: '左黑右灰');
+
+    /// 这个局部调整的蒙版（在 alpha 里）
+    Future<Uint8List> maskOf(EditDocument d) async {
+      final r = await DocRenderExecutor(h.shaders).render(
+        DocRenderRequest(
+          document: d,
+          purpose: DocPurpose.maskView,
+          maskLocal: local,
+          source: CanonicalSource(split, d.source),
+          outputLod: 0,
+        ),
+      );
+      try {
+        return await pixelsOf(r.image);
+      } finally {
+        r.dispose();
+      }
+    }
+
+    final rgb = await h.notifier.sampleDeveloped(const ui.Offset(_w * 0.75, _h * 0.5));
+    expect(rgb!.g, closeTo(128 / 255, 1.5 / 255));
+    final after = applySampledColor(before, rgb) as LuminanceRangeComponent;
+    expect(after.curve, const LumCustomCurve(lo: 0.4, hi: 0.6, feather: 0.10));
+
+    final was = await maskOf(docOf(before)), now = await maskOf(docOf(after));
+    int at(Uint8List px, int x, int y) => px[(y * _w + x) * 4 + 3];
+    for (final y in [8, _h ~/ 2, _h - 8]) {
+      for (final x in [_w ~/ 2 + 8, _w * 3 ~/ 4, _w - 8]) {
+        expect(at(now, x, y), 255, reason: '灰的那一片（$x, $y）');
+        expect(at(was, x, y), lessThan(255), reason: '取样之前（阴影那一档）灰的那一片不是满的');
+      }
+      for (final x in [8, _w ~/ 4, _w ~/ 2 - 8]) {
+        expect(at(now, x, y), 0, reason: '黑的那一片（$x, $y）');
+        expect(at(was, x, y), 255, reason: '取样之前黑的那一片是满的');
+      }
+    }
   });
 
   test('取的是现在的文档：改了调色跟着变', () async {

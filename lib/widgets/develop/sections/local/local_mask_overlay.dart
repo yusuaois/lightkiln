@@ -138,6 +138,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   bool _interactionWasWand = false;
   bool _interactionWasSubject = false;
 
+  /// 这一次按下是在照片上取样（落下时定）：十字跟着走，取在抬起的地方
+  bool _sampleThis = false;
+
   /// 上一次报给预览区的蒙版提示（[_reportMask]）
   NodeId? _reportedMask;
   bool _maskReported = false;
@@ -350,6 +353,13 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   /// 手里是画笔，不是智能选区、主体的点选（只在局部调整页上有）
   bool _paints(BrushSettings brush) => widget.presetPlacement != null || brush.mode == BrushMode.paint;
 
+  /// 正在给选中的这一项的一个组件在照片上取样（只在局部调整页）：这时画面上没有画笔，手柄不能拖
+  bool _sampling(ProviderReader read) {
+    if (widget.presetPlacement != null) return false;
+    final t = read(componentSampleProvider);
+    return t != null && t.local == read(selectedLocalIdProvider) && !read(documentProvider).readOnly;
+  }
+
   /// 现在落笔的话是擦除：面板上选了擦除，或者按着 Alt。落笔时定下来，画到一半不变
   bool _erases(BrushSettings brush) => brush.erase || ref.read(altHeldProvider);
 
@@ -360,7 +370,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   bool get isUsable {
     final DocumentState(:doc, :readOnly) = ref.read(documentProvider);
     final id = ref.read(selectedLocalIdProvider);
-    return doc != null && !readOnly && _hasBrush(id == null ? null : doc.localById(id)) && _paints(_brush);
+    return doc != null &&
+        !readOnly &&
+        !_sampling(ref.read) &&
+        _hasBrush(id == null ? null : doc.localById(id)) &&
+        _paints(_brush);
   }
 
   @override
@@ -383,7 +397,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   @override
   ({Offset at, bool ring})? get cursor {
     final at = _cursorScreen;
-    return at == null ? null : (at: at, ring: _paints(_brush));
+    return at == null ? null : (at: at, ring: _paints(_brush) && !_sampling(ref.read));
   }
 
   @override
@@ -610,6 +624,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     if (_holdingDragFlag) {
       _holdingDragFlag = false;
       _dragFlag.set(false);
+      if (mounted) setState(() {});
     }
     _drag = _Handle.none;
     _dragLocal = null;
@@ -629,6 +644,16 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   /// [_strokeGiveUp]）。没有可画的地方时不收：不攒点、不出笔迹、不提交
   void _strokeStart(GeometryChain chain, PointerDownEvent e) {
     ref.read(brushHudProvider.notifier).hide();
+    if (_sampling(ref.read)) {
+      // 上一次的读数还没回来：作废
+      ref.read(componentSampleProvider.notifier).pressed();
+      _sampleThis = true;
+      _noSourceAt = null;
+      _mouseOut = false;
+      _penCursor.seen(e.kind);
+      setState(() => _cursorScreen = e.localPosition);
+      return;
+    }
     // 这一笔会落在哪里现在就定；预览区按它出涂抹中的画面
     final intent = _intent(ref.read);
     // 这里没有放法的只有恢复历史画面没有源
@@ -660,6 +685,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
 
   /// 认定是一笔（点一下也算）。没有历史源的这时才说：手指落下接着变成双指缩放的不说
   void _strokeOwned() {
+    if (_sampleThis) return;
     _strokeConfirmed = true;
     final at = _noSourceAt;
     _noSourceAt = null;
@@ -668,6 +694,11 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
 
   /// 每个移动事件一个点（落在几何定义域外的点由采样器丢弃，§3.5.12）
   void _strokePoint(PointerMoveEvent e) {
+    if (_sampleThis) {
+      _penCursor.seen(e.kind);
+      setState(() => _cursorScreen = e.localPosition);
+      return;
+    }
     final sampler = _stroke;
     if (sampler == null) return;
     _cursorScreen = e.localPosition;
@@ -679,6 +710,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
 
   /// 这一笔不作数（认定之前第二根手指落下：交给外层缩放；指针被系统取消）：画面回到落笔前，不提交
   void _strokeGiveUp() {
+    _sampleThis = false;
     _setStroking(false);
     _noSourceAt = null;
     final had = _stroke != null;
@@ -700,7 +732,20 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
   EdgeRefine? _refineOf(BrushSettings brush) =>
       brush.autoMask ? EdgeRefine(tolerance: brush.tolerance, edgeStrength: brush.edgeStrength) : null;
 
-  void _commitBrushStroke(PointerUpEvent e) {
+  /// 取样的那一下抬起：取在抬起的地方。在照片外面抬起、应用切走时补的抬起不取，取样还开着
+  void _sampleEnd(GeometryChain chain, PointerUpEvent e) {
+    _sampleThis = false;
+    final inside = _onPicture(e.localPosition);
+    final stays = e.kind == PointerDeviceKind.mouse && !_mouseOut && inside;
+    setState(() => _cursorScreen = stays ? e.localPosition : null);
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (!inside || (life != null && life != AppLifecycleState.resumed)) return;
+    final o = _view(chain).displayToOutput(e.localPosition);
+    ref.read(componentSampleProvider.notifier).take(Offset(o.x, o.y));
+  }
+
+  void _commitBrushStroke(GeometryChain chain, PointerUpEvent e) {
+    if (_sampleThis) return _sampleEnd(chain, e);
     // 落点还留在采样器里（压力不可信、又一直没有下一个事件）、平滑的笔尖还没有跟到指针那里：现在补上，交给预览区
     if (_stroke?.finish(e.timeStamp) ?? false) _feedLive();
     _setStroking(false);
@@ -779,6 +824,10 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     // 这一笔落在哪个组件上跟着选中的组件走，恢复历史画面新建时跟着历史源走（备好的实时会话要跟着换）
     ref.watch(selectedComponentIdProvider);
     ref.watch(historyPanelProvider.select((s) => s.brushSource));
+    // 在照片上取样：开着时画面上算没有画笔。手柄还在拖的那一下等它结束
+    final sampleTarget = presetMode ? null : ref.watch(componentSampleProvider);
+    final sampling = !readOnly && sampleTarget != null && sampleTarget.local == selectedId;
+    final sampleMode = sampling && !_holdingDragFlag;
     final isBrush = !readOnly && _hasBrush(selected);
     final isWand = !presetMode && isBrush && brush.mode == BrushMode.wand;
     final isSubject = !presetMode && isBrush && brush.mode == BrushMode.subject;
@@ -786,7 +835,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     // 触控笔模式：手指不画、也不碰手柄和点选，留给预览区平移、缩放；笔、鼠标照常
     final stylusMode = ref.watch(stylusModeProvider.select((s) => s.enabled));
     // 画笔：整个 overlay 是画布（一笔还在画的时候不换成别的，等它结束）
-    final strokeMode = (isBrush && !isWand && !isSubject) || _stroke != null;
+    final strokeMode = (isBrush && !isWand && !isSubject && !sampling) || _stroke != null;
 
     // 蒙版提示显示哪个局部调整的：报给预览区，图由视口出（7d）。涂抹中这一笔的蒙版提示（关着、效果是中性时临时
     // 显示）由预览区按这一笔的放法自己定
@@ -824,7 +873,9 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final radiusScreen = brush.radius / zoomScale * widget.imageDisplaySize.width;
     // 一笔还在画的时候光标、输入区域都留着，哪怕选中的已经不是画笔了（画到一半撤销掉了那一项）
     final painting = isBrush || _stroke != null;
-    final cursorAt = painting ? _cursorScreen : null;
+    // 取样的十字：一笔还在画的时候先不换
+    final sampleCursor = _sampleThis || (sampleMode && _stroke == null);
+    final cursorAt = painting || sampleCursor ? _cursorScreen : null;
     final tip = cursorAt == null ? null : _tipAt(chain, cursorAt, brush, zoomScale);
 
     final paint = CustomPaint(
@@ -839,17 +890,17 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
         tip: tip,
         cursor: cursorAt,
         leash: tip == null ? null : brushLeashEnd(_stroke, cursorAt, 1 / zoomScale),
-        cursorStyle: isWand || isSubject
+        cursorStyle: sampleCursor || isWand || isSubject
             ? LocalCursorStyle.crosshair
             : LocalCursorStyle.brushRing,
         // 主体的排除点：十字中心是红点
-        negativePoint: isSubject && brush.samNegative,
+        negativePoint: !sampleCursor && isSubject && brush.samNegative,
         erases: _stroke != null ? _strokeBrush!.erase : !_resizing && _erases(brush),
         markScale: 1 / zoomScale,
       ),
     );
 
-    Widget content = strokeMode
+    Widget content = strokeMode || sampleMode
         // 画笔（阶段 7a）：点从落下那一刻起逐个事件攒，不等拖动阈值；归属由识别器定——手写笔落下即画，手指 / 鼠标
         // 过了阈值或点一下才认定，认定之前第二根手指落下就放弃（交给缩放），认定之后落下的手指不起作用
         ? StrokeInputRegion(
@@ -857,7 +908,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
             onStart: (e) => _strokeStart(chain, e),
             onPoint: _strokePoint,
             onConfirmed: _strokeOwned,
-            onEnd: (e, {required tap}) => _commitBrushStroke(e),
+            onEnd: (e, {required tap}) => _commitBrushStroke(chain, e),
             onGiveUp: _strokeGiveUp,
             // 被系统取消、在等是不是离开应用：这期间被卸载的话不提交
             onSuspended: () => _strokeConfirmed = false,
@@ -931,7 +982,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
           ),
       ],
     );
-    if (!painting) {
+    if (!painting && !sampleMode) {
       _resizing = false;
       return content;
     }

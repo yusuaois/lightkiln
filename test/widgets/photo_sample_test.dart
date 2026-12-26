@@ -1,0 +1,873 @@
+// 在照片上取样（明亮度范围）：点「取样」，再点一下照片，取那里的亮度。
+// 真的开发页、真的手势识别；预览区是替身：记下问的是哪一点，答什么、什么时候答由测试定
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+import 'package:e4pix/widgets/develop/sections/shared.dart';
+
+import '../helpers/develop_harness.dart';
+import '../helpers/fake_viewport.dart';
+import '../helpers/translations.dart';
+
+const _id = NodeId('l_a'), _other = NodeId('l_b');
+const _lum = NodeId('c_lum'), _brushId = NodeId('c_brush'), _gradId = NodeId('c_grad');
+const _target = ComponentSampleTarget(_id, _lum);
+const _mid = LumPresetCurve(LumPreset.midtones);
+
+typedef _Rgb = ({double r, double g, double b});
+_Rgb _gray(double v) => (r: v, g: v, b: v);
+
+class _Viewport extends FakeViewport {
+  @override
+  void attachBase() {}
+
+  @override
+  void detachBase() {}
+}
+
+final _old = Stroke(
+  id: const NodeId('s_old'),
+  points: StrokePoints.fromVecs(const [Vec2(100, 100), Vec2(300, 100)]),
+  radius: 40,
+  hardness: 0.5,
+  flow: 1,
+);
+
+/// 渐变横在照片中间：起点在左四分之一、终点在右四分之一
+const _gradient = LinearGradientComponent(id: _gradId, start: Vec2(1500, 2000), end: Vec2(4500, 2000));
+
+LuminanceRangeComponent _range([LumCurve curve = _mid, NodeId id = _lum]) =>
+    LuminanceRangeComponent(id: id, op: MaskOp.intersect, curve: curve);
+
+/// 有画笔的局部调整
+LocalAdjustment _painted([LumCurve curve = _mid, NodeId id = _id]) => LocalAdjustment(
+  id: id,
+  components: [
+    BrushComponent(id: _brushId, strokes: [_old]),
+    _range(curve),
+  ],
+  effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+);
+
+/// 没有画笔的：渐变和明亮度范围
+LocalAdjustment _graded([LumCurve curve = _mid]) => LocalAdjustment(
+  id: _id,
+  components: [_gradient, _range(curve)],
+  effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+);
+
+void main() {
+  setUp(() => loadTranslations('zh-CN'));
+
+  /// 开发页开在局部调整页，选中 [_id] 和它的明亮度范围
+  Future<DevelopHarness> open(WidgetTester tester, List<LocalAdjustment> locals) async {
+    final h = await DevelopHarness.pump(tester, viewport: _Viewport.new);
+    h.c.read(documentProvider.notifier).applyLoaded(EditDocument(source: h.source, locals: locals));
+    h.c.read(developToolProvider.notifier).set(DevelopTool.local);
+    h.c.read(selectedLocalIdProvider.notifier).set(_id);
+    h.c.read(selectedComponentIdProvider.notifier).set(_lum);
+    await h.settle();
+    return h;
+  }
+
+  FakeViewport viewport(DevelopHarness h) => FakeViewport.of(h.c);
+  DocumentState st(DevelopHarness h) => h.c.read(documentProvider);
+  LocalAdjustment local(DevelopHarness h, [NodeId id = _id]) => st(h).doc!.localById(id)!;
+  LumCurve curveOf(DevelopHarness h, [NodeId component = _lum]) =>
+      (local(h).componentById(component)! as LuminanceRangeComponent).curve;
+  ComponentSampleTarget? sampling(DevelopHarness h) => h.c.read(componentSampleProvider);
+  ComponentSampleNotifier sampler(DevelopHarness h) => h.c.read(componentSampleProvider.notifier);
+  int painted(DevelopHarness h) =>
+      local(h).components.whereType<BrushComponent>().fold(0, (n, b) => n + b.strokes.length);
+  int starts(DevelopHarness h) => viewport(h).log.where((e) => e == 'start').length;
+
+  Finder chip() => find.widgetWithText(PillChip, '取样', skipOffstage: false);
+  bool lit(WidgetTester tester) => tester.widget<PillChip>(chip()).isActive;
+
+  /// 面板上的「取样」
+  Future<void> tapChip(DevelopHarness h) async {
+    await h.tester.ensureVisible(chip());
+    await h.tester.pump();
+    await h.tester.tap(chip());
+    await h.settle();
+  }
+
+  /// 照片在屏幕上占的那一块；[fx]、[fy] 是照片上的位置（0–1）
+  Rect photo(DevelopHarness h) => h.tester.getRect(find.byType(LocalMaskOverlay));
+  Offset on(DevelopHarness h, double fx, double fy) {
+    final r = photo(h);
+    return r.topLeft + Offset(r.width * fx, r.height * fy);
+  }
+
+  /// 屏幕上的点在 L0 输出空间里
+  Offset l0(DevelopHarness h, Offset screen) => (screen - photo(h).topLeft) * (h.source.width / photo(h).width);
+  void expectAsked(DevelopHarness h, Offset asked, Offset screen) =>
+      expect((asked - l0(h, screen)).distance, lessThan(0.5), reason: '问的是 $asked，抬起处是 ${l0(h, screen)}');
+
+  LocalMaskOverlayPainter painter(WidgetTester tester) => tester
+      .widgetList<CustomPaint>(find.descendant(of: find.byType(LocalMaskOverlay), matching: find.byType(CustomPaint)))
+      .map((p) => p.painter)
+      .whereType<LocalMaskOverlayPainter>()
+      .single;
+
+  /// 点一下
+  Future<void> click(
+    DevelopHarness h,
+    Offset at, {
+    PointerDeviceKind kind = PointerDeviceKind.mouse,
+    int pointer = 1,
+  }) async {
+    final g = await h.tester.createGesture(kind: kind, pointer: pointer);
+    await g.down(at);
+    await h.tester.pump(const Duration(milliseconds: 30));
+    await g.up();
+    if (kind == PointerDeviceKind.mouse) await g.removePointer();
+    await h.settle();
+  }
+
+  /// 按下、拖一段（[steps] 次、每次 [step]）；还没抬起
+  Future<TestGesture> press(
+    DevelopHarness h,
+    Offset at, {
+    PointerDeviceKind kind = PointerDeviceKind.touch,
+    int pointer = 1,
+    int steps = 0,
+    Offset step = const Offset(12, 0),
+  }) async {
+    final g = await h.tester.createGesture(kind: kind, pointer: pointer);
+    await g.down(at);
+    await h.tester.pump(const Duration(milliseconds: 16));
+    for (var i = 0; i < steps; i++) {
+      await g.moveBy(step);
+      await h.tester.pump(const Duration(milliseconds: 16));
+    }
+    return g;
+  }
+
+  /// 读数由测试来答：每问一次多一个
+  List<Completer<_Rgb?>> hold(DevelopHarness h) {
+    final pending = <Completer<_Rgb?>>[];
+    viewport(h).sampleAnswer = (_) {
+      pending.add(Completer<_Rgb?>());
+      return pending.last.future;
+    };
+    return pending;
+  }
+
+  group('取到的数写成什么', () {
+    test('两端是亮度 ± 0.10（收在 0–1），羽化 0.10，都是 0.01 的整数倍', () {
+      expect(sampledLumRange(0.03), const LumCustomCurve(lo: 0, hi: 0.13, feather: 0.10));
+      expect(sampledLumRange(0.437), const LumCustomCurve(lo: 0.34, hi: 0.54, feather: 0.10));
+      expect(sampledLumRange(1), const LumCustomCurve(lo: 0.9, hi: 1, feather: 0.10));
+      expect(sampledLumRange(0), const LumCustomCurve(lo: 0, hi: 0.10, feather: 0.10));
+      expect(sampledLumRange(0.5), const LumCustomCurve(lo: 0.4, hi: 0.6, feather: 0.10));
+      // 越界的读数收住
+      expect(sampledLumRange(1.2), sampledLumRange(1));
+      expect(sampledLumRange(-0.2), sampledLumRange(0));
+      for (var i = 0; i <= 1000; i++) {
+        final c = sampledLumRange(i / 1000);
+        for (final v in [c.lo, c.hi, c.feather]) {
+          expect((v * 100).round() / 100, v, reason: '${i / 1000}');
+        }
+        expect(c.lo, lessThanOrEqualTo(c.hi));
+      }
+    });
+
+    test('亮度按 0.2126 / 0.7152 / 0.0722 加权；原来是哪一档、羽化是多少都不管', () {
+      const custom = LumCustomCurve(lo: 0.2, hi: 0.9, feather: 0.5);
+      for (final before in <LumCurve>[_mid, const LumPresetCurve(LumPreset.shadows), custom]) {
+        final c = applySampledColor(_range(before), _gray(0.437)) as LuminanceRangeComponent;
+        expect(c.curve, const LumCustomCurve(lo: 0.34, hi: 0.54, feather: 0.10));
+        expect((c.id, c.op, c.enabled, c.opacity), (_lum, MaskOp.intersect, true, 1.0));
+      }
+      LumCurve of(_Rgb rgb) => (applySampledColor(_range(), rgb) as LuminanceRangeComponent).curve;
+      expect(of((r: 1, g: 0, b: 0)), const LumCustomCurve(lo: 0.11, hi: 0.31, feather: 0.10));
+      expect(of((r: 0, g: 1, b: 0)), const LumCustomCurve(lo: 0.62, hi: 0.82, feather: 0.10));
+      expect(of((r: 0, g: 0, b: 1)), const LumCustomCurve(lo: 0, hi: 0.17, feather: 0.10));
+    });
+
+    test('不能取样的组件原样', () {
+      const brush = BrushComponent(id: _brushId);
+      expect(applySampledColor(brush, _gray(0.5)), same(brush));
+      expect(applySampledColor(_gradient, _gray(0.5)), same(_gradient));
+    });
+  });
+
+  testWidgets('点「取样」：按钮亮、说明换了字、光标是十字；点一下照片就写进去，一条历史，然后回到画笔', (tester) async {
+    final h = await open(tester, [_painted()]);
+    expect(lit(tester), isFalse);
+    expect(find.text('点一下照片，取那里的亮度', skipOffstage: false), findsNothing);
+    expect(viewport(h).armed, isNotNull);
+
+    await tapChip(h);
+    expect(sampling(h), _target);
+    expect(lit(tester), isTrue);
+    expect(find.text('点一下照片，取那里的亮度', skipOffstage: false), findsOneWidget);
+    expect(viewport(h).armed, isNull, reason: '开着时不备画笔的会话');
+    expect(h.c.read(activeBrushProvider).current, isNull, reason: '开着时画面上算没有画笔');
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, pointer: 9);
+    await mouse.addPointer(location: on(h, 0.3, 0.3));
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(on(h, 0.6, 0.4));
+    await tester.pump();
+    expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair);
+    expect(painter(tester).cursor, isNotNull);
+
+    viewport(h).sampleColor = _gray(0.437);
+    final before = st(h).history.length;
+    final at = on(h, 0.6, 0.4);
+    await mouse.down(at);
+    await tester.pump(const Duration(milliseconds: 30));
+    expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair);
+    await mouse.up();
+    await h.settle();
+
+    expectAsked(h, viewport(h).samples.single, at);
+    expect(curveOf(h), const LumCustomCurve(lo: 0.34, hi: 0.54, feather: 0.10));
+    expect(st(h).history, hasLength(before + 1));
+    expect(sampling(h), isNull);
+    expect(lit(tester), isFalse);
+    expect(find.text('点一下照片，取那里的亮度', skipOffstage: false), findsNothing);
+    expect(painted(h), 1, reason: '没有多出笔画');
+    expect(starts(h), 0, reason: '预览区没有收到落笔');
+    expect(h.c.read(fullscreenPreviewProvider), isFalse);
+    // 回到画笔：圈，再点就是一笔
+    expect(painter(tester).cursorStyle, LocalCursorStyle.brushRing);
+    expect(viewport(h).armed, isNotNull);
+    expect(h.c.read(activeBrushProvider).current, isNotNull);
+    await mouse.down(at);
+    await tester.pump(const Duration(milliseconds: 30));
+    await mouse.up();
+    await h.settle();
+    expect(painted(h), 2);
+    expect(starts(h), 1);
+    expect(viewport(h).samples, hasLength(1));
+    expect(curveOf(h), const LumCustomCurve(lo: 0.34, hi: 0.54, feather: 0.10));
+    await h.finish();
+  });
+
+  testWidgets('再点一下「取样」就关：照片上照常画', (tester) async {
+    final h = await open(tester, [_painted()]);
+    await tapChip(h);
+    expect(sampling(h), _target);
+    await tapChip(h);
+    expect(sampling(h), isNull);
+    expect(lit(tester), isFalse);
+    await click(h, on(h, 0.5, 0.5));
+    expect(viewport(h).samples, isEmpty);
+    expect(painted(h), 2);
+    expect(curveOf(h), _mid);
+    await h.finish();
+  });
+
+  testWidgets('画笔停在智能选区、主体：取样时不去算选区', (tester) async {
+    for (final mode in [BrushMode.wand, BrushMode.subject]) {
+      final h = await open(tester, [_painted()]);
+      h.c.read(brushSettingsProvider.notifier).setMode(mode);
+      await h.settle();
+      var busy = 0;
+      h.c.listen(brushSettingsProvider, (_, s) {
+        if (s.wandBusy || s.samBusy) busy++;
+      });
+      await tapChip(h);
+      viewport(h).sampleColor = _gray(0.8);
+      await click(h, on(h, 0.4, 0.6));
+      expect(busy, 0, reason: mode.name);
+      expect(viewport(h).samples, hasLength(1), reason: mode.name);
+      expect(curveOf(h), const LumCustomCurve(lo: 0.7, hi: 0.9, feather: 0.10));
+      expect(local(h).components, hasLength(2));
+      expect(sampling(h), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('没有画笔的局部调整：有十字；取样时选中的还在、渐变没有动；关了之后点空处才取消选中', (tester) async {
+    final h = await open(tester, [_graded()]);
+    await tapChip(h);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, pointer: 9);
+    await mouse.addPointer(location: on(h, 0.5, 0.1));
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(on(h, 0.5, 0.15));
+    await tester.pump();
+    expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair);
+    expect(painter(tester).cursor, isNotNull);
+
+    // 从渐变的起点按下、拖开：手柄不动，取在抬起的地方
+    viewport(h).sampleColor = _gray(0.2);
+    final before = st(h).history.length;
+    final end = on(h, 0.4, 0.8);
+    await mouse.down(on(h, 0.25, 0.5));
+    await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 1; i <= 8; i++) {
+      await mouse.moveTo(Offset.lerp(on(h, 0.25, 0.5), end, i / 8)!);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(painter(tester).cursor, isNotNull, reason: '拖着的时候十字跟着走');
+    await mouse.up();
+    await h.settle();
+    expectAsked(h, viewport(h).samples.single, end);
+    expect(local(h).componentById(_gradId), _gradient);
+    expect(curveOf(h), const LumCustomCurve(lo: 0.1, hi: 0.3, feather: 0.10));
+    expect(st(h).history, hasLength(before + 1));
+    expect(h.c.read(selectedLocalIdProvider), _id);
+    expect(h.c.read(selectedComponentIdProvider), _lum);
+    expect(h.c.read(fullscreenPreviewProvider), isFalse);
+    expect(sampling(h), isNull);
+
+    // 平常的样子：点空处取消选中
+    await mouse.moveTo(on(h, 0.5, 0.1));
+    await mouse.down(on(h, 0.5, 0.1));
+    await tester.pump(const Duration(milliseconds: 30));
+    await mouse.up();
+    await h.settle();
+    expect(h.c.read(selectedLocalIdProvider), isNull);
+    expect(viewport(h).samples, hasLength(1));
+  });
+
+  testWidgets('没有画笔的局部调整：开着时点空处不取消选中（读不到也一样）', (tester) async {
+    final h = await open(tester, [_graded()]);
+    await tapChip(h);
+    viewport(h).sampleAnswer = (_) async => null;
+    final before = st(h).history.length;
+    await click(h, on(h, 0.5, 0.1), kind: PointerDeviceKind.touch);
+    expect(viewport(h).samples, hasLength(1));
+    expect(h.c.read(selectedLocalIdProvider), _id);
+    expect(curveOf(h), _mid);
+    expect(st(h).history, hasLength(before));
+    expect(sampling(h), _target, reason: '读不到：还开着，可以再点');
+    expect(h.c.read(fullscreenPreviewProvider), isFalse);
+  });
+
+  testWidgets('手指按下拖一段再抬起：取在抬起的地方', (tester) async {
+    final h = await open(tester, [_painted()]);
+    await tapChip(h);
+    viewport(h).sampleColor = _gray(1);
+    final from = on(h, 0.3, 0.5);
+    final g = await press(h, from, steps: 8);
+    expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair);
+    expect(viewport(h).samples, isEmpty, reason: '抬起才取');
+    await g.up();
+    await h.settle();
+    expectAsked(h, viewport(h).samples.single, from + const Offset(96, 0));
+    expect(curveOf(h), const LumCustomCurve(lo: 0.9, hi: 1, feather: 0.10));
+    expect(painted(h), 1);
+    expect(starts(h), 0);
+    expect(sampling(h), isNull);
+    expect(painter(tester).cursor, isNull, reason: '手指抬起之后没有十字');
+  });
+
+  testWidgets('刚按下就落第二根手指：让给缩放，不取，还开着', (tester) async {
+    final h = await open(tester, [_painted()]);
+    await tapChip(h);
+    final a = await press(h, on(h, 0.4, 0.5));
+    final b = await press(h, on(h, 0.6, 0.5), pointer: 2);
+    for (var i = 0; i < 6; i++) {
+      await a.moveBy(const Offset(-10, 0));
+      await b.moveBy(const Offset(10, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await a.up();
+    await b.up();
+    await h.settle();
+    expect(viewport(h).samples, isEmpty);
+    expect(sampling(h), _target);
+    expect(lit(tester), isTrue);
+    expect(curveOf(h), _mid);
+    expect(painted(h), 1);
+    expect(painter(tester).cursor, isNull);
+  });
+
+  testWidgets('指针被系统取消、拖到照片外面抬起：不取，还开着；之后点一下照常取', (tester) async {
+    final h = await open(tester, [_painted()]);
+    await tapChip(h);
+    final g = await press(h, on(h, 0.4, 0.5), steps: 5);
+    await g.cancel();
+    await tester.pump(const Duration(milliseconds: 400));
+    await h.settle();
+    expect(viewport(h).samples, isEmpty);
+    expect(sampling(h), _target);
+
+    for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+      final out = await press(h, on(h, 0.1, 0.5), kind: kind, pointer: 3);
+      final outside = Offset(photo(h).left - 30, photo(h).center.dy);
+      for (var i = 1; i <= 6; i++) {
+        await out.moveTo(Offset.lerp(on(h, 0.1, 0.5), outside, i / 6)!);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await out.up();
+      if (kind == PointerDeviceKind.mouse) await out.removePointer();
+      await h.settle();
+      expect(viewport(h).samples, isEmpty, reason: kind.name);
+      expect(sampling(h), _target, reason: kind.name);
+      expect(painter(tester).cursor, isNull, reason: kind.name);
+    }
+    expect(curveOf(h), _mid);
+    expect(painted(h), 1);
+
+    await click(h, on(h, 0.7, 0.7), kind: PointerDeviceKind.touch);
+    expect(viewport(h).samples, hasLength(1));
+    expect(sampling(h), isNull);
+  });
+
+  testWidgets('按着的时候应用切走：不取，还开着；回来之后这根手指抬起也不取', (tester) async {
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    final h = await open(tester, [_painted()]);
+    await tapChip(h);
+    final g = await press(h, on(h, 0.4, 0.5), steps: 6);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(viewport(h).samples, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await g.moveBy(const Offset(10, 0));
+    await g.up();
+    await h.settle();
+    expect(viewport(h).samples, isEmpty);
+    expect(sampling(h), _target);
+
+    // 取消先到、离开随后
+    final c = await press(h, on(h, 0.5, 0.5), steps: 4, pointer: 5);
+    await c.cancel();
+    await tester.pump(const Duration(milliseconds: 40));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await h.settle();
+    expect(viewport(h).samples, isEmpty);
+    expect(sampling(h), _target);
+    expect(curveOf(h), _mid);
+    expect(painted(h), 1);
+
+    await click(h, on(h, 0.5, 0.5), kind: PointerDeviceKind.touch, pointer: 6);
+    expect(viewport(h).samples, hasLength(1));
+    expect(sampling(h), isNull);
+  });
+
+  testWidgets('触控笔模式：手指点一下不取，也不进全屏；笔点一下取', (tester) async {
+    final h = await open(tester, [_painted()]);
+    await h.c.read(stylusModeProvider.notifier).set(true);
+    await h.settle();
+    await tapChip(h);
+    await click(h, on(h, 0.5, 0.5), kind: PointerDeviceKind.touch);
+    expect(viewport(h).samples, isEmpty);
+    expect(sampling(h), _target);
+    expect(h.c.read(fullscreenPreviewProvider), isFalse);
+    final at = on(h, 0.55, 0.45);
+    await click(h, at, kind: PointerDeviceKind.stylus, pointer: 4);
+    expectAsked(h, viewport(h).samples.single, at);
+    expect(sampling(h), isNull);
+    expect(curveOf(h), const LumCustomCurve(lo: 0.4, hi: 0.6, feather: 0.10));
+    expect(painted(h), 1);
+  });
+
+  testWidgets('读数没回来：按钮还亮着，照片上不能落笔；又点一处，只写后一处的，一条历史', (tester) async {
+    final h = await open(tester, [_painted()]);
+    final before = st(h).history.length;
+
+    // 前一处先回来
+    await tapChip(h);
+    var pending = hold(h);
+    await click(h, on(h, 0.3, 0.3));
+    expect(pending, hasLength(1));
+    expect(sampling(h), _target);
+    expect(lit(tester), isTrue);
+    expect(viewport(h).armed, isNull);
+    await click(h, on(h, 0.7, 0.7));
+    expect(pending, hasLength(2));
+    expect(painted(h), 1, reason: '等读数的时候点照片不是一笔');
+    expect(starts(h), 0);
+    pending[0].complete(_gray(0.1));
+    await h.settle();
+    expect(curveOf(h), _mid, reason: '前一处的作废');
+    expect(sampling(h), _target);
+    pending[1].complete(_gray(0.8));
+    await h.settle();
+    expect(curveOf(h), const LumCustomCurve(lo: 0.7, hi: 0.9, feather: 0.10));
+    expect(st(h).history, hasLength(before + 1));
+    expect(sampling(h), isNull);
+
+    // 后一处先回来
+    await tapChip(h);
+    pending = hold(h);
+    await click(h, on(h, 0.3, 0.3));
+    await click(h, on(h, 0.7, 0.7));
+    pending[1].complete(_gray(0.3));
+    await h.settle();
+    expect(curveOf(h), const LumCustomCurve(lo: 0.2, hi: 0.4, feather: 0.10));
+    expect(sampling(h), isNull);
+    pending[0].complete(_gray(0.9));
+    await h.settle();
+    expect(curveOf(h), const LumCustomCurve(lo: 0.2, hi: 0.4, feather: 0.10));
+    expect(st(h).history, hasLength(before + 2));
+    expect(painted(h), 1);
+  });
+
+  testWidgets('等读数的时候又按下了：前一次的作废，哪怕它在抬起之前就回来', (tester) async {
+    final h = await open(tester, [_painted()]);
+    final before = st(h).history.length;
+    await tapChip(h);
+    final pending = hold(h);
+    await click(h, on(h, 0.3, 0.3), kind: PointerDeviceKind.touch);
+    final g = await press(h, on(h, 0.6, 0.6), pointer: 2, steps: 3);
+    pending[0].complete(_gray(0.1));
+    await h.settle();
+    expect(curveOf(h), _mid);
+    expect(sampling(h), _target);
+    expect(st(h).history, hasLength(before));
+    await g.up();
+    await h.settle();
+    expect(pending, hasLength(2));
+    pending[1].complete(_gray(0.8));
+    await h.settle();
+    expect(curveOf(h), const LumCustomCurve(lo: 0.7, hi: 0.9, feather: 0.10));
+    expect(st(h).history, hasLength(before + 1));
+    expect(sampling(h), isNull);
+    expect(painted(h), 1);
+  });
+
+  testWidgets('读数没回来时关掉、关了又开：回来的不写', (tester) async {
+    final h = await open(tester, [_painted()]);
+    final before = st(h).history.length;
+    await tapChip(h);
+    final pending = hold(h);
+    await click(h, on(h, 0.3, 0.3));
+    await tapChip(h);
+    expect(sampling(h), isNull);
+    await tapChip(h);
+    expect(sampling(h), _target);
+    pending[0].complete(_gray(0.9));
+    await h.settle();
+    expect(curveOf(h), _mid);
+    expect(st(h).history, hasLength(before));
+    expect(sampling(h), _target, reason: '新开的这一次还开着');
+  });
+
+  testWidgets('读数回来之前换了照片（新的一张里有同样 id 的局部调整和组件）、删了组件：文档不变，不抛错', (tester) async {
+    final h = await open(tester, [_painted()]);
+    await tapChip(h);
+    var pending = hold(h);
+    await click(h, on(h, 0.3, 0.3));
+    h.c.read(selectShotProvider)(h.c.read(shotsNotifierProvider.notifier).shotByPath(h.b)!);
+    await h.settle();
+    expect(sampling(h), isNull);
+    h.c.read(documentProvider.notifier).applyLoaded(EditDocument(source: h.source, locals: [_painted()]));
+    h.c.read(developToolProvider.notifier).set(DevelopTool.local);
+    h.c.read(selectedLocalIdProvider.notifier).set(_id);
+    h.c.read(selectedComponentIdProvider.notifier).set(_lum);
+    await h.settle();
+    expect(st(h).path, h.b);
+    // 在新的一张上又开了同一个组件的取样
+    sampler(h).toggle(_id, _lum);
+    await h.settle();
+    final docB = st(h).doc, historyB = st(h).history.length;
+    pending[0].complete(_gray(0.9));
+    await h.settle();
+    expect(st(h).doc, same(docB));
+    expect(st(h).history, hasLength(historyB));
+    expect(sampling(h), _target);
+
+    // 删掉组件
+    pending = hold(h);
+    await click(h, on(h, 0.6, 0.6));
+    expect(pending, hasLength(1));
+    h.c.read(documentProvider.notifier).apply((d) => d.updateLocal(_id, (l) => l.removeComponent(_lum)));
+    await h.settle();
+    expect(sampling(h), isNull);
+    final after = st(h).doc;
+    pending[0].complete(_gray(0.9));
+    await h.settle();
+    expect(st(h).doc, same(after));
+    expect(tester.takeException(), isNull);
+  });
+
+  group('自己关掉', () {
+    Future<DevelopHarness> opened(WidgetTester tester, {List<LocalAdjustment>? locals}) async {
+      final h = await open(tester, locals ?? [_painted(), _painted(_mid, _other)]);
+      await tapChip(h);
+      expect(sampling(h), _target);
+      return h;
+    }
+
+    testWidgets('换照片', (tester) async {
+      final h = await opened(tester);
+      h.c.read(selectShotProvider)(h.c.read(shotsNotifierProvider.notifier).shotByPath(h.b)!);
+      await h.settle();
+      expect(sampling(h), isNull);
+      h.c.read(selectShotProvider)(h.c.read(shotsNotifierProvider.notifier).shotByPath(h.a)!);
+      await h.settle();
+      expect(sampling(h), isNull);
+    });
+
+    testWidgets('换选中的局部调整，再换回来', (tester) async {
+      final h = await opened(tester);
+      h.c.read(selectedLocalIdProvider.notifier).set(_other);
+      await h.settle();
+      expect(sampling(h), isNull);
+      h.c.read(selectedLocalIdProvider.notifier).set(_id);
+      h.c.read(selectedComponentIdProvider.notifier).set(_lum);
+      await h.settle();
+      expect(sampling(h), isNull);
+      expect(lit(tester), isFalse);
+    });
+
+    testWidgets('换选中的组件，再换回来', (tester) async {
+      final h = await opened(tester);
+      h.c.read(selectedComponentIdProvider.notifier).set(_brushId);
+      await h.settle();
+      expect(sampling(h), isNull);
+      h.c.read(selectedComponentIdProvider.notifier).set(_lum);
+      await h.settle();
+      expect(sampling(h), isNull);
+      expect(lit(tester), isFalse);
+      await click(h, on(h, 0.5, 0.5));
+      expect(viewport(h).samples, isEmpty);
+      expect(painted(h), 2, reason: '照片上是画笔');
+      await h.finish();
+    });
+
+    testWidgets('组件删掉了', (tester) async {
+      final h = await opened(tester);
+      h.c.read(documentProvider.notifier).apply((d) => d.updateLocal(_id, (l) => l.removeComponent(_lum)));
+      await h.settle();
+      expect(sampling(h), isNull);
+    });
+
+    testWidgets('撤销掉了加上组件的那一步；重做回来也不会又开着', (tester) async {
+      final h = await open(tester, [_painted()]);
+      const added = NodeId('c_new');
+      h.c
+          .read(documentProvider.notifier)
+          .apply((d) => d.updateLocal(_id, (l) => l.copyWith(components: [...l.components, _range(_mid, added)])));
+      h.c.read(selectedComponentIdProvider.notifier).set(added);
+      await h.settle();
+      sampler(h).toggle(_id, added);
+      await h.settle();
+      expect(sampling(h), const ComponentSampleTarget(_id, added));
+      h.c.read(documentProvider.notifier).undo();
+      await h.settle();
+      expect(sampling(h), isNull);
+      h.c.read(documentProvider.notifier).redo();
+      await h.settle();
+      expect(sampling(h), isNull);
+    });
+
+    testWidgets('文档成了只读', (tester) async {
+      final h = await opened(tester);
+      h.c
+          .read(documentProvider.notifier)
+          .applyLoaded(EditDocument(source: const SourceInfo(1000, 600), locals: [_painted()]));
+      await h.settle();
+      expect(st(h).readOnly, isTrue);
+      expect(sampling(h), isNull);
+    });
+
+    testWidgets('离开局部调整页，再回来', (tester) async {
+      final h = await opened(tester);
+      h.c.read(developToolProvider.notifier).set(DevelopTool.light);
+      await h.settle();
+      expect(sampling(h), isNull);
+      h.c.read(developToolProvider.notifier).set(DevelopTool.local);
+      h.c.read(selectedLocalIdProvider.notifier).set(_id);
+      h.c.read(selectedComponentIdProvider.notifier).set(_lum);
+      await h.settle();
+      expect(sampling(h), isNull);
+      expect(lit(tester), isFalse);
+    });
+
+    testWidgets('进裁剪', (tester) async {
+      final h = await opened(tester);
+      h.c.read(cropEditModeProvider.notifier).set(true);
+      await h.settle();
+      expect(sampling(h), isNull);
+      h.c.read(cropEditModeProvider.notifier).set(false);
+      await h.settle();
+      expect(sampling(h), isNull);
+    });
+
+    testWidgets('按 Esc；全屏里 Esc 是退出全屏，取样不动', (tester) async {
+      final h = await opened(tester);
+      expect(await tester.sendKeyDownEvent(LogicalKeyboardKey.escape), isTrue);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await h.settle();
+      expect(sampling(h), isNull);
+      expect(h.c.read(selectedLocalIdProvider), _id, reason: '一次只收一样');
+
+      sampler(h).toggle(_id, _lum);
+      h.c.read(fullscreenPreviewProvider.notifier).set(true);
+      await h.settle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+      await h.settle();
+      expect(h.c.read(fullscreenPreviewProvider), isFalse);
+      expect(sampling(h), _target);
+    });
+
+    testWidgets('按安卓的返回键：只收起取样', (tester) async {
+      final h = await opened(tester);
+      await tester.binding.handlePopRoute();
+      await h.settle();
+      expect(sampling(h), isNull);
+      expect(h.c.read(selectedLocalIdProvider), _id);
+      expect(h.c.read(developToolProvider), DevelopTool.local);
+      expect(find.byType(LocalMaskOverlay), findsOneWidget, reason: '还在开发页');
+    });
+
+    testWidgets('顶栏的取色器：开一个关一个', (tester) async {
+      final h = await opened(tester);
+      h.c.read(colorPickerModeProvider.notifier).set(true);
+      await h.settle();
+      expect(sampling(h), isNull);
+      sampler(h).toggle(_id, _lum);
+      await h.settle();
+      expect(sampling(h), _target);
+      expect(h.c.read(colorPickerModeProvider), isFalse);
+    });
+  });
+
+  testWidgets('开着时改画笔大小的键、Alt 加右键拖都不做事；关了之后照常', (tester) async {
+    final h = await open(tester, [_painted()]);
+    double radius() => h.c.read(brushSettingsProvider).radius;
+    final r = radius();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse, pointer: 9, buttons: kSecondaryMouseButton);
+    await mouse.addPointer(location: on(h, 0.5, 0.5));
+    addTearDown(mouse.removePointer);
+
+    Future<void> key(LogicalKeyboardKey k, String character) async {
+      await tester.sendKeyDownEvent(k, character: character);
+      await tester.sendKeyUpEvent(k);
+      await tester.pump();
+    }
+
+    /// 按住 Alt 用右键横着拖一段
+    Future<void> altDrag() async {
+      await mouse.moveTo(on(h, 0.5, 0.5));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.pump();
+      await mouse.down(on(h, 0.5, 0.5));
+      for (var i = 0; i < 6; i++) {
+        await mouse.moveBy(const Offset(15, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await mouse.up();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await h.settle();
+    }
+
+    await tapChip(h);
+    await mouse.moveTo(on(h, 0.5, 0.5));
+    await tester.pump();
+    await key(LogicalKeyboardKey.bracketRight, ']');
+    expect(radius(), r);
+    await key(LogicalKeyboardKey.bracketLeft, '[');
+    expect(radius(), r);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.pump();
+    expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair, reason: '还是十字（减号只画在圈上）');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await altDrag();
+    expect(radius(), r);
+    expect(viewport(h).samples, isEmpty, reason: '右键不取样');
+    expect(sampling(h), _target);
+    expect(painted(h), 1);
+
+    // 关了之后这些都照常
+    await tapChip(h);
+    await mouse.moveTo(on(h, 0.5, 0.5));
+    await tester.pump();
+    await key(LogicalKeyboardKey.bracketRight, ']');
+    expect(radius(), greaterThan(r));
+    final bigger = radius();
+    await altDrag();
+    expect(radius(), isNot(bigger));
+    expect(painted(h), 1);
+    await h.finish();
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+
+  testWidgets('一根手指还拖着渐变的手柄时点了「取样」：这一次拖动照常做完，一条历史，之后才是十字', (tester) async {
+    final h = await open(tester, [_graded()]);
+    final before = st(h).history.length;
+    // 渐变的终点
+    final from = on(h, 0.75, 0.5);
+    final g = await press(h, from, steps: 5, step: const Offset(0, 12));
+    final moved = (local(h).componentById(_gradId)! as LinearGradientComponent).end;
+    expect(moved.y, greaterThan(2000 + 100), reason: '手柄在跟着走');
+    // 拖着的时候（另一只手）选回明亮度范围、点「取样」
+    h.c.read(selectedComponentIdProvider.notifier).set(_lum);
+    await h.settle();
+    sampler(h).toggle(_id, _lum);
+    await h.settle();
+    expect(sampling(h), _target);
+    for (var i = 0; i < 5; i++) {
+      await g.moveBy(const Offset(0, 12));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await g.up();
+    await h.settle();
+    final end = (local(h).componentById(_gradId)! as LinearGradientComponent).end;
+    expect(end.y, greaterThan(moved.y + 100), reason: '点了「取样」之后这一次拖动还在继续');
+    expect(end.x, closeTo(4500, 1));
+    expect(st(h).history, hasLength(before + 1));
+    expect(viewport(h).samples, isEmpty, reason: '这一下抬起不是取样');
+    expect(sampling(h), _target);
+    expect(curveOf(h), _mid);
+
+    // 之后是十字：同一个地方按下不再拖手柄
+    final at = on(h, 0.75, 0.5) + const Offset(0, 120);
+    final again = await press(h, at, steps: 4, step: const Offset(0, -12));
+    expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair);
+    await again.up();
+    await h.settle();
+    expect((local(h).componentById(_gradId)! as LinearGradientComponent).end, end);
+    expectAsked(h, viewport(h).samples.single, at + const Offset(0, -48));
+    expect(curveOf(h), const LumCustomCurve(lo: 0.4, hi: 0.6, feather: 0.10));
+    expect(st(h).history, hasLength(before + 2));
+    expect(sampling(h), isNull);
+  });
+
+  testWidgets('一笔还在画的时候开了取样：这一笔照常画完，之后才是十字', (tester) async {
+    final h = await open(tester, [_painted()]);
+    final g = await press(h, on(h, 0.3, 0.5), steps: 5);
+    expect(starts(h), 1);
+    sampler(h).toggle(_id, _lum);
+    await h.settle();
+    expect(painter(tester).cursorStyle, LocalCursorStyle.brushRing, reason: '画着的时候不换');
+    for (var i = 0; i < 4; i++) {
+      await g.moveBy(const Offset(12, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await g.up();
+    await h.settle();
+    expect(painted(h), 2);
+    expect(viewport(h).strokes.single.committed, isNotNull);
+    expect(viewport(h).samples, isEmpty);
+    expect(sampling(h), _target);
+    await click(h, on(h, 0.6, 0.6), kind: PointerDeviceKind.touch, pointer: 2);
+    expect(viewport(h).samples, hasLength(1));
+    expect(painted(h), 2);
+    expect(sampling(h), isNull);
+    await h.finish();
+  });
+
+  testWidgets('减淡、加深页没有取样；在那里画不受上一页开过取样的影响', (tester) async {
+    final h = await open(tester, [_painted()]);
+    await tapChip(h);
+    h.c.read(developToolProvider.notifier).set(DevelopTool.dodgeBurn);
+    await h.settle();
+    expect(sampling(h), isNull);
+    expect(chip(), findsNothing);
+    await click(h, on(h, 0.5, 0.5));
+    expect(viewport(h).samples, isEmpty);
+    expect(starts(h), 1);
+    await h.finish();
+  });
+}

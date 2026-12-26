@@ -30,6 +30,7 @@ export 'tether/camera_state.dart';
 
 // 工具
 export 'tools/color_picker_state.dart';
+export 'tools/component_sample_state.dart';
 export 'tools/brush_state.dart';
 export 'tools/pressure_options_state.dart';
 export 'tools/stroke_smoothing_state.dart';
