@@ -2,6 +2,7 @@ import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
 
+import '../color/color_distance.dart';
 import '../geometry/raster_frame.dart';
 import '../geometry/vec.dart';
 import 'node_id.dart';
@@ -543,6 +544,84 @@ final class LuminanceRangeComponent extends MaskComponent {
 
   @override
   int get hashCode => Object.hash(id, op, enabled, opacity, curve, extras);
+}
+
+/// 颜色范围组件：读取 `Tap.developed`，选中和 [samples] 里任何一个颜色相近的像素。
+/// 一个颜色都没有时当成没有这个组件
+@immutable
+final class ColorRangeComponent extends MaskComponent {
+  @override
+  final NodeId id;
+  @override
+  final MaskOp op;
+  @override
+  final bool enabled;
+  @override
+  final double opacity;
+
+  /// 取的颜色，每个是 sRGB 编码值 `[r, g, b]`，最多 [kColorRangeMaxSamples] 个
+  final List<List<double>> samples;
+
+  /// 0..1：多远的颜色还算相近
+  final double range;
+  final ColorMetric metric;
+  @override
+  JsonExtras get extras => _extras ?? JsonExtras.empty;
+  final JsonExtras? _extras;
+
+  const ColorRangeComponent({
+    required this.id,
+    this.op = MaskOp.intersect,
+    this.enabled = true,
+    this.opacity = 1.0,
+    this.samples = const [],
+    this.range = 0.5,
+    this.metric = ColorMetric.ycc,
+    JsonExtras? extras,
+  }) : _extras = extras;
+
+  ColorRangeComponent copyWith({
+    MaskOp? op,
+    bool? enabled,
+    double? opacity,
+    List<List<double>>? samples,
+    double? range,
+  }) => ColorRangeComponent(
+    id: id,
+    op: op ?? this.op,
+    enabled: enabled ?? this.enabled,
+    opacity: opacity ?? this.opacity,
+    samples: samples ?? this.samples,
+    range: range ?? this.range,
+    metric: metric,
+    extras: _extras,
+  );
+
+  static bool _sameSamples(List<List<double>> a, List<List<double>> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!listEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ColorRangeComponent &&
+          id == other.id &&
+          op == other.op &&
+          enabled == other.enabled &&
+          opacity == other.opacity &&
+          _sameSamples(samples, other.samples) &&
+          range == other.range &&
+          metric == other.metric &&
+          extras == other.extras);
+
+  @override
+  int get hashCode =>
+      Object.hash(id, op, enabled, opacity, Object.hashAll([for (final s in samples) Object.hashAll(s)]), range, metric, extras);
 }
 
 /// 读不懂的组件（未知类型、更新的版本、缺字段、未知枚举值、资产缺失……）。

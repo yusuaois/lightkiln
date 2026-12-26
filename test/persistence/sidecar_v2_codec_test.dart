@@ -148,14 +148,14 @@ void main() {
     test('① 未知组件类型 / 更新版本的组件：变成占位，其余内容照常读出，写回逐字节不变', () {
       final j = _json(sampleFile());
       final comps = j['document']['locals'][1]['components'] as List;
-      comps.insert(1, {'id': 'c_future', 'type': 'colorRange', 'v': 1, 'op': 'add', 'enabled': true, 'opacity': 1.0, 'hue': 0.3});
+      comps.insert(1, {'id': 'c_future', 'type': 'depthRange', 'v': 1, 'op': 'add', 'enabled': true, 'opacity': 1.0, 'hue': 0.3});
       (comps[0] as Map)['v'] = 2; // linear 的新版本
       final unknowns = <String>[];
       final f = _decode(j, unknowns: unknowns);
       final got = f.document.locals[1].components;
       expect(got[0], isA<UnknownComponent>());
       expect(got[1], isA<UnknownComponent>());
-      expect((got[1] as UnknownComponent).type, 'colorRange');
+      expect((got[1] as UnknownComponent).type, 'depthRange');
       expect(got[2], isA<RadialGradientComponent>());
       expect(f.document.locals[0], sampleDocument().locals[0]);
       expect(unknowns, hasLength(2));

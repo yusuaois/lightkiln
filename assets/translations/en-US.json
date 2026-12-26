@@ -649,6 +649,8 @@
   "localOpSubtract": "Subtract",
   "localOpIntersect": "Intersect",
   "localComponentLumRange": "Luminance range",
+  "localComponentColorRange": "Color range",
+  "localColorRangeName": "Color {}",
   "localComponentRaster": "Selection",
   "localComponentMissingAsset": "Selection data missing",
   "localUnknownItem": "Unrecognized item (kept as is)",

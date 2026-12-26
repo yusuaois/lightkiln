@@ -27,6 +27,7 @@ String componentTitleKey(MaskComponent c) => switch (c) {
     _ => 'localComponentRaster',
   },
   LuminanceRangeComponent() => 'localComponentLumRange',
+  ColorRangeComponent() => 'localComponentColorRange',
   UnknownComponent(:final missingAsset) =>
     missingAsset ? 'localComponentMissingAsset' : 'localUnknownItem',
 };
@@ -37,6 +38,7 @@ IconData componentIcon(MaskComponent c) => switch (c) {
   RadialGradientComponent() => Icons.brightness_5,
   RasterComponent() => Icons.center_focus_strong,
   LuminanceRangeComponent() => Icons.contrast,
+  ColorRangeComponent() => Icons.palette_outlined,
   UnknownComponent() => Icons.help_outline,
 };
 
@@ -392,7 +394,7 @@ class _ComponentControls extends ConsumerWidget {
             ),
           ],
         );
-      case LinearGradientComponent() || RasterComponent() || UnknownComponent():
+      case LinearGradientComponent() || RasterComponent() || ColorRangeComponent() || UnknownComponent():
         return const SizedBox.shrink();
     }
   }

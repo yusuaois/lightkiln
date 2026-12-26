@@ -70,6 +70,8 @@ String localDefaultNameKey(LocalAdjustment l) {
         return 'localRadialName';
       case BrushComponent():
         return 'localBrushName';
+      case ColorRangeComponent():
+        return 'localColorRangeName';
       case RasterComponent() || LuminanceRangeComponent() || UnknownComponent():
         continue;
     }

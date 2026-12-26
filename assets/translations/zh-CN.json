@@ -649,6 +649,8 @@
   "localOpSubtract": "相减",
   "localOpIntersect": "相交",
   "localComponentLumRange": "明亮度范围",
+  "localComponentColorRange": "颜色范围",
+  "localColorRangeName": "颜色 {}",
   "localComponentRaster": "选区",
   "localComponentMissingAsset": "选区数据缺失",
   "localUnknownItem": "无法识别的项（原样保留）",

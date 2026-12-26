@@ -539,7 +539,7 @@ abstract final class DocGraphBuilder {
       if (!applies && !shown) continue;
       final enabled = [
         for (final c in local.components)
-          if (c.enabled && c is! UnknownComponent) c,
+          if (c.enabled && c is! UnknownComponent && c is! ColorRangeComponent) c,
       ];
       if (enabled.isEmpty) continue;
       // 不起作用的组件不进图：结果与带着它们组合完全相同（mask_compose.frag 从 0 开始折叠）。
@@ -560,7 +560,7 @@ abstract final class DocGraphBuilder {
             nodes.add(AnalyticMaskNode(local.id, c, chain));
           case LuminanceRangeComponent():
             nodes.add(RangeMaskNode(local.id, c));
-          case UnknownComponent():
+          case UnknownComponent() || ColorRangeComponent():
             break;
         }
       }

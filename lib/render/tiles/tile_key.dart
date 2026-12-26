@@ -336,7 +336,7 @@ final class TileKeyer {
           BrushComponent() => ['brush', coverageKey(c, rect)],
           RasterComponent() => ['raster', c.fp],
           LinearGradientComponent() || RadialGradientComponent() => ['analytic', c.fp],
-          LuminanceRangeComponent() => ['range', c.fp, developedKey(rect)],
+          LuminanceRangeComponent() || ColorRangeComponent() => ['range', c.fp, developedKey(rect)],
           UnknownComponent() => ['unknown', c.fp],
         },
       ],

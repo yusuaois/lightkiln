@@ -138,6 +138,8 @@ IconData localIcon(LocalAdjustment l) {
         return Icons.brush;
       case RasterComponent():
         return Icons.center_focus_strong;
+      case ColorRangeComponent():
+        return Icons.palette_outlined;
       case LuminanceRangeComponent() || UnknownComponent():
         continue;
     }

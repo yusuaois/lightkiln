@@ -2,6 +2,7 @@ import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
 
+import '../color/color_distance.dart';
 import '../document/mask_component.dart';
 import '../document/node_id.dart';
 import '../document/stroke.dart';
@@ -356,6 +357,49 @@ final class LuminanceRangeComponentType
   }
 }
 
+final class ColorRangeComponentType extends MaskComponentType<ColorRangeComponent> {
+  const ColorRangeComponentType();
+  @override
+  String get typeId => 'colorRange';
+  @override
+  int get schemaVersion => 1;
+  @override
+  ComponentSpace get space => ComponentSpace.outputImageDependent;
+
+  @override
+  ColorRangeComponent decode(ComponentHeader h, JsonReader r, ComponentDecodeContext ctx) {
+    final list = r.list('samples');
+    if (list.length > kColorRangeMaxSamples) {
+      throw FormatException('samples 最多 $kColorRangeMaxSamples 个：${list.length}');
+    }
+    final name = r.str('metric');
+    final metric = ColorMetric.byName(name);
+    if (metric == null) throw FormatException('metric 是未知的值：$name');
+    return ColorRangeComponent(
+      id: h.id,
+      op: h.op,
+      enabled: h.enabled,
+      opacity: h.opacity,
+      samples: [for (var i = 0; i < list.length; i++) _sample(list[i], 'samples[$i]')],
+      range: r.dbl('range'),
+      metric: metric,
+      extras: r.extras(),
+    );
+  }
+
+  static List<double> _sample(Object? v, String path) =>
+      List.unmodifiable(JsonReader({'c': v}, path).doubles('c', length: 3));
+
+  @override
+  void encodeBody(ColorRangeComponent c, Map<String, Object?> out, ComponentEncodeContext ctx) {
+    out['samples'] = [
+      for (final s in c.samples) [s[0], s[1], s[2]],
+    ];
+    out['range'] = c.range;
+    out['metric'] = c.metric.name;
+  }
+}
+
 /// 组件类型注册表（编码时按 [MaskComponentType.accepts] 找，解码时按 `type` 找）
 const maskComponentTypes = <MaskComponentType>[
   BrushComponentType(),
@@ -363,6 +407,7 @@ const maskComponentTypes = <MaskComponentType>[
   RadialGradientComponentType(),
   RasterComponentType(),
   LuminanceRangeComponentType(),
+  ColorRangeComponentType(),
 ];
 
 MaskComponentType? componentTypeById(String typeId) {

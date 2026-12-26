@@ -303,6 +303,7 @@ class _Retarget {
       extras: g.extras,
     ),
     final LuminanceRangeComponent g => g,
+    final ColorRangeComponent g => g,
     final UnknownComponent u => u,
   };
 }

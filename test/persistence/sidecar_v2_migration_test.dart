@@ -660,7 +660,7 @@ void main() {
     test('v2 里的未知组件、未知效果、更新版本的组件往返后逐字节相同', () {
       final base = SidecarV2Codec.encodeEmbedded(migrateFixtureModel('local_linear_radial'), writer: kTestWriter);
       final locals = (base['document'] as Map)['locals'] as List;
-      final future = {'id': 'c_future1', 'type': 'colorRange', 'v': 1, 'op': 'intersect', 'enabled': true, 'opacity': 0.5, 'hue': 0.3, 'nested': {'a': [1, 2, 3]}};
+      final future = {'id': 'c_future1', 'type': 'depthRange', 'v': 1, 'op': 'intersect', 'enabled': true, 'opacity': 0.5, 'hue': 0.3, 'nested': {'a': [1, 2, 3]}};
       final newer = {...(locals[0]['components'] as List)[0] as Map, 'v': 9, 'newField': true};
       (locals[0]['components'] as List).addAll([future, newer]);
       locals[1]['effect'] = {'type': 'curvesEffect', 'v': 1, 'curve': [0, 1]};

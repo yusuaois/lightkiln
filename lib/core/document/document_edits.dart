@@ -290,6 +290,7 @@ extension MaskComponentHeader on MaskComponent {
         final RadialGradientComponent c => c.copyWith(op: op, enabled: enabled, opacity: opacity),
         final RasterComponent c => c.copyWith(op: op, enabled: enabled, opacity: opacity),
         final LuminanceRangeComponent c => c.copyWith(op: op, enabled: enabled, opacity: opacity),
+        final ColorRangeComponent c => c.copyWith(op: op, enabled: enabled, opacity: opacity),
         final UnknownComponent c => c,
       };
 }
