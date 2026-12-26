@@ -114,6 +114,33 @@ if(NOT LIBRAW_TARGET_FOUND)
 endif()
 
 # ============================================================================
+# libdeflate（zlib 格式的压缩、解压）：四个平台都从 third_party/libdeflate 的源码编，不用系统里的
+# ============================================================================
+set(DEFLATE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libdeflate")
+add_library(e4pix_deflate STATIC
+    ${DEFLATE_PATH}/lib/adler32.c
+    ${DEFLATE_PATH}/lib/deflate_compress.c
+    ${DEFLATE_PATH}/lib/deflate_decompress.c
+    ${DEFLATE_PATH}/lib/utils.c
+    ${DEFLATE_PATH}/lib/zlib_compress.c
+    ${DEFLATE_PATH}/lib/zlib_decompress.c
+    ${DEFLATE_PATH}/lib/arm/cpu_features.c
+    ${DEFLATE_PATH}/lib/x86/cpu_features.c
+)
+target_include_directories(e4pix_deflate PUBLIC ${DEFLATE_PATH})
+set_target_properties(e4pix_deflate PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_VISIBILITY_PRESET hidden
+    POSITION_INDEPENDENT_CODE ON
+)
+if(MSVC)
+    # 不按 C11 编的话 lib_common.h 会去包含 <stdatomic.h>
+    target_compile_options(e4pix_deflate PRIVATE /std:c11 /wd4244 /wd4267 /wd4127)
+    target_compile_definitions(e4pix_deflate PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
+# ============================================================================
 # 桥接动态库
 # ============================================================================
 add_library(e4pix_raw SHARED
@@ -129,7 +156,11 @@ if(MSVC)
     target_compile_options(e4pix_raw PRIVATE /utf-8 /wd4005)
 endif()
 
-target_link_libraries(e4pix_raw PRIVATE ${LIBRAW_LIB})
+target_link_libraries(e4pix_raw PRIVATE ${LIBRAW_LIB} e4pix_deflate)
+# libdeflate 的接口自带「可见」的标记：不让它们从这个动态库里露出去（别的库可能带着自己的一份）
+if(UNIX AND NOT APPLE)
+    target_link_options(e4pix_raw PRIVATE "LINKER:--exclude-libs,libe4pix_deflate.a")
+endif()
 
 # logcat
 if(ANDROID)
@@ -144,4 +175,28 @@ if(WIN32 AND NOT ANDROID)
         ${LIBRAW_RUNTIME_DLLS}
         PARENT_SCOPE
     )
+endif()
+
+# ============================================================================
+# 原生测试（-DE4PIX_RAW_TESTS=ON 才编；跑：ctest --output-on-failure）
+# ============================================================================
+option(E4PIX_RAW_TESTS "Build the native tests of e4pix_raw" OFF)
+if(E4PIX_RAW_TESTS)
+    enable_testing()
+    function(e4pix_raw_test name)
+        add_executable(${name} test/${name}.cpp ${ARGN})
+        target_include_directories(${name} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/test
+        )
+        if(MSVC)
+            target_compile_definitions(${name} PRIVATE _CRT_SECURE_NO_WARNINGS)
+            target_compile_options(${name} PRIVATE /utf-8)
+        endif()
+        add_test(NAME ${name} COMMAND ${name})
+    endfunction()
+
+    e4pix_raw_test(deflate_test)
+    target_link_libraries(deflate_test PRIVATE e4pix_deflate)
 endif()
