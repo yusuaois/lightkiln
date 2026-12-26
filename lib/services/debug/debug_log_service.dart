@@ -53,12 +53,16 @@ class DebugLogService {
   bool _loaded = false;
   File? _logFile;
 
+  /// 主 Isolate 写日志用的句柄，一直开着：每行开关一次文件在 Windows 上很慢
+  RandomAccessFile? _out;
+
   static const _prefKey = 'debug_log_enabled';
 
   bool get enabled => _enabled;
   set enabled(bool value) {
     if (_enabled == value) return;
     _enabled = value;
+    if (!value) _closeOut();
     SharedPreferences.getInstance().then(
       (prefs) => prefs.setBool(_prefKey, value),
       onError: (e) => debugPrint('[DebugLog] Failed to persist enabled: $e'),
@@ -105,6 +109,7 @@ class DebugLogService {
 
   /// 释放 [logCount] 等资源
   void dispose() {
+    _closeOut();
     logCount.dispose();
   }
 
@@ -165,8 +170,13 @@ class DebugLogService {
       _enabled = prefs.getBool(_prefKey) ?? false;
 
       final dir = await getApplicationDocumentsDirectory();
-      final file = _logFile = File(p.join(dir.path, 'debug_log.txt'));
-      if (await file.exists()) await _loadTail(file);
+      final file = File(p.join(dir.path, 'debug_log.txt'));
+      // 读完（可能还要换成短的）才开始往里写
+      try {
+        if (await file.exists()) await _loadTail(file);
+      } finally {
+        _logFile = file;
+      }
     } catch (e) {
       debugPrint('[DebugLog] Failed to load log file: $e');
     }
@@ -220,12 +230,24 @@ class DebugLogService {
     if (file == null) return;
     try {
       final data = utf8.encode('$line\n');
-      file.writeAsBytesSync(data, mode: FileMode.append);
+      final out = _out ??= file.openSync(mode: FileMode.writeOnlyAppend);
+      // 别的 Isolate 也往这个文件里追加：每次都从现在的末尾写
+      out.setPositionSync(out.lengthSync());
+      out.writeFromSync(data);
       // 记读回来会是的样子：半个代理对这种编不进 UTF-8
       _ownLines.add(_decodeLines(data).first);
-    } catch (_) {}
+    } catch (_) {
+      _closeOut();
+    }
     // 日志页没有开着时没有人来读，不让它一直涨
     if (_ownLines.length > maxEntries) syncNewEntriesFromDisk();
+  }
+
+  void _closeOut() {
+    try {
+      _out?.closeSync();
+    } catch (_) {}
+    _out = null;
   }
 
   /// 从磁盘增量读取子 Isolate 写入的新日志，追加到内存列表

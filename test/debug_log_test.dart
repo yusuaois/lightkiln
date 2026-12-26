@@ -29,10 +29,17 @@ void main() {
     );
   });
 
-  /// 打开应用：每次都是新的服务，读同一个文件
-  Future<DebugLogService> start({bool enabled = true}) async {
+  /// 新的服务，读同一个文件。测试完了放开日志文件：Windows 上还开着就删不掉临时目录
+  DebugLogService create({bool enabled = true}) {
     SharedPreferences.setMockInitialValues({'debug_log_enabled': enabled});
     final service = DebugLogService();
+    addTearDown(service.dispose);
+    return service;
+  }
+
+  /// 打开应用
+  Future<DebugLogService> start({bool enabled = true}) async {
+    final service = create(enabled: enabled);
     await service.ensureLoaded();
     return service;
   }
@@ -48,6 +55,12 @@ void main() {
 
   List<String> messages(DebugLogService service) => [for (final e in service.entries) e.message];
 
+  /// 文件里现在有的各行（不带时间）
+  List<String> written() => [
+    if (log.existsSync())
+      for (final l in log.readAsLinesSync()) l.substring(l.indexOf('] ') + 2),
+  ];
+
   test('关着：没有路径可给，主线程、后台都不写；打开之后都写', () async {
     final service = await start(enabled: false);
     expect(service.logFilePath, isNull);
@@ -59,12 +72,54 @@ void main() {
     expect(service.logFilePath, log.path);
     service.add('main');
     await background(service, 'worker');
-    expect(log.readAsLinesSync().map((l) => l.substring(l.indexOf('] ') + 2)), ['main', 'worker']);
+    expect(written(), ['main', 'worker']);
 
     service.enabled = false;
     expect(service.logFilePath, isNull);
     await background(service, 'worker again');
-    expect(log.readAsLinesSync(), hasLength(2));
+    expect(written(), hasLength(2));
+
+    // 关掉之后不再占着文件：删得掉，再打开时写进新的文件
+    log.deleteSync();
+    service.enabled = true;
+    service.add('again');
+    expect(written(), ['again']);
+  });
+
+  test('主线程、后台轮着写：每一行记下就在文件里，谁也不盖掉谁', () async {
+    final service = await start();
+    final expected = <String>[];
+    for (var i = 0; i < 4; i++) {
+      service.add('主线程 $i');
+      expect(written(), expected..add('主线程 $i'));
+      await background(service, '后台 $i，比主线程的那一行长一些');
+      expect(written(), expected..add('后台 $i，比主线程的那一行长一些'));
+    }
+  });
+
+  test('正在读很长的旧日志时记的行：等读完才往文件里写，文件照样换成短的', () async {
+    final sink = log.openSync(mode: FileMode.writeOnly);
+    while (sink.positionSync() < 5 << 20) {
+      sink.writeStringSync('[2026-03-04 05:06:07] ${'x' * 1000}\n' * 100);
+    }
+    sink.closeSync();
+
+    final service = create();
+    var loaded = false;
+    final loading = service.ensureLoaded().whenComplete(() => loaded = true);
+    while (!loaded) {
+      service.add('early');
+      await Future<void>.delayed(Duration.zero);
+    }
+    await loading;
+    expect(log.lengthSync(), inInclusiveRange((1 << 20) - 1100, 1 << 20));
+    expect(written().where((m) => m == 'early'), isEmpty);
+
+    service.add('after');
+    await background(service, 'worker');
+    expect(written().sublist(written().length - 2), ['after', 'worker']);
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service).sublist(service.length - 2), ['after', 'worker']);
   });
 
   test('旧的日志有 5 MB：只留下末尾，最后 2000 条都对，第一条是完整的一行', () async {
