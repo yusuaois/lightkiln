@@ -212,6 +212,80 @@ void main() {
     await tester.runAsync(() => c.read(sidecarSyncProvider.notifier).settle());
   });
 
+  testWithDir('两个把手的滑块：拖动中被移出控件树，标志复位、修改进历史并保存', (tester) async {
+    const localId = NodeId('l_lum'), compId = NodeId('c_lum');
+    final base = EditDocument(
+      source: _grid,
+      locals: [
+        LocalAdjustment(
+          id: localId,
+          components: const [
+            LuminanceRangeComponent(id: compId, curve: LumCustomCurve(lo: 0.3, hi: 0.5)),
+          ],
+          effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+        ),
+      ],
+    );
+    final path = await open(tester, 'a.jpg', doc: base);
+    final before = st().history.length;
+    LumCustomCurve curve() =>
+        (st().doc!.localById(localId)!.componentById(compId)! as LuminanceRangeComponent).curve as LumCustomCurve;
+    final show = ValueNotifier(true);
+    await tester.pumpWidget(
+      host(
+        show,
+        Consumer(
+          builder: (context, ref, _) {
+            ref.watch(documentProvider);
+            final now = curve();
+            return TrackedRangeSlider(
+              values: RangeValues(now.lo, now.hi),
+              feather: now.feather,
+              onChanged: (v) => ref.read(documentProvider.notifier).edit(
+                (d) => d.updateLocal(
+                  localId,
+                  (l) => l.updateComponent(
+                    compId,
+                    (x) => (x as LuminanceRangeComponent).copyWith(
+                      curve: LumCustomCurve(lo: v.start, hi: v.end, feather: now.feather),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    // 按住右边的把手往右拖
+    final box = tester.getRect(find.byType(RangeSlider));
+    final g = await tester.startGesture(Offset(box.left + 16 + 0.5 * (box.width - 32), box.center.dy));
+    await tester.pump();
+    await g.moveBy(const Offset(30, 0));
+    await tester.pump();
+    await g.moveBy(const Offset(30, 0));
+    await tester.pump();
+    expect(dragging(), isTrue);
+    expect(st().inTransaction, isTrue);
+    final dragged = curve();
+    expect(dragged.lo, 0.3);
+    expect(dragged.hi, greaterThan(0.6));
+    expect(st().history, hasLength(before), reason: '拖动中只是预览');
+
+    show.value = false;
+    await tester.pump();
+    await tester.pump();
+
+    expectCommitted(path, historyBefore: before);
+    expect(curve(), dragged);
+    expect(await onDisk(tester, path), isNotNull, reason: '提交之后安排了保存');
+
+    await g.up();
+    await tester.pump();
+    expect(dragging(), isFalse);
+    expect(st().history, hasLength(before + 1));
+  });
+
   testWithDir('渐变手柄：拖动中 overlay 被移出控件树，标志复位、修改进历史并保存', (tester) async {
     const localId = NodeId('l_grad');
     const compId = NodeId('c_grad');

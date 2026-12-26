@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -338,21 +340,55 @@ class _ComponentControls extends ConsumerWidget {
           LumPresetCurve(:final preset) => preset,
           LumCustomCurve() => null,
         };
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  tr('localComponentLumRangeHint'),
-                  style: AppTypography.caption.copyWith(color: AppColors.text3),
-                ),
+        final shown = shownLumRange(c.curve);
+        // 拖哪一个数就换哪一个，曲线变成自己定的；别的两个照当下文档里的
+        void setCurve({double? lo, double? hi, double? feather}) => edit((x) {
+          final now = shownLumRange((x as LuminanceRangeComponent).curve);
+          return x.copyWith(
+            curve: LumCustomCurve(lo: lo ?? now.lo, hi: hi ?? now.hi, feather: feather ?? now.feather),
+          );
+        });
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      tr('localComponentLumRangeHint'),
+                      style: AppTypography.caption.copyWith(color: AppColors.text3),
+                    ),
+                  ),
+                  _lumPresetButtons(ref, local, c, preset),
+                ],
               ),
-              _lumPresetButtons(ref, local, c, preset),
-            ],
-          ),
+            ),
+            MiniRangeSlider(
+              label: tr('localRange'),
+              lo: shown.lo,
+              hi: shown.hi,
+              feather: shown.feather,
+              onChanged: (lo, hi) {
+                final a = _hundredth(lo), b = _hundredth(hi);
+                if (a != shown.lo || b != shown.hi) setCurve(lo: a, hi: b);
+              },
+            ),
+            MiniSlider(
+              label: tr('feather'),
+              value: shown.feather,
+              min: 0,
+              max: 1,
+              formatter: (v) => (v * 100).round().toString(),
+              onChanged: (v) {
+                final f = _hundredth(v);
+                if (f != shown.feather) setCurve(feather: f);
+              },
+            ),
+          ],
         );
       case LinearGradientComponent() || RasterComponent() || UnknownComponent():
         return const SizedBox.shrink();
@@ -717,6 +753,17 @@ class MaskOverlayToggle extends ConsumerWidget {
     );
   }
 }
+
+/// 面板上显示的两端和羽化：收进 0–1，两端不颠倒。只是显示，不拖就不写回文档
+({double lo, double hi, double feather}) shownLumRange(LumCurve curve) {
+  double unit(double v) => v.isNaN ? 0.0 : v.clamp(0.0, 1.0);
+  final r = curve.range;
+  final lo = unit(r.lo);
+  return (lo: lo, hi: math.max(lo, unit(r.hi)), feather: unit(r.feather));
+}
+
+/// 写进文档的数取整到 0.01：显示的就是存的
+double _hundredth(double v) => (v * 100).round() / 100;
 
 /// 明亮度范围组件的三档预设
 Widget _lumPresetButtons(

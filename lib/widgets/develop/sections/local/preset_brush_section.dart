@@ -172,15 +172,17 @@ class PresetBrushSection extends ConsumerWidget {
         return (
           id: l.id,
           value: (l.paramValues?.valueOf(key) ?? 0).abs(),
-          range: switch (l.components.whereType<LuminanceRangeComponent>().firstOrNull?.curve) {
-            LumPresetCurve(:final preset) => preset,
-            _ => null,
-          },
+          curve: l.components.whereType<LuminanceRangeComponent>().firstOrNull?.curve,
         );
       }),
     );
     final value = current?.value ?? (sponge ? st.saturation : st.ev);
-    final range = current?.range ?? st.range;
+    // 亮着哪一档：选中项的范围是自己定的时候一档都不亮；没有选中项时是新建用的那一档
+    final range = switch (current?.curve) {
+      LumPresetCurve(:final preset) => preset,
+      LumCustomCurve() => null,
+      null => st.range,
+    };
 
     void setValue(double v) {
       if (current != null) {
@@ -271,10 +273,13 @@ class PresetBrushSection extends ConsumerWidget {
                   ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.caption)),
                   ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.caption)),
                 ],
-                selected: {range},
+                selected: {?range},
+                emptySelectionAllowed: true,
                 showSelectedIcon: false,
                 style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                onSelectionChanged: (s) => setRange(s.first),
+                onSelectionChanged: (s) {
+                  if (s.isNotEmpty) setRange(s.first);
+                },
               ),
             ),
           const MaskOverlayToggle(),

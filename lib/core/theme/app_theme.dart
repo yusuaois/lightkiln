@@ -105,6 +105,7 @@ ThemeData appTheme(ColorScheme seedScheme) {
       overlayColor: Colors.white.withValues(alpha: 0.12),
       trackShape: const NeutralTrackShape(),
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7, elevation: 0, pressedElevation: 0),
+      rangeThumbShape: const RoundRangeSliderThumbShape(enabledThumbRadius: 7, elevation: 0, pressedElevation: 0),
       overlayShape: const HitOverlayShape(hit: 24, paintRadius: 12),
       tickMarkShape: SliderTickMarkShape.noTickMark,
       valueIndicatorColor: AppColors.raised,

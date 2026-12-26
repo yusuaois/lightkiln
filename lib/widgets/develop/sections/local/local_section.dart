@@ -355,42 +355,96 @@ class MiniSlider extends StatelessWidget {
     final span = max - min;
     final neutralAt = span > 0 ? ((origin - min) / span).clamp(0.0, 1.0) : 0.0;
     final isNeutral = (value - origin).abs() < kParamEpsilon;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          SizedBox(
-            width: textCellWidth(context, 64),
-            child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2)),
+    return _MiniRow(
+      label: label,
+      slider: SliderTheme(
+        data: SliderTheme.of(context).copyWith(trackHeight: 2, trackShape: NeutralTrackShape(neutral: neutralAt)),
+        // 只读（几何不匹配）时显示但不能拖
+        child: IgnorePointer(
+          ignoring: onChanged == null,
+          child: Opacity(
+            opacity: onChanged == null ? 0.4 : 1,
+            child: TrackedSlider(value: value.clamp(min, max), min: min, max: max, onChanged: onChanged ?? (_) {}),
           ),
-          Expanded(
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(trackHeight: 2, trackShape: NeutralTrackShape(neutral: neutralAt)),
-              // 只读（几何不匹配）时显示但不能拖
-              child: IgnorePointer(
-                ignoring: onChanged == null,
-                child: Opacity(
-                  opacity: onChanged == null ? 0.4 : 1,
-                  child: TrackedSlider(
-                    value: value.clamp(min, max),
-                    min: min,
-                    max: max,
-                    onChanged: onChanged ?? (_) {},
-                  ),
-                ),
-              ),
-            ),
-          ),
-          SizedBox(
-            width: textCellWidth(context, 42),
-            child: Text(
-              formatter != null ? formatter!(value) : value.round().toString(),
-              textAlign: TextAlign.right,
-              style: AppTypography.value.copyWith(color: isNeutral ? AppColors.text3 : AppColors.text),
-            ),
-          ),
-        ],
+        ),
+      ),
+      value: Text(
+        formatter != null ? formatter!(value) : value.round().toString(),
+        textAlign: TextAlign.right,
+        style: AppTypography.value.copyWith(color: isNeutral ? AppColors.text3 : AppColors.text),
       ),
     );
   }
+}
+
+/// 一行两个把手的小滑块，和 [MiniSlider] 一个样子。两端在 0–1 里，右边写 0–100 的整数
+class MiniRangeSlider extends StatelessWidget {
+  final String label;
+  final double lo;
+  final double hi;
+
+  /// 轨道两边画出来的羽化，0–1
+  final double feather;
+  final void Function(double lo, double hi) onChanged;
+  const MiniRangeSlider({
+    super.key,
+    required this.label,
+    required this.lo,
+    required this.hi,
+    required this.onChanged,
+    this.feather = 0,
+  });
+
+  /// 右边的字：两端取整之后是同一个数时只写一个
+  static String text(double lo, double hi) {
+    final a = (lo * 100).round(), b = (hi * 100).round();
+    return a == b ? '$a' : '$a–$b';
+  }
+
+  @override
+  Widget build(BuildContext context) => _MiniRow(
+    label: label,
+    slider: SliderTheme(
+      data: SliderTheme.of(context).copyWith(trackHeight: 2),
+      child: TrackedRangeSlider(
+        values: RangeValues(lo, hi),
+        feather: feather,
+        onChanged: (v) => onChanged(v.start, v.end),
+      ),
+    ),
+    // 最宽的是「99–100」：系统字号放大时缩小，不换行
+    value: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: Text(
+        text(lo, hi),
+        maxLines: 1,
+        softWrap: false,
+        style: AppTypography.value.copyWith(color: AppColors.text),
+      ),
+    ),
+  );
+}
+
+/// 小滑块一行的排法：标签、滑块、数值
+class _MiniRow extends StatelessWidget {
+  final String label;
+  final Widget slider;
+  final Widget value;
+  const _MiniRow({required this.label, required this.slider, required this.value});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16),
+    child: Row(
+      children: [
+        SizedBox(
+          width: textCellWidth(context, 64),
+          child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2)),
+        ),
+        Expanded(child: slider),
+        SizedBox(width: textCellWidth(context, 42), child: value),
+      ],
+    ),
+  );
 }
