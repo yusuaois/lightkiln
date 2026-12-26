@@ -21,6 +21,7 @@
 #include <cstring>
 #include <ctime>
 #include <exception>
+#include <memory>
 #include <new>
 #include <string>
 #include <vector>
@@ -515,7 +516,9 @@ namespace
     {
         E4pixMergeInfo *info = &f.info;
         RawStream stream;
-        MergeRaw raw;
+        // 解码器对象有几百 KB，放在堆上：调用它的线程，栈可能比它还小
+        const std::unique_ptr<MergeRaw> holder(new MergeRaw);
+        MergeRaw &raw = *holder;
         CancelScope scope(cancel, raw);
         if (!open_and_check(raw, path, stream, info))
             return cancelled(cancel) ? fail(info, E4PIX_ERR_CANCELLED, "Cancelled") : info->error_code;
@@ -1018,7 +1021,8 @@ extern "C" int32_t e4pix_merge_probe(const char *path, E4pixMergeInfo *info)
     try
     {
         RawStream stream;
-        LibRaw raw;
+        const std::unique_ptr<LibRaw> holder(new LibRaw);
+        LibRaw &raw = *holder;
         open_and_check(raw, path, stream, info);
         return info->error_code;
     }

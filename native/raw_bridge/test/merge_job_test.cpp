@@ -16,6 +16,12 @@
 
 #include <libraw/libraw.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -24,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -1091,6 +1098,87 @@ namespace
         CHECK_OP(tint, <=, 2);
     }
 
+    constexpr size_t kSmallStack = 512 * 1024;
+
+#ifdef _WIN32
+    DWORD WINAPI small_stack_entry(LPVOID body)
+    {
+        (*static_cast<const std::function<void()> *>(body))();
+        return 0;
+    }
+#else
+    void *small_stack_entry(void *body)
+    {
+        (*static_cast<const std::function<void()> *>(body))();
+        return nullptr;
+    }
+#endif
+
+    // 在栈只有 kSmallStack 的线程上把 body 跑完。回线程起没起得来
+    bool on_small_stack(const std::function<void()> &body)
+    {
+        void *arg = const_cast<void *>(static_cast<const void *>(&body));
+#ifdef _WIN32
+        const HANDLE thread =
+            CreateThread(nullptr, kSmallStack, small_stack_entry, arg, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+        if (!thread)
+            return false;
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+        return true;
+#else
+        pthread_attr_t attr;
+        if (pthread_attr_init(&attr) != 0)
+            return false;
+        pthread_t thread;
+        const bool started = pthread_attr_setstacksize(&attr, kSmallStack) == 0 &&
+                             pthread_create(&thread, &attr, small_stack_entry, arg) == 0;
+        pthread_attr_destroy(&attr);
+        if (!started)
+            return false;
+        pthread_join(thread, nullptr);
+        return true;
+#endif
+    }
+
+    // 解码库的每个入口都要能在很小的栈上跑完：32 位安卓上调用它的线程只有这么大。栈不够时是整个进程崩掉
+    void test_small_stack()
+    {
+        for (Kind kind : {Kind::bayer, Kind::six})
+        {
+            SECTION((std::string("on a small stack: ") + name_of(kind)).c_str());
+            Scene scene;
+            scene.width = 706;
+            scene.height = 538;
+            const std::vector<Shot> shots = bracket(kind, {1.0, 0.25});
+            Group g;
+            int decoded = 0, opened = 0;
+            int32_t merged = -1;
+            const bool ran = on_small_stack([&] {
+                decoded = prepare(g, "stack", scene, shots);
+                if (decoded != 2)
+                    return;
+                merged = merge(g, 2, 2);
+                const char *path = g.inputs[0].c_str();
+                E4pixMergeInfo info;
+                opened += e4pix_merge_probe(path, &info) == 0 ? 1 : 0;
+                // 测试用的文件里没有缩略图：取缩略图只要回得来
+                e4pix_free_result(e4pix_extract_thumb(path));
+                for (E4pixDecodeResult *r :
+                     {e4pix_read_metadata(path), e4pix_read_lens_metadata(path), e4pix_decode_preview_fast(path),
+                      e4pix_decode_preview(path), e4pix_decode_full(path), e4pix_decode_rgba8(path, 1, lut(), nullptr)})
+                {
+                    opened += r && r->error_code == 0 ? 1 : 0;
+                    e4pix_free_result(r);
+                }
+            });
+            CHECK(ran);
+            CHECK(decoded == 2);
+            CHECK(merged == 0);
+            CHECK_OP(opened, ==, 7);
+        }
+    }
+
     // 对齐的矩阵用得上：一张的画面整体挪了几个像素，给了矩阵之后结果还是对得上真值
     void test_matrices()
     {
@@ -1433,6 +1521,7 @@ int main(int argc, char **argv)
     test_far_apart();
     test_small_images();
     test_preview_fine_detail();
+    test_small_stack();
     test_matrices();
     test_refusals();
     test_cancel();

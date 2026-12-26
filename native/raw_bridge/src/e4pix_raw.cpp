@@ -93,6 +93,20 @@ namespace
     // 声明：LibRaw 析构时（recycle）不会释放调用方的流，流要比它活得久
     using RawStream = std::unique_ptr<LibRaw_abstract_datastream>;
 
+    // 解码器对象有几百 KB，放在堆上：调用它的线程，栈可能比它还小。失败时把原因写进 [result]，返回空
+    std::unique_ptr<LibRaw> new_raw(E4pixDecodeResult *result)
+    {
+        try
+        {
+            return std::unique_ptr<LibRaw>(new LibRaw);
+        }
+        catch (const std::bad_alloc &)
+        {
+            set_error(result, LIBRAW_UNSUFFICIENT_MEMORY, libraw_strerror(LIBRAW_UNSUFFICIENT_MEMORY));
+            return nullptr;
+        }
+    }
+
     // 打开 RAW 文件交给 [raw]。失败时把原因写进 [result]，返回 false
     bool open_file(LibRaw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
     {
@@ -291,7 +305,10 @@ namespace
             return nullptr;
 
         RawStream stream; // 在 raw 之前声明，见 open_file
-        LibRaw raw;
+        const std::unique_ptr<LibRaw> holder = new_raw(result);
+        if (!holder)
+            return result;
+        LibRaw &raw = *holder;
         if (!open_file(raw, path, stream, result))
             return result;
         int err = 0;
@@ -392,7 +409,10 @@ namespace
         }
 
         RawStream stream; // 在 raw 之前声明，见 open_file
-        LibRaw raw;
+        const std::unique_ptr<LibRaw> holder = new_raw(result);
+        if (!holder)
+            return result;
+        LibRaw &raw = *holder;
         CancelScope scope(cancel, raw); // 在 raw 之后声明：先于它析构
         // 被取消：统一报 E4PIX_ERR_CANCELLED（LibRaw 报的是 LIBRAW_CANCELLED_BY_CALLBACK）
         auto cancelled = [&](int err) {
@@ -554,7 +574,10 @@ extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
         return nullptr;
 
     RawStream stream; // 在 raw 之前声明，见 open_file
-    LibRaw raw;
+    const std::unique_ptr<LibRaw> holder = new_raw(result);
+    if (!holder)
+        return result;
+    LibRaw &raw = *holder;
     if (!open_file(raw, path, stream, result))
         return result;
     int err = 0;
@@ -659,7 +682,10 @@ extern "C" E4pixDecodeResult *e4pix_read_metadata(const char *path)
         return nullptr;
 
     RawStream stream; // 在 raw 之前声明，见 open_file
-    LibRaw raw;
+    const std::unique_ptr<LibRaw> holder = new_raw(result);
+    if (!holder)
+        return result;
+    LibRaw &raw = *holder;
     if (!open_file(raw, path, stream, result))
         return result;
 
@@ -708,7 +734,10 @@ extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
         return nullptr;
 
     RawStream stream; // 在 raw 之前声明，见 open_file
-    LibRaw raw;
+    const std::unique_ptr<LibRaw> holder = new_raw(result);
+    if (!holder)
+        return result;
+    LibRaw &raw = *holder;
     if (!open_file(raw, path, stream, result))
         return result;
     int err = 0;
