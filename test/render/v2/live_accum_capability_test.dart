@@ -306,6 +306,46 @@ void main() {
     }
   });
 
+  test('压力控制流量、开头满压力、后来变轻：已经画过的地方也换成带累积的算法', () async {
+    // 流量处处是 1 时一笔的覆盖率就是 fMax，有一处小于 1 就是 min(fMax, 累积)：很大的硬边笔尖边上最淡的几级，两种不一样
+    const radius = 1200.0;
+    final raster = StrokeRasterizer(shaders);
+    final frame = RasterFrame.covering(_w.toDouble(), _h.toDouble(), _w, _h);
+    // 笔的下沿斜着穿过画布（取到边上的各种相位），笔尖一路往右走远
+    final stroke = Stroke(
+      id: const NodeId('s_live'),
+      mode: StrokeMode.paint,
+      radius: radius,
+      hardness: 1,
+      pressure: const PressureMapping(flow: true),
+      points: StrokePoints.fromVecs(
+        [for (var i = 0; i < 160; i++) Vec2(200 + 40.0 * i, 148 - radius + 0.4 * i)],
+        pressure01: [for (var i = 0; i < 160; i++) i < 100 ? 1.0 : 0.5],
+      ),
+    );
+    final base = await raster.rasterize(frame, const []);
+    final live = LiveCoverage(raster, frame, base);
+    try {
+      for (var have = 2; have <= 160; have += 2) {
+        await live.update(_prefix(stroke, have));
+        if (have % 20 != 0) continue;
+        final scratch = await raster.rasterize(frame, [_prefix(stroke, have)]);
+        final a = await _pixels(live.live), b = await _pixels(scratch);
+        scratch.dispose();
+        var diff = 0, most = 0;
+        for (var i = 3; i < a.length; i += 4) {
+          final d = (a[i] - b[i]).abs();
+          if (d > 0) diff++;
+          most = math.max(most, d);
+        }
+        expect(diff, 0, reason: '前 $have 个点：有 $diff 个像素不同，最多差 $most 级');
+      }
+    } finally {
+      live.dispose();
+      base.dispose();
+    }
+  });
+
   for (final cs in _cases) {
     test('每帧只重画脏矩形 ≡ 从头画：${cs.name}', () async {
       final raster = StrokeRasterizer(shaders);

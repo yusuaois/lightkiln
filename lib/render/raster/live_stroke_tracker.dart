@@ -18,7 +18,9 @@ import 'stroke_rasterizer.dart';
 /// `StrokeRasterizer.rasterize` 的 `base` + `region`——一笔对画布是一次 srcOver，不能在上一帧的结果上再叠）。
 /// 这一块之外的像素与上一帧逐位相同。
 ///
-/// 笔的参数（半径、硬度、流量、不透明度、模式、压力映射）中途变了时整笔都要重画（上一帧和这一帧的整笔外包之并）
+/// 笔的参数（半径、硬度、流量、不透明度、模式、压力映射）中途变了时整笔都要重画（上一帧和这一帧的整笔外包之并）。
+/// 压力控制流量的一笔，第一次有流量小于 1 的点时也是：整笔的覆盖率从 fMax 换成 min(fMax, 累积)
+/// （[StrokePolyline.needsAccum]），定下来的块也跟着变
 final class LiveStrokeTracker {
   LiveStrokeTracker(this.frame);
 
@@ -96,8 +98,11 @@ final class LiveStrokeTracker {
 
   _Step _step(Stroke stroke, {required bool all}) {
     final prev = _prev, prevStroke = _prevStroke;
-    final whole = all || (prevStroke != null && !_sameParams(prevStroke, stroke));
     final line = _draws(stroke) ? StrokePolyline.of(stroke, frame) : null;
+    final whole =
+        all ||
+        (prevStroke != null && !_sameParams(prevStroke, stroke)) ||
+        (prev != null && line != null && prev.needsAccum != line.needsAccum);
     ui.Rect? d;
     if (whole || line == null || prev == null) {
       if (prev != null) d = prev.boundsOf(0, prev.length, kStrokeAaPx);
