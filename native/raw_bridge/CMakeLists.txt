@@ -145,7 +145,9 @@ endif()
 # ============================================================================
 add_library(e4pix_raw SHARED
     src/e4pix_raw.cpp
+    src/file_io.cpp
     src/hdr_merge.cpp
+    src/wide_dng.cpp
 )
 
 target_include_directories(e4pix_raw PUBLIC
@@ -209,4 +211,7 @@ if(E4PIX_RAW_TESTS)
 
     e4pix_raw_test(hdr_merge_test src/hdr_merge.cpp)
     target_link_libraries(hdr_merge_test PRIVATE Threads::Threads)
+
+    e4pix_raw_test(wide_dng_test src/wide_dng.cpp src/file_io.cpp)
+    target_link_libraries(wide_dng_test PRIVATE e4pix_deflate Threads::Threads)
 endif()
