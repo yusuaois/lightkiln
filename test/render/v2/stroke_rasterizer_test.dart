@@ -6,6 +6,7 @@
 // ③ 阶段 6 子步骤 b：不用高级混合和 saveLayer。一笔一次 draw（最多 8 块），更长的笔画分成几次
 //    笔画按空间分成区域、每个区域一次 draw，分不开的小区域用 8 位的中间图接力：每次 draw 几块
 //    （区域怎么分）、中途要不要先把画布栅格化，结果都逐字节相同。
+// ④ 涂抹中的一笔接着折好的图画（`StrokeFold`）：与从第一块画起逐字节相同，中间 pass 不随这一笔变长而涨。
 
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -18,6 +19,8 @@ import 'package:e4pix/core/geometry/raster_frame.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
+import 'package:e4pix/render/raster/live_stroke_tracker.dart';
+import 'package:e4pix/render/raster/stroke_fold.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 
 import '../../helpers/render_helpers.dart';
@@ -446,6 +449,219 @@ void main() {
       // ignore: avoid_print
       print('多次 draw 对 Dart 参考：最大误差 ${(maxErr * 255).toStringAsFixed(2)}/255');
       expect(maxErr, lessThanOrEqualTo(4 / 255), reason: '${maxErr * 255}/255');
+    });
+  });
+
+  group('④ 涂抹中的一笔：接着折好的图画', () {
+    tearDown(() {
+      StrokeRasterizer.debugChunksPerDraw = null;
+      StrokeRasterizer.debugTempBudgetBytes = null;
+      StrokeFold.debugBudgetBytes = null;
+      debugUseSyncRaster = null;
+    });
+
+    // 画布跨着格子线（1024），来回涂的一块骑在四格的交点上
+    const frame = RasterFrame(ui.Rect.fromLTWH(0, 0, 1300, 1200), 1300, 1200);
+    const canvas = ui.Rect.fromLTWH(0, 0, 1300, 1200);
+    const box = ui.Rect.fromLTWH(930, 960, 190, 130);
+
+    /// 在 [b] 里来回涂的一笔；[pressure01] 按点的序号给压力
+    Stroke scrub(
+      int seed,
+      int n, {
+      ui.Rect b = box,
+      double step = 6,
+      double radius = 14,
+      double hardness = 0.6,
+      double flow = 1,
+      double opacity = 1,
+      StrokeMode mode = StrokeMode.paint,
+      PressureMapping pressure = PressureMapping.none,
+      double Function(int i)? pressure01,
+    }) {
+      final r = math.Random(seed);
+      var x = b.center.dx, y = b.center.dy, th = r.nextDouble() * 6.28;
+      final pts = <Vec2>[];
+      for (var i = 0; i < n; i++) {
+        pts.add(Vec2(x, y));
+        th += (r.nextDouble() - 0.5) * 0.8;
+        final s = step * (0.3 + 1.4 * r.nextDouble());
+        x += math.cos(th) * s;
+        y += math.sin(th) * s;
+        if (x < b.left || x > b.right) th = math.pi - th;
+        if (y < b.top || y > b.bottom) th = -th;
+        x = x.clamp(b.left, b.right);
+        y = y.clamp(b.top, b.bottom);
+      }
+      return Stroke(
+        id: const NodeId('s_live'),
+        mode: mode,
+        radius: radius,
+        hardness: hardness,
+        flow: flow,
+        opacity: opacity,
+        pressure: pressure,
+        points: StrokePoints.fromVecs(
+          pts,
+          pressure01: [for (var i = 0; i < n; i++) pressure01?.call(i) ?? r.nextDouble()],
+        ),
+      );
+    }
+
+    Stroke prefix(Stroke s, int n) => s.copyWith(
+      points: StrokePoints(
+        xy: Float32List.sublistView(s.points.xy, 0, 2 * n),
+        pressure: Uint8List.sublistView(s.points.pressure, 0, n),
+        dt: Uint16List.sublistView(s.points.dt, 0, n),
+      ),
+    );
+
+    // 已提交的一笔垫在下面：擦除的那几种才看得出来
+    final under = stroke(
+      [const Vec2(900, 940), const Vec2(1150, 1000), const Vec2(900, 1060), const Vec2(1150, 1110)],
+      radius: 60,
+      hardness: 0.3,
+      opacity: 0.8,
+      id: 's_under',
+    );
+
+    Future<Uint8List> bytes(ui.Image img) async {
+      final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      img.dispose();
+      return bd!.buffer.asUint8List();
+    }
+
+    /// 在 [region] 里画 [s]：带 [fold] 的 ≡ 不带的，逐字节。返回带着画时用了几个中间 pass、画了几次
+    Future<({int mid, int draws})> same(StrokeFold fold, Stroke s, ui.Rect region, String reason) async {
+      final got = await raster.rasterize(frame, [under, s], region: region, fold: fold);
+      final used = (mid: raster.debugLastIntermediatePasses, draws: raster.debugLastDraws);
+      final a = await bytes(got), b = await bytes(await raster.rasterize(frame, [under, s], region: region));
+      var diff = 0;
+      for (var i = 0; i < a.length; i++) {
+        if (a[i] != b[i]) diff++;
+      }
+      expect(diff, 0, reason: '$reason，$region：有 $diff 个字节不同');
+      return used;
+    }
+
+    final kinds = <String, Stroke Function()>{
+      '流量 1': () => scrub(1, 700),
+      '流量 0.1、软边': () => scrub(2, 700, flow: 0.1, hardness: 0.2, radius: 18),
+      '压力控制大小和流量、擦除、不透明度 0.7': () => scrub(
+        3, 600, //
+        radius: 20, flow: 0.6, opacity: 0.7, mode: StrokeMode.erase,
+        pressure: const PressureMapping(size: true, flow: true, minSize: 0.2),
+      ),
+      '细线': () => scrub(4, 600, radius: 0.4, flow: 0.5, step: 4, b: const ui.Rect.fromLTWH(1000, 1005, 50, 40)),
+      '开头满压力、后来变轻': () => scrub(
+        5, 700, //
+        radius: 16, pressure: const PressureMapping(flow: true), pressure01: (i) => i < 420 ? 1 : 0.3,
+      ),
+    };
+
+    for (final e in kinds.entries) {
+      test('${e.key}：随机的前缀、随机的区域，每一次 ≡ 从第一块画起', () async {
+        final full = e.value();
+        final n = full.points.length;
+        for (final (perDraw, sync, keep) in <(int, bool, int?)>[
+          (8, true, null), (8, false, null), (3, true, null), (3, false, 300000), (1, true, null), (8, true, 1), //
+        ]) {
+          StrokeRasterizer.debugChunksPerDraw = perDraw;
+          debugUseSyncRaster = sync;
+          StrokeFold.debugBudgetBytes = keep;
+          final r = math.Random(perDraw * 10 + (sync ? 1 : 0));
+          final tracker = LiveStrokeTracker(frame);
+          final fold = StrokeFold(frame, canvas, tracker: tracker);
+          final name = '${e.key}，每次 $perDraw 块、sync $sync、上限 $keep';
+          try {
+            var have = 0, passes = 0;
+            while (have < n) {
+              have = math.min(n, have + 1 + r.nextInt(30));
+              final s = prefix(full, have);
+              final d = tracker.advance(s)!.intersect(canvas);
+              passes += (await same(fold, s, d, '$name，前 $have 个点')).mid;
+              if (r.nextInt(5) == 0) {
+                // 同一个前缀换一块地方画（视口里另一个目标），也可以是一笔没有碰到的地方
+                final at = ui.Rect.fromLTWH(
+                  880 + r.nextInt(150).toDouble(), 900 + r.nextInt(120).toDouble(), //
+                  40 + r.nextInt(180).toDouble(), 40 + r.nextInt(140).toDouble(),
+                );
+                passes += (await same(fold, s, at, '$name，前 $have 个点，另一块')).mid;
+              }
+            }
+            expect(passes, greaterThan(0), reason: '$name：没有折过');
+            if (keep == 1) expect(fold.bytes, 0, reason: name);
+            if (keep != null) expect(fold.bytes, lessThanOrEqualTo(keep), reason: name);
+          } finally {
+            fold.dispose();
+          }
+          expect(fold.debugImages, 0);
+        }
+      }, timeout: const Timeout(Duration(minutes: 10)));
+    }
+
+    test('换了参数、折过的点变了、折线变短、一格被丢掉：留着的不再用，结果照样相同', () async {
+      final fold = StrokeFold(frame, canvas);
+      addTearDown(fold.dispose);
+      final a = scrub(11, 700, flow: 0.5);
+      Future<void> at(Stroke s, String reason) => same(fold, s, box.inflate(30), reason);
+      await at(prefix(a, 600), '600 个点');
+      expect(fold.debugImages, greaterThan(0));
+      await at(prefix(a, 640), '接着画');
+      final others = <String, Stroke>{
+        '半径': prefix(a, 660).copyWith(radius: 19),
+        '硬度': prefix(a, 660).copyWith(radius: 19, hardness: 0.1),
+        '流量': prefix(a, 660).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
+        '变短': prefix(a, 80).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
+        '又变长': prefix(a, 700).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
+        '点数一样、点不同': scrub(12, 700).copyWith(radius: 19, hardness: 0.1, flow: 0.2),
+      };
+      for (final e in others.entries) {
+        await at(e.value, e.key);
+      }
+      fold.clear();
+      await at(others.values.last, '全部丢掉之后');
+      // 伸到留的范围外面的区域：当没有给
+      final small = StrokeFold(frame, box);
+      addTearDown(small.dispose);
+      await same(small, a, box.inflate(30), '范围包不住');
+      expect(small.debugImages, 0);
+    });
+
+    test('折线变短，正好在折过的最后一块的末点结束：那个点成了终点，留着的不再用', () async {
+      StrokeRasterizer.debugChunksPerDraw = 1;
+      final fold = StrokeFold(frame, canvas);
+      addTearDown(fold.dispose);
+      // 一路往右、不回头：末点上只有它自己那一块
+      final s = Stroke(
+        id: const NodeId('s_live'),
+        mode: StrokeMode.paint,
+        radius: 14,
+        hardness: 0.6,
+        flow: 0.1,
+        points: StrokePoints.fromVecs([for (var i = 0; i < 300; i++) Vec2(700 + 1.8 * i, 800)]),
+      );
+      const region = ui.Rect.fromLTWH(680, 770, 600, 60);
+      final head = LiveStrokeTracker.finalChunks(300) * (kStrokeChunkPoints - 1) + 1;
+      for (final n in [head, head + 1]) {
+        await same(fold, s, region, '300 个点');
+        expect(fold.debugImages, greaterThan(0));
+        await same(fold, prefix(s, n), region, '变短到 $n 个点');
+      }
+    });
+
+    test('250 个点以内：不折，draw 数、中间 pass 数与不带时一样', () async {
+      final fold = StrokeFold(frame, canvas);
+      addTearDown(fold.dispose);
+      final s = scrub(13, 249, flow: 0.5);
+      for (var n = 1; n <= 249; n += 8) {
+        final p = prefix(s, n), region = box.inflate(30);
+        (await raster.rasterize(frame, [under, p], region: region)).dispose();
+        final want = (mid: raster.debugLastIntermediatePasses, draws: raster.debugLastDraws);
+        expect(await same(fold, p, region, '前 $n 个点'), want, reason: '前 $n 个点');
+        expect(want.mid, 0);
+        expect(fold.debugImages, 0);
+      }
     });
   });
 }

@@ -43,7 +43,8 @@ final class LiveStrokeTracker {
 
   static bool _draws(Stroke s) => !s.points.isEmpty && s.opacity > 0 && s.flow > 0;
 
-  static bool _sameParams(Stroke a, Stroke b) =>
+  /// 两笔除了点之外（决定像素的参数）都相同
+  static bool sameParams(Stroke a, Stroke b) =>
       a.mode == b.mode &&
       a.radius == b.radius &&
       a.hardness == b.hardness &&
@@ -74,6 +75,9 @@ final class LiveStrokeTracker {
     return p == null ? null : _aligned(p.boundsOf(0, p.length, kStrokeAaPx));
   }
 
+  /// [stroke] 正好是上一帧的那一笔时，它在 [frame] 上的折线
+  StrokePolyline? lineOf(Stroke stroke) => identical(_prevStroke, stroke) ? _prev : null;
+
   /// 最近一次 [peek] 算好的一步；[advance] 用掉它，状态往前走之后作废
   _Step? _asked;
 
@@ -101,7 +105,7 @@ final class LiveStrokeTracker {
     final line = _draws(stroke) ? StrokePolyline.of(stroke, frame) : null;
     final whole =
         all ||
-        (prevStroke != null && !_sameParams(prevStroke, stroke)) ||
+        (prevStroke != null && !sameParams(prevStroke, stroke)) ||
         (prev != null && line != null && prev.needsAccum != line.needsAccum);
     ui.Rect? d;
     if (whole || line == null || prev == null) {

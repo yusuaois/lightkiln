@@ -46,6 +46,7 @@ import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
+import 'package:e4pix/render/raster/stroke_fold.dart';
 import 'package:e4pix/retouch/retouch_runtime.dart' show healHaloForRadius;
 
 import '../../helpers/doc_v2_samples.dart';
@@ -139,6 +140,19 @@ Stroke _walk(
     points: StrokePoints.fromVecs(pts, pressure01: pr),
   );
 }
+
+/// 在画面中间的一小块（或者 [within]）里来回涂的一笔，1500 个点：同一处叠着几十块
+Stroke _scrub(int seed, {double radius = 14, ui.Rect? within}) => _walk(
+  seed,
+  const Vec2(kW / 2, kH / 2),
+  points: 1500,
+  step: 7,
+  radius: radius,
+  hardness: 0.6,
+  flow: 0.4,
+  pressure: const PressureMapping(size: true, flow: true, minSize: 0.3),
+  within: within ?? const ui.Rect.fromLTWH(kW / 2 - 60, kH / 2 - 45, 120, 90),
+);
 
 /// 把一笔追加到局部调整 [local] 的画笔组件 [comp]（与 `LocalAdjustmentActions.addStroke` 同一种改法）
 LiveStrokeApply _into([NodeId local = _local, NodeId comp = _comp]) =>
@@ -234,6 +248,7 @@ void main() {
     LiveSession.debugCellEdge = null;
     LiveSession.debugTipMargin = null;
     LiveSession.debugWaitForCoverage = false;
+    StrokeFold.debugCellEdge = null;
   });
 
   TileCache newCache() => TileCache(budgetBytes: 512 << 20, availableMemory: () => null);
@@ -840,6 +855,89 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 20)));
   });
 
+  group('来回涂 1500 个点：接着折好的部分画，途中 ≡ 冷渲染，松手后命中、≡ 冷渲染', () {
+    for (final (name, lod, whole, edge) in [
+      ('L0，tile', 0, false, null), ('L0，tile，折好的图格子 64', 0, false, 64.0), ('L2，只有基层', 2, true, null), //
+    ]) {
+      test(name, () async {
+        StrokeFold.debugCellEdge = edge;
+        var kept = 0;
+        await scenario(
+          '来回涂 $name',
+          base: docs['locals']!,
+          stroke: _scrub(31),
+          lod: lod,
+          whole: whole,
+          checkEvery: 50,
+          onFrame: (_, s) async => kept = math.max(kept, s.debugFoldImages),
+        );
+        expect(kept, greaterThan(edge == null ? 0 : 1), reason: '$name：没有折过');
+      }, timeout: const Timeout(Duration(minutes: 20)));
+    }
+
+    test('手头的已提交覆盖率是笔尖周围的一块，途中换了几块，L0，tile', () async {
+      LiveSession.debugTipMargin = 8;
+      var kept = 0;
+      var blocks = 0;
+      await scenario(
+        '来回涂，换已提交的块',
+        base: docs['locals']!,
+        stroke: _scrub(32, within: ui.Rect.fromLTWH(cx - 150, cy - 60, 300, 120)),
+        lod: 0,
+        checkEvery: 50,
+        dropCoverage: true,
+        onFrame: (_, s) async {
+          kept = math.max(kept, s.debugFoldImages);
+          blocks = s.debugTipBlocks;
+        },
+      );
+      expect(kept, greaterThan(0));
+      expect(blocks, greaterThan(1), reason: '没有换过块');
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('途中换视口：另开的会话第一帧就补上已经画的 750 个点，结果仍 ≡ 冷渲染', () async {
+      final base = withLocals('crop');
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final stroke = _scrub(33);
+      var have = 0;
+      try {
+        for (final (lod, until) in [(0, 750), (1, 1500)]) {
+          final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+          final tiles = await tilesOf(ex, base, lod, layer.tiles);
+          final rects = [for (final id in layer.tiles) layer.rectOf(id)];
+          final screen = _Screen({for (final id in layer.tiles) layer.rectOf(id): tiles[id]!.image});
+          final session = await ex.beginLive(req(base, lod), apply: _into(), targets: [
+            for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+          ]);
+          try {
+            var frame = 0;
+            while (have < until) {
+              have += 3;
+              screen.show(await session.update(_prefix(stroke, have)));
+              if (frame++ % 60 != 0 && have != until) continue;
+              expectSame(
+                await screen.pixels(),
+                await cold(_into()(base, _prefix(stroke, have)), lod, rects),
+                'L$lod，前 $have 个点',
+              );
+            }
+            expect(session.debugFoldImages, greaterThan(0));
+            if (until < 1500) continue;
+            final promo = await session.commit(_committed(stroke));
+            await promo.coverageStored;
+            promo.dispose();
+          } finally {
+            session.cancel();
+            screen.dispose();
+          }
+        }
+      } finally {
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+  });
+
   group('渲染图的结构因为这一笔而变', () {
     /// 局部调整已经调了效果、画笔组件还是空的：第一笔让它进渲染图（调色的抖动也跟着变）
     EditDocument emptyBrush({Map<String, double> params = const {'exposure': 0.7}}) => docs['develop']!.copyWith(
@@ -919,6 +1017,7 @@ void main() {
       void Function(LiveSession s)? afterCommit,
       bool dropCoverage = false,
       Future<void> Function(int frame, LiveSession s)? onFrame,
+      int checkEvery = 8,
     }) async {
       final cache = newCache();
       final ex = DocRenderExecutor(shaders, cache: cache);
@@ -941,7 +1040,7 @@ void main() {
           have = math.min(n, have + 1 + r.nextInt(5));
           screen.show(await session.update(_prefix(stroke, have)));
           await onFrame?.call(frame + 1, session);
-          if (++frame % 8 == 0 || have == n) {
+          if (++frame % checkEvery == 0 || have == n) {
             expectSame(
               await screen.pixels(),
               await cold(_into()(base, _prefix(stroke, have)), lod, [layer], mask: _local),
@@ -1010,6 +1109,20 @@ void main() {
           expect(s.debugTipBlocks, greaterThanOrEqualTo(2));
         },
       );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('来回涂 1500 个点，L1：接着折好的部分画，每帧 ≡ 冷渲染的蒙版，晋升之后命中', () async {
+      StrokeFold.debugCellEdge = 64;
+      var kept = 0;
+      await maskScenario(
+        '蒙版来回涂 L1',
+        withLocals('crop'),
+        _scrub(34),
+        1,
+        checkEvery: 50,
+        onFrame: (_, s) async => kept = math.max(kept, s.debugFoldImages),
+      );
+      expect(kept, greaterThan(1));
     }, timeout: const Timeout(Duration(minutes: 20)));
 
     test('带相减的画笔和相交的明亮度范围（蒙版读调色之后的图），L1', () async {
@@ -2337,6 +2450,7 @@ void main() {
     ///   并图录制时就报出来、那一次 `update` 抛：也算查到了；
     /// - `inner`：涂抹的最后一帧里画出补丁的一个中间 pass 失败（补丁之前的那一个），之后松手。用它画出来的补丁自己
     ///   并不失败；
+    /// - `fold`：涂抹的最后一帧里折「已经定下来的块」的那个 pass 失败，之后松手。它的结果留到之后的帧；
     /// - `settle`：涂抹中定底图的那一次留下来的图失败——那一帧不等（只排一次核对），核对做完之后的 `update` 抛
     ///   （用例等到它抛为止，不拿别的读回当作「核对做完了」）；
     /// - `commit`：松手时做出来的图失败——tile：这个组件在输出空间的覆盖率；[whole]（目标是整层的一张、按格子定）：
@@ -2358,7 +2472,11 @@ void main() {
           ? [LiveTarget(layer.bounds, image: wholeImage)]
           : [for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key)];
       final rects = [for (final t in targets()) t.rect];
-      final stroke = _walk(31, Vec2(cx - 100, cy - 40), points: 12, radius: 8, within: ui.Rect.fromLTWH(cx - 130, cy - 70, 60, 60));
+      // `fold`：270 个点是 9 块，前 8 块定下来了：一次 draw 装不下，当场折
+      final stroke = _walk(
+        31, Vec2(cx - 100, cy - 40), //
+        points: failIn == 'fold' ? 270 : 12, radius: 8, within: ui.Rect.fromLTWH(cx - 130, cy - 70, 60, 60),
+      );
       final committed = _into()(base, _committed(stroke));
       // 先开一次、画完、放弃：进程里共用的东西、缓存里这一笔要用的检查点（笔尖周围的覆盖率）都在了
       final warm = await ex.beginLive(req(base, 1), apply: _into(), targets: targets());
@@ -2387,9 +2505,15 @@ void main() {
         expect(seen[patchAt], isNot(size), reason: '$name：$seen');
       }
       var armed = false, failed = 0, nth = 0;
+      var folds = 0;
       final blockers = <ui.Image>[];
       debugFailDeferredPass = (w, h) {
         if (!armed) return false;
+        if (failIn == 'fold') {
+          if (failed > 0 || StrokeFold.debugFolds == folds) return false;
+          failed++;
+          return true;
+        }
         if (patchAt != null ? nth++ != patchAt : (w, h) != size) return false;
         failed++;
         // 补丁的栅格化任务排到一个慢的任务后面：并图录制的时候它还没有执行
@@ -2402,8 +2526,9 @@ void main() {
         final overlays = <LiveOverlay?>[];
         Object? updateError, commitError;
         overlays.add(await session.update(_prefix(stroke, 4)));
-        if (failIn == 'frame' || failIn == 'patch' || failIn == 'inner') {
+        if (failIn == 'frame' || failIn == 'patch' || failIn == 'inner' || failIn == 'fold') {
           overlays.add(await session.update(_prefix(stroke, 8)));
+          folds = StrokeFold.debugFolds;
           armed = true;
           try {
             overlays.add(await session.update(stroke));
@@ -2503,6 +2628,8 @@ void main() {
       test('$path：最后一帧并出来的 tile 失败 → commit 抛，缓存里没有它', () => run(sync, 'frame'),
           timeout: const Timeout(Duration(minutes: 20)));
       test('$path：最后一帧的补丁失败（并进了目标的图，那张图自己没有失败）→ commit 抛，缓存里没有它', () => run(sync, 'patch'),
+          timeout: const Timeout(Duration(minutes: 20)));
+      test('$path：最后一帧里折「已经定下来的块」的那个 pass 失败 → 抛出来，缓存里没有它', () => run(sync, 'fold'),
           timeout: const Timeout(Duration(minutes: 20)));
       test('$path：最后一帧里画出补丁的一个中间 pass 失败（补丁自己没有失败）→ commit 抛，缓存里没有它', () => run(sync, 'inner'),
           timeout: const Timeout(Duration(minutes: 20)));

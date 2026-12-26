@@ -599,6 +599,14 @@ final class LiveSession {
 
   final LiveStrokeTracker _tracker;
 
+  /// 这一笔（局部画笔）已经定下来的那些块折好的结果（[_liveCoverage]）。只有这一笔自己，和已提交的覆盖率无关：
+  /// [_baseCov] 换了一块时不用动它
+  StrokeFold? _fold;
+
+  /// 测试：折好的部分现在留着几张图
+  @visibleForTesting
+  int get debugFoldImages => _fold?.debugImages ?? 0;
+
   /// 还没有定进底图的补丁，和这些帧里这个组件在输出空间的覆盖率（各盖住补丁外扩 halo 的矩形）
   final _patches = <_LivePatch>[];
   final _covPatches = <_LivePatch>[];
@@ -1697,6 +1705,9 @@ final class LiveSession {
     }
   }
 
+  /// [_fold] 的范围在各个目标读的那一块外面多留这么多像素：补丁读的区域按它自己算，可以多出一两个像素
+  static const int _kFoldMargin = 16;
+
   /// 这一笔所在的组件在输出层的矩形 [r] 上的覆盖率：[r] 要读的那一块规范层上「已提交的覆盖率 + [stroke]」，
   /// warp 到输出空间
   Future<ui.Image> _liveCoverage(TileRect r, Stroke stroke) async {
@@ -1710,9 +1721,15 @@ final class LiveSession {
     if (comp != null && comp.strokes.isNotEmpty && (base == null || !base.valid.contains(abs))) {
       base = await _committedCoverageFor(abs);
     }
+    final fold = _fold ??= StrokeFold(
+      run.canonFrame,
+      (_covRegion ?? cb).inflate(_kFoldMargin).toRect(),
+      tracker: _tracker,
+    );
     final cov = await _ex._raster.rasterize(
       run.canonFrame,
       [...?base?.tail, stroke],
+      fold: fold,
       base: base?.image,
       baseOrigin: base == null ? null : ui.Offset(base.rect.left.toDouble(), base.rect.top.toDouble()),
       region: abs.toRect(),
@@ -2731,6 +2748,8 @@ final class LiveSession {
     _unverified.clear();
     _baseCov?.image.dispose();
     _baseCov = null;
+    _fold?.dispose();
+    _fold = null;
     _retouch?.dispose();
     _live.run.liveSnapshot = null;
     _live.run.disposeAll();

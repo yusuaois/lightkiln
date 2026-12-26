@@ -26,6 +26,7 @@ import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
+import 'package:e4pix/render/raster/stroke_fold.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
@@ -277,7 +278,7 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
-  group('② update 停在 _settle 的另存上时 cancel', () {
+  group('② update 停在 _settle 的另存上、折的 pass 上时 cancel', () {
     // 大一些：另存的读回要有可见的长度（整层 1.5 MP，按 512 的格子 3 × 2 格）
     const w = 1536, h = 1024;
     late ui.Image image;
@@ -379,6 +380,71 @@ void main() {
         cache.clear();
       }
     }
+
+    test('停在折「已经定下来的块」的那个 pass 上时 cancel', () async {
+      final base = docs['locals']!;
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final rq = DocRenderRequest(
+        document: base,
+        purpose: DocPurpose.viewport,
+        source: CanonicalSource(image, sourceOf(w, h)),
+        outputLod: 0,
+      );
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final shown = await ex.render(rq);
+      List<LiveTarget> targets() => [LiveTarget(layer.bounds, image: shown.image, key: shown.contentKey)];
+      LiveSession.debugWaitForCoverage = true;
+      final stroke = walkStroke(
+        19,
+        const Vec2(w / 2, h / 2),
+        points: 700,
+        within: const ui.Rect.fromLTWH(w / 2 - 120, h / 2 - 90, 240, 180),
+        step: 8,
+        radius: 18,
+      );
+      final first = await ex.beginLive(rq, apply: apply, targets: targets());
+      (await first.update(strokePrefix(stroke, 700)))?.dispose();
+      first.cancel();
+      var inside = 0;
+      final live = LiveImages(traces: true);
+      try {
+        for (final turns in [0, 0, 1, 1, 2, 3, 5, 8]) {
+          final session = await ex.beginLive(rq, apply: apply, targets: targets());
+          (await session.update(strokePrefix(stroke, 200)))?.dispose();
+          // 一次来了很多点：一次 draw 装不下，当场折
+          final folds = StrokeFold.debugFolds;
+          var done = false;
+          Object? error;
+          final busy = session
+              .update(stroke)
+              .then<void>((o) => o?.dispose(), onError: (Object e) => error = e)
+              .whenComplete(() => done = true);
+          for (var i = 0; !done && StrokeFold.debugFolds == folds && i < 5000; i++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          for (var i = 0; i < turns && !done; i++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          expect(StrokeFold.debugFolds, greaterThan(folds));
+          if (!done) inside++;
+          session.cancel();
+          await busy;
+          expect(error, isNull, reason: '+$turns 轮后 cancel');
+        }
+        cache.clear();
+        await live.settle();
+        // ignore: avoid_print
+        print('[live_cancel] 停在折的 pass 里 $inside / 8 次（另存是真的等待：$_detachWaits）');
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+        if (_detachWaits) expect(inside, greaterThan(0), reason: '没有一次停在折的 pass 里：这条用例没有测到东西');
+        expect(live.count, 0, reason: '还有 ${live.count} 个图句柄没有释放\n${live.describe(frames: 12)}');
+      } finally {
+        live.stop();
+        shown.dispose();
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('整层的目标（按格子定）', () async {
       await run(whole: true, extraTurns: [0, 0, 1, 1, 2, 3, 5, 8]);

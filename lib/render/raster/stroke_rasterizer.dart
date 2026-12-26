@@ -10,6 +10,7 @@ import '../graph/gpu_pacer.dart';
 import '../graph/intermediate_format.dart';
 import '../graph/shader_registry.dart';
 import '../graph/v2/named_uniforms.dart';
+import 'stroke_fold.dart';
 
 /// 一块最多的点数（`dab_coverage.frag` 的 CHUNK_PTS）
 const kStrokeChunkPoints = 32;
@@ -142,6 +143,8 @@ final class StrokePolyline {
 /// - 更长的笔画：把外包按空间对半分成互不重叠的区域（[planRegions]），每个区域一次 draw，只带与
 ///   它相交的那几块（别的块在这个区域里的贡献恰好是 0）；每个像素只合成一次。一条不回头的长笔画
 ///   这样分完就没有哪个区域超过 [kStrokeChunksPerDraw] 块；
+/// - 涂抹中的一笔（`rasterize` 的 `fold`）：已经定下来的块折好的结果逐帧留着（[StrokeFold]），每一帧从它接着画，
+///   中间 pass 的个数不随这一笔变长而涨（[_drawFolded]）；
 /// - 分不开的区域（笔尖比区域还大，或者在一小块地方来回涂）：这个区域里按 8 块一组接力，前面的组
 ///   各是一个中间 pass（区域那么大的 8 位图，最大 [kStrokeMaxChainRegion]²，存着到目前为止的 fMax
 ///   和累积），最后一组读它、画进覆盖率画布。中间 pass 不单独等（`rasterizePass` 的 `deferred`）。
@@ -230,6 +233,9 @@ final class StrokeRasterizer {
   /// [deferred]：最后那个画布的 pass 不等它提交完（`rasterizePass` 的 `deferred`；实时会话每帧的 pass）。调用方保证
   /// 后面有人用到这张图；这时中间 pass 栅化失败不在这里报
   ///
+  /// [fold]：[strokes] 的最后一笔是涂抹中的一笔，它已经定下来的块折好的结果在这里面（同一个 [frame]），这一次接着用、
+  /// 接着折。结果与不给时逐位相同。[region] 伸到它的 `clip` 外面时当没有给
+  ///
   /// [checkpoint]：每次中途把画布栅格化之后调用并等它（按帧限量把一张画布切成了几段时，段与段之间）。调用方在
   /// 这里让路、取消（抛异常：中间结果都已释放）
   Future<ui.Image> rasterize(
@@ -238,6 +244,7 @@ final class StrokeRasterizer {
     ui.Image? base,
     ui.Offset? baseOrigin,
     ui.Rect? region,
+    StrokeFold? fold,
     Future<void> Function()? checkpoint,
     bool deferred = false,
   }) async {
@@ -271,19 +278,23 @@ final class StrokeRasterizer {
 
     // 每一笔在这个 frame 上的折线和外包（整像素）；碰不到画布的不要
     final prepared = <_PreparedStroke>[];
+    if (fold != null && fold.clip.expandToInclude(canvasRect) != fold.clip) fold = null;
+    assert(fold == null || fold.frame == frame);
+    final live = fold == null ? null : strokes.last;
     for (final s in strokes) {
       if (s.points.isEmpty || s.opacity <= 0 || s.flow <= 0) continue;
-      final line = StrokePolyline.of(s, frame);
+      final line = identical(s, live) ? fold!.begin(s) : StrokePolyline.of(s, frame);
       final bounds = _pixelAligned(line.boundsOf(0, line.length, kStrokeAaPx));
       final rect = bounds.intersect(canvasRect);
       if (rect.isEmpty || rect.width <= 0 || rect.height <= 0) continue;
       prepared.add((stroke: s, line: line, bounds: bounds));
     }
-    final cells = _cellsFor(prepared, canvasRect);
+    if (prepared.isEmpty || !identical(prepared.last.stroke, live)) fold = null;
+    final cells = fold != null ? null : _cellsFor(prepared, canvasRect);
     final result = cells == null
         ? await _rasterizeCanvas(
             prepared, canvasRect, //
-            base: base, baseOrigin: baseAt, checkpoint: checkpoint, deferred: deferred,
+            base: base, baseOrigin: baseAt, fold: fold, checkpoint: checkpoint, deferred: deferred,
           )
         : await _rasterizeCells(prepared, canvasRect, cells, base: base, baseOrigin: baseAt, checkpoint: checkpoint);
     trace?.call(
@@ -381,12 +392,13 @@ final class StrokeRasterizer {
   }
 
   /// 把 [strokes]（按顺序）画进 frame 的像素网格上的矩形 [canvasRect]，结果是它那么大的图。[base]：前面那些笔画的
-  /// 结果，它的左上角在 [baseOrigin]（可以比 [canvasRect] 大：只用到落在里面的那一块）
+  /// 结果，它的左上角在 [baseOrigin]（可以比 [canvasRect] 大：只用到落在里面的那一块）。[fold] 是最后一笔的
   Future<ui.Image> _rasterizeCanvas(
     List<_PreparedStroke> strokes,
     ui.Rect canvasRect, {
     ui.Image? base,
     required ui.Offset baseOrigin,
+    StrokeFold? fold,
     Future<void> Function()? checkpoint,
     bool deferred = false,
   }) async {
@@ -413,13 +425,15 @@ final class StrokeRasterizer {
     // 还没检查、没释放的图：中间图（deferred，画布这个 pass 等完之后检查）、上一次中途栅格化的
     // 画布。画布栅格化之后释放
     final temps = _Temps();
+    final live = fold == null ? null : strokes.last.stroke;
     try {
       for (final p in strokes) {
         final s = p.stroke;
         final rect = p.bounds.intersect(canvasRect);
         if (rect.isEmpty || rect.width <= 0 || rect.height <= 0) continue;
-        final chunks = _StrokeChunk.of(p.line, rect);
-        if (chunks.isEmpty) continue;
+        final folding = identical(s, live) ? fold : null;
+        final chunks = folding != null ? const <_StrokeChunk>[] : _StrokeChunk.of(p.line, rect);
+        if (folding == null && chunks.isEmpty) continue;
         final accum = p.line.needsAccum;
         final paint = ui.Paint()
           ..blendMode = s.mode == StrokeMode.erase ? ui.BlendMode.dstOut : ui.BlendMode.srcOver;
@@ -465,7 +479,11 @@ final class StrokeRasterizer {
           canvas = begin(r, soFar, origin);
         }
 
-        await _drawChunks(p, chunks, rect, accum: accum, perDraw: perDraw, temps: temps, draw: draw);
+        if (folding != null) {
+          await _drawFolded(p, folding, rect, accum: accum, perDraw: perDraw, temps: temps, draw: draw);
+        } else {
+          await _drawChunks(p, chunks, rect, accum: accum, perDraw: perDraw, temps: temps, draw: draw);
+        }
       }
       final pic = recorder!.endRecording();
       recorder = null;
@@ -493,12 +511,131 @@ final class StrokeRasterizer {
     }
   }
 
-  /// 把一笔的 [chunks]（按笔画里的顺序）画在 [rect] 里：分成互不重叠的区域（[planRegions]），每个区域只带与它相交的
-  /// 那几块；一次 draw 装不下的区域先接力（[_relay]），最后一组交给 [draw]
+  /// 涂抹中的一笔（[fold]）画在 [rect] 里，画出来的与 [_drawChunks] 带上全部的块逐位相同。
+  ///
+  /// 碰到的格子都还没有折好的图、每个区域一次 draw 就装得下时，画法也与它相同。否则一格一格地画：从那一格折好的图
+  /// 接着画余下的块（折过的之后、碰到这里的）；一次 draw 装不下时当场把定下来的都折进去，余下的就只有末尾没有定下来的
+  /// 一两块。这一帧没有当场折过时再挑一格折好、给之后的帧用，最多一格：余下的块快装不下了的（[StrokeFold.ahead]）、
+  /// 攒了很多块还没有折的（[StrokeFold.first]）
+  Future<void> _drawFolded(
+    _PreparedStroke p,
+    StrokeFold fold,
+    ui.Rect rect, {
+    required bool accum,
+    required int perDraw,
+    required _Temps temps,
+    required Future<void> Function(_RegionDraw d) draw,
+  }) async {
+    final cells = fold.cellsIn(rect);
+    final tail = [for (var k = fold.finalChunks; k < p.line.chunkCount; k++) k];
+    StrokeFoldCell? next;
+    var most = 0;
+    final first = StrokeFold.first(perDraw);
+    void consider(StrokeFoldCell cell, int left, int enough) {
+      if (cell.unfoldedCount == 0 || left <= most) return;
+      if (left < enough && cell.unfoldedCount < first) return;
+      next = cell;
+      most = left;
+    }
+
+    if (cells.every((c) => c.image == null)) {
+      final chunks = _StrokeChunk.of(p.line, rect);
+      if (chunks.isEmpty) return;
+      final regions = planRegions(rect, [for (final c in chunks) c.rect], perDraw);
+      if (regions.every((r) => r.chunks.length <= perDraw)) {
+        await _drawChunks(p, chunks, rect, accum: accum, perDraw: perDraw, temps: temps, draw: draw);
+        for (final cell in cells) {
+          consider(cell, cell.unfoldedCount, first);
+        }
+        if (next != null) await _foldCell(p, next!, perDraw);
+        fold.trim();
+        return;
+      }
+    }
+    var folded = false;
+    for (final cell in cells) {
+      final region = cell.bounds.intersect(rect);
+      var chunks = _StrokeChunk.of(p.line, region, cell.unfolded.followedBy(tail));
+      if (chunks.length > perDraw && cell.unfoldedCount > 0) {
+        await _foldCell(p, cell, perDraw);
+        folded = true;
+        chunks = _StrokeChunk.of(p.line, region, tail);
+      }
+      final prev = cell.image != null && cell.rect.overlaps(region) ? (image: cell.image!, rect: cell.rect) : null;
+      if (chunks.isEmpty) {
+        if (prev == null) continue;
+        chunks = [_StrokeChunk.none];
+      }
+      // 整格一起画，不再分区域：没有块碰到的地方也要把 [prev] 带过来
+      await draw(
+        chunks.length <= perDraw
+            ? _RegionDraw(region, chunks, prev)
+            : await _relay(p, chunks, region, from: prev, accum: accum, perDraw: perDraw, temps: temps),
+      );
+      consider(cell, chunks.length, StrokeFold.ahead(perDraw));
+    }
+    if (!folded && next != null) await _foldCell(p, next!, perDraw);
+    fold.trim();
+  }
+
+  /// 把 [cell] 里定下来的、还没有折的块都折进它的图：一个 pass——旧图原样拷过去，新的块接在它上面画（模式 0）；
+  /// 一次 draw 装不下的区域先接力。图留到之后的帧，所以另存一份、不带着它的输入（[detachImage]）
+  Future<void> _foldCell(_PreparedStroke p, StrokeFoldCell cell, int perDraw) async {
+    StrokeFold.debugFolds++;
+    // 压力控制流量的一笔，后面的点流量可以小于 1，开头却还没有：累积也要留着
+    final accum = p.line.needsAccum || p.stroke.pressure.flow;
+    final chunks = _StrokeChunk.of(p.line, cell.bounds, cell.unfolded);
+    final prev = cell.image == null ? null : (image: cell.image!, rect: cell.rect);
+    final area = _RegionDraw(cell.bounds, chunks, null).drawRect;
+    final rect = prev == null ? area : area.expandToInclude(prev.rect);
+    final width = rect.width.toInt(), height = rect.height.toInt();
+    final temps = _Temps();
+    final u = NamedUniforms.of(shaders, ShaderId.dabCoverage);
+    final recorder = ui.PictureRecorder();
+    ui.Picture? pic;
+    try {
+      try {
+        final canvas = ui.Canvas(recorder)..translate(-rect.left, -rect.top);
+        if (prev != null) canvas.drawImage(prev.image, prev.rect.topLeft, ui.Paint()..blendMode = ui.BlendMode.src);
+        Future<void> draw(_RegionDraw d) async {
+          _bind(u, p, d, accum: accum, output: false);
+          canvas.drawRect(d.drawRect, ui.Paint()..shader = u.shader);
+          temps.cost += _account(d.drawRect.width * d.drawRect.height, accum);
+        }
+
+        await _drawChunks(p, chunks, area, from: prev, accum: accum, perDraw: perDraw, temps: temps, draw: draw);
+      } finally {
+        pic = recorder.endRecording();
+        u.dispose();
+      }
+      final cost = GpuPacer.passCost(width, height) + temps.cost;
+      final image = await detachImage(
+        await rasterizePass(pic, width, height, heavy: true, deferred: true, cost: cost),
+      );
+      debugLastIntermediatePasses++;
+      debugTotalIntermediatePasses++;
+      try {
+        // 另存等过的话中间图也都栅化过了；不等的那条路上由调用方查（`rasterizePass` 的 `deferred`）
+        if (!deferredResultsNeedMark) temps.check();
+      } catch (_) {
+        image.dispose();
+        rethrow;
+      }
+      cell.put(image, rect);
+    } finally {
+      pic?.dispose();
+      temps.dispose();
+    }
+  }
+
+  /// 把一笔的 [chunks]（按笔画里的顺序）画在 [rect] 里，接在 [from] 后面：分成互不重叠的区域（[planRegions]），每个区域
+  /// 只带与它相交的那几块；一次 draw 装不下的区域先接力（[_relay]），最后一组交给 [draw]。没有块的区域不画，那里的
+  /// [from] 由调用方先拷好
   Future<void> _drawChunks(
     _PreparedStroke p,
     List<_StrokeChunk> chunks,
     ui.Rect rect, {
+    _PrevImage? from,
     required bool accum,
     required int perDraw,
     required _Temps temps,
@@ -507,18 +644,19 @@ final class StrokeRasterizer {
     for (final r in planRegions(rect, [for (final c in chunks) c.rect], perDraw)) {
       final mine = [for (final i in r.chunks) chunks[i]];
       final d = mine.length <= perDraw
-          ? _RegionDraw(r.rect, mine, null)
-          : await _relay(p, mine, r.rect, accum: accum, perDraw: perDraw, temps: temps);
+          ? _RegionDraw(r.rect, mine, from)
+          : await _relay(p, mine, r.rect, from: from, accum: accum, perDraw: perDraw, temps: temps);
       await draw(d);
     }
   }
 
-  /// 一个区域里按 [perDraw] 块一组接力：除最后一组外各一个中间 pass；返回最后一组和它要读的那张图。途中的图都在
-  /// [temps] 里
+  /// 一个区域里按 [perDraw] 块一组接力，第一组接在 [from] 后面：除最后一组外各一个中间 pass；返回最后一组和它要读的
+  /// 那张图。途中的图都在 [temps] 里
   Future<_RegionDraw> _relay(
     _PreparedStroke p,
     List<_StrokeChunk> chunks,
     ui.Rect rect, {
+    _PrevImage? from,
     required bool accum,
     required int perDraw,
     required _Temps temps,
@@ -530,7 +668,7 @@ final class StrokeRasterizer {
     final older = _Temps();
     try {
       for (var c0 = 0; c0 < last; c0 += perDraw) {
-        final group = _RegionDraw(rect, chunks.sublist(c0, c0 + perDraw), prev);
+        final group = _RegionDraw(rect, chunks.sublist(c0, c0 + perDraw), prev ?? from);
         final next = await _intermediatePass(p, group, accum: accum);
         temps.cost += _account(rect.width * rect.height, accum);
         if (prev != null) older.add(prev.image);
@@ -698,7 +836,7 @@ final class _RegionDraw {
   ui.Rect get drawRect {
     var all = prev?.rect ?? chunks.first.rect;
     for (final c in chunks) {
-      all = all.expandToInclude(c.rect);
+      if (!identical(c, _StrokeChunk.none)) all = all.expandToInclude(c.rect);
     }
     return all.intersect(rect);
   }
@@ -750,11 +888,16 @@ final class _StrokeChunk {
 
   const _StrokeChunk(this.points, this.groups, this.box, this.rect, this.info);
 
-  /// [line] 的各块，去掉完全在 [clip]（这一笔在画布内的外包）之外的
-  static List<_StrokeChunk> of(StrokePolyline line, ui.Rect clip) {
+  /// 一个点都没有的一块：在哪里都没有贡献（只把前面的结果带过来的 draw 用）
+  static final none = _StrokeChunk(
+    Float64List(kStrokeChunkPoints * 4), Float64List(_kChunkGroups * 4), ui.Rect.zero, ui.Rect.zero, const [0, 0, 0, 0], //
+  );
+
+  /// [line] 的各块（给了 [only] 时只要这几块，递增的序号），去掉完全在 [clip]（这一笔在画布内的外包）之外的
+  static List<_StrokeChunk> of(StrokePolyline line, ui.Rect clip, [Iterable<int>? only]) {
     final last = line.length - 1;
     final out = <_StrokeChunk>[];
-    for (var k = 0; k < line.chunkCount; k++) {
+    for (final k in only ?? Iterable<int>.generate(line.chunkCount)) {
       final c = line.chunkAt(k);
       final box = line.boundsOf(c.start, c.end, kStrokeAaPx);
       final rect = StrokeRasterizer._pixelAligned(box).intersect(clip);

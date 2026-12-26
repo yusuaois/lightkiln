@@ -24,6 +24,7 @@ import '../../develop_uniforms.dart';
 import '../../dither.dart';
 import '../../float32.dart';
 import '../../raster/live_stroke_tracker.dart';
+import '../../raster/stroke_fold.dart';
 import '../../raster/stroke_rasterizer.dart';
 import '../../tiles/region_assembler.dart';
 import '../../tiles/stroke_index.dart';

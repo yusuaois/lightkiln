@@ -25,6 +25,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/raster/live_stroke_tracker.dart';
+import 'package:e4pix/render/raster/stroke_fold.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 
 import '../../helpers/render_helpers.dart';
@@ -60,6 +61,7 @@ class LiveCoverage {
   ui.Image live;
 
   late final LiveStrokeTracker _tracker = LiveStrokeTracker(frame);
+  late final StrokeFold fold = StrokeFold(frame, _canvas, tracker: _tracker);
 
   /// 统计：帧数、每帧脏矩形的面积、每帧的 draw 数和中间 pass 数
   int frames = 0;
@@ -81,7 +83,7 @@ class LiveCoverage {
     final baseCrop = await _draw(w, h, (c) => c.drawImage(base, -d.topLeft, copy));
     final ui.Image patch;
     try {
-      patch = await raster.rasterize(frame, [partial], base: baseCrop, region: d);
+      patch = await raster.rasterize(frame, [partial], base: baseCrop, region: d, fold: fold);
     } finally {
       baseCrop.dispose();
     }
@@ -89,17 +91,22 @@ class LiveCoverage {
     areas.add(d.width * d.height);
     draws.add(raster.debugLastDraws);
     midPasses.add(raster.debugLastIntermediatePasses);
-    final next = await _draw(frame.width, frame.height, (c) {
+    var next = await _draw(frame.width, frame.height, (c) {
       c.drawImage(live, ui.Offset.zero, copy);
       c.drawImage(patch, d.topLeft, copy);
     });
+    // 一帧接一帧画下去的图：隔一阵另存一份，不让几千帧连成一条链（折格子的另存会把 `rasterizePass` 自己攒的字节数清零）
+    if (frames % 64 == 0) next = await detachImage(next);
     patch.dispose();
     live.dispose();
     live = next;
     return d;
   }
 
-  void dispose() => live.dispose();
+  void dispose() {
+    live.dispose();
+    fold.dispose();
+  }
 }
 
 /// 一笔的前 [n] 个点
@@ -405,5 +412,38 @@ void main() {
       // ignore: avoid_print
       print('S11CAP|${jsonEncode(stats)}');
     }, timeout: const Timeout(Duration(minutes: 10)));
+  }
+
+  for (final (name, w, h, box, step) in [
+    ('3000 个点在一小块地方来回涂', 400, 300, const ui.Rect.fromLTWH(150, 100, 90, 70), 7.0),
+    ('3000 个点大片扫（跨着格子线）', 1300, 700, const ui.Rect.fromLTWH(200, 50, 900, 600), 24.0),
+  ]) {
+    test('$name：第一帧之后每帧最多 3 个中间 pass，总数不超过帧数的 5 %', () async {
+      final raster = StrokeRasterizer(shaders);
+      final frame = RasterFrame.covering(w.toDouble(), h.toDouble(), w, h);
+      final base = await raster.rasterize(frame, const []);
+      final stroke = _walk(math.Random(7), 's_live', 3000, radius: 20, flow: 0.5, step: step, box: box);
+      final live = LiveCoverage(raster, frame, base);
+      try {
+        for (var have = 4; have <= 3000; have += 4) {
+          await live.update(_prefix(stroke, have));
+          if (have % 300 != 0) continue;
+          final scratch = await raster.rasterize(frame, [_prefix(stroke, have)]);
+          final a = await _pixels(live.live), b = await _pixels(scratch);
+          scratch.dispose();
+          expect(listEquals(a, b), isTrue, reason: '$name：前 $have 个点');
+        }
+        final mid = live.midPasses.skip(1).toList();
+        final total = mid.reduce((a, b) => a + b);
+        // ignore: avoid_print
+        print('S11CAP|${jsonEncode({'case': name, 'frames': live.frames, 'mid_max': mid.reduce(math.max), 'mid_total': total, 'draws_max': live.draws.reduce(math.max)})}');
+        expect(mid.reduce(math.max), lessThanOrEqualTo(3));
+        expect(total, lessThanOrEqualTo(live.frames * 0.05));
+        expect(live.fold.bytes, lessThanOrEqualTo(StrokeFold.kBudgetBytes));
+      } finally {
+        live.dispose();
+        base.dispose();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
   }
 }
