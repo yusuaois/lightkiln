@@ -61,6 +61,9 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   final _presetQueue = <_PresetTask>[];
   bool _presetRunning = false;
 
+  // 每个预设上一次要的是哪一份调色：照片自己留着的那几项变了，要的就不一样了
+  final _presetAsked = <String, DevelopParams>{};
+
   // 新管线的执行器，随 shader 注册表重建。LUT / 预设的色卡各是一份派生文档，只画一次，不进缓存
   DocRenderExecutor? _executor;
 
@@ -157,15 +160,21 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     if (!_lutRunning) _processLutQueue();
   }
 
-  /// 预设缩略图：只渲染全局调色（预设是 v1 形状的全局参数，见 [swatchDocument]），首帧防抖批量触发
-  void request(String id, AdjustmentParams params) {
+  /// 预设缩略图：这个预设套到现在这张照片上的样子（[apply] 是预设的 `applyTo`：它没写的曝光、白平衡留着照片的），
+  /// 只渲染全局调色（见 [swatchDevelop]）。要的和上一次一样时不重画，拖动中不画；首帧防抖批量触发
+  void request(String id, AdjustmentParams Function(AdjustmentParams current) apply) {
+    final document = ref.read(documentProvider);
+    if (_disposed || document.inTransaction) return;
+    // 文档已经换成下一张的、图还是上一张：等图到了再要
+    final shown = ref.read(imageNotifierProvider).value?.path;
+    if (shown != null && document.path != null && shown != document.path) return;
+    final develop = swatchDevelop(apply(document.doc?.v1Global ?? AdjustmentParams.neutral).toDevelop());
     final key = 'preset:$id';
-    if (_disposed ||
-        state.thumbs.containsKey(key) ||
-        state.rendering.contains(key)) {
-      return;
-    }
-    _pendingPresets[key] = params.toDevelop();
+    if (_presetAsked[key] == develop) return;
+    _presetAsked[key] = develop;
+    // 还排着队的是旧的一份
+    _presetQueue.removeWhere((t) => t.key == key);
+    _pendingPresets[key] = develop;
     _presetDebouncer.run(const Duration(milliseconds: 100), () {
       _renderPresetBatch(Map.of(_pendingPresets));
     });
@@ -304,8 +313,10 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
   Future<void> _renderPreset(_PresetTask t) async {
     bool stale() => _disposed || t.sourceKey != _lastSourceKey;
     if (stale()) return;
-    final safe = t.source.clone();
+    ui.Image? safe;
     try {
+      // 源图可能已经释放：这一张放掉，后面的照常画
+      safe = t.source.clone();
       final result = await _renderSwatch(t.shaders, safe, t.develop);
       if (stale()) {
         result?.dispose();
@@ -316,7 +327,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     } finally {
       // 过时的不碰状态：换照片时已经整个清掉，同一个键可能又排上了
       if (!stale()) state = state.copyWith(rendering: {...state.rendering}..remove(t.key));
-      safe.dispose();
+      safe?.dispose();
     }
   }
 
@@ -380,6 +391,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     for (final key in toRemove) {
       newThumbs.remove(key)?.dispose();
     }
+    _presetAsked.removeWhere((k, _) => k.startsWith('$prefix:'));
     state = ThumbnailRenderState(
       thumbs: newThumbs,
       rendering: {...state.rendering}
@@ -396,18 +408,18 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     SourceInfo source,
     DevelopParams develop, {
     String lutNameA = '',
-  }) => EditDocument(
-    source: source,
-    develop: develop.copyWith(
-      lutNameA: lutNameA,
-      lutIntensityA: lutNameA.isEmpty ? 0.0 : 1.0,
-      lutNameB: '',
-      lutIntensityB: 0.0,
-      curves: lutNameA.isEmpty ? develop.curves : RgbCurves.identity,
-      sharpenAmount: 0,
-      denoiseLuma: 0,
-      denoiseColor: 0,
-    ),
+  }) => EditDocument(source: source, develop: swatchDevelop(develop, lutNameA: lutNameA));
+
+  /// [swatchDocument] 里的那份调色
+  static DevelopParams swatchDevelop(DevelopParams develop, {String lutNameA = ''}) => develop.copyWith(
+    lutNameA: lutNameA,
+    lutIntensityA: lutNameA.isEmpty ? 0.0 : 1.0,
+    lutNameB: '',
+    lutIntensityB: 0.0,
+    curves: lutNameA.isEmpty ? develop.curves : RgbCurves.identity,
+    sharpenAmount: 0,
+    denoiseLuma: 0,
+    denoiseColor: 0,
   );
 
   Future<ui.Image?> _renderSwatch(
@@ -476,6 +488,7 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
     _presetDebouncer.cancel();
     _pendingPresets.clear();
     _presetQueue.clear();
+    _presetAsked.clear();
 
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (_disposed) return;

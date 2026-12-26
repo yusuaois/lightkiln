@@ -141,6 +141,9 @@ class PresetGrid extends ConsumerWidget {
     final notifier = ref.read(presetNotifierProvider.notifier);
     final thumbs = ref.watch(thumbnailRendererProvider).thumbs;
     final cacheNotifier = ref.read(thumbnailRendererProvider.notifier);
+    // 缩略图带着照片自己留着的曝光、白平衡：松手之后变了、图换了，再要一遍
+    ref.watch(documentProvider.select((s) => s.inTransaction ? null : s.doc?.develop));
+    ref.watch(imageNotifierProvider.select((s) => s.value?.uiImage));
 
     return asyncList.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -162,10 +165,10 @@ class PresetGrid extends ConsumerWidget {
     List<Preset> presets,
     PresetNotifier notifier,
     Map<String, ui.Image> thumbs,
-    dynamic cacheNotifier,
+    ThumbnailRenderer cacheNotifier,
   ) {
     for (final p in presets) {
-      cacheNotifier.request(p.id, p.params);
+      cacheNotifier.request(p.id, p.applyTo);
     }
 
     return SingleChildScrollView(
