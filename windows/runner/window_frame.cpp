@@ -208,7 +208,8 @@ LRESULT WindowFrame::CalculateClientArea(WPARAM wparam, LPARAM lparam) {
   const LRESULT result =
       ::DefWindowProcW(window_, WM_NCCALCSIZE, wparam, lparam);
   area->top = top;
-  if (::IsZoomed(window_)) {
+  // A maximized window can be minimized, then it has no client area.
+  if (::IsZoomed(window_) && !::IsIconic(window_)) {
     area->top += EdgeThickness(window_);
     LeaveHiddenTaskbars(area);
   }

@@ -76,6 +76,8 @@ class _FrameState extends ConsumerState<_Frame> {
   /// Runs after every frame, because the areas move with their pages.
   void _sendAreas(Duration _) {
     if (!mounted) return;
+    // Before the rest, so that it goes on after an error.
+    WidgetsBinding.instance.addPostFrameCallback(_sendAreas);
     final ratio = MediaQuery.devicePixelRatioOf(context);
     Rect inWindow(BuildContext context) {
       final box = context.findRenderObject()! as RenderBox;
@@ -98,7 +100,6 @@ class _FrameState extends ConsumerState<_Frame> {
               ? [Rect.fromLTRB(0, 0, buttons.left, buttons.bottom)]
               : areas,
         );
-    WidgetsBinding.instance.addPostFrameCallback(_sendAreas);
   }
 
   @override

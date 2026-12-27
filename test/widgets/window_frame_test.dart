@@ -40,6 +40,18 @@ Future<Color> _colorAt(WidgetTester tester, Offset at) async => (await tester.ru
   return Color.fromARGB(a, r, g, b);
 }))!;
 
+/// Fails to send the areas the first time.
+class _FailsOnce extends WindowFrameNotifier {
+  bool _hasFailed = false;
+
+  @override
+  void setAreas(Rect buttons, List<Rect> drag) {
+    if (_hasFailed) return super.setAreas(buttons, drag);
+    _hasFailed = true;
+    throw StateError('once');
+  }
+}
+
 void main() {
   setUp(() => loadTranslations('en-US'));
 
@@ -313,5 +325,18 @@ void main() {
     await h.settle();
     expect(window.areasSent, before + 1);
     expect(window.buttons.right, 1290);
+  });
+
+  testWidgets('the areas follow the page again after an error', (tester) async {
+    final window = FakeWindow(tester);
+    final h = await DevelopHarness.pump(
+      tester,
+      size: _wide,
+      overrides: [windowFrameProvider.overrideWith(_FailsOnce.new)],
+    );
+    expect(tester.takeException(), isStateError);
+    await h.settle();
+    expect(window.buttons.right, 1280);
+    expect(window.drags(_free), isTrue);
   });
 }
