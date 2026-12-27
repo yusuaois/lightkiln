@@ -126,6 +126,21 @@ jobs:
               { echo "::error::$apk 的构建号 $CODE 和版本号对不上"; exit 1; }
           done
 
+      # 系统只让同一把密钥签的包盖着装。换了密钥，装着旧版本的人都更新不了，只能卸载重装
+      - name: 🔍 Check the Signing Key
+        env:
+          KEY: fc311f96fe3bc8b9fbb38150553ca56c0a22fc3a7babb0f300b789196c125086
+        run: |
+          SIGNER=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          for apk in e4pix_*.apk; do
+            # 这一行开头的字各个版本的 apksigner 不一样，只认后面的指纹；签了几种的会打印几行
+            CERTS=$("$SIGNER" verify --print-certs "$apk" |
+              sed -n 's/.*certificate SHA-256 digest: *//p' | tr 'A-F' 'a-f' | sort -u) || true
+            echo "$apk: ${CERTS:-没有读到证书}"
+            [ -n "$CERTS" ] || { echo "::error::$apk 没有读到证书：包没有签上，或者 apksigner 打印的样子变了"; exit 1; }
+            [ "$CERTS" = "$KEY" ] || { echo "::error::$apk 不是用以前各个版本的那把密钥签的"; exit 1; }
+          done
+
       - name: 📤 Upload Android Artifacts
         uses: actions/upload-artifact@v4
         with:
