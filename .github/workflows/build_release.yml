@@ -422,17 +422,68 @@ jobs:
       - name: 🏗️ Build macOS Release
         run: flutter build macos --release
 
-      - name: 📦 Bundle Framework into .app
+      # onnxruntime_v2 发布的包里没有 macOS 的库，主体蒙版和超分要它。从官方的 NuGet 包里取（两种芯片各一份，合成一个），
+      # 文件名是插件打开时用的那个；onnxruntime 换版本时版本号、校验和一起改
+      - name: 📥 Get ONNX Runtime
         run: |
-          mkdir -p build/macos/Build/Products/Release/e4pix.app/Contents/Frameworks/
-          cp -R build/macos_framework/e4pix_raw.framework \
-            build/macos/Build/Products/Release/e4pix.app/Contents/Frameworks/
+          VERSION=1.22.0
+          SHA256=d571e63a2329baacb713f441e65ad75284de354db6e1ac435fe4bebbb417986a
+          DIR="build/onnxruntime"
+          mkdir -p "$DIR"
+          curl -fsSL --retry 3 -o "$DIR/onnxruntime.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$VERSION/microsoft.ml.onnxruntime.$VERSION.nupkg"
+          echo "$SHA256  $DIR/onnxruntime.nupkg" | shasum -a 256 -c -
+          unzip -q -o "$DIR/onnxruntime.nupkg" "runtimes/osx-*" -d "$DIR"
+          lipo -create "$DIR"/runtimes/osx-{x64,arm64}/native/libonnxruntime.dylib \
+            -output "$DIR/libonnxruntime.$VERSION.dylib"
+
+      - name: 📦 Bundle Libraries into .app
+        run: |
+          APP="build/macos/Build/Products/Release/e4pix.app"
+          FRAMEWORKS="$APP/Contents/Frameworks"
+          mkdir -p "$FRAMEWORKS"
+          cp -R build/macos_framework/e4pix_raw.framework "$FRAMEWORKS/"
+          cp build/onnxruntime/libonnxruntime.*.dylib "$FRAMEWORKS/"
+
+          # 往 .app 里放了东西，Xcode 签的名就失效了，下载下来会提示「已损坏」、没有办法打开：从里到外重新签（临时签名，
+          # 没有开发者证书）
+          codesign --force --sign - "$FRAMEWORKS"/libonnxruntime.*.dylib
+          codesign --force --sign - "$FRAMEWORKS/e4pix_raw.framework"
+          codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$APP"
+
+      - name: 🧪 Check the macOS App
+        run: |
+          APP="$PWD/build/macos/Build/Products/Release/e4pix.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          # 每个程序、每个库都要有两种芯片的
+          lipo "$APP/Contents/MacOS/e4pix" -verify_arch x86_64 arm64
+          for f in "$APP"/Contents/Frameworks/*.dylib "$APP"/Contents/Frameworks/*.framework; do
+            [ -d "$f" ] && f="$f/$(basename "$f" .framework)"
+            lipo "$f" -verify_arch x86_64 arm64 || { echo "::error::$f is not universal"; exit 1; }
+          done
+
+          # 这两个是用到时才开的，试跑时开不到，照应用里的写法单独开一次（onnxruntime 换版本时这里一起改）
+          printf '%s\n' '#include <dlfcn.h>' '#include <stdio.h>' 'int main(int c, char **v) {' \
+            '  for (int i = 1; i < c; i++) if (!dlopen(v[i], RTLD_NOW)) { puts(dlerror()); return 1; }' \
+            '  return 0;' '}' > try_open.c
+          clang try_open.c -o try_open -Wl,-rpath,"$APP/Contents/Frameworks"
+          ./try_open "$APP/Contents/Frameworks/e4pix_raw.framework/e4pix_raw" libonnxruntime.1.22.0.dylib
+
+          # 起得来的会一直开着；20 秒里自己退出的算坏
+          "$APP/Contents/MacOS/e4pix" > run-macos.log 2>&1 &
+          PID=$!
+          sleep 20
+          cat run-macos.log
+          kill "$PID" 2> /dev/null || { echo "::error::e4pix.app does not start"; exit 1; }
 
       - name: 💿 Create DMG
         run: |
-          APP="build/macos/Build/Products/Release/e4pix.app"
           DMG="e4pix_${{ github.ref_name }}_macOS.dmg"
-          hdiutil create -volname "e4pix" -srcfolder "$APP" -ov -format UDZO "$DMG"
+          mkdir -p build/dmg
+          ditto build/macos/Build/Products/Release/e4pix.app build/dmg/e4pix.app
+          ln -sfn /Applications build/dmg/Applications
+          hdiutil create -volname "e4pix" -srcfolder build/dmg -ov -format UDZO "$DMG"
 
       - name: 📤 Upload macOS Artifacts
         uses: actions/upload-artifact@v4

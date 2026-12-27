@@ -286,6 +286,7 @@
 * 修复滑块为 0 时显示为「-0.0」
 * 修复 Linux 版 AppImage 无法启动
 * 修复 Linux 版主体蒙版和超分辨率无法使用
+* 修复 macOS 版下载后提示「已损坏」、无法打开；主体蒙版和超分辨率无法使用，一并修复
 
 ## ⚠️ 行为变化 (Behavior Changes)
 * 电脑联机拍摄收到的照片也会留在存储卡里（以前收一张就从相机里删一张；富士相机除外）
@@ -331,7 +332,7 @@
 
 > 📦 **下载提示**：
 > - **Windows**: Portable ZIP 免安装版
-> - **macOS**: DMG 安装包（未签名，首次打开需右键 > 打开）
+> - **macOS**: DMG 安装包，需 macOS 14 或更高版本。未经开发者签名，首次打开时会被系统拦截，请在「系统设置 › 隐私与安全性」中点击「仍要打开」；如仍无法打开，请在终端运行 `xattr -dr com.apple.quarantine /Applications/e4pix.app`
 > - **Linux**: AppImage（推荐）或 Portable tar.gz 免安装包，需 Ubuntu 24.04、Debian 13、Fedora 39 或更高版本
 > - **Android**: 多数手机选 **arm64-v8a**；不确定就下 **universal**
 >
