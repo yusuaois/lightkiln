@@ -70,7 +70,7 @@ const _names = [
   ('Sony', 'ILCE-7M4', 'FE 35mm F1.8', 35, 'FE 35mm f/1.8', 1),
   ('Sony', 'ILCE-7M3', 'FE 28-70mm F3.5-5.6 OSS', 28, 'FE 28-70mm f/3.5-5.6 OSS', 1),
   ('Sony', 'ILCE-6400', 'E 18-135mm F3.5-5.6 OSS', 18, 'E 18-135mm f/3.5-5.6 OSS', 1.534),
-  ('Sony', 'ILCE-6400', 'E PZ 16-50mm F3.5-5.6 OSS', 16, 'E PZ 16-50mm f/3.5-5.6 OSS', 1.534),
+  ('Sony', 'ILCE-6400', 'E PZ 16-50mm F3.5-5.6 OSS', 16, 'E PZ 16-50mm f/3.5-5.6 OSS I/II', 1.534),
   ('Sony', 'DSC-RX100M3', '24-70mm F1.8-2.8', 8.8, 'DSC-RX100 III & compatibles', 2.73),
   ('Sony', 'DSC-RX100M7', '24-200mm F2.8-4.5', 9, 'DSC-RX100 VI & compatibles', 2.66),
   ('Sony', 'DSC-RX10M4', '24-600mm F2.4-4.0', 8.8, 'Sony RX10III & compatibles', 2.73),
