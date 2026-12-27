@@ -232,6 +232,9 @@ void main() {
       await tester.tap(find.text('未选择').first);
       await tester.pumpAndSettle();
       gate = Completer<void>();
+      // A read that the open menu has started for its thumbnail would not wait at the gate, and the
+      // choice would share it.
+      LutTextureCache.instance.clear();
       await tester.tap(find.text(lut.name));
       await then(
         tester,

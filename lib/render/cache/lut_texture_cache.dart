@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -27,6 +28,9 @@ class LutTextureCache {
   static final instance = LutTextureCache._();
 
   final _map = <String, LutTexture>{};
+
+  /// The LUTs being read, by name.
+  final _loading = <String, Completer<LutTexture?>>{};
   final int _capacity = 8;
   final Set<String> _activeLuts = {}; // Never evicted
 
@@ -43,30 +47,48 @@ class LutTextureCache {
     return hit;
   }
 
-  Future<LutTexture?> load(String name) async {
+  /// Callers that ask for a LUT while it is being read share that read.
+  Future<LutTexture?> load(String name) {
     final cached = peek(name);
-    if (cached != null) return cached;
+    if (cached != null) return Future.value(cached);
+    final running = _loading[name];
+    if (running != null) return running.future;
+    final reading = _loading[name] = Completer<LutTexture?>();
+    reading.complete(_read(name, reading));
+    return reading.future;
+  }
 
-    final library = await LutLibrary.listAll();
-    LutEntry? entry;
-    final target = name.toLowerCase();
-    for (final e in library) {
-      if (e.name.toLowerCase() == target) {
-        entry = e;
-        break;
-      }
-    }
-    if (entry == null) return null;
-
+  /// Reads the LUT from its file. When [invalidate] or [clear] dropped [reading] meanwhile, the
+  /// texture is for the callers already waiting only and stays out of the cache.
+  Future<LutTexture?> _read(String name, Completer<LutTexture?> reading) async {
     try {
-      final lut = await CubeLut.fromFile(entry.filePath);
-      final tex = await lut.toHaldStrip();
-      final entry2 = LutTexture(tex, lut.size);
-      _put(name, entry2);
-      return entry2;
-    } catch (e) {
-      debugPrint('[LutTextureCache] Failed to load LUT "${p.basename(entry.filePath)}": $e');
-      return null;
+      final library = await LutLibrary.listAll();
+      LutEntry? entry;
+      final target = name.toLowerCase();
+      for (final e in library) {
+        if (e.name.toLowerCase() == target) {
+          entry = e;
+          break;
+        }
+      }
+      if (entry == null) return null;
+
+      try {
+        final lut = await CubeLut.fromFile(entry.filePath);
+        final tex = await lut.toHaldStrip();
+        final entry2 = LutTexture(tex, lut.size);
+        if (identical(_loading[name], reading)) {
+          _put(name, entry2);
+        } else {
+          _disposeLater(tex);
+        }
+        return entry2;
+      } catch (e) {
+        debugPrint('[LutTextureCache] Failed to load LUT "${p.basename(entry.filePath)}": $e');
+        return null;
+      }
+    } finally {
+      if (identical(_loading[name], reading)) _loading.remove(name);
     }
   }
 
@@ -97,6 +119,7 @@ class LutTextureCache {
       _map.values.any((t) => identical(t.texture, tex));
 
   void invalidate(String name) {
+    _loading.remove(name);
     final old = _map.remove(name);
     if (old != null) _disposeLater(old.texture);
   }
@@ -106,6 +129,7 @@ class LutTextureCache {
       _disposeLater(t.texture);
     }
     _map.clear();
+    _loading.clear();
   }
 
   void _disposeLater(ui.Image img) {
