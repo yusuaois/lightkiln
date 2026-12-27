@@ -142,7 +142,7 @@ add_object (int slot, uint32_t parent, uint16_t format, const char *name, uint32
 static void
 add_photo (int is_old, void (*added) (const struct object *))
 {
-	char files[64], path[512], name[32];
+	char files[64], path[512], name[32], date[32] = "";
 	const char *setting_files = getenv ("FAKE_FILES");
 	uint32_t size = setting ("FAKE_SIZE", 300000);
 	int slots = setting ("FAKE_SLOTS", 1);
@@ -157,6 +157,10 @@ add_photo (int is_old, void (*added) (const struct object *))
 
 			snprintf (name, sizeof (name), "P%07d.%s", photos, kind);
 			object = add_object (slot, slot * 0x1000000 + 0x902, !strcmp (kind, "JPG") ? JPEG : !strcmp (kind, "MOV") ? MOVIE : RAW, name, size + photos * 7 + *kind);
+			/* 一次快门存的几个文件是同一个时间 */
+			if (!*date)
+				memcpy (date, object->date, sizeof (date));
+			memcpy (object->date, date, sizeof (date));
 			if (in_memory ()) {
 				object->storage = only_memory () ? MEMORY_STORAGE : 0;
 				object->parent = 0;
