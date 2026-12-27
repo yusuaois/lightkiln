@@ -1,6 +1,6 @@
 ﻿# Packs the Windows build and the VC++ runtime into a portable zip, once every DLL that its files need is there.
 #
-#   scripts/package_windows_portable.ps1 -Release build\windows\x64\runner\Release -Out e4pix_Portable.zip
+#   scripts/package_windows_portable.ps1 -Release build\windows\x64\runner\Release -Out lightkiln_Portable.zip
 #
 # -Stage: where to leave the checked folder, which must be new or empty. The default is a temporary folder that is
 # deleted afterwards. Nothing in -Release changes. Runs in Windows PowerShell 5.1 and PowerShell 7.

@@ -40,7 +40,7 @@ class FakeInstaller implements UpdateInstaller {
 }
 
 void main() {
-  const name = 'e4pix_v3.0.1_Windows_Setup.exe';
+  const name = 'lightkiln_v3.0.1_Windows_Setup.exe';
   final bytes = Uint8List.fromList(List.generate(2500 * 1000, (i) => i % 251));
   late Directory dir;
   late FakeInstaller installer;
@@ -93,7 +93,7 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     release = {
       'tag_name': 'v3.0.1',
-      'html_url': 'https://github.com/yusuaois/e4pix/releases/tag/v3.0.1',
+      'html_url': 'https://github.com/yusuaois/lightkiln/releases/tag/v3.0.1',
       'body': '* one fix',
       'assets': [
         {
@@ -153,7 +153,7 @@ void main() {
     expect(state(), isA<UpdateFound>().having((s) => (s.asset, s.installs), '', (null, false)));
 
     asset['digest'] = digest;
-    asset['name'] = 'e4pix_v3.0.1_Linux_Portable.tar.gz';
+    asset['name'] = 'lightkiln_v3.0.1_Linux_Portable.tar.gz';
     open(canInstall: false);
     await start();
     expect(state(), isA<UpdateFound>().having((s) => (s.asset?.name, s.installs), '', (asset['name'], false)));
@@ -178,10 +178,10 @@ void main() {
     setUp(() async {
       package().parent.createSync(recursive: true);
       package().writeAsBytesSync(bytes);
-      package('e4pix_v3.0.0_Windows_Setup.exe').writeAsBytesSync([1]);
+      package('lightkiln_v3.0.0_Windows_Setup.exe').writeAsBytesSync([1]);
       await start();
       expect(state(), isA<UpdateReady>());
-      expect(package('e4pix_v3.0.0_Windows_Setup.exe').existsSync(), isFalse, reason: 'the old package is deleted');
+      expect(package('lightkiln_v3.0.0_Windows_Setup.exe').existsSync(), isFalse, reason: 'the old package is deleted');
     });
 
     Future<bool> install() => notifier().install(reopen: true, language: 'zh');
@@ -236,7 +236,7 @@ void main() {
     test('an even newer version replaces it, and the old package is deleted', () async {
       release!['tag_name'] = 'v3.0.2';
       final asset = (release!['assets']! as List).single as Map<String, Object?>;
-      asset['name'] = 'e4pix_v3.0.2_Windows_Setup.exe';
+      asset['name'] = 'lightkiln_v3.0.2_Windows_Setup.exe';
       open();
       await start();
       expect(state(), isA<UpdateFound>().having((s) => s.info.latestVersion, 'version', '3.0.2'));

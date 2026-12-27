@@ -6,7 +6,7 @@
 
 **开源的 RAW 照片编辑与联机拍摄软件，支持 Windows、Android、macOS 和 Linux**
 
-[![Release](https://img.shields.io/github/v/release/yusuaois/e4pix)](https://github.com/yusuaois/e4pix/releases/latest)
+[![Release](https://img.shields.io/github/v/release/yusuaois/lightkiln)](https://github.com/yusuaois/lightkiln/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 简体中文 | [English](README.md)
@@ -17,7 +17,7 @@
 
 ## 下载与安装
 
-从 [Releases](https://github.com/yusuaois/e4pix/releases/latest) 下载：
+从 [Releases](https://github.com/yusuaois/lightkiln/releases/latest) 下载：
 
 | 平台 | 系统要求 | 安装包 | 状态 |
 |------|------|------|------|
@@ -59,7 +59,7 @@
 - **架构**：[docs/architecture.md](docs/architecture.md)
 - **全部开发文档**：[docs/](docs/README.md)（英文）
 - **参与贡献**：[CONTRIBUTING.md](CONTRIBUTING.md)（英文）
-- **反馈问题**：[Issues](https://github.com/yusuaois/e4pix/issues)，或应用内「设置 → 关于 → 反馈问题」
+- **反馈问题**：[Issues](https://github.com/yusuaois/lightkiln/issues)，或应用内「设置 → 关于 → 反馈问题」
 
 ## 许可证
 

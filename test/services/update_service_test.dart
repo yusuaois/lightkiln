@@ -35,58 +35,58 @@ void main() {
 
   group('choosing the file', () {
     final release = [
-      asset('e4pix_3.0.0_Linux_amd64.deb'),
-      asset('e4pix_v3.0.0_Android_arm64-v8a.apk'),
-      asset('e4pix_v3.0.0_Android_armeabi-v7a.apk'),
-      asset('e4pix_v3.0.0_Android_universal.apk'),
-      asset('e4pix_v3.0.0_Linux_AppImage.AppImage'),
-      asset('e4pix_v3.0.0_Linux_Portable.tar.gz'),
-      asset('e4pix_v3.0.0_Windows_Portable.zip'),
-      asset('e4pix_v3.0.0_Windows_Setup.exe'),
-      asset('e4pix_v3.0.0_macOS.dmg'),
+      asset('lightkiln_3.0.0_Linux_amd64.deb'),
+      asset('lightkiln_v3.0.0_Android_arm64-v8a.apk'),
+      asset('lightkiln_v3.0.0_Android_armeabi-v7a.apk'),
+      asset('lightkiln_v3.0.0_Android_universal.apk'),
+      asset('lightkiln_v3.0.0_Linux_AppImage.AppImage'),
+      asset('lightkiln_v3.0.0_Linux_Portable.tar.gz'),
+      asset('lightkiln_v3.0.0_Windows_Portable.zip'),
+      asset('lightkiln_v3.0.0_Windows_Setup.exe'),
+      asset('lightkiln_v3.0.0_macOS.dmg'),
     ];
     String? pick(InstallKind kind, {String? abi, List<UpdateAsset>? from}) =>
         pickAsset(from ?? release, kind, abi: abi)?.name;
 
     test('each kind takes its own', () {
-      expect(pick(InstallKind.windows), 'e4pix_v3.0.0_Windows_Setup.exe');
-      expect(pick(InstallKind.macos), 'e4pix_v3.0.0_macOS.dmg');
-      expect(pick(InstallKind.appImage), 'e4pix_v3.0.0_Linux_AppImage.AppImage');
-      expect(pick(InstallKind.deb), 'e4pix_3.0.0_Linux_amd64.deb');
-      expect(pick(InstallKind.tarGz), 'e4pix_v3.0.0_Linux_Portable.tar.gz');
+      expect(pick(InstallKind.windows), 'lightkiln_v3.0.0_Windows_Setup.exe');
+      expect(pick(InstallKind.macos), 'lightkiln_v3.0.0_macOS.dmg');
+      expect(pick(InstallKind.appImage), 'lightkiln_v3.0.0_Linux_AppImage.AppImage');
+      expect(pick(InstallKind.deb), 'lightkiln_3.0.0_Linux_amd64.deb');
+      expect(pick(InstallKind.tarGz), 'lightkiln_v3.0.0_Linux_Portable.tar.gz');
     });
 
     test('Android goes by the architecture of the device, and uses the universal package when there is none for it', () {
-      expect(pick(InstallKind.android, abi: 'arm64-v8a'), 'e4pix_v3.0.0_Android_arm64-v8a.apk');
-      expect(pick(InstallKind.android, abi: 'armeabi-v7a'), 'e4pix_v3.0.0_Android_armeabi-v7a.apk');
-      expect(pick(InstallKind.android, abi: 'x86_64'), 'e4pix_v3.0.0_Android_universal.apk');
-      expect(pick(InstallKind.android), 'e4pix_v3.0.0_Android_universal.apk');
+      expect(pick(InstallKind.android, abi: 'arm64-v8a'), 'lightkiln_v3.0.0_Android_arm64-v8a.apk');
+      expect(pick(InstallKind.android, abi: 'armeabi-v7a'), 'lightkiln_v3.0.0_Android_armeabi-v7a.apk');
+      expect(pick(InstallKind.android, abi: 'x86_64'), 'lightkiln_v3.0.0_Android_universal.apk');
+      expect(pick(InstallKind.android), 'lightkiln_v3.0.0_Android_universal.apk');
     });
 
     test('packages for other architectures added later are not picked, even when listed first', () {
       final later = [
-        asset('e4pix_3.2.0_Linux_aarch64.deb'),
-        asset('e4pix_3.2.0_Linux_amd64.deb'),
-        asset('e4pix_v3.2.0_Linux_AppImage-aarch64.AppImage'),
-        asset('e4pix_v3.2.0_Linux_AppImage.AppImage'),
-        asset('e4pix_v3.2.0_Linux_Arm64_Portable.tar.gz'),
-        asset('e4pix_v3.2.0_Linux_Portable.tar.gz'),
-        asset('e4pix_v3.2.0_Windows_Arm64_Setup.exe'),
-        asset('e4pix_v3.2.0_Windows_Setup.exe'),
-        asset('e4pix_v3.2.0_Windows_Setup.exe.sig'),
-        asset('e4pix_v3.2.0_iOS_Simulator.dmg'),
-        asset('e4pix_v3.2.0_macOS.dmg'),
+        asset('lightkiln_3.2.0_Linux_aarch64.deb'),
+        asset('lightkiln_3.2.0_Linux_amd64.deb'),
+        asset('lightkiln_v3.2.0_Linux_AppImage-aarch64.AppImage'),
+        asset('lightkiln_v3.2.0_Linux_AppImage.AppImage'),
+        asset('lightkiln_v3.2.0_Linux_Arm64_Portable.tar.gz'),
+        asset('lightkiln_v3.2.0_Linux_Portable.tar.gz'),
+        asset('lightkiln_v3.2.0_Windows_Arm64_Setup.exe'),
+        asset('lightkiln_v3.2.0_Windows_Setup.exe'),
+        asset('lightkiln_v3.2.0_Windows_Setup.exe.sig'),
+        asset('lightkiln_v3.2.0_iOS_Simulator.dmg'),
+        asset('lightkiln_v3.2.0_macOS.dmg'),
       ];
-      expect(pick(InstallKind.appImage, from: later), 'e4pix_v3.2.0_Linux_AppImage.AppImage');
-      expect(pick(InstallKind.deb, from: later), 'e4pix_3.2.0_Linux_amd64.deb');
-      expect(pick(InstallKind.tarGz, from: later), 'e4pix_v3.2.0_Linux_Portable.tar.gz');
-      expect(pick(InstallKind.windows, from: later), 'e4pix_v3.2.0_Windows_Setup.exe');
-      expect(pick(InstallKind.macos, from: later), 'e4pix_v3.2.0_macOS.dmg');
+      expect(pick(InstallKind.appImage, from: later), 'lightkiln_v3.2.0_Linux_AppImage.AppImage');
+      expect(pick(InstallKind.deb, from: later), 'lightkiln_3.2.0_Linux_amd64.deb');
+      expect(pick(InstallKind.tarGz, from: later), 'lightkiln_v3.2.0_Linux_Portable.tar.gz');
+      expect(pick(InstallKind.windows, from: later), 'lightkiln_v3.2.0_Windows_Setup.exe');
+      expect(pick(InstallKind.macos, from: later), 'lightkiln_v3.2.0_macOS.dmg');
     });
 
     test('only packages for other architectures: counts as none', () {
-      expect(pick(InstallKind.appImage, from: [asset('e4pix_v3.2.0_Linux_AppImage-aarch64.AppImage')]), isNull);
-      expect(pick(InstallKind.deb, from: [asset('e4pix_3.2.0_Linux_arm64.deb')]), isNull);
+      expect(pick(InstallKind.appImage, from: [asset('lightkiln_v3.2.0_Linux_AppImage-aarch64.AppImage')]), isNull);
+      expect(pick(InstallKind.deb, from: [asset('lightkiln_3.2.0_Linux_arm64.deb')]), isNull);
       expect(pick(InstallKind.tarGz, from: [asset('lensfun-db.tar.gz')]), isNull);
     });
 
@@ -103,26 +103,26 @@ void main() {
     final step = steps.firstMatch(workflow)?.group(1);
     expect(step, isNotNull, reason: 'the step of draft-release that checks the file names');
     final names = [
-      for (final m in RegExp(r'"(e4pix_\$\{TAG[^"]+)"').allMatches(step!))
+      for (final m in RegExp(r'"(lightkiln_\$\{TAG[^"]+)"').allMatches(step!))
         m[1]!.replaceAll(r'${TAG#v}', '3.0.1').replaceAll(r'${TAG}', 'v3.0.1'),
     ];
     expect(names, hasLength(9));
     String? pick(InstallKind kind, [String? abi]) => pickAsset([for (final n in names) asset(n)], kind, abi: abi)?.name;
-    expect(pick(InstallKind.windows), 'e4pix_v3.0.1_Windows_Setup.exe');
-    expect(pick(InstallKind.macos), 'e4pix_v3.0.1_macOS.dmg');
-    expect(pick(InstallKind.appImage), 'e4pix_v3.0.1_Linux_AppImage.AppImage');
-    expect(pick(InstallKind.deb), 'e4pix_3.0.1_Linux_amd64.deb');
-    expect(pick(InstallKind.tarGz), 'e4pix_v3.0.1_Linux_Portable.tar.gz');
-    expect(pick(InstallKind.android, 'arm64-v8a'), 'e4pix_v3.0.1_Android_arm64-v8a.apk');
-    expect(pick(InstallKind.android, 'armeabi-v7a'), 'e4pix_v3.0.1_Android_armeabi-v7a.apk');
-    expect(pick(InstallKind.android, 'x86_64'), 'e4pix_v3.0.1_Android_universal.apk');
+    expect(pick(InstallKind.windows), 'lightkiln_v3.0.1_Windows_Setup.exe');
+    expect(pick(InstallKind.macos), 'lightkiln_v3.0.1_macOS.dmg');
+    expect(pick(InstallKind.appImage), 'lightkiln_v3.0.1_Linux_AppImage.AppImage');
+    expect(pick(InstallKind.deb), 'lightkiln_3.0.1_Linux_amd64.deb');
+    expect(pick(InstallKind.tarGz), 'lightkiln_v3.0.1_Linux_Portable.tar.gz');
+    expect(pick(InstallKind.android, 'arm64-v8a'), 'lightkiln_v3.0.1_Android_arm64-v8a.apk');
+    expect(pick(InstallKind.android, 'armeabi-v7a'), 'lightkiln_v3.0.1_Android_armeabi-v7a.apk');
+    expect(pick(InstallKind.android, 'x86_64'), 'lightkiln_v3.0.1_Android_universal.apk');
   });
 
   group('reading a release', () {
     final digest = 'ab' * 32;
     Map<String, dynamic> json({List<Object?>? assets, String tag = 'v3.0.1'}) => {
       'tag_name': tag,
-      'html_url': 'https://github.com/yusuaois/e4pix/releases/tag/$tag',
+      'html_url': 'https://github.com/yusuaois/lightkiln/releases/tag/$tag',
       'body': '## 修复\n* 一处\n\n---\n下载说明',
       'assets': assets,
     };
@@ -198,8 +198,8 @@ void main() {
     });
 
     test('a release page address that looks wrong is replaced by the page of all releases', () {
-      const all = 'https://github.com/yusuaois/e4pix/releases';
-      const pages = [null, 7, '', 'x', 'http://github.com/yusuaois/e4pix/releases/tag/v3.0.1', 'file:///C:/a.exe'];
+      const all = 'https://github.com/yusuaois/lightkiln/releases';
+      const pages = [null, 7, '', 'x', 'http://github.com/yusuaois/lightkiln/releases/tag/v3.0.1', 'file:///C:/a.exe'];
       for (final page in pages) {
         final info = UpdateService.parseRelease({...json(), 'html_url': page}, current: '3.0.0')!;
         expect(info.releaseUrl, all, reason: '$page');

@@ -31,7 +31,7 @@ void main() {
     final (:uri, :complete) = issue(what);
     expect(complete, isTrue);
     expect(uri.host, 'github.com');
-    expect(uri.path, '/yusuaois/e4pix/issues/new');
+    expect(uri.path, '/yusuaois/lightkiln/issues/new');
     expect(uri.queryParameters, {'title': what.split('\n').first, 'body': '$what\n\n$info'});
   });
 

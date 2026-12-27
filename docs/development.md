@@ -23,8 +23,8 @@ sudo apt install git clang cmake ninja-build pkg-config libgtk-3-dev libnotify-d
 ## Get the source
 
 ```bash
-git clone https://github.com/yusuaois/e4pix.git
-cd e4pix
+git clone https://github.com/yusuaois/lightkiln.git
+cd lightkiln
 git submodule update --init
 git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
 fvm install

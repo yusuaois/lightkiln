@@ -21,7 +21,7 @@
 #define Numbers Copy(Version, 1, Pos("-", Version + "-") - 1)
 #define StageMB Str(Int(StageSize) / 1048576 + 1)
 #define Id "com.lightkiln.lightkiln"
-#define Url "https://github.com/yusuaois/e4pix"
+#define Url "https://github.com/yusuaois/lightkiln"
 
 [Setup]
 AppId={#Id}

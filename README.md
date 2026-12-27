@@ -6,7 +6,7 @@
 
 **Open-source RAW photo editor and tethering app for Windows, Android, macOS, and Linux**
 
-[![Release](https://img.shields.io/github/v/release/yusuaois/e4pix)](https://github.com/yusuaois/e4pix/releases/latest)
+[![Release](https://img.shields.io/github/v/release/yusuaois/lightkiln)](https://github.com/yusuaois/lightkiln/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 [简体中文](README.zh-CN.md) | English
@@ -17,7 +17,7 @@
 
 ## Download
 
-Get the latest version from [Releases](https://github.com/yusuaois/e4pix/releases/latest):
+Get the latest version from [Releases](https://github.com/yusuaois/lightkiln/releases/latest):
 
 | Platform | Requirements | Package | Status |
 |----------|--------------|---------|--------|
@@ -59,7 +59,7 @@ See [supported formats and cameras](docs/supported-cameras.md) for models and fo
 - **Architecture**: [docs/architecture.md](docs/architecture.md)
 - **All developer docs**: [docs/](docs/README.md)
 - **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
-- **Report a problem**: [Issues](https://github.com/yusuaois/e4pix/issues), or **Settings → About → Report a Problem** in the app
+- **Report a problem**: [Issues](https://github.com/yusuaois/lightkiln/issues), or **Settings → About → Report a Problem** in the app
 
 ## License
 

@@ -4,7 +4,7 @@ class AppInfo {
   AppInfo._();
 
   static const String repoOwner = 'yusuaois';
-  static const String repoName = 'e4pix';
+  static const String repoName = 'lightkiln';
 
   static const String repoUrl = 'https://github.com/$repoOwner/$repoName';
 

@@ -185,7 +185,7 @@ void main() {
     await tester.enterText(infoField, 'Lightkiln 3.0.0');
     await press(tester, '打开');
 
-    expect(issue().path, '/yusuaois/e4pix/issues/new');
+    expect(issue().path, '/yusuaois/lightkiln/issues/new');
     expect(issue().queryParameters, {'title': '导出以后是黑的', 'body': '导出以后是黑的\n选了 TIFF\n\nLightkiln 3.0.0'});
     expect(clipboard, issue().queryParameters['body']);
     expect(find.text('内容已复制，如页面为空请粘贴'), findsOneWidget);

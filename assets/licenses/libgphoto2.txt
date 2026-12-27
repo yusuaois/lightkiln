@@ -7,7 +7,7 @@ three defines added to config.h for Android.
 Windows: lightkiln_camera.exe, next to lightkiln.exe, contains the core of the library and
 its driver ptp2. Its source, the two patches to the library and the build script
 are in native/camera in the source code of Lightkiln
-(https://github.com/yusuaois/e4pix). You may change the library and put the
+(https://github.com/yusuaois/lightkiln). You may change the library and put the
 program you built in the place of lightkiln_camera.exe.
 
 Copyright (C) the gPhoto developers; they are listed in the AUTHORS file of the

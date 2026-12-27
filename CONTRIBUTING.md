@@ -4,7 +4,7 @@ Thank you for helping with Lightkiln.
 
 ## Report a problem
 
-Open an [issue](https://github.com/yusuaois/e4pix/issues). Describe what you did, what you expected, and what happened.
+Open an [issue](https://github.com/yusuaois/lightkiln/issues). Describe what you did, what you expected, and what happened.
 Add the version of the app, your system, and the format of the photo. **Report a Problem** in the settings collects this
 information and a log for you. Read the text before you send it, because issues are public.
 

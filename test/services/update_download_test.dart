@@ -46,7 +46,7 @@ void main() {
   Future<void> Function(HttpRequest)? answer;
 
   UpdateAsset asset({String? digest, int? size}) => UpdateAsset(
-    name: 'e4pix_v3.0.1_Windows_Setup.exe',
+    name: 'lightkiln_v3.0.1_Windows_Setup.exe',
     url: 'http://127.0.0.1:${server.port}/setup.exe',
     size: size ?? bytes.length,
     sha256: digest ?? sha256.convert(bytes).toString(),
@@ -107,7 +107,7 @@ void main() {
     expect(seen.last, bytes.length);
     expect((await download(asset()))!.path, file.path);
     expect(ranges, hasLength(1));
-    expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
+    expect(files(), ['lightkiln_v3.0.1_Windows_Setup.exe']);
   });
 
   test('an interrupted download continues', () async {
@@ -121,7 +121,7 @@ void main() {
     expect((await download(asset(), onProgress: seen.add))!.readAsBytesSync(), bytes);
     expect(ranges.last, 'bytes=$got-');
     expect(seen.first, got);
-    expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
+    expect(files(), ['lightkiln_v3.0.1_Windows_Setup.exe']);
   });
 
   test('the server cannot continue: starts again', () async {
@@ -208,7 +208,7 @@ void main() {
     // What is left of it can still be continued.
     answer = null;
     expect(await download(asset()), isNotNull);
-    expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
+    expect(files(), ['lightkiln_v3.0.1_Windows_Setup.exe']);
   });
 
   test('server error, no connection', () async {
@@ -233,10 +233,10 @@ void main() {
 
   test('keeps only the files of this version', () async {
     await download(asset());
-    File(p.join(dir.path, 'e4pix_v3.0.0_Windows_Setup.exe')).writeAsBytesSync([1]);
-    File(p.join(dir.path, 'e4pix_v3.0.0_Windows_Setup.exe.01234567.part')).writeAsBytesSync([1]);
+    File(p.join(dir.path, 'lightkiln_v3.0.0_Windows_Setup.exe')).writeAsBytesSync([1]);
+    File(p.join(dir.path, 'lightkiln_v3.0.0_Windows_Setup.exe.01234567.part')).writeAsBytesSync([1]);
     await UpdateDownloader(dir).keepOnly(asset());
-    expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
+    expect(files(), ['lightkiln_v3.0.1_Windows_Setup.exe']);
     await UpdateDownloader(dir).keepOnly(null);
     expect(files(), isEmpty);
   });

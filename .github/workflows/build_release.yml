@@ -114,16 +114,16 @@ jobs:
         run: |
           TOP="$GITHUB_WORKSPACE"
           cd build/app/outputs/flutter-apk
-          mv app-arm64-v8a-release.apk   "$TOP/e4pix_${TAG}_Android_arm64-v8a.apk"
-          mv app-armeabi-v7a-release.apk "$TOP/e4pix_${TAG}_Android_armeabi-v7a.apk"
-          mv app-release.apk             "$TOP/e4pix_${TAG}_Android_universal.apk"
+          mv app-arm64-v8a-release.apk   "$TOP/lightkiln_${TAG}_Android_arm64-v8a.apk"
+          mv app-armeabi-v7a-release.apk "$TOP/lightkiln_${TAG}_Android_armeabi-v7a.apk"
+          mv app-release.apk             "$TOP/lightkiln_${TAG}_Android_universal.apk"
 
       # Android refuses to install a lower version code over a higher one. Flutter adds the part for each ABI, so the
       # built packages are checked.
       - name: 🔍 Check the Version Codes
         run: |
           AAPT=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
-          for apk in e4pix_*.apk; do
+          for apk in lightkiln_*.apk; do
             INFO=$("$AAPT" dump badging "$apk" | head -1)
             echo "$apk: $INFO"
             [[ "$INFO" =~ versionCode=\'([0-9]+)\'\ versionName=\'([0-9]+)\.([0-9]+)\.([0-9]+) ]] ||
@@ -140,7 +140,7 @@ jobs:
           KEY: fc311f96fe3bc8b9fbb38150553ca56c0a22fc3a7babb0f300b789196c125086
         run: |
           SIGNER=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          for apk in e4pix_*.apk; do
+          for apk in lightkiln_*.apk; do
             # The start of this line differs between versions of apksigner, so only the fingerprint is read. A package
             # with several signatures prints several lines.
             CERTS=$("$SIGNER" verify --print-certs "$apk" |
@@ -154,7 +154,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-release
-          path: e4pix_*_Android_*.apk
+          path: lightkiln_*_Android_*.apk
           if-no-files-found: error
 
   # The camera helper for Windows. Its driver only compiles with GCC, so it is built here and handed to build-windows.
@@ -216,20 +216,20 @@ jobs:
       - name: 🗜️ Compress Portable Build (Zip)
         run: |
           scripts\package_windows_portable.ps1 -Release build\windows\x64\runner\Release `
-            -Out "e4pix_${env:TAG}_Windows_Portable.zip" -Stage build\windows\portable
+            -Out "lightkiln_${env:TAG}_Windows_Portable.zip" -Stage build\windows\portable
 
       - name: 📦 Build Installer
         run: |
           scripts\build_windows_installer.ps1 -Stage build\windows\portable -Version $env:TAG `
-            -Out "e4pix_${env:TAG}_Windows_Setup.exe"
+            -Out "lightkiln_${env:TAG}_Windows_Setup.exe"
 
       - name: 📤 Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
           path: |
-            e4pix_*_Portable.zip
-            e4pix_*_Windows_Setup.exe
+            lightkiln_*_Portable.zip
+            lightkiln_*_Windows_Setup.exe
           if-no-files-found: error
 
   build-linux:
@@ -270,7 +270,7 @@ jobs:
           BUNDLE_DIR="build/linux/x64/release/bundle"
           BUILD_DIR="build/appimage"
           APPDIR="$BUILD_DIR/AppDir"
-          OUTPUT="e4pix_${TAG}_Linux_AppImage.AppImage"
+          OUTPUT="lightkiln_${TAG}_Linux_AppImage.AppImage"
 
           mkdir -p "$BUILD_DIR"
 
@@ -352,15 +352,15 @@ jobs:
       - name: 🗜️ Compress Portable Build (tar.gz)
         run: |
           cd build/linux/x64/release/bundle
-          tar -czf "$GITHUB_WORKSPACE/e4pix_${TAG}_Linux_Portable.tar.gz" .
+          tar -czf "$GITHUB_WORKSPACE/lightkiln_${TAG}_Linux_Portable.tar.gz" .
 
       - name: 📦 Package Debian (.deb)
         run: |
           VERSION="${TAG#v}"
           DEB_VERSION=$(tr - '~' <<< "$VERSION")  # dpkg sorts by this: 3.1.0~beta.1 is older than 3.1.0.
           BUNDLE="build/linux/x64/release/bundle"
-          DEB_DIR="build/deb/e4pix_${VERSION}_amd64"
-          DEB_FILE="e4pix_${VERSION}_Linux_amd64.deb"
+          DEB_DIR="build/deb/lightkiln_${VERSION}_amd64"
+          DEB_FILE="lightkiln_${VERSION}_Linux_amd64.deb"
 
           mkdir -p "$DEB_DIR/opt/lightkiln"
           mkdir -p "$DEB_DIR/usr/share/applications"
@@ -398,7 +398,7 @@ jobs:
            Lightkiln is a cross-platform RAW photo adjustment and camera tethering tool.
            It supports RAW decoding via LibRaw, GPU shader-based real-time preview,
            AI segmentation via EdgeSAM, and USB tethered shooting via gPhoto2.
-          Homepage: https://github.com/yusuaois/e4pix
+          Homepage: https://github.com/yusuaois/lightkiln
           Depends: libc6 (>= 2.38), libgtk-3-0, libglib2.0-0, libnotify4
           Recommends: gphoto2, xdg-desktop-portal-gtk | xdg-desktop-portal-backend
           EOF
@@ -411,7 +411,7 @@ jobs:
           sudo apt-get install -y xvfb libegl1 libgles2 libgl1-mesa-dri dbus
           export LIBGL_ALWAYS_SOFTWARE=1
           BUNDLE="build/linux/x64/release/bundle"
-          IMAGE="$PWD/e4pix_${TAG}_Linux_AppImage.AppImage"
+          IMAGE="$PWD/lightkiln_${TAG}_Linux_AppImage.AppImage"
 
           # The trial run does not reach libraries that are opened by name on first use, so check that the files exist.
           # Update the names when onnxruntime changes version.
@@ -445,9 +445,9 @@ jobs:
         with:
           name: linux-release
           path: |
-            e4pix_*_Linux_AppImage.AppImage
-            e4pix_*_Linux_Portable.tar.gz
-            e4pix_*_Linux_amd64.deb
+            lightkiln_*_Linux_AppImage.AppImage
+            lightkiln_*_Linux_Portable.tar.gz
+            lightkiln_*_Linux_amd64.deb
           if-no-files-found: error
 
   build-macos:
@@ -586,7 +586,7 @@ jobs:
 
       - name: 💿 Create DMG
         run: |
-          DMG="e4pix_${TAG}_macOS.dmg"
+          DMG="lightkiln_${TAG}_macOS.dmg"
           mkdir -p build/dmg
           ditto build/macos/Build/Products/Release/Lightkiln.app build/dmg/Lightkiln.app
           ln -sfn /Applications build/dmg/Applications
@@ -596,7 +596,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: macos-release
-          path: e4pix_*_macOS.dmg
+          path: lightkiln_*_macOS.dmg
           if-no-files-found: error
 
   draft-release:
@@ -631,15 +631,15 @@ jobs:
         run: |
           cd release-artifacts
           WANT=(
-            "e4pix_${TAG}_Android_arm64-v8a.apk"
-            "e4pix_${TAG}_Android_armeabi-v7a.apk"
-            "e4pix_${TAG}_Android_universal.apk"
-            "e4pix_${TAG}_Linux_AppImage.AppImage"
-            "e4pix_${TAG}_Linux_Portable.tar.gz"
-            "e4pix_${TAG#v}_Linux_amd64.deb"
-            "e4pix_${TAG}_Windows_Portable.zip"
-            "e4pix_${TAG}_Windows_Setup.exe"
-            "e4pix_${TAG}_macOS.dmg"
+            "lightkiln_${TAG}_Android_arm64-v8a.apk"
+            "lightkiln_${TAG}_Android_armeabi-v7a.apk"
+            "lightkiln_${TAG}_Android_universal.apk"
+            "lightkiln_${TAG}_Linux_AppImage.AppImage"
+            "lightkiln_${TAG}_Linux_Portable.tar.gz"
+            "lightkiln_${TAG#v}_Linux_amd64.deb"
+            "lightkiln_${TAG}_Windows_Portable.zip"
+            "lightkiln_${TAG}_Windows_Setup.exe"
+            "lightkiln_${TAG}_macOS.dmg"
           )
           RC=0
           for name in "${WANT[@]}"; do
