@@ -60,6 +60,7 @@ that came more than five times in ten seconds.
 | HDR merge | `[HDR]`, `[RawMerge]` | Photos, alignment, stage, and error |
 | Subject or smart selection | `[Segmentation]`, `[SmartRegion]` | Stage, and why nothing was selected |
 | Lens correction | `[LensfunDB]` | Camera and lens of the photo, and what the database has for them |
+| Pen pressure | `[Pen]` | Pressure of the first stroke, and the range that the pen reports |
 | Presets and LUTs | `[Presets]`, `[LutLibrary]`, `[LutTextureCache]` | The file that can't be read, and why. A LUT that is not installed |
 | Photos are missing in the list | `[Import]`, `left out`, `[Permission]` | How many, and why. On Android, whether the app may read files |
 | A part of the window is gray, or a button does nothing | `[FlutterError]`, `[Uncaught]` | The error, the widget or file that it is about, and the place in the code |

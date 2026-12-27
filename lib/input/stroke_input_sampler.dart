@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect;
 
@@ -73,6 +74,13 @@ final class StrokeInputSampler {
   /// The first point while it is held back (see the class comment).
   ({Offset display, Duration timeStamp})? _held;
 
+  /// The lowest and the highest pressure that the pen can report. Null for fingers and mice.
+  (double, double)? _penRange;
+
+  /// Whether this run has logged the pressure of a pen.
+  @visibleForTesting
+  static bool debugPenLogged = false;
+
   /// Number of points kept.
   int get length => _n;
   bool get isEmpty => _n == 0;
@@ -110,6 +118,7 @@ final class StrokeInputSampler {
   /// Points without a preimage are dropped. A point that is held back also returns false.
   bool add(PointerEvent event) {
     if (_finished) return false;
+    if (_n == 0 && isPen(event)) _penRange = (event.pressureMin, event.pressureMax);
     if (_n == 0 && _held == null && firstPressureUntrusted(event)) {
       final d = event.localPosition;
       final c = d.isFinite ? toCanonical(d) : null;
@@ -139,11 +148,26 @@ final class StrokeInputSampler {
   /// position, unless the tip is already there.
   bool finish(Duration timeStamp) {
     final held = takeHeld();
+    _logPen();
     final f = smoother;
     if (f == null || _finished) return held;
     _finished = true;
     if (!f.started || (f.pointer - f.tip).distance <= _kCaughtUp) return held;
     return addAt(f.pointer, timeStamp, f.pointerPressure) || held;
+  }
+
+  /// Logs the pressure of the first pen stroke of a run, because it depends on the device and its driver. A dot says too
+  /// little and is not counted.
+  void _logPen() {
+    final range = _penRange;
+    if (debugPenLogged || range == null || _n < 5) return;
+    debugPenLogged = true;
+    final levels = Uint8List.sublistView(_pressure, 0, _n);
+    String share(int level) => (level / 255).toStringAsFixed(2);
+    debugPrint(
+      '[Pen] first stroke: $_n points in $_lastMs ms, pressure ${share(levels.reduce(min))} to '
+      '${share(levels.reduce(max))}, the pen reports ${range.$1} to ${range.$2}',
+    );
   }
 
   /// Adds the point for a pointer at [display]: that of the tip with smoothing, else its own.

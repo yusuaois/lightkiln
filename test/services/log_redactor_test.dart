@@ -224,10 +224,10 @@ void main() {
                 'UpdateException(download, FileSystemException: writeFrom failed, path = $path (OS Error: full, errno = 28))':
             'errno = 28',
         '[LensfunDB] Skipped $path: XmlParserException: bad': 'bad',
-        '[FlutterError] Exception: Invalid image data (resolving an image codec)\nPath: $path\n#0      _futurize (dart:ui/painting.dart:9223)':
-            'Invalid image data (resolving an image codec)',
         '[RawMerge] Could not clear leftover files: ${os(path)}': 'errno = 2',
         '[Uncaught] ${os(path)}\n#0      _Load.run (package:lightkiln/services/load.dart:12:3)': 'package:lightkiln/services/load.dart:12:3',
+        '[FlutterError] Exception: Invalid image data (resolving an image codec)\nPath: $path\n#0      _futurize (dart:ui/painting.dart:9223)':
+            'Invalid image data (resolving an image codec)',
       };
       lines.forEach((line, kept) {
         test('${path == win ? 'Windows' : 'Android'} ${line.substring(0, line.indexOf(']') + 1)} $kept', () {
@@ -281,6 +281,7 @@ void main() {
           'found "Nikkor Z 24-70mm f/4 S", distortion, lateral CA, vignetting',
       '[LensfunDB] smc PENTAX-DA 18-135mm F3.5-5.6 ED AL [IF] DC WR / RICOH at 18.0 mm, f/0.0 on PENTAX K-3: '
           'no profile of the lens for this camera',
+      '[Pen] first stroke: 84 points in 1200 ms, pressure 0.02 to 0.64, the pen reports 0.0 to 1024.0',
       '[ViewportRender] base failed, keeping last frame: '
           'TextureTooLarge: 20000×13000, the maximum texture size of this device is 16384\n'
           'edits: exposure 0.50, 2 local adjustments with 14 strokes\n'

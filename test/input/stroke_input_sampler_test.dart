@@ -15,6 +15,8 @@ import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/core/geometry/vec.dart';
 import 'package:lightkiln/input/stroke_input_sampler.dart';
 
+import '../helpers/log_lines.dart';
+
 /// Display coordinates × 2 = C, as in the overlay without geometry.
 Vec2? _twice(Offset d) => Vec2(d.dx * 2, d.dy * 2);
 
@@ -120,6 +122,28 @@ void main() {
       expect(pen.points.pressure, [0, 64, 237, 128, 191, 255, 0, 255], reason: '$kind');
     }
     expect(StrokeInputSampler.pressureOf(_down(Offset.zero, 0, pressure: 0.4, pressureMin: 0, pressureMax: 1)), 1.0);
+  });
+
+  test('the pressure of the first pen stroke of a run is logged, not of fingers, dots and later strokes', () async {
+    StrokeInputSampler.debugPenLogged = false;
+    void stroke(PointerDeviceKind kind, int points) {
+      final sampler = StrokeInputSampler(toCanonical: _twice)
+        ..add(_down(Offset.zero, 0, kind: kind, pressure: 102.4, pressureMin: 0, pressureMax: 1024));
+      for (var i = 1; i < points; i++) {
+        sampler.add(
+          _move(Offset(i * 1.0, 0), i * 8000, kind: kind, pressure: 102.4 * i, pressureMin: 0, pressureMax: 1024),
+        );
+      }
+      sampler.finish(const Duration(seconds: 1));
+    }
+
+    final lines = await logLines(() {
+      stroke(PointerDeviceKind.touch, 9);
+      stroke(PointerDeviceKind.stylus, 2);
+      stroke(PointerDeviceKind.stylus, 9);
+      stroke(PointerDeviceKind.stylus, 9);
+    });
+    expect(lines, ['[Pen] first stroke: 9 points in 64 ms, pressure 0.10 to 0.80, the pen reports 0.0 to 1024.0']);
   });
 
   test('points without a preimage are dropped, and their time counts toward the dt of the next point', () {
