@@ -162,7 +162,7 @@ void main() {
       draggingEdge: 70,
       fullSource: !raw,
     );
-    // gateSeed：画笔组件带自动蒙版的参数（调用方打开 `DocGraphBuilder.debugAutoMask`）
+    // gateSeed：画笔组件带自动蒙版的参数
     final first = start(restore: restore);
     final s = RandomEditSession(seed, gateSeed ? withAutoMask(first) : first, w: _w, h: _h);
     final rnd = math.Random(seed * 7919 + 1);
@@ -750,8 +750,6 @@ void main() {
         '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
       ViewportRenderNotifier.dragCoarserTiles = true;
       ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
-      DocGraphBuilder.debugAutoMask = true;
-      addTearDown(() => DocGraphBuilder.debugAutoMask = false);
       await session(seed, maskSeed: masks, retouchSeed: !masks, gateSeed: true);
     }, timeout: const Timeout(Duration(minutes: 30)));
   }

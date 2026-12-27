@@ -52,9 +52,8 @@ class BrushSettings {
   final double hardness; // 0..1，默认 0.7
   final double flow; // 0..1，默认 1.0
   final bool erase; // 加/擦
-  final bool autoMask; // 边缘吸附开关
+  final bool autoMask; // 自动蒙版开关
   final double tolerance; // 自动蒙版颜色容差 0..1
-  final double edgeStrength; // 导向滤波贴边强度 0..1
   final BrushMode mode; // paint / wand / subject
 
   // ── 智能区域(wand)参数 ──
@@ -74,7 +73,6 @@ class BrushSettings {
     this.erase = false,
     this.autoMask = false,
     this.tolerance = 0.15,
-    this.edgeStrength = 0.6,
     this.mode = BrushMode.paint,
     this.wandTolerance = 0.08,
     this.wandInvert = false,
@@ -93,7 +91,6 @@ class BrushSettings {
     bool? erase,
     bool? autoMask,
     double? tolerance,
-    double? edgeStrength,
     BrushMode? mode,
     double? wandTolerance,
     bool? wandInvert,
@@ -108,7 +105,6 @@ class BrushSettings {
     erase: erase ?? this.erase,
     autoMask: autoMask ?? this.autoMask,
     tolerance: tolerance ?? this.tolerance,
-    edgeStrength: edgeStrength ?? this.edgeStrength,
     mode: mode ?? this.mode,
     wandTolerance: wandTolerance ?? this.wandTolerance,
     wandInvert: wandInvert ?? this.wandInvert,
@@ -129,7 +125,6 @@ class BrushSettingsNotifier extends Notifier<BrushSettings> {
   void setErase(bool v) => state = state.copyWith(erase: v);
   void setAutoMask(bool v) => state = state.copyWith(autoMask: v);
   void setTolerance(double v) => state = state.copyWith(tolerance: v);
-  void setEdgeStrength(double v) => state = state.copyWith(edgeStrength: v);
   void setMode(BrushMode v) => state = state.copyWith(mode: v);
   void setWandTolerance(double v) => state = state.copyWith(wandTolerance: v);
   void setWandInvert(bool v) => state = state.copyWith(wandInvert: v);

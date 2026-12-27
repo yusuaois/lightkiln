@@ -305,7 +305,7 @@ class LocalAdjustmentActions {
         }
         return l.updateComponent(t.id, (_) {
           final next = t.copyWith(strokes: [...t.strokes, stroke]);
-          // 边缘感知（阶段 7 才渲染）：打开时写进组件，关掉时不去掉已有的
+          // 自动蒙版：打开时写进组件，关掉时不去掉已有的
           return refine == null || t.refine == refine
               ? next
               : BrushComponent(

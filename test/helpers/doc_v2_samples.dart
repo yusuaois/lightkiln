@@ -427,7 +427,7 @@ Map<String, EditDocument> sampleDocs(int w, int h) {
 /// ③ 的统计项（颗粒 / 锐化 / 降噪随 LOD 变化）之外的文档
 const crossLodDocs = ['neutral', 'develop', 'lens', 'perspective', 'crop', 'locals', 'retouch', 'everything'];
 
-/// [d] 的每个画笔组件都带上自动蒙版的参数（`DocGraphBuilder.debugAutoMask` 打开时它们的覆盖率带颜色门）
+/// [d] 的每个画笔组件都带上自动蒙版的参数（它们的覆盖率带颜色门）
 EditDocument withAutoMask(EditDocument d, {double tolerance = 0.2}) => d.copyWith(
   locals: [
     for (final l in d.locals)

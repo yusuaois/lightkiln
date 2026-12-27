@@ -689,7 +689,7 @@ class _StrokeCount extends ConsumerWidget {
 }
 
 /// 画笔的笔刷设置（局部画笔、减淡 / 加深 / 海绵预设共用）：涂抹 / 擦除、大小、硬度、流量，
-/// 可选的自动蒙版（边缘感知：参数照常写进笔画，阶段 7 才渲染，开关旁注明）
+/// 可选的自动蒙版
 class BrushStrokeSettings extends ConsumerWidget {
   final bool showAutoMask;
   final bool showErase;
@@ -768,15 +768,7 @@ class BrushStrokeSettings extends ConsumerWidget {
         const PressureControls(),
         if (showAutoMask) ...[
           SwitchTile.tile(label: tr('localBrushAutoMask'), value: brush.autoMask, onChanged: n.setAutoMask),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
-            child: Text(
-              tr('localBrushAutoMaskPending'),
-              style: AppTypography.caption.copyWith(color: AppColors.text3),
-            ),
-          ),
-          if (brush.autoMask) ...[
+          if (brush.autoMask)
             MiniSlider(
               label: tr('localBrushAutoMaskTolerance'),
               value: brush.tolerance,
@@ -785,15 +777,6 @@ class BrushStrokeSettings extends ConsumerWidget {
               formatter: (v) => (v * 100).round().toString(),
               onChanged: n.setTolerance,
             ),
-            MiniSlider(
-              label: tr('localBrushAutoMaskEdgeStrength'),
-              value: brush.edgeStrength,
-              min: 0.0,
-              max: 1.0,
-              formatter: (v) => (v * 100).round().toString(),
-              onChanged: n.setEdgeStrength,
-            ),
-          ],
         ],
       ],
     );

@@ -821,9 +821,8 @@ void main() {
   }
 
   group('⑱ 快照里的画笔带颜色门', () {
-    setUp(() => DocGraphBuilder.debugAutoMask = true);
     tearDown(() {
-      DocGraphBuilder.debugAutoMask = false;
+      DocGraphBuilder.debugEdgeRefine = false;
       Exporter.debugBlockEdge = null;
     });
 
@@ -911,9 +910,9 @@ void main() {
     test('同一份文档，开关切换之后快照的图跟着变', () async {
       final d = gated();
       Future<Uint8List> draw(EditDocument d) async => bytes((await DocRenderExecutor(shaders).render(request(d))).image);
-      DocGraphBuilder.debugAutoMask = false;
+      DocGraphBuilder.debugEdgeRefine = true;
       final off = await draw(d);
-      DocGraphBuilder.debugAutoMask = true;
+      DocGraphBuilder.debugEdgeRefine = false;
       final on = await draw(d);
       expect(_differing(on, off), greaterThan(1000));
       expect(_differing(on, await draw(gated())), 0, reason: '与新建的同一份文档');

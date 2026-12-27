@@ -149,7 +149,7 @@ void main() {
   ];
 
   group('① 字段审计', () {
-    // 边缘感知打开来审（产品里关着）：开着时 refine 的字段要进键
+    // 边缘感知打开来审（产品里关着）：refine 的两个字段都要进键
     setUp(() => DocGraphBuilder.debugEdgeRefine = true);
     tearDown(() => DocGraphBuilder.debugEdgeRefine = false);
 
@@ -274,11 +274,8 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 30)));
   });
 
-  group('① 字段审计（自动蒙版的颜色门打开）', () {
-    setUp(() => DocGraphBuilder.debugAutoMask = true);
-    tearDown(() => DocGraphBuilder.debugAutoMask = false);
-
-    // 颜色门打开时改了键也不变的字段
+  group('① 字段审计（自动蒙版的颜色门）', () {
+    // 改了键也不变的字段
     const inertWithGate = {'.refine.edgeStrength.': '颜色门不读强度（字段留着）'};
 
     test('画笔组件（refine、笔画）和修饰层的字段：不影响渲染的不改键，其余的至少改一个键；键没变的 tile 渲染出来逐位相同', () async {

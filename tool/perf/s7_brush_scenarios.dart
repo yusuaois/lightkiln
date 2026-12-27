@@ -3814,9 +3814,8 @@ Future<void> _gateGroup(
   Future<void> Function() recenter,
   Future<void> Function(Future<Map<String, Object?>> Function() s) run,
 ) async {
-  final supported = setAutoMask(true);
   try {
-    for (final on in [false, if (supported) true]) {
+    for (final on in [false, if (hasAutoMask) true]) {
       await _setGate(on);
       final tag = on ? '_gate' : '_nogate';
       Future<void> row(Future<Map<String, Object?>> Function() s) async {
@@ -3859,7 +3858,6 @@ Future<void> _gateGroup(
     }
   } finally {
     await _setGate(false);
-    setAutoMask(false);
   }
 }
 

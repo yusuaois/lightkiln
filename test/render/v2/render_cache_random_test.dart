@@ -89,7 +89,7 @@ void main() {
   }
 
   /// [make]：这个种子用的缓存；[memory]：每一步之后系统的「可用内存」（模拟 Android 的硬下限）
-  /// [gated]：起始文档的画笔组件带自动蒙版的参数（调用方打开 `DocGraphBuilder.debugAutoMask`）
+  /// [gated]：起始文档的画笔组件带自动蒙版的参数
   Future<void> session(
     int seed, {
     required TileCache Function(RandomEditSession s, int? Function() avail) make,
@@ -263,8 +263,6 @@ void main() {
 
   for (final seed in [5, 6]) {
     test('随机编辑序列（种子 $seed，画笔组件带颜色门）：带缓存的渲染 ≡ 冷渲染', () async {
-      DocGraphBuilder.debugAutoMask = true;
-      addTearDown(() => DocGraphBuilder.debugAutoMask = false);
       await session(
         seed,
         gated: true,

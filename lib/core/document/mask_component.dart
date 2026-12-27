@@ -79,7 +79,7 @@ final class BrushComponent extends MaskComponent {
     extras: _extras,
   );
 
-  /// 同一个组件，边缘感知换成 [refine]（null = 不精修）
+  /// 同一个组件，自动蒙版的参数换成 [refine]（null = 关掉）
   BrushComponent withRefine(EdgeRefine? refine) => BrushComponent(
     id: id,
     op: op,
@@ -114,13 +114,13 @@ final class BrushComponent extends MaskComponent {
   );
 }
 
-/// 边缘感知（GPU 导向滤波，§3.1.7 / T7）。参数沿用 v1 autoMask 的含义
+/// 自动蒙版：只画到颜色与笔尖经过处相近的像素（颜色门，`dab_coverage_gated.frag`）。参数沿用 v1 autoMask 的含义
 @immutable
 final class EdgeRefine {
   /// 颜色容差 0..1，越大吸附范围越宽
   final double tolerance;
 
-  /// 贴边强度 0..1
+  /// 贴边强度 0..1。颜色门不用它，只有导向滤波用（`DocGraphBuilder.debugEdgeRefine`）
   final double edgeStrength;
 
   const EdgeRefine({this.tolerance = 0.15, this.edgeStrength = 0.6});

@@ -567,7 +567,7 @@ abstract final class DocGraphBuilder {
           case BrushComponent():
             final gate = gateOf(c);
             nodes.add(CoverageRasterNode(local.id, c, gate: gate));
-            if (gate == null && refines(c)) nodes.add(EdgeRefineNode(local.id, c));
+            if (refines(c)) nodes.add(EdgeRefineNode(local.id, c));
             nodes.add(CoverageWarpNode(local.id, c, chain));
           case RasterComponent():
             nodes.add(CoverageWarpNode(local.id, c, chain));
@@ -594,23 +594,19 @@ abstract final class DocGraphBuilder {
     }
   }
 
-  /// 测试用：打开边缘感知。产品里关着：现在的导向滤波只把蒙版的边抹软，还不是只留颜色相近的像素的自动蒙版
-  /// （§3.5.39）。不进键：切换之后要用新的执行器和缓存
+  /// 测试用：打开边缘感知，带 [BrushComponent.refine] 的组件改走导向滤波、不带颜色门。产品里关着：导向滤波只把
+  /// 蒙版的边抹软，不是只留颜色相近的像素。不进键：切换之后要用新的执行器和缓存
   @visibleForTesting
   static bool debugEdgeRefine = false;
 
   /// 文档之外决定图的结构的东西：按文档对象记着图的地方把它放进签名
-  static Object get structureSig => (debugEdgeRefine, debugAutoMask);
+  static Object get structureSig => debugEdgeRefine;
 
   /// 画笔组件 [c] 的覆盖率要不要做边缘感知：打开了、有参数而且强度大于 0（强度为 0 时结果逐位等于不做）
   static bool refines(BrushComponent c) => debugEdgeRefine && (c.refine?.edgeStrength ?? 0) > 0;
 
-  /// 测试用：打开自动蒙版的颜色门。产品里关着。不进键：切换之后要用新的执行器和缓存
-  @visibleForTesting
-  static bool debugAutoMask = false;
-
-  /// 画笔组件 [c] 的覆盖率带不带颜色门（自动蒙版）：打开了而且有参数。带门的组件不做边缘感知
-  static bool gates(BrushComponent c) => debugAutoMask && c.refine != null;
+  /// 画笔组件 [c] 的覆盖率带不带颜色门（自动蒙版）：有参数就带
+  static bool gates(BrushComponent c) => !debugEdgeRefine && c.refine != null;
 
   /// 带颜色门的组件的容差（钳到 [kAutoMaskMinTolerance]..1）；不带门时为 null
   static double? gateOf(BrushComponent c) =>

@@ -117,11 +117,7 @@ void main() {
   });
 
   /// [doc]；[gated] 时它的画笔组件都带颜色门（自动蒙版）
-  EditDocument docWith({required bool gated}) {
-    DocGraphBuilder.debugAutoMask = gated;
-    addTearDown(() => DocGraphBuilder.debugAutoMask = false);
-    return gated ? withAutoMask(doc) : doc;
-  }
+  EditDocument docWith({required bool gated}) => gated ? withAutoMask(doc) : doc;
 
   Future<ViewportHarness> harness({bool attach = true}) async {
     final h = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70, attach: attach);
@@ -3531,46 +3527,6 @@ void main() {
         expect(identical(h.state.shownDoc, committed), isTrue);
         await h.expectLiveShows(committed, 'H② 松手之后（$where）');
         h.notifier.liveArm(null);
-      }
-    }, timeout: const Timeout(Duration(minutes: 20)));
-
-    test('E② 边缘感知关着（产品的默认）：画进带 refine 的组件、文档里有它时的修饰笔画照常开会话，每帧 ≡ 冷渲染，松手后 ≡ 提交后的文档', () async {
-      const tint = ui.Color(0x402196F3);
-      final docE = docR.updateLocal(
-        _local,
-        (l) => l.updateComponent(
-          _comp,
-          (c) => (c as BrushComponent).withRefine(const EdgeRefine(tolerance: 0.15, edgeStrength: 0.8)),
-        ),
-      );
-      for (final fit in [false, true]) {
-        for (final retouch in [false, true]) {
-          final where = 'fit=$fit，修饰=$retouch';
-          final h = await harness();
-          h.setDoc(docE);
-          final zoom = fit ? 1.0 : zoomFor(h, docE, 0);
-          h.view(zoom);
-          await h.quiet(what: '打开');
-          final intent = retouch
-              ? LiveBrushIntent(placeClone(const Vec2(40, -30)), traceColor: tint)
-              : LiveBrushIntent(placeInto(_local, _comp));
-          h.notifier.liveArm(intent);
-          await h.quiet(what: '选中');
-          expect(h.notifier.debugLiveArmed, isTrue, reason: '落笔前照常备会话（$where）');
-          final p = h.notifier.liveStart(intent);
-          final s = walk(retouch ? 74 : 73, fit ? 1.6 : zoom, id: 's_edge');
-          await paint(h, s, const [1, 6, 14], p, on: docE, where: 'E②（$where）', trace: true);
-          expect(h.notifier.debugLiveSession, isNotNull, reason: '开了实时会话（$where）');
-          expect(h.state.liveTraces, isEmpty, reason: '涂抹中是真实结果，不是笔迹（$where）');
-          final fin = strokeCommitted(strokePrefix(s, 14));
-          final committed = p.apply(docE, fin);
-          h.notifier.liveCommit(fin);
-          h.setDoc(committed);
-          await h.quiet(what: '提交');
-          expect(identical(h.state.shownDoc, committed), isTrue);
-          await h.expectLiveShows(committed, 'E② 松手之后（$where）');
-          h.notifier.liveArm(null);
-        }
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 

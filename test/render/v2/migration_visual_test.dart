@@ -30,8 +30,8 @@
 // 两个判据对黄金样本本身都不成立（最后一个用例），说明它们确实能发现这两种缺陷。
 //
 // 另外两项行为变化也按预期不同处理：
-// - autoMask：v2 的 EdgeRefine 在阶段 7，5b 渲染时不收边。v1 的收边主要是去掉覆盖（导向滤波在边缘处
-//   也会外扩一点），所以要求 v1 的覆盖区域绝大部分在 v2 里（召回 ≥ 0.95），不要求 IoU；
+// - autoMask：v1 按颜色收边之后再做导向滤波，v2 只有颜色门，边上那一圈不同：IoU ≥ 0.85，而且 v1 的覆盖区域
+//   绝大部分在 v2 里（召回 ≥ 0.95）；
 // - 颗粒：不裁剪时两边的噪声在同一组 L0 坐标上生成，按全局判据比较（算法相同）；裁剪后噪声场挪到
 //   输出 L0 全局坐标上（§3.1.6），逐像素不可比：关掉颗粒后按全局判据比较，颗粒强度（高通标准差）
 //   比值在 [0.9, 1.35]（旧管线的裁剪 pass 用三次卷积，把颗粒柔化了约 20%，新管线没有这一步）。
@@ -229,17 +229,17 @@ void main() {
         final valid = [for (var i = 0; i < df.length; i++) df[i] >= 24 && !baseMismatch[i]];
         final m1 = [for (var i = 0; i < d1.length; i++) valid[i] && d1[i] > 0.5 * df[i]];
         final m2 = [for (var i = 0; i < d2.length; i++) valid[i] && d2[i] > 0.5 * df[i]];
-        if (name.contains('automask')) {
+        final autoMask = name.contains('automask');
+        if (autoMask) {
           final r = recall(m1, m2, valid: valid);
-          report.add('局部覆盖（autoMask，EdgeRefine 在阶段 7：预期变化）：v1 覆盖区域在 v2 里的比例 ${r.toStringAsFixed(4)}');
+          report.add('自动蒙版：v1 覆盖区域在 v2 里的比例 ${r.toStringAsFixed(4)}');
           check(r, greaterThanOrEqualTo(0.95), reason: '$name：召回 $r');
-        } else {
-          final u = iou(m1, m2, w, h, valid: valid);
-          // 全局颜色属于「预期变化」的 fixture 放宽到 0.96（见文件头）
-          final limit = _auditChanges(doc).isEmpty ? 0.98 : 0.96;
-          report.add('局部覆盖图 IoU ${u.toStringAsFixed(4)}（阈值 $limit）');
-          check(u, greaterThanOrEqualTo(limit), reason: '$name：局部覆盖图 IoU $u < $limit');
         }
+        final u = iou(m1, m2, w, h, valid: valid);
+        // 自动蒙版、全局颜色属于「预期变化」的 fixture 放宽（见文件头）
+        final limit = autoMask ? 0.85 : (_auditChanges(doc).isEmpty ? 0.98 : 0.96);
+        report.add('局部覆盖图 IoU ${u.toStringAsFixed(4)}（阈值 $limit）');
+        check(u, greaterThanOrEqualTo(limit), reason: '$name：局部覆盖图 IoU $u < $limit');
         addEdited(dilate(union(threshold(d1, 2), threshold(d2, 2)), w, h, 3));
       } else {
         check(ref.has('local'), isFalse, reason: '$name：参考数据里有局部调整，fixture 里没有（参考数据过期）');

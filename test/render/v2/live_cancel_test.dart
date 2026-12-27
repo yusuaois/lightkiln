@@ -23,7 +23,6 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart' show debugDetachCount;
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
@@ -86,8 +85,6 @@ void main() {
     }) async {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 128;
-      DocGraphBuilder.debugAutoMask = gated;
-      addTearDown(() => DocGraphBuilder.debugAutoMask = false);
       final cropped = docs['crop']!.copyWith(develop: docs['locals']!.develop, locals: docs['locals']!.locals);
       final plain = gated ? withAutoMask(cropped) : cropped;
       final base = !restore

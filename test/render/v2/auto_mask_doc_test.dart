@@ -1,8 +1,8 @@
-// 自动蒙版（带颜色门的画笔组件）在文档层面：走产品路径，用 `DocGraphBuilder.debugAutoMask` 打开。设备套件的 mask 组。
+// 自动蒙版（带颜色门的画笔组件）在文档层面，走产品路径。设备套件的 mask 组。
 // ① tile ≡ 整图，② 带缓存 ≡ 冷渲染（改容差、改画过的一笔、改规范层），③ 导出 ≡ 预览，一次导出只读一次参照色取的那一层；④ 门只会把蒙版变小、覆盖率为空的组件；
 // ⑤ 修饰改了规范层：蒙版只在规范层变了的像素、参照色变了的那几段上变；⑥ 改容差只重算这个组件；
 // ⑦ 不同 LOD：差 ≥ 0.1 的像素只在粗的那一层上跨着颜色边的那一列；⑧ 都开得了实时会话；
-// ⑨ 参照色取的那一层只读回一次；⑩ 关着（产品的默认）时带 refine 的文档 ≡ 去掉 refine 的；
+// ⑨ 参照色取的那一层只读回一次；⑩ 边缘强度不影响画面，没有自动蒙版的文档不读那一层；
 // ⑪ 宽照片：导向图和参照色先收成 8 位，蒙版 ≡ 收成 8 位的那张照片的。
 // 每条打印一行 `AUTOMASKDOC|{json}`。
 import 'dart:async';
@@ -91,13 +91,11 @@ void main() {
   setUp(() {
     TileLayer.debugTileEdge = 128;
     TileLayer.debugSingleTileMaxEdge = 64;
-    DocGraphBuilder.debugAutoMask = true;
   });
   tearDown(() {
     TileLayer.debugTileEdge = null;
     TileLayer.debugSingleTileMaxEdge = null;
     Exporter.debugBlockEdge = null;
-    DocGraphBuilder.debugAutoMask = false;
   });
 
   const refine = EdgeRefine(tolerance: 0.15, edgeStrength: 0.8);
@@ -600,29 +598,17 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 20)));
 
-  test('⑩ 关着（产品的默认）：带 refine 的文档 ≡ 去掉 refine 的同一份，键也相同', () async {
-    DocGraphBuilder.debugAutoMask = false;
-    final on = docOf([brush(), plain], others: [second()]);
-    final off = docOf([brush(refine: null), plain], others: [
-      localOf('l_two', [
-        BrushComponent(
-          id: const NodeId('c_two'),
-          strokes: [strokeOf('t1', const [Vec2(cx + 100, cy + 60), Vec2(cx + 230, cy + 150)], radius: 36, hardness: 0.3)],
-        ),
-      ], {'exposure': -0.8}),
-    ]);
+  test('⑩ 边缘强度不影响画面，键也相同；没有自动蒙版的文档不读参照色取的那一层', () async {
     final ex = DocRenderExecutor(shaders, cache: TileCache());
-    final ka = ex.debugKeys(req(on, DocPurpose.viewport, 0)), kb = ex.debugKeys(req(off, DocPurpose.viewport, 0));
-    for (final name in ka.keys) {
-      if (name.startsWith('covO:') || name.startsWith('warped:')) expect(ka[name], kb[name], reason: name);
-    }
-    final a = await tiles(ex, on, DocPurpose.viewport, 0);
-    final b = await tiles(DocRenderExecutor(shaders), off, DocPurpose.viewport, 0);
-    for (final id in b.keys) {
-      expect(a[id], b[id], reason: '$id');
-    }
+    final a = docOf([brush(), plain]);
+    final b = docOf([brush(refine: EdgeRefine(tolerance: refine.tolerance, edgeStrength: 0)), plain]);
+    expect(ex.debugKeys(req(a, DocPurpose.viewport, 0)), ex.debugKeys(req(b, DocPurpose.viewport, 0)));
+    final (pa, _) = await whole(a, DocPurpose.viewport, 0);
+    final (pb, _) = await whole(b, DocPurpose.viewport, 0);
+    expect(pa, pb);
+    await whole(docOf([brush(refine: null), plain]), DocPurpose.viewport, 0, ex: ex);
     expect(ex.debugRefLevelReads, 0);
-  }, timeout: const Timeout(Duration(minutes: 20)));
+  });
 
   test('⑪ 宽照片：蒙版 ≡ 收成 8 位的那张照片的；tile ≡ 整图，带缓存 ≡ 冷渲染', () async {
     await shaders.loadWide();

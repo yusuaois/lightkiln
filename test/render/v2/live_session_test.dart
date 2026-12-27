@@ -250,7 +250,6 @@ void main() {
     LiveSession.debugWaitForCoverage = false;
     LiveSession.debugReadMargin = null;
     StrokeFold.debugCellEdge = null;
-    DocGraphBuilder.debugAutoMask = false;
   });
 
   TileCache newCache() => TileCache(budgetBytes: 512 << 20, availableMemory: () => null);
@@ -582,10 +581,10 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('边缘感知关着（产品的默认）：画进带 refine 的组件照常开会话（几何要重采样，L0 / L1）', () async {
+    test('画进带颜色门的组件（几何要重采样，L0 / L1）', () async {
       for (final lod in [0, 1]) {
         await scenario(
-          '画进带 refine 的组件 L$lod',
+          '画进带颜色门的组件 L$lod',
           base: docs['refine']!,
           stroke: _walk(131 + lod, Vec2(cx - 60, cy - 40), radius: 18),
           lod: lod,
@@ -978,7 +977,6 @@ void main() {
 
   // 画笔组件带颜色门（自动蒙版）。`scenario` 另核对松手之后不再读回、不再取参照色
   group('带颜色门的画笔组件：途中 ≡ 前缀的冷渲染，最后一帧 ≡ 提交后，晋升之后全部命中', () {
-    setUp(() => DocGraphBuilder.debugAutoMask = true);
     EditDocument retouched({bool denoise = false}) => docs['retouch']!.copyWith(
       develop: denoise ? docs['locals']!.develop.copyWith(denoiseLuma: 40, denoiseColor: 40) : docs['locals']!.develop,
       locals: docs['locals']!.locals,
@@ -1312,7 +1310,6 @@ void main() {
 
   // 文档里有带颜色门的画笔组件时的修饰笔画：没有写到那些笔画附近的照常；写到了，会话抛 `LiveGateTouched`
   group('文档里有带颜色门的画笔组件时的修饰笔画', () {
-    setUp(() => DocGraphBuilder.debugAutoMask = true);
     // 样例的画笔笔画都在 x < 550 的地方
     const free = ui.Rect.fromLTRB(590, 60, 735, 450);
     EditDocument gated({bool snapshot = false}) =>
@@ -1814,7 +1811,6 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 20)));
 
     test('画笔组件带颜色门（自动蒙版）：笔尖周围备块、走出去再备，每帧 ≡ 冷渲染的蒙版，L1', () async {
-      DocGraphBuilder.debugAutoMask = true;
       LiveSession.debugTipMargin = 8;
       await maskScenario(
         '带门的蒙版 L1',
@@ -2034,7 +2030,6 @@ void main() {
 
     for (final (gated, note) in [(false, ''), (true, '（画笔组件带颜色门）')]) {
       test('⑥ 涂抹中视口变了：放弃原来的会话，按新的层和目标另开一个接着出，结果仍 ≡ 冷渲染$note', () async {
-        DocGraphBuilder.debugAutoMask = gated;
         final base = gated ? withAutoMask(withLocals('crop')) : withLocals('crop');
         final cache = newCache();
         final ex = DocRenderExecutor(shaders, cache: cache);
@@ -2194,13 +2189,13 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 10)));
 
-    test('仿制，边缘感知关着（产品的默认）：文档里有带 refine 的组件照常开会话，L0 / L1，tile', () async {
+    test('仿制，文档里有带颜色门的组件，离它的笔画远（几何要重采样），L0 / L1，tile', () async {
       for (final lod in [0, 1]) {
         await scenario(
-          '仿制，有带 refine 的组件 L$lod',
+          '仿制，有带颜色门的组件 L$lod',
           base: docs['refine']!,
           // 留在裁剪框的原像里面：伸出备好的区域的单元松手时不另存补丁
-          stroke: _walk(133 + lod, Vec2(cx - 20, cy - 50), radius: 14, within: const ui.Rect.fromLTWH(220, 130, 300, 200)),
+          stroke: _walk(133 + lod, Vec2(cx + 120, cy + 120), radius: 14, within: const ui.Rect.fromLTWH(420, 330, 200, 90)),
           apply: _clone(const Vec2(-110, 70)),
           lod: lod,
           retouch: true,

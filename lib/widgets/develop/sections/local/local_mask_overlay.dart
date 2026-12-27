@@ -762,8 +762,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
 
   bool _onPicture(Offset at) => (Offset.zero & widget.imageDisplaySize).contains(at);
 
-  EdgeRefine? _refineOf(BrushSettings brush) =>
-      brush.autoMask ? EdgeRefine(tolerance: brush.tolerance, edgeStrength: brush.edgeStrength) : null;
+  EdgeRefine? _refineOf(BrushSettings brush) => brush.autoMask ? EdgeRefine(tolerance: brush.tolerance) : null;
 
   /// 取样、选一笔的那一下抬起：十字、圈留不留下（和画完一笔一样）。应用切走时补的抬起不算，回 false
   bool _pressEnd(PointerUpEvent e) {

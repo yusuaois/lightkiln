@@ -23,7 +23,6 @@ import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/gpu_limits.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
-import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/graph/v2/passes.dart';
 import 'package:e4pix/render/source_pixels.dart';
@@ -470,8 +469,6 @@ void main() {
 
     for (final (name, gated) in [('everything', false), ('refine', false), ('denoise', false), ('everything', true)]) {
       test('$name${gated ? '（画笔带颜色门）' : ''} 的 tile', () async {
-        DocGraphBuilder.debugAutoMask = gated;
-        addTearDown(() => DocGraphBuilder.debugAutoMask = false);
         final doc = far(gated ? withAutoMask(uncropped(name)) : uncropped(name));
         final req = DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: big, outputLod: 1);
         final tiles = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 1).tiles;
@@ -506,8 +503,6 @@ void main() {
     }
 
     test('画进带颜色门的组件、到处都看得见：导向图放不进一张纹理，不开会话；只看得见一边时照常', () async {
-      DocGraphBuilder.debugAutoMask = true;
-      addTearDown(() => DocGraphBuilder.debugAutoMask = false);
       GpuLimits.debugMaxTextureSize = limit;
       final place = placeInto(const NodeId('l_brush'), const NodeId('c_brush'));
       final base = withAutoMask(uncropped('everything'));
