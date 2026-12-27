@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -256,7 +258,9 @@ KeyEventResult _handleAction(
 
   if (_brushActions.contains(action)) return _changeBrush(ref, event, more: action == AppAction.brushLarger);
 
-  if (event is! KeyDownEvent) return KeyEventResult.ignored;
+  // Only the keys for the next and previous photo go on while held.
+  final held = event is KeyRepeatEvent && (action == AppAction.nextImage || action == AppAction.prevImage);
+  if (event is! KeyDownEvent && !held) return KeyEventResult.ignored;
 
   switch (action) {
     case AppAction.toggleFullscreen:
@@ -294,11 +298,11 @@ KeyEventResult _handleAction(
 
     case AppAction.nextImage:
       if (inCrop) return KeyEventResult.ignored;
-      return _switchImage(ref, 1);
+      return _switchImage(ref, 1, held: held);
 
     case AppAction.prevImage:
       if (inCrop) return KeyEventResult.ignored;
-      return _switchImage(ref, -1);
+      return _switchImage(ref, -1, held: held);
 
     case AppAction.toggleMaskOverlay:
       // Only on the local adjustment, dodge / burn and sponge pages, which have a mask hint.
@@ -317,7 +321,17 @@ KeyEventResult _handleAction(
   }
 }
 
-KeyEventResult _switchImage(WidgetRef ref, int delta) {
+/// How long a held key leaves each photo on screen.
+const _heldStay = Duration(milliseconds: 250);
+
+/// Runs for [_heldStay] from the first repeat that finds the photo on screen.
+Timer? _stay;
+
+/// Opens the next ([delta] 1) or the previous photo (-1).
+///
+/// While the key is [held], each photo has to appear first, because the decode of a JPEG cannot be
+/// cancelled, and it ends at the last photo instead of starting over.
+KeyEventResult _switchImage(WidgetRef ref, int delta, {required bool held}) {
   // During a stroke or a drag, stay on this photo but do not pass the key on either.
   if (ref.read(renderSchedulerProvider).interacting) return KeyEventResult.handled;
   final shots = ref.read(shotsNotifierProvider);
@@ -325,6 +339,14 @@ KeyEventResult _switchImage(WidgetRef ref, int delta) {
   final visible = ref.read(filteredShotsProvider);
   if (visible.isEmpty) return KeyEventResult.ignored;
   final active = ref.read(activeShotPathProvider);
+  if (held) {
+    if (active == (delta > 0 ? visible.last : visible.first).path) return KeyEventResult.handled;
+    if (ref.read(imageNotifierProvider).isLoading || ref.read(viewportRenderProvider.notifier).awaitsBase) {
+      return KeyEventResult.handled;
+    }
+    if ((_stay ??= Timer(_heldStay, () {})).isActive) return KeyEventResult.handled;
+  }
+  _stay = null;
   // Start with the first photo when none is selected.
   final next = active == null ? visible.first.path : stepVisible(shots, visible, active, delta);
   if (next == null) return KeyEventResult.ignored;

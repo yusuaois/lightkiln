@@ -454,6 +454,23 @@ void main() {
       expect(identical(h.state.baseDoc, cropped), isTrue);
       await h.expectShowsCurrent('back to the main preview');
     });
+
+    test('the next photo is awaited until it is drawn, but not while the main preview is not on screen', () async {
+      final h = await harness();
+      final photo = h.container.read(activeFilePathProvider.notifier);
+      h.setDoc(doc);
+      expect(h.notifier.awaitsBase, isTrue);
+      await h.quiet(what: 'first photo');
+      expect(h.notifier.awaitsBase, isFalse);
+      await photo.set('b.jpg');
+      expect(h.notifier.awaitsBase, isTrue);
+      h.setDoc(exposed(doc, 0.5));
+      await h.quiet(what: 'second photo');
+      expect(h.notifier.awaitsBase, isFalse);
+      h.notifier.detachBase();
+      await photo.set('c.jpg');
+      expect(h.notifier.awaitsBase, isFalse);
+    });
   });
 
   test('RAW from the decode cache, whose pixels come later: the next finer source level is warmed up once the pixels arrive', () async {

@@ -1730,6 +1730,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (_baseUsers > 0) _baseUsers--;
   }
 
+  /// Whether the photo is still to appear: the base is on screen and has no picture yet.
+  bool get awaitsBase => _baseUsers > 0 && state.base == null;
+
   /// Drops the whole mask hint when the photo changes.
   void _clearMaskBase() {
     _maskGen++;
