@@ -166,6 +166,8 @@
   "completed": "Completed",
   "origin": "Original",
   "cropAspectFree": "Free",
+  "cropAspectOriginal": "Original",
+  "cropAspectSwap": "Click again to switch orientation",
   "rotate90CCW": "Rotate 90° Left",
   "rotate90CW": "Rotate 90° Right",
   "flipHorizontal": "Flip Horizontal",

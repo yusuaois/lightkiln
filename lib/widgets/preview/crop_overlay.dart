@@ -174,6 +174,10 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
     final delta = _view.displayToOutput(d.localPosition - _dragStart);
     final dx = delta.x, dy = delta.y;
     final c0 = _cropAtDragStart;
+    if (_drag != _Handle.body && ref.read(cropAspectProvider).locked) {
+      ref.read(cropDraftProvider.notifier).update(_resizeLocked(c0, dx, dy));
+      return;
+    }
     var x = c0.x, y = c0.y, w = c0.width, h = c0.height;
 
     switch (_drag) {
@@ -224,6 +228,52 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
     ref
         .read(cropDraftProvider.notifier)
         .update(c0.copyWith(x: x, y: y, width: w, height: h));
+  }
+
+  /// 比例锁着时拖手柄：框按原来的宽高比整个缩放，对面那个角（拖边时是对边的中点）不动。碰到画面的边、
+  /// 小到 [_minSize] 就停住
+  CropParams _resizeLocked(CropParams c0, double dx, double dy) {
+    final (sx, sy) = switch (_drag) {
+      _Handle.tl => (-1, -1),
+      _Handle.t => (0, -1),
+      _Handle.tr => (1, -1),
+      _Handle.l => (-1, 0),
+      _Handle.r => (1, 0),
+      _Handle.bl => (-1, 1),
+      _Handle.b => (0, 1),
+      _ => (1, 1),
+    };
+    // 从不动的那一点到手柄（显示像素）。指针不在这条线上时取线上离它最近的一点
+    final size = widget.imageDisplaySize;
+    final to = Offset(sx * c0.width * size.width, sy * c0.height * size.height);
+    final moved = Offset(dx * size.width, dy * size.height);
+    final wanted = 1 + (moved.dx * to.dx + moved.dy * to.dy) / to.distanceSquared;
+
+    // 往手柄那一侧还能放多大；这个方向没在拖时两边一起放大
+    double room(int side, double from, double length) => switch (side) {
+      -1 => from + length,
+      1 => 1 - from,
+      _ => 2 * math.min(from + length / 2, 1 - from - length / 2),
+    };
+    final most = math.min(room(sx, c0.x, c0.width) / c0.width, room(sy, c0.y, c0.height) / c0.height);
+    final least = math.min(1.0, _minSize / math.min(c0.width, c0.height));
+    final scale = math.max(least, math.min(most, wanted));
+
+    // 碰到边时正好是 0 和 1，不留浮点的零头
+    (double, double) side(int side, double from, double length) {
+      var l = length * scale;
+      if (l > 1 - 1e-9) l = 1;
+      final start = switch (side) {
+        -1 => from + length - l,
+        1 => from,
+        _ => from + (length - l) / 2,
+      };
+      return (start < 1e-9 ? 0 : math.min(start, 1 - l), l);
+    }
+
+    final (x, w) = side(sx, c0.x, c0.width);
+    final (y, h) = side(sy, c0.y, c0.height);
+    return c0.copyWith(x: x, y: y, width: w, height: h);
   }
 
   void _handlePanEnd(DragEndDetails _) {

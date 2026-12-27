@@ -166,6 +166,8 @@
   "completed": "完成",
   "origin": "原片",
   "cropAspectFree": "自由",
+  "cropAspectOriginal": "原始",
+  "cropAspectSwap": "再次点击切换横竖",
   "rotate90CCW": "逆时针旋转 90°",
   "rotate90CW": "顺时针旋转 90°",
   "flipHorizontal": "水平翻转",

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/crop_params.dart';
+import '../../core/models/crop_ratio.dart';
 import '../../core/models/v1_document_interop.dart';
 import '../providers.dart';
 
@@ -35,11 +36,25 @@ final cropDraftProvider = NotifierProvider<CropDraftNotifier, CropParams>(
   CropDraftNotifier.new,
 );
 
+/// 裁剪框锁住的比例，和草稿一起由 [enterCropMode] 摆好
+class CropAspectNotifier extends Notifier<CropAspect> {
+  @override
+  CropAspect build() => CropAspect.free;
+
+  void set(CropAspect v) => state = v;
+}
+
+final cropAspectProvider = NotifierProvider<CropAspectNotifier, CropAspect>(CropAspectNotifier.new);
+
 /// 进入裁剪模式：把文档的方向 + 裁剪框拷贝到 draft，flag 翻成 true
 void enterCropMode(WidgetRef ref) {
   final doc = ref.read(documentProvider).doc;
   if (doc == null || !ref.read(documentProvider.notifier).canEdit) return;
-  ref.read(cropDraftProvider.notifier).reset(doc.geometry.cropParams);
+  final crop = doc.geometry.cropParams;
+  ref.read(cropDraftProvider.notifier).reset(crop);
+  ref
+      .read(cropAspectProvider.notifier)
+      .set(CropAspect.recognize(crop, crop.photoAspectFor(doc.source.width, doc.source.height)));
   ref.read(cropEditModeProvider.notifier).set(true);
 }
 

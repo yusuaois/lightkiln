@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 import '../geometry/geometry_chain.dart';
@@ -77,21 +79,23 @@ class CropParams {
     flipV: flipV ?? this.flipV,
   );
 
-  /// 锁定纵横比时围绕中心
-  CropParams resizeKeepingAspectRatio(
-    double sourceAspectRatio, {
-    required double newWidth,
-    required double targetAspect,
-  }) {
-    final newHeight = (newWidth * sourceAspectRatio) / targetAspect;
-    final cx = x + width / 2;
-    final cy = y + height / 2;
-    var nx = cx - newWidth / 2;
-    var ny = cy - newHeight / 2;
-    nx = nx.clamp(0.0, 1.0 - newWidth);
-    ny = ny.clamp(0.0, 1.0 - newHeight);
-    return CropParams(x: nx, y: ny, width: newWidth, height: newHeight);
+  /// 裁剪以前的画面（转过 90° 之后）的宽 ÷ 高
+  double photoAspectFor(int srcW, int srcH) => orientationSwapsAxes ? srcH / srcW : srcW / srcH;
+
+  /// 框换成正中间最大的一个，宽 ÷ 高是 [aspect]；[photo] 见 [photoAspectFor]
+  CropParams withLargestFrame(double aspect, double photo) {
+    final w = math.min(1.0, aspect / photo), h = math.min(1.0, photo / aspect);
+    return copyWith(x: 0.5 - w / 2, y: 0.5 - h / 2, width: w, height: h);
   }
+
+  /// 画面转 90°（[clockwise] 或反过来），框跟着转：框住的内容不变
+  CropParams turned({required bool clockwise}) => copyWith(
+    x: math.max(0, clockwise ? 1 - (y + height) : y),
+    y: math.max(0, clockwise ? x : 1 - (x + width)),
+    width: height,
+    height: width,
+    orientation: (orientation + (clockwise ? 1 : -1)) % 4,
+  );
 
   Map<String, dynamic> toJson() => {
     'x': x,
