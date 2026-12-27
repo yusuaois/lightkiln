@@ -426,8 +426,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final width = MediaQuery.of(context).size.width;
     final landscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
-    // 再窄，横向布局里照片就剩不到一百像素宽了
-    final isVertical = width < 600;
+    // 再窄，横向布局里照片就剩不到一百像素宽了；竖着的窗口（折叠屏）要更宽一些才比竖向布局划算
+    final isVertical = width < (landscape ? 600 : 720);
     _syncImmersiveMode(landscape);
     final isFullscreen = ref.watch(fullscreenPreviewProvider);
     final keys = ref.watch(keybindingServiceProvider);

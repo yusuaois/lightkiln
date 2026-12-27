@@ -26,7 +26,10 @@ void main() {
     (const Size(484, 400), true),
     (const Size(590, 800), true),
     (const Size(600, 400), false),
-    (const Size(620, 800), false),
+    (const Size(673, 841), true),
+    (const Size(719, 800), true),
+    (const Size(720, 800), false),
+    (const Size(841, 673), false),
   ]) {
     testWidgets('$size：${vertical ? '竖' : '横'}向布局，没有东西在窗口外面，照片有地方', (tester) async {
       final h = await DevelopHarness.pump(tester, size: size);
