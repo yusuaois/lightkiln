@@ -26,7 +26,7 @@ import '../helpers/translations.dart';
 const _smaller = LogicalKeyboardKey.bracketLeft, _larger = LogicalKeyboardKey.bracketRight;
 const _shift = LogicalKeyboardKey.shiftLeft, _alt = LogicalKeyboardKey.altLeft;
 const _local = NodeId('l_a');
-const _noSource = '在历史面板中选择源';
+const _noSource = '请先在「历史记录」中设置画笔源';
 const _gone = Duration(milliseconds: 1600);
 
 /// 右键拖动只在电脑上有，测试里默认的平台是安卓
@@ -159,7 +159,7 @@ void main() {
     await tester.pump(_gone);
     await tester.pump(_gone);
     expect(text(h), isNull);
-    await slide(h, '笔刷大小');
+    await slide(h, '大小');
     expect(text(h), '大小 ${formatBrushSize(h.c.read(brushSettingsProvider).radius)}');
     await slide(h, '硬度');
     expect(text(h), '硬度 ${(h.c.read(brushSettingsProvider).hardness * 100).round()}');
@@ -177,7 +177,7 @@ void main() {
     expect(text(h), '大小 24‰');
     await key(h, _smaller, shift: true);
     expect(text(h), '硬度 90%');
-    await slide(h, '半径');
+    await slide(h, '大小');
     expect(text(h), startsWith('大小 '));
     expect(text(h), endsWith('‰'));
     await tester.pump(_gone);
@@ -327,7 +327,7 @@ void main() {
       await paint(h, g, h.rect.center);
       expect(rings(h), hasLength(1));
       final at = rings(h).single.center;
-      await slide(h, '半径');
+      await slide(h, '大小');
       expect(text(h), isNotNull);
       expect(rings(h), hasLength(1));
       expect(rings(h).single.center, offsetMoreOrLessEquals(at, epsilon: 0.01));
@@ -342,7 +342,7 @@ void main() {
       await pen.moveTo(h.rect.center + const Offset(90, 90));
       await tester.pump(const Duration(milliseconds: 400));
       expect(rings(h), isEmpty);
-      await slide(h, '笔刷大小');
+      await slide(h, '大小');
       expect(rings(h), hasLength(1));
       expect(rings(h).single.center, offsetMoreOrLessEquals(h.rect.center, epsilon: 0.01));
       // 提示还在的时候鼠标进来：圈是鼠标那里的，数字跟过去

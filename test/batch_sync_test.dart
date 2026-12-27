@@ -373,18 +373,18 @@ void main() {
 
     final two = ['x/a.jpg', 'x/b.arw'], four = [for (var i = 0; i < 4; i++) 'x/$i.jpg'];
     for (final (name, report, zh, en) in [
-      ('都换上了', const SyncReport(synced: 3), '已同步到 3 张', 'Synced to 3 photos'),
+      ('都换上了', const SyncReport(synced: 3), '已同步到 3 张照片', 'Photos synced: 3'),
       (
         '跳过两张：写文件名',
         SyncReport(synced: 2, skipped: two),
-        '已同步到 2 张，跳过了 a.jpg、b.arw：现在存不了它们的编辑',
-        "Synced to 2 photos. Skipped a.jpg, b.arw: their edits can't be saved right now",
+        '已同步到 2 张照片。已跳过 a.jpg、b.arw：无法保存其编辑。',
+        "Photos synced: 2. Skipped a.jpg, b.arw: their edits can't be saved right now.",
       ),
       (
         '跳过四张：写张数',
         SyncReport(synced: 2, skipped: four),
-        '已同步到 2 张，跳过了 4张照片：现在存不了它们的编辑',
-        "Synced to 2 photos. Skipped 4 photos: their edits can't be saved right now",
+        '已同步到 2 张照片。已跳过 4 张照片：无法保存其编辑。',
+        "Photos synced: 2. Skipped 4 photos: their edits can't be saved right now.",
       ),
     ]) {
       test(name, () {
@@ -395,10 +395,10 @@ void main() {
 
     test('长宽比不同的：没有跳过时只有这一句，有跳过的时候分两行', () {
       final warn = text(const SyncReport(synced: 3, aspectDiffers: 1), 'zh-CN');
-      expect(warn, startsWith('已同步。其中 1 张'));
+      expect(warn, startsWith('已同步。1 张照片'));
       expect(
         text(SyncReport(synced: 2, skipped: two, aspectDiffers: 1), 'zh-CN'),
-        '已同步到 2 张，跳过了 a.jpg、b.arw：现在存不了它们的编辑\n$warn',
+        '已同步到 2 张照片。已跳过 a.jpg、b.arw：无法保存其编辑。\n$warn',
       );
     });
   });

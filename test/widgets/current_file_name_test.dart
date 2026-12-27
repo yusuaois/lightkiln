@@ -244,18 +244,18 @@ void main() {
       await bar(tester);
       expect(texts(tester), [exif, '7008×4672', 'DSC04512.ARW']);
       await bar(tester, metadata: null);
-      expect(texts(tester), ['没有拍摄信息', '7008×4672', 'DSC04512.ARW']);
+      expect(texts(tester), ['无拍摄信息', '7008×4672', 'DSC04512.ARW']);
       await bar(tester, opened: false);
       expect(texts(tester), ['DSC04512.ARW']);
       await bar(tester, name: null, opened: false);
-      expect(texts(tester), ['尚未选择图像']);
+      expect(texts(tester), ['未选择照片']);
     });
 
     testWidgets('这一张打不开：上一张的拍摄信息和尺寸不留着', (tester) async {
       final image = await bar(tester);
       image.fail();
       await tester.pump();
-      expect(texts(tester), ['没有拍摄信息', 'DSC04512.ARW']);
+      expect(texts(tester), ['无拍摄信息', 'DSC04512.ARW']);
     });
 
     for (final (width, scale) in [(382.0, 1.0), (336.0, 1.0), (382.0, 1.3), (336.0, 2.0), (200.0, 1.0)]) {
@@ -323,7 +323,7 @@ void main() {
       testWidgets('还在载入高清、系统字号 $scale 倍：都放得下', (tester) async {
         if (!await loadRoboto(tester)) return;
         await page(tester, preliminary: true, scale: scale);
-        expect(texts(tester).toSet(), {'DSC04512.ARW', '高清加载中…', exif, size});
+        expect(texts(tester).toSet(), {'DSC04512.ARW', '正在加载高清画面…', exif, size});
         final box = tester.getRect(find.byType(PageView));
         for (final (text, rect) in written(tester)) {
           expect(rect.top, greaterThanOrEqualTo(box.top), reason: text);

@@ -136,17 +136,17 @@ void main() {
       ImportMode.rawPriority,
       ['a.arw', 'a.JPG', 'b.jpg'],
       ['a.arw', 'b.jpg'],
-      '有 1 张和 RAW 同名，只导入了 RAW',
+      '已跳过 1 张与 RAW 同名的照片',
     ),
-    ('仅 RAW，别的', ImportMode.rawOnly, ['a.arw', 'a.jpg', 'b.png'], ['a.arw'], '导入模式是「仅 RAW」，有 2 张没导入'),
-    ('仅 RAW，一张 RAW 都没有', ImportMode.rawOnly, ['b.png'], <String>[], '导入模式是「仅 RAW」，有 1 张没导入'),
-    ('打不开的格式', ImportMode.all, ['a.heic', 'b.mov', 'c.jpg'], ['c.jpg'], '有 2 个文件打不开，没导入'),
+    ('仅 RAW，别的', ImportMode.rawOnly, ['a.arw', 'a.jpg', 'b.png'], ['a.arw'], '导入模式为「仅 RAW」，已跳过 2 张照片'),
+    ('仅 RAW，一张 RAW 都没有', ImportMode.rawOnly, ['b.png'], <String>[], '导入模式为「仅 RAW」，已跳过 1 张照片'),
+    ('打不开的格式', ImportMode.all, ['a.heic', 'b.mov', 'c.jpg'], ['c.jpg'], '已跳过 2 个无法打开的文件'),
     (
       '两种原因都有',
       ImportMode.rawPriority,
       ['a.heic', 'b.arw', 'b.jpg'],
       ['b.arw'],
-      '有 1 张和 RAW 同名，只导入了 RAW\n有 1 个文件打不开，没导入',
+      '已跳过 1 张与 RAW 同名的照片\n已跳过 1 个无法打开的文件',
     ),
     ('都导入了', ImportMode.all, ['a.arw', 'a.jpg', 'b.tif'], ['a.arw', 'a.jpg', 'b.tif'], null),
     (
@@ -192,6 +192,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
     }
     expect(listed(c), ['a.arw']);
-    expect(find.text('有 1 张和 RAW 同名，只导入了 RAW'), findsOneWidget);
+    expect(find.text('已跳过 1 张与 RAW 同名的照片'), findsOneWidget);
   });
 }

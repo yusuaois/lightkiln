@@ -125,7 +125,7 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
           TextButton(
             onPressed: allSelected ? _selectNone : _selectAll,
             child: Text(
-              allSelected ? tr('deselectAll') : tr('selectAll'),
+              allSelected ? tr('selectNone') : tr('selectAll'),
               style: AppTypography.label,
             ),
           ),

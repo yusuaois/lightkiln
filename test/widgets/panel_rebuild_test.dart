@@ -95,23 +95,23 @@ void main() {
       testWidgets('局部调整页：在选中的项上画，只有笔画数和「清除笔画」变', (tester) async {
         final h = await open(tester, size, DevelopTool.local, locals: [_local(_a), _local(_b)], selected: _a);
         expect(find.byType(TrackedSlider, skipOffstage: false).evaluate().length, greaterThan(8));
-        expect(text('笔画: 0'), findsOneWidget);
+        expect(text('笔画：0'), findsOneWidget);
         expect(text('清除笔画'), findsNothing);
         for (var n = 1; n <= 3; n++) {
           final counts = await rebuilt(() => paint(h, dy: n * 10));
           expect(strokes(h, _a), hasLength(n));
-          expect(text('笔画: $n'), findsOneWidget);
+          expect(text('笔画：$n'), findsOneWidget);
           expect(text('清除笔画'), findsOneWidget);
           expectQuiet(counts, also: [LocalPanel, LocalRow, LocalMaskControls, LocalParamsControls, BrushControls]);
         }
         h.c.read(documentProvider.notifier).undo();
         await h.settle();
-        expect(text('笔画: 2'), findsOneWidget);
+        expect(text('笔画：2'), findsOneWidget);
         await tester.ensureVisible(text('清除笔画'));
         await tester.tap(text('清除笔画'));
         await h.settle();
         expect(strokes(h, _a), isEmpty);
-        expect(text('笔画: 0'), findsOneWidget);
+        expect(text('笔画：0'), findsOneWidget);
         expect(text('清除笔画'), findsNothing);
         await h.finish();
       });
@@ -247,7 +247,7 @@ void main() {
         h.c.read(selectedLocalIdProvider.notifier).set(_b);
         await h.settle();
         expect(slider(tester, '曝光'), 0.5);
-        expect(text('笔画: 0'), findsOneWidget);
+        expect(text('笔画：0'), findsOneWidget);
         await h.finish();
       });
 
@@ -256,7 +256,7 @@ void main() {
         expect(find.byType(DropdownButton<MaskOp>, skipOffstage: false), findsNothing);
         await paint(h);
         expect(find.byType(DropdownButton<MaskOp>, skipOffstage: false), findsOneWidget);
-        expect(text('笔画: 1'), findsOneWidget);
+        expect(text('笔画：1'), findsOneWidget);
         await tester.ensureVisible(find.byTooltip('添加组件', skipOffstage: false));
         await tester.tap(find.byTooltip('添加组件'));
         await h.settle();

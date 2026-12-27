@@ -204,13 +204,13 @@ void main() {
   testWidgets('点「取样」：按钮亮、说明换了字、光标是十字；点一下照片就写进去，一条历史，然后回到画笔', (tester) async {
     final h = await open(tester, [_painted()]);
     expect(lit(tester), isFalse);
-    expect(find.text('点一下照片，取那里的亮度', skipOffstage: false), findsNothing);
+    expect(find.text('点击照片选取亮度', skipOffstage: false), findsNothing);
     expect(viewport(h).armed, isNotNull);
 
     await tapChip(h);
     expect(sampling(h), _target);
     expect(lit(tester), isTrue);
-    expect(find.text('点一下照片，取那里的亮度', skipOffstage: false), findsOneWidget);
+    expect(find.text('点击照片选取亮度', skipOffstage: false), findsOneWidget);
     expect(viewport(h).armed, isNull, reason: '开着时不备画笔的会话');
     expect(h.c.read(activeBrushProvider).current, isNull, reason: '开着时画面上算没有画笔');
 
@@ -236,7 +236,7 @@ void main() {
     expect(st(h).history, hasLength(before + 1));
     expect(sampling(h), isNull);
     expect(lit(tester), isFalse);
-    expect(find.text('点一下照片，取那里的亮度', skipOffstage: false), findsNothing);
+    expect(find.text('点击照片选取亮度', skipOffstage: false), findsNothing);
     expect(painted(h), 1, reason: '没有多出笔画');
     expect(starts(h), 0, reason: '预览区没有收到落笔');
     expect(h.c.read(fullscreenPreviewProvider), isFalse);

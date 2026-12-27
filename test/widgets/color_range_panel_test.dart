@@ -80,14 +80,14 @@ void main() {
       local(h).components.whereType<BrushComponent>().fold(0, (n, b) => n + b.strokes.length);
 
   Finder chip() => find.widgetWithText(PillChip, '取样', skipOffstage: false);
-  Finder removes() => find.byTooltip('去掉这个颜色', skipOffstage: false);
+  Finder removes() => find.byTooltip('移除此颜色', skipOffstage: false);
   Finder rangeRow() => find.byWidgetPredicate((w) => w is MiniSlider && w.label == '范围', skipOffstage: false);
   Finder said(String text) => find.text(text, skipOffstage: false);
 
-  const empty = '还没有颜色：点「取样」，再点一下照片';
-  const some = '只影响和这些颜色相近的像素';
-  const full = '最多 4 个颜色，去掉一个才能再取';
-  const picking = '点一下照片，取那里的颜色';
+  const empty = '点击「取样」，再点击照片选取颜色';
+  const some = '仅影响颜色相近的区域';
+  const full = '最多 4 个颜色，移除后可继续选取';
+  const picking = '点击照片选取颜色';
 
   /// 面板上的「取样」
   Future<void> tapChip(DevelopHarness h) async {
@@ -525,7 +525,7 @@ void main() {
     expect(rangeRow(), findsNothing);
     expect(find.widgetWithText(OutlinedButton, '颜色', skipOffstage: false), findsNothing);
     expect(said('颜色范围'), findsOneWidget, reason: '组件那一行还在');
-    expect(said('无法识别的项（原样保留）'), findsOneWidget);
+    expect(said('无法识别的项目（原样保留）'), findsOneWidget);
     await h.finish();
   });
 
@@ -568,7 +568,7 @@ void main() {
         expect(p.didExceedMaxLines, isFalse, reason: '按钮上的字没有被截掉：${p.text.toPlainText()}');
       }
       // 四个颜色排在一行里
-      final tooltip = lang == 'zh-CN' ? '去掉这个颜色' : 'Remove this color';
+      final tooltip = lang == 'zh-CN' ? '移除此颜色' : 'Remove Color';
       final xs = find.byTooltip(tooltip, skipOffstage: false);
       expect(xs, findsNWidgets(4));
       // 量的是能点到的那一块（手机上比画出来的 ✕ 大一圈）

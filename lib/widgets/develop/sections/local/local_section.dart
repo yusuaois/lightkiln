@@ -68,7 +68,7 @@ class LocalPanel extends ConsumerWidget {
               child: TextButton(
                 onPressed: () =>
                     ref.read(selectedLocalIdProvider.notifier).set(null),
-                child: Text(tr('completed'), style: AppTypography.caption),
+                child: Text(tr('done'), style: AppTypography.caption),
               ),
             ),
           ],

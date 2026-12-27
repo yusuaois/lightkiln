@@ -476,11 +476,10 @@ void main() {
     testWidgets('选中时是这一笔的设置，画笔自己的不在；选中时的半径记下了', (tester) async {
       final h = await open(tester);
       expect(find.byType(BrushStrokeSettings, skipOffstage: false), findsOneWidget);
-      expect(row('笔刷大小'), findsOneWidget);
+      expect(row('大小'), findsOneWidget);
       await tap(h, chip('上一笔'));
       expect(sel(h).stroke, (local: _a, component: _brush, id: _s2, radius: 80));
       expect(find.byType(BrushStrokeSettings, skipOffstage: false), findsNothing);
-      expect(row('笔刷大小'), findsNothing);
       expect(said('已选笔画'), findsOneWidget);
       expect(shown(tester, '大小'), '100%');
       expect(tester.widget<MiniSlider>(row('大小')).value, 0.5);
@@ -620,7 +619,7 @@ void main() {
           expect(p.didExceedMaxLines, isFalse, reason: p.text.toPlainText());
           expect(p.size.width, lessThan(200), reason: p.text.toPlainText());
         }
-        final title = lang == 'zh-CN' ? '已选笔画（擦除）' : 'Selected stroke (erase)';
+        final title = lang == 'zh-CN' ? '已选笔画（擦除）' : 'Selected Stroke (Erase)';
         expect(said(title), findsOneWidget);
         expect(tester.takeException(), isNull);
       });

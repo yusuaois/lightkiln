@@ -415,7 +415,7 @@ void main() {
     await tester.pumpWidget(const ProviderScope(child: MaterialApp(home: KeybindingSettingsScreen())));
     await tester.pump();
     double top(String text) => tester.getTopLeft(find.text(text)).dy;
-    for (final hint in ['加按 Shift 改硬度；按住 Alt 画是擦除', '按住 Ctrl 点击笔画可选中，按 Delete 删除']) {
+    for (final hint in ['按住 Shift 调整硬度，按住 Alt 擦除', '按住 Ctrl 点击笔画可选中，按 Delete 删除']) {
       expect(top('画笔'), lessThan(top(hint)));
       expect(top(hint), lessThan(top('画笔变小')));
     }

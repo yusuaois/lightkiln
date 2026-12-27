@@ -113,7 +113,7 @@ void main() {
       final jobs = await run();
       expect(jobs['good.jpg']!.status, ExportJobStatus.done);
       expect(jobs['broken.jpg']!.status, ExportJobStatus.failed);
-      expect(jobs['broken.jpg']!.error, '这张照片存过的编辑读不出来，没有导出');
+      expect(jobs['broken.jpg']!.error, '无法读取此照片已保存的编辑，未导出');
       expect(jobs['broken.jpg']!.editsUnread, isTrue, reason: '状态改过几次，记号还在');
       expect(written(), ['good.jpg']);
     });
@@ -337,7 +337,7 @@ void main() {
         final live = DocRenderExecutor.debugLiveRuns;
         final error = await export(doc).then<Object?>((_) => null, onError: (Object e) => e);
         expect(error, isA<LutMissingException>().having((e) => e.name, 'name', gone));
-        expect(userErrorText(error!), '找不到 LUT「$gone」，没有导出。重新导入它，或者在这张照片上去掉 LUT');
+        expect(userErrorText(error!), '找不到 LUT「$gone」，未导出。请重新导入该 LUT，或从此照片移除 LUT。');
         expect(written(), isEmpty);
         expect(DocRenderExecutor.debugLiveRuns, live);
       });

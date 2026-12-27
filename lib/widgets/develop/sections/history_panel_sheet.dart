@@ -186,10 +186,10 @@ class _HistoryRow extends StatelessWidget {
 
   String _relativeTime(DateTime dt, BuildContext context) {
     final diff = DateTime.now().difference(dt);
-    if (diff.inSeconds < 60) return tr('timeSAgo', args: ['${diff.inSeconds}']);
-    if (diff.inMinutes < 60) return tr('timeMAgo', args: ['${diff.inMinutes}']);
-    if (diff.inHours < 24) return tr('timeHAgo', args: ['${diff.inHours}']);
-    return tr('timeDAgo', args: ['${diff.inDays}']);
+    if (diff.inSeconds < 60) return tr('secondsAgo', args: ['${diff.inSeconds}']);
+    if (diff.inMinutes < 60) return tr('minutesAgo', args: ['${diff.inMinutes}']);
+    if (diff.inHours < 24) return tr('hoursAgo', args: ['${diff.inHours}']);
+    return tr('daysAgo', args: ['${diff.inDays}']);
   }
 
   @override

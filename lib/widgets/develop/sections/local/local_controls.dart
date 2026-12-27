@@ -851,7 +851,7 @@ class MaskOverlayToggle extends ConsumerWidget {
     final key = ref.watch(
       keybindingServiceProvider.select((k) => k.keyFor(AppAction.toggleMaskOverlay)),
     );
-    final label = key == null ? tr('localShowMask') : '${tr('localShowMask')}（${keyDisplayName(key)}）';
+    final label = key == null ? tr('localShowMask') : tr('withShortcut', args: [tr('localShowMask'), keyDisplayName(key)]);
     return SwitchTile.tile(
       label: label,
       value: visible,

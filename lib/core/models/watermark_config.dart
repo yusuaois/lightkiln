@@ -50,16 +50,6 @@ extension InfoPlacementExt on InfoPlacement {
     InfoPlacement.overlayBottomRight => true,
     _ => false,
   };
-
-  /// UI 显示标签（UI 层已使用 tr() 翻译，此 getter 仅用于非 UI 场景）
-  String get displayLabel => switch (this) {
-    InfoPlacement.above => 'Above Image',
-    InfoPlacement.below => 'Below Image',
-    InfoPlacement.overlayTopLeft => '↖ Top Left',
-    InfoPlacement.overlayTopRight => '↗ Top Right',
-    InfoPlacement.overlayBottomLeft => '↙ Bottom Left',
-    InfoPlacement.overlayBottomRight => '↘ Bottom Right',
-  };
 }
 
 /// EXIF 来源模式

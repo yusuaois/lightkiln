@@ -30,9 +30,9 @@ import 'package:e4pix/widgets/develop/sections/local/local_section.dart';
 const _grid = SourceInfo(800, 600);
 const _a = NodeId('h_a'), _b = NodeId('h_b'), _c = NodeId('h_c'), _u = NodeId('h_u'), _gone = NodeId('h_gone');
 
-const _hint = '涂抹恢复所选历史时刻的画面，包括调色和局部调整';
-const _noSource = '在历史面板中选择源';
-const _missing = '找不到这个历史状态';
+const _hint = '涂抹以恢复所选历史状态，包括调色和局部调整';
+const _noSource = '请先在「历史记录」中设置画笔源';
+const _missing = '找不到此历史状态';
 
 HistorySnapshot _snap(DateTime at, String label, {List<LocalAdjustment> locals = const []}) =>
     HistorySnapshot(label: label, at: at, fromRevision: 1, develop: const DevelopParams(exposure: -0.4), locals: locals);
@@ -286,7 +286,7 @@ void main() {
         select(const NodeId('l_a'));
         await tester.pump();
         expect(tester.widget<Text>(find.text(_missing)).style!.color, AppColors.warning);
-        expect(find.text('换一个'), findsOneWidget);
+        expect(find.text('更换'), findsOneWidget);
         expect(dropdown(tester).value, isNull);
         expect(dropdown(tester).onChanged, isNull);
         expect(find.text(_noSource), findsNWidgets(2));
@@ -297,7 +297,7 @@ void main() {
         expect(find.text(_noSource), findsNothing);
         expect(dropdown(tester).onChanged, isNotNull);
         expect(choices(tester), [src.snapshotId]);
-        expect(find.text('换一个'), findsOneWidget);
+        expect(find.text('更换'), findsOneWidget);
 
         final before = steps();
         await tester.tap(find.text('删除'));

@@ -33,7 +33,7 @@ import '../helpers/test_lut.dart';
 import '../helpers/translations.dart';
 
 const _grid = SourceInfo(800, 600);
-const _changed = '照片换了，没有套用';
+const _changed = '照片已切换，未应用';
 
 const _lens = '''
 <lensdatabase version="1">

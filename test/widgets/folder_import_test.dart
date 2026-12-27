@@ -154,8 +154,8 @@ void main() {
 
   const folder = ['a.arw', 'a.arw.e4pix.json', 'a.jpg', 'b.arw', 'b.JPG', 'b.png', 'c.jpg', 'd.tif', '说明.txt'];
   for (final (mode, listed, note) in const [
-    (ImportMode.rawPriority, ['a.arw', 'b.arw', 'c.jpg', 'd.tif'], '有 3 张照片和 RAW 同名，只列了 RAW'),
-    (ImportMode.rawOnly, ['a.arw', 'b.arw'], '导入模式是「仅 RAW」，有 5 张没列'),
+    (ImportMode.rawPriority, ['a.arw', 'b.arw', 'c.jpg', 'd.tif'], '未列出 3 张与 RAW 同名的照片'),
+    (ImportMode.rawOnly, ['a.arw', 'b.arw'], '导入模式为「仅 RAW」，未列出 5 张照片'),
     (ImportMode.all, ['a.arw', 'a.jpg', 'b.arw', 'b.JPG', 'b.png', 'c.jpg', 'd.tif'], null),
   ]) {
     testWidgets('${mode.name}：只列会导入的；全选了导入，多出来的就是按钮上的张数', (tester) async {
@@ -163,7 +163,7 @@ void main() {
       await waitFor(tester, loaded);
       expect(names(tester), listed);
       expect(find.textContaining('同名'), note?.contains('同名') ?? false ? findsOneWidget : findsNothing);
-      expect(find.textContaining('没列'), note?.contains('没列') ?? false ? findsOneWidget : findsNothing);
+      expect(find.textContaining('未列出'), note?.contains('未列出') ?? false ? findsOneWidget : findsNothing);
       if (note != null) expect(find.text(note), findsOneWidget);
 
       await tester.tap(find.text('全选'));
@@ -185,8 +185,8 @@ void main() {
 
   testWidgets('一张都不能导入：说没有，也说没列的有几张', (tester) async {
     await open(tester, fake(['a.jpg', 'b.png']), mode: ImportMode.rawOnly);
-    expect(find.text('这个文件夹没有能导入的照片'), findsOneWidget);
-    expect(find.text('导入模式是「仅 RAW」，有 2 张没列'), findsOneWidget);
+    expect(find.text('此文件夹中没有可导入的照片'), findsOneWidget);
+    expect(find.text('导入模式为「仅 RAW」，未列出 2 张照片'), findsOneWidget);
     expect(find.text('全选'), findsNothing);
   });
 
@@ -218,7 +218,7 @@ void main() {
     await refresh(tester);
     expect(find.text('文件夹不存在或无法访问'), findsNothing);
     expect(names(tester), ['a.arw', 'c.arw']);
-    expect(find.text('有 1 张照片和 RAW 同名，只列了 RAW'), findsOneWidget);
+    expect(find.text('未列出 1 张与 RAW 同名的照片'), findsOneWidget);
   });
 
   testWidgets('下拉刷新之后多出一行说明：列表停在原来的地方', (tester) async {
@@ -228,7 +228,7 @@ void main() {
     position.jumpTo(300);
     File(p.join(dir.path, '000.arw')).writeAsBytesSync([0, 1, 2, 3]);
     await refresh(tester);
-    expect(find.text('有 1 张照片和 RAW 同名，只列了 RAW'), findsOneWidget);
+    expect(find.text('未列出 1 张与 RAW 同名的照片'), findsOneWidget);
     expect(tester.state<ScrollableState>(find.byType(Scrollable).last).position.pixels, 300);
   });
 }

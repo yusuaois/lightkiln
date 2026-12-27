@@ -265,7 +265,7 @@ void main() {
     await open(tester, null);
     await auto(tester);
     expect(lens(), _manual);
-    expect(find.text('无图像元数据'), findsOneWidget);
+    expect(find.text('无镜头信息'), findsOneWidget);
   });
 
   testWidgets('更新过镜头库：再点用的是新的', (tester) async {
@@ -286,7 +286,7 @@ void main() {
     await open(tester, _metadata());
     expect(find.byType(SnackBar), findsNothing, reason: '打开这一页时先不说');
     await auto(tester);
-    expect(find.text('无法加载LensFun 数据库'), findsOneWidget);
+    expect(find.text('无法加载 LensFun 数据库'), findsOneWidget);
     expect(lens(), _manual);
     broken = false;
     ScaffoldMessenger.of(tester.element(find.byType(LensSection))).clearSnackBars();

@@ -427,8 +427,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     await tester.pumpWidget(const ProviderScope(child: MaterialApp(home: KeybindingSettingsScreen())));
     await tester.pump();
-    final hint = find.text('按住 Alt 用鼠标右键拖：左右改大小，上下改硬度');
-    expect(find.text('加按 Shift 改硬度；按住 Alt 画是擦除'), findsOneWidget);
+    final hint = find.text('按住 Alt 并拖动鼠标右键：左右调整大小，上下调整硬度');
+    expect(find.text('按住 Shift 调整硬度，按住 Alt 擦除'), findsOneWidget);
     expect(hint, defaultTargetPlatform == TargetPlatform.android ? findsNothing : findsOneWidget);
     if (defaultTargetPlatform != TargetPlatform.android) {
       expect(tester.getTopLeft(hint).dy, lessThan(tester.getTopLeft(find.text('画笔变小')).dy));

@@ -605,7 +605,7 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
       SnackBar(
         content: Text(
           [
-            tr('xmpImported', args: ['${hit.length}', hit.join('、')]),
+            tr('xmpImported', args: ['${hit.length}', hit.join(tr('listSeparator'))]),
             if (whiteBalanceSkipped) tr('xmpWhiteBalanceSkipped'),
           ].join('\n'),
         ),

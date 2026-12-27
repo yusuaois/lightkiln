@@ -1077,7 +1077,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     _snack(
       report.describe(
         (key, args) => tr(key, args: args),
-        separator: context.locale.languageCode == 'zh' ? '、' : ', ',
+        separator: tr('listSeparator'),
       ),
       floating: true,
     );

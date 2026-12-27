@@ -37,6 +37,8 @@ class TetherStatusBar extends ConsumerWidget {
     required this.onPreserveChanged,
   });
 
+  String get _count => shotCount == 1 ? tr('shotCountOne') : tr('shotCount', args: ['$shotCount']);
+
   String _ago(DateTime t) {
     final s = DateTime.now().difference(t).inSeconds;
     if (s < 5) return tr("justNow");
@@ -78,7 +80,7 @@ class TetherStatusBar extends ConsumerWidget {
           Expanded(
             child: Text(
               _waiting ??
-                  '${tr("shotCount", args: [shotCount.toString()])}'
+                  '$_count'
                       '${lastShotAt == null ? '' : ' · ${_ago(lastShotAt!)}'}',
               style: AppTypography.label.copyWith(
                 color: AppColors.text2,
@@ -145,7 +147,7 @@ class TetherStatusBar extends ConsumerWidget {
           ),
           const SizedBox(width: 12),
           Text(
-            '${tr("shotCount", args: [shotCount.toString()])}'
+            '$_count'
             '${lastShotAt == null ? '' : ' · ${_ago(lastShotAt!)}'}',
             style: AppTypography.label.copyWith(
               color: AppColors.text2,

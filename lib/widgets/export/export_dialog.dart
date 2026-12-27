@@ -110,8 +110,9 @@ Future<ExportDialogResult?> showExportDialog(
             ),
             const SizedBox(height: 4),
             Text(
-              '${tr('exportFilenamePreview')}: '
-              '${ExportTemplate.apply(template: template.isEmpty ? ExportTemplate.defaultTemplate : template, originalName: firstName, seq: 1)}.${format.extension}',
+              tr('exportFilenamePreview', args: [
+                '${ExportTemplate.apply(template: template.isEmpty ? ExportTemplate.defaultTemplate : template, originalName: firstName, seq: 1)}.${format.extension}',
+              ]),
               style: AppTypography.caption.copyWith(
                 fontFeatures: const [FontFeature.tabularFigures()],
                 color: AppColors.text2,
