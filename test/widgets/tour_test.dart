@@ -153,6 +153,28 @@ void main() {
     expect(seen.first, ['sample.jpg']);
   });
 
+  testWidgets('the sample cannot be opened: it shows the buttons that are there', (tester) async {
+    for (final size in [_phone, _phoneFlat, _window]) {
+      final h = await open(tester, photos: false);
+      tester.view.physicalSize = size * tester.view.devicePixelRatio;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (_) => throw const FileSystemException('No room'),
+      );
+      await start(h);
+      await tester.tap(find.text('tourStart'));
+      await h.settle();
+      expect(find.text('tourWelcome'), findsNothing, reason: '$size');
+      expect(find.textContaining('1 / '), findsOneWidget, reason: '$size');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await h.settle();
+      expect(tour, findsNothing);
+      expect(h.c.read(tourSeenProvider), isTrue);
+      expect(listed(h), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets('a photo from the camera that arrives meanwhile stays open', (tester) async {
     final h = await open(tester, photos: false);
     await start(h);

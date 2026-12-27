@@ -48,7 +48,8 @@ class _TourStarterState extends ConsumerState<TourStarter> {
 /// Shows a welcome card, on Android with the permissions, and then [tourSteps] one after the other over the develop
 /// page below [context].
 ///
-/// Most buttons exist only with a photo, so without one a sample is open meanwhile.
+/// Most buttons exist only with a photo, so without one a sample is open meanwhile. If it cannot be opened, the tour
+/// shows the buttons that are there.
 Future<void> showTour(BuildContext context) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final sample = container.read(shotsNotifierProvider).isEmpty ? _openSample(container) : null;
@@ -57,29 +58,37 @@ Future<void> showTour(BuildContext context) async {
     opaque: false,
     barrierDismissible: true, // With Esc. The tour itself covers the barrier.
     transitionsBuilder: (_, animation, _, tour) => FadeTransition(opacity: animation, child: tour),
-    pageBuilder: (_, _, _) => _Tour(page: context as Element, opensSample: sample != null),
+    pageBuilder: (_, _, _) => _Tour(page: context as Element, sample: sample),
   );
   unawaited(Navigator.of(context).push(route));
   await route.completed; // It has faded out.
   await container.read(tourSeenProvider.notifier).set(true);
-  if (sample != null) container.read(shotsNotifierProvider.notifier).remove(await sample);
+  final path = await sample;
+  if (path != null) container.read(shotsNotifierProvider.notifier).remove(path);
 }
 
-/// Returns the path of the sample.
-Future<String> _openSample(ProviderContainer container) async {
-  final folder = await (await getTemporaryDirectory()).createTemp('tour');
-  final file = File(p.join(folder.path, 'sample.jpg'));
-  await file.writeAsBytes((await rootBundle.load('assets/tour/sample.jpg')).buffer.asUint8List());
-  await container.read(shotsNotifierProvider.notifier).addFiles([file.path], anyMode: true);
-  return file.path;
+/// Returns the path of the sample, or null when it cannot be opened.
+Future<String?> _openSample(ProviderContainer container) async {
+  try {
+    final folder = await (await getTemporaryDirectory()).createTemp('tour');
+    final file = File(p.join(folder.path, 'sample.jpg'));
+    await file.writeAsBytes((await rootBundle.load('assets/tour/sample.jpg')).buffer.asUint8List());
+    await container.read(shotsNotifierProvider.notifier).addFiles([file.path], anyMode: true);
+    return file.path;
+  } catch (e) {
+    debugPrint('[Tour] No sample: $e');
+    return null;
+  }
 }
 
 class _Tour extends ConsumerStatefulWidget {
-  const _Tour({required this.page, required this.opensSample});
+  const _Tour({required this.page, required this.sample});
 
   /// The page with the buttons.
   final Element page;
-  final bool opensSample;
+
+  /// The path of the sample when it is open, or null when it cannot be opened. No future with a photo of the user.
+  final Future<String?>? sample;
 
   @override
   ConsumerState<_Tour> createState() => _TourState();
@@ -92,10 +101,16 @@ class _TourState extends ConsumerState<_Tour> {
   /// Areas of the buttons on the screen, by index in [tourSteps].
   Map<int, Rect> _areas = const {};
 
+  /// Whether the steps wait for the sample.
+  late bool _opensSample = widget.sample != null;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback(_follow);
+    widget.sample?.then((path) {
+      if (path == null && mounted) setState(() => _opensSample = false);
+    });
   }
 
   /// Looks for the buttons after every frame: they move when a photo opens, the window changes or the phone is turned.
@@ -142,7 +157,7 @@ class _TourState extends ConsumerState<_Tour> {
   @override
   Widget build(BuildContext context) {
     final steps = _areas.keys.toList()..sort();
-    final waits = _at < 0 || widget.opensSample && ref.watch(imageNotifierProvider).value == null;
+    final waits = _at < 0 || _opensSample && ref.watch(imageNotifierProvider).value == null;
     final now = waits ? null : steps.where((i) => i >= _at).firstOrNull ?? steps.lastOrNull;
     final isLast = now == steps.lastOrNull;
     void end() => Navigator.of(context).pop();
