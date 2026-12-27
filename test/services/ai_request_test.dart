@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:lightkiln/core/models/adjustment_params.dart';
+import 'package:lightkiln/services/ai/ai_api.dart';
 import 'package:lightkiln/services/ai/ai_color_service.dart';
 import 'package:lightkiln/services/ai/ai_providers.dart';
 import 'package:lightkiln/services/ai/ai_settings.dart';
@@ -18,6 +19,9 @@ import '../helpers/translations.dart';
 
 void main() {
   const answer = '{"reasoning": "r", "mood": "m", "adjustments": {"exposure": 0.5}}';
+
+  /// Where the last request of [ask] went.
+  late Uri address;
 
   /// Asks provider [id] for a suggestion and answers with [text], or not at all. Returns the
   /// suggestion with the request that was sent.
@@ -39,6 +43,7 @@ void main() {
         currentParams: AdjustmentParams.neutral,
       ),
       () => MockClient((request) async {
+        address = request.url;
         body = jsonDecode(request.body) as Map<String, dynamic>;
         if (text == null) throw http.ClientException('No route to host', request.url);
         return http.Response(
@@ -77,6 +82,31 @@ void main() {
         [preset.id == 'openai' ? 'max_completion_tokens' : 'max_tokens'],
         reason: preset.id,
       );
+    }
+  });
+
+  test('a custom address can be the base URL that a provider names, and a complete one stays as it is', () async {
+    for (final (id, typed, expected) in [
+      ('custom_openai', 'https://a.com', 'https://a.com/v1/chat/completions'),
+      ('custom_openai', 'https://a.com/', 'https://a.com/v1/chat/completions'),
+      ('custom_openai', 'http://10.0.0.5:1234/v1', 'http://10.0.0.5:1234/v1/chat/completions'),
+      ('custom_openai', 'https://a.com/api/paas/v4/', 'https://a.com/api/paas/v4/chat/completions'),
+      ('custom_openai', 'https://a.com/v1beta/openai/', 'https://a.com/v1beta/openai/chat/completions'),
+      ('custom_anthropic', 'https://a.com', 'https://a.com/v1/messages'),
+      ('custom_anthropic', 'https://a.com/v1', 'https://a.com/v1/messages'),
+      ('custom_anthropic', 'https://a.com/api/anthropic', 'https://a.com/api/anthropic/v1/messages'),
+      ('custom_openai', 'https://a.com/v1/chat/completions', 'https://a.com/v1/chat/completions'),
+      ('custom_openai', 'https://a.com/d/chat/completions?api-version=1', 'https://a.com/d/chat/completions?api-version=1'),
+      ('custom_openai', 'https://a.com/relay', 'https://a.com/relay'),
+      ('custom_anthropic', 'https://a.com/v1/messages', 'https://a.com/v1/messages'),
+    ]) {
+      await ask(id, endpoint: typed);
+      expect('$address', expected);
+    }
+    for (final preset in AIProviderPreset.all) {
+      if (preset.defaultEndpoint case final complete?) {
+        expect('${requestAddress(Uri.parse(complete), preset.protocol)}', complete);
+      }
     }
   });
 

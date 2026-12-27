@@ -191,8 +191,8 @@ class AIColorService {
       );
     }
     final model = await AISettings.getModel(presetId);
-    final endpoint = Uri.tryParse(await AISettings.getEndpoint(presetId));
-    if (endpoint == null || endpoint.host.isEmpty) {
+    final saved = Uri.tryParse(await AISettings.getEndpoint(presetId));
+    if (saved == null || saved.host.isEmpty) {
       debugPrint('[AI] no request: the address of ${preset.id} has no host');
       throw AIException(
         tr("aiColorSuggestionLackEndPoint", args: [preset.displayName]),
@@ -207,7 +207,7 @@ class AIColorService {
       final prompt = _buildPrompt(currentParams, userIntent, languageCode);
 
       final text = await (preset.protocol == AIProtocol.anthropic ? _callAnthropic : _callOpenAI)(
-        endpoint,
+        requestAddress(saved, preset.protocol),
         apiKey,
         {'model': model, ...preset.requestOptions},
         prompt,

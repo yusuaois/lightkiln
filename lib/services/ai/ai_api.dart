@@ -16,6 +16,16 @@ class AIException implements Exception {
   String toString() => message;
 }
 
+/// The address of requests in the format [protocol], from the one that the user typed. That may be the base URL that
+/// providers name, such as `https://api.example.com/v1`. An address with any other path is complete.
+Uri requestAddress(Uri typed, AIProtocol protocol) {
+  final path = typed.path.replaceFirst(RegExp(r'/+$'), '');
+  final name = protocol == AIProtocol.anthropic ? 'messages' : 'chat/completions';
+  if (path.isEmpty || path.endsWith('/anthropic')) return typed.replace(path: '$path/v1/$name');
+  if (RegExp(r'/(v\d\w*|openai)$').hasMatch(path)) return typed.replace(path: '$path/$name');
+  return typed;
+}
+
 /// The headers that identify the user in requests of the format [protocol].
 Map<String, String> authHeaders(AIProtocol protocol, String apiKey) => switch (protocol) {
   AIProtocol.anthropic => {'x-api-key': apiKey, 'anthropic-version': '2023-06-01'},

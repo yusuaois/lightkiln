@@ -183,7 +183,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
           keyboardType: TextInputType.url,
           textInputAction: TextInputAction.next,
           decoration: InputDecoration(
-            hintText: 'https://api.example.com/v1/${preset.protocol == AIProtocol.anthropic ? 'messages' : 'chat/completions'}',
+            hintText: 'https://api.example.com/${preset.protocol == AIProtocol.anthropic ? 'anthropic' : 'v1'}',
             isDense: true,
             border: const OutlineInputBorder(),
             contentPadding: const EdgeInsets.symmetric(

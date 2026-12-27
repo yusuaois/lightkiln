@@ -88,9 +88,11 @@ The request contains:
 - The name of the model, and your API key in a header.
 
 It doesn't contain the file name, masks, or strokes. The request goes to the endpoint of the chosen provider, or to the
-address that you enter for a custom one. `AIProviderPreset` ([ai_providers.dart](../lib/services/ai/ai_providers.dart))
-lists the providers, their models, and the fields that each provider needs in a request. You can also type the name of
-a model that isn't in the list. `AIProtocol` has the two supported request formats.
+address that you enter for a custom one. `requestAddress` ([ai_api.dart](../lib/services/ai/ai_api.dart)) completes a
+base URL such as `https://api.example.com/v1`. `AIProviderPreset`
+([ai_providers.dart](../lib/services/ai/ai_providers.dart)) lists the providers, their models, and the fields that each
+provider needs in a request. You can also type the name of a model that isn't in the list. `AIProtocol` has the two
+supported request formats.
 
 Providers switch old models off. When you replace one in the list, add its name to `replacedModels`, so that a saved
 choice moves to the default. Use only models that accept images.
