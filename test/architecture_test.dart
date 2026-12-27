@@ -185,6 +185,7 @@ const _wallClockAllowed = <String, Map<String, String>>{
   'lib/services/debug/debug_log_service.dart': {
     'final now = DateTime.now();': '日志行的时间戳（子 isolate 直接写文件）、导出的日志文件名',
     'LogEntry(DateTime.now(), message': '日志条目的时间戳',
+    'final from = (now ?? DateTime.now()).subtract(': '反馈问题带上最近两天的日志：与日志条目的时间戳比，两边是同一个钟',
   },
   'lib/screens/develop_screen.dart': {
     'final baseId = DateTime.now().microsecondsSinceEpoch;': '导出任务的 id',

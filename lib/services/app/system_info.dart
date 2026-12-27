@@ -1,0 +1,172 @@
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+import '../../utils/system_memory.dart';
+
+/// 应用和这台设备的说明，写进导出的日志、问题反馈。不收能认出人的：电脑名、用户名、设备编号
+@immutable
+class SystemInfo {
+  /// `2.10.1 (97)`
+  final String app;
+
+  /// `Windows 11 24H2 (26100)`、`Android 14 (API 34)`
+  final String os;
+
+  /// 手机的厂商和型号；电脑为空
+  final String? model;
+
+  /// 显卡和驱动版本；只有 Windows 读得到
+  final String? gpu;
+
+  /// 物理内存（字节）
+  final int? memoryBytes;
+
+  const SystemInfo({required this.app, required this.os, this.model, this.gpu, this.memoryBytes});
+
+  /// `16 GB`。系统报的比标称少一点（固件、显卡占着），往上取整
+  String? get memory => memoryBytes == null ? null : '${(memoryBytes! / (1 << 30)).ceil()} GB';
+
+  /// 按「名字 → 值」列出来，没有的不列
+  Map<String, String> toMap() => {
+    'app': app,
+    'os': os,
+    'model': ?model,
+    'gpu': ?gpu,
+    'memory': ?memory,
+    'cpus': '${Platform.numberOfProcessors}',
+    'locale': Platform.localeName,
+    'dart': Platform.version,
+  };
+
+  /// 哪一项读不到就空着，不抛错
+  static Future<SystemInfo> collect() async {
+    var app = 'unknown';
+    try {
+      final info = await PackageInfo.fromPlatform();
+      app = '${info.version} (${info.buildNumber})';
+    } catch (_) {}
+    final fallback = '${Platform.operatingSystem} ${Platform.operatingSystemVersion}';
+    final device = DeviceInfoPlugin();
+    try {
+      if (Platform.isAndroid) {
+        final d = await device.androidInfo;
+        return SystemInfo(
+          app: app,
+          os: 'Android ${d.version.release} (API ${d.version.sdkInt}, ${d.supportedAbis.firstOrNull ?? '?'})',
+          model: '${d.manufacturer} ${d.model}',
+          memoryBytes: SystemMemory.totalBytes(),
+        );
+      }
+      if (Platform.isWindows) {
+        final d = await device.windowsInfo;
+        return SystemInfo(
+          app: app,
+          os: windowsName(d.buildNumber, d.displayVersion),
+          gpu: _gpu(),
+          memoryBytes: d.systemMemoryInMegabytes << 20,
+        );
+      }
+      if (Platform.isMacOS) {
+        final d = await device.macOsInfo;
+        return SystemInfo(app: app, os: 'macOS ${d.osRelease} (${d.arch})', model: d.model, memoryBytes: d.memorySize);
+      }
+      if (Platform.isLinux) {
+        final d = await device.linuxInfo;
+        return SystemInfo(app: app, os: d.prettyName, memoryBytes: SystemMemory.totalBytes());
+      }
+    } catch (e) {
+      debugPrint('[SystemInfo] 读不到设备信息：$e');
+    }
+    return SystemInfo(app: app, os: fallback);
+  }
+
+  /// Windows 11 在注册表里仍叫 Windows 10，按内部版本号分
+  @visibleForTesting
+  static String windowsName(int build, String displayVersion) =>
+      ['Windows ${build >= 22000 ? 11 : 10}', if (displayVersion.isNotEmpty) displayVersion, '($build)'].join(' ');
+
+  static String? _gpu() {
+    try {
+      final all = displayAdapters();
+      return all.isEmpty ? null : all.join(' + ');
+    } catch (e) {
+      debugPrint('[SystemInfo] 读不到显卡：$e');
+      return null;
+    }
+  }
+
+  /// 装着的显卡和驱动版本，去掉重复的（一块显卡每个输出口算一个）。不在 Windows 上时是空的
+  static List<String> displayAdapters() {
+    if (!Platform.isWindows) return const [];
+    final enumerate = DynamicLibrary.open('user32.dll').lookupFunction<
+      Int32 Function(Pointer<Utf16>, Uint32, Pointer<_DisplayDevice>, Uint32),
+      int Function(Pointer<Utf16>, int, Pointer<_DisplayDevice>, int)
+    >('EnumDisplayDevicesW');
+    final found = <String>{};
+    final device = calloc<_DisplayDevice>();
+    try {
+      for (var i = 0; ; i++) {
+        device.ref.cb = sizeOf<_DisplayDevice>();
+        if (enumerate(nullptr, i, device, 0) == 0) break;
+        final name = _text(device.ref.deviceString, 128);
+        final driver = _driverVersion(_text(device.ref.deviceKey, 128));
+        if (name.isNotEmpty) found.add(driver == null ? name : '$name ($driver)');
+      }
+    } finally {
+      calloc.free(device);
+    }
+    return found.toList();
+  }
+
+  /// [key]：`\Registry\Machine\System\…\Video\{…}\0000`
+  static String? _driverVersion(String key) {
+    const root = r'\Registry\Machine\';
+    if (!key.toLowerCase().startsWith(root.toLowerCase())) return null;
+    final get = DynamicLibrary.open('advapi32.dll').lookupFunction<
+      Int32 Function(IntPtr, Pointer<Utf16>, Pointer<Utf16>, Uint32, Pointer<Void>, Pointer<Void>, Pointer<Uint32>),
+      int Function(int, Pointer<Utf16>, Pointer<Utf16>, int, Pointer<Void>, Pointer<Void>, Pointer<Uint32>)
+    >('RegGetValueW');
+    const localMachine = 0x80000002, stringOnly = 0x2, bytes = 256;
+    return using((arena) {
+      final value = arena<Uint16>(bytes ~/ 2);
+      final size = arena<Uint32>()..value = bytes;
+      final status = get(
+        localMachine,
+        key.substring(root.length).toNativeUtf16(allocator: arena),
+        'DriverVersion'.toNativeUtf16(allocator: arena),
+        stringOnly,
+        nullptr,
+        value.cast(),
+        size,
+      );
+      return status == 0 ? value.cast<Utf16>().toDartString() : null;
+    });
+  }
+
+  static String _text(Array<Uint16> chars, int length) {
+    final units = [for (var i = 0; i < length; i++) chars[i]];
+    final end = units.indexOf(0);
+    return String.fromCharCodes(end < 0 ? units : units.sublist(0, end)).trim();
+  }
+}
+
+/// Win32 的 `DISPLAY_DEVICEW`
+final class _DisplayDevice extends Struct {
+  @Uint32()
+  external int cb;
+  @Array(32)
+  external Array<Uint16> deviceName;
+  @Array(128)
+  external Array<Uint16> deviceString;
+  @Uint32()
+  external int stateFlags;
+  @Array(128)
+  external Array<Uint16> deviceId;
+  @Array(128)
+  external Array<Uint16> deviceKey;
+}

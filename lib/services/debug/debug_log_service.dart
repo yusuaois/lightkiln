@@ -1,15 +1,17 @@
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
+import 'dart:ui' show IsolateNameServer;
 
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../persistence/atomic_file.dart';
+import '../app/system_info.dart';
 
 class LogEntry {
   final DateTime time;
@@ -69,7 +71,7 @@ class DebugLogService {
     );
   }
 
-  /// 日志文件的路径，主 Isolate 传给子 Isolate 用。关着时是 null：谁都不写
+  /// 日志文件的路径，主 Isolate 传给子 Isolate 用。关着时是 null：谁都不写文件
   String? get logFilePath => _enabled ? _logFile?.path : null;
 
   /// 日志文件读到了哪里。只有读的那一步往前推
@@ -107,9 +109,23 @@ class DebugLogService {
   /// 新日志通知
   final ValueNotifier<int> logCount = ValueNotifier(0);
 
+  /// 收子 Isolate 送来的行（[setupIsolateLogging]）
+  RawReceivePort? _inbox;
+  static const _portName = 'e4pix/log';
+
+  void _openInbox() {
+    final inbox = _inbox = RawReceivePort((Object? message) => add(message as String));
+    IsolateNameServer.removePortNameMapping(_portName);
+    IsolateNameServer.registerPortWithName(inbox.sendPort, _portName);
+  }
+
   /// 释放 [logCount] 等资源
   void dispose() {
     _closeOut();
+    _inbox?.close();
+    if (_inbox?.sendPort == IsolateNameServer.lookupPortByName(_portName)) {
+      IsolateNameServer.removePortNameMapping(_portName);
+    }
     logCount.dispose();
   }
 
@@ -136,11 +152,15 @@ class DebugLogService {
   /// 为子 Isolate 设置 debugPrint 拦截
   ///
   /// 在 `Isolate.run()` 回调的开头调用
-  /// [logFilePath] 由主 Isolate 传入（Dart Isolate 不共享静态变量），null 时什么都不做
+  /// [logFilePath] 由主 Isolate 传入（Dart Isolate 不共享静态变量）
   /// 子 Isolate 无法使用平台通道获取文档目录，因此通过主 Isolate
-  /// 传递的路径直接写文件
+  /// 传递的路径直接写文件；null（关着）时不写文件，送给主 Isolate 留在内存里
   static void setupIsolateLogging({String? logFilePath}) {
-    if (logFilePath == null) return;
+    if (logFilePath == null) {
+      final main = IsolateNameServer.lookupPortByName(_portName);
+      if (main != null) debugPrint = (String? message, {int? wrapWidth}) => main.send(message ?? '');
+      return;
+    }
     final file = File(logFilePath);
 
     debugPrint = (String? message, {int? wrapWidth}) {
@@ -164,6 +184,7 @@ class DebugLogService {
   Future<void> ensureLoaded() async {
     if (_loaded) return;
     _loaded = true;
+    _openInbox();
     try {
       // 恢复 debug mode 开关状态
       final prefs = await SharedPreferences.getInstance();
@@ -188,8 +209,9 @@ class DebugLogService {
     var tail = await _read(file, start, size);
     // 从中间读起的：第一行多半不完整
     if (start > 0) tail = Uint8List.sublistView(tail, tail.indexOf(_newline) + 1);
-    final entries = [for (final line in _decodeLines(tail)) ?_parseLine(line)];
-    _entries.addAll(entries.skip(max(0, entries.length - maxEntries)));
+    // 读的时候已经记下的几条在后面
+    _entries.insertAll(0, [for (final line in _decodeLines(tail)) ?_parseLine(line)]);
+    if (_entries.length > maxEntries) _entries.removeRange(0, _entries.length - maxEntries);
     logCount.value = _entries.length;
     if (size > _shrinkAbove) await AtomicFile.writeBytes(file.path, tail);
     _lastSyncedOffset = await file.length();
@@ -209,9 +231,8 @@ class DebugLogService {
 
   static List<String> _decodeLines(List<int> bytes) => utf8.decode(bytes, allowMalformed: true).split('\n');
 
+  /// 记一条。关着时只留在内存里，不写文件：反馈问题时带得上这次打开之后的
   void add(String message) {
-    if (!enabled) return;
-
     final (tag, level) = parseTagAndLevel(message);
     final entry = LogEntry(DateTime.now(), message, tag: tag, level: level);
     _entries.add(entry);
@@ -221,7 +242,7 @@ class DebugLogService {
     logCount.value = _entries.length;
 
     // 同步写入磁盘
-    _writeLine(entry.toLine());
+    if (enabled) _writeLine(entry.toLine());
   }
 
   /// 同步追加一行到日志文件
@@ -317,6 +338,16 @@ class DebugLogService {
 
   int get length => _entries.length;
 
+  /// 反馈问题时带上的：最近两天的，最多 [_recentMax] 条
+  Future<List<LogEntry>> recent({DateTime? now}) async {
+    await syncNewEntriesFromDisk();
+    final from = (now ?? DateTime.now()).subtract(const Duration(days: 2));
+    final lines = [for (final e in _entries) if (e.time.isAfter(from)) e];
+    return lines.sublist(max(0, lines.length - _recentMax));
+  }
+
+  static const _recentMax = 1000;
+
   Future<File> exportToFile() async {
     final dir = await getTemporaryDirectory();
     final now = DateTime.now();
@@ -326,8 +357,7 @@ class DebugLogService {
     final file = File(p.join(dir.path, 'e4pix_log_$ts.txt'));
 
     final buf = StringBuffer();
-    // 运行环境信息
-    buf.writeln(await _collectPlatformInfo());
+    (await SystemInfo.collect()).toMap().forEach((name, value) => buf.writeln('$name: $value'));
     buf.writeln();
     // 日志内容
     for (final e in _entries) {
@@ -345,7 +375,6 @@ class DebugLogService {
         '_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
     final file = File(p.join(dir.path, 'e4pix_log_$ts.json'));
 
-    final platformInfo = await _collectPlatformInfoRaw();
     final entriesList = _entries.map((e) {
       final t = e.time;
       final h = t.hour.toString().padLeft(2, '0');
@@ -362,7 +391,7 @@ class DebugLogService {
     }).toList();
 
     final jsonMap = {
-      'platform': platformInfo,
+      'platform': (await SystemInfo.collect()).toMap(),
       'exportedAt': now.toIso8601String(),
       'entries': entriesList,
     };
@@ -370,86 +399,5 @@ class DebugLogService {
     return file.writeAsString(
       const JsonEncoder.withIndent('  ').convert(jsonMap),
     );
-  }
-
-  /// 返回原始平台信息 Map（供 JSON 导出用）
-  Future<Map<String, String>> _collectPlatformInfoRaw() async {
-    final info = <String, String>{
-      'os': '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
-      'locale': Platform.localeName,
-      'cpus': '${Platform.numberOfProcessors}',
-      'dart': Platform.version,
-    };
-    final device = DeviceInfoPlugin();
-    try {
-      if (Platform.isAndroid) {
-        final d = await device.androidInfo;
-        info['device'] =
-            'Android ${d.version.sdkInt} (${d.version.release}) ${d.manufacturer} ${d.model}';
-      } else if (Platform.isWindows) {
-        final d = await device.windowsInfo;
-        info['device'] =
-            'Windows ${d.majorVersion}.${d.minorVersion} build ${d.buildNumber} (${d.computerName})';
-      } else if (Platform.isMacOS) {
-        final d = await device.macOsInfo;
-        info['device'] = 'macOS ${d.osRelease}';
-      } else if (Platform.isLinux) {
-        final d = await device.linuxInfo;
-        info['device'] = 'Linux ${d.prettyName}';
-      } else if (Platform.isIOS) {
-        final d = await device.iosInfo;
-        info['device'] = 'iOS ${d.systemVersion} (${d.utsname.machine})';
-      }
-    } catch (_) {}
-    return info;
-  }
-
-  Future<String> _collectPlatformInfo() async {
-    final buf = StringBuffer();
-    buf.writeln('═══ e4pix log export ═══');
-    buf.writeln(
-      '[Platform] OS: ${Platform.operatingSystem} '
-      '${Platform.operatingSystemVersion}',
-    );
-    buf.writeln('[Platform] Locale: ${Platform.localeName}');
-    buf.writeln('[Platform] CPUs: ${Platform.numberOfProcessors}');
-    buf.writeln('[Platform] Dart: ${Platform.version}');
-
-    final device = DeviceInfoPlugin();
-    try {
-      if (Platform.isAndroid) {
-        final info = await device.androidInfo;
-        buf.writeln(
-          '[Device] Android ${info.version.sdkInt} '
-          '(${info.version.release})',
-        );
-        buf.writeln('[Device] ${info.manufacturer} ${info.model}');
-        buf.writeln('[Device] ABI: ${info.supportedAbis.join(", ")}');
-      } else if (Platform.isWindows) {
-        final info = await device.windowsInfo;
-        buf.writeln(
-          '[Device] Windows ${info.majorVersion}.${info.minorVersion} '
-          'build ${info.buildNumber}',
-        );
-        buf.writeln('[Device] ${info.computerName}');
-        buf.writeln('[Device] CPUs: ${info.numberOfCores}');
-      } else if (Platform.isMacOS) {
-        final info = await device.macOsInfo;
-        buf.writeln('[Device] macOS ${info.osRelease}');
-      } else if (Platform.isLinux) {
-        final info = await device.linuxInfo;
-        buf.writeln('[Device] Linux ${info.prettyName}');
-      } else if (Platform.isIOS) {
-        final info = await device.iosInfo;
-        buf.writeln(
-          '[Device] iOS ${info.systemVersion} '
-          '(${info.utsname.machine})',
-        );
-      }
-    } catch (e) {
-      buf.writeln('[Device] Failed to get device info: $e');
-    }
-    buf.writeln('═══════════════════════');
-    return buf.toString();
   }
 }

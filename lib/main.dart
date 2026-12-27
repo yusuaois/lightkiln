@@ -21,6 +21,11 @@ void main() async {
   debugPrint = (String? message, {int? wrapWidth}) {
     DebugLogService.instance.add(message ?? '');
   };
+  // 没人接的异步错误引擎只打到控制台，这里也记进日志
+  WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
+    debugPrint('[Uncaught] $error\n$stack');
+    return false;
+  };
 
   registerThirdPartyLicenses();
   // 界面语言也存在设置里：先于它

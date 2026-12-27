@@ -86,6 +86,43 @@ void main() {
     expect(written(), ['again']);
   });
 
+  test('关着时记的只留在内存里；打开之后才写进文件，之前的不补写', () async {
+    final service = await start(enabled: false);
+    service.add('[A] before');
+    await background(service, '[A] 后台');
+    await pumpEventQueue();
+    expect(messages(service), ['[A] before', '[A] 后台']);
+    expect(log.existsSync(), isFalse);
+    service.enabled = true;
+    service.add('[A] after');
+    await background(service, '[A] 后台写文件');
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service), ['[A] before', '[A] 后台', '[A] after', '[A] 后台写文件']);
+    expect(written(), ['[A] after', '[A] 后台写文件']);
+  });
+
+  test('旧日志读完之前记的，排在旧日志后面', () async {
+    log.writeAsStringSync('[2026-03-04 05:06:07] old\n');
+    final service = create(enabled: false)..add('early');
+    await service.ensureLoaded();
+    expect(messages(service), ['old', 'early']);
+  });
+
+  test('反馈时带上的：最近两天，最多 1000 条，后台写的也有', () async {
+    log.writeAsStringSync('[2026-03-04 05:06:07] old\n[2026-03-06 05:06:07] yesterday\n');
+    final service = await start();
+    Future<List<String>> recent() async =>
+        [for (final e in await service.recent(now: DateTime(2026, 3, 7))) e.message];
+    expect(await recent(), ['yesterday']);
+    await background(service, 'worker');
+    expect(await recent(), ['yesterday', 'worker']);
+    for (var i = 0; i < 1100; i++) {
+      service.add('main $i');
+    }
+    expect(await recent(), hasLength(1000));
+    expect((await recent()).last, 'main 1099');
+  });
+
   test('主线程、后台轮着写：每一行记下就在文件里，谁也不盖掉谁', () async {
     final service = await start();
     final expected = <String>[];
