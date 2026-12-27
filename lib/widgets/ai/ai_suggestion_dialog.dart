@@ -8,6 +8,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/theme/app_typography.dart';
 import '../../services/ai/ai_color_service.dart';
+import '../develop/sections/shared.dart';
 
 class AISuggestionDialog extends StatefulWidget {
   final AdjustmentParams currentParams;
@@ -67,6 +68,7 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
           EasyLocalization.of(context)?.locale.languageCode ?? 'en';
       _tempPath = await widget.renderPreviewToFile();
       final bytes = await File(_tempPath!).readAsBytes();
+      if (!mounted) return;
 
       final result = await AIColorService.suggest(
         imageBytes: bytes,
@@ -192,7 +194,7 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
   List<Widget> _buildActions() {
     return [
       TextButton(
-        onPressed: _loading ? null : () => Navigator.pop(context),
+        onPressed: () => Navigator.pop(context),
         child: Text(tr("cancel")),
       ),
       if (_suggestion == null)
@@ -248,6 +250,16 @@ class _SuggestionView extends StatelessWidget {
   Widget build(BuildContext context) {
     final basic = suggestion.raw.entries.where((e) => e.value != null).toList();
     final hslRows = _buildHslRows();
+    final localRows = [
+      for (final (i, s) in suggestion.localSuggestions.indexed)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 1.5),
+          child: Text(
+            s.reason.isEmpty ? tr("aiLocalAdjustmentEmpty", args: ["${i + 1}"]) : s.reason,
+            style: AppTypography.label.copyWith(color: AppColors.text2),
+          ),
+        ),
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -261,8 +273,9 @@ class _SuggestionView extends StatelessWidget {
           ),
         const SizedBox(height: 12),
         if (basic.isNotEmpty) _buildBasicTable(basic),
-        if (hslRows.isNotEmpty) _buildHslTable(hslRows),
-        if (basic.isEmpty && hslRows.isEmpty)
+        if (hslRows.isNotEmpty) _buildGroup(SectionTags.hsl, hslRows),
+        if (localRows.isNotEmpty) _buildGroup(SectionTags.local, localRows),
+        if (basic.isEmpty && hslRows.isEmpty && localRows.isEmpty)
           Text(
             tr("aiColorSuggestionNone"),
             style: AppTypography.label.copyWith(
@@ -324,12 +337,13 @@ class _SuggestionView extends StatelessWidget {
     );
   }
 
-  Widget _buildHslTable(List<Widget> hslRows) {
+  Widget _buildGroup(String tag, List<Widget> rows) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 8),
         Container(
+          width: double.infinity,
           decoration: BoxDecoration(
             color: AppColors.inset,
             borderRadius: BorderRadius.circular(4),
@@ -339,7 +353,7 @@ class _SuggestionView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'HSL',
+                tag,
                 style: AppTypography.caption.copyWith(
                   letterSpacing: 1.2,
                   color: AppColors.text3,
@@ -347,7 +361,7 @@ class _SuggestionView extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              ...hslRows,
+              ...rows,
             ],
           ),
         ),

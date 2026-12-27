@@ -1,13 +1,19 @@
 // The AI suggestion dialog: on a narrow phone all three buttons are on one line, and "Regenerate"
-// is an icon that keeps its name.
+// is an icon that keeps its name. It lists every change, and it can be closed while it waits.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:e4pix/core/models/adjustment_params.dart';
+import 'package:e4pix/core/models/local_params.dart';
+import 'package:e4pix/core/models/mask_shape.dart';
 import 'package:e4pix/core/theme/app_theme.dart';
 import 'package:e4pix/services/ai/ai_color_service.dart';
 import 'package:e4pix/widgets/ai/ai_suggestion_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/roboto.dart';
 import '../helpers/translations.dart';
@@ -51,4 +57,81 @@ void main() {
       semantics.dispose();
     });
   }
+
+  testWidgets('local adjustments are listed by their reason', (tester) async {
+    loadTranslations('en-US');
+    const mask = LinearGradientMask.defaultTopToBottom;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AISuggestionDialog(
+          currentParams: AdjustmentParams.neutral,
+          renderPreviewToFile: () => Completer<String>().future,
+          initialSuggestion: AIColorSuggestion(
+            reasoning: '',
+            mood: '',
+            raw: const {},
+            localSuggestions: [
+              AILocalSuggestion(mask: mask, params: LocalParams.neutral, reason: 'Darken the sky'),
+              AILocalSuggestion(mask: mask, params: LocalParams.neutral, reason: ''),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Darken the sky'), findsOneWidget);
+    expect(find.text('AI Suggestion 2'), findsOneWidget);
+    expect(find.text('AI suggests no changes'), findsNothing);
+  });
+
+  testWidgets('Cancel closes the dialog while it waits, and nothing is sent afterwards', (tester) async {
+    loadTranslations('en-US');
+    SharedPreferences.setMockInitialValues({'ai_key_anthropic': 'k'});
+    late final Completer<String> photo;
+    var requests = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => AISuggestionDialog(
+                currentParams: AdjustmentParams.neutral,
+                renderPreviewToFile: () => photo.future,
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => http.runWithClient(
+        () async {
+          photo = Completer();
+          await tester.tap(find.text('Request Suggestion'));
+          await tester.pump();
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          await tester.tap(find.text('Cancel'));
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(AISuggestionDialog), findsNothing);
+
+          final dir = Directory.systemTemp.createTempSync('e4pix_ai');
+          addTearDown(() => dir.deleteSync(recursive: true));
+          final file = File('${dir.path}/photo.jpg')..writeAsBytesSync([1, 2, 3]);
+          photo.complete(file.path);
+          while (file.existsSync()) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        },
+        () => MockClient((_) async {
+          requests++;
+          return http.Response('{}', 500);
+        }),
+      ),
+    );
+    expect(requests, 0);
+  });
 }

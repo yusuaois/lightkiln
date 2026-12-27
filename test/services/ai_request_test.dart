@@ -1,4 +1,5 @@
-// What a request for a color suggestion contains for each provider, and which model it names.
+// What a request for a color suggestion contains for each provider, which model it names, and what
+// is read from the answer.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -11,16 +12,23 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/translations.dart';
+
 void main() {
   const answer = '{"reasoning": "r", "mood": "m", "adjustments": {"exposure": 0.5}}';
 
-  /// Asks provider [id] for a suggestion. Returns it with the request that was sent.
-  Future<(AIColorSuggestion, Map<String, dynamic>)> ask(String id) async {
+  /// Asks provider [id] for a suggestion and answers with [text], or not at all. Returns the
+  /// suggestion with the request that was sent.
+  Future<(AIColorSuggestion, Map<String, dynamic>)> ask(
+    String id, {
+    String? text = answer,
+    String endpoint = 'https://example.com/v1',
+  }) async {
     SharedPreferences.setMockInitialValues({
       'ai_provider': id,
       'ai_key_$id': 'k',
       'ai_model_$id': 'some-model',
-      'ai_endpoint_$id': 'https://example.com/$id',
+      'ai_endpoint_$id': endpoint,
     });
     late Map<String, dynamic> body;
     final suggestion = await http.runWithClient(
@@ -30,19 +38,20 @@ void main() {
       ),
       () => MockClient((request) async {
         body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (text == null) throw http.ClientException('No route to host', request.url);
         return http.Response(
           jsonEncode(
             AIProviderPreset.byId(id).protocol == AIProtocol.anthropic
                 ? {
                     'content': [
                       {'type': 'thinking', 'thinking': '', 'signature': 's'},
-                      {'type': 'text', 'text': answer},
+                      {'type': 'text', 'text': text},
                     ],
                   }
                 : {
                     'choices': [
                       {
-                        'message': {'content': answer},
+                        'message': {'content': text},
                       },
                     ],
                   },
@@ -65,6 +74,119 @@ void main() {
         [for (final key in body.keys) if (key.startsWith('max_')) key],
         [preset.id == 'openai' ? 'max_completion_tokens' : 'max_tokens'],
         reason: preset.id,
+      );
+    }
+  });
+
+  test('the object is found in a code fence, between sentences and without its first brace', () async {
+    for (final text in ['```json\n$answer\n```', 'Here it is:\n$answer\nDone.', answer.substring(1)]) {
+      expect((await ask('openai', text: text)).$1.raw, {'exposure': 0.5}, reason: text);
+    }
+    await expectLater(ask('openai', text: 'I see no photo.'), throwsA(isA<AIException>()));
+  });
+
+  test('a local adjustment that lacks a field is left out, and the rest of the suggestion stays', () async {
+    final text = jsonEncode({
+      'adjustments': {'exposure': 0.5},
+      'localSuggestions': [
+        {'maskType': 'radial', 'maskShape': {'centerX': 0.5}, 'reason': 'a'},
+        {'maskShape': <String, dynamic>{}, 'reason': 'b'},
+        {
+          'maskType': 'linear',
+          'maskShape': {'startX': 0.5, 'startY': 0, 'endX': 0.5, 'endY': 0.4},
+          'params': {'exposure': -0.3, 'contrast': null},
+          'reason': 'sky',
+        },
+      ],
+    });
+    final (suggestion, _) = await ask('anthropic', text: text);
+    expect(suggestion.raw, {'exposure': 0.5});
+    expect([for (final s in suggestion.localSuggestions) (s.reason, s.params.exposure)], [('sky', -0.3)]);
+  });
+
+  /// Answers provider [id] with the object [body].
+  Future<AIColorSuggestion> answered(String id, Map<String, Object?> body) {
+    SharedPreferences.setMockInitialValues({'ai_provider': id, 'ai_key_$id': 'k'});
+    return http.runWithClient(
+      () => AIColorService.suggest(imageBytes: Uint8List.fromList([1, 2, 3]), currentParams: AdjustmentParams.neutral),
+      () => MockClient((_) async => http.Response(jsonEncode(body), 200)),
+    );
+  }
+
+  test('an answer that reports an error, or has no text where it belongs, gives a message of the app', () async {
+    loadTranslations('en-US');
+    // OpenRouter reports a failed provider with status 200 and only an error object.
+    await expectLater(
+      answered('openrouter', {
+        'error': {'code': 502, 'message': 'Provider returned error'},
+      }),
+      throwsA(isA<AIException>().having((e) => e.message, 'message', contains('Provider returned error'))),
+    );
+    for (final (id, body) in <(String, Map<String, Object?>)>[
+      ('openai', {'id': 'x'}),
+      ('openai', {'choices': <Object>[]}),
+      ('openai', {'choices': ['x']}),
+      ('openai', {
+        'choices': [
+          {
+            'message': {'content': null, 'refusal': 'no'},
+          },
+        ],
+      }),
+      ('anthropic', {'type': 'message', 'stop_reason': 'refusal'}),
+      ('anthropic', {
+        'content': ['x'],
+      }),
+      ('anthropic', {
+        'content': [
+          {'type': 'text', 'text': 7},
+        ],
+      }),
+    ]) {
+      await expectLater(answered(id, body), throwsA(isA<AIException>()), reason: '$id $body');
+    }
+  });
+
+  test('numbers that are not finite are left out, and local adjustments stay within the range of their sliders', () async {
+    final (suggestion, _) = await ask(
+      'openai',
+      text:
+          '{"adjustments": {"exposure": "NaN", "contrast": "Infinity", "temperature": 1e999, "tint": "12"},'
+          ' "localSuggestions": ['
+          '{"maskType": "linear", "maskShape": {"startX": 0.5, "startY": 0, "endX": 0.5, "endY": 0.4},'
+          ' "params": {"exposure": 50, "contrast": -1e999, "temperatureShift": 99999, "tint": 5}, "reason": "sky"},'
+          '{"maskType": "linear", "maskShape": {"startX": 1e999}, "reason": "nowhere"},'
+          '{"maskType": "radial", "maskShape": {"centerX": 0.5, "centerY": 0.5, "radiusX": 0, "radiusY": 0.2}, "reason": "flat"},'
+          '{"maskType": "brush", "maskShape": {}, "reason": "strokes"}]}',
+    );
+    expect(suggestion.raw, {'exposure': null, 'contrast': null, 'temperature': null, 'tint': 12});
+    expect(suggestion.applyTo(AdjustmentParams.neutral).exposure, 0);
+    final [sky] = suggestion.localSuggestions;
+    expect(sky.reason, 'sky');
+    expect(
+      (sky.params.exposure, sky.params.contrast, sky.params.temperatureShift, sky.params.tint),
+      (3.0, -100.0, 3000, 5.0),
+    );
+  });
+
+  test('a temperature off the slider is left out instead of taken to its end', () async {
+    for (final (kelvin, expected) in [(-300, null), (5200, 5200), (15000, null)]) {
+      final (suggestion, _) = await ask('openai', text: '{"adjustments": {"temperature": $kelvin}}');
+      expect(suggestion.raw, {'temperature': expected});
+    }
+  });
+
+  test('without a connection the message names the host, and an address needs one', () async {
+    loadTranslations('en-US');
+    await expectLater(
+      ask('custom_openai', text: null, endpoint: 'https://ai.example.com/v1/chat/completions'),
+      throwsA(isA<AIException>().having((e) => e.message, 'message', contains('ai.example.com. Check'))),
+    );
+    for (final endpoint in ['', 'ai.example.com/v1', 'https://']) {
+      await expectLater(
+        ask('custom_openai', endpoint: endpoint),
+        throwsA(isA<AIException>().having((e) => e.message, 'message', contains('endpoint'))),
+        reason: endpoint,
       );
     }
   });

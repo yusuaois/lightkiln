@@ -8,6 +8,7 @@ import '../../core/models/mask_shape.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/models/local_adjustment.dart';
 import '../../core/models/hsl_bands.dart';
+import '../../core/registry/local_params.dart';
 import 'ai_providers.dart';
 import 'ai_settings.dart';
 
@@ -31,24 +32,32 @@ class AILocalSuggestion {
     required this.reason,
   });
 
-  factory AILocalSuggestion.fromJson(Map<String, dynamic> j) {
-    final type = j['maskType'] as String?;
-    if (type == null) {
-      throw AIException(tr("aiLocalSuggestionMissingMaskType"));
+  /// Null if the model left out something that the mask needs, or the mask is no gradient with a
+  /// finite position and a size. Values are limited to the range of their sliders.
+  static AILocalSuggestion? tryParse(Map<dynamic, dynamic> j) {
+    try {
+      final mask = MaskShape.fromJson({...j['maskShape'] as Map, 'type': j['maskType']});
+      final sized = switch (mask) {
+        LinearGradientMask() => true,
+        RadialGradientMask(:final radiusX, :final radiusY) => radiusX > 0 && radiusY > 0,
+        _ => false,
+      };
+      if (!sized || mask.toJson().values.any((v) => v is double && !v.isFinite)) {
+        throw FormatException('no usable mask: ${mask.toJson()}');
+      }
+      final params = LocalParams.fromJson({...?j['params'] as Map?}).toJson();
+      return AILocalSuggestion(
+        mask: mask,
+        params: LocalParams.fromJson({
+          for (final MapEntry(:key, :value) in params.entries)
+            key: localParamDefByKey[key]?.clamp((value as num).toDouble()) ?? value,
+        }),
+        reason: j['reason'] as String? ?? '',
+      );
+    } catch (e) {
+      debugPrint('[AI] Local adjustment left out: $e');
+      return null;
     }
-    final shapeRaw = j['maskShape'];
-    if (shapeRaw is! Map) {
-      throw AIException(tr("aiLocalSuggestionMissingMaskShape"));
-    }
-    final shapeJson = Map<String, dynamic>.from(shapeRaw);
-    shapeJson['type'] = type;
-    return AILocalSuggestion(
-      mask: MaskShape.fromJson(shapeJson),
-      params: LocalParams.fromJson(
-        (j['params'] as Map?)?.cast<String, dynamic>() ?? const {},
-      ),
-      reason: j['reason'] as String? ?? '',
-    );
   }
 }
 
@@ -180,8 +189,8 @@ class AIColorService {
       );
     }
     final model = await AISettings.getModel(presetId);
-    final endpoint = await AISettings.getEndpoint(presetId);
-    if (endpoint.isEmpty) {
+    final endpoint = Uri.tryParse(await AISettings.getEndpoint(presetId));
+    if (endpoint == null || endpoint.host.isEmpty) {
       throw AIException(
         tr("aiColorSuggestionLackEndPoint", args: [preset.displayName]),
       );
@@ -208,213 +217,158 @@ class AIColorService {
     return _parseResponse(text);
   }
 
+  /// Posts [body] and returns the answer, a JSON object.
+  static Future<Map<dynamic, dynamic>> _post(Uri endpoint, Map<String, String> headers, Map<String, Object> body) async {
+    final http.Response res;
+    try {
+      res = await http
+          .post(endpoint, headers: {...headers, 'content-type': 'application/json'}, body: jsonEncode(body))
+          .timeout(_timeout);
+    } catch (e) {
+      debugPrint('[AI] No answer: $e');
+      throw AIException(tr("aiColorSuggestionNoConnection", args: [endpoint.host]));
+    }
+    Map<dynamic, dynamic>? json;
+    try {
+      json = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
+    } catch (e) {
+      debugPrint('[AI] Unreadable answer: $e');
+    }
+    // A provider that passes requests on may report a failure with status 200.
+    if (res.statusCode == 200 && json != null && json['error'] == null) return json;
+    final msg = switch (json) {
+      {'error': {'message': final Object message}} => '$message',
+      _ => 'HTTP ${res.statusCode}',
+    };
+    debugPrint('[AI] Request failed: $msg');
+    throw AIException(tr("aiColorSuggestionApiKeyError", args: [msg]));
+  }
+
   // ============================================================
   // Anthropic format
   // ============================================================
   static Future<String> _callAnthropic(
-    String endpoint,
+    Uri endpoint,
     String apiKey,
     Map<String, Object> options,
     String prompt,
     String base64Image,
     String mediaType,
   ) async {
-    final body = {
-      ...options,
-      'messages': [
-        {
-          'role': 'user',
-          'content': [
-            {
-              'type': 'image',
-              'source': {
-                'type': 'base64',
-                'media_type': mediaType,
-                'data': base64Image,
+    final json = await _post(
+      endpoint,
+      {'x-api-key': apiKey, 'anthropic-version': _anthropicVersion},
+      {
+        ...options,
+        'messages': [
+          {
+            'role': 'user',
+            'content': [
+              {
+                'type': 'image',
+                'source': {
+                  'type': 'base64',
+                  'media_type': mediaType,
+                  'data': base64Image,
+                },
               },
-            },
-            {'type': 'text', 'text': prompt},
-          ],
-        },
-      ],
-    };
-
-    final res = await http
-        .post(
-          Uri.parse(endpoint),
-          headers: {
-            'x-api-key': apiKey,
-            'anthropic-version': _anthropicVersion,
-            'content-type': 'application/json',
+              {'type': 'text', 'text': prompt},
+            ],
           },
-          body: jsonEncode(body),
-        )
-        .timeout(_timeout);
-
-    _checkStatus(res);
-    final json = jsonDecode(utf8.decode(res.bodyBytes));
-    final blocks = json['content'] as List;
-    final textBlock = blocks.cast<Map>().firstWhere(
-      (b) => b['type'] == 'text',
-      orElse: () => throw AIException(tr("aiColorSuggestionLackTextBlock")),
+        ],
+      },
     );
-    return textBlock['text'] as String;
+    if (json case {'content': final List<dynamic> blocks}) {
+      for (final block in blocks) {
+        if (block case {'type': 'text', 'text': final String text}) return text;
+      }
+    }
+    throw AIException(tr("aiColorSuggestionLackTextBlock"));
   }
 
   // ============================================================
   // OpenAI format
   // ============================================================
   static Future<String> _callOpenAI(
-    String endpoint,
+    Uri endpoint,
     String apiKey,
     Map<String, Object> options,
     String prompt,
     String base64Image,
     String mediaType,
   ) async {
-    final res = await http
-        .post(
-          Uri.parse(endpoint),
-          headers: {
-            'Authorization': 'Bearer $apiKey',
-            'content-type': 'application/json',
-          },
-          body: jsonEncode({
-            ...options,
-            'messages': [
+    final json = await _post(
+      endpoint,
+      {'Authorization': 'Bearer $apiKey'},
+      {
+        ...options,
+        'messages': [
+          {
+            'role': 'user',
+            'content': [
               {
-                'role': 'user',
-                'content': [
-                  {
-                    'type': 'image_url',
-                    'image_url': {'url': 'data:$mediaType;base64,$base64Image'},
-                  },
-                  {'type': 'text', 'text': prompt},
-                ],
+                'type': 'image_url',
+                'image_url': {'url': 'data:$mediaType;base64,$base64Image'},
               },
+              {'type': 'text', 'text': prompt},
             ],
-          }),
-        )
-        .timeout(_timeout);
-
-    _checkStatus(res);
-    final json = jsonDecode(utf8.decode(res.bodyBytes));
-    final choices = json['choices'] as List;
-    if (choices.isEmpty) throw AIException(tr("aiColorSuggestionLackChoices"));
-    final content = choices.first['message']?['content'];
-    if (content is! String || content.isEmpty) {
-      throw AIException(tr("aiColorSuggestionLackContent"));
-    }
-    return content;
-  }
-
-  static void _checkStatus(http.Response res) {
-    if (res.statusCode == 200) return;
-    String msg = 'HTTP ${res.statusCode}';
-    try {
-      final j = jsonDecode(utf8.decode(res.bodyBytes));
-      msg = (j['error']?['message'])?.toString() ?? msg;
-    } catch (e) {
-      debugPrint('[AI] Failed to parse error response: $e');
-    }
-    debugPrint('[AI] Request failed: $msg');
-    throw AIException(tr("aiColorSuggestionApiKeyError", args: [msg]));
+          },
+        ],
+      },
+    );
+    final choices = json['choices'];
+    if (choices is! List || choices.isEmpty) throw AIException(tr("aiColorSuggestionLackChoices"));
+    if (choices.first case {'message': {'content': final String content}} when content.isNotEmpty) return content;
+    throw AIException(tr("aiColorSuggestionLackContent"));
   }
 
   // ============================================================
   // Response parsing
   // ============================================================
+
+  /// Models may put the object into a code fence or a sentence, or leave out the brace that the
+  /// prompt ends with.
   static AIColorSuggestion _parseResponse(String text) {
-    String cleaned = text.trim();
-    final fence = RegExp(r'```(?:json)?\s*([\s\S]*?)\s*```');
-    final m = fence.firstMatch(cleaned);
-    if (m != null) cleaned = m.group(1)!.trim();
+    final obj = _decodeObject(text) ?? _decodeObject('{$text');
+    if (obj case {'adjustments': final Map<dynamic, dynamic> adjustments}) {
+      final hslMap = obj['hsl'];
+      return AIColorSuggestion(
+        reasoning: '${obj['reasoning'] ?? ''}',
+        mood: '${obj['mood'] ?? ''}',
+        raw: _targets(adjustments),
+        hslRaw: hslMap is Map ? Map<String, dynamic>.from(hslMap) : null,
+        localSuggestions: [
+          if (obj['localSuggestions'] case final List<dynamic> list)
+            for (final e in list)
+              if (e is Map) ?AILocalSuggestion.tryParse(e),
+        ],
+      );
+    }
+    throw AIException(tr("aiColorSuggestionUndecodedResponse", args: [text]));
+  }
 
-    Map<String, dynamic>? obj;
+  /// The target values of the global parameters. A temperature that is off the slider is left out:
+  /// it is an offset that the model wrote in place of the target.
+  static Map<String, num?> _targets(Map<dynamic, dynamic> adjustments) {
+    final raw = {for (final e in adjustments.entries) '${e.key}': _coerceNum(e.value)};
+    if (raw['temperature'] case final kelvin? when kelvin < 2000 || kelvin > 12000) raw['temperature'] = null;
+    return raw;
+  }
+
+  /// Decodes the part of [text] from the first brace to the last. Null if that isn't an object.
+  static Map<dynamic, dynamic>? _decodeObject(String text) {
     try {
-      obj = jsonDecode(cleaned) as Map<String, dynamic>;
-    } catch (e) {
-      debugPrint('[AI] JSON parse failed, trying fallback: $e');
-      final start = cleaned.indexOf('{');
-      if (start != -1) {
-        final extracted = _extractFirstJsonObject(cleaned.substring(start));
-        if (extracted != null) {
-          try {
-            obj = jsonDecode(extracted) as Map<String, dynamic>;
-          } catch (_) {}
-        }
-      }
-      if (obj == null) {
-        throw AIException(
-          tr("aiColorSuggestionUndecodedResponse", args: [text]),
-        );
-      }
+      return jsonDecode(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1)) as Map;
+    } catch (_) {
+      return null;
     }
-
-    final adjMap = obj['adjustments'];
-    if (adjMap is! Map) {
-      throw AIException(tr("aiColorSuggestionLackAdjustments"));
-    }
-
-    final hslMap = obj['hsl'];
-
-    return AIColorSuggestion(
-      reasoning: (obj['reasoning'] as String?) ?? '',
-      mood: (obj['mood'] as String?) ?? '',
-      raw: Map<String, num?>.fromEntries(
-        adjMap.entries.map(
-          (e) => MapEntry(e.key.toString(), _coerceNum(e.value)),
-        ),
-      ),
-      hslRaw: hslMap is Map ? Map<String, dynamic>.from(hslMap) : null,
-      localSuggestions:
-          (obj['localSuggestions'] as List?)
-              ?.whereType<Map>()
-              .map(
-                (e) => AILocalSuggestion.fromJson(Map<String, dynamic>.from(e)),
-              )
-              .toList() ??
-          const [],
-    );
   }
 
-  /// Coerce a JSON value to [num] or return null.
-  /// Handles int, double, and string-encoded numbers (LLMs sometimes quote them).
+  /// A JSON number, or a string that holds one, which models sometimes write. Null for anything
+  /// else and for a value that is not finite.
   static num? _coerceNum(dynamic v) {
-    if (v is num) return v;
-    if (v is String) return num.tryParse(v);
-    return null;
-  }
-
-  /// Extract the first balanced JSON object from [s].
-  /// Returns null if no complete object is found.
-  static String? _extractFirstJsonObject(String s) {
-    if (s.isEmpty || s[0] != '{') return null;
-    int depth = 0;
-    bool inString = false;
-    bool escaped = false;
-    for (int i = 0; i < s.length; i++) {
-      final ch = s[i];
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (ch == '\\' && inString) {
-        escaped = true;
-        continue;
-      }
-      if (ch == '"') {
-        inString = !inString;
-        continue;
-      }
-      if (inString) continue;
-      if (ch == '{') depth++;
-      if (ch == '}') {
-        depth--;
-        if (depth == 0) return s.substring(0, i + 1);
-      }
-    }
-    return null; // unbalanced braces
+    final n = v is String ? num.tryParse(v) : v;
+    return n is num && n.isFinite ? n : null;
   }
 
   // ============================================================
@@ -640,7 +594,7 @@ Use local adjustments ONLY to redirect viewer attention or fix regional problems
         "endY": 0.4    // float [0.0, 1.0]
       },
       "params": {
-        "exposure":    null, // or relative offset float [-5.0, 5.0]
+        "exposure":    null, // or relative offset float [-3.0, 3.0]
         "contrast":    null, // or relative offset integer
         "highlights":  null, // or relative offset integer
         "shadows":     null, // or relative offset integer

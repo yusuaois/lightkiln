@@ -1,3 +1,5 @@
+import 'package:easy_localization/easy_localization.dart';
+
 enum AIProtocol { anthropic, openai }
 
 class AIModelOption {
@@ -8,7 +10,9 @@ class AIModelOption {
 
 class AIProviderPreset {
   final String id;
-  final String displayName;
+
+  /// Name of the provider. For a custom one, the name of the format.
+  final String name;
   final AIProtocol protocol;
   final String? defaultEndpoint;
   final bool requiresEndpoint;
@@ -30,7 +34,7 @@ class AIProviderPreset {
 
   const AIProviderPreset({
     required this.id,
-    required this.displayName,
+    required this.name,
     required this.protocol,
     this.defaultEndpoint,
     this.requiresEndpoint = false,
@@ -43,11 +47,13 @@ class AIProviderPreset {
     this.requestOptions = const {'max_tokens': 4096},
   });
 
+  String get displayName => requiresEndpoint ? tr('aiCustomProvider', args: [name]) : name;
+
   // ---- Presets ----
 
   static const _anthropic = AIProviderPreset(
     id: 'anthropic',
-    displayName: 'Anthropic Claude',
+    name: 'Anthropic Claude',
     protocol: AIProtocol.anthropic,
     defaultEndpoint: 'https://api.anthropic.com/v1/messages',
     defaultModelId: 'claude-sonnet-5-6',
@@ -67,7 +73,7 @@ class AIProviderPreset {
 
   static const _openai = AIProviderPreset(
     id: 'openai',
-    displayName: 'OpenAI',
+    name: 'OpenAI',
     protocol: AIProtocol.openai,
     defaultEndpoint: 'https://api.openai.com/v1/chat/completions',
     defaultModelId: 'gpt-6.2-sol',
@@ -85,7 +91,7 @@ class AIProviderPreset {
 
   static const _deepseek = AIProviderPreset(
     id: 'deepseek',
-    displayName: 'DeepSeek',
+    name: 'DeepSeek',
     protocol: AIProtocol.anthropic,
     defaultEndpoint: 'https://api.deepseek.com/anthropic/v1/messages',
     defaultModelId: 'deepseek-flash',
@@ -102,7 +108,7 @@ class AIProviderPreset {
 
   static const _openrouter = AIProviderPreset(
     id: 'openrouter',
-    displayName: 'OpenRouter',
+    name: 'OpenRouter',
     protocol: AIProtocol.openai,
     defaultEndpoint: 'https://openrouter.ai/api/v1/chat/completions',
     defaultModelId: '~openai/gpt-sol-latest',
@@ -123,7 +129,7 @@ class AIProviderPreset {
 
   static const _customOpenAI = AIProviderPreset(
     id: 'custom_openai',
-    displayName: 'Custom (OpenAI Compat.)',
+    name: 'OpenAI',
     protocol: AIProtocol.openai,
     requiresEndpoint: true,
     defaultModelId: '',
@@ -133,7 +139,7 @@ class AIProviderPreset {
 
   static const _customAnthropic = AIProviderPreset(
     id: 'custom_anthropic',
-    displayName: 'Custom (Anthropic Compat.)',
+    name: 'Anthropic',
     protocol: AIProtocol.anthropic,
     requiresEndpoint: true,
     defaultModelId: '',

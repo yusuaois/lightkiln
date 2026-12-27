@@ -111,7 +111,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildProviderDropdown(),
-            if (preset.requiresEndpoint) _buildEndpointField(),
+            if (preset.requiresEndpoint) _buildEndpointField(preset),
             _buildModelSection(preset),
             if (preset.requiresApiKey) ...[
               const SizedBox(height: 14),
@@ -165,7 +165,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     );
   }
 
-  Widget _buildEndpointField() {
+  Widget _buildEndpointField(AIProviderPreset preset) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -180,7 +180,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
           keyboardType: TextInputType.url,
           textInputAction: TextInputAction.next,
           decoration: InputDecoration(
-            hintText: tr("aiCustomEndpointHint"),
+            hintText: 'https://api.example.com/v1/${preset.protocol == AIProtocol.anthropic ? 'messages' : 'chat/completions'}',
             isDense: true,
             border: const OutlineInputBorder(),
             contentPadding: const EdgeInsets.symmetric(
@@ -201,7 +201,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '${preset.displayName} ${tr("apiKey")}',
+          tr("apiKey"),
           style: AppTypography.label.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 6),

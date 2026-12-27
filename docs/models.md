@@ -96,8 +96,9 @@ Providers switch old models off. When you replace one in the list, add its name 
 choice moves to the default. Use only models that accept images.
 
 The answer is a JSON object with values for the sliders and optional gradients. `AIColorSuggestion` ignores fields that
-aren't numbers and limits the others to the range of the slider. Nothing changes until you accept the suggestion. It
-then becomes one undo step. A suggestion belongs to the photo it was made for and is never applied to another.
+aren't numbers and limits the others to the range of the slider. A gradient that lacks a field is left out, and the rest
+of the suggestion stays. Nothing changes until you accept the suggestion. It then becomes one undo step. A suggestion
+belongs to the photo it was made for and is never applied to another.
 
 API keys are stored on the device, in the settings file, without encryption. [files.md](files.md#settings) says where it
 is. The exported debug log leaves keys and custom addresses out.
