@@ -441,6 +441,7 @@
   "exportSelectionMissingMany": "Selection data missing in {} photos",
   "view": "View",
   "folderAccessNeeded": "\"All files access\" is required to show the photos in a folder",
+  "fileDialogMissing": "Can't open a file dialog. Install xdg-desktop-portal.",
   "tetherCameraNotificationTitle": "Camera connected",
   "tetherWatcherNotificationTitle": "Watching Folder",
   "watermark": "Watermark Border",

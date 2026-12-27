@@ -399,7 +399,7 @@ jobs:
            AI segmentation via EdgeSAM, and USB tethered shooting via gPhoto2.
           Homepage: https://github.com/yusuaois/e4pix
           Depends: libc6 (>= 2.38), libgtk-3-0, libglib2.0-0, libnotify4
-          Recommends: gphoto2
+          Recommends: gphoto2, xdg-desktop-portal-gtk | xdg-desktop-portal-backend
           EOF
 
           dpkg-deb --build --root-owner-group "$DEB_DIR" "$DEB_FILE"

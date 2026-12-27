@@ -26,7 +26,16 @@ Future<void> importPhotos(BuildContext context) async {
     }
     paths = await openFolderImport(navigator, container.read(importModeProvider)) ?? const [];
   } else {
-    final picked = await FilePicker.pickFiles();
+    final FilePickerResult? picked;
+    try {
+      picked = await FilePicker.pickFiles();
+    } catch (e) {
+      // On Linux the dialog comes from a service that a small desktop may not have.
+      if (!Platform.isLinux) rethrow;
+      debugPrint('[Import] No file dialog: $e');
+      messenger.showSnackBar(SnackBar(content: Text(tr('fileDialogMissing'))));
+      return;
+    }
     paths = [for (final file in picked?.files ?? const <PlatformFile>[]) ?file.path];
   }
   if (paths.isEmpty) return;

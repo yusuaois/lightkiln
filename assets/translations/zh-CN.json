@@ -441,6 +441,7 @@
   "exportSelectionMissingMany": "{} 张照片的选区数据缺失",
   "view": "查看",
   "folderAccessNeeded": "需要「所有文件访问」权限才能显示文件夹中的照片",
+  "fileDialogMissing": "无法打开文件选择窗口，请安装 xdg-desktop-portal",
   "tetherCameraNotificationTitle": "联机拍摄中",
   "tetherWatcherNotificationTitle": "正在监控文件夹",
   "watermark": "水印边框",
