@@ -89,8 +89,7 @@ void main() {
   }
 
   /// [make]：这个种子用的缓存；[memory]：每一步之后系统的「可用内存」（模拟 Android 的硬下限）
-  /// [gated]：起始文档的画笔组件带自动蒙版的参数（调用方打开 `DocGraphBuilder.debugAutoMask`）；画进带门的组件的一笔
-  /// 开不了实时会话，那一步照普通的编辑做
+  /// [gated]：起始文档的画笔组件带自动蒙版的参数（调用方打开 `DocGraphBuilder.debugAutoMask`）
   Future<void> session(
     int seed, {
     required TileCache Function(RandomEditSession s, int? Function() avail) make,
@@ -153,7 +152,6 @@ void main() {
       final at = s.brushTarget();
       if (at == null) return false;
       final p = placeInto(at.local, at.comp);
-      if (gated && DocRenderExecutor.liveUnsupported(s.doc, p.apply) != null) return false;
       final ids = s.visible();
       final layer = DocRenderExecutor.outputLayer(s.doc, DocPurpose.viewport, s.lod);
       final req = DocRenderRequest(document: s.doc, purpose: DocPurpose.viewport, source: source, outputLod: s.lod);
@@ -270,6 +268,7 @@ void main() {
       await session(
         seed,
         gated: true,
+        strokeEdits: seed == 6,
         make: (s, avail) => seed.isEven
             ? TileCache(budgetBytes: 600 << 10, availableMemory: () => null)
             : TileCache(availableMemory: () => null),

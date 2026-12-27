@@ -1,7 +1,7 @@
 // 自动蒙版（带颜色门的画笔组件）在文档层面：走产品路径，用 `DocGraphBuilder.debugAutoMask` 打开。设备套件的 mask 组。
-// ① tile ≡ 整图，② 带缓存 ≡ 冷渲染，③ 导出 ≡ 预览；④ 门只会把蒙版变小、覆盖率为空的组件；
+// ① tile ≡ 整图，② 带缓存 ≡ 冷渲染（改容差、改画过的一笔、改规范层），③ 导出 ≡ 预览；④ 门只会把蒙版变小、覆盖率为空的组件；
 // ⑤ 修饰改了规范层：蒙版只在规范层变了的像素、参照色变了的那几段上变；⑥ 改容差只重算这个组件；
-// ⑦ 不同 LOD：差 ≥ 0.1 的像素只在粗的那一层上跨着颜色边的那一列；⑧ 碰到带门的组件的一笔不开实时会话；
+// ⑦ 不同 LOD：差 ≥ 0.1 的像素只在粗的那一层上跨着颜色边的那一列；⑧ 哪些笔画开实时会话；
 // ⑨ 参照色取的那一层只读回一次；⑩ 关着（产品的默认）时带 refine 的文档 ≡ 去掉 refine 的；
 // ⑪ 宽照片：导向图和参照色先收成 8 位，蒙版 ≡ 收成 8 位的那张照片的。
 // 每条打印一行 `AUTOMASKDOC|{json}`。
@@ -229,8 +229,13 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 20)));
 
-  test('② 带缓存 ≡ 冷渲染：再渲染一次、改容差、关掉、加一笔、修饰改了规范层、改回去', () async {
+  test('② 带缓存 ≡ 冷渲染：再渲染一次、改容差、关掉、加一笔、改画过的一笔、修饰改了规范层、改回去', () async {
     final ex = DocRenderExecutor(shaders, cache: TileCache());
+    BrushComponent edited(Stroke Function(Stroke s) f) {
+      final c = brush();
+      return c.replaceStroke(c.strokes.first.id, f(c.strokes.first));
+    }
+
     final steps = <(String, EditDocument)>[
       ('第一次', docOf([brush(), plain])),
       ('再一次', docOf([brush(), plain])),
@@ -238,6 +243,10 @@ void main() {
       ('关掉', docOf([brush(refine: null), plain])),
       ('再打开', docOf([brush(), plain])),
       ('加一笔', docOf([brush(more: true), plain])),
+      ('改第一笔的大小', docOf([edited((s) => s.copyWith(radius: 58)), plain])),
+      ('再改硬度和流量', docOf([edited((s) => s.copyWith(radius: 58, hardness: 0.9, flow: 0.35)), plain])),
+      ('删掉第一笔', docOf([brush().removeStroke(const NodeId('s1')), plain])),
+      ('加回来', docOf([brush(more: true), plain])),
       ('修饰改了规范层', docOf([brush(more: true), plain], retouch: cloneOnBrush)),
       ('降噪', docOf([brush(more: true), plain], retouch: cloneOnBrush, develop: const DevelopParams(exposure: 0.2, denoiseLuma: 40))),
       ('改回去', docOf([brush(), plain])),
@@ -493,7 +502,7 @@ void main() {
     }
   });
 
-  test('⑧ 实时会话：画进带门的组件、文档里有带门的组件时的修饰笔画不开会话；别的照常', () async {
+  test('⑧ 实时会话：画进带门的组件、画进别的组件照常开；文档里有带门的组件时，修饰笔画不开', () async {
     final ex = DocRenderExecutor(shaders, cache: TileCache());
     final both = docOf([brush(), plain], retouch: cloneOnBrush);
     final layer = DocRenderExecutor.outputLayer(both, DocPurpose.viewport, 0);
@@ -502,26 +511,26 @@ void main() {
     final intoPlain = placeInto(local, const NodeId('c_plain')).apply;
     final clone = placeClone(const Vec2(60, 40)).apply;
 
-    expect(DocRenderExecutor.liveUnsupported(both, intoGated), isNotNull);
+    expect(DocRenderExecutor.liveUnsupported(both, intoGated), isNull);
     expect(DocRenderExecutor.liveUnsupported(both, clone), isNotNull);
     expect(DocRenderExecutor.liveUnsupported(both, intoPlain), isNull);
-    for (final apply in [intoGated, clone]) {
-      await expectLater(
-        ex.beginLive(req(both, DocPurpose.viewport, 0), apply: apply, targets: targets),
-        throwsUnsupportedError,
-      );
-    }
+    await expectLater(
+      ex.beginLive(req(both, DocPurpose.viewport, 0), apply: clone, targets: targets),
+      throwsUnsupportedError,
+    );
     expect(DocRenderExecutor.debugLiveSessions, 0);
 
     final none = docOf([brush(refine: null), plain], retouch: cloneOnBrush);
     expect(DocRenderExecutor.liveUnsupported(none, clone), isNull);
     expect(DocRenderExecutor.liveUnsupported(none, intoGated), isNull);
 
-    // 画进不带门的组件：照常开会话，带门的组件的覆盖率是落笔前备好的
-    final session = await ex.beginLive(req(both, DocPurpose.viewport, 0), apply: intoPlain, targets: targets);
-    expect(session.affects, isTrue);
-    session.cancel();
-    expect(DocRenderExecutor.debugLiveSessions, 0);
+    // 画进不带门的组件：带门的组件的覆盖率是落笔前备好的
+    for (final apply in [intoGated, intoPlain]) {
+      final session = await ex.beginLive(req(both, DocPurpose.viewport, 0), apply: apply, targets: targets);
+      expect(session.affects, isTrue);
+      session.cancel();
+      expect(DocRenderExecutor.debugLiveSessions, 0);
+    }
   }, timeout: const Timeout(Duration(minutes: 20)));
 
   test('⑨ 参照色取的那一层：内容不变时只读回一次；修饰改了它再读一次', () async {
@@ -597,11 +606,11 @@ void main() {
       final whole8 = await pixels.upload(const TileRect(0, 0, kW, kH));
       final flat = await narrowImage(shaders, whole8);
       whole8.dispose();
-      final plainInfo = SourceInfo(
+      const plainInfo = SourceInfo(
         kW,
         kH,
-        orientation: const SourceOrientation.libraw(0),
-        decoder: const SourceDecoder.libraw('0.22.0', Demosaic.ahd),
+        orientation: SourceOrientation.libraw(0),
+        decoder: SourceDecoder.libraw('0.22.0', Demosaic.ahd),
       );
       final plainFrom = CanonicalSource(flat, plainInfo);
       try {

@@ -15,7 +15,8 @@ import 'stroke_rasterizer.dart';
 /// 矩形之内的贡献都在图里、在它之外恰好是 0。一笔的覆盖率每块之后都量化到 8 位，定下来的块的点、半径、标志都不再变，
 /// 所以在哪里断开都逐位相同。
 ///
-/// 一份管一笔、一个 [frame]。笔的参数变了、折过的点变了时 [begin] 全部丢掉
+/// 一份管一笔、一个 [frame]，带颜色门的一笔还有一个门（`StrokeRasterizer.rasterizeGated`）。笔的参数变了、折过的点变了
+/// 时 [begin] 全部丢掉
 final class StrokeFold {
   StrokeFold(this.frame, this.clip, {this.tracker})
     : assert(clip.left == clip.left.roundToDouble() && clip.top == clip.top.roundToDouble()),

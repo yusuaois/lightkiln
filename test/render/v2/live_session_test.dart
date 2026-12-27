@@ -248,7 +248,9 @@ void main() {
     LiveSession.debugCellEdge = null;
     LiveSession.debugTipMargin = null;
     LiveSession.debugWaitForCoverage = false;
+    LiveSession.debugReadMargin = null;
     StrokeFold.debugCellEdge = null;
+    DocGraphBuilder.debugAutoMask = false;
   });
 
   TileCache newCache() => TileCache(budgetBytes: 512 << 20, availableMemory: () => null);
@@ -349,6 +351,7 @@ void main() {
     final rects = screen.targets.keys.toList();
     // 落笔前缓存里没有这个组件已提交的覆盖率（手机上缓存满了时的情形）：清掉缓存，检查点由会话现算
     if (dropCoverage) cache.clear();
+    final refPoints = ex.debugRefPoints;
     final session = await ex.beginLive(req(base, lod), apply: put, targets: liveTargets);
     expect(session.affects, isTrue, reason: '$name：这一笔应当影响画面');
     expect(session.rebases, expectRebase, reason: '$name：渲染图的结构${expectRebase ? '应当' : '不应当'}变');
@@ -383,6 +386,7 @@ void main() {
 
       // ③ 晋升
       final canonStoredBefore = LiveSession.debugCanonStored;
+      final levelReads = ex.debugRefLevelReads;
       final promo = await session.commit(fin);
       await promo.coverageStored;
       expect(DocRenderExecutor.debugLiveSessions, 0);
@@ -413,6 +417,9 @@ void main() {
         expect(ex.debugStrokesDrawn, strokesBefore, reason: '$name：晋升之后不该再画笔画');
       }
       expectSame(after, want, '$name，晋升之后带缓存渲染');
+      // 颜色门：参照色取的那一层、各个点的参照色，松手和之后的渲染都沿用会话的
+      expect(ex.debugRefLevelReads, levelReads, reason: '$name：松手之后不该再读回参照色取的那一层');
+      expect(ex.debugRefPoints - refPoints, lessThanOrEqualTo(n), reason: '$name：这一笔的每个点只该取一次参照色');
       promo.dispose();
 
       // 修饰笔画：规范空间那一侧也存回去了（[canonPromoted] 为 false：层不透明度 < 1 的不存，之后照常现算）
@@ -969,6 +976,340 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 20)));
   });
 
+  // 画笔组件带颜色门（自动蒙版）。`scenario` 另核对松手之后不再读回、不再取参照色
+  group('带颜色门的画笔组件：途中 ≡ 前缀的冷渲染，最后一帧 ≡ 提交后，晋升之后全部命中', () {
+    setUp(() => DocGraphBuilder.debugAutoMask = true);
+    EditDocument retouched({bool denoise = false}) => docs['retouch']!.copyWith(
+      develop: denoise ? docs['locals']!.develop.copyWith(denoiseLuma: 40, denoiseColor: 40) : docs['locals']!.develop,
+      locals: docs['locals']!.locals,
+    );
+
+    for (final (name, base, lod, whole, stroke) in [
+      ('没有几何，L0，tile：画', docs['locals']!, 0, false, _walk(201, Vec2(cx - 120, cy - 30), radius: 24)),
+      (
+        '没有几何，L1，tile：擦、不透明度 0.6、软边',
+        docs['locals']!,
+        1,
+        false,
+        _walk(202, Vec2(cx - 150, cy - 50), radius: 30, hardness: 0.15, opacity: 0.6, mode: StrokeMode.erase),
+      ),
+      (
+        '旋转 + 拉直 + 裁剪，L1，只有基层：压力控制大小',
+        withLocals('crop'),
+        1,
+        true,
+        _walk(203, Vec2(cx - 60, cy + 20), radius: 28, pressure: const PressureMapping(size: true)),
+      ),
+      (
+        '相减的画笔和相交的明亮度范围、镜头 + 透视 + 旋转 + 裁剪，L0，tile：流量 0.3',
+        rich(),
+        0,
+        false,
+        _walk(204, Vec2(cx - 40, cy - 30), radius: 26, flow: 0.3),
+      ),
+      ('有修饰笔画，L0，tile：画到图的边上', retouched(), 0, false, _walk(205, const Vec2(40, 30), radius: 30, step: 8)),
+      ('有修饰笔画、带降噪，L1，tile', retouched(denoise: true), 1, false, _walk(206, Vec2(cx + 60, cy), radius: 24)),
+      (
+        '点一下，L0，tile',
+        docs['locals']!,
+        0,
+        false,
+        _walk(207, Vec2(cx + 30, cy + 40), points: 1, radius: 34, hardness: 0.4),
+      ),
+    ]) {
+      test(name, () async {
+        await scenario(name, base: withAutoMask(base), stroke: stroke, lod: lod, whole: whole);
+      }, timeout: const Timeout(Duration(minutes: 20)));
+    }
+
+    for (final (name, lod, edge) in [('L0，折好的图格子 64', 0, 64.0), ('L2', 2, null)]) {
+      test('来回涂 500 个点（$name）', () async {
+        StrokeFold.debugCellEdge = edge;
+        var kept = 0;
+        await scenario(
+          '来回涂 $name',
+          base: withAutoMask(docs['locals']!),
+          stroke: _prefix(_scrub(211, radius: 26), 500),
+          lod: lod,
+          whole: lod == 2,
+          checkEvery: 30,
+          onFrame: (_, s) async => kept = math.max(kept, s.debugFoldImages),
+        );
+        expect(kept, greaterThan(edge == null ? 0 : 1), reason: '$name：没有折过');
+      }, timeout: const Timeout(Duration(minutes: 20)));
+    }
+
+    test('落笔前缓存里没有已提交的覆盖率：在笔尖周围备块、走出去再备，每块 ≡ 整幅的，L1，tile', () async {
+      LiveSession.debugTipMargin = 8;
+      await scenario(
+        '笔尖周围的块',
+        base: withAutoMask(rich()),
+        stroke: _walk(52, Vec2(cx - 60, cy + 10), points: 70, radius: 24, step: 7),
+        lod: 1,
+        checkEvery: 3,
+        dropCoverage: true,
+        onFrame: (frame, s) async {
+          final c = await s.debugCompareWithFull();
+          if (c != null) expect(c.differing, 0, reason: '第 $frame 帧：${c.valid} 与整幅的不同');
+        },
+        afterFrames: (s) async {
+          expect(s.debugTipBlocks, greaterThanOrEqualTo(2));
+          expect(s.debugRunLeftovers, 0, reason: '会话的执行状态里还留着备料用过的图');
+        },
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('备好的导向图不够大时扩开（目标只有一个 tile，范围故意留得不够），L0', () async {
+      LiveSession.debugReadMargin = -60;
+      StrokeFold.debugCellEdge = 64;
+      var kept = 0;
+      await scenario(
+        '导向图扩开',
+        base: withAutoMask(docs['locals']!),
+        // 先在备好的范围里来回涂，再走出去
+        stroke: _walk(213, const Vec2(320, 256), points: 420, step: 7, radius: 16, within: const ui.Rect.fromLTRB(300, 225, 345, 385)),
+        lod: 0,
+        checkEvery: 20,
+        ids: (layer) => [for (final t in layer.tiles) if (t.ix == 2 && t.iy >= 1 && t.iy <= 2) t],
+        onFrame: (_, s) async => kept = math.max(kept, s.debugFoldImages),
+        afterFrames: (s) async => expect(s.debugGuideExtends, greaterThan(0)),
+      );
+      expect(kept, greaterThan(1));
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('空的画笔组件第一次有笔画，L1，tile', () async {
+      await scenario(
+        '第一笔',
+        base: docs['develop']!.copyWith(
+          locals: [
+            localOf('l_brush', const [
+              BrushComponent(id: _comp, refine: EdgeRefine(tolerance: 0.2, edgeStrength: 0.5)),
+            ], const {'exposure': 0.7}),
+          ],
+        ),
+        stroke: _walk(214, Vec2(cx - 80, cy - 20), radius: 26),
+        lod: 1,
+        expectRebase: true,
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    /// 把 [stroke] 的前缀喂给 [s]，最后喂整笔；[shown] 接画面
+    Future<void> feed(LiveSession s, Stroke stroke, _Screen shown, {int step = 4}) async {
+      for (var n = step; n < stroke.points.length; n += step) {
+        shown.show(await s.update(_prefix(stroke, n)));
+      }
+      shown.show(await s.update(stroke));
+    }
+
+    /// 缓存里参照色取的那几层都换成别的内容的
+    void evictRefLevels(TileCache cache) {
+      for (var i = 1; i <= TileCache.refLevelsKept; i++) {
+        cache.putRefLevelBytes(-i, Uint8List(0));
+      }
+    }
+
+    test('连着画三笔：参照色取的那一层只读回一次，松手时它已经被淘汰了也不再读；每个点只取一次参照色；松手之后不执行任何节点', () async {
+      final base = withAutoMask(docs['locals']!);
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      var doc = base;
+      try {
+        (await ex.render(req(doc, 1))).dispose();
+        await ex.prewarmCoverage(req(doc, 1), layer.tiles, _local);
+        final refPoints = ex.debugRefPoints;
+        var points = 0;
+        for (var k = 0; k < 3; k++) {
+          final stroke = _walk(221 + k, Vec2(cx - 80 + 60 * k, cy), points: 40, radius: 24).copyWith(id: NodeId('s_$k'));
+          points += stroke.points.length;
+          final screen = _Screen({layer.bounds: (await ex.render(req(doc, 1))).image});
+          final session = await ex.beginLive(
+            req(doc, 1),
+            apply: _into(),
+            targets: [LiveTarget(layer.bounds, image: screen.targets[layer.bounds])],
+          );
+          try {
+            if (k == 0) await session.prepareAhead();
+            expect(session.readyToStart, isTrue, reason: '第 $k 笔');
+            await feed(session, stroke, screen);
+            if (k == 2) evictRefLevels(cache);
+            final fin = _committed(stroke);
+            final promo = await session.commit(fin);
+            await promo.coverageStored;
+            promo.dispose();
+            doc = _into()(doc, fin);
+            final runs = Map.of(ex.debugNodeRuns);
+            final res = await ex.render(req(doc, 1));
+            expect(ex.debugNodeRuns, runs, reason: '第 $k 笔');
+            expectSame({layer.bounds: await _pixels(res.image)}, await cold(doc, 1, [layer.bounds]), '第 $k 笔之后');
+            res.dispose();
+          } finally {
+            session.cancel();
+            screen.dispose();
+          }
+        }
+        expect(ex.debugRefLevelReads, 1);
+        expect(ex.debugRefPoints - refPoints, points);
+      } finally {
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('缓存里另一组门的已提交覆盖率不拿来用：容差改过；修饰改了一笔在块外面的参照色', () async {
+      final base = docs['develop']!.copyWith(
+        locals: [
+          localOf('l_brush', [
+            BrushComponent(
+              id: _comp,
+              strokes: [strokeOf('s_long', [Vec2(60, cy), Vec2(kW - 60, cy + 20)], radius: 45, hardness: 0.5)],
+            ),
+          ], const {'exposure': 0.9}),
+        ],
+      );
+      // 仿制盖住那一笔的起点，离看的那个 tile 远
+      final moved = _clone(const Vec2(250, 150))(base, strokeOf('s_c', [Vec2(60, cy), Vec2(80, cy)], radius: 30));
+      for (final (name, from, to) in [
+        ('容差', withAutoMask(base, tolerance: 0.5), withAutoMask(base, tolerance: 0.08)),
+        ('参照色', withAutoMask(base, tolerance: 0.12), withAutoMask(moved, tolerance: 0.12)),
+      ]) {
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final layer = DocRenderExecutor.outputLayer(from, DocPurpose.viewport, 0);
+        final ids = [for (final t in layer.tiles) if (t.ix == 1 && t.iy == 1) t];
+        final rects = [for (final id in ids) layer.rectOf(id)];
+        final want = await cold(to, 0, rects);
+        expect(listEquals(want[rects.single], (await cold(from, 0, rects))[rects.single]), isFalse, reason: name);
+        try {
+          for (final t in (await tilesOf(ex, from, 0, ids)).values) {
+            t.image.dispose();
+          }
+          final screen = _Screen({for (final r in rects) r: null});
+          final session = await ex.beginLive(req(to, 0), apply: _into(), targets: [for (final r in rects) LiveTarget(r)]);
+          final stroke = _walk(231, Vec2(190, cy - 60), points: 12, radius: 14, within: const ui.Rect.fromLTWH(140, 150, 100, 90));
+          try {
+            screen.show(await session.update(stroke));
+            expectSame(await screen.pixels(), await cold(_into()(to, stroke), 0, rects), name);
+          } finally {
+            session.cancel();
+            screen.dispose();
+          }
+        } finally {
+          cache.clear();
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('降噪按全尺寸的块算、导向图跨着几块：备过一次之后再开会话就是备好的，备的时候不重新降噪，L1', () async {
+      DocRenderExecutor.debugSourceBlock = 256;
+      addTearDown(() => DocRenderExecutor.debugSourceBlock = null);
+      final plain = withAutoMask(docs['locals']!);
+      final base = plain.copyWith(develop: plain.develop.copyWith(denoiseLuma: 50, denoiseColor: 50));
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final screen = _Screen({layer.bounds: (await ex.render(req(base, 1))).image});
+      Future<LiveSession> open() => ex.beginLive(
+        req(base, 1),
+        apply: _into(),
+        targets: [LiveTarget(layer.bounds, image: screen.targets[layer.bounds])],
+      );
+      try {
+        final blocks = ex.debugFullDenoiseBlocks;
+        expect(blocks, greaterThan(1));
+        final first = await open();
+        await first.prepareAhead();
+        expect(first.readyToStart, isTrue);
+        first.cancel();
+        expect(ex.debugFullDenoiseBlocks, blocks);
+        final session = await open();
+        try {
+          expect(session.readyToStart, isTrue);
+          final stroke = _walk(232, Vec2(cx - 60, cy), points: 30, radius: 26);
+          await feed(session, stroke, screen);
+          expectSame(await screen.pixels(), await cold(_into()(base, stroke), 1, [layer.bounds]), '最后一帧');
+        } finally {
+          session.cancel();
+        }
+      } finally {
+        screen.dispose();
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('放弃：缓存里的条目数不变，没有活着的图句柄', () async {
+      final base = withAutoMask(withLocals('crop'));
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final tiles = await tilesOf(ex, base, 1, layer.tiles);
+      final stroke = _walk(234, Vec2(cx - 60, cy), points: 60, radius: 22);
+      Future<LiveSession> open() => ex.beginLive(req(base, 1), apply: _into(), targets: [
+        for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+      ]);
+      // 先开一次、放弃：进程里共用的东西（占位图……）不算泄漏
+      (await open()).cancel();
+      final entries = cache.length, bytes = cache.bytes;
+      final live = LiveImages();
+      try {
+        final session = await open();
+        for (var n = 4; n <= 40; n += 4) {
+          (await session.update(_prefix(stroke, n)))?.dispose();
+        }
+        // 一次更新还在途中
+        final last = session.update(stroke);
+        session.cancel();
+        (await last)?.dispose();
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+        expect((cache.length, cache.bytes), (entries, bytes));
+        await live.settle();
+        expect(live.count, 0, reason: live.describe());
+      } finally {
+        live.stop();
+        for (final t in tiles.values) {
+          t.image.dispose();
+        }
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('参照色取的那一层被淘汰了：不算备好；备好之后第一帧就是真实结果', () async {
+      final base = withAutoMask(docs['locals']!);
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      final screen = _Screen({layer.bounds: (await ex.render(req(base, 1))).image});
+      try {
+        evictRefLevels(cache);
+        final session = await ex.beginLive(
+          req(base, 1),
+          apply: _into(),
+          targets: [LiveTarget(layer.bounds, image: screen.targets[layer.bounds])],
+        );
+        final stroke = _walk(233, Vec2(cx - 60, cy), points: 30, radius: 26);
+        try {
+          LiveSession.debugWaitForCoverage = false;
+          expect(session.readyToStart, isFalse);
+          expect((await session.update(_prefix(stroke, 2)))?.pending, isTrue);
+          await session.prepareAhead();
+          expect(session.readyToStart, isTrue);
+          final o = await session.update(_prefix(stroke, 5));
+          expect(o?.pending ?? false, isFalse);
+          screen.show(o);
+          expectSame(
+            await screen.pixels(),
+            await cold(_into()(base, _prefix(stroke, 5)), 1, [layer.bounds]),
+            '备好之后的第一帧',
+          );
+        } finally {
+          session.cancel();
+        }
+      } finally {
+        screen.dispose();
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  });
+
   group('渲染图的结构因为这一笔而变', () {
     /// 局部调整已经调了效果、画笔组件还是空的：第一笔让它进渲染图（调色的抖动也跟着变）
     EditDocument emptyBrush({Map<String, double> params = const {'exposure': 0.7}}) => docs['develop']!.copyWith(
@@ -1341,6 +1682,20 @@ void main() {
       expect(kept, greaterThan(1));
     }, timeout: const Timeout(Duration(minutes: 20)));
 
+    test('画笔组件带颜色门（自动蒙版）：笔尖周围备块、走出去再备，每帧 ≡ 冷渲染的蒙版，L1', () async {
+      DocGraphBuilder.debugAutoMask = true;
+      LiveSession.debugTipMargin = 8;
+      await maskScenario(
+        '带门的蒙版 L1',
+        withAutoMask(withLocals('crop')),
+        _walk(241, Vec2(cx - 70, cy - 10), points: 60, radius: 26, step: 7),
+        1,
+        dropCoverage: true,
+        checkEvery: 4,
+        afterCommit: (s) => expect(s.debugTipBlocks, greaterThanOrEqualTo(2)),
+      );
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
     test('带相减的画笔和相交的明亮度范围（蒙版读调色之后的图），L1', () async {
       await maskScenario('明亮度范围的蒙版 L1', rich(), _walk(16, Vec2(cx - 30, cy - 30), radius: 18), 1);
     }, timeout: const Timeout(Duration(minutes: 20)));
@@ -1546,57 +1901,60 @@ void main() {
       cache.clear();
     }, timeout: const Timeout(Duration(minutes: 20)));
 
-    test('⑥ 涂抹中视口变了：放弃原来的会话，按新的层和目标另开一个接着出，结果仍 ≡ 冷渲染', () async {
-      final base = withLocals('crop');
-      final cache = newCache();
-      final ex = DocRenderExecutor(shaders, cache: cache);
-      final stroke = _walk(19, Vec2(cx - 90, cy - 30), points: 100);
+    for (final (gated, note) in [(false, ''), (true, '（画笔组件带颜色门）')]) {
+      test('⑥ 涂抹中视口变了：放弃原来的会话，按新的层和目标另开一个接着出，结果仍 ≡ 冷渲染$note', () async {
+        DocGraphBuilder.debugAutoMask = gated;
+        final base = gated ? withAutoMask(withLocals('crop')) : withLocals('crop');
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final stroke = _walk(19, Vec2(cx - 90, cy - 30), points: 100);
 
-      Future<({LiveSession session, _Screen screen, List<TileRect> rects})> open(int lod, bool Function(TileId t) pick) async {
-        final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
-        final ids = [for (final t in layer.tiles) if (pick(t)) t];
-        final tiles = await tilesOf(ex, base, lod, ids);
-        final screen = _Screen({for (final id in ids) layer.rectOf(id): tiles[id]!.image});
-        final session = await ex.beginLive(req(base, lod), apply: _into(), targets: [
-          for (final id in ids) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
-        ]);
-        return (session: session, screen: screen, rects: [for (final id in ids) layer.rectOf(id)]);
-      }
+        Future<({LiveSession session, _Screen screen, List<TileRect> rects})> open(int lod, bool Function(TileId t) pick) async {
+          final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, lod);
+          final ids = [for (final t in layer.tiles) if (pick(t)) t];
+          final tiles = await tilesOf(ex, base, lod, ids);
+          final screen = _Screen({for (final id in ids) layer.rectOf(id): tiles[id]!.image});
+          final session = await ex.beginLive(req(base, lod), apply: _into(), targets: [
+            for (final id in ids) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+          ]);
+          return (session: session, screen: screen, rects: [for (final id in ids) layer.rectOf(id)]);
+        }
 
-      // L0，左上的几个 tile
-      var v = await open(0, (t) => t.ix <= 3 && t.iy <= 2);
-      try {
-        for (var have = 3; have <= 40; have += 3) {
-          v.screen.show(await v.session.update(_prefix(stroke, have)));
+        // L0，左上的几个 tile
+        var v = await open(0, (t) => t.ix <= 3 && t.iy <= 2);
+        try {
+          for (var have = 3; have <= 40; have += 3) {
+            v.screen.show(await v.session.update(_prefix(stroke, have)));
+          }
+          expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 39)), 0, v.rects), '换视口之前');
+          // 缩小到 L1（另一层、另一批目标）：原来的会话放弃，新的会话第一帧就要把已经画的那一段都补上
+          v.session.cancel();
+          v.screen.dispose();
+          v = await open(1, (_) => true);
+          v.screen.show(await v.session.update(_prefix(stroke, 42)));
+          expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 42)), 1, v.rects), '换到 L1 的第一帧');
+          for (var have = 45; have <= 70; have += 3) {
+            v.screen.show(await v.session.update(_prefix(stroke, have)));
+          }
+          // 平移（同一层、另一批目标）
+          v.session.cancel();
+          v.screen.dispose();
+          v = await open(1, (t) => t.ix >= 1);
+          for (var have = 72; have <= 100; have += 4) {
+            v.screen.show(await v.session.update(_prefix(stroke, have)));
+          }
+          final fin = _committed(stroke);
+          expectSame(await v.screen.pixels(), await cold(_into()(base, fin), 1, v.rects), '最后一帧');
+          final promo = await v.session.commit(fin);
+          await promo.coverageStored;
+          promo.dispose();
+        } finally {
+          v.session.cancel();
+          v.screen.dispose();
+          cache.clear();
         }
-        expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 39)), 0, v.rects), '换视口之前');
-        // 缩小到 L1（另一层、另一批目标）：原来的会话放弃，新的会话第一帧就要把已经画的那一段都补上
-        v.session.cancel();
-        v.screen.dispose();
-        v = await open(1, (_) => true);
-        v.screen.show(await v.session.update(_prefix(stroke, 42)));
-        expectSame(await v.screen.pixels(), await cold(_into()(base, _prefix(stroke, 42)), 1, v.rects), '换到 L1 的第一帧');
-        for (var have = 45; have <= 70; have += 3) {
-          v.screen.show(await v.session.update(_prefix(stroke, have)));
-        }
-        // 平移（同一层、另一批目标）
-        v.session.cancel();
-        v.screen.dispose();
-        v = await open(1, (t) => t.ix >= 1);
-        for (var have = 72; have <= 100; have += 4) {
-          v.screen.show(await v.session.update(_prefix(stroke, have)));
-        }
-        final fin = _committed(stroke);
-        expectSame(await v.screen.pixels(), await cold(_into()(base, fin), 1, v.rects), '最后一帧');
-        final promo = await v.session.commit(fin);
-        await promo.coverageStored;
-        promo.dispose();
-      } finally {
-        v.session.cancel();
-        v.screen.dispose();
-        cache.clear();
-      }
-    }, timeout: const Timeout(Duration(minutes: 20)));
+      }, timeout: const Timeout(Duration(minutes: 20)));
+    }
 
     test('连着画第二笔：上一笔晋升之后，开下一个会话不用重新 warp、不用重画笔画', () async {
       final base = withLocals('crop');

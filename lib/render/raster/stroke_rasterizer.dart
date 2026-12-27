@@ -261,7 +261,9 @@ final class StrokeRasterizer {
   );
 
   /// 带颜色门的光栅化（自动蒙版）：参数和结果的约定与 [rasterize] 相同；[strokes] 的每一笔（擦除的也是）每一段的
-  /// 笔尖值和沉积再乘这一段的颜色门（`dab_coverage_gated.frag`）。[gate] 的导向图要盖住 [StrokeGate.neededFor] 画的矩形
+  /// 笔尖值和沉积再乘这一段的颜色门（`dab_coverage_gated.frag`）。[gate] 的导向图要盖住 [StrokeGate.neededFor] 画的矩形；
+  /// 给了 [fold] 时是它的 [StrokeFold.clip] 要读的，而且用着同一份 [fold] 的各次的门相同（容差、导向图的内容、定下来
+  /// 的点的参照色）
   Future<ui.Image> rasterizeGated(
     RasterFrame frame,
     Iterable<Stroke> strokes,
@@ -269,11 +271,12 @@ final class StrokeRasterizer {
     ui.Image? base,
     ui.Offset? baseOrigin,
     ui.Rect? region,
+    StrokeFold? fold,
     Future<void> Function()? checkpoint,
     bool deferred = false,
   }) => _rasterize(
     frame, strokes, gate, //
-    base: base, baseOrigin: baseOrigin, region: region, checkpoint: checkpoint, deferred: deferred,
+    base: base, baseOrigin: baseOrigin, region: region, fold: fold, checkpoint: checkpoint, deferred: deferred,
   );
 
   Future<ui.Image> _rasterize(

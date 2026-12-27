@@ -417,6 +417,139 @@ class _LiveRetouch {
   }
 }
 
+/// 实时会话里画进**带颜色门的画笔组件**（自动蒙版）的一笔用的东西。
+///
+/// 检查点有两样（只从缓存取，缺的由 `LiveSession.prepareAhead` 现算）；画笔的一笔不改规范层，整笔都用它们：
+/// - [guide]：导向图，规范层在 [region] 上的内容，宽照片的收成 8 位。每帧整张绑给光栅化器，不裁；
+/// - 参照色取的那一层的 RGBA8（[_Run._refLevelBytes]，记在 [run] 上）。
+/// 每帧给这一笔新加的点取参照色（[refsOf]）
+class _LiveGate {
+  _LiveGate(this.run, this.tolerance, this.cover) : region = _regionOf(run, cover);
+
+  /// 落笔前的文档的执行状态
+  final _Run run;
+  final double tolerance;
+
+  /// 每帧画的、从已提交的覆盖率里备的块都落在这里面（规范层的像素网格，可以伸到层外）
+  TileRect cover;
+
+  /// 画 [cover] 要读规范层的哪一块，向外对齐到 [kAlign]：效果和蒙版提示的两个会话多半是同一块
+  TileRect region;
+
+  static const int kAlign = 256;
+
+  static TileRect _regionOf(_Run run, TileRect cover) {
+    int down(int v) => (v / kAlign).floor() * kAlign;
+    int up(int v) => (v / kAlign).ceil() * kAlign;
+    return TileKeyer.gateGuideOn(
+      TileRect(down(cover.left), down(cover.top), up(cover.right), up(cover.bottom)),
+      run.canonFrame.width,
+      run.canonFrame.height,
+    );
+  }
+
+  _CanonImage? guide;
+
+  bool get pinned => guide != null && run._refBytes != null;
+
+  late final RetouchPlan _plan = run.plan ?? run._planFor(run.doc, run._prefixNodes);
+
+  Future<void> _keep(_CanonImage g) async {
+    guide = run.wide ? _CanonImage(await run._to8Bit(g.image), g.rect, g.key) : g;
+  }
+
+  /// 从缓存取；返回是不是都在手上了
+  Future<bool> pinCached() async {
+    run._cachedRefLevelBytes;
+    if (guide == null) {
+      final g = run.canonImageCached(_plan, run._denoiseNode, region, null);
+      if (g != null) await _keep(g);
+    }
+    return pinned;
+  }
+
+  /// 缺的现算（照常等、照常进缓存）。返回现算出来的导向图（没有现算时为 null）
+  Future<ui.Image?> pinCompute() async {
+    if (await pinCached()) return null;
+    await run._refLevelBytes();
+    if (guide != null) return null;
+    await run.step();
+    try {
+      await _keep(
+        await run.canonImage(run.doc, run._prefixNodes, _plan, region, null, wholeLayer: run.wholeCanon),
+      );
+    } finally {
+      run.dropWholeLayerLeftovers();
+    }
+    return guide!.image;
+  }
+
+  /// 要画的比 [cover] 大：扩到包住 [rect]，导向图重新备
+  Future<void> extend(TileRect rect) async {
+    cover = cover.expandToInclude(rect);
+    region = _regionOf(run, cover);
+    guide?.image.dispose();
+    guide = null;
+    await pinCompute();
+  }
+
+  StrokePoints? _points;
+  Uint8List _refs = Uint8List(0);
+
+  /// 这一笔到目前为止的点是 [points]：各个点的参照色。开头与上一次位置相同的那些点沿用，只取后面的
+  Uint8List refsOf(StrokePoints points) {
+    final had = _points;
+    if (identical(points, had)) return _refs;
+    var same = 0;
+    if (had != null) {
+      final a = had.xy, b = points.xy;
+      final n = math.min(had.length, points.length);
+      while (same < n && a[2 * same] == b[2 * same] && a[2 * same + 1] == b[2 * same + 1]) {
+        same++;
+      }
+    }
+    _points = points;
+    run.ex.debugRefPoints += points.length - same;
+    return _refs = strokeRefColors(
+      points,
+      run._refFrame,
+      run._refBytes!,
+      head: Uint8List.sublistView(_refs, 0, same * 3),
+    );
+  }
+
+  /// 画 [tail]（已提交的末尾几笔）和涂抹中的一笔 [live]（参照色是 [refs]）用的门
+  Future<StrokeGate> gateFor(List<Stroke> tail, Stroke? live, Uint8List? refs) async {
+    final committed = tail.isEmpty ? const <Stroke, Uint8List>{} : await run._refsOf(tail);
+    final g = guide!;
+    return StrokeGate(
+      guide: g.image,
+      guideRect: g.rect.toRect(),
+      layerRect: run._canonLayer.toRect(),
+      tolerance: tolerance,
+      refsOf: (s) => identical(s, live) ? refs! : committed[s]!,
+    );
+  }
+
+  /// 导向图借给 [to]：它画带门的覆盖率时不现拼
+  void lendGuide(_Run to) {
+    final g = guide;
+    if (g != null) to.keepGateGuide(g.image.clone(), g.rect);
+  }
+
+  /// 松手：导向图和这一笔 [committed] 的参照色交给提交后的文档的执行状态 [to]，它补画这一笔时不现拼、不读回
+  void handTo(_Run to, Stroke committed) {
+    lendGuide(to);
+    if (run._refBytes == null || to._refLevelKey != run._refLevelKey) return;
+    _StrokeRefs.put(committed, to.keys.refKey(committed), refsOf(committed.points));
+  }
+
+  void dispose() {
+    guide?.image.dispose();
+    guide = null;
+  }
+}
+
 /// 一个目标在会话里的状态
 class _LiveTarget {
   final TileRect rect;
@@ -537,6 +670,7 @@ final class LiveSession {
     this._covRegion,
     this._props,
     this._retouch,
+    this._gate,
     this._probed,
   ) : _tracker = LiveStrokeTracker(_live.run.canonFrame) {
     DocRenderExecutor.debugLiveSessions++;
@@ -563,6 +697,9 @@ final class LiveSession {
   /// 这一笔是修饰笔画（仿制、历史画笔，阶段 7c）时它用的东西；null = 不是，或者不影响这个截断点（那一层关着、
   /// 蒙版显示又不读图像……）。与 [_liveNode] 至多有一个
   final _LiveRetouch? _retouch;
+
+  /// 这一笔所在的组件带颜色门（自动蒙版）时它用的东西；null = 不带
+  final _LiveGate? _gate;
 
   /// 落笔前的文档放进探测笔画之后的那一份（[_live] 渲染的就是它）
   final EditDocument _probed;
@@ -672,6 +809,9 @@ final class LiveSession {
   int debugSettles = 0;
   int debugFallbacks = 0;
   int debugPatchPixels = 0;
+
+  /// 颜色门的导向图备好的范围不够大、扩开重备了几次
+  int debugGuideExtends = 0;
 
   /// 按格子另存了几格；松手时把几个目标整张另存了一次
   int debugCellSettles = 0;
@@ -975,17 +1115,25 @@ final class LiveSession {
       if (pending != null) await pending;
       if (!_closed) last = await lr.pinCompute() ?? last;
     }
+    final gate = _gate;
+    if (gate != null && !gate.pinned && !_closed) last = await gate.pinCompute() ?? last;
     return last;
   }
 
   /// 各个目标的检查点在缓存里的键（没有缓存、这一笔不影响这个截断点时是空的）：画笔工具指着时调用方让缓存留着
   /// 它们（`TileCache.holdEntries`）——会话重开时只从缓存取
-  List<(CacheKind, int)> get checkpointKeys => [for (final t in _targets) ...t.keys, ...?_retouch?.keys];
+  List<(CacheKind, int)> get checkpointKeys => [
+    for (final t in _targets) ...t.keys,
+    ...?_retouch?.keys,
+    ?_gate?.guide?.key,
+  ];
 
-  /// 落笔的第一帧要用的检查点还有没备上的（各个目标的；修饰笔画另有规范空间的）：[prepareAhead] 有活要做
+  /// 落笔的第一帧要用的检查点还有没备上的（各个目标的；修饰笔画、带颜色门的画笔另有规范空间的）：[prepareAhead]
+  /// 有活要做
   bool get needsPrepare => affects && _unpinned;
 
-  bool get _unpinned => _targets.any((t) => !t.pinned) || !(_retouch?.pinned ?? true);
+  bool get _unpinned =>
+      _targets.any((t) => !t.pinned) || !(_retouch?.pinned ?? true) || !(_gate?.pinned ?? true);
 
   /// 测试 / 性能脚本：检查点还没备好的目标有几个、一共几个目标
   int get debugUnpinnedTargets => affects ? _targets.where((t) => !t.pinned).length : 0;
@@ -1770,8 +1918,12 @@ final class LiveSession {
     }
   }
 
-  /// [_fold] 的范围在各个目标读的那一块外面多留这么多像素：补丁读的区域按它自己算，可以多出一两个像素
-  static const int _kFoldMargin = 16;
+  /// [_fold]、[_LiveGate] 的范围在各个目标读的那一块外面多留这么多像素：补丁读的区域按它自己算，可以多出一两个像素
+  static int get _kReadMargin => debugReadMargin ?? 16;
+
+  /// 测试：代替上面那个数（负的 = 备好的范围一定不够）
+  @visibleForTesting
+  static int? debugReadMargin;
 
   /// 这一笔所在的组件在输出层的矩形 [r] 上的覆盖率：[r] 要读的那一块规范层上「已提交的覆盖率 + [stroke]」，
   /// warp 到输出空间
@@ -1786,22 +1938,36 @@ final class LiveSession {
     if (comp != null && comp.strokes.isNotEmpty && (base == null || !base.valid.contains(abs))) {
       base = await _committedCoverageFor(abs);
     }
+    final gate = _gate;
+    if (gate != null && !gate.cover.contains(abs)) {
+      debugGuideExtends++;
+      await gate.extend(abs);
+      // 折好的图只在原来的范围里是对的
+      _fold?.dispose();
+      _fold = null;
+    }
     final fold = stroke == null
         ? null
         : _fold ??= StrokeFold(
             run.canonFrame,
-            (_covRegion ?? cb).inflate(_kFoldMargin).toRect(),
+            (gate?.cover ?? (_covRegion ?? cb).inflate(_kReadMargin)).toRect(),
             tracker: _tracker,
           );
-    final cov = await _ex._raster.rasterize(
-      run.canonFrame,
-      [...?base?.tail, ?stroke],
-      fold: fold,
-      base: base?.image,
-      baseOrigin: base == null ? null : ui.Offset(base.rect.left.toDouble(), base.rect.top.toDouble()),
-      region: abs.toRect(),
-      deferred: true,
-    );
+    final tail = base?.tail ?? const <Stroke>[];
+    final baseOrigin = base == null ? null : ui.Offset(base.rect.left.toDouble(), base.rect.top.toDouble());
+    final ui.Image cov;
+    if (gate == null) {
+      cov = await _ex._raster.rasterize(
+        run.canonFrame, [...tail, ?stroke], //
+        fold: fold, base: base?.image, baseOrigin: baseOrigin, region: abs.toRect(), deferred: true,
+      );
+    } else {
+      final refs = stroke == null ? null : gate.refsOf(stroke.points);
+      cov = await _ex._raster.rasterizeGated(
+        run.canonFrame, [...tail, ?stroke], await gate.gateFor(tail, stroke, refs), //
+        fold: fold, base: base?.image, baseOrigin: baseOrigin, region: abs.toRect(), deferred: true,
+      );
+    }
     try {
       return await runGeometryWarp(
         shaders: run.shaders,
@@ -1941,6 +2107,7 @@ final class LiveSession {
           await hold(this);
           if (_closed) throw const DocRenderCancelled();
         }
+        _gate?.lendGuide(brun);
         // 已提交的覆盖率照常渲染（光栅化器自己等、自己查它的中间图）：不记进这一帧的 [_frameInputs]
         r = await collectingDeferredPasses(null, () => brun._coverageOn(comp, block));
       } finally {
@@ -1968,14 +2135,18 @@ final class LiveSession {
     return got;
   }
 
-  /// 笔尖周围要备的那一块：[abs] 各边外扩 [kTipMargin]，向外对齐到 [kTipAlign]，裁到覆盖率层之内（规范层像素网格）
+  /// 笔尖周围要备的那一块：[abs] 各边外扩 [kTipMargin]，向外对齐到 [kTipAlign]，裁到覆盖率层之内（规范层像素网格）；
+  /// 带颜色门的再裁到导向图备好的范围，不现拼规范层
   TileRect _tipBlock(TileRect abs) {
     final cb = _base.run._covBounds;
     final m = debugTipMargin ?? kTipMargin;
     final a = debugTipAlign ?? kTipAlign;
     int down(int v) => (v / a).floor() * a;
     int up(int v) => (v / a).ceil() * a;
-    return TileRect(down(abs.left - m), down(abs.top - m), up(abs.right + m), up(abs.bottom + m)).intersect(cb);
+    final cover = _gate?.cover.expandToInclude(abs) ?? cb;
+    return TileRect(
+      down(abs.left - m), down(abs.top - m), up(abs.right + m), up(abs.bottom + m), //
+    ).intersect(cb).intersect(cover);
   }
 
   /// **备好了：这时落笔，第一次 [update] 就是真实结果**（不是「没备好」）——[readyFor] 对落在目标上的任何一笔都
@@ -2048,17 +2219,13 @@ final class LiveSession {
     if (have == null || comp == null) return null;
     final run = _base.run;
     final cb = run._covBounds;
-    final full = await _ex._raster.rasterize(run.canonFrame, comp.strokes, region: cb.toRect());
+    final tolerance = run.keys.gateOf(comp);
+    Future<ui.Image> draw(List<Stroke> strokes, TileRect rect, ui.Image? base) => tolerance == null
+        ? _ex._raster.rasterize(run.canonFrame, strokes, base: base, region: rect.toRect())
+        : run._drawGated(strokes, rect, tolerance, base);
+    final full = await draw(comp.strokes, cb, null);
     // 还差着的末尾几笔：像每帧那样接着画上去再比
-    final whole = have.tail.isEmpty
-        ? have.image.clone()
-        : await _ex._raster.rasterize(
-            run.canonFrame,
-            have.tail,
-            base: have.image,
-            baseOrigin: ui.Offset(have.rect.left.toDouble(), have.rect.top.toDouble()),
-            region: have.rect.toRect(),
-          );
+    final whole = have.tail.isEmpty ? have.image.clone() : await draw(have.tail, have.rect, have.image);
     try {
       final a = (await whole.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
       final b = (await full.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
@@ -2571,6 +2738,8 @@ final class LiveSession {
           final cb = crun._covBounds;
           final hadStrokes = _baseComp != null && _baseComp.strokes.isNotEmpty;
           regions = hadStrokes ? List.of(_usedCov) : [_coverageRegion(crun, _targets, pc.nodes) ?? cb];
+          final mine = comp.strokes.where((s) => s.id == stroke.id).firstOrNull;
+          if (mine != null) _gate?.handTo(crun, mine);
         }
       } catch (_) {
         pc.run.disposeAll();
@@ -2821,6 +2990,7 @@ final class LiveSession {
     _fold?.dispose();
     _fold = null;
     _retouch?.dispose();
+    _gate?.dispose();
     _live.run.liveSnapshot = null;
     _live.run.disposeAll();
     _base.run.disposeAll();

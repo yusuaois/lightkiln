@@ -505,6 +505,22 @@ void main() {
       });
     }
 
+    test('画进带颜色门的组件、到处都看得见：导向图放不进一张纹理，不开会话；只看得见一边时照常', () async {
+      DocGraphBuilder.debugAutoMask = true;
+      addTearDown(() => DocGraphBuilder.debugAutoMask = false);
+      GpuLimits.debugMaxTextureSize = limit;
+      final place = placeInto(const NodeId('l_brush'), const NodeId('c_brush'));
+      final base = withAutoMask(uncropped('everything'));
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 1);
+      Future<LiveSession> open(Iterable<TileId> tiles) => executor().beginLive(
+        DocRenderRequest(document: base, purpose: DocPurpose.viewport, source: big, outputLod: 1),
+        apply: place.apply,
+        targets: [for (final id in tiles) LiveTarget(layer.rectOf(id))],
+      );
+      await expectLater(open(layer.tiles), throwsUnsupportedError);
+      (await open(layer.tiles.where((id) => id.ix < 2))).cancel();
+    });
+
     test('涂抹中：各处的 tile 都看得见', () async {
       LiveSession.debugWaitForCoverage = true;
       addTearDown(() => LiveSession.debugWaitForCoverage = false);

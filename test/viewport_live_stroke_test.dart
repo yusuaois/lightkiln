@@ -116,6 +116,13 @@ void main() {
     });
   });
 
+  /// [doc]；[gated] 时它的画笔组件都带颜色门（自动蒙版）
+  EditDocument docWith({required bool gated}) {
+    DocGraphBuilder.debugAutoMask = gated;
+    addTearDown(() => DocGraphBuilder.debugAutoMask = false);
+    return gated ? withAutoMask(doc) : doc;
+  }
+
   Future<ViewportHarness> harness({bool attach = true}) async {
     final h = await ViewportHarness.create(image: image, display: _display, idleEdge: 130, draggingEdge: 70, attach: attach);
     addTearDown(h.dispose);
@@ -180,47 +187,50 @@ void main() {
 
   const frames = [1, 2, 5, 12, 23, 37, 48, 60];
 
-  test('① 要 tile 时：提前备好；每帧 ≡ 冷渲染；松手后 ≡ 提交后的文档，一个节点都不执行', () async {
-    // 不挂基层：被 tile 盖住的基层会在空闲之后重画（那是另一层的渲染），这里只数 tile 的
-    final h = await harness(attach: false);
-    h.setDoc(doc);
-    final zoom = zoomFor(h, doc, 0);
-    h.view(zoom);
-    await h.quiet(what: '打开');
-    expect(h.state.complete, isTrue);
-    final intent = LiveBrushIntent(placeInto(_local, _comp));
-    h.notifier.liveArm(intent);
-    await h.quiet(what: '备会话');
-    expect(h.notifier.debugLiveArmed, isTrue, reason: '空闲时应该已经把会话备好');
-    final armed = h.notifier.debugLiveSession;
+  for (final gated in [false, true]) {
+    test('① 要 tile 时：提前备好；每帧 ≡ 冷渲染；松手后 ≡ 提交后的文档，一个节点都不执行${gated ? '（画笔组件带颜色门）' : ''}', () async {
+      final doc = docWith(gated: gated);
+      // 不挂基层：被 tile 盖住的基层会在空闲之后重画（那是另一层的渲染），这里只数 tile 的
+      final h = await harness(attach: false);
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      expect(h.state.complete, isTrue);
+      final intent = LiveBrushIntent(placeInto(_local, _comp));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      expect(h.notifier.debugLiveArmed, isTrue, reason: '空闲时应该已经把会话备好');
+      final armed = h.notifier.debugLiveSession;
 
-    // 落笔：另一个内容相同的放法（overlay 每次都是新建的）——用的是备好的那一个会话和它的放法
-    final p = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
-    expect(identical(p, intent.placement), isTrue, reason: '备好的会话对得上时返回备它时的放法');
-    expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: '落笔时不应该重开会话');
-    expect(h.scheduler.debugActiveTasks, greaterThan(0), reason: '涂抹期间登记在调度器里');
-    final s = walk(11, zoom);
-    await paint(h, s, frames, p, on: doc, where: '①');
-    expect(h.state.liveTiles, isNotEmpty);
-    expect(identical(h.state.shownDoc, doc), isTrue, reason: '涂抹中的画面不算文档的内容');
-    expect(armed!.debugFullTargets, 0, reason: '目标都有图：不用整块重画');
-    expect(armed.debugPatches, greaterThan(0));
+      // 落笔：另一个内容相同的放法（overlay 每次都是新建的）——用的是备好的那一个会话和它的放法
+      final p = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
+      expect(identical(p, intent.placement), isTrue, reason: '备好的会话对得上时返回备它时的放法');
+      expect(identical(h.notifier.debugLiveSession, armed), isTrue, reason: '落笔时不应该重开会话');
+      expect(h.scheduler.debugActiveTasks, greaterThan(0), reason: '涂抹期间登记在调度器里');
+      final s = walk(11, zoom);
+      await paint(h, s, frames, p, on: doc, where: '①');
+      expect(h.state.liveTiles, isNotEmpty);
+      expect(identical(h.state.shownDoc, doc), isTrue, reason: '涂抹中的画面不算文档的内容');
+      expect(armed!.debugFullTargets, 0, reason: '目标都有图：不用整块重画');
+      expect(armed.debugPatches, greaterThan(0));
 
-    final ex = h.notifier.debugExecutor!;
-    final runs = Map.of(ex.debugNodeRuns);
-    final fin = strokeCommitted(s);
-    final committed = p.apply(doc, fin);
-    h.notifier.liveCommit(fin);
-    h.setDoc(committed);
-    await h.quiet(what: '提交');
-    expect(h.state.liveTiles, isEmpty);
-    expect(h.state.complete, isTrue);
-    expect(identical(h.state.shownDoc, committed), isTrue);
-    await h.expectLiveShows(committed, '① 提交后');
-    expect(ex.debugNodeRuns, runs, reason: '提交后的 tile、接着备的会话都应该全部命中');
-    expect(h.notifier.debugLiveArmed, isTrue, reason: '提交之后按新的文档又备好了');
-    expect(identical(h.notifier.debugLiveSession, armed), isFalse);
-  });
+      final ex = h.notifier.debugExecutor!;
+      final runs = Map.of(ex.debugNodeRuns);
+      final fin = strokeCommitted(s);
+      final committed = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      h.setDoc(committed);
+      await h.quiet(what: '提交');
+      expect(h.state.liveTiles, isEmpty);
+      expect(h.state.complete, isTrue);
+      expect(identical(h.state.shownDoc, committed), isTrue);
+      await h.expectLiveShows(committed, '① 提交后');
+      expect(ex.debugNodeRuns, runs, reason: '提交后的 tile、接着备的会话都应该全部命中');
+      expect(h.notifier.debugLiveArmed, isTrue, reason: '提交之后按新的文档又备好了');
+      expect(identical(h.notifier.debugLiveSession, armed), isFalse);
+    });
+  }
 
   test('① 补：放大到 8:1 画一笔：每帧 ≡ 冷渲染；松手后 ≡ 提交后的文档，一个节点都不执行', () async {
     final h = await harness(attach: false);
@@ -571,36 +581,39 @@ void main() {
     await h.expectShowsCurrent('⑦ 提交后');
   });
 
-  test('⑧ 连着两笔，上一笔还在晋升就落下一笔：第二笔的画面带着第一笔', () async {
-    for (final fit in [false, true]) {
-      final h = await harness();
-      h.setDoc(doc);
-      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
-      h.view(zoom);
-      await h.quiet(what: '打开');
-      final intent = LiveBrushIntent(placeInto(_local, _comp));
-      h.notifier.liveArm(intent);
-      await h.quiet(what: '备会话');
-      final p1 = h.notifier.liveStart(intent);
-      final s1 = walk(18, fit ? 1.6 : zoom, id: 's_one');
-      await paint(h, s1, const [1, 20, 60], p1);
-      final f1 = strokeCommitted(s1);
-      final d1 = p1.apply(doc, f1);
-      h.notifier.liveCommit(f1);
-      h.setDoc(d1);
-      // 不等：马上第二笔
-      final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
-      final s2 = walk(19, fit ? 1.6 : zoom, id: 's_two');
-      await paint(h, s2, const [1, 8, 30, 60], p2, on: d1, where: '⑧ 第二笔（fit=$fit）');
-      final f2 = strokeCommitted(s2);
-      final d2 = p2.apply(d1, f2);
-      h.notifier.liveCommit(f2);
-      h.setDoc(d2);
-      await h.quiet(what: '提交');
-      await h.expectShowsCurrent('⑧ 两笔之后（fit=$fit）');
-      await h.dispose();
-    }
-  });
+  for (final gated in [false, true]) {
+    test('⑧ 连着两笔，上一笔还在晋升就落下一笔：第二笔的画面带着第一笔${gated ? '（画笔组件带颜色门）' : ''}', () async {
+      final doc = docWith(gated: gated);
+      for (final fit in [false, true]) {
+        final h = await harness();
+        h.setDoc(doc);
+        final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+        h.view(zoom);
+        await h.quiet(what: '打开');
+        final intent = LiveBrushIntent(placeInto(_local, _comp));
+        h.notifier.liveArm(intent);
+        await h.quiet(what: '备会话');
+        final p1 = h.notifier.liveStart(intent);
+        final s1 = walk(18, fit ? 1.6 : zoom, id: 's_one');
+        await paint(h, s1, const [1, 20, 60], p1);
+        final f1 = strokeCommitted(s1);
+        final d1 = p1.apply(doc, f1);
+        h.notifier.liveCommit(f1);
+        h.setDoc(d1);
+        // 不等：马上第二笔
+        final p2 = h.notifier.liveStart(LiveBrushIntent(placeInto(_local, _comp)));
+        final s2 = walk(19, fit ? 1.6 : zoom, id: 's_two');
+        await paint(h, s2, const [1, 8, 30, 60], p2, on: d1, where: '⑧ 第二笔（fit=$fit）');
+        final f2 = strokeCommitted(s2);
+        final d2 = p2.apply(d1, f2);
+        h.notifier.liveCommit(f2);
+        h.setDoc(d2);
+        await h.quiet(what: '提交');
+        await h.expectShowsCurrent('⑧ 两笔之后（fit=$fit）');
+        await h.dispose();
+      }
+    });
+  }
 
   // 松手、晋升换进画面之后，覆盖率还在存回去（`LivePromotion.coverageStored`）：实时那一档已经放开，下一笔的会话不等它
   group('⑧ 补：上一笔的覆盖率还在存回去', () {
@@ -777,48 +790,51 @@ void main() {
     }
   });
 
-  test('⑩ 蒙版提示：实时的那几张 ≡ 蒙版的冷渲染；松手后晋升出来的接着显示', () async {
-    final h = await harness();
-    h.setDoc(doc);
-    final zoom = zoomFor(h, doc, 0);
-    h.view(zoom);
-    await h.quiet(what: '打开');
-    h.notifier.showMask(_local);
-    final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
-    h.notifier.liveArm(intent);
-    await h.quiet(what: '备会话');
-    final p = h.notifier.liveStart(intent);
-    final s = walk(21, zoom);
-    // 蒙版提示隔帧更新（7b 第六段 b）：隔过去的那一帧画面上留着上一帧的那一张（就是上一个前缀的结果），下一帧用最新的
-    // 点补上——这里每次都等到会话把欠着的补完（`liveFrame` 等到 `debugLiveSettled`），所以每一张 ≡ 这一次的前缀
-    final skips0 = h.notifier.debugMaskSkips;
-    for (final n in const [1, 15, 30, 44, 52, 60]) {
-      final part = strokePrefix(s, n);
-      h.notifier.liveUpdate(part);
+  for (final gated in [false, true]) {
+    test('⑩ 蒙版提示：实时的那几张 ≡ 蒙版的冷渲染；松手后晋升出来的接着显示${gated ? '（画笔组件带颜色门）' : ''}', () async {
+      final doc = docWith(gated: gated);
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom);
+      await h.quiet(what: '打开');
+      h.notifier.showMask(_local);
+      final intent = LiveBrushIntent(placeInto(_local, _comp), mask: const LiveMaskTarget(_local));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      final p = h.notifier.liveStart(intent);
+      final s = walk(21, zoom);
+      // 蒙版提示隔帧更新（7b 第六段 b）：隔过去的那一帧画面上留着上一帧的那一张（就是上一个前缀的结果），下一帧用最新的
+      // 点补上——这里每次都等到会话把欠着的补完（`liveFrame` 等到 `debugLiveSettled`），所以每一张 ≡ 这一次的前缀
+      final skips0 = h.notifier.debugMaskSkips;
+      for (final n in const [1, 15, 30, 44, 52, 60]) {
+        final part = strokePrefix(s, n);
+        h.notifier.liveUpdate(part);
+        await h.liveFrame();
+        await h.expectLiveShows(p.apply(doc, part), '⑩ 前 $n 个点');
+        await h.expectMaskShows(p.apply(doc, part), _local, '⑩ 前 $n 个点：实时的蒙版提示');
+      }
+      expect(h.notifier.debugMaskSkips - skips0, greaterThan(0), reason: '⑩ 蒙版提示应当隔帧更新');
+      final fin = strokeCommitted(s);
+      final committed = p.apply(doc, fin);
+      h.notifier.liveCommit(fin);
+      h.setDoc(committed);
+      await h.quiet(what: '提交');
+      await h.expectShowsCurrent('⑩ 提交后');
+      await h.expectMaskShows(committed, _local, '⑩ 提交后（晋升出来的接着显示）');
+      // 接着画第二笔：留着的那一张当底
+      final p2 = h.notifier.liveStart(intent);
+      final s2 = walk(22, zoom, id: 's_two');
+      h.notifier.liveUpdate(strokePrefix(s2, 40));
       await h.liveFrame();
-      await h.expectLiveShows(p.apply(doc, part), '⑩ 前 $n 个点');
-      await h.expectMaskShows(p.apply(doc, part), _local, '⑩ 前 $n 个点：实时的蒙版提示');
-    }
-    expect(h.notifier.debugMaskSkips - skips0, greaterThan(0), reason: '⑩ 蒙版提示应当隔帧更新');
-    final fin = strokeCommitted(s);
-    final committed = p.apply(doc, fin);
-    h.notifier.liveCommit(fin);
-    h.setDoc(committed);
-    await h.quiet(what: '提交');
-    await h.expectShowsCurrent('⑩ 提交后');
-    await h.expectMaskShows(committed, _local, '⑩ 提交后（晋升出来的接着显示）');
-    // 接着画第二笔：留着的那一张当底
-    final p2 = h.notifier.liveStart(intent);
-    final s2 = walk(22, zoom, id: 's_two');
-    h.notifier.liveUpdate(strokePrefix(s2, 40));
-    await h.liveFrame();
-    await h.expectMaskShows(p2.apply(committed, strokePrefix(s2, 40)), _local, '⑩ 第二笔：实时的蒙版提示');
-    h.notifier.liveCancel();
-    await h.expectMaskShows(committed, _local, '⑩ 取消第二笔：回到第一笔之后的那几张');
-    h.notifier.showMask(null);
-    expect(h.state.maskLocal, isNull, reason: '蒙版提示关掉');
-    await h.quiet(what: '收尾');
-  });
+      await h.expectMaskShows(p2.apply(committed, strokePrefix(s2, 40)), _local, '⑩ 第二笔：实时的蒙版提示');
+      h.notifier.liveCancel();
+      await h.expectMaskShows(committed, _local, '⑩ 取消第二笔：回到第一笔之后的那几张');
+      h.notifier.showMask(null);
+      expect(h.state.maskLocal, isNull, reason: '蒙版提示关掉');
+      await h.quiet(what: '收尾');
+    });
+  }
 
   test('⑪ 效果是中性的局部调整：效果的会话不出图，蒙版的照出', () async {
     final neutral = doc.addLocal(localOf('l_n', [const BrushComponent(id: NodeId('c_n'), strokes: [])], const {}));

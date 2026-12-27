@@ -24,12 +24,14 @@ int autoMaskRefLevel(int width, int height) {
 /// 一笔每个点的参照色：点落在 [level] 的哪个纹素就取哪个（最近邻，钳到层内）。
 ///
 /// [rgba] 是那一层的 RGBA8（sRGB 编码值），[level] 是它的 frame（extent 用笔画的坐标，即规范空间）。
-/// 结果每点 3 个字节（R、G、B），按点的顺序。只看笔画的点和这一层，与渲染的 LOD、tile 无关
-Uint8List strokeRefColors(StrokePoints points, RasterFrame level, Uint8List rgba) {
+/// 结果每点 3 个字节（R、G、B），按点的顺序。只看笔画的点和这一层，与渲染的 LOD、tile 无关。
+/// [head]：前面几个点已经有的结果，照拷
+Uint8List strokeRefColors(StrokePoints points, RasterFrame level, Uint8List rgba, {Uint8List? head}) {
   assert(rgba.length == level.width * level.height * 4);
   final n = points.length;
   final out = Uint8List(n * 3);
-  for (var i = 0; i < n; i++) {
+  if (head != null) out.setAll(0, head);
+  for (var i = (head?.length ?? 0) ~/ 3; i < n; i++) {
     final tx = level.toPixelX(points.x(i)).floor().clamp(0, level.width - 1);
     final ty = level.toPixelY(points.y(i)).floor().clamp(0, level.height - 1);
     final o = (ty * level.width + tx) * 4;

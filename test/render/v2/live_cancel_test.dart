@@ -23,6 +23,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/render/graph/intermediate_format.dart' show debugDetachCount;
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
@@ -73,18 +74,22 @@ void main() {
     tearDownAll(() => image.dispose());
 
     // 视口那样开会话：请求带着 isCancelled（`_LiveGroup.cancelled`），放弃时先置位、再 cancel。
-    // [restore]：文档里加一个恢复历史画面的局部调整，这一笔画进它的蒙版（检查点里多了快照的画面，要现算子图），
+    // [gated]：画笔组件带颜色门（检查点里多了导向图、参照色取的那一层）。[restore]：文档里加一个恢复历史画面的局部调整，这一笔画进它的蒙版（检查点里多了快照的画面，要现算子图），
     // 源图是一张缩小图、挂着全尺寸的像素。[subSteps]：再各放弃一次，落在子图的第几个检查点上
     Future<void> run({
       required bool viaCommit,
       required List<int> delaysMs,
       bool restore = false,
       bool next = false,
+      bool gated = false,
       List<int> subSteps = const [],
     }) async {
       TileLayer.debugTileEdge = 128;
       TileLayer.debugSingleTileMaxEdge = 128;
-      final plain = docs['crop']!.copyWith(develop: docs['locals']!.develop, locals: docs['locals']!.locals);
+      DocGraphBuilder.debugAutoMask = gated;
+      addTearDown(() => DocGraphBuilder.debugAutoMask = false);
+      final cropped = docs['crop']!.copyWith(develop: docs['locals']!.develop, locals: docs['locals']!.locals);
+      final plain = gated ? withAutoMask(cropped) : cropped;
       final base = !restore
           ? plain
           : plain.copyWith(
@@ -257,6 +262,12 @@ void main() {
     test('松手时还没出过帧（commit 里现备）途中 cancel', () async {
       await run(viaCommit: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12]);
     }, timeout: const Timeout(Duration(minutes: 10)));
+
+    for (final viaCommit in [false, true]) {
+      test('画笔组件带颜色门：${viaCommit ? '松手时还没出过帧（commit 里现备）' : '后台备料（读回参照色取的那一层）'}途中 cancel', () async {
+        await run(viaCommit: viaCommit, gated: true, delaysMs: [0, 1, 2, 3, 4, 6, 8, 12, 20]);
+      }, timeout: const Timeout(Duration(minutes: 10)));
+    }
 
     test('恢复历史画面：后台备料（现算快照的画面）途中 cancel', () async {
       await run(

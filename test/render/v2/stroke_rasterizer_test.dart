@@ -8,6 +8,7 @@
 //    （区域怎么分）、中途要不要先把画布栅格化，结果都逐字节相同。
 // ④ 涂抹中的一笔接着折好的图画（`StrokeFold`）：与从第一块画起逐字节相同，中间 pass 不随这一笔变长而涨。
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -21,6 +22,7 @@ import 'package:e4pix/render/graph/intermediate_format.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/raster/live_stroke_tracker.dart';
 import 'package:e4pix/render/raster/stroke_fold.dart';
+import 'package:e4pix/render/raster/stroke_gate.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
 
 import '../../helpers/render_helpers.dart';
@@ -531,11 +533,52 @@ void main() {
       return bd!.buffer.asUint8List();
     }
 
+    // 颜色门：24 px 一格、颜色相近的色块；参照色是点落在的那一格的颜色
+    int tone(int cell, int channel) => 96 + (cell * 37 + channel * 53 + (cell * cell) % 29) % 72;
+    int cellOf(double x, double y) =>
+        (x ~/ 24).clamp(0, 1299 ~/ 24) + 61 * (y ~/ 24).clamp(0, 1199 ~/ 24);
+    late ui.Image guide;
+    setUpAll(() async {
+      final rgba = Uint8List(1300 * 1200 * 4);
+      for (var y = 0, o = 0; y < 1200; y++) {
+        for (var x = 0; x < 1300; x++, o += 4) {
+          final c = cellOf(x + 0.5, y + 0.5);
+          for (var k = 0; k < 3; k++) {
+            rgba[o + k] = tone(c, k);
+          }
+          rgba[o + 3] = 255;
+        }
+      }
+      final done = Completer<ui.Image>();
+      ui.decodeImageFromPixels(rgba, 1300, 1200, ui.PixelFormat.rgba8888, done.complete);
+      guide = await done.future;
+    });
+    tearDownAll(() => guide.dispose());
+    StrokeGate gate() => StrokeGate(
+      guide: guide,
+      guideRect: canvas,
+      layerRect: canvas,
+      tolerance: 0.15,
+      refsOf: (s) => Uint8List.fromList([
+        for (var i = 0; i < s.points.length; i++)
+          for (var k = 0; k < 3; k++) tone(cellOf(s.points.x(i), s.points.y(i)), k),
+      ]),
+    );
+
     /// 在 [region] 里画 [s]：带 [fold] 的 ≡ 不带的，逐字节。返回带着画时用了几个中间 pass、画了几次
-    Future<({int mid, int draws})> same(StrokeFold fold, Stroke s, ui.Rect region, String reason) async {
-      final got = await raster.rasterize(frame, [under, s], region: region, fold: fold);
+    Future<({int mid, int draws})> same(
+      StrokeFold fold,
+      Stroke s,
+      ui.Rect region,
+      String reason, {
+      bool gated = false,
+    }) async {
+      Future<ui.Image> draw(StrokeFold? fold) => gated
+          ? raster.rasterizeGated(frame, [under, s], gate(), region: region, fold: fold)
+          : raster.rasterize(frame, [under, s], region: region, fold: fold);
+      final got = await draw(fold);
       final used = (mid: raster.debugLastIntermediatePasses, draws: raster.debugLastDraws);
-      final a = await bytes(got), b = await bytes(await raster.rasterize(frame, [under, s], region: region));
+      final a = await bytes(got), b = await bytes(await draw(null));
       var diff = 0;
       for (var i = 0; i < a.length; i++) {
         if (a[i] != b[i]) diff++;
@@ -559,12 +602,19 @@ void main() {
       ),
     };
 
-    for (final e in kinds.entries) {
-      test('${e.key}：随机的前缀、随机的区域，每一次 ≡ 从第一块画起', () async {
+    for (final (gated, e) in [
+      for (final e in kinds.entries) (false, e),
+      for (final e in kinds.entries.where((e) => e.key != '细线')) (true, e),
+    ]) {
+      test('${e.key}${gated ? '，带颜色门' : ''}：随机的前缀、随机的区域，每一次 ≡ 从第一块画起', () async {
         final full = e.value();
         final n = full.points.length;
         for (final (perDraw, sync, keep) in <(int, bool, int?)>[
-          (8, true, null), (8, false, null), (3, true, null), (3, false, 300000), (1, true, null), (8, true, 1), //
+          if (gated) ...[
+            (7, true, null), (2, false, 300000), (7, true, 1), //
+          ] else ...[
+            (8, true, null), (8, false, null), (3, true, null), (3, false, 300000), (1, true, null), (8, true, 1), //
+          ],
         ]) {
           StrokeRasterizer.debugChunksPerDraw = perDraw;
           debugUseSyncRaster = sync;
@@ -579,14 +629,14 @@ void main() {
               have = math.min(n, have + 1 + r.nextInt(30));
               final s = prefix(full, have);
               final d = tracker.advance(s)!.intersect(canvas);
-              passes += (await same(fold, s, d, '$name，前 $have 个点')).mid;
+              passes += (await same(fold, s, d, '$name，前 $have 个点', gated: gated)).mid;
               if (r.nextInt(5) == 0) {
                 // 同一个前缀换一块地方画（视口里另一个目标），也可以是一笔没有碰到的地方
                 final at = ui.Rect.fromLTWH(
                   880 + r.nextInt(150).toDouble(), 900 + r.nextInt(120).toDouble(), //
                   40 + r.nextInt(180).toDouble(), 40 + r.nextInt(140).toDouble(),
                 );
-                passes += (await same(fold, s, at, '$name，前 $have 个点，另一块')).mid;
+                passes += (await same(fold, s, at, '$name，前 $have 个点，另一块', gated: gated)).mid;
               }
             }
             expect(passes, greaterThan(0), reason: '$name：没有折过');

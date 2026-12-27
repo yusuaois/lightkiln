@@ -852,7 +852,7 @@ class DocRenderExecutor {
   /// [apply] 把一笔放进 [document] 之后，这一笔开不了实时会话的原因；能开时为 null。这样的一笔涂抹中只出笔迹，
   /// 松手后照常渲染（[beginLive] 对它抛 [UnsupportedError]）：
   /// - 画进带边缘感知的画笔组件：新画的地方周围一圈的精修结果都要变，每帧的脏矩形不是这一笔的外包；
-  /// - 修饰笔画，而文档里有带边缘感知的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点
+  /// - 修饰笔画，而文档里有带边缘感知、带颜色门的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点
   static String? liveUnsupported(EditDocument document, LiveStrokeApply apply) {
     const probeId = NodeId('s_live_probe');
     final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
@@ -866,8 +866,12 @@ class DocRenderExecutor {
       if (l.isPlaceholder) continue;
       for (final c in l.components) {
         if (c is! BrushComponent || c.strokes.isEmpty) continue;
-        if (!DocGraphBuilder.refines(c) && !DocGraphBuilder.gates(c)) continue;
-        if (c.strokes.last.id == probeId) return '画进带边缘感知的组件的一笔不走实时会话';
+        final gated = DocGraphBuilder.gates(c);
+        if (!gated && !DocGraphBuilder.refines(c)) continue;
+        if (c.strokes.last.id == probeId) {
+          if (gated) return null;
+          return '画进带边缘感知的组件的一笔不走实时会话';
+        }
         if (c.enabled) refined = true;
       }
     }
@@ -875,7 +879,7 @@ class DocRenderExecutor {
     for (final l in probed.retouch.layers.reversed) {
       if (l.isPlaceholder || l.strokes.isEmpty) continue;
       final last = l.strokes.last;
-      if (last is RetouchStroke && last.id == probeId) return '文档里有带边缘感知的组件时修饰笔画不走实时会话';
+      if (last is RetouchStroke && last.id == probeId) return '文档里有带边缘感知、带颜色门的组件时修饰笔画不走实时会话';
     }
     return null;
   }
@@ -988,6 +992,7 @@ class DocRenderExecutor {
     final states = <_LiveTarget>[];
     _CovBase? baseCov;
     _LiveRetouch? retouch;
+    _LiveGate? gate;
     try {
       // 影响像素的请求属性照传（`DocRenderRequest` 的说明：要么进键，要么由父请求传给子请求）。源图用上面那个
       // 执行状态定下来的那一份：两个执行状态对「有没有全尺寸的像素」是同一个答案
@@ -1085,6 +1090,17 @@ class DocRenderExecutor {
         cache?.markPainting([coverageLineage(baseComp)]);
         baseCov = LiveSession._cachedCoverage(brun, baseComp, region);
       }
+      // 这个组件带颜色门：导向图、参照色取的那一层，同样只从缓存取
+      final tolerance = liveNode == null ? null : lrun.keys.gateOf(liveNode.component as BrushComponent);
+      if (tolerance != null && states.isNotEmpty) {
+        // 整层的目标整块重画时读整幅覆盖率
+        final whole = states.any((t) => t.rectH == layer);
+        final read = whole ? null : region ?? LiveSession._coverageRegion(lrun, states, live.nodes);
+        gate = _LiveGate(brun, tolerance, (read ?? lrun._covBounds).inflate(LiveSession._kReadMargin));
+        // 很宽的照片上各处都看得见时：这一笔只出笔迹
+        if (!brun._canonFits(gate.region)) throw UnsupportedError('颜色门的导向图放不进一张纹理');
+        await gate.pinCached();
+      }
       // 修饰笔画在规范空间的检查点：同样只从缓存取，缺的由会话在后台现算
       if (retouches && runtime != null && states.isNotEmpty) {
         retouch = _LiveRetouch.create(base, live, liveSeg.layer, liveRetouch!, runtime, states, reach: retouchReach)
@@ -1106,10 +1122,12 @@ class DocRenderExecutor {
         region,
         props,
         retouch,
+        gate,
         probed,
       );
     } catch (_) {
       retouch?.dispose();
+      gate?.dispose();
       baseCov?.image.dispose();
       for (final t in states) {
         t.dispose();
@@ -5293,16 +5311,19 @@ class _Run {
     }
   }();
 
+  /// 那一层的内容键
+  late final int _refLevelKey = (keys.refLevel ?? _refKeyer).canonKey(null);
+
   Uint8List? _refBytes;
+
+  /// [_refLevelBytes]，只从缓存取
+  Uint8List? get _cachedRefLevelBytes => _refBytes ??= cache?.refLevelBytes(_refLevelKey);
 
   /// 那一层的 RGBA8（宽照片的收成 8 位：比白亮的都当白）。按整层的内容键留在缓存里；没有时这次渲染自己渲染那一层、
   /// 读回（不等别的渲染）
   Future<Uint8List> _refLevelBytes() async {
-    final kept = _refBytes;
-    if (kept != null) return kept;
-    final key = keys.refLevel!.canonKey(null);
-    final hit = cache?.refLevelBytes(key);
-    if (hit != null) return _refBytes = hit;
+    final hit = _cachedRefLevelBytes;
+    if (hit != null) return hit;
     final r = await ex._render(cache: batched ? null : cache, priority: priority, _refRequest);
     final level = wide ? await _to8Bit(r.image) : r.image;
     final Uint8List bytes;
@@ -5314,7 +5335,7 @@ class _Run {
       level.dispose();
     }
     ex.debugRefLevelReads++;
-    cache?.putRefLevelBytes(key, bytes);
+    cache?.putRefLevelBytes(_refLevelKey, bytes);
     return _refBytes = bytes;
   }
 
@@ -5379,7 +5400,7 @@ class _Run {
 
   /// 带颜色门地光栅化 [strokes] 在 [rect] 上的覆盖率（容差 [tolerance]）
   Future<ui.Image> _drawGated(List<Stroke> strokes, TileRect rect, double tolerance, ui.Image? base) async {
-    assert(!deferPasses, '带颜色门的覆盖率不在实时会话每帧的执行状态里画');
+    assert(!deferPasses, '带颜色门的覆盖率不在实时会话每帧的执行状态里画：那里走 `LiveSession._liveCoverage`');
     final refs = await _refsOf(strokes);
     final w = canonFrame.width, h = canonFrame.height;
     final g = await _gateGuideOn(TileKeyer.gateGuideOn(rect, w, h));
