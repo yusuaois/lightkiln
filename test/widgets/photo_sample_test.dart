@@ -58,8 +58,8 @@ LocalAdjustment _painted([LumCurve curve = _mid, NodeId id = _id]) => LocalAdjus
 );
 
 /// 没有画笔的：渐变和明亮度范围
-LocalAdjustment _graded([LumCurve curve = _mid]) => LocalAdjustment(
-  id: _id,
+LocalAdjustment _graded([LumCurve curve = _mid, NodeId id = _id]) => LocalAdjustment(
+  id: id,
   components: [_gradient, _range(curve)],
   effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
 );
@@ -856,6 +856,32 @@ void main() {
     expect(painted(h), 2);
     expect(sampling(h), isNull);
     await h.finish();
+  });
+
+  testWidgets('按下之后让给了缩放、按着的时候画布没有了：取样关掉之后是画笔的圈，不是十字', (tester) async {
+    final h = await open(tester, [_painted(), _graded(_mid, _other)]);
+    await tapChip(h);
+    final a = await press(h, on(h, 0.4, 0.5));
+    final b = await press(h, on(h, 0.6, 0.5), pointer: 2);
+    await b.moveBy(const Offset(20, 0));
+    await a.up();
+    await b.up();
+    await h.settle();
+    expect(painter(tester).cursorStyle, LocalCursorStyle.crosshair);
+    sampler(h).close();
+    await h.settle();
+    expect(painter(tester).cursorStyle, LocalCursorStyle.brushRing);
+
+    await tapChip(h);
+    final g = await press(h, on(h, 0.4, 0.5), kind: PointerDeviceKind.mouse, pointer: 3, steps: 3);
+    h.c.read(selectedLocalIdProvider.notifier).set(_other);
+    await h.settle();
+    await g.up();
+    h.c.read(selectedLocalIdProvider.notifier).set(_id);
+    await h.settle();
+    expect(sampling(h), isNull);
+    expect(painter(tester).cursorStyle, LocalCursorStyle.brushRing);
+    expect(painter(tester).cursor, isNull);
   });
 
   testWidgets('减淡、加深页没有取样；在那里画不受上一页开过取样的影响', (tester) async {

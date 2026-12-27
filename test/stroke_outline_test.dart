@@ -1,0 +1,254 @@
+// 选中的笔画的轮廓（StrokeOutlinePainter）：贴着笔的外沿，里面白、外面黑，线宽在屏幕上固定，笔里面是空的。
+// 形状和渲染出来的这一笔（硬度 1，覆盖率过半的地方）逐处比
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
+import 'package:e4pix/core/geometry/raster_frame.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/render/raster/stroke_rasterizer.dart';
+import 'package:e4pix/widgets/develop/sections/local/stroke_outline.dart';
+
+import 'helpers/render_helpers.dart';
+
+const _w = 480, _h = 320;
+const _source = SourceInfo(_w, _h);
+
+/// 一张 RGBA 图
+class _Pixels {
+  final Uint8List px;
+  final int w, h;
+  _Pixels(this.px, this.w, this.h);
+
+  int alpha(int x, int y) => px[(y * w + x) * 4 + 3];
+  int red(int x, int y) => px[(y * w + x) * 4];
+
+  static Future<_Pixels> of(ui.Image img) async {
+    final bd = await img.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+    final p = _Pixels(bd!.buffer.asUint8List(), img.width, img.height);
+    img.dispose();
+    return p;
+  }
+}
+
+/// 轮廓画在显示大小是输出 [zoom] 分之一的画布上，再放大 [zoom] 倍：一个像素就是屏幕上的一个逻辑像素。
+/// [margin]：四边多留这么宽
+Future<_Pixels> _outline(Stroke s, GeometryChain chain, {double zoom = 1, int margin = 0}) {
+  final out = chain.outputSize, rec = ui.PictureRecorder();
+  final canvas = ui.Canvas(rec)
+    ..translate(margin.toDouble(), margin.toDouble())
+    ..scale(zoom);
+  StrokeOutlinePainter(
+    stroke: s,
+    chain: chain,
+    markScale: 1 / zoom,
+  ).paint(canvas, ui.Size(out.width / zoom, out.height / zoom));
+  final pic = rec.endRecording();
+  final img = pic.toImage(out.width + 2 * margin, out.height + 2 * margin);
+  pic.dispose();
+  return img.then(_Pixels.of);
+}
+
+Stroke _stroke(
+  List<Vec2> points, {
+  double radius = 20,
+  PressureMapping pressure = PressureMapping.none,
+  double Function(double t)? force,
+}) => Stroke(
+  id: const NodeId('s'),
+  radius: radius,
+  hardness: 1,
+  pressure: pressure,
+  points: StrokePoints.fromVecs(
+    points,
+    pressure01: force == null ? null : [for (var i = 0; i < points.length; i++) force(i / (points.length - 1))],
+  ),
+);
+
+/// 自己和自己交叉的一笔（横着的 8 字）
+List<Vec2> _loop({double cx = 240, double cy = 160, double rx = 130, double ry = 80, int n = 160}) => [
+  for (var i = 0; i < n; i++)
+    Vec2(cx + rx * math.sin(i * 2.2 * math.pi / n), cy + ry * math.sin(i * 4.4 * math.pi / n)),
+];
+
+/// 带尖角的折线，点很稀
+const _zigzag = [Vec2(60, 60), Vec2(400, 90), Vec2(90, 150), Vec2(420, 260), Vec2(60, 270)];
+
+const _pen = PressureMapping(size: true, minSize: 0.1);
+double _ends(double t) => math.sin(math.pi * t);
+
+const _tilted = PerspectiveGeometry([Vec2(0.18, 0.1), Vec2(0.9, 0), Vec2(1, 1), Vec2(0, 0.85)]);
+const _barrel = LensGeometry(k1: -0.12, k2: 0.02);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('一条横线：从外沿往外先是 1.2 的白，再是 1.3 的黑，笔里面和更外面是空的；放大之后线宽不变', () async {
+    final s = _stroke(const [Vec2(100, 160), Vec2(380, 160)]);
+    final chain = GeometryChain.of(_source, GeometryParams.identity);
+    for (final zoom in [0.5, 1.0, 4.0]) {
+      final p = await _outline(s, chain, zoom: zoom);
+      // 上沿在 y = 140、下沿在 y = 180
+      for (final (edge, out) in [(140, -1), (180, 1)]) {
+        double sum(bool Function(int x, int y) where, int Function(int x, int y) of) {
+          var t = 0.0;
+          for (var d = -8; d < 8; d++) {
+            final y = out > 0 ? edge + d : edge - 1 - d;
+            if (where(240, y)) t += of(240, y) / 255;
+          }
+          return t;
+        }
+
+        final white = sum((x, y) => p.red(x, y) > 128, p.alpha);
+        final all = sum((_, _) => true, (x, y) => p.red(x, y) > 128 ? p.alpha(x, y) : (p.alpha(x, y) / 0.54).round());
+        expect(white, closeTo(1.2, 0.45), reason: '缩放 $zoom');
+        expect(all, closeTo(2.5, 0.45), reason: '缩放 $zoom');
+        for (var d = 1; d < 20; d++) {
+          expect(p.alpha(240, out > 0 ? edge - 1 - d : edge + d), 0, reason: '笔里面，缩放 $zoom');
+        }
+        expect(p.alpha(240, edge + out * 5), 0);
+      }
+    }
+  });
+
+  test('只画在照片上：伸出去的那一截不画', () async {
+    final chain = GeometryChain.of(_source, GeometryParams.identity);
+    final p = await _outline(_stroke(const [Vec2(-40, 100), Vec2(240, 335)], radius: 40), chain, margin: 60);
+    var inside = 0;
+    for (var y = 0; y < p.h; y++) {
+      for (var x = 0; x < p.w; x++) {
+        if (x >= 60 && y >= 60 && x < 60 + _w && y < 60 + _h) {
+          if (p.alpha(x, y) > 0) inside++;
+        } else {
+          expect(p.alpha(x, y), 0, reason: '($x, $y)');
+        }
+      }
+    }
+    expect(inside, greaterThan(500));
+  });
+
+  test('这一笔全在照片外面、没有点：什么都不画', () async {
+    final chain = GeometryChain.of(_source, GeometryParams.identity);
+    for (final s in [
+      _stroke(const [Vec2(-300, -300), Vec2(-200, -300)]),
+      _stroke(const []),
+    ]) {
+      expect((await _outline(s, chain)).px.every((v) => v == 0), isTrue);
+    }
+  });
+
+  test('这一笔、几何、缩放都没变时不重画', () {
+    final s = _stroke(const [Vec2(100, 160), Vec2(380, 160)]);
+    final chain = GeometryChain.of(_source, GeometryParams.identity);
+    final old = StrokeOutlinePainter(stroke: s, chain: chain);
+    final turned = GeometryChain.of(_source, const GeometryParams(orient: OrientGeometry(quarterTurns: 1)));
+    expect(StrokeOutlinePainter(stroke: s, chain: chain).shouldRepaint(old), isFalse);
+    expect(StrokeOutlinePainter(stroke: s.copyWith(radius: 30), chain: chain).shouldRepaint(old), isTrue);
+    expect(StrokeOutlinePainter(stroke: s, chain: turned).shouldRepaint(old), isTrue);
+    expect(StrokeOutlinePainter(stroke: s, chain: chain, markScale: 0.5).shouldRepaint(old), isTrue);
+  });
+
+  group('和渲染出来的边处处差不到 1.5 个像素', () {
+    late StrokeRasterizer raster;
+    setUpAll(() async => raster = StrokeRasterizer(await loadShaderRegistry()));
+
+    /// 渲染出来的这一笔按几何换到输出：(x, y) 那里盖没盖住，在照片外面时为 null
+    final canonical = <Stroke, _Pixels>{};
+    Future<bool? Function(double x, double y)> rendered(Stroke s, GeometryChain chain) async {
+      const k = 4;
+      final c = canonical[s] ??= await _Pixels.of(
+        await raster.rasterize(RasterFrame(ui.Rect.fromLTWH(0, 0, _w.toDouble(), _h.toDouble()), _w * k, _h * k), [s]),
+      );
+      return (x, y) {
+        final at = chain.toCanonical(Vec2(x, y));
+        if (at == null || at.x < 0 || at.y < 0 || at.x >= _w || at.y >= _h) return null;
+        return c.alpha((at.x * k).floor(), (at.y * k).floor()) > 127;
+      };
+    }
+
+    final warps = <String, GeometryParams>{
+      '没有几何': GeometryParams.identity,
+      '透视': const GeometryParams(perspective: _tilted),
+      '镜头校正': const GeometryParams(lens: _barrel),
+      '透视、镜头校正、拉直、转 90°、翻转、裁剪': const GeometryParams(
+        lens: _barrel,
+        perspective: _tilted,
+        orient: OrientGeometry(quarterTurns: 1, straighten: 5, flipH: true),
+        crop: CropBox(x: 0.1, y: 0.05, width: 0.8, height: 0.9),
+      ),
+      // 顶上一条在地平线外面
+      '有一截没有像的透视': const GeometryParams(
+        perspective: PerspectiveGeometry([Vec2(0.4, 0.3), Vec2(0.6, 0.3), Vec2(1, 1), Vec2(0, 1)]),
+      ),
+    };
+    final strokes = <String, Stroke>{
+      '交叉的一笔': _stroke(_loop()),
+      '很粗的一笔': _stroke(_loop(ry: 60), radius: 70),
+      '点很稀的折线': _stroke(_zigzag, radius: 14),
+      '压力控制大小': _stroke(_loop(), radius: 26, pressure: _pen, force: _ends),
+      '走直线、压力控制大小': _stroke(
+        [for (var i = 0; i <= 40; i++) Vec2(80 + 8.0 * i, 170)],
+        radius: 28,
+        pressure: _pen,
+        force: _ends,
+      ),
+      '一下子变粗，再一下子变细': _stroke(
+        [for (var i = 0; i <= 50; i++) Vec2(90 + 6.0 * i, 200 - 2.0 * i)],
+        radius: 36,
+        pressure: _pen,
+        force: (t) => t > 0.3 && t < 0.7 ? 1 : 0,
+      ),
+      '点一下': _stroke(const [Vec2(250, 170)], radius: 45),
+      '竖着穿过去': _stroke([for (var i = 0; i <= 60; i++) Vec2(235 + 8 * math.sin(i / 5), 8 + 5.0 * i)], radius: 12),
+    };
+    for (final MapEntry(key: warp, value: g) in warps.entries) {
+      for (final MapEntry(key: name, value: s) in strokes.entries) {
+        test('$warp，$name', () async {
+          final chain = GeometryChain.of(_source, g);
+          final p = await _outline(s, chain), covered = await rendered(s, chain);
+          final w = p.w, h = p.h;
+          final ring = [for (var i = 0; i < w * h; i++) p.px[i * 4 + 3] > 64];
+          final center = [for (var i = 0; i < w * h; i++) covered(i % w + 0.5, i ~/ w + 0.5)];
+          // 一个像素里取 9 处：有没有盖住的、没盖住的、照片外面的
+          final parts = <int, Set<bool?>>{};
+          Set<bool?> inside(int i) => parts[i] ??= {
+            for (var j = 0; j < 9; j++) covered(i % w + (j % 3 + 0.5) / 3, i ~/ w + (j ~/ 3 + 0.5) / 3),
+          };
+          // 离 (x, y) 不超过 [r] 的像素里有没有
+          bool near(int x, int y, double r, bool Function(int i) test) {
+            for (var dy = -r.ceil(); dy <= r.ceil(); dy++) {
+              for (var dx = -r.ceil(); dx <= r.ceil(); dx++) {
+                final u = x + dx, v = y + dy;
+                if (dx * dx + dy * dy > r * r || u < 0 || v < 0 || u >= w || v >= h) continue;
+                if (test(v * w + u)) return true;
+              }
+            }
+            return false;
+          }
+
+          var edges = 0;
+          for (var y = 4; y < h - 4; y++) {
+            for (var x = 4; x < w - 4; x++) {
+              final i = y * w + x;
+              final edge = (center[i] != center[i - 1] || center[i] != center[i - w]) && inside(i).length > 1;
+              if (!ring[i] && !edge || near(x, y, 5, (i) => center[i] == null)) continue;
+              if (ring[i]) {
+                expect(near(x, y, 1.5, (i) => inside(i).contains(false)), isTrue, reason: '($x, $y) 有线，那里是笔的里面');
+                expect(near(x, y, 2.5 + 1.5, (i) => inside(i).contains(true)), isTrue, reason: '($x, $y) 有线，离笔太远');
+              }
+              if (edge) {
+                edges++;
+                expect(near(x, y, 1.5, (i) => ring[i]), isTrue, reason: '($x, $y) 是笔的边，那里没有线');
+              }
+            }
+          }
+          expect(edges, greaterThan(100));
+        });
+      }
+    }
+  });
+}

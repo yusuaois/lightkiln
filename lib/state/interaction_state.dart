@@ -142,8 +142,10 @@ class AltHeldNotifier extends Notifier<bool> {
     return _held;
   }
 
-  bool get _held =>
-      !_left && HardwareKeyboard.instance.isAltPressed && !HardwareKeyboard.instance.isControlPressed;
+  bool get _held => pressed && !HardwareKeyboard.instance.isControlPressed;
+
+  /// Alt 按着，不管 Ctrl 是不是一起按着
+  bool get pressed => !_left && HardwareKeyboard.instance.isAltPressed;
 
   bool _onKey(KeyEvent event) {
     final alt = event.logicalKey == LogicalKeyboardKey.altLeft || event.logicalKey == LogicalKeyboardKey.altRight;
