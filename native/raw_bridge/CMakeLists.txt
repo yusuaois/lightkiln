@@ -181,6 +181,7 @@ add_library(e4pix_raw SHARED
     src/e4pix_raw.cpp
     src/file_io.cpp
     src/hdr_merge.cpp
+    src/jxl_decode.cpp
     src/merge_job.cpp
     src/wide_dng.cpp
     src/wide_image.cpp
@@ -248,13 +249,17 @@ if(E4PIX_RAW_TESTS)
     e4pix_raw_test(hdr_merge_test src/hdr_merge.cpp)
     target_link_libraries(hdr_merge_test PRIVATE Threads::Threads)
 
-    e4pix_raw_test(wide_dng_test src/wide_dng.cpp src/file_io.cpp)
-    target_link_libraries(wide_dng_test PRIVATE e4pix_deflate Threads::Threads)
+    e4pix_raw_test(wide_dng_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
+    target_link_libraries(wide_dng_test PRIVATE e4pix_deflate jxl_dec Threads::Threads)
 
-    e4pix_raw_test(wide_image_test src/wide_image.cpp src/wide_dng.cpp src/file_io.cpp)
-    target_link_libraries(wide_image_test PRIVATE e4pix_deflate Threads::Threads)
+    e4pix_raw_test(wide_image_test src/wide_image.cpp src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
+    target_link_libraries(wide_image_test PRIVATE e4pix_deflate jxl_dec Threads::Threads)
 
     # 走导出的 C 接口（和 Dart 用的是同一份），自己再编一份读文件的代码来核对结果
-    e4pix_raw_test(merge_job_test src/wide_dng.cpp src/file_io.cpp)
-    target_link_libraries(merge_job_test PRIVATE e4pix_raw ${LIBRAW_LIB} e4pix_deflate Threads::Threads)
+    e4pix_raw_test(merge_job_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
+    target_link_libraries(merge_job_test PRIVATE e4pix_raw ${LIBRAW_LIB} e4pix_deflate jxl_dec Threads::Threads)
+
+    # 块用 libjxl 的编码器造：链整个 jxl（解码也在里面），发布的库里没有编码
+    e4pix_raw_test(jxl_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
+    target_link_libraries(jxl_test PRIVATE e4pix_deflate jxl Threads::Threads)
 endif()

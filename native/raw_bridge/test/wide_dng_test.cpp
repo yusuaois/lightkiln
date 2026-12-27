@@ -725,19 +725,19 @@ namespace
         v.compression = 1;
         file.data = make_tiff(v, rng, expected);
         {
-            // 把压缩方式改成 JPEG XL 的编号
+            // 把压缩方式改成有损 JPEG 的编号
             Memory changed = file;
             bool done = false;
             for (size_t at = 10; at + 12 <= changed.data.size() && !done; at += 12)
                 if (changed.data[at] == (259 & 0xFF) && changed.data[at + 1] == (259 >> 8))
                 {
-                    changed.data[at + 8] = 52546 & 0xFF;
-                    changed.data[at + 9] = 52546 >> 8;
+                    changed.data[at + 8] = 34892 & 0xFF;
+                    changed.data[at + 9] = 34892 >> 8;
                     done = true;
                 }
             CHECK(done);
             CHECK(probe(changed, layout) == Status::unsupported);
-            CHECK_OP(layout.compression, ==, 52546);
+            CHECK_OP(layout.compression, ==, 34892);
             CHECK_OP(layout.blocks(), ==, 0);
         }
         v = base;

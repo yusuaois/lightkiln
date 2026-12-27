@@ -1,12 +1,8 @@
 #include "wide_image.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstring>
-#include <exception>
-#include <new>
-#include <thread>
 
 namespace
 {
@@ -85,74 +81,25 @@ namespace e4pix
             uint8_t *const first =
                 out + (along < 0 ? -along * (look.width - 1) : 0) + (down < 0 ? -down * (look.height - 1) : 0);
 
-            std::atomic<size_t> next{0};
-            std::atomic<int> status{static_cast<int>(Status::ok)};
-            const auto fail = [&status](Status s) {
-                int ok = static_cast<int>(Status::ok);
-                status.compare_exchange_strong(ok, static_cast<int>(s));
-            };
-            const auto work = [&] {
-                try
+            return scan(file, layout, threads, cancelled, [&](int x, int y, int n, const float *rgb) {
+                if (y < look.top || y >= look.top + look.height)
+                    return;
+                const int x0 = std::max(x, look.left), x1 = std::min(x + n, look.left + look.width);
+                const float *in = rgb + static_cast<ptrdiff_t>(x0 - x) * 3;
+                uint8_t *o = first + down * (y - look.top) + along * (x0 - look.left);
+                for (int col = x0; col < x1; col++, in += 3, o += along)
                 {
-                    Reader reader;
-                    for (;;)
+                    const float r = in[0] * look.gain[0], g = in[1] * look.gain[1], b = in[2] * look.gain[2];
+                    for (int c = 0; c < 3; c++)
                     {
-                        const size_t index = next.fetch_add(1);
-                        if (index >= layout.blocks() || status.load() != static_cast<int>(Status::ok))
-                            return;
-                        if (cancelled && cancelled())
-                            return fail(Status::cancelled);
-                        int x = 0, y = 0, w = 0, h = 0;
-                        const float *rgb = nullptr;
-                        const Status s = reader.block(file, layout, index, x, y, w, h, rgb);
-                        if (s != Status::ok)
-                            return fail(s);
-                        const int x0 = std::max(x, look.left), x1 = std::min(x + w, look.left + look.width);
-                        const int y0 = std::max(y, look.top), y1 = std::min(y + h, look.top + look.height);
-                        for (int row = y0; row < y1; row++)
-                        {
-                            const float *in = rgb + (static_cast<size_t>(row - y) * static_cast<size_t>(w) +
-                                                     static_cast<size_t>(x0 - x)) * 3;
-                            uint8_t *o = first + down * (row - look.top) + along * (x0 - look.left);
-                            for (int col = x0; col < x1; col++, in += 3, o += along)
-                            {
-                                const float r = in[0] * look.gain[0], g = in[1] * look.gain[1], b = in[2] * look.gain[2];
-                                for (int c = 0; c < 3; c++)
-                                {
-                                    const float *m = look.matrix + c * 3;
-                                    const uint16_t v = curve.of(m[0] * r + m[1] * g + m[2] * b);
-                                    o[c] = static_cast<uint8_t>(v >> 8);
-                                    o[4 + c] = static_cast<uint8_t>(v);
-                                }
-                                o[3] = o[7] = 255;
-                            }
-                        }
+                        const float *m = look.matrix + c * 3;
+                        const uint16_t v = curve.of(m[0] * r + m[1] * g + m[2] * b);
+                        o[c] = static_cast<uint8_t>(v >> 8);
+                        o[4 + c] = static_cast<uint8_t>(v);
                     }
+                    o[3] = o[7] = 255;
                 }
-                catch (const std::bad_alloc &)
-                {
-                    fail(Status::out_of_memory);
-                }
-            };
-
-            std::vector<std::thread> pool;
-            const int count = std::min<int>(std::max(threads, 1), static_cast<int>(std::min<size_t>(layout.blocks(), 64)));
-            // 线程开不出来：就用已经开了的接着做
-            for (int i = 1; i < count; i++)
-            {
-                try
-                {
-                    pool.emplace_back(work);
-                }
-                catch (const std::exception &)
-                {
-                    break;
-                }
-            }
-            work();
-            for (std::thread &t : pool)
-                t.join();
-            return static_cast<Status>(status.load());
+            });
         }
     } // namespace wide
 } // namespace e4pix

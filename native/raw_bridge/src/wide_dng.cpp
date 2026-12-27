@@ -1,8 +1,11 @@
 #include "wide_dng.h"
 
+#include "jxl_decode.h"
 #include "libdeflate.h"
+#include "threads.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -27,8 +30,12 @@ namespace e4pix
             constexpr uint64_t kMaxBlockBytes = uint64_t(1) << 30;
             // deflate 最多能把这么多字节压成 1 个字节
             constexpr uint64_t kMaxDeflateRatio = 1032;
+            // JPEG XL 没有这样的比例：整张解出来最多这么多字节
+            constexpr uint64_t kMaxJxlBytes = uint64_t(1) << 31;
+            // OpcodeList2 里最多看几条、收几个多项式
+            constexpr uint32_t kMaxOpcodes = 1024, kMaxCurves = 16, kMaxDegree = 8;
 
-            constexpr int kCompressionNone = 1, kCompressionDeflate = 8, kCompressionDeflateOld = 32946;
+            constexpr int kCompressionNone = 1, kCompressionDeflate = 8, kCompressionDeflateOld = 32946, kCompressionJxl = 52546;
             constexpr int kPredictorNone = 1, kPredictorFloat = 3, kPredictorFloatX2 = 34894, kPredictorFloatX4 = 34895;
             constexpr int kLinearRaw = 34892, kFormatFloat = 3;
 
@@ -726,16 +733,18 @@ namespace e4pix
             {
                 double subfile = 0, width = 0, height = 0, compression = 1, photometric = -1, samples = 1, planar = 1,
                        predictor = 1, rows_per_strip = -1, tile_width = 0, tile_height = 0;
-                std::vector<double> bits, format, strip_offsets, strip_counts, tile_offsets, tile_counts, black, white, children;
+                std::vector<double> bits, format, strip_offsets, strip_counts, tile_offsets, tile_counts, table, black, white, children;
+                // OpcodeList2 的位置和字节数
+                uint64_t opcodes = 0, opcode_bytes = 0;
 
+                bool is_float() const
+                {
+                    return !format.empty() && std::all_of(format.begin(), format.end(), [](double f) { return f == kFormatFloat; });
+                }
+                // 整数的只要 JPEG XL 的
                 bool is_main() const
                 {
-                    if (photometric != kLinearRaw || subfile != 0 || format.empty())
-                        return false;
-                    for (double f : format)
-                        if (f != kFormatFloat)
-                            return false;
-                    return true;
+                    return photometric == kLinearRaw && subfile == 0 && (is_float() || compression == kCompressionJxl);
                 }
             };
 
@@ -825,6 +834,14 @@ namespace e4pix
                         many = &image.format;
                         limit = 8;
                         break;
+                    case 50712:
+                        many = &image.table;
+                        limit = 65536;
+                        break;
+                    case 51009:
+                        image.opcodes = t.u32(e.value);
+                        image.opcode_bytes = e.count;
+                        continue;
                     case 50714:
                         many = &image.black;
                         limit = 64;
@@ -851,6 +868,70 @@ namespace e4pix
                 return true;
             }
 
+            // OpcodeList2：大端；先是条数，每一条是 编号、版本、标志、参数的字节数、参数。只收 MapPolynomial，别的跳过
+            Status read_curves(const Tiff &t, const Image &image, std::vector<Curve> &curves)
+            {
+                constexpr uint32_t kMapPolynomial = 8;
+                // 只有条数的，是空的
+                if (image.opcode_bytes <= 4)
+                    return Status::ok;
+                if (image.opcode_bytes > t.size || image.opcodes > t.size - image.opcode_bytes)
+                    return Status::corrupt;
+                const Tiff list{t.file, t.size, true};
+                uint64_t at = image.opcodes, left = image.opcode_bytes;
+                const auto take = [&](uint8_t *dst, uint32_t count) {
+                    if (count > left || !list.get(at, dst, count))
+                        return false;
+                    at += count;
+                    left -= count;
+                    return true;
+                };
+                const auto broken = [&list] { return list.io_failed ? Status::io_failed : Status::corrupt; };
+                uint8_t head[16];
+                if (!take(head, 4) || list.u32(head) > kMaxOpcodes)
+                    return broken();
+                for (uint32_t todo = list.u32(head); todo > 0; todo--)
+                {
+                    if (!take(head, 16))
+                        return broken();
+                    const uint32_t bytes = list.u32(head + 12);
+                    if (bytes > left)
+                        return broken();
+                    if (list.u32(head) != kMapPolynomial)
+                    {
+                        at += bytes;
+                        left -= bytes;
+                        continue;
+                    }
+                    // 上、左、下、右、第一个通道、几个通道、行距、列距、次数，然后是系数
+                    uint8_t area[36], factors[8 * (kMaxDegree + 1)];
+                    if (!take(area, sizeof area))
+                        return broken();
+                    const uint32_t first = list.u32(area + 16), planes = list.u32(area + 20), degree = list.u32(area + 32);
+                    if (degree > kMaxDegree || bytes != sizeof area + 8 * (degree + 1) || first > 2 || planes < 1 ||
+                        curves.size() >= kMaxCurves || !take(factors, 8 * (degree + 1)))
+                        return broken();
+                    // 只收整张图上的
+                    if (list.u32(area) != 0 || list.u32(area + 4) != 0 || list.u32(area + 8) < image.height ||
+                        list.u32(area + 12) < image.width || list.u32(area + 24) != 1 || list.u32(area + 28) != 1)
+                        return Status::unsupported;
+                    Curve curve;
+                    curve.first = static_cast<int>(first);
+                    curve.end = static_cast<int>(first + std::min(planes, 3 - first));
+                    curve.degree = static_cast<int>(degree);
+                    for (uint32_t k = 0; k <= degree; k++)
+                    {
+                        const uint8_t *p = factors + 8 * k;
+                        const uint64_t bits = (static_cast<uint64_t>(list.u32(p)) << 32) | list.u32(p + 4);
+                        std::memcpy(&curve.coefficient[k], &bits, sizeof bits);
+                        if (!std::isfinite(curve.coefficient[k]))
+                            return Status::corrupt;
+                    }
+                    curves.push_back(curve);
+                }
+                return Status::ok;
+            }
+
             // 目录里的数 → Layout。每个数都在这里查
             Status to_layout(const Tiff &t, const Image &image, Layout &layout)
             {
@@ -861,15 +942,19 @@ namespace e4pix
                     return Status::corrupt;
                 layout.width = static_cast<int>(image.width);
                 layout.height = static_cast<int>(image.height);
-                if (image.samples != 3 || image.planar != 1 || image.bits.size() != 3 || image.format.size() != 3)
+                layout.floating = image.is_float();
+                if (image.samples != 3 || image.planar != 1 || image.bits.size() != 3 ||
+                    (layout.floating ? image.format.size() != 3
+                                     : std::any_of(image.format.begin(), image.format.end(), [](double f) { return f != 1; })))
                     return Status::unsupported;
                 if (image.bits[1] != image.bits[0] || image.bits[2] != image.bits[0] ||
-                    (image.bits[0] != 16 && image.bits[0] != 24 && image.bits[0] != 32))
+                    (layout.floating ? image.bits[0] != 16 && image.bits[0] != 24 && image.bits[0] != 32 : !whole(image.bits[0], 8, 16)))
                     return Status::unsupported;
                 layout.bits = static_cast<int>(image.bits[0]);
                 if (layout.compression == kCompressionDeflateOld)
                     layout.compression = kCompressionDeflate;
-                if (layout.compression != kCompressionNone && layout.compression != kCompressionDeflate)
+                const bool jxl = layout.compression == kCompressionJxl;
+                if (layout.compression != kCompressionNone && layout.compression != kCompressionDeflate && !jxl)
                     return Status::unsupported;
                 if (image.predictor != kPredictorNone && image.predictor != kPredictorFloat &&
                     image.predictor != kPredictorFloatX2 && image.predictor != kPredictorFloatX4)
@@ -905,8 +990,10 @@ namespace e4pix
                        static_cast<uint64_t>(layout.block_height);
                 if (across * down > kMaxBlocks || offsets->size() != across * down || counts->size() != offsets->size())
                     return Status::corrupt;
-                const uint64_t unit = static_cast<uint64_t>(layout.block_width) * 3 * static_cast<uint64_t>(layout.bits / 8);
-                if (unit * static_cast<uint64_t>(layout.block_height) > kMaxBlockBytes)
+                const uint64_t pixel = 3 * static_cast<uint64_t>((layout.bits + 7) / 8);
+                const uint64_t unit = static_cast<uint64_t>(layout.block_width) * pixel;
+                if (unit * static_cast<uint64_t>(layout.block_height) > kMaxBlockBytes ||
+                    (jxl && static_cast<uint64_t>(layout.width) * static_cast<uint64_t>(layout.height) * pixel > kMaxJxlBytes))
                     return Status::unsupported;
                 layout.offsets.reserve(offsets->size());
                 layout.counts.reserve(offsets->size());
@@ -923,12 +1010,20 @@ namespace e4pix
                     if (!layout.tiled)
                         rows = std::min(rows, static_cast<uint64_t>(layout.height) - i * rows);
                     const uint64_t plain = unit * rows;
-                    if (layout.compression == kCompressionNone ? n < plain : plain / kMaxDeflateRatio > n)
+                    if (!jxl && (layout.compression == kCompressionNone ? n < plain : plain / kMaxDeflateRatio > n))
                         return Status::corrupt;
                     layout.offsets.push_back(o);
                     layout.counts.push_back(n);
                 }
+                for (double v : image.table)
+                {
+                    if (!whole(v, 0, 65535))
+                        return Status::corrupt;
+                    layout.table.push_back(static_cast<uint16_t>(v));
+                }
                 // 黑白电平：一个数就三个通道都用它
+                if (!layout.floating)
+                    std::fill(layout.white, layout.white + 3, static_cast<float>((1 << layout.bits) - 1));
                 if (!image.black.empty())
                     for (size_t c = 0; c < 3; c++)
                         layout.black[c] = static_cast<float>(image.black[image.black.size() >= 3 ? c : 0]);
@@ -938,8 +1033,104 @@ namespace e4pix
                 for (size_t c = 0; c < 3; c++)
                     if (!std::isfinite(layout.black[c]) || !std::isfinite(layout.white[c]) || !(layout.white[c] > layout.black[c]))
                         return Status::corrupt;
-                return Status::ok;
+                return read_curves(t, image, layout.curves);
             }
+
+            // 线性值过一遍第 c 个通道的多项式；负数、NaN 是 0，无穷是最大的有限数
+            float shaped(const Layout &layout, int c, float linear)
+            {
+                constexpr float kMost = std::numeric_limits<float>::max();
+                linear = !(linear > 0) ? 0.0f : std::min(linear, kMost);
+                for (const Curve &curve : layout.curves)
+                    if (c >= curve.first && c < curve.end)
+                    {
+                        double y = 0;
+                        for (int k = curve.degree; k >= 0; k--)
+                            y = y * static_cast<double>(linear) + curve.coefficient[k];
+                        linear = !(y > 0) ? 0.0f : static_cast<float>(std::min(y, static_cast<double>(kMost)));
+                    }
+                return linear;
+            }
+
+            // 第 index 块在画面的哪里
+            bool place(const Layout &layout, size_t index, int &x, int &y, int &w, int &h)
+            {
+                const size_t across = layout.tiled ? (static_cast<size_t>(layout.width) + static_cast<size_t>(layout.block_width) - 1) /
+                                                         static_cast<size_t>(layout.block_width)
+                                                   : 1;
+                const uint64_t left = static_cast<uint64_t>(index % across) * static_cast<uint64_t>(layout.block_width);
+                const uint64_t top = static_cast<uint64_t>(index / across) * static_cast<uint64_t>(layout.block_height);
+                if (left >= static_cast<uint64_t>(layout.width) || top >= static_cast<uint64_t>(layout.height))
+                    return false;
+                x = static_cast<int>(left);
+                y = static_cast<int>(top);
+                w = std::min(layout.block_width, layout.width - x);
+                h = std::min(layout.block_height, layout.height - y);
+                return true;
+            }
+
+            // JPEG XL 的块
+            struct JxlBlocks
+            {
+                const Layout &layout;
+                float scale[3];
+                // 整数的：三个通道各 2^bits 个数的线性值
+                std::vector<float> levels;
+
+                explicit JxlBlocks(const Layout &l) : layout(l)
+                {
+                    for (int c = 0; c < 3; c++)
+                        scale[c] = 1 / (l.white[c] - l.black[c]);
+                    if (l.floating)
+                        return;
+                    const size_t count = size_t(1) << l.bits;
+                    levels.resize(3 * count);
+                    for (size_t v = 0; v < count; v++)
+                        for (int c = 0; c < 3; c++)
+                            levels[v * 3 + static_cast<size_t>(c)] =
+                                linear(c, static_cast<float>(l.table.empty() ? v : l.table[std::min(v, l.table.size() - 1)]));
+                }
+
+                float linear(int c, float stored) const { return shaped(layout, c, (stored - layout.black[c]) * scale[c]); }
+
+                Status read(const Bytes &file, size_t index, int threads, const std::function<bool()> &cancelled,
+                            const std::function<void(int x, int y, int n, const float *rgb)> &on_row) const
+                {
+                    int x, y, w, h;
+                    if (!place(layout, index, x, y, w, h))
+                        return Status::bad_argument;
+                    const uint64_t offset = layout.offsets[index], count = layout.counts[index], size = file.size();
+                    if (count > size || offset > size - count)
+                        return Status::corrupt;
+                    std::vector<uint8_t> packed(static_cast<size_t>(count));
+                    if (!file.read(offset, packed.data(), packed.size()))
+                        return Status::io_failed;
+                    JxlImage image;
+                    image.width = layout.block_width;
+                    image.height = layout.tiled ? layout.block_height : h;
+                    image.floating = layout.floating;
+                    image.bits = layout.bits;
+                    const auto row = [&](size_t bx, size_t by, size_t n, const void *rgb) {
+                        if (by >= static_cast<size_t>(h))
+                            return;
+                        constexpr size_t kChunk = 256;
+                        float out[kChunk * 3];
+                        const size_t end = std::min(bx + n, static_cast<size_t>(w));
+                        for (size_t from = bx; from < end; from += kChunk)
+                        {
+                            const size_t samples = std::min(kChunk, end - from) * 3, skip = (from - bx) * 3;
+                            if (layout.floating)
+                                for (size_t s = 0; s < samples; s++)
+                                    out[s] = linear(static_cast<int>(s % 3), static_cast<const float *>(rgb)[skip + s]);
+                            else
+                                for (size_t s = 0; s < samples; s++)
+                                    out[s] = levels[static_cast<const uint16_t *>(rgb)[skip + s] * size_t(3) + s % 3];
+                            on_row(x + static_cast<int>(from), y + static_cast<int>(by), static_cast<int>(samples / 3), out);
+                        }
+                    };
+                    return decode_jxl(packed.data(), packed.size(), image, threads, cancelled, row);
+                }
+            };
         } // namespace
 
         Status probe(const Bytes &file, Layout &layout)
@@ -1025,18 +1216,8 @@ namespace e4pix
             if (!known || index >= layout.offsets.size() || layout.counts.size() != layout.offsets.size() || layout.width < 1 ||
                 layout.height < 1 || layout.block_width < 1 || layout.block_height < 1)
                 return Status::bad_argument;
-            // 这一块在画面的哪里
-            const size_t across = layout.tiled ? (static_cast<size_t>(layout.width) + static_cast<size_t>(layout.block_width) - 1) /
-                                                     static_cast<size_t>(layout.block_width)
-                                               : 1;
-            const uint64_t left = static_cast<uint64_t>(index % across) * static_cast<uint64_t>(layout.block_width);
-            const uint64_t top = static_cast<uint64_t>(index / across) * static_cast<uint64_t>(layout.block_height);
-            if (left >= static_cast<uint64_t>(layout.width) || top >= static_cast<uint64_t>(layout.height))
+            if (!place(layout, index, x, y, w, h))
                 return Status::bad_argument;
-            x = static_cast<int>(left);
-            y = static_cast<int>(top);
-            w = std::min(layout.block_width, layout.width - x);
-            h = std::min(layout.block_height, layout.height - y);
             const size_t samples = static_cast<size_t>(layout.block_width) * 3;
             const size_t row_bytes = samples * static_cast<size_t>(bytes_per);
             const size_t stored_rows = static_cast<size_t>(layout.tiled ? layout.block_height : h);
@@ -1133,6 +1314,58 @@ namespace e4pix
                     return Status::cancelled;
             }
             return Status::ok;
+        }
+
+        Status scan(const Bytes &file, const Layout &layout, int threads, const std::function<bool()> &cancelled,
+                    const std::function<void(int x, int y, int n, const float *rgb)> &on_row)
+        {
+            if (layout.blocks() == 0)
+                return Status::bad_argument;
+            const bool jxl = layout.compression == kCompressionJxl;
+            // 一个线程一块；块比线程少时，多出来的线程分给块里面（只有 JPEG XL 的能分）
+            const size_t all = static_cast<size_t>(std::min(std::max(threads, 1), 64));
+            const size_t outer = std::min(all, layout.blocks()), inner = all / outer;
+            std::atomic<size_t> next{0};
+            std::atomic<int> status{static_cast<int>(Status::ok)};
+            const auto fail = [&status](Status s) {
+                int ok = static_cast<int>(Status::ok);
+                status.compare_exchange_strong(ok, static_cast<int>(s));
+            };
+            try
+            {
+                const std::unique_ptr<JxlBlocks> blocks(jxl ? new JxlBlocks(layout) : nullptr);
+                run_threads(outer, [&](size_t) {
+                    try
+                    {
+                        Reader reader;
+                        for (;;)
+                        {
+                            const size_t index = next.fetch_add(1);
+                            if (index >= layout.blocks() || status.load() != static_cast<int>(Status::ok))
+                                return;
+                            if (cancelled && cancelled())
+                                return fail(Status::cancelled);
+                            int x = 0, y = 0, w = 0, h = 0;
+                            const float *rgb = nullptr;
+                            const Status s = blocks ? blocks->read(file, index, static_cast<int>(inner), cancelled, on_row)
+                                                    : reader.block(file, layout, index, x, y, w, h, rgb);
+                            if (s != Status::ok)
+                                return fail(s);
+                            for (int row = 0; rgb && row < h; row++)
+                                on_row(x, y + row, w, rgb + static_cast<size_t>(row) * static_cast<size_t>(w) * 3);
+                        }
+                    }
+                    catch (const std::bad_alloc &)
+                    {
+                        fail(Status::out_of_memory);
+                    }
+                });
+            }
+            catch (const std::bad_alloc &)
+            {
+                return Status::out_of_memory;
+            }
+            return static_cast<Status>(status.load());
         }
     } // namespace wide
 } // namespace e4pix

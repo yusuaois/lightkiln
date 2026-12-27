@@ -1,7 +1,8 @@
 // 宽范围的线性 DNG：浮点、3 通道、LinearRaw。
 // 写（Writer）：半精度、256 × 256 的块、deflate 加浮点预测器；IFD0 是一张不压缩的 8 位预览，主图在 SubIFD。
-// 读（probe、Reader）：只认像素怎么放（块的位置、压缩、预测器、位数、黑白电平）；
-// 颜色矩阵、白平衡、拍摄信息由解码库从同一个文件里认
+// 读（probe、scan）：只认像素怎么放（块的位置、压缩、预测器、位数、黑白电平……）；
+// 颜色矩阵、白平衡、拍摄信息由解码库从同一个文件里认。
+// 用 JPEG XL 压缩的，整数的 LinearRaw 也认
 #ifndef E4PIX_WIDE_DNG_H
 #define E4PIX_WIDE_DNG_H
 
@@ -108,13 +109,23 @@ namespace e4pix
             uint64_t size_ = 0;
         };
 
+        // 一个多项式：y = Σ coefficient[k] · x^k，x、y 都是线性值，负数都当 0
+        struct Curve
+        {
+            // 用在 [first, end) 这几个通道上
+            int first = 0, end = 3;
+            int degree = 1;
+            double coefficient[9] = {0, 1};
+        };
+
         // 主图怎么放
         struct Layout
         {
             int width = 0, height = 0;
-            // 每个样本几位：16、24、32
+            // 浮点的，每个样本 16、24、32 位；不是的话是 8–16 位的整数（只有 JPEG XL 的）
+            bool floating = true;
             int bits = 16;
-            // 1 不压缩，8 deflate；别的读不了（probe 回 unsupported 时这里是文件里写的那个）
+            // 1 不压缩，8 deflate，52546 JPEG XL；别的读不了（probe 回 unsupported 时这里是文件里写的那个）
             int compression = 1;
             // 1、3、34894、34895
             int predictor = 1;
@@ -123,9 +134,12 @@ namespace e4pix
             bool tiled = false;
             int block_width = 0, block_height = 0;
             std::vector<uint64_t> offsets, counts;
-            // 读出来的值 = (存的 − black) ÷ (white − black)
+            // 整数的先查这张表（超出去的按最后一个），空的就不查
+            std::vector<uint16_t> table;
+            // 读出来的值 = (存的 − black) ÷ (white − black)，再依次过这几个多项式
             float black[3] = {0, 0, 0};
             float white[3] = {1, 1, 1};
+            std::vector<Curve> curves;
 
             size_t blocks() const { return offsets.size(); }
         };
@@ -141,7 +155,7 @@ namespace e4pix
             Reader(const Reader &) = delete;
             Reader &operator=(const Reader &) = delete;
 
-            // 解第 index 块。它在画面里的部分是 [x, x + w) × [y, y + h)，rgb 指向 w × h × 3 个 float（行优先，
+            // 解第 index 块（JPEG XL 的不行，用 scan）。它在画面里的部分是 [x, x + w) × [y, y + h)，rgb 指向 w × h × 3 个 float（行优先，
             // 有限、不小于 0），到下一次调用之前有效
             Status block(const Bytes &file, const Layout &layout, size_t index, int &x, int &y, int &w, int &h,
                          const float *&rgb);
@@ -155,6 +169,11 @@ namespace e4pix
         // 一块一块读完整张。on_block 回 false 就停（回 cancelled）
         Status read(const Bytes &file, const Layout &layout,
                     const std::function<bool(int x, int y, int w, int h, const float *rgb)> &on_block);
+
+        // 几个线程一起读完整张。on_row 拿到第 y 行从 x 起的 n 个像素（有限、不小于 0），在几个线程上同时调、次序不定；
+        // 每个像素只来一次，值和 threads 无关。cancelled 回 true 就停
+        Status scan(const Bytes &file, const Layout &layout, int threads, const std::function<bool()> &cancelled,
+                    const std::function<void(int x, int y, int n, const float *rgb)> &on_row);
 
         // float → 半精度（最近、平手取偶；负数、NaN 是 0；太大的是最大的有限数）和反过来
         uint16_t to_half(float value);
