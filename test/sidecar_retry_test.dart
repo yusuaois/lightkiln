@@ -227,6 +227,13 @@ void main() {
       }
     }
 
+    /// 等写入全部完成。写入是假时钟里的计时器开始的，它后面的步骤要 `pump` 才走：只在 `runAsync` 里等，等不到
+    Future<void> settled(WidgetTester tester) async {
+      var done = false;
+      unawaited(sync().settle().then((_) => done = true));
+      await until(tester, () => done, '都写完');
+    }
+
     Future<List<String>> import(WidgetTester tester, List<String> names) async {
       final paths = [for (final name in names) p.join(dir.path, name)];
       await tester.runAsync(() async {
@@ -282,7 +289,7 @@ void main() {
       unblock(path);
       await tester.pump(const Duration(seconds: 60));
       await until(tester, () => diskExposure(path) == 0.6, '自己写上');
-      await step(tester);
+      await settled(tester);
       expect(sync().debugRetryScheduled, isFalse);
 
       File(SidecarService.sidecarPath(path)).deleteSync();

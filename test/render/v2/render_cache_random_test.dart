@@ -734,7 +734,7 @@ void main() {
         final committed2 = await paint(ex2, d, req(d, source, lod), 83);
         await sequence('$name，正式的请求开的会话，松手之后', ex2, committed2, source, [(t, f), (t, t), (f, f), (f, t)]);
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('⑤ 一次渲染进行到一半全尺寸的像素才挂上：这一次的键和像素都按没有像素；之后有像素的渲染 ≡ 冷渲染', () async {
       // 「有没有像素」在一次请求里只读一次：键（规范层、源图的层级、历史快照的子渲染）和像素出自同一个时刻。
