@@ -489,6 +489,27 @@ void main() {
       expect(chip('上一笔'), findsOneWidget);
     });
 
+    testWidgets('窗口矮：在照片上选中一笔，面板滚到它的设置；本来就看得见时不动', (tester) async {
+      final h = await open(tester, size: const Size(1400, 560));
+      Rect panel() => tester.getRect(find.byType(LocalPanel));
+      ScrollPosition scroll() => tester
+          .state<ScrollableState>(find.descendant(of: find.byType(LocalPanel), matching: find.byType(Scrollable)).first)
+          .position;
+      n(h).select(_brush, _s2);
+      await h.settle();
+      expect(scroll().pixels, greaterThan(0));
+      for (final label in ['大小', '流量']) {
+        final r = tester.getRect(row(label));
+        expect(r.top >= panel().top - 0.5 && r.bottom <= panel().bottom + 0.5, isTrue, reason: '$label $r ${panel()}');
+      }
+
+      final at = scroll().pixels;
+      n(h).select(_brush, _s1);
+      await h.settle();
+      expect(scroll().pixels, at);
+      await h.finish();
+    });
+
     testWidgets('擦除的一笔字不同', (tester) async {
       final h = await open(
         tester,

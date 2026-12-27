@@ -93,13 +93,32 @@ class _StrokePickRow extends ConsumerWidget {
   }
 }
 
-/// 选中的一笔的设置：删除、完成，大小、硬度、流量。它现在的数自己从文档里看；出了滑块范围的只在显示时收住
-class _SelectedStrokeControls extends ConsumerWidget {
+/// 选中的一笔的设置：删除、完成，大小、硬度、流量。它现在的数自己从文档里看；出了滑块范围的只在显示时收住。
+/// 刚选中时面板滚到整块看得见的地方，本来就看得见时不动
+class _SelectedStrokeControls extends ConsumerStatefulWidget {
   final SelectedStroke selected;
   const _SelectedStrokeControls({super.key, required this.selected});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SelectedStrokeControls> createState() => _SelectedStrokeControlsState();
+}
+
+class _SelectedStrokeControlsState extends ConsumerState<_SelectedStrokeControls> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.findRenderObject()?.showOnScreen(
+        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
     final (:local, :component, :id, radius: _) = selected;
     final now = ref.watch(
       documentProvider.select((s) {
