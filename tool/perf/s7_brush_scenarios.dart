@@ -2099,6 +2099,7 @@ Future<void> _longGroup(
 /// （`LiveSession.debugNoAssemble`，画面不对）；`lf` 基层用 `FilterQuality.low` 显示（没有 mipmap，画面不同）；`nx` 蒙版提示
 /// 每帧都更新（隔帧之前的做法，`ViewportRenderNotifier.maskEveryOtherFrame` = false）。[mask]：蒙版提示开 / 关
 Future<Map<String, Object?>> s7FitVariant(bool mask, String variant) async {
+  final maskBefore = c.read(maskOverlayVisibleProvider);
   c.read(maskOverlayVisibleProvider.notifier).set(mask);
   LiveSession.debugNoAssemble = variant == 'na';
   ViewportBaseLayer.debugFilterQuality = variant == 'lf' ? FilterQuality.low : null;
@@ -2110,6 +2111,7 @@ Future<Map<String, Object?>> s7FitVariant(bool mask, String variant) async {
     LiveSession.debugNoAssemble = false;
     ViewportBaseLayer.debugFilterQuality = null;
     ViewportRenderNotifier.maskEveryOtherFrame = true;
+    c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
     await frames(3);
   }
 }
@@ -3041,6 +3043,7 @@ Future<Map<String, Object?>> s7CoarseFirstStep() => scenario('s7_coarse_first_st
 Future<Map<String, Object?>> s7MaskShot(String name) => scenario('s7_maskshot_$name', () async {
   final arm = await _armTool(S7Tool.local);
   if (arm == null) return {'error': 'no brush local'};
+  final maskBefore = c.read(maskOverlayVisibleProvider);
   c.read(maskOverlayVisibleProvider.notifier).set(true);
   await waitFor(() => _maskParts(_overlayPaint(retouch: false)) != null, timeoutMs: 20000);
   await waitFor(_hiResReady, timeoutMs: 60000);
@@ -3054,6 +3057,7 @@ Future<Map<String, Object?>> s7MaskShot(String name) => scenario('s7_maskshot_$n
     file = '$_work/maskshot_$name.png';
     File(file).writeAsBytesSync(png);
   }
+  c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
   _disarmTool(arm.toolBefore);
   await sleep(500);
   return {'shot': file, 'w': shot?.w, 'h': shot?.h, 'maskParts': _maskParts(arm.paint)?.length};
@@ -4163,9 +4167,10 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
     tc.value = Matrix4.identity();
   }
   await sleep(900);
-  c.read(maskOverlayVisibleProvider.notifier).set(true);
   final arm = await _armTool(tool);
   if (arm == null) return {'error': 'overlay not found'};
+  final maskBefore = c.read(maskOverlayVisibleProvider);
+  c.read(maskOverlayVisibleProvider.notifier).set(true);
   final paint = arm.paint, area = arm.area, local = arm.local;
   const n = 120;
   Offset pos(int i) {
@@ -4218,6 +4223,7 @@ Future<Map<String, Object?>> _diffCase(String geom, S7Tool tool, bool oneToOne, 
   await sleep(500);
   await frames(2);
   final sFin = await _grab(clip);
+  c.read(maskOverlayVisibleProvider.notifier).set(maskBefore);
   _disarmTool(arm.toolBefore);
   final h0 = s0, hh = sHint, hf = sFin;
   if (h0 == null || hh == null || hf == null || hh.w != h0.w || hf.w != h0.w || hh.h != h0.h || hf.h != h0.h) {
