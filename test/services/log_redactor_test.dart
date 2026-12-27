@@ -66,6 +66,7 @@ void main() {
     const key = 'my-very-own.key';
     for (final (what, input, expected) in [
       ('a stored one, verbatim', 'bad key $key!', 'bad key <key>!'),
+      ('organization', 'Rate limit reached in organization org-Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8 on', 'Rate limit reached in organization org-<key> on'),
       ('OpenAI style', 'Incorrect API key provided: sk-proj-ab12****wxyz. You can', 'Incorrect API key provided: <key> You can'),
       ('Google', 'key AIzaSyA1234567890abcdef is invalid', 'key <key> is invalid'),
       ('Bearer', 'Authorization: Bearer abc.def', 'Authorization: <key>'),
@@ -178,7 +179,9 @@ void main() {
         '[RawMerge] $name: Nikon Z 6_2, mosaic, 6064x4040, 0.0333 s, ISO 100, f/5.6':
             'Nikon Z 6_2, mosaic, 6064x4040, 0.0333 s, ISO 100, f/5.6',
         '[SourceProbe] $path: ${os(path)}': 'errno = 2',
-        '[AI] skip JPG in rawPriority mode: $path': 'rawPriority',
+        '[AI] rendering $name for a request': 'for a request',
+        '[AI] skip $name: only its RAW file gets a suggestion': 'only its RAW file gets a suggestion',
+        '[AI] give up $name: not decoded after 8 s': 'not decoded after 8 s',
         '[Export] $name started: jpeg 95, watermark, exposure 0.50, lutNameA, curves, 812 MB used, 3105 MB free':
             'started: jpeg 95, watermark, exposure 0.50, lutNameA, curves, 812 MB used, 3105 MB free',
         '[Export] $name still in super-resolution after 30.0 s, 12%, 812 MB used': 'in super-resolution after 30.0 s, 12%, 812 MB used',
@@ -225,7 +228,9 @@ void main() {
 
   test('with nothing to remove not a character changes', () {
     for (final line in [
-      '[AI] Requesting suggestion: provider=Anthropic, model=claude-haiku-4-5-20251001, image=212KB',
+      '[AI] request started: anthropic, claude-haiku-4-5-20251001, photo of 0.2 MB, 812 MB used, 3105 MB free',
+      '[AI] request failed in answer, HTTP 429, application/json; charset=utf-8, 312 B, stop_reason: null after 0.4 s '
+          '(answer 412 ms): Number of requests has exceeded your rate limit',
       '[SrService] upscaleFull: 6000x4000 → 12000x8000',
       '[SrService:isolate] 12/96 (13%)',
       '[Warmup] develop (3/12)',

@@ -388,7 +388,7 @@ void main() {
       ('[Sidecar] cannot write a.jpg: Access denied', 'error'),
       ('[RawMerge] Could not delete a.dng', 'error'),
       ('[RawBridge] decoded a.nef: damaged data (3)', 'error'),
-      ('[AI] skip: activeFile changed', 'warning'),
+      ('[AI] skip "a.nef": another photo is open', 'warning'),
       ('[Photo] open a.nef', 'info'),
     ]) {
       expect(DebugLogService.parseTagAndLevel(message).$2, level, reason: message);

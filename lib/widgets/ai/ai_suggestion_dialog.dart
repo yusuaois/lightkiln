@@ -9,6 +9,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/theme/app_typography.dart';
 import '../../services/ai/ai_color_service.dart';
+import '../../services/debug/error_log.dart';
 import '../app/text_dialog.dart';
 import '../develop/sections/shared.dart';
 
@@ -85,7 +86,8 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
       );
 
       if (mounted) setState(() => _suggestion = result);
-    } catch (e) {
+    } catch (e, stack) {
+      if (e is! AIException) debugPrint('[AI] cannot prepare the photo: ${describeError(e, stack)}');
       if (mounted) setState(() => _error = e.toString());
     } finally {
       _cleanup();

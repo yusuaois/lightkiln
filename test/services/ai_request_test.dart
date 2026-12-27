@@ -13,6 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/log_lines.dart';
 import '../helpers/translations.dart';
 
 void main() {
@@ -190,6 +191,84 @@ void main() {
         reason: endpoint,
       );
     }
+  });
+
+  group('the log', () {
+    loadTranslations('zh-CN');
+
+    /// The lines of a request to OpenAI, without the time and memory.
+    Future<List<String>> log(FutureOr<http.Response> Function() answer, {Future<void>? abort, String key = 'k'}) async {
+      SharedPreferences.setMockInitialValues({'ai_provider': 'openai', 'ai_key_openai': key, 'ai_model_openai': 'm-1'});
+      final lines = await logLines(
+        () => http.runWithClient(
+          () => AIColorService.suggest(
+            imageBytes: Uint8List(212000),
+            currentParams: AdjustmentParams.neutral,
+            userIntent: 'like the wedding of Bob',
+            abort: abort,
+          ).then<void>((_) {}, onError: (_) {}),
+          () => MockClient((_) async => answer()),
+        ),
+      );
+      return [
+        for (final line in lines)
+          line.replaceAll(RegExp(r', \d+ MB used|, \d+ MB free| (in|after) \d\.\d s|\d+ ms'), ''),
+      ];
+    }
+
+    const started = '[AI] request started: openai, m-1, photo of 0.2 MB';
+    http.Response completion(String text, {String reason = 'stop'}) => http.Response(
+      jsonEncode({
+        'choices': [
+          {
+            'message': {'content': text},
+            'finish_reason': reason,
+          },
+        ],
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+
+    test('says which values came back', () async {
+      const text = '{"mood": "calm", "adjustments": {"exposure": 0.5, "tint": 3}, "hsl": {"red": {"h": 5}}}';
+      expect(await log(() => completion(text)), [started, '[AI] request done (answer ), exposure, tint, hsl']);
+    });
+
+    test('gives the reason of a failure in English, without a word of the wish or the answer', () async {
+      expect(await log(() => throw http.ClientException('No route to host')), [
+        started,
+        '[AI] request failed in answer (answer ): ClientException: No route to host',
+      ]);
+      expect(await log(() => http.Response('{"error": {"message": "The model `m-1` does not exist"}}', 404)), [
+        started,
+        '[AI] request failed in answer, HTTP 404, 56 B (answer ): The model `m-1` does not exist',
+      ]);
+      expect(await log(() => http.Response('<html>', 502, headers: {'content-type': 'text/html'})), [
+        started,
+        '[AI] request failed in answer, HTTP 502, text/html, 6 B (answer ): the answer is no JSON',
+      ]);
+      expect(await log(() => completion('A bride on the beach', reason: 'length')), [
+        started,
+        '[AI] request failed in answer, HTTP 200, application/json, 85 B, finish_reason: length (answer ): '
+            'no adjustments in the 20 characters of the answer',
+      ]);
+      expect(await log(() => http.Response(jsonEncode({'error': {'message': 'x' * 5000}}), 400)), [
+        started,
+        endsWith(': ${'x' * 300}'),
+      ]);
+      expect(await log(() => completion(answer), key: ''), ['[AI] no request: openai has no key']);
+    });
+
+    test('tells a request that was cancelled from a failed one', () async {
+      final close = Completer<void>();
+      final lines = await log(() async {
+        close.complete();
+        await pumpEventQueue();
+        throw http.RequestAbortedException();
+      }, abort: close.future);
+      expect(lines, [started, '[AI] request cancelled in answer (answer )']);
+    });
   });
 
   testWidgets('a provider that sends nothing back: after two minutes the message says that it cannot be reached', (tester) async {

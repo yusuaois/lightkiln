@@ -11,6 +11,8 @@ import '../core/document/document.dart';
 import '../services/ai/ai_color_service.dart';
 import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
+import '../services/debug/error_log.dart';
+import '../services/debug/file_facts.dart';
 import '../utils/debouncer.dart';
 import 'providers.dart';
 
@@ -81,7 +83,7 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     final mode = ref.read(importModeProvider);
 
     if (mode == ImportMode.rawPriority && !isRaw) {
-      debugPrint('[AI] skip JPG in rawPriority mode: $shotPath');
+      debugPrint('[AI] skip ${logName(shotPath)}: only its RAW file gets a suggestion');
       return;
     }
 
@@ -95,7 +97,7 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     if (!state.enabled || state.inProgress) return;
 
     if (ref.read(activeFilePathProvider) != triggerPath) {
-      debugPrint('[AI] skip: activeFile changed');
+      debugPrint('[AI] skip ${logName(triggerPath)}: another photo is open');
       _retryCount = 0;
       return;
     }
@@ -105,7 +107,7 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
         imageState.isPreliminary ||
         imageState.path != triggerPath) {
       if (_retryCount >= _maxRetries) {
-        debugPrint('[AI] give up after $_maxRetries retries (image not ready)');
+        debugPrint('[AI] give up ${logName(triggerPath)}: not decoded after 8 s');
         _retryCount = 0;
         return;
       }
@@ -129,6 +131,7 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     final maxEdge = await AISettings.getMaxEdge();
     final shaders = ref.read(shaderRegistryProvider).value, image = ref.read(imageNotifierProvider).value;
     if (shaders == null || image == null || image.path != path) throw AIException(tr('photoChangedNotApplied'));
+    debugPrint('[AI] rendering ${logName(path)} for a request');
     return AIInputRenderer.renderToTempFile(shaders, sourceImage: image.uiImage, params: doc, maxEdge: maxEdge);
   }
 
@@ -176,8 +179,8 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
         pendingSuggestion: result,
         pendingShotPath: shotPath,
       );
-    } catch (e) {
-      debugPrint('[AI] Auto-AI failed: $e');
+    } catch (e, stack) {
+      if (e is! AIException) debugPrint('[AI] cannot prepare the photo: ${describeError(e, stack)}');
     } finally {
       current.close();
       _abort = null;

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
@@ -9,12 +11,18 @@ import '../../core/models/adjustment_params.dart';
 import '../../core/models/local_adjustment.dart';
 import '../../core/models/hsl_bands.dart';
 import '../../core/registry/local_params.dart';
+import '../debug/error_log.dart';
+import '../debug/file_facts.dart';
+import '../debug/task_log.dart';
 import 'ai_providers.dart';
 import 'ai_settings.dart';
 
 class AIException implements Exception {
   final String message;
-  AIException(this.message);
+
+  /// The reason for the log, in English. Never contains the answer, which describes the photo.
+  final String? cause;
+  AIException(this.message, [this.cause]);
   @override
   String toString() => message;
 }
@@ -186,6 +194,7 @@ class AIColorService {
     final preset = AIProviderPreset.byId(presetId);
     final apiKey = await AISettings.getApiKey(presetId);
     if (apiKey == null || apiKey.isEmpty) {
+      debugPrint('[AI] no request: ${preset.id} has no key');
       throw AIException(
         tr("aiColorSuggestionLackApiKey", args: [preset.displayName]),
       );
@@ -193,31 +202,40 @@ class AIColorService {
     final model = await AISettings.getModel(presetId);
     final endpoint = Uri.tryParse(await AISettings.getEndpoint(presetId));
     if (endpoint == null || endpoint.host.isEmpty) {
+      debugPrint('[AI] no request: the address of ${preset.id} has no host');
       throw AIException(
         tr("aiColorSuggestionLackEndPoint", args: [preset.displayName]),
       );
     }
 
-    debugPrint(
-      '[AI] Requesting suggestion: '
-      'provider=${preset.displayName}, model=$model, '
-      'image=${(imageBytes.length / 1024).round()}KB',
-    );
+    final log = TaskLog('[AI] request', '${preset.id}, $model, photo of ${bytesForLog(imageBytes.length)}');
+    var aborted = false;
+    unawaited(abort?.then((_) => aborted = true));
+    try {
+      final base64Image = base64Encode(imageBytes);
+      final prompt = _buildPrompt(currentParams, userIntent, languageCode);
 
-    final base64Image = base64Encode(imageBytes);
-    final prompt = _buildPrompt(currentParams, userIntent, languageCode);
+      final text = await (preset.protocol == AIProtocol.anthropic ? _callAnthropic : _callOpenAI)(
+        endpoint,
+        apiKey,
+        {'model': model, ...preset.requestOptions},
+        prompt,
+        base64Image,
+        mediaType,
+        abort,
+        log,
+      );
 
-    final text = await (preset.protocol == AIProtocol.anthropic ? _callAnthropic : _callOpenAI)(
-      endpoint,
-      apiKey,
-      {'model': model, ...preset.requestOptions},
-      prompt,
-      base64Image,
-      mediaType,
-      abort,
-    );
-
-    return _parseResponse(text);
+      final suggestion = _parseResponse(text);
+      final changes = suggestion.changedFields;
+      log
+        ..detail = changes.isEmpty ? 'no changes' : changes.join(', ')
+        ..done();
+      return suggestion;
+    } catch (e, stack) {
+      aborted ? log.cancelled() : log.failed(e is AIException ? e.cause ?? e : e, stack);
+      rethrow;
+    }
   }
 
   /// Posts [body] and returns the answer, a JSON object.
@@ -226,7 +244,9 @@ class AIColorService {
     Map<String, String> headers,
     Map<String, Object> body,
     Future<void>? abort,
+    TaskLog log,
   ) async {
+    log.stage('answer');
     final http.Response res;
     try {
       final request = http.AbortableRequest('POST', endpoint, abortTrigger: abort)
@@ -235,15 +255,19 @@ class AIColorService {
       final client = http.Client();
       final answer = client.send(request).then(http.Response.fromStream).whenComplete(client.close);
       res = await answer.timeout(_timeout);
-    } catch (e) {
-      debugPrint('[AI] No answer: $e');
-      throw AIException(tr("aiColorSuggestionNoConnection", args: [endpoint.host]));
+    } catch (e, stack) {
+      throw AIException(tr("aiColorSuggestionNoConnection", args: [endpoint.host]), describeError(e, stack));
     }
+    log.detail = [
+      'HTTP ${res.statusCode}',
+      ?res.headers['content-type'],
+      bytesForLog(res.bodyBytes.length),
+    ].join(', ');
     Map<dynamic, dynamic>? json;
     try {
       json = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
-    } catch (e) {
-      debugPrint('[AI] Unreadable answer: $e');
+    } catch (_) {
+      // Not from the provider, or cut off.
     }
     // A provider that passes requests on may report a failure with status 200.
     if (res.statusCode == 200 && json != null && json['error'] == null) return json;
@@ -251,8 +275,9 @@ class AIColorService {
       {'error': {'message': final Object message}} => '$message',
       _ => 'HTTP ${res.statusCode}',
     };
-    debugPrint('[AI] Request failed: $msg');
-    throw AIException(tr("aiColorSuggestionApiKeyError", args: [msg]));
+    // Some servers repeat the whole request in the message.
+    final cause = json == null ? 'the answer is no JSON' : msg.substring(0, min(msg.length, 300));
+    throw AIException(tr("aiColorSuggestionApiKeyError", args: [msg]), cause);
   }
 
   // ============================================================
@@ -266,6 +291,7 @@ class AIColorService {
     String base64Image,
     String mediaType,
     Future<void>? abort,
+    TaskLog log,
   ) async {
     final json = await _post(
       endpoint,
@@ -290,13 +316,15 @@ class AIColorService {
         ],
       },
       abort,
+      log,
     );
+    log.detail = '${log.detail}, stop_reason: ${json['stop_reason']}';
     if (json case {'content': final List<dynamic> blocks}) {
       for (final block in blocks) {
         if (block case {'type': 'text', 'text': final String text}) return text;
       }
     }
-    throw AIException(tr("aiColorSuggestionLackTextBlock"));
+    throw AIException(tr("aiColorSuggestionLackTextBlock"), 'the answer has no text');
   }
 
   // ============================================================
@@ -310,6 +338,7 @@ class AIColorService {
     String base64Image,
     String mediaType,
     Future<void>? abort,
+    TaskLog log,
   ) async {
     final json = await _post(
       endpoint,
@@ -330,11 +359,15 @@ class AIColorService {
         ],
       },
       abort,
+      log,
     );
     final choices = json['choices'];
-    if (choices is! List || choices.isEmpty) throw AIException(tr("aiColorSuggestionLackChoices"));
+    if (choices is! List || choices.isEmpty) {
+      throw AIException(tr("aiColorSuggestionLackChoices"), 'the answer has no choices');
+    }
+    if (choices.first case {'finish_reason': final reason}) log.detail = '${log.detail}, finish_reason: $reason';
     if (choices.first case {'message': {'content': final String content}} when content.isNotEmpty) return content;
-    throw AIException(tr("aiColorSuggestionLackContent"));
+    throw AIException(tr("aiColorSuggestionLackContent"), 'the answer has no text');
   }
 
   // ============================================================
@@ -359,7 +392,10 @@ class AIColorService {
         ],
       );
     }
-    throw AIException(tr("aiColorSuggestionUndecodedResponse", args: [text]));
+    throw AIException(
+      tr("aiColorSuggestionUndecodedResponse", args: [text]),
+      'no adjustments in the ${text.length} characters of the answer',
+    );
   }
 
   /// The target values of the global parameters. A temperature that is off the slider is left out:
