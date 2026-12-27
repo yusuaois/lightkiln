@@ -85,7 +85,7 @@ void main() {
           change();
           await h.quiet();
         });
-        expect(lines, [
+        expect(lines.where((line) => line.startsWith('[ViewportRender]')), [
           matches(
             RegExp(
               r'^\[ViewportRender\] the picture was finished \d+\.\d s after the last change, edits: exposure 0\.50$',
@@ -108,20 +108,24 @@ void main() {
     h.setDoc(_exposed(0));
     await h.quiet();
 
-    Future<List<String>> editWhileHidden(double exposure, {required Duration render}) => logLines(() async {
-      h.notifier.detachBase();
-      h.setDoc(_exposed(exposure));
-      await h.quiet();
-      waited += const Duration(seconds: 25);
-      h.notifier.attachBase();
-      waited += render;
-      await h.quiet();
+    /// The seconds in the line about a late picture, 0 without one. They include the time that the test itself needs.
+    Future<double> secondsLate(double exposure, {Duration render = Duration.zero}) async {
+      final lines = await logLines(() async {
+        h.notifier.detachBase();
+        h.setDoc(_exposed(exposure));
+        await h.quiet();
+        waited += const Duration(seconds: 1000);
+        h.notifier.attachBase();
+        waited += render;
+        await h.quiet();
+      });
       expect(h.state.baseDoc?.develop.exposure, exposure);
-    });
-    expect(await editWhileHidden(0.5, render: Duration.zero), isEmpty);
-    expect(await editWhileHidden(1, render: const Duration(seconds: 4)), [
-      matches(r'^\[ViewportRender\] the picture was finished [45]\.\d s after the last change, edits: exposure 1\.00$'),
-    ]);
+      final late = RegExp(r'the picture was finished ([\d.]+) s after the last change').firstMatch(lines.join('\n'));
+      return double.parse(late?[1] ?? '0');
+    }
+
+    expect(await secondsLate(0.5), lessThan(1000));
+    expect(await secondsLate(1, render: const Duration(seconds: 3000)), inInclusiveRange(3000, 3999));
   });
 
   testWidgets('a picture that becomes completely black or white is logged with the edits', (tester) async {

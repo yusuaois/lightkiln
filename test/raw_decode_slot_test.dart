@@ -185,7 +185,7 @@ void main() {
         await until(() => st()?.path == raw(name) || name == 'bad' && c.read(imageNotifierProvider).hasError, name);
       }
     });
-    expect(lines, [
+    expect(lines.where((line) => line.startsWith('[Photo]')), [
       '[Photo] open "a.ARW"',
       matches(r'^\[Photo\] "a.ARW" is shown after \d+ ms, \d+ MB used'),
       '[Photo] open "bad.ARW"',

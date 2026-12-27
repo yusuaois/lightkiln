@@ -261,11 +261,18 @@ void main() {
   });
 
   test('the log tells which photos came in and why others were left out', () async {
-    Future<List<String>> arriving(List<String> names) => logLines(() async {
-      for (final name in names) {
-        await shots().onNewShot(File(photo(name)));
-      }
-    });
+    Future<List<String>> arriving(List<String> names) async {
+      final lines = await logLines(() async {
+        for (final name in names) {
+          await shots().onNewShot(File(photo(name)));
+        }
+      });
+      return [
+        for (final line in lines)
+          if (line.startsWith('[Tether]')) line,
+      ];
+    }
+
     await build(mode: ImportMode.rawPriority);
     expect(await arriving(['a.nef', 'a.jpg', 'notes.txt']), [
       startsWith('[Tether] new photo "a.nef"'),

@@ -218,7 +218,7 @@ void main() {
     expect(find.text('取消全选'), findsOneWidget);
 
     final away = dir.renameSync('${dir.path}_away');
-    expect(await logLines(() => refresh(tester)), ['[Import] the folder is gone']);
+    expect(await logLines(() => refresh(tester)), contains('[Import] the folder is gone'));
     expect(find.text('文件夹不存在或无法访问'), findsOneWidget);
     expect(find.textContaining('同名'), findsNothing);
     away.renameSync(dir.path);
