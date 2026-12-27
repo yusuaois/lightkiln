@@ -11,7 +11,13 @@ import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
 import '../../utils/signed_text.dart';
 
+/// Frame, handles and rotation knob of the crop editor. Fills the preview area, with the photo of
+/// [imageDisplaySize] in the middle, so that a handle on the edge of the photo can be grabbed from
+/// both sides.
 class CropOverlay extends ConsumerStatefulWidget {
+  /// Room to leave around the photo for the handles, less where the preview [area] is small.
+  static double marginIn(Size area) => ((area.shortestSide - 120) / 2).clamp(0.0, 16.0);
+
   final Size imageDisplaySize;
 
   const CropOverlay({super.key, required this.imageDisplaySize});
@@ -52,7 +58,8 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
     _dragFlag.set(false);
   }
 
-  static const double _handleSize = 14;
+  /// Distance from which a side or a corner of the frame can be grabbed.
+  static const double _reach = 24;
   static const double _minSize = 0.05;
   static const double _knobRadius = 14;
   static const double _knobOffset = 36;
@@ -63,6 +70,9 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
       ViewTransform.normalized(displaySize: widget.imageDisplaySize);
 
   Rect _cropToScreen(CropParams c) => _cropRectOnDisplay(_view, c);
+
+  /// From the overlay to the photo.
+  Offset _onPhoto(Offset p) => p - (context.size! - widget.imageDisplaySize as Offset) / 2;
 
   // Position of the rotation knob, always inside the display.
   Offset _knobPosition(Rect screenRect) {
@@ -85,11 +95,13 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
       return _Handle.rotationKnob;
     }
 
-    bool near(double a, double b) => (a - b).abs() < _handleSize;
-    final nearLeft = near(pos.dx, screenRect.left);
-    final nearRight = near(pos.dx, screenRect.right);
-    final nearTop = near(pos.dy, screenRect.top);
-    final nearBottom = near(pos.dy, screenRect.bottom);
+    // [outside] is the distance from a side, negative inside the frame. The middle of a small frame
+    // still moves it.
+    bool near(double outside, double length) => outside < _reach && -outside < math.min(_reach, length / 4);
+    final nearLeft = near(screenRect.left - pos.dx, screenRect.width);
+    final nearRight = near(pos.dx - screenRect.right, screenRect.width);
+    final nearTop = near(screenRect.top - pos.dy, screenRect.height);
+    final nearBottom = near(pos.dy - screenRect.bottom, screenRect.height);
     if (nearLeft && nearTop) return _Handle.tl;
     if (nearRight && nearTop) return _Handle.tr;
     if (nearLeft && nearBottom) return _Handle.bl;
@@ -122,13 +134,15 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
       onPanUpdate: _handlePanUpdate,
       onPanEnd: _handlePanEnd,
       onPanCancel: _handlePanCancel,
-      child: CustomPaint(
-        size: widget.imageDisplaySize,
-        painter: _CropPainter(
-          crop: crop,
-          displaySize: widget.imageDisplaySize,
-          knobPosition: _knobPosition(screenRect),
-          primaryColor: Theme.of(context).colorScheme.primary,
+      child: Center(
+        child: CustomPaint(
+          size: widget.imageDisplaySize,
+          painter: _CropPainter(
+            crop: crop,
+            displaySize: widget.imageDisplaySize,
+            knobPosition: _knobPosition(screenRect),
+            primaryColor: Theme.of(context).colorScheme.primary,
+          ),
         ),
       ),
     );
@@ -137,8 +151,8 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
   void _handlePanDown(DragDownDetails d) {
     final crop = ref.read(cropDraftProvider);
     final screenRect = _cropToScreen(crop);
-    _drag = _hitTest(d.localPosition, screenRect);
-    _dragStart = d.localPosition;
+    _dragStart = _onPhoto(d.localPosition);
+    _drag = _hitTest(_dragStart, screenRect);
     _cropAtDragStart = crop;
   }
 
@@ -151,6 +165,7 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
 
   void _handlePanUpdate(DragUpdateDetails d) {
     if (_drag == _Handle.none) return;
+    final at = _onPhoto(d.localPosition);
 
     // The knob changes an angle and not a position.
     if (_drag == _Handle.rotationKnob) {
@@ -161,8 +176,8 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
         _dragStart.dx - cropCenter.dx,
       );
       final currentAngle = math.atan2(
-        d.localPosition.dy - cropCenter.dy,
-        d.localPosition.dx - cropCenter.dx,
+        at.dy - cropCenter.dy,
+        at.dx - cropCenter.dx,
       );
       final deltaDeg = (currentAngle - startAngle) * 180.0 / math.pi;
       final newStraighten = (c0.straighten + deltaDeg).clamp(-45.0, 45.0);
@@ -172,7 +187,7 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
       return;
     }
 
-    final delta = _view.displayToOutput(d.localPosition - _dragStart);
+    final delta = _view.displayToOutput(at - _dragStart);
     final dx = delta.x, dy = delta.y;
     final c0 = _cropAtDragStart;
     if (_drag != _Handle.body && ref.read(cropAspectProvider).locked) {

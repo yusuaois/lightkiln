@@ -9,7 +9,6 @@ import 'package:e4pix/core/models/crop_ratio.dart';
 import 'package:e4pix/core/models/geometry_adapter.dart';
 import 'package:e4pix/core/models/v1_document_interop.dart';
 import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/crop_overlay.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -63,13 +62,11 @@ void main() {
     Offset by, {
     PointerDeviceKind kind = PointerDeviceKind.touch,
   }) async {
-    final view = h.tester.getRect(find.byType(CropOverlay));
+    final view = h.tester.getRect(cropPhoto);
     final c = draft(h);
-    // With a frame of the whole photo, the handles are on the edge of the picture, and the lines on
-    // the right and at the bottom are already outside.
     final at = Offset(
-      math.min((c.x + c.width * (handle.$1 + 1) / 2) * view.width, view.width - 1),
-      math.min((c.y + c.height * (handle.$2 + 1) / 2) * view.height, view.height - 1),
+      (c.x + c.width * (handle.$1 + 1) / 2) * view.width,
+      (c.y + c.height * (handle.$2 + 1) / 2) * view.height,
     );
     final g = await h.tester.startGesture(view.topLeft + at, kind: kind);
     for (var i = 0; i < 4; i++) {
@@ -103,7 +100,7 @@ void main() {
           expect(shape(now), closeTo(16 / 9, 1e-9), reason: why);
           expectAnchored(now, small, (sx, sy), why);
           // When a side is dragged, that side of the frame follows the finger.
-          final view = tester.getRect(find.byType(CropOverlay));
+          final view = tester.getRect(cropPhoto);
           if (sy == 0) expect((now.width - small.width) * view.width, closeTo(sx * by.dx, 1e-6), reason: why);
           if (sx == 0) expect((now.height - small.height) * view.height, closeTo(sy * by.dy, 1e-6), reason: why);
           expect(aspect(h), const CropAspect(CropRatio.r16x9));

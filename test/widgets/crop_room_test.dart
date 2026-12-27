@@ -5,7 +5,6 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/histogram_panel.dart';
 import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
-import 'package:e4pix/widgets/preview/crop_overlay.dart';
 import 'package:e4pix/widgets/preview/crop_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,7 +41,7 @@ void main() {
     ]) {
       await crop();
       expect(tester.getSize(panel).height, 160);
-      expect(tester.getSize(find.byType(CropOverlay)).height, greaterThan(preview));
+      expect(tester.getSize(cropPhoto).height, greaterThan(preview));
       await drag(-100);
       expect(tester.getSize(panel).height, closeTo(260, 20));
       await leave();
@@ -61,7 +60,7 @@ void main() {
         final h = await DevelopHarness.pump(tester, size: size, textScale: textScale);
         await tester.tap(find.byTooltip('裁剪'));
         await h.settle();
-        expect(tester.getSize(find.byType(CropOverlay)).width, greaterThanOrEqualTo(size.width / 2));
+        expect(tester.getSize(cropPhoto).width, greaterThanOrEqualTo(size.width / 2));
         final histogram = tester.getRect(find.byType(LiveHistogramPanel));
         expect(histogram.overlaps(tester.getRect(find.byType(CropPanel))), isFalse);
         for (final (label, ratio) in [('原始', CropRatio.original), ('自由', CropRatio.free)]) {

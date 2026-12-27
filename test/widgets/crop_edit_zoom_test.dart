@@ -4,7 +4,6 @@ import 'dart:math' as math;
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/state/providers.dart';
-import 'package:e4pix/widgets/preview/crop_overlay.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -16,7 +15,7 @@ void main() {
     final h = await DevelopHarness.pump(tester, source: const SourceInfo(3000, 4500));
     h.c.read(cropEditModeProvider.notifier).set(true);
     await h.settle();
-    final crop = tester.getRect(find.byType(CropOverlay));
+    final crop = tester.getRect(cropPhoto);
     final at = Offset(crop.left - 40, crop.center.dy);
     expect(h.rect.contains(at), isTrue, reason: 'black bar on the left of the photo');
 

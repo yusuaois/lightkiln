@@ -21,7 +21,11 @@ import 'package:e4pix/render/thumbnail_renderer.dart';
 import 'package:e4pix/screens/develop_screen.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/preview/crop_overlay.dart';
 import 'package:e4pix/widgets/preview/preview_area.dart';
+
+/// The photo in the crop editor. [CropOverlay] itself fills the preview area.
+final cropPhoto = find.descendant(of: find.byType(CropOverlay), matching: find.byType(CustomPaint));
 
 class _Image extends ImageNotifier {
   _Image(this.first);

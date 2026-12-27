@@ -40,7 +40,6 @@ import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
 import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
 import 'package:e4pix/widgets/export/export_dialog.dart';
 import 'package:e4pix/widgets/export/export_queue_panel.dart';
-import 'package:e4pix/widgets/preview/crop_overlay.dart';
 import 'package:e4pix/widgets/preview/preview_area.dart';
 
 import '../helpers/develop_harness.dart';
@@ -471,7 +470,7 @@ void main() {
 
         c.read(cropEditModeProvider.notifier).set(true);
         // While cropping, the photo itself is measured, which is 3:2 landscape.
-        await b.page('crop', develop, picture: (find.byType(CropOverlay), 0.1));
+        await b.page('crop', develop, picture: (cropPhoto, 0.075));
         c.read(cropEditModeProvider.notifier).set(false);
 
         final tether = c.read(tetherSessionNotifierProvider.notifier);
