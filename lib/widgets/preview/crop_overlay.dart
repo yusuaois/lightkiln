@@ -71,9 +71,11 @@ class _CropOverlayState extends ConsumerState<CropOverlay> {
     final margin = _knobRadius + 4; // 旋钮中心距边缘的最小距离
     final cx = (screenRect.left + screenRect.right) / 2;
     final knobY = spaceBelow >= _knobOffset + 28
-        ? (screenRect.bottom + _knobOffset).clamp(margin, dH - margin)
-        : (screenRect.top - _knobOffset).clamp(margin, dH - margin);
-    return Offset(cx.clamp(margin, dW - margin), knobY);
+        ? screenRect.bottom + _knobOffset
+        : screenRect.top - _knobOffset;
+    // 画面比两个边距还小时放在正中
+    double inside(double v, double size) => size < 2 * margin ? size / 2 : v.clamp(margin, size - margin);
+    return Offset(inside(cx, dW), inside(knobY, dH));
   }
 
   _Handle _hitTest(Offset pos, Rect screenRect) {

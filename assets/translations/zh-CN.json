@@ -175,6 +175,7 @@
   "writingFile": "写入文件...",
   "completed": "完成",
   "origin": "原片",
+  "cropAspectFree": "自由",
   "rotate90CCW": "旋转 90° (CCW)",
   "rotate90CW": "旋转 90° (CW)",
   "flipHorizontal": "水平翻转",

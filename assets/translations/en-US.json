@@ -175,6 +175,7 @@
   "writingFile": "Writing File...",
   "completed": "Completed",
   "origin": "Original",
+  "cropAspectFree": "Free",
   "rotate90CCW": "Rotate 90° (CCW)",
   "rotate90CW": "Rotate 90° (CW)",
   "flipHorizontal": "Flip Horizontal",

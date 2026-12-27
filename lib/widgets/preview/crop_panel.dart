@@ -7,9 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/crop_params.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/neutral_slider.dart';
 import '../../state/providers.dart';
 import '../../utils/signed_text.dart';
+import '../develop/sections/shared.dart';
 
 class CropPanel extends ConsumerStatefulWidget {
   const CropPanel({super.key});
@@ -21,8 +24,8 @@ class CropPanel extends ConsumerStatefulWidget {
 class _CropPanelState extends ConsumerState<CropPanel> {
   final ScrollController _scrollController = ScrollController();
 
-  static const _aspects = <(String, double?)>[
-    ('Free', null),
+  static const _aspects = <(String?, double?)>[
+    (null, null),
     ('1:1', 1.0),
     ('3:2', 3 / 2),
     ('4:3', 4 / 3),
@@ -45,77 +48,128 @@ class _CropPanelState extends ConsumerState<CropPanel> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
-        color: AppColors.scaffoldBg.withValues(alpha: 0.8),
-        borderRadius: BorderRadius.circular(8),
+        color: AppColors.surround.withValues(alpha: 0.8),
+        borderRadius: BorderRadius.circular(AppRadii.control),
       ),
-      child: Column(
-        children: [_buildAspectRow(imgW, imgH), _buildRotationRow()],
+      child: LayoutBuilder(
+        builder: (context, c) {
+          // 同一行里剩给比例的不到 [_minChips]、剩给拉直滑块的不到 [_minSlider]，它就自己占一行
+          final splitActions = c.maxWidth - textCellWidth(context, _actionsWidth) < _minChips;
+          final besideIcons = c.maxWidth - textCellWidth(context, _degreesWidth);
+          final splitSlider = besideIcons - 4 * _minIcon < _minSlider;
+          final iconWidth = ((besideIcons - _minSlider) / 4).clamp(_minIcon, _maxIcon);
+          // 分隔线和图标只在滑块够长之后还有富余时才有
+          final roomy = besideIcons - 4 * _maxIcon >= 2 * _minSlider;
+          final chips = _buildAspectChips(imgW, imgH);
+          return Column(
+            children: [
+              if (splitActions) ...[
+                chips,
+                _buildActions(),
+              ] else
+                Row(
+                  children: [
+                    Expanded(child: chips),
+                    if (roomy) _buildDivider(22) else const SizedBox(width: AppSpacing.sm),
+                    _buildActions(),
+                  ],
+                ),
+              if (splitSlider) ...[
+                _buildRotateButtons(iconWidth),
+                _buildStraighten(),
+              ] else
+                Row(
+                  children: [
+                    _buildRotateButtons(iconWidth),
+                    if (roomy) ...[
+                      _buildDivider(16),
+                      const Icon(Icons.straighten, size: 16, color: AppColors.text3),
+                    ],
+                    Expanded(child: _buildStraighten()),
+                  ],
+                ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildAspectRow(double imgW, double imgH) {
-    return Row(
-      children: [
-        // 左：可横向滑动
-        Expanded(
-          child: SizedBox(
-            height: 30,
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(context).copyWith(
-                dragDevices: {
-                  PointerDeviceKind.mouse,
-                  PointerDeviceKind.touch,
-                  PointerDeviceKind.trackpad,
-                },
-              ),
-              child: Listener(
-                onPointerSignal: (signal) {
-                  if (signal is PointerScrollEvent) {
-                    final target =
-                        _scrollController.offset + signal.scrollDelta.dy;
-                    _scrollController.jumpTo(
-                      target.clamp(
-                        0.0,
-                        _scrollController.position.maxScrollExtent,
-                      ),
-                    );
-                  }
-                },
-                child: ListView.separated(
-                  controller: _scrollController,
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _aspects.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 4),
-                  itemBuilder: (ctx, i) {
-                    final entry = _aspects[i];
-                    return _AspectChip(
-                      label: entry.$1,
-                      targetAspect: entry.$2,
-                      imageWidth: imgW,
-                      imageHeight: imgH,
-                    );
-                  },
+  /// 三个文字按钮、度数那一格的宽（系统字号 1 倍时）
+  static const _actionsWidth = 172.0;
+  static const _degreesWidth = 42.0;
+
+  /// 旋转、翻转按钮的宽
+  static const _minIcon = 36.0;
+  static const _maxIcon = 44.0;
+
+  static const _minChips = 120.0;
+  static const _minSlider = 110.0;
+
+  Widget _buildDivider(double height) => Container(
+    width: 1,
+    height: height,
+    color: AppColors.hairline,
+    margin: const EdgeInsets.symmetric(horizontal: 12),
+  );
+
+  Widget _buildAspectChips(double imgW, double imgH) {
+    // 可横向滑动
+    return SizedBox(
+      height: 22 + MediaQuery.textScalerOf(context).scale(8),
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(
+          dragDevices: {
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.touch,
+            PointerDeviceKind.trackpad,
+          },
+        ),
+        child: Listener(
+          onPointerSignal: (signal) {
+            if (signal is PointerScrollEvent) {
+              final target =
+                  _scrollController.offset + signal.scrollDelta.dy;
+              _scrollController.jumpTo(
+                target.clamp(
+                  0.0,
+                  _scrollController.position.maxScrollExtent,
                 ),
-              ),
-            ),
+              );
+            }
+          },
+          child: ListView.separated(
+            controller: _scrollController,
+            scrollDirection: Axis.horizontal,
+            itemCount: _aspects.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 4),
+            itemBuilder: (ctx, i) {
+              final entry = _aspects[i];
+              return _AspectChip(
+                label: entry.$1 ?? tr('cropAspectFree'),
+                targetAspect: entry.$2,
+                imageWidth: imgW,
+                imageHeight: imgH,
+              );
+            },
           ),
         ),
-        const SizedBox(width: 8),
-        Container(
-          width: 1,
-          height: 22,
-          color: AppColors.lightBorder,
-          margin: const EdgeInsets.symmetric(horizontal: 4),
-        ),
-        // 右：固定按钮
+      ),
+    );
+  }
+
+  Widget _buildActions() {
+    return Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 2,
+      children: [
         _buildActionButton(
           tr("reset"),
           () =>
               ref.read(cropDraftProvider.notifier).update(CropParams.identity),
         ),
         _buildActionButton(tr("cancel"), () => cancelCrop(ref)),
-        const SizedBox(width: 4),
         FilledButton(
           onPressed: () => commitCrop(ref),
           style: FilledButton.styleFrom(
@@ -124,7 +178,7 @@ class _CropPanelState extends ConsumerState<CropPanel> {
             visualDensity: VisualDensity.compact,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          child: Text(tr("apply"), style: AppTypography.bodyLarge),
+          child: Text(tr("apply"), style: AppTypography.label),
         ),
       ],
     );
@@ -138,51 +192,44 @@ class _CropPanelState extends ConsumerState<CropPanel> {
         padding: const EdgeInsets.symmetric(horizontal: 8),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
-      child: Text(label, style: AppTypography.bodyLarge),
+      child: Text(label, style: AppTypography.label),
     );
   }
 
-  Widget _buildRotationRow() {
+  Widget _buildRotateButtons(double width) {
+    Widget button(Widget icon, String tooltip, VoidCallback onPressed) => IconButton(
+      icon: icon,
+      tooltip: tooltip,
+      onPressed: onPressed,
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints.tightFor(width: width, height: _maxIcon),
+      visualDensity: VisualDensity.compact,
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        button(const Icon(Icons.rotate_90_degrees_ccw, size: 16), tr("rotate90CCW"), () => _rotateBy(-1)),
+        button(const Icon(Icons.rotate_90_degrees_cw, size: 16), tr("rotate90CW"), () => _rotateBy(1)),
+        button(const Icon(Icons.flip, size: 16), tr("flipHorizontal"), _toggleFlipH),
+        button(
+          Transform.rotate(angle: math.pi / 2, child: const Icon(Icons.flip, size: 16)),
+          tr("flipVertical"),
+          _toggleFlipV,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStraighten() {
     final draft = ref.watch(cropDraftProvider);
     return Row(
       children: [
-        _buildRotateIconButton(
-          angle: math.pi / 2,
-          tooltip: tr("rotate90CCW"),
-          onPressed: () => _rotateBy(-1),
-        ),
-        const SizedBox(width: 2),
-        _buildRotateIconButton(
-          angle: math.pi / 2,
-          tooltip: tr("rotate90CW"),
-          onPressed: () => _rotateBy(1),
-        ),
-        const SizedBox(width: 8),
-        _buildFlipIconButton(
-          angle: math.pi,
-          tooltip: tr("flipHorizontal"),
-          onPressed: () => _toggleFlipH(),
-        ),
-        const SizedBox(width: 2),
-        _buildFlipIconButton(
-          angle: math.pi / 2,
-          tooltip: tr("flipVertical"),
-          onPressed: () => _toggleFlipV(),
-        ),
-        Container(
-          width: 1,
-          height: 16,
-          color: AppColors.faintBorder,
-          margin: const EdgeInsets.symmetric(horizontal: 12),
-        ),
-        Icon(Icons.straighten, size: 14, color: AppColors.faintText),
-        const SizedBox(width: 4),
         Expanded(
           child: SliderTheme(
             data: SliderTheme.of(context).copyWith(
-              trackHeight: 2,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+              // 从 0° 填到把手
+              trackShape: const NeutralTrackShape(neutral: 0.5, inset: 8),
+              overlayShape: const HitOverlayShape(hit: 40),
             ),
             child: Slider(
               min: -45,
@@ -195,13 +242,13 @@ class _CropPanelState extends ConsumerState<CropPanel> {
           ),
         ),
         SizedBox(
-          width: 36,
+          width: textCellWidth(context, _degreesWidth),
           child: Text(
-            '${signedText(draft.straighten, 1)}°',
+            '${signedText(draft.straighten, 1, plus: true)}°',
             textAlign: TextAlign.right,
-            style: AppTypography.labelSmall.copyWith(
-              fontFamily: 'monospace',
-              color: AppColors.mediumText,
+            maxLines: 1,
+            style: AppTypography.value.copyWith(
+              color: draft.straighten.abs() < 0.05 ? AppColors.text3 : AppColors.text,
             ),
           ),
         ),
@@ -230,42 +277,6 @@ class _CropPanelState extends ConsumerState<CropPanel> {
         .read(cropDraftProvider.notifier)
         .update(current.copyWith(flipV: !current.flipV));
   }
-
-  Widget _buildRotateIconButton({
-    required double angle,
-    required String tooltip,
-    required VoidCallback onPressed,
-  }) {
-    return IconButton(
-      icon: Transform.rotate(
-        angle: angle,
-        child: const Icon(Icons.rotate_90_degrees_ccw, size: 16),
-      ),
-      tooltip: tooltip,
-      onPressed: onPressed,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-      visualDensity: VisualDensity.compact,
-    );
-  }
-
-  Widget _buildFlipIconButton({
-    required double angle,
-    required String tooltip,
-    required VoidCallback onPressed,
-  }) {
-    return IconButton(
-      icon: Transform.rotate(
-        angle: angle,
-        child: const Icon(Icons.flip, size: 16),
-      ),
-      tooltip: tooltip,
-      onPressed: onPressed,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-      visualDensity: VisualDensity.compact,
-    );
-  }
 }
 
 class _AspectChip extends ConsumerWidget {
@@ -290,10 +301,10 @@ class _AspectChip extends ConsumerWidget {
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: AppColors.dividerLine,
+          color: AppColors.hairline,
           borderRadius: BorderRadius.circular(12),
         ),
-        child: Text(label, style: AppTypography.bodySmall),
+        child: Text(label, style: AppTypography.caption),
       ),
     );
   }
