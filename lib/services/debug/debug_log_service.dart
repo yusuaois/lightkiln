@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../persistence/atomic_file.dart';
+import '../../utils/documents_folder.dart';
 import '../app/system_info.dart';
 
 class LogEntry {
@@ -191,7 +192,7 @@ class DebugLogService {
       final prefs = await SharedPreferences.getInstance();
       _enabled = prefs.getBool(_prefKey) ?? false;
 
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await documentsFolder();
       final file = File(p.join(dir.path, 'debug_log.txt'));
       // Read the file, and shorten it if needed, before writing to it.
       try {

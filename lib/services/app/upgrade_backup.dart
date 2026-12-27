@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../utils/documents_folder.dart';
+
 /// Copies settings and presets at the first start of another version, before that version changes
 /// them.
 ///
@@ -64,10 +66,10 @@ class UpgradeBackup {
 
   static Future<Directory?> _presets() async {
     try {
-      final presets = Directory(p.join((await getApplicationDocumentsDirectory()).path, 'presets'));
+      final presets = Directory(p.join((await documentsFolder()).path, 'presets'));
       return await presets.exists() ? presets : null;
     } on MissingPlatformDirectoryException {
-      return null; // Some Linux systems have no documents folder
+      return null;
     }
   }
 }

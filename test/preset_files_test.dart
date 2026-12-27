@@ -10,12 +10,14 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
@@ -27,6 +29,7 @@ import 'package:e4pix/services/export/xmp_export.dart';
 import 'package:e4pix/services/export/xmp_import.dart';
 import 'package:e4pix/services/lens/lensfun_database.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/utils/documents_folder.dart';
 import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
 
 import 'helpers/damage.dart';
@@ -163,6 +166,35 @@ void main() {
           p.basenameWithoutExtension(key): await rootBundle.loadString(key, cache: false),
     };
   }
+
+  test('Linux without a documents folder: the presets are in the data folder of the app', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      pathProvider,
+      (call) async => call.method == 'getApplicationDocumentsDirectory' ? null : docs.path,
+    );
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      final (notifier, container) = await launch('A');
+      expect(await notifier.saveCurrentAs('My Look'), PresetNameResult.ok);
+      expect(names(), containsAll(['My Look', 'Vintage Warm']));
+      expect(listed(container), names());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  test('Windows without its documents folder: an error instead of presets in another folder', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      pathProvider,
+      (call) async => call.method == 'getApplicationDocumentsDirectory' ? null : docs.path,
+    );
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await expectLater(documentsFolder(), throwsA(isA<MissingPlatformDirectoryException>()));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   group('update', () {
     test('saved, edited and renamed presets stay, and deleted ones and old names do not come back', () async {

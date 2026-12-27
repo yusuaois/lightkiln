@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../persistence/new_file.dart';
+import '../../utils/documents_folder.dart';
 import '../debug/debug_log_service.dart';
 import 'exit_reasons.dart';
 import 'feedback_report.dart';
@@ -59,7 +60,7 @@ Future<String> _saveToDownloads(String name, String text) async {
   } catch (e) {
     debugPrint('[Feedback] Cannot save to Downloads: $e');
   }
-  return into(await getApplicationDocumentsDirectory());
+  return into(await documentsFolder());
 }
 
 /// Shows the file in the system's file manager. A failure does not matter: the page tells where it

@@ -13,6 +13,8 @@ folders. This page describes those files and the rules for reading and writing t
 | Lens database | `lensfun/` in the support folder of the app |
 | Settings | See [Settings](#settings) |
 
+A Linux desktop may have no documents folder. Presets and watermark pictures are in the support folder then.
+
 The code for edit files is in [lib/persistence](../lib/persistence). Export, tethering, and other parts write new
 pictures through `NewFile`.
 

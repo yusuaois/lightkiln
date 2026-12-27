@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
+
+import '../../utils/documents_folder.dart';
 
 /// Custom watermark images of the user, in `e4pix/custom_watermarks/`: png, webp, jpg.
 class WatermarkAssetManager {
@@ -14,7 +15,7 @@ class WatermarkAssetManager {
   /// The folder of the custom images, created when missing.
   static Future<String> get dir async {
     if (_dir != null) return _dir!;
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await documentsFolder();
     _dir = p.join(appDir.path, 'e4pix', 'custom_watermarks');
     await Directory(_dir!).create(recursive: true);
     return _dir!;

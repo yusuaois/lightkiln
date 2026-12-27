@@ -6,7 +6,6 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/models/adjustment_params.dart';
@@ -16,6 +15,7 @@ import '../../render/export/export_template.dart';
 import '../../services/app/assets_init.dart';
 import '../../services/export/xmp_export.dart';
 import '../../services/export/xmp_import.dart';
+import '../../utils/documents_folder.dart';
 import '../providers.dart';
 
 @immutable
@@ -138,8 +138,7 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
 
   Future<String> get _presetsDir async {
     if (_dir != null) return _dir!;
-    final appDir = await getApplicationDocumentsDirectory();
-    _dir = p.join(appDir.path, 'presets');
+    _dir = p.join((await documentsFolder()).path, 'presets');
     await Directory(_dir!).create(recursive: true);
     return _dir!;
   }
