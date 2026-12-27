@@ -98,6 +98,7 @@ flutter:
     - assets/shaders/sharpen.frag
     - assets/shaders/sharpen_blur.frag
     - assets/shaders/core/pyramid_down.frag
+    - assets/shaders/core/scale_level.frag
     - assets/shaders/core/geometry_warp.frag
     - assets/shaders/core/local_apply.frag
     - assets/shaders/core/history_apply.frag

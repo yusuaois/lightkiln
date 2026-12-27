@@ -11,12 +11,16 @@
 // ⑥ 全尺寸与缩小图之间的层级也只上传用到的那一块（逐位相同）；这一层整层已经在缓存里时用整层。
 // ⑦ 全尺寸的像素后到（阶段 6 子步骤 h：从解码缓存取回的图用到才解码）：源图身份不变，缩小图那一层上已经算好的
 //    照常命中；比缩小图细的层级按有像素的重算，与冷渲染逐位相同、与之前「把缩小图放大」的结果不同。
+// ⑧ 规范层不是金字塔的一层时（污点修复的搜索）也只上传用到的那一块，读回的与整层画的逐位相同；笔尖大小差一点、
+//    下一笔的层不同时，全尺寸的那一块从缓存取。
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
@@ -382,5 +386,51 @@ void main() {
     before = SourcePixels.debugUploadedPixels;
     expect(await tile(ex, d, source, last), refLast);
     expect(SourcePixels.debugUploadedPixels - before, 0, reason: '整层在缓存里');
+  });
+
+  test('⑧ 污点修复的搜索（规范层不是金字塔的一层）只上传用到的那一块，读回的 ≡ 整层画；换一个层再搜，全尺寸的从缓存取', () async {
+    const w = 2600, h = 1800;
+    final big = await photoLikeSource(w, h, sensorNoise: 0.02);
+    final px = SourcePixels.copyOf(await _bytes(big), w, h);
+    big.dispose();
+    final l2 = await pyramidLevelFromPixels(shaders, px, 2);
+    addTearDown(() {
+      DocRenderExecutor.debugSpotInput = null;
+      DocRenderExecutor.debugSpotWholeLayer = null;
+      l2.dispose();
+      px.release();
+    });
+    final source = CanonicalSource(l2, sourceOf(w, h), pixels: px);
+    Future<(int, Uint8List)> search(TileCache cache, double radius, {bool whole = false}) async {
+      final spot = RetouchStroke(
+        stroke: strokeOf('s', const [Vec2(2080, 1450)], radius: radius, hardness: 0.6),
+        toolId: 'spotHeal',
+        toolVersion: 1,
+        data: SpotHealData.pending,
+      );
+      final doc = EditDocument(
+        source: sourceOf(w, h),
+        retouch: RetouchStack(layers: [RetouchLayer(id: const NodeId('r_main'), strokes: [spot])]),
+      );
+      late Uint8List got;
+      DocRenderExecutor.debugSpotInput = (rgba, frame, window) => got = Uint8List.fromList(rgba);
+      DocRenderExecutor.debugSpotWholeLayer = whole;
+      final before = SourcePixels.debugUploadedPixels;
+      expect(await DocRenderExecutor(shaders, cache: cache).searchSpotHeal(doc, spot.id, source), isNotNull);
+      return (SourcePixels.debugUploadedPixels - before, got);
+    }
+
+    // 半径 12：从全尺寸缩放；半径 20：从第 1 层缩放
+    for (final (radius, near) in const [(12.0, 11.5), (20.0, 19.5)]) {
+      final cache = TileCache(), cold = TileCache();
+      final (uploaded, got) = await search(cache, radius);
+      expect(uploaded, inExclusiveRange(0, w * h * 2 ~/ 3), reason: '半径 $radius');
+      final (all, want) = await search(cold, radius, whole: true);
+      expect(all, greaterThanOrEqualTo(w * h));
+      expect(_equal(got, want), isTrue, reason: '半径 $radius：读回的 ≡ 整层');
+      expect((await search(cache, near)).$1, 0, reason: '半径 $near');
+      cache.clear();
+      cold.clear();
+    }
   });
 }

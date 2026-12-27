@@ -98,6 +98,7 @@ import '../render/v2/render_cache_random_test.dart' as cache_random;
 import '../render/v2/retouch_region_test.dart' as retouch_region;
 import '../render/v2/retouch_semantics_test.dart' as retouch;
 import '../render/v2/sampler_binding_test.dart' as sampler;
+import '../render/v2/scale_level_test.dart' as scale_level;
 import '../render/v2/schedule_random_test.dart' as schedule_random;
 import '../render/v2/sharpen_reference_test.dart' as sharpen_reference;
 import '../render/v2/sharpen_test.dart' as sharpen;
@@ -247,6 +248,8 @@ void _seam() {
   group('retouchRegion', retouch_region.main);
   // 源图金字塔（阶段 6 子步骤 g）：逐级 2×2 缩小、源图分块、降噪从全尺寸的结果缩小
   group('downsample', downsample.main);
+  // 规范层不是金字塔的一层时最后那一步缩放：按区域 ≡ 整层，与 Dart 参考最多差 1 级
+  group('scaleLevel', scale_level.main);
   // 源图那一层：块之间让路 ≡ 没让路，m = 0 分块上传再拼 ≡ 整张上传（Impeller 上默认就分块）
   group('sourceYield', source_yield.main);
   group('sourceTiling', source_tiling.main);

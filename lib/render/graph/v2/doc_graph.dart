@@ -92,9 +92,9 @@ final class DocSourceNode extends DocNode {
   @override
   int get fp => 0;
 
-  /// 源图的层级逐级 2×2 缩小
+  /// 源图的层级逐级 2×2 缩小；规范层不是金字塔的一层时最后再缩放一次
   @override
-  Set<ShaderId> get shaders => const {ShaderId.pyramidDown};
+  Set<ShaderId> get shaders => const {ShaderId.pyramidDown, ShaderId.scaleLevel};
 }
 
 /// GPU 降噪（在 C 里，修饰层之前）

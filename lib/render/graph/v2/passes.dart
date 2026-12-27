@@ -53,18 +53,6 @@ Future<ui.Image> passToRect(NamedUniforms u, TileRect rect, {bool deferred = fal
   return rasterizePass(pic, rect.width, rect.height, deferred: deferred).whenComplete(pic.dispose);
 }
 
-/// 把 [src] 整张缩放到 [width]×[height]（FilterQuality.low：双线性；缩小一半时正好是 2×2 盒式平均）
-Future<ui.Image> resizeImage(ui.Image src, int width, int height) => drawToImage(
-  width,
-  height,
-  (c) => c.drawImageRect(
-    src,
-    ui.Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
-    ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
-    ui.Paint()..filterQuality = ui.FilterQuality.low,
-  ),
-);
-
 /// 单通道 8 位蒙版（栅格组件的资产）→ 预乘白色的覆盖率图：每个像素 (v, v, v, v)。
 /// 无论引擎把原始像素当作预乘还是非预乘，alpha 都是 v（覆盖率只读 alpha）
 Future<ui.Image> maskToImage(Uint8List pixels, int width, int height) async {

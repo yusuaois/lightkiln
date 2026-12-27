@@ -12,6 +12,7 @@ extension type const ShaderId(String asset) {
   static const denoiseChroma = ShaderId('assets/shaders/denoise_chroma.frag');
   static const geometryWarp = ShaderId('assets/shaders/core/geometry_warp.frag');
   static const pyramidDown = ShaderId('assets/shaders/core/pyramid_down.frag');
+  static const scaleLevel = ShaderId('assets/shaders/core/scale_level.frag');
   static const localApply = ShaderId('assets/shaders/core/local_apply.frag');
   static const historyApply = ShaderId('assets/shaders/core/history_apply.frag');
   static const dabCoverage = ShaderId('assets/shaders/raster/dab_coverage.frag');
@@ -33,6 +34,7 @@ extension type const ShaderId(String asset) {
     denoiseChromaDown,
     denoiseChroma,
     pyramidDown,
+    scaleLevel,
     geometryWarp,
     localApply,
     historyApply,
@@ -65,6 +67,7 @@ const _floatCounts = <String, int>{
   'assets/shaders/denoise_chroma.frag': 28,
   'assets/shaders/core/geometry_warp.frag': 58,
   'assets/shaders/core/pyramid_down.frag': 13,
+  'assets/shaders/core/scale_level.frag': 8,
   'assets/shaders/core/local_apply.frag': 373,
   'assets/shaders/core/history_apply.frag': 238,
   'assets/shaders/raster/dab_coverage.frag': 1360,

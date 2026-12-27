@@ -1644,9 +1644,9 @@ class DocRenderExecutor {
   /// 偏移（C 像素）；找不到合适的候选、文档里没有这一笔时为 null。被取消时抛 [DocRenderCancelled]。
   ///
   /// **只渲染搜索读的那一块**（[spotHealSearchWindow]：笔画周围「搜索半径」那么大的范围），不渲染整层：规范空间
-  /// 按区域算的结果与整层逐位相同（[_Run._canonRegionOf]；不是金字塔某一层的 frame 上源图仍是整层缩放出来的那一张，
-  /// 它按 frame 的尺寸留在缓存里），所以选到的源点与整层渲染、整幅打分时相同。走这个执行器的缓存（已有修饰笔画的
-  /// 补丁、降噪过的底图、源图的那一块，与预览和 tile 共用），在检查点上让路 / 取消（[pause]、[isCancelled]）。
+  /// 按区域算的结果与整层逐位相同（[_Run._canonRegionOf]），所以选到的源点与整层渲染、整幅打分时相同。走这个执行器的
+  /// 缓存（已有修饰笔画的补丁、降噪过的底图、源图的那一块，与预览和 tile 共用），在检查点上让路 / 取消（[pause]、
+  /// [isCancelled]）。
   /// 按区域要把 frame 上大部分修饰单元都画成补丁时（[_Run.spotSearchWholeLayer]）走整层那条路：每段一个整层 pass，
   /// 像素同样逐位相同。
   /// 读回之后的打分在 isolate 里（[spotScoreInIsolate]）
@@ -1737,7 +1737,7 @@ class DocRenderExecutor {
       // 渲染里源图那一层（上传、缩小、缩放）的时间；其余是计划 / 键、修饰笔画的补丁、降噪
       'sourceMs': sourceMs,
       'patchesComputed': debugPatchesComputed - patches0,
-      // 源图那一层（不是金字塔一层的 frame 时整层留在缓存里）：单个条目放不放得下、搜之前 / 之后在不在缓存里
+      // 源图那一层的整层：单个条目放不放得下、搜之前 / 之后在不在缓存里
       'levelFits': cache?.canHold(frame.width, frame.height),
       'levelCachedBefore': levelCachedBefore,
       'levelCachedAfter': cache?.contains(CacheKind.sourceLevel, levelKey),
@@ -3514,8 +3514,7 @@ class _Run {
     if (whole == null) throw StateError('源图既没有图也没有像素');
     var img = whole;
     var owned = false;
-    while ((img.width + 1) ~/ 2 >= tw && (img.height + 1) ~/ 2 >= th &&
-        (img.width > tw || img.height > th)) {
+    for (var i = pyramidLevelAbove(whole.width, whole.height, tw, th); i > 0; i--) {
       // 逐级减半：2×2 平均，按下标取纹素（与从全尺寸的像素分块算出来的同一层逐位相同）
       final next = await pyramidDown(shaders, img);
       if (owned) img.dispose();
@@ -3523,7 +3522,12 @@ class _Run {
       owned = true;
     }
     if (img.width != tw || img.height != th) {
-      final next = await resizeImage(img, tw, th);
+      final next = await scaleLevel(
+        shaders,
+        img,
+        layer: TileRect(0, 0, img.width, img.height),
+        size: TileRect(0, 0, tw, th),
+      );
       if (owned) img.dispose();
       img = next;
       owned = true;
@@ -3535,45 +3539,40 @@ class _Run {
   /// 全尺寸的像素 [px] 缩小到 [tw]×[th] 的整层图（[pyramidLevelFromPixels]：逐块上传、逐级减半、拼起来；
   /// 整层画和分块画逐位相同）。要的是全尺寸那一层时也分块上传（Skia 上整张上传，见那里；超过最大纹理边长时抛
   /// `TextureTooLarge`：整层的全尺寸只有整图渲染要，按 tile / 按批渲染走 [_sourceOn]）。不是金字塔某一层的尺寸时
-  /// （规范空间的截断点按长边定 frame，例如污点修复搜索用的 frame）最后一步双线性缩放，与从图逐级缩小相同。
+  /// （规范空间的截断点按长边定 frame，例如污点修复搜索用的 frame）最后一步缩放（[scaleLevel]），与从图逐级缩小相同。
   /// [yieldSourceBlocks]（污点修复的搜索）时块之间、缩放之前都是检查点（[step]：更高的一档在算时这里等，不和它抢
   /// 界面线程和 GPU），全尺寸那一层也分块上传（见 [pyramidLevelFromPixels] 的 `blockLevel0`）。别的渲染照原来的样子：
   /// 视口、局部画笔的会话在块之间多停几次、源图区域多拼一次，量到「松手 → 下一笔能备好」和连画的帧时间都变差了
   Future<ui.Image> _levelFromPixels(SourcePixels px, int tw, int th) async {
-    var m = 0;
-    var w = px.width, h = px.height;
-    while ((w + 1) ~/ 2 >= tw && (h + 1) ~/ 2 >= th && (w > tw || h > th)) {
-      w = (w + 1) ~/ 2;
-      h = (h + 1) ~/ 2;
-      m++;
-    }
-    var level = await pyramidLevelFromPixels(
+    final level = await pyramidLevelFromPixels(
       shaders,
       px,
-      m,
+      pyramidLevelAbove(px.width, px.height, tw, th),
       block: DocRenderExecutor.sourceBlock,
       checkCancelled: checkCancelled,
       checkpoint: yieldSourceBlocks ? step : null,
       blockLevel0: yieldSourceBlocks,
     );
-    if (w != tw || h != th) {
-      final ui.Image next;
-      try {
-        if (yieldSourceBlocks) await step();
-        next = await resizeImage(level, tw, th);
-      } finally {
-        level.dispose();
-      }
-      level = next;
+    if (level.width == tw && level.height == th) return level;
+    try {
+      if (yieldSourceBlocks) await step();
+      return await scaleLevel(
+        shaders,
+        level,
+        layer: TileRect(0, 0, level.width, level.height),
+        size: TileRect(0, 0, tw, th),
+      );
+    } finally {
+      level.dispose();
     }
-    return level;
   }
 
   /// 源图在规范层里包住 [need] 的一块：图（调用方释放）和它在层里的矩形。
   ///
   /// 规范层的整张图本来就有、或者能从手里的图缩小出来（标准图；不比 [CanonicalSource.image] 细的层级）时给整层。
   /// 规范层比手里的图细（全尺寸，或者全尺寸与缩小图之间的层级）、要从内存里的像素（[CanonicalSource.pixels]）
-  /// 取时，只取要的那一块：向外对齐到 [_kSourceRegionAlign]，上传它对应的那部分像素（中间的层级再逐级减半），
+  /// 取时，只取要的那一块：向外对齐到 [_kSourceRegionAlign]，上传它对应的那部分像素（中间的层级再逐级减半；
+  /// 规范层不是金字塔的一层时，最后从不小于它的最粗一层缩放出来），
   /// 按区域留在缓存里（平移一点、接着改几何、在这里加一笔修饰时不用再上传）。这一层整层已经在缓存里时
   /// （[DocRenderExecutor.prewarmFinerLevel]、整图预览算过）直接用整层
   Future<({ui.Image image, TileRect rect})> _sourceOn(TileRect need) async {
@@ -3596,20 +3595,53 @@ class _Run {
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
     final px = pixels;
     final whole = source.image;
-    final m = _canonLevel;
     if (px == null ||
-        m == null ||
         need == layer ||
         (whole != null && whole.width >= layer.width && whole.height >= layer.height)) {
       return (image: await _sourceLevel(), rect: layer);
     }
-    assert(() {
-      final s = pyramidLevelSize(px.width, px.height, m);
-      return s.width == layer.width && s.height == layer.height;
-    }(), '规范层 $layer 不是像素 ${px.width}×${px.height} 的第 $m 层');
+    final m = _canonLevel;
+    return _levelRegion(layer, need, (r) async {
+      if (m != null) return _pixelRegion(px, m, r);
+      // 不是金字塔的一层：从不小于它的最粗一层缩放，只取那一层里要读的一块
+      final from = pyramidLevelAbove(px.width, px.height, layer.width, layer.height);
+      final size = pyramidLevelSize(px.width, px.height, from);
+      final level = TileRect(0, 0, size.width, size.height);
+      final src = await _levelRegion(
+        level,
+        scaleLevelReads(r, layer: level, size: layer),
+        (r) => _pixelRegion(px, from, r),
+      );
+      try {
+        return await scaleLevel(shaders, src.image, layer: level, size: layer, inRect: src.rect, out: r);
+      } finally {
+        src.image.dispose();
+      }
+    });
+  }
+
+  Future<ui.Image> _pixelRegion(SourcePixels px, int m, TileRect r) => pyramidLevelFromPixels(
+    shaders,
+    px,
+    m,
+    block: DocRenderExecutor.sourceBlock,
+    checkCancelled: checkCancelled,
+    checkpoint: yieldSourceBlocks ? step : null,
+    blockLevel0: yieldSourceBlocks,
+    region: r,
+  );
+
+  /// 源图缩小成 [layer] 那么大的一层里包住 [need] 的一块：整层、那一块在缓存里就用它，没有时向外对齐到
+  /// [_kSourceRegionAlign] 用 [make] 算，留在缓存里
+  Future<({ui.Image image, TileRect rect})> _levelRegion(
+    TileRect layer,
+    TileRect need,
+    Future<ui.Image> Function(TileRect rect) make,
+  ) async {
     final levelKey = DocRenderExecutor._levelKey(source, layer.width, layer.height);
     if (checkpoints) {
-      if (cache!.contains(CacheKind.sourceLevel, levelKey)) return (image: await _sourceLevel(), rect: layer);
+      final whole = fetch(CacheKind.sourceLevel, levelKey);
+      if (whole != null) return (image: whole, rect: layer);
       final found = cache!.findRegion(CacheKind.sourceLevel, levelKey, need, guest: guest, forSnapshot: _outer != null);
       if (found != null) {
         _canonUsed.add((CacheKind.sourceLevel, found.key));
@@ -3617,14 +3649,7 @@ class _Run {
       }
     }
     final r = _snapOut(need, _kSourceRegionAlign).intersect(layer);
-    final img = await pyramidLevelFromPixels(
-      shaders,
-      px,
-      m,
-      block: DocRenderExecutor.sourceBlock,
-      checkCancelled: checkCancelled,
-      region: r,
-    );
+    final img = await make(r);
     if (checkpoints) {
       final key = contentKey(['levelRegion', levelKey, r.left, r.top, r.right, r.bottom]);
       _canonUsed.add((CacheKind.sourceLevel, key));

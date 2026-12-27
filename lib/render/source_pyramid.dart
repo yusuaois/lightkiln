@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
+import '../core/geometry/raster_frame.dart';
 import 'dither.dart';
 import 'graph/intermediate_format.dart';
 import 'graph/shader_registry.dart';
@@ -68,6 +69,52 @@ Future<ui.Image> pyramidDown(
   u.sampler('uImage', input);
   u.debugExpectAll(shaderUniformNames[ShaderId.pyramidDown]!);
   return passToRect(u, out);
+}
+
+/// 源图 [width]×[height] 要缩放成 [toWidth]×[toHeight] 时先逐级减半到第几层：两条边都还不小于要的最粗一层
+int pyramidLevelAbove(int width, int height, int toWidth, int toHeight) {
+  var m = 0;
+  var w = width, h = height;
+  while ((w + 1) ~/ 2 >= toWidth && (h + 1) ~/ 2 >= toHeight && (w > toWidth || h > toHeight)) {
+    w = (w + 1) ~/ 2;
+    h = (h + 1) ~/ 2;
+    m++;
+  }
+  return m;
+}
+
+/// 把 [layer] 双线性缩放到 [size] 那么大时，画 [out] 那一块要读 [layer] 里的哪一块（四个邻居，多留 1 个像素）
+TileRect scaleLevelReads(TileRect out, {required TileRect layer, required TileRect size}) {
+  int at(int i, int from, int to) => (pixelCenter(i) * from / to - pixelCenter(0)).floor();
+  return TileRect(
+    at(out.left, layer.width, size.width) - 1,
+    at(out.top, layer.height, size.height) - 1,
+    at(out.right - 1, layer.width, size.width) + 3,
+    at(out.bottom - 1, layer.height, size.height) + 3,
+  ).intersect(layer);
+}
+
+/// 把一层 [layer] 双线性缩放到 [size] 那么大（`core/scale_level.frag`，两个矩形的原点都是 (0, 0)），画其中 [out]
+/// 那一块（默认整层）。[input] 是 [layer] 里 [inRect] 那一块（默认整层），要包住 [scaleLevelReads]。
+/// 整层画和分块画的同一个像素逐位相同
+Future<ui.Image> scaleLevel(
+  ShaderRegistry shaders,
+  ui.Image input, {
+  required TileRect layer,
+  required TileRect size,
+  TileRect? inRect,
+  TileRect? out,
+}) {
+  final inR = inRect ?? layer, rect = out ?? size;
+  assert(input.width == inR.width && input.height == inR.height);
+  assert(size.contains(rect), '$rect 不在 $size 之内');
+  assert(inR.contains(scaleLevelReads(rect, layer: layer, size: size)), '输入 $inR 没有包住 $rect 要读的像素');
+  final u = NamedUniforms.of(shaders, ShaderId.scaleLevel);
+  u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
+  u.vec4('uSizes', layer.width.toDouble(), layer.height.toDouble(), size.width.toDouble(), size.height.toDouble());
+  u.sampler('uImage', input);
+  u.debugExpectAll(shaderUniformNames[ShaderId.scaleLevel]!);
+  return passToRect(u, rect);
 }
 
 /// 第 [m] 层的尺寸

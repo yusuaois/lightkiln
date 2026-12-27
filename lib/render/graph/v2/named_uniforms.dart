@@ -171,6 +171,7 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ],
   ShaderId.denoiseChromaDown: const ['uInRect', 'uValidRect', 'uFactor', 'uImage'],
   ShaderId.pyramidDown: const ['uInRect', 'uValidRect', 'uLinear', 'uDither', 'uImage'],
+  ShaderId.scaleLevel: const ['uInRect', 'uSizes', 'uImage'],
   ShaderId.denoiseChroma: const ['uInRect', 'uValidRect', 'uKernel', 'uTaps', 'uInv2s2', 'uDirect', 'uImage'],
   ShaderId.sharpen: const [
     'uInRect', 'uBlurRect', 'uValidRect', 'uKernel', 'uTaps', 'uAmount', 'uRadius', 'uMasking', 'uHalo', //
@@ -235,6 +236,7 @@ const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.denoise: ['uImage', 'uChroma'],
   ShaderId.denoiseChromaDown: ['uImage'],
   ShaderId.pyramidDown: ['uImage'],
+  ShaderId.scaleLevel: ['uImage'],
   ShaderId.denoiseChroma: ['uImage'],
   ShaderId.sharpen: ['uImage', 'uBlur'],
   ShaderId.sharpenBlur: ['uImage'],
