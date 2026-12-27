@@ -1751,8 +1751,8 @@ class DocRenderExecutor {
     return offset;
   }
 
-  /// 在别的 isolate 里打分（[spotHealScoreInIsolates]：像素整块交给一个搜索用的 isolate，粗搜分给 [workers] 个
-  /// worker）。单独一个静态函数，理由同原来：调用的地方的局部变量（图、执行状态）不能连带发给别的 isolate
+  /// 在别的 isolate 里打分（[spotHealScoreInIsolates]）。单独一个静态函数：调用的地方的局部变量（图、执行状态）不能
+  /// 连带发给别的 isolate
   static Future<SpotHealScore> _scoreInIsolate(Uint8List rgba, RasterFrame frame, Stroke stroke, TileRect window, int workers) =>
       spotHealScoreInIsolates(rgba: rgba, frame: frame, stroke: stroke, window: window, workers: workers);
 

@@ -102,9 +102,9 @@ SpotHealScore spotHealScore({
   return SpotHealScore(offset, top, _stats(input, n, prepUs, coarseUs, sw.elapsedMicroseconds));
 }
 
-/// 在别的 isolate 里打分（界面线程不算）：[rgba] 整块交给一个搜索用的 isolate（发送时复制一次），亮度、积分图、细节
-/// 在那边算。[workers] > 1 时粗搜由那么多个 worker isolate 算：细节图和目标笔画的位图放在原生内存里，worker 按地址
-/// 读、不复制，都结束之后才释放；搜索用的 isolate 只管发活：行按全局的先后一块一块地发给先来要的 worker（动态分，
+/// 在别的 isolate 里打分（界面线程不算）：[rgba] 先拷进原生内存，搜索用的 isolate 和它的 worker 都按地址读，它们都
+/// 结束（算完或者出错）之后才释放。亮度、积分图、细节在那边算。[workers] > 1 时粗搜由那么多个 worker isolate 算：
+/// 细节图和目标笔画的位图同样放在原生内存里；搜索用的 isolate 只管发活：行按全局的先后一块一块地发给先来要的 worker（动态分，
 /// 落在小核上的 worker 少做一些），每个 worker 收到的块是递增的，所以与 [spotHealScore] 的规则相同、结果逐位相同。
 /// 一个 worker 出错时搜索带着那个错结束（别的 worker 放走、原生内存照样等它们都结束才放）。[debugFailBand]：测试用，
 /// 算到这一带的 worker 抛异常
@@ -115,7 +115,27 @@ Future<SpotHealScore> spotHealScoreInIsolates({
   TileRect? window,
   int workers = 1,
   @visibleForTesting int? debugFailBand,
-}) => Isolate.run(() => _scoreCoordinated(rgba, frame, stroke, window, workers, debugFailBand));
+  @visibleForTesting Allocator allocator = malloc,
+}) async {
+  final pixels = allocator<Uint8>(rgba.length);
+  try {
+    pixels.asTypedList(rgba.length).setAll(0, rgba);
+    return await _runCoordinated(pixels.address, rgba.length, frame, stroke, window, workers, debugFailBand);
+  } finally {
+    allocator.free(pixels);
+  }
+}
+
+/// 单独一个函数：闭包只带地址过去，不连带调用的地方的像素
+Future<SpotHealScore> _runCoordinated(
+  int address,
+  int length,
+  RasterFrame frame,
+  Stroke stroke,
+  TileRect? window,
+  int workers,
+  int? failBand,
+) => Isolate.run(() => _scoreCoordinated(address, length, frame, stroke, window, workers, failBand));
 
 /// 默认的 worker 数：给界面线程、栅格线程、IO 和 GPU 驱动留出 4 个核，最多 3 个。手机（8 核，大小核）上量过：
 /// 1 个 worker 打分 294–343 ms 的那一块，3 个 161–168 ms、4 个 160–285 ms（新起的线程先落在小核上，准备那一段
@@ -123,13 +143,15 @@ Future<SpotHealScore> spotHealScoreInIsolates({
 int spotScoreWorkersFor(int cores) => math.max(1, math.min(3, cores - 4));
 
 Future<SpotHealScore> _scoreCoordinated(
-  Uint8List rgba,
+  int address,
+  int length,
   RasterFrame frame,
   Stroke stroke,
   TileRect? window,
-  int workers, [
+  int workers,
   int? failBand,
-]) async {
+) async {
+  final rgba = Pointer<Uint8>.fromAddress(address).asTypedList(length);
   if (workers <= 1) return spotHealScore(rgba: rgba, frame: frame, stroke: stroke, window: window);
   final sw = Stopwatch()..start();
   final g = _SpotGeometry.of(frame, stroke);
@@ -137,19 +159,16 @@ Future<SpotHealScore> _scoreCoordinated(
   final win = window ?? TileRect(0, 0, frame.width, frame.height);
   _checkInput(rgba, win, g);
   final ww = win.width, wh = win.height, len = ww * wh;
-  // 三块原生内存在 try 里分配：后一块分配失败时，finally 放掉已经分到的
-  Pointer<Uint8>? rgbaPtr;
+  // 两块原生内存在 try 里分配：后一块分配失败时，finally 放掉已经分到的
   Pointer<Double>? detailPtr;
   Pointer<Uint8>? corePtr;
   final helpers = <Future<List<SpotCandidate>>>[];
   final requests = ReceivePort();
   try {
-    rgbaPtr = malloc<Uint8>(rgba.length);
     detailPtr = malloc<Double>(len);
     corePtr = calloc<Uint8>(len);
     final fp = _Footprint.of(frame, g, win, corePtr.asTypedList(len));
     if (fp == null) return const SpotHealScore(null, [], {});
-    rgbaPtr.asTypedList(rgba.length).setAll(0, rgba);
     // 活的编号：0 ≤ t < bands 是准备的第 t 带（细节图的 bandRows 行），bands ≤ t 是粗搜的第 t − bands 块
     // （chunkRows 行偏移）。带全部算完才发粗搜的块（粗搜要读整张细节图）。每个 worker 平均分到 4 带、8 块左右：
     // 块小一点，快的 worker 能多拿
@@ -185,7 +204,7 @@ Future<SpotHealScore> _scoreCoordinated(
       }
       serve(p);
     });
-    final job = _PartJob(fp, rgbaPtr.address, rgba.length, detailPtr.address, corePtr.address, g.k, bandRows, bands, chunkRows, requests.sendPort, failBand);
+    final job = _PartJob(fp, address, length, detailPtr.address, corePtr.address, g.k, bandRows, bands, chunkRows, requests.sendPort, failBand);
     // 一个 worker 出错退出：它手上的那一带永远算不完，排队等粗搜的 worker 都放走（回 −1），之后来要活的也回 −1——
     // 搜索带着这个错结束，不一直等
     Future<List<SpotCandidate>> watched(Future<List<SpotCandidate>> part) async {
@@ -219,7 +238,6 @@ Future<SpotHealScore> _scoreCoordinated(
       } catch (_) {}
     }
     requests.close();
-    if (rgbaPtr != null) malloc.free(rgbaPtr);
     if (detailPtr != null) malloc.free(detailPtr);
     if (corePtr != null) calloc.free(corePtr);
   }
