@@ -21,6 +21,12 @@ class VerticalAdjustmentPanel extends ConsumerStatefulWidget {
   final ValueChanged<AdjustmentParams> onChanged;
   const VerticalAdjustmentPanel({super.key, required this.onChanged});
 
+  /// 系统字号放大时，标签行比 1 倍时高出来的那一截
+  static double tabGrowth(BuildContext context) {
+    final fontSize = AppTypography.caption.fontSize!;
+    return math.max(0.0, MediaQuery.textScalerOf(context).scale(fontSize) - fontSize);
+  }
+
   @override
   ConsumerState<VerticalAdjustmentPanel> createState() =>
       _VerticalAdjustmentPanelState();
@@ -89,8 +95,7 @@ class _VerticalAdjustmentPanelState
   Widget _buildTabBar() {
     final primary = Theme.of(context).colorScheme.primary;
     // 图标和横向布局的工具栏是同一套；tab 48 高，系统字号放大时跟着字长高
-    final fontSize = AppTypography.caption.fontSize!;
-    final height = AppSpacing.hitTouch + math.max(0.0, MediaQuery.textScalerOf(context).scale(fontSize) - fontSize);
+    final height = AppSpacing.hitTouch + VerticalAdjustmentPanel.tabGrowth(context);
     Tab tab(DevelopTool t, String text) => Tab(
       height: height,
       iconMargin: const EdgeInsets.only(bottom: 2),

@@ -696,7 +696,10 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final overlay = ref.watch(activeOverlayProvider);
     // 窗口矮（分屏）：面板让一截给预览区，也能拉得更矮
     final windowHeight = MediaQuery.of(context).size.height;
-    final lowest = (windowHeight * 0.4).clamp(_bottomPanelLowest, _bottomPanelMinHeight);
+    // 标签行跟着系统字号长高，最矮的两档跟着加
+    final tabGrowth = VerticalAdjustmentPanel.tabGrowth(context);
+    final stripHeight = _bottomPanelMinHeight + tabGrowth;
+    final lowest = (windowHeight * 0.4).clamp(_bottomPanelLowest + tabGrowth, stripHeight);
     final highest = math.max(lowest, math.min(_bottomPanelMaxHeight, windowHeight * 0.6));
     double panelHeight() => _bottomPanelHeight.clamp(lowest, highest);
     // 缩略图条：裁剪时不用；收起了、面板太矮、曲线浮层占着面板时没有地方放
@@ -704,7 +707,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final showsStrip =
         usesStrip &&
         !_bottomPanelCollapsed &&
-        panelHeight() >= _bottomPanelMinHeight &&
+        panelHeight() >= stripHeight &&
         overlay is NoActiveOverlay;
 
     return Padding(
@@ -803,7 +806,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                       height: panelHeight(),
                       child: LayoutBuilder(
                         builder: (_, box) {
-                          final stripFits = box.maxHeight >= _bottomPanelMinHeight;
+                          final stripFits = box.maxHeight >= stripHeight;
                           return Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [

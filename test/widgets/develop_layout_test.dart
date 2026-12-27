@@ -99,6 +99,23 @@ void main() {
     });
   });
 
+  // 工具的标签行跟着系统字号长高，面板最矮的高度要放得下它
+  for (final (size, textScale) in [
+    (const Size(412, 915), 1.3),
+    (const Size(412, 915), 2.0),
+    (const Size(420, 400), 2.0),
+  ]) {
+    testWidgets('$size、字号 $textScale 倍：面板拉到最矮，工具的标签整个在面板里', (tester) async {
+      if (!await loadRoboto(tester)) return;
+      final h = await DevelopHarness.pump(tester, size: size, textScale: textScale);
+      final panel = find.ancestor(of: find.byType(VerticalAdjustmentPanel), matching: find.byType(AnimatedContainer));
+      await tester.dragFrom(tester.getTopLeft(panel.first) + const Offset(210, 5), const Offset(0, 500));
+      await h.settle();
+      expect(tester.getRect(find.byType(TabBar)).bottom, lessThanOrEqualTo(tester.getRect(panel.first).bottom));
+      await h.finish();
+    });
+  }
+
   testWidgets('关掉筛选、横竖换了：缩略图条还在当前这张', (tester) async {
     final h = await DevelopHarness.pump(tester);
     final paths = [for (var i = 0; i < 60; i++) p.join(p.dirname(h.a), '$i.jpg')];
