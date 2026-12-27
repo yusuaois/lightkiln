@@ -32,6 +32,8 @@
   "reDetect": "重新检测",
   "cameraDetected": "已连接 {}",
   "cameraNotFound": "未找到相机，请检查连接线和相机的 USB 模式",
+  "cameraNoPermission": "没有访问相机的权限，请重新连接并允许访问",
+  "cameraCannotConnect": "无法连接相机，请检查相机的 USB 模式",
   "cameraUnsupportedHint": "不支持联机的相机可使用「文件夹监控」",
   "startCameraTether": "开始联机",
   "stopCameraTether": "停止联机",

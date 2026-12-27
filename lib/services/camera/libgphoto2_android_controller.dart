@@ -82,16 +82,21 @@ class LibGphoto2AndroidController implements CameraController {
           'saveFolder': saveFolder,
         })
         .catchError((Object e) {
-          final msg = e is PlatformException
-              ? '${e.code}: ${e.message ?? ""}'
-              : e.toString();
-          _events?.add(CameraError(tr('cameraStartFailed', args: [msg])));
+          _events?.add(CameraError(_startError(e)));
           _events?.add(const CameraDisconnected());
           _cleanup();
         });
 
     return _events!.stream;
   }
+
+  static String _startError(Object e) => switch (e) {
+    PlatformException(code: 'E_NO_CAMERA') => tr('cameraNotFound'),
+    PlatformException(code: 'E_BUSY') => tr('cameraActiveSession'),
+    PlatformException(code: 'E_PERM') => tr('cameraNoPermission'),
+    PlatformException(code: 'E_OPEN' || 'E_CAMERA') => tr('cameraCannotConnect'),
+    _ => tr('cameraStartFailed', args: [e is PlatformException ? e.message ?? e.code : '$e']),
+  };
 
   void _onNativeEvent(dynamic data) {
     if (data is! Map || data['session'] != _session) return;
@@ -118,6 +123,8 @@ class LibGphoto2AndroidController implements CameraController {
         return CameraShotSaved((data['filename'] as String?) ?? '');
       case 'error':
         return CameraError((data['message'] as String?) ?? 'Unknown error');
+      case 'notSaved':
+        return CameraError(tr('cameraReceiveFailed', args: ['${data['filename']}']));
       case 'disconnected':
         return const CameraDisconnected();
     }

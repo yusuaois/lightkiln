@@ -32,6 +32,8 @@
   "reDetect": "Refresh",
   "cameraDetected": "{} connected",
   "cameraNotFound": "No camera found. Check the cable and the camera's USB mode.",
+  "cameraNoPermission": "No access to the camera. Reconnect it and allow access.",
+  "cameraCannotConnect": "Can't connect to the camera. Check its USB mode.",
   "cameraUnsupportedHint": "For cameras that can't be tethered, use Watch Folder",
   "startCameraTether": "Start Tethering",
   "stopCameraTether": "Stop Tethering",

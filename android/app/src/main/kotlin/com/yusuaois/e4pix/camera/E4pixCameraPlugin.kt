@@ -253,10 +253,7 @@ class E4pixCameraPlugin(
                             "path" to saved,
                         ))
                     } else {
-                        emit(id, mapOf(
-                            "type" to "error",
-                            "message" to "下载失败: $name",
-                        ))
+                        emit(id, mapOf("type" to "notSaved", "filename" to name))
                     }
                 }
 

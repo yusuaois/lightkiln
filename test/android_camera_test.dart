@@ -134,4 +134,30 @@ void main() {
     expect(got, ['CameraError', 'CameraDisconnected', 'done']);
     expect(c.isActive, isFalse);
   });
+
+  test('原因按错误码说，插件自己的话不拿给用户看；没有接下来的照片点名', () async {
+    Future<String> reason() async {
+      final c = LibGphoto2AndroidController();
+      final errors = c.startTether(camera: _found, saveFolder: '/shots').where((e) => e is CameraError).cast<CameraError>();
+      return errors.first.then((e) => e.message);
+    }
+
+    for (final (code, key) in [
+      ('E_NO_CAMERA', 'cameraNotFound'),
+      ('E_BUSY', 'cameraActiveSession'),
+      ('E_PERM', 'cameraNoPermission'),
+      ('E_OPEN', 'cameraCannotConnect'),
+      ('E_CAMERA', 'cameraCannotConnect'),
+      ('E_INIT', 'cameraStartFailed'),
+    ]) {
+      refuse = PlatformException(code: code, message: 'no');
+      expect(await reason(), key, reason: code);
+    }
+
+    refuse = null;
+    final lost = reason();
+    await pumpEventQueue();
+    await native(sessions.last, 'notSaved');
+    expect(await lost, 'cameraReceiveFailed');
+  });
 }
