@@ -25,6 +25,7 @@ import '../../render/tiles/tile_cache.dart';
 import '../../render/tiles/tile_id.dart';
 import '../../services/debug/document_facts.dart';
 import '../../services/debug/error_log.dart';
+import '../../services/debug/slow_log.dart';
 import '../../utils/debouncer.dart';
 import '../../utils/monotonic.dart';
 import '../../utils/shader_pass_util.dart';
@@ -430,6 +431,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
 
   /// Raised when the document changes.
   int _docGen = 0;
+  final _slowPicture = SlowPicture();
   bool _disposed = false;
   final _settle = Debouncer();
 
@@ -687,6 +689,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         _clearBase();
         return;
       }
+      _slowPicture.change();
       // New source for the same photo (PPG → AHD): the old base stays until the new one is ready.
       _runBase();
       // The same for the whole mask hint. One being rendered has the old source and is dropped.
@@ -735,6 +738,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     ref.listen(debouncedDocumentProvider, (prev, next) {
       if (identical(next, prev)) return;
       _docGen++;
+      _slowPicture.change();
       _prefetchGen++;
       // Only a new geometry invalidates the coverage being prepared for the selected local
       // adjustment. After other edits it is still right and is updated when done
@@ -1614,6 +1618,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     final keep = visible.toSet();
     final allCurrent = visible.every((v) => state.tiles.containsKey(v) && _keys[v] == keys[v]);
     if (!allCurrent) return;
+    if (identical(doc, ref.read(debouncedDocumentProvider))) _slowPicture.done(doc);
     final tiles = <TileId, ui.Image>{};
     for (final e in state.tiles.entries) {
       if (keep.contains(e.key)) {
@@ -1685,6 +1690,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// A widget that shows the base was mounted. Pairs with [detachBase].
   void attachBase() {
     _dropBaseIfMisplaced(ref.read(debouncedDocumentProvider));
+    if (_baseUsers == 0) _slowPicture.shown();
     _baseUsers++;
     _wantFullSource();
     _runBase();
@@ -1863,6 +1869,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         unawaited(_prewarmSourceLevel(shaders, src, doc));
       }
       if (!draft && !isDragging) {
+        if (!_fineNow() && identical(doc, ref.read(debouncedDocumentProvider))) _slowPicture.done(doc);
         _armSelectedCoverage();
         _armLive();
         // A covered base changed nothing visible: keep a prefetch that is already scheduled.

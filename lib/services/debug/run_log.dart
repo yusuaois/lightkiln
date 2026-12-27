@@ -8,9 +8,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../utils/system_memory.dart';
 import '../app/system_info.dart';
 import 'debug_log_service.dart';
+import 'slow_log.dart';
 
 /// Logs the run itself: its start with version, device and changed settings, how the run before ended, the background,
-/// the window, low memory, and its end.
+/// the window, low memory, slow frames, and its end.
 ///
 /// A crash leaves no line. The next start recognizes it by the missing end.
 class RunLog with WidgetsBindingObserver {
@@ -26,7 +27,9 @@ class RunLog with WidgetsBindingObserver {
   /// Call it before anything else that logs.
   static void start() {
     debugPrint(_started);
-    WidgetsBinding.instance.addObserver(RunLog()..didChangeMetrics());
+    WidgetsBinding.instance
+      ..addObserver(RunLog()..didChangeMetrics())
+      ..addTimingsCallback(SlowFrames().add);
   }
 
   /// Call it once the log of earlier runs has been read.

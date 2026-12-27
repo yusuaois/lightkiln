@@ -262,6 +262,9 @@ void main() {
       '[Permission] cannot read photos: access to all files was refused',
       '[Import] 120 files: 100 new, 5 listed already, 15 left out by rawPriority',
       '[GpuLimits] largest texture: 16384',
+      '[Frames] 32 frames took more than 100 ms within 30.0 s, the longest 372 ms: '
+          'wait 2 ms, build 30 ms, queue 300 ms, raster 40 ms',
+      '[ViewportRender] the picture was finished 5.3 s after the last change, edits: denoiseLuma 40.00',
       '[Histogram] the whole picture is black, edits: exposure -10.00, lutNameA, curves',
       '[ViewportRender] base failed, keeping last frame: '
           'TextureTooLarge: 20000×13000, the maximum texture size of this device is 16384\n'

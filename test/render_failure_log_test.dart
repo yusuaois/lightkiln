@@ -1,4 +1,4 @@
-// Pictures that cannot be rendered, or come out blank: the log says why, and with which edits.
+// Pictures that cannot be rendered, come out blank or come late: the log says why, and with which edits.
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/render/graph/v2/doc_executor.dart';
+import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/utils/monotonic.dart';
 import 'package:lightkiln/widgets/develop/histogram_panel.dart';
 
 import 'helpers/log_lines.dart';
@@ -35,6 +37,8 @@ EditDocument _exposed(double exposure) => EditDocument(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => ViewportRenderNotifier.debugWarmup = false);
+  tearDown(() => ViewportRenderNotifier.debugWarmup = true);
 
   test('a preview that fails: the error, the edits and the stack trace in one entry', () async {
     final image = await _photo(128);
@@ -60,6 +64,64 @@ void main() {
         ),
       ),
     );
+  });
+
+  test(
+    'a preview that is finished long after an edit or a new source image: how long it took, and the edits',
+    () async {
+      final image = await _photo(128), next = await _photo(90);
+      addTearDown(image.dispose);
+      addTearDown(next.dispose);
+      final h = await ViewportHarness.create(image: image, display: const Size(96, 64));
+      addTearDown(h.dispose);
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 10));
+      addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+      // A millisecond counts as a second.
+      final watch = Stopwatch()..start();
+      debugMonotonicNow = () => watch.elapsed * 1000;
+      addTearDown(() => debugMonotonicNow = null);
+      for (final change in [() => h.setDoc(_exposed(0.5)), () => h.setImage(next)]) {
+        final lines = await logLines(() async {
+          change();
+          await h.quiet();
+        });
+        expect(lines, [
+          matches(
+            RegExp(
+              r'^\[ViewportRender\] the picture was finished \d+\.\d s after the last change, edits: exposure 0\.50$',
+            ),
+          ),
+        ]);
+      }
+    },
+  );
+
+  test('an edit while the main preview is hidden, as in the crop editor, is not late when the preview returns', () async {
+    final image = await _photo(128);
+    addTearDown(image.dispose);
+    final h = await ViewportHarness.create(image: image, display: const Size(96, 64));
+    addTearDown(h.dispose);
+    final watch = Stopwatch()..start();
+    var waited = Duration.zero;
+    debugMonotonicNow = () => watch.elapsed + waited;
+    addTearDown(() => debugMonotonicNow = null);
+    h.setDoc(_exposed(0));
+    await h.quiet();
+
+    Future<List<String>> editWhileHidden(double exposure, {required Duration render}) => logLines(() async {
+      h.notifier.detachBase();
+      h.setDoc(_exposed(exposure));
+      await h.quiet();
+      waited += const Duration(seconds: 25);
+      h.notifier.attachBase();
+      waited += render;
+      await h.quiet();
+      expect(h.state.baseDoc?.develop.exposure, exposure);
+    });
+    expect(await editWhileHidden(0.5, render: Duration.zero), isEmpty);
+    expect(await editWhileHidden(1, render: const Duration(seconds: 4)), [
+      matches(r'^\[ViewportRender\] the picture was finished [45]\.\d s after the last change, edits: exposure 1\.00$'),
+    ]);
   });
 
   testWidgets('a picture that becomes completely black or white is logged with the edits', (tester) async {
