@@ -197,6 +197,7 @@ void main() {
         '[Export] $name failed in write after 1.5 s (decode 1000 ms, write 5 ms), 812 MB used: ${os(path)}': 'failed in write after 1.5 s',
         '[LutLibrary] Import failed for $path: ${os(path)}': 'errno = 2',
         '[LutTextureCache] Failed to load LUT "Bob (1).vlt": FormatException: LUT_3D_SIZE': 'LUT_3D_SIZE',
+        '[Thumbnail] ${logName('Bob (1).cube')} failed: Bad state: lost device': 'failed: Bad state: lost device',
         '[LutLibrary] Deleted: "Bob (1).cube"': 'Deleted',
         '[LutLibrary] Imported: "Bob (1).cube" -> "Bob (1)_1.cube"': 'Imported',
         '[ImageUtil] loadWatermarkFileImage "$path" failed: ${os(path)}': 'errno = 2',
@@ -260,6 +261,12 @@ void main() {
       '[Window] 1080x2340 at 2.75, portrait, system bars: top 90, bottom 60',
       '[Permission] cannot read photos: access to all files was refused',
       '[Import] 120 files: 100 new, 5 listed already, 15 left out by rawPriority',
+      '[GpuLimits] largest texture: 16384',
+      '[Histogram] the whole picture is black, edits: exposure -10.00, lutNameA, curves',
+      '[ViewportRender] base failed, keeping last frame: '
+          'TextureTooLarge: 20000×13000, the maximum texture size of this device is 16384\n'
+          'edits: exposure 0.50, 2 local adjustments with 14 strokes\n'
+          '#0      GpuLimits.check (package:lightkiln/render/gpu_limits.dart:65:29)',
       '[Camera] search: found usb:04da,2382\nnot supported: 05ac:12a8',
       '[Camera] lightkiln_camera: Model DC-S5, firmware 2.9, used as Panasonic DC-S5',
       '[Camera] lightkiln_camera: camera: refused command 9404 (3000011 0 0): PTP General Error 2002',

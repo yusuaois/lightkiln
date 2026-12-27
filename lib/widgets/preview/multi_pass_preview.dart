@@ -10,6 +10,8 @@ import '../../render/graph/shader_registry.dart';
 import '../../render/graph/v2/doc_executor.dart';
 import '../../render/graph/v2/doc_lod.dart';
 import '../../render/graph/v2/doc_purposes.dart';
+import '../../services/debug/document_facts.dart';
+import '../../services/debug/error_log.dart';
 import '../../state/providers.dart';
 import '../../utils/shader_pass_util.dart';
 
@@ -113,13 +115,13 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
     }
     _isRendering = true;
     _pendingRender = false;
+    final doc = widget.document;
 
     // The scheduler orders it among other renders, after the visible tiles.
     final ticket = ref.read(renderSchedulerProvider).begin(RenderLane.preview);
     try {
       final gen = ++_generation;
       final src = widget.sourceImage;
-      final doc = widget.document;
 
       final isDragging = ref.read(isUserDraggingSliderProvider);
       final maxEdge = isDragging ? widget.draggingMaxEdge : widget.idleMaxEdge;
@@ -180,8 +182,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       debugPrint('[MultiPassPreview] Skipped render: source image disposed');
     } catch (e, st) {
       // A missing shader or failed node: keep the last frame instead of showing an incomplete one.
-      debugPrint('[MultiPassPreview] Render failed, keeping last frame: $e');
-      debugPrint('$st');
+      debugPrint('[MultiPassPreview] Render failed, keeping last frame: ${describeFailedRender(e, st, doc)}');
     } finally {
       ticket.end();
       _isRendering = false;
@@ -208,9 +209,9 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       );
     } on DocRenderCancelled {
       // The photo changed.
-    } catch (e) {
+    } catch (e, st) {
       // Only a warm-up: computed on demand after a failure.
-      debugPrint('[MultiPassPreview] source level prewarm failed: $e');
+      debugPrint('[MultiPassPreview] source level prewarm failed: ${describeError(e, st)}');
     }
   }
 

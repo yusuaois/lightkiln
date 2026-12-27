@@ -11,6 +11,7 @@ import '../../core/document/document.dart';
 import '../../render/graph/shader_registry.dart';
 import '../../render/graph/v2/doc_executor.dart';
 import '../../render/graph/v2/doc_purposes.dart';
+import '../../services/debug/document_facts.dart';
 import '../../utils/debouncer.dart';
 import '../../utils/shader_pass_util.dart';
 import '../../state/providers.dart';
@@ -65,6 +66,14 @@ class Histogram {
     return Histogram._(r, g, b, l, hueBuf, n);
   }
 
+  /// `black` or `white` when every pixel is, otherwise null.
+  String? get blank => switch (totalPixels) {
+    0 => null,
+    final all when luma.first == all => 'black',
+    final all when luma.last == all => 'white',
+    _ => null,
+  };
+
   static final empty = Histogram._(_zero, _zero, _zero, _zero, _zero360, 0);
   static final _zero = Int32List(256);
   static final _zero360 = Int32List(360);
@@ -100,6 +109,9 @@ class LiveHistogramPanel extends ConsumerStatefulWidget {
 class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
   Histogram _hist = Histogram.empty;
   HistogramMode _mode = HistogramMode.rgb;
+
+  /// [Histogram.blank] of the last one.
+  String? _blank;
   final _debounce = Debouncer();
   bool _computing = false;
 
@@ -191,6 +203,11 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
         if (!mounted || widget.sourceImage != captured) return;
         final hist = Histogram.fromRgba(bd.buffer.asUint8List());
         if (mounted) setState(() => _hist = hist);
+        final blank = hist.blank;
+        if (blank != null && blank != _blank) {
+          debugPrint('[Histogram] the whole picture is $blank, edits: ${describeEdits(doc)}');
+        }
+        _blank = blank;
         LiveHistogramPanel.debugOnComputed?.call(doc);
       } finally {
         rendered.dispose();
@@ -200,9 +217,9 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
     } on DisposedImageException {
       // The texture is gone: skip this one.
       debugPrint('[Histogram] Skipped compute: source image disposed');
-    } catch (e) {
+    } catch (e, st) {
       // A shader is missing or a pass failed: keep the last histogram.
-      debugPrint('[Histogram] Render failed: $e');
+      debugPrint('[Histogram] Render failed: ${describeFailedRender(e, st, doc)}');
     } finally {
       ticket.end();
       _computing = false;

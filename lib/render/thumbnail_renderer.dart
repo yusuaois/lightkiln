@@ -13,6 +13,9 @@ import 'cache/lut_texture_cache.dart';
 import 'graph/shader_registry.dart';
 import 'graph/v2/doc_executor.dart';
 import 'graph/v2/doc_purposes.dart';
+import '../services/debug/document_facts.dart';
+import '../services/debug/error_log.dart';
+import '../services/debug/file_facts.dart';
 import '../services/lut/lut_library.dart';
 import '../state/document/document_state.dart';
 import '../state/image/image_state.dart';
@@ -282,7 +285,10 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         return;
       }
       if (result != null) _commit(task.key, result);
-    } catch (_) {
+    } catch (e, st) {
+      if (!_disposed && task.sourceKey == _lastSourceKey) {
+        debugPrint('[Thumbnail] ${logName(task.entry.name)} failed: ${describeError(e, st)}');
+      }
     } finally {
       state = state.copyWith(rendering: {...state.rendering}..remove(task.key));
       safe.dispose();
@@ -334,7 +340,8 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
       } else if (result != null) {
         _commit(t.key, result);
       }
-    } catch (_) {
+    } catch (e, st) {
+      if (!stale()) debugPrint('[Thumbnail] preset failed: ${describeError(e, st)}');
     } finally {
       // An outdated task leaves the state alone: a new photo has already cleared it, and the same
       // key may be queued again.
@@ -387,7 +394,10 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         return;
       }
       _commit(key, result.image);
-    } catch (_) {
+    } catch (e, st) {
+      if (!_disposed && sourceKey == _lastSourceKey) {
+        debugPrint('[Thumbnail] failed: ${describeFailedRender(e, st, document)}');
+      }
     } finally {
       ticket.end();
       if (!_disposed) state = state.copyWith(rendering: {...state.rendering}..remove(key));

@@ -26,6 +26,10 @@ String describeEdits(EditDocument? document) {
   }
 }
 
+/// Why a picture is not rendered, for a log line: the error, the edits, and the stack trace.
+String describeFailedRender(Object error, StackTrace stack, EditDocument? document) =>
+    '$error\nedits: ${describeEdits(document)}\n$stack';
+
 Iterable<String> _changes(Map<String, Object?> now, Map<String, Object?> neutral) => [
   for (final MapEntry(:key, :value) in now.entries)
     if ('$value' != '${neutral[key]}')

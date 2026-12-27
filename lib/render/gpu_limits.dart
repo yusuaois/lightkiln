@@ -46,7 +46,10 @@ abstract final class GpuLimits {
   static int? get maxTextureSize => debugMaxTextureSize ?? _maxTextureSize;
 
   /// Probes once. Later calls return the same result.
-  static Future<int> probe() => _probing ??= _probe().then((v) => _maxTextureSize = v);
+  static Future<int> probe() => _probing ??= _probe().then((v) {
+    debugPrint('[GpuLimits] largest texture: $v');
+    return _maxTextureSize = v;
+  });
 
   /// Throws [TextureTooLarge] when a [width]×[height] render target exceeds the limit.
   ///

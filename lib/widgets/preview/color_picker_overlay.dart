@@ -13,6 +13,7 @@ import '../../render/graph/shader_registry.dart';
 import '../../render/graph/v2/doc_executor.dart';
 import '../../render/graph/v2/doc_lod.dart';
 import '../../render/graph/v2/doc_purposes.dart';
+import '../../services/debug/error_log.dart';
 import '../../state/providers.dart';
 import '../../utils/single_pointer_gesture_detector.dart';
 
@@ -104,7 +105,8 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
       } finally {
         rendered.dispose();
       }
-    } catch (_) {
+    } catch (e, st) {
+      debugPrint('[ColorPicker] failed: ${describeError(e, st)}');
     } finally {
       _rendering = false;
       if (_stale && mounted) _render();

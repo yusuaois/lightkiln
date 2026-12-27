@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../services/debug/error_log.dart';
 import '../../services/sr/sr_service.dart';
 
 /// Preview of super-resolution for a part of the photo, in the lower right corner of the preview. A
@@ -174,8 +175,8 @@ class _SrPreviewOverlayState extends ConsumerState<SrPreviewOverlay> {
         });
         old?.dispose();
       }
-    } catch (e) {
-      debugPrint('[SrPreview] Inference failed: $e');
+    } catch (e, st) {
+      debugPrint('[SrPreview] Inference failed: ${describeError(e, st)}');
       if (mounted) setState(() => _loading = false);
     }
   }

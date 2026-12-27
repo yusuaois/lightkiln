@@ -23,6 +23,8 @@ import '../../render/graph/v2/patch_average.dart';
 import '../../render/hi_res/hi_res_tiles.dart';
 import '../../render/tiles/tile_cache.dart';
 import '../../render/tiles/tile_id.dart';
+import '../../services/debug/document_facts.dart';
+import '../../services/debug/error_log.dart';
 import '../../utils/debouncer.dart';
 import '../../utils/monotonic.dart';
 import '../../utils/shader_pass_util.dart';
@@ -1016,8 +1018,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       return null;
     } on DisposedImageException {
       return null;
-    } catch (e) {
-      debugPrint('[ViewportRender] sample failed: $e');
+    } catch (e, st) {
+      debugPrint('[ViewportRender] sample failed: ${describeError(e, st)}');
       return null;
     } finally {
       ticket.end(presents: false);
@@ -1368,9 +1370,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
     } on DocRenderCancelled {
       _disposeTiles(fresh.values);
-    } catch (e) {
+    } catch (e, st) {
       _disposeTiles(fresh.values);
-      debugPrint('[ViewportRender] cache fill failed: $e');
+      debugPrint('[ViewportRender] cache fill failed: ${describeError(e, st)}');
     } finally {
       _filling = false;
       if (_fillAgain && !_disposed) _fillFromCache();
@@ -1539,9 +1541,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     } on DocRenderCancelled {
       _disposeTiles(fresh.values);
       _protectNext = cancelledByDoc;
-    } catch (e) {
+    } catch (e, st) {
       _disposeTiles(fresh.values);
-      debugPrint('[ViewportRender] tiles failed: $e');
+      debugPrint('[ViewportRender] tiles failed: ${describeFailedRender(e, st, t.doc)}');
       // Rendering failed: stale tiles must not stay over the base.
       if (!_disposed && _contentStale) _evictNow();
     } finally {
@@ -1780,6 +1782,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     _basePending = false;
     _prefetchGen++;
     RenderTicket? ticket;
+    EditDocument? doc;
     try {
       // Let the running tile batch finish, and wait for idle time while fully covered. Then render
       // the latest document.
@@ -1788,7 +1791,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       _basePending = false;
       final shaders = ref.read(shaderRegistryProvider).value;
       final src = ref.read(previewSourceProvider);
-      final doc = ref.read(debouncedDocumentProvider);
+      doc = ref.read(debouncedDocumentProvider);
       if (shaders == null || src == null || doc == null) return;
       final gen = _baseGen;
       final isDragging = ref.read(isUserDraggingSliderProvider);
@@ -1872,8 +1875,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       debugPrint('[ViewportRender] base skipped: source image disposed');
     } catch (e, st) {
       // A missing shader or failed node: keep the last frame instead of showing an incomplete one.
-      debugPrint('[ViewportRender] base failed, keeping last frame: $e');
-      debugPrint('$st');
+      debugPrint('[ViewportRender] base failed, keeping last frame: ${describeFailedRender(e, st, doc)}');
     } finally {
       ticket?.end();
       _baseRendering = false;
@@ -1933,9 +1935,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       );
     } on DocRenderCancelled {
       // The photo changed.
-    } catch (e) {
+    } catch (e, st) {
       // Only a warm-up: computed on demand after a failure.
-      debugPrint('[ViewportRender] source level prewarm failed: $e');
+      debugPrint('[ViewportRender] source level prewarm failed: ${describeError(e, st)}');
     } finally {
       ticket.end();
     }
@@ -2408,8 +2410,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (!dragging) _armLive();
     } on DocRenderCancelled {
       // Invalidated meanwhile.
-    } catch (e) {
-      debugPrint('[ViewportRender] mask hint failed: $e');
+    } catch (e, st) {
+      debugPrint('[ViewportRender] mask hint failed: ${describeError(e, st)}');
     } finally {
       ticket?.end();
       _maskBaseRendering = false;
@@ -2564,9 +2566,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       if (current) _settleMaskOn(t.doc, local, t.visible, keys);
     } on DocRenderCancelled {
       _disposeTiles(fresh.values);
-    } catch (e) {
+    } catch (e, st) {
       _disposeTiles(fresh.values);
-      debugPrint('[ViewportRender] mask hint tiles failed: $e');
+      debugPrint('[ViewportRender] mask hint tiles failed: ${describeFailedRender(e, st, t.doc)}');
     } finally {
       _maskTilesHurry = null;
       ticket.end();
@@ -3224,11 +3226,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
           _adoptPromotion(g, stroke.id, effect, mask);
           debugLastPromotionMs = sw.elapsedMicroseconds / 1000;
         }
-      } catch (e) {
+      } catch (e, st) {
         // The promotion failed: the committed document is rendered as usual. The session that
         // succeeded is used, and the last frame of the other stays until then ([_adoptPromotion]).
         // After a change of photo, a dispose or an error during the swap, everything is removed.
-        debugPrint('[ViewportRender] live promotion failed: $e');
+        debugPrint('[ViewportRender] live promotion failed: ${describeError(e, st)}');
         if (_disposed || g.cancelled || adopting) {
           if (!adopting) {
             effect?.dispose();
@@ -3596,11 +3598,11 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       } else if (anyShown || tailChanged) {
         _set();
       }
-    } catch (e) {
+    } catch (e, st) {
       // The live picture failed: drop the session and trace the rest, in the same update, so that
       // something is always on screen. The release renders as usual. Do not open another session,
       // which would probably fail too.
-      debugPrint('[ViewportRender] live frame failed: $e');
+      debugPrint('[ViewportRender] live frame failed: ${describeError(e, st)}');
       if (!_disposed && identical(_liveGroup, g)) {
         _strokeReal = false;
         _tracePending = false;
@@ -4297,10 +4299,10 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       return session;
     } on DocRenderCancelled {
       return null;
-    } catch (e) {
+    } catch (e, st) {
       // Not possible, for example because the local adjustment has no mask to show yet: no live
       // picture, normal rendering after release.
-      debugPrint('[ViewportRender] live session not prepared: $e');
+      debugPrint('[ViewportRender] live session not prepared: ${describeError(e, st)}');
       return null;
     } finally {
       s.dispose();
@@ -4532,8 +4534,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         // Invalidated meanwhile.
         debugSelCancels++;
         _selEvent('cancel');
-      } catch (e) {
-        debugPrint('[ViewportRender] coverage prewarm failed: $e');
+      } catch (e, st) {
+        debugPrint('[ViewportRender] coverage prewarm failed: ${describeError(e, st)}');
       } finally {
         ticket.end();
         _selBusy--;
@@ -4673,8 +4675,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       }
     } on DocRenderCancelled {
       // Yielded: finished parts stay in the cache.
-    } catch (e) {
-      debugPrint('[ViewportRender] prefetch failed: $e');
+    } catch (e, st) {
+      debugPrint('[ViewportRender] prefetch failed: ${describeError(e, st)}');
     } finally {
       ticket.end();
       debugPrefetched = stored;

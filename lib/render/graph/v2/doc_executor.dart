@@ -18,6 +18,7 @@ import '../../../persistence/codec_v2/codec_v2.dart';
 import '../../../retouch/retouch_plan.dart';
 import '../../../retouch/retouch_runtime.dart';
 import '../../../retouch/spot_heal_search.dart';
+import '../../../services/debug/error_log.dart';
 import '../../cache/lut_texture_cache.dart';
 import '../../curve_baker.dart';
 import '../../develop_uniforms.dart';

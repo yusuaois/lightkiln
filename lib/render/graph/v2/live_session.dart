@@ -1808,9 +1808,9 @@ final class LiveSession {
       }
     } on DocRenderCancelled {
       // the session has ended
-    } catch (e) {
+    } catch (e, st) {
       // The first frame draws what is missing.
-      if (!_closed) debugPrint('[LiveSession] underlay failed: $e');
+      if (!_closed) debugPrint('[LiveSession] underlay failed: ${describeError(e, st)}');
     }
   });
 
@@ -1879,9 +1879,9 @@ final class LiveSession {
       }
     } on DocRenderCancelled {
       // the session has ended
-    } catch (e) {
+    } catch (e, st) {
       _prepareFailed = true;
-      if (!_closed) debugPrint('[LiveSession] prepare failed: $e');
+      if (!_closed) debugPrint('[LiveSession] prepare failed: ${describeError(e, st)}');
     }
   }
 
@@ -3115,9 +3115,9 @@ final class LiveSession {
             }
           } on DocRenderCancelled {
             // abandoned by the caller
-          } catch (e) {
+          } catch (e, st) {
             // This only prepares ahead: on failure the next stroke draws it.
-            debugPrint('[LiveSession] coverage not promoted: $e');
+            debugPrint('[LiveSession] coverage not promoted: ${describeError(e, st)}');
           } finally {
             pc.run.disposeAll();
           }
@@ -3195,9 +3195,9 @@ final class LiveSession {
       }
     } on DocRenderCancelled {
       // abandoned by the caller
-    } catch (e) {
+    } catch (e, st) {
       // This only prepares ahead: on failure later renders compute it.
-      debugPrint('[LiveSession] retouch not promoted: $e');
+      debugPrint('[LiveSession] retouch not promoted: ${describeError(e, st)}');
     } finally {
       lr.dispose();
       crun.disposeAll();

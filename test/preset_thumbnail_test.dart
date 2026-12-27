@@ -30,6 +30,7 @@ import 'package:lightkiln/services/export/xmp_import.dart';
 import 'package:lightkiln/state/providers.dart';
 import 'package:lightkiln/widgets/develop/sections/preset/preset_section.dart';
 
+import 'helpers/log_lines.dart';
 import 'helpers/m2_helpers.dart';
 import 'helpers/render_helpers.dart';
 import 'helpers/viewport_harness.dart';
@@ -180,6 +181,24 @@ void main() {
     for (final v in out.px.take(3)) {
       expect(v, closeTo(40, 1));
     }
+  });
+
+  test('one that cannot be drawn is logged, unless the photo has changed meanwhile', () async {
+    await open(await _photo('a.jpg', 60));
+    final other = await _photo('b.jpg', 90);
+    Future<List<String>> failing(String id, void Function() meanwhile) => logLines(() async {
+      var steps = 0;
+      DocRenderExecutor.debugStepDelay = () {
+        steps++;
+        meanwhile();
+        throw StateError('lost device');
+      };
+      renderer.request(id, (_) => _lifted);
+      await until(() => steps > 0);
+      await quiet();
+    });
+    expect(await failing('a', () {}), [startsWith('[Thumbnail] preset failed: Bad state: lost device\n#0 ')]);
+    expect(await failing('b', () => photo.show(other)), isEmpty);
   });
 
   test('those of presets include the curves, those of LUTs do not; sharpening and noise reduction are never drawn', () {
