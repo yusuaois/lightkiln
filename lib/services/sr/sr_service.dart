@@ -210,9 +210,10 @@ class SrService {
     OrtRunOptions? options;
     try {
       options = OrtRunOptions();
-      final out = _infer(_session!, options, _inputName!, _rgbaToNchw(rgbaBytes, width, height), width, height);
+      final padW = width + width % 2, padH = height + height % 2;
+      final out = _infer(_session!, options, _inputName!, tileInput(rgbaBytes, width, 0, 0, width, height), padW, padH);
       if (out == null) return null;
-      return _rgbaToUiImage(_nchwToRgba(out, width * 2, height * 2), width * 2, height * 2);
+      return _rgbaToUiImage(_nchwToRgba(out, padW * 2, padH * 2), padW * 2, padH * 2);
     } catch (e) {
       debugPrint('[SrService] upscaleRegion failed: $e');
       return null;
@@ -447,13 +448,17 @@ class SrService {
 
   // ---- Helpers ----
 
-  static Float32List _rgbaToNchw(Uint8List rgba, int w, int h) {
-    final nchw = Float32List(3 * h * w);
-    final plane = h * w;
-    for (int y = 0; y < h; y++) {
-      for (int x = 0; x < w; x++) {
-        final s = (y * w + x) * 4;
-        final d = y * w + x;
+  /// The part ([w]×[h]) at ([x0], [y0]) of an RGBA image [width] wide, as NCHW. The model needs even
+  /// sizes, so an odd side repeats its last pixel.
+  @visibleForTesting
+  static Float32List tileInput(Uint8List rgba, int width, int x0, int y0, int w, int h) {
+    final padW = w + w % 2, padH = h + h % 2, plane = padW * padH;
+    final nchw = Float32List(3 * plane);
+    for (int y = 0; y < padH; y++) {
+      for (int x = 0; x < padW; x++) {
+        final sx = math.min(x, w - 1), sy = math.min(y, h - 1);
+        final s = ((y0 + sy) * width + x0 + sx) * 4;
+        final d = y * padW + x;
         nchw[d] = rgba[s] / 255.0;
         nchw[plane + d] = rgba[s + 1] / 255.0;
         nchw[plane * 2 + d] = rgba[s + 2] / 255.0;
@@ -571,7 +576,6 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
     final srcW = p.srcW;
     final srcH = p.srcH;
     const overlap = SrService._overlap;
-    final srcBytes = p.srcBytes;
 
     final columns = SrService._spans(srcW);
     final rows = SrService._spans(srcH);
@@ -595,31 +599,9 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
         final tw = x1 - x0;
         final th = y1 - y0;
 
-        // The model needs even sizes, so pad tiles at the edges.
-        final padW = tw.isOdd ? tw + 1 : tw;
-        final padH = th.isOdd ? th + 1 : th;
-
-        // Copy the tile, padded with zeros.
-        final tileBytes = Uint8List(padW * padH * 4);
-        for (int y = 0; y < th; y++) {
-          final srcOff = ((y0 + y) * srcW + x0) * 4;
-          final dstOff = y * padW * 4;
-          tileBytes.setRange(dstOff, dstOff + tw * 4, srcBytes, srcOff);
-        }
-
-        // RGBA → NCHW
-        final input = Float32List(3 * padH * padW);
-        final plane = padH * padW;
-        for (int y = 0; y < padH; y++) {
-          for (int x = 0; x < padW; x++) {
-            final s = (y * padW + x) * 4;
-            final d = y * padW + x;
-            input[d] = tileBytes[s] / 255.0;
-            input[plane + d] = tileBytes[s + 1] / 255.0;
-            input[plane * 2 + d] = tileBytes[s + 2] / 255.0;
-          }
-        }
-
+        final padW = tw + tw % 2;
+        final padH = th + th % 2;
+        final input = SrService.tileInput(p.srcBytes, srcW, x0, y0, tw, th);
         final flat = SrService._infer(session, runOptions, inputName, input, padW, padH);
         if (flat != null) {
           // Output size of the tile without padding.

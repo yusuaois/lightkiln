@@ -330,6 +330,18 @@ void main() {
     expect(loads, hasLength(2));
   });
 
+  test('a tile with an odd side repeats its last pixel: black there would darken the edge of the photo', () {
+    // The last three columns of a 5×3 image.
+    final rgba = Uint8List.fromList([
+      for (var i = 0; i < 5 * 3; i++) ...[i, 100 + i, 200 + i, 255],
+    ]);
+    const pixels = [2, 3, 4, 4, 7, 8, 9, 9, 12, 13, 14, 14, 12, 13, 14, 14];
+    expect(SrService.tileInput(rgba, 5, 2, 0, 3, 3), [
+      for (final channel in const [0, 100, 200])
+        for (final i in pixels) closeTo((channel + i) / 255, 1e-6),
+    ]);
+  });
+
   group('memory guard', () {
     const gb = 1 << 30;
 
