@@ -11,6 +11,8 @@ import '../core/theme/app_spacing.dart';
 import '../core/theme/app_typography.dart';
 import '../core/constants/raw_formats.dart';
 import '../core/models/tethered_shot.dart';
+import '../services/debug/error_log.dart';
+import '../services/debug/file_facts.dart';
 import '../state/providers.dart';
 import '../widgets/app/file_name_text.dart';
 import '../widgets/app/format_label.dart';
@@ -56,6 +58,7 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
     try {
       final dir = Directory(widget.dirPath);
       if (!await dir.exists()) {
+        debugPrint('[Import] the folder is gone${unusualPath(widget.dirPath)}');
         setState(() {
           _error = tr('folderImportNotFound');
           _loading = false;
@@ -63,10 +66,11 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
         return;
       }
       final paths = <String>[];
+      var files = 0;
       await for (final e in dir.list(recursive: false, followLinks: false)) {
-        if (e is File && RawFormats.isSupported(e.path)) {
-          paths.add(e.path);
-        }
+        if (e is! File) continue;
+        files++;
+        if (RawFormats.isSupported(e.path)) paths.add(e.path);
       }
       paths.sort(
         (a, b) =>
@@ -81,7 +85,12 @@ class _FolderImportScreenState extends State<_FolderImportScreen> {
         _error = null;
         _loading = false;
       });
-    } catch (e) {
+      debugPrint(
+        '[Import] folder of $files files${unusualPath(widget.dirPath)}: ${paths.length} photos, '
+        '$_hidden left out by ${widget.mode.name}',
+      );
+    } catch (e, st) {
+      debugPrint('[Import] cannot list the folder: ${describeError(e, st)}');
       if (!mounted) return;
       setState(() {
         _error = e.toString();

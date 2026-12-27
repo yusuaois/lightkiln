@@ -30,6 +30,7 @@ import 'package:lightkiln/widgets/develop/sections/lut/lut_section.dart';
 import 'package:lightkiln/widgets/develop/sections/preset/preset_section.dart';
 
 import '../helpers/develop_harness.dart';
+import '../helpers/log_lines.dart';
 import '../helpers/test_lut.dart';
 import '../helpers/translations.dart';
 
@@ -316,14 +317,34 @@ void main() {
       await tester.tap(find.text('go'));
       final told = find.textContaining('未导入白平衡');
       await drain(tester);
-      picked.complete(file.path);
-      await wait(tester, () => told.evaluate().isNotEmpty);
+      final lines = await logLines(() async {
+        picked.complete(file.path);
+        await wait(tester, () => told.evaluate().isNotEmpty);
+      });
       expect(told, findsOneWidget);
+      expect(lines, contains('[Presets] "lr.xmp" has ${imported ? 1 : 0} settings, without its white balance'));
       expect(find.textContaining('已导入 1 项'), imported ? findsOneWidget : findsNothing);
       expect(both((d) => d.develop.exposure).$1, imported ? 0.5 : 0);
       expect(both((d) => d.develop.temperature), before);
     });
   }
+
+  testWidgets('import a damaged XMP: the log says why it failed', (tester) async {
+    final file = File(p.join(p.dirname(a), 'cut.xmp'))..writeAsStringSync('<html');
+    await show(
+      tester,
+      Consumer(
+        builder: (context, ref, _) => TextButton(onPressed: () => importXmpPreset(context, ref), child: const Text('go')),
+      ),
+    );
+    await tester.tap(find.text('go'));
+    await drain(tester);
+    final lines = await logLines(() async {
+      picked.complete(file.path);
+      await wait(tester, () => find.byType(SnackBar).evaluate().isNotEmpty);
+    });
+    expect(lines, contains(startsWith('[Presets] cannot import "cut.xmp", 5 B, starts with 3C 68 74 6D 6C: FormatException: ')));
+  });
 
   testWidgets('auto lens correction tapped while the document is already the next photo and the picture still the previous one: writes to neither', (tester) async {
     await show(tester, const LensSection());

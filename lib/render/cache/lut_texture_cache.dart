@@ -34,6 +34,9 @@ class LutTextureCache {
   final int _capacity = 8;
   final Set<String> _activeLuts = {}; // Never evicted
 
+  /// Names of LUTs that were not in the library, to log each only once.
+  final _missing = <String>{};
+
   /// Protects the LUTs in use from eviction.
   void protect(String? lutA, String? lutB) {
     _activeLuts.clear();
@@ -71,7 +74,10 @@ class LutTextureCache {
           break;
         }
       }
-      if (entry == null) return null;
+      if (entry == null) {
+        if (_missing.add(target)) debugPrint('[LutTextureCache] a LUT that the edits use is not installed');
+        return null;
+      }
 
       try {
         final lut = await CubeLut.fromFile(entry.filePath);

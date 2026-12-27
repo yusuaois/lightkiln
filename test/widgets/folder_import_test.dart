@@ -19,6 +19,7 @@ import 'package:image/image.dart' as img_pkg;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/log_lines.dart';
 import '../helpers/temp_dir.dart';
 import '../helpers/translations.dart';
 
@@ -162,9 +163,12 @@ void main() {
     (ImportMode.all, ['a.arw', 'a.jpg', 'b.arw', 'b.JPG', 'b.png', 'c.jpg', 'd.tif'], null),
   ]) {
     testWidgets('${mode.name}: lists only what would be imported; importing all of it adds the number of photos on the button', (tester) async {
-      await open(tester, fake(folder), mode: mode);
-      await waitFor(tester, loaded);
+      final lines = await logLines(() async {
+        await open(tester, fake(folder), mode: mode);
+        await waitFor(tester, loaded);
+      });
       expect(names(tester), listed);
+      expect(lines, contains('[Import] folder of 9 files: 7 photos, ${7 - listed.length} left out by ${mode.name}'));
       expect(find.textContaining('同名'), note?.contains('同名') ?? false ? findsOneWidget : findsNothing);
       expect(find.textContaining('未列出'), note?.contains('未列出') ?? false ? findsOneWidget : findsNothing);
       if (note != null) expect(find.text(note), findsOneWidget);
@@ -214,7 +218,7 @@ void main() {
     expect(find.text('取消全选'), findsOneWidget);
 
     final away = dir.renameSync('${dir.path}_away');
-    await refresh(tester);
+    expect(await logLines(() => refresh(tester)), ['[Import] the folder is gone']);
     expect(find.text('文件夹不存在或无法访问'), findsOneWidget);
     expect(find.textContaining('同名'), findsNothing);
     away.renameSync(dir.path);

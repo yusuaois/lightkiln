@@ -14,6 +14,8 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../persistence/new_file.dart';
+import '../../../../services/debug/error_log.dart';
+import '../../../../services/debug/file_facts.dart';
 import '../../../../services/export/xmp_export.dart';
 import '../../../../services/export/xmp_import.dart';
 import '../../../../state/providers.dart';
@@ -552,6 +554,9 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
     }
     if (doc == null) return;
     final (newParams, hit, whiteBalanceSkipped) = XmpImport.parse(content, doc.v1Global);
+    debugPrint(
+      '[Presets] ${logName(path)} has ${hit.length} settings${whiteBalanceSkipped ? ', without its white balance' : ''}',
+    );
     if (hit.isEmpty) {
       messenger.showSnackBar(SnackBar(content: Text(tr(whiteBalanceSkipped ? 'xmpWhiteBalanceSkipped' : 'xmpNoFields'))));
       return;
@@ -571,7 +576,8 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
         duration: Duration(seconds: whiteBalanceSkipped ? 6 : 3),
       ),
     );
-  } catch (e) {
+  } catch (e, st) {
+    debugPrint('[Presets] cannot import ${logName(path)}, ${brokenFile(path)}: ${describeError(e, st)}');
     messenger.showSnackBar(
       SnackBar(content: Text(tr('xmpImportFailed', args: [e.toString()]))),
     );

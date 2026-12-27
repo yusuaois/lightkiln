@@ -157,6 +157,11 @@ void main() {
             'Canon EOS R5, 6000x4000, EXIF orientation 6, RGB color profile "Display P3", converted',
         '[ImageLoader] cannot decode $name, 3 ms: FormatException: Invalid image data (65500 × 65500, 650 B), 650 B, starts with FF D8':
             'Invalid image data (65500 × 65500, 650 B), 650 B, starts with FF D8',
+        '[Presets] cannot read ${logName('Bob (1).xmp')}, 11 B, starts with 3C 78: XmlParserException: bad': 'starts with 3C 78',
+        '[Presets] ${logName('Bob (1).xmp')} has 1 settings, without its white balance': 'without its white balance',
+        "[Import] cannot list the folder: FileSystemException: Directory listing failed, path = '${path.replaceAll('.ARW', '')}' "
+                '(OS Error: Permission denied, errno = 13)':
+            'errno = 13',
         '[Import] thumbnails read, 812 ms, 3 failed: $name RawDecodeException(-2): Unsupported file format, $name x':
             'RawDecodeException(-2): Unsupported file format',
         '[Sidecar] $name: selection data is missing (cannot read assets [a1.png]), references are kept': 'selection data is missing',
@@ -261,6 +266,7 @@ void main() {
       '[Window] 1080x2340 at 2.75, portrait, system bars: top 90, bottom 60',
       '[Permission] cannot read photos: access to all files was refused',
       '[Import] 120 files: 100 new, 5 listed already, 15 left out by rawPriority',
+      '[Import] folder of 345 files (non-ASCII path): 120 photos, 15 left out by rawPriority',
       '[Segmentation] failed in load after 0.4 s (load 412 ms), 812 MB used, 3105 MB free: the model is not available',
       '[SmartRegion] done in 0.1 s (render 40 ms, select 35 ms), 1280x853',
       '[GpuLimits] largest texture: 16384',
@@ -268,6 +274,7 @@ void main() {
           'wait 2 ms, build 30 ms, queue 300 ms, raster 40 ms',
       '[ViewportRender] the picture was finished 5.3 s after the last change, edits: denoiseLuma 40.00',
       '[Histogram] the whole picture is black, edits: exposure -10.00, lutNameA, curves',
+      '[LutTextureCache] a LUT that the edits use is not installed',
       '[ViewportRender] base failed, keeping last frame: '
           'TextureTooLarge: 20000×13000, the maximum texture size of this device is 16384\n'
           'edits: exposure 0.50, 2 local adjustments with 14 strokes\n'

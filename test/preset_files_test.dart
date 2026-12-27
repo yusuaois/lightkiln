@@ -35,6 +35,7 @@ import 'package:lightkiln/utils/documents_folder.dart';
 import 'package:lightkiln/widgets/develop/sections/preset/preset_section.dart';
 
 import 'helpers/damage.dart';
+import 'helpers/log_lines.dart';
 
 const _hashesKey = 'assets_release_hashes_presets';
 const _versionKey = 'assets_release_version_presets';
@@ -184,6 +185,17 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
+  });
+
+  test('a file that cannot be read is not in the list, and the log says why', () async {
+    write('Mine', _xmp('+0.30'));
+    write('Cut', '<x:xmpmeta');
+    late ProviderContainer container;
+    final lines = await logLines(() async => (_, container) = await launch('A'));
+    expect(listed(container), allOf(contains('Mine'), isNot(contains('Cut'))));
+    expect(lines.where((line) => line.startsWith('[Presets]')), [
+      startsWith('[Presets] cannot read "Cut.xmp", 10 B, starts with 3C 78 3A 78 6D 70 6D 65 74 61: FormatException: '),
+    ]);
   });
 
   test('Windows without its documents folder: an error instead of presets in another folder', () async {

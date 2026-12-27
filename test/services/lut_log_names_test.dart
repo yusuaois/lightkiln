@@ -55,6 +55,17 @@ void main() {
     });
   }
 
+  test('a LUT that is not installed: once, without its name', () async {
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => dir.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    for (var i = 0; i < 2; i++) {
+      expect(await LutTextureCache.instance.load('Client Wang cold'), isNull);
+    }
+    expect(lines, ['[LutTextureCache] a LUT that the edits use is not installed']);
+  });
+
   test('the line about an import: the name of a .vlt is removed too', () {
     final out = LogRedactor().apply('[LutLibrary] Imported: "Client Wang warm.vlt" -> "Client Wang warm_1.vlt"');
     expect(out, '[LutLibrary] Imported: "<file 1>.vlt" -> "<file 2>.vlt"');

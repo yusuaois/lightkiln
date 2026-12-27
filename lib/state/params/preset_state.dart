@@ -13,6 +13,8 @@ import '../../core/models/crop_params.dart';
 import '../../persistence/atomic_file.dart';
 import '../../render/export/export_template.dart';
 import '../../services/app/assets_init.dart';
+import '../../services/debug/error_log.dart';
+import '../../services/debug/file_facts.dart';
 import '../../services/export/xmp_export.dart';
 import '../../services/export/xmp_import.dart';
 import '../../utils/documents_folder.dart';
@@ -185,7 +187,9 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
         final content = await file.readAsString();
         final (params, corrections) = XmpImport.parsePreset(content);
         presets.add(Preset(id: id, name: id, params: params, corrections: corrections));
-      } catch (_) {}
+      } catch (e, st) {
+        debugPrint('[Presets] cannot read ${logName(file.path)}, ${brokenFile(file.path)}: ${describeError(e, st)}');
+      }
     }
     presets.sort((a, b) {
       final bundled = _bundled.contains(a.id);
