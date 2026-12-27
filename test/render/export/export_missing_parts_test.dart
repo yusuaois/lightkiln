@@ -279,6 +279,8 @@ void main() {
       final autosave = c.read(sidecarEnabledProvider.notifier);
       await autosave.set(false);
       await c.read(shotsNotifierProvider.notifier).addFiles([slow, edited]);
+      // 选中的那张的尺寸已经知道了，不清掉就没有谁在等它
+      SourceProbe.debugClear();
       final hold = Completer<void>();
       SourceProbe.debugOverride = (path) async {
         if (path == slow) await hold.future;
