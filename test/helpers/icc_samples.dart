@@ -87,6 +87,49 @@ Uint8List jpeg(img.Image image, [Uint8List? icc, List<int> order = const [1], in
   return Uint8List.fromList([...plain.take(2), if (icc != null) ...app2(icc, order, count), ...plain.skip(2)]);
 }
 
+/// EXIF 那一段（APP1）：只写颜色空间 [colorSpace] 和互通标记 [interop]，没有给的不写
+List<int> exifColor({int? colorSpace, String? interop, Endian endian = Endian.little}) {
+  final entries = (colorSpace == null ? 0 : 1) + (interop == null ? 0 : 1);
+  const exifAt = 26;
+  final interopAt = exifAt + 2 + 12 * entries + 4;
+  final out = ByteData(interopAt + 18);
+  var at = 0;
+  void entry(int tag, int type, int count) {
+    out.setUint16(at, tag, endian);
+    out.setUint16(at + 2, type, endian);
+    out.setUint32(at + 4, count, endian);
+    at += 12;
+  }
+
+  out.setUint16(0, endian == Endian.little ? 0x4949 : 0x4D4D);
+  out.setUint16(2, 42, endian);
+  out.setUint32(4, 8, endian);
+  out.setUint16(8, 1, endian);
+  at = 10;
+  entry(0x8769, 4, 1);
+  out.setUint32(at - 4, exifAt, endian);
+  out.setUint16(exifAt, entries, endian);
+  at = exifAt + 2;
+  if (colorSpace != null) {
+    entry(0xA001, 3, 1);
+    out.setUint16(at - 4, colorSpace, endian);
+  }
+  if (interop != null) {
+    entry(0xA005, 4, 1);
+    out.setUint32(at - 4, interopAt, endian);
+    out.setUint16(interopAt, 1, endian);
+    at = interopAt + 2;
+    entry(1, 2, 4);
+    out.buffer.asUint8List().setAll(at - 4, interop.codeUnits.take(3));
+  }
+  final block = out.buffer.asUint8List();
+  return [0xFF, 0xE1, ..._u16(8 + block.length), ...'Exif'.codeUnits, 0, 0, ...block];
+}
+
+/// [segments] 放到 JPEG [file] 的最前面
+Uint8List withSegments(Uint8List file, List<int> segments) =>
+    Uint8List.fromList([...file.take(2), ...segments, ...file.skip(2)]);
+
 List<int> app2(Uint8List icc, [List<int> order = const [1], int? count]) {
   final parts = count ?? order.length;
   final step = (icc.length / parts).ceil();

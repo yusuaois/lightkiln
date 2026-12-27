@@ -9,6 +9,9 @@ import '../../core/color/srgb_lut.dart';
 /// 只认「曲线加矩阵」的 RGB 配置（Display P3、Adobe RGB、ProPhoto RGB……）和只有一条曲线的灰度配置；
 /// 查表的（有 `A2B0`）、CMYK 的不认，照片按 sRGB 显示。
 ///
+/// 没有带配置的 JPEG，EXIF 里 `ColorSpace` 是 0xFFFF（没有校准）、互通标记是 `R03` 的，是 DCF 的可选色彩空间，
+/// 按 Adobe RGB (1998) 换算。
+///
 /// 一个像素：三个通道各自按曲线变成线性光，乘矩阵到线性 sRGB，截到 0–1，再按 sRGB 编码。
 /// 配置里的 XYZ 都是 D50 的，所以矩阵也用 D50 的 sRGB
 final class IccToSrgb {
@@ -18,7 +21,10 @@ final class IccToSrgb {
   /// [_light] 里的 1.0
   static const _one = 65535 << 8;
 
-  IccToSrgb._(this._light);
+  /// 依据是文件里带的配置。引擎解码时只照带着的配置换算
+  final bool embedded;
+
+  IccToSrgb._(this._light, {required this.embedded});
 
   /// XYZ（D50）→ 线性 sRGB，一行是一个通道
   static const _fromXyz = [
@@ -27,14 +33,25 @@ final class IccToSrgb {
     [0.0719453, -0.2289914, 1.4052427],
   ];
 
-  /// 照片文件 [file]（JPEG、PNG、TIFF、WebP）要的换算。不用换算的为 null：没有带配置，带的就是 sRGB，
-  /// 或者配置坏了、不认得
+  /// Adobe RGB (1998)：伽马 563/256，红、绿、蓝的 XYZ（D50）
+  static const _adobeGamma = 563 / 256;
+  static const _adobeXyz = [0.60974, 0.31111, 0.01947, 0.20528, 0.62567, 0.06087, 0.14919, 0.06322, 0.74457];
+
+  /// 照片文件 [file]（JPEG、PNG、TIFF、WebP）要的换算。不用换算的为 null：没有带配置也没有标着 Adobe RGB，
+  /// 带的就是 sRGB，或者配置坏了、不认得。带着配置的只看配置
   static IccToSrgb? of(Uint8List file) {
     try {
       final icc = embeddedIcc(file);
-      final light = icc == null ? null : _read(ByteData.sublistView(icc));
+      final Int32List? light;
+      if (icc != null) {
+        light = _read(ByteData.sublistView(icc));
+      } else if (_taggedAdobeRgb(file)) {
+        light = _table(List.filled(3, (x) => math.pow(x, _adobeGamma).toDouble()), _adobeXyz);
+      } else {
+        light = null;
+      }
       if (light == null) return null;
-      final result = IccToSrgb._(light);
+      final result = IccToSrgb._(light, embedded: icc != null);
       return result._isSrgb ? null : result;
     } catch (_) {
       return null; // 截断的、写坏的：读到了外面，或者算出来不是数
@@ -55,16 +72,23 @@ final class IccToSrgb {
     }
 
     if (tag('A2B0') != null) return null;
-    final curves = [for (final c in 'rgb'.split('')) _curve(tag(gray ? 'kTRC' : '${c}TRC')!)];
+    return _table(
+      [for (final c in 'rgb'.split('')) _curve(tag(gray ? 'kTRC' : '${c}TRC')!)],
+      [
+        if (!gray)
+          for (final c in 'rgb'.split(''))
+            for (var i = 0; i < 3; i++) tag('${c}XYZ')!.getInt32(8 + i * 4) / 65536,
+      ],
+    );
+  }
+
+  /// 三个通道的曲线 [curves] 和红、绿、蓝的 XYZ [xyz]（灰度的没有）算成 [_light]；算不成的为 null
+  static Int32List? _table(List<double Function(double)> curves, List<double> xyz) {
+    final gray = xyz.isEmpty;
     final levels = [
       for (final curve in curves) [for (var v = 0; v < 256; v++) curve(v / 255).clamp(0.0, 1.0)],
     ];
     if (levels.any((l) => l.first >= l.last)) return null;
-    final xyz = [
-      if (!gray)
-        for (final c in 'rgb'.split(''))
-          for (var i = 0; i < 3; i++) tag('${c}XYZ')!.getInt32(8 + i * 4) / 65536,
-    ];
 
     final light = Int32List(3 * 768);
     for (var out = 0; out < 3; out++) {
@@ -171,24 +195,10 @@ Uint8List? embeddedIcc(Uint8List file) {
   if (data.getUint16(0) == 0xFFD8) {
     final parts = <int, Uint8List>{};
     var count = 0;
-    for (var at = 2; ;) {
-      // 标记是 0xFF（可以重复）后面跟一个不是 0 的字节
-      while (file[at] != 0xFF) {
-        at++;
-      }
-      while (file[at] == 0xFF) {
-        at++;
-      }
-      final marker = file[at++];
-      if (marker == 0) continue;
-      if (marker == 0xDA || marker == 0xD9) break;
-      final length = math.max(2, data.getUint16(at));
-      final end = at + length;
-      if (marker == 0xE2 && end >= at + 16 && text(at + 2, 12) == 'ICC_PROFILE\u0000') {
-        parts[file[at + 14]] = Uint8List.sublistView(file, at + 16, end);
-        count = file[at + 15];
-      }
-      at = end;
+    for (final (marker, body) in _jpegSegments(file)) {
+      if (marker != 0xE2 || body.length < 14 || String.fromCharCodes(body, 0, 12) != 'ICC_PROFILE\u0000') continue;
+      parts[body[12]] = Uint8List.sublistView(body, 14);
+      count = body[13];
     }
     final icc = BytesBuilder();
     for (var i = 1; i <= count; i++) {
@@ -241,4 +251,53 @@ Uint8List? embeddedIcc(Uint8List file) {
     return Uint8List.sublistView(file, offset, offset + data.getUint32(at + 4, endian));
   }
   return null;
+}
+
+/// JPEG 图像数据之前的各段：标记和内容（长度那两个字节之后的）
+Iterable<(int, Uint8List)> _jpegSegments(Uint8List file) sync* {
+  for (var at = 2; ;) {
+    // 标记是 0xFF（可以重复）后面跟一个不是 0 的字节
+    while (file[at] != 0xFF) {
+      at++;
+    }
+    while (file[at] == 0xFF) {
+      at++;
+    }
+    final marker = file[at++];
+    if (marker == 0) continue;
+    if (marker == 0xDA || marker == 0xD9) return;
+    final length = math.max(2, file[at] << 8 | file[at + 1]);
+    final end = at + length;
+    yield (marker, Uint8List.sublistView(file, at + 2, end));
+    at = end;
+  }
+}
+
+/// [file] 是 JPEG，EXIF 里 `ColorSpace`（0xA001）是 0xFFFF，互通目录里的标记（1）是 `R03`。
+/// EXIF 目录 → 0x8769 → 那张目录里的 0xA005 → 互通目录
+bool _taggedAdobeRgb(Uint8List file) {
+  if (file.length < 4 || file[0] != 0xFF || file[1] != 0xD8) return false;
+  for (final (marker, body) in _jpegSegments(file)) {
+    if (marker != 0xE1 || body.length < 14 || String.fromCharCodes(body, 0, 6) != 'Exif\u0000\u0000') continue;
+    final data = ByteData.sublistView(body, 6);
+    final endian = data.getUint16(0) == 0x4D4D ? Endian.big : Endian.little;
+    // 目录 [ifd] 里标签 [tag] 的值在哪里
+    int? value(int? ifd, int tag) {
+      if (ifd == null) return null;
+      for (var at = ifd + 2, left = data.getUint16(ifd, endian); left > 0; at += 12, left--) {
+        if (data.getUint16(at, endian) == tag) return at + 8;
+      }
+      return null;
+    }
+
+    int? pointer(int? ifd, int tag) => switch (value(ifd, tag)) {
+      final at? => data.getUint32(at, endian),
+      null => null,
+    };
+    final exif = pointer(data.getUint32(4, endian), 0x8769);
+    final space = value(exif, 0xA001), index = value(pointer(exif, 0xA005), 1);
+    if (space == null || index == null) return false;
+    return data.getUint16(space, endian) == 0xFFFF && String.fromCharCodes(body, 6 + index, 9 + index) == 'R03';
+  }
+  return false;
 }

@@ -130,6 +130,34 @@ void main() {
     image.dispose();
   });
 
+  test('只在 EXIF 里标着 Adobe RGB 的 JPEG：全图、缩略图都和带 Adobe RGB 配置的一样', () async {
+    final tagged = withSegments(jpeg(_image), exifColor(colorSpace: 0xFFFF, interop: 'R03'));
+    for (final width in [null, 24]) {
+      final image = await ImageLoader.decodeBytes(tagged, targetWidth: width);
+      final profiled = await ImageLoader.decodeBytes(jpeg(_image, adobe), targetWidth: width);
+      final px = await _rgba(image), expected = await _rgba(profiled);
+      expect(px.length, expected.length);
+      for (var i = 0; i < px.length; i++) {
+        expect(px[i], closeTo(expected[i], 1), reason: '宽 $width 的第 $i 个数');
+      }
+      await _expectColors(image, cases['Adobe RGB']!.$2, reason: '宽 $width', within: 3);
+      profiled.dispose();
+    }
+  });
+
+  test('只在 EXIF 里标着 Adobe RGB 的 JPEG：引擎会照配置换算的平台上也由这里换算', () async {
+    ImageLoader.debugEngineConverts = true;
+    final tagged = withSegments(jpeg(_image), exifColor(colorSpace: 0xFFFF, interop: 'R03'));
+    await _expectColors(await ImageLoader.decodeBytes(tagged), cases['Adobe RGB']!.$2, within: 3);
+  });
+
+  test('EXIF 里写的是 sRGB 的 JPEG：和引擎解出来的逐字节相同', () async {
+    final tagged = withSegments(jpeg(_image), exifColor(colorSpace: 1, interop: 'R98'));
+    final image = await ImageLoader.decodeBytes(tagged);
+    expect(await _rgba(image), await _byEngine(jpeg(_image)));
+    image.dispose();
+  });
+
   test('带透明度的 PNG：颜色按没有预乘的换算，透明度不变', () async {
     final bytes = png(
       swatches([

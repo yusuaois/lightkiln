@@ -246,4 +246,70 @@ void main() {
       }
     });
   });
+
+  group('没有带配置、只在 EXIF 里标着 Adobe RGB 的 JPEG', () {
+    Uint8List tagged({
+      int? colorSpace = 0xFFFF,
+      String? interop = 'R03',
+      Endian endian = Endian.little,
+      Uint8List? icc,
+    }) => Uint8List.fromList([
+      0xFF, 0xD8, ...exifColor(colorSpace: colorSpace, interop: interop, endian: endian), //
+      if (icc != null) ...app2(icc),
+      0xFF, 0xDA, 0, 2,
+    ]);
+    final grid = [
+      ..._colors,
+      for (var r = 0; r < 256; r += 51)
+        for (var g = 0; g < 256; g += 51)
+          for (var b = 0; b < 256; b += 51) [r, g, b],
+    ];
+    List<List<int>> converted(Uint8List file) {
+      final rgba = Uint8List.fromList([
+        for (final c in grid) ...[...c, 255],
+      ]);
+      IccToSrgb.of(file)!.apply(rgba);
+      return [for (var i = 0; i < rgba.length; i += 4) rgba.sublist(i, i + 3)];
+    }
+
+    test('和带 Adobe RGB 配置的一样，两种字节序', () {
+      for (final endian in [Endian.little, Endian.big]) {
+        _near(converted(tagged(endian: endian)), _convert(adobe, grid));
+      }
+    });
+
+    test('前面还有别的段', () {
+      final xmp = [0xFF, 0xE1, 0, 8, ...'http:/'.codeUnits];
+      final file = tagged();
+      _near(converted(withSegments(file, [0xFF, 0xE0, 0, 4, 1, 2, ...xmp])), _convert(adobe, grid));
+    });
+
+    test('ColorSpace 是 1 或者没有写、互通标记不是 R03 或者没有写：不换算', () {
+      expect(IccToSrgb.of(tagged(colorSpace: 1)), isNull);
+      expect(IccToSrgb.of(tagged(colorSpace: null)), isNull);
+      expect(IccToSrgb.of(tagged(interop: 'R98')), isNull);
+      expect(IccToSrgb.of(tagged(interop: null)), isNull);
+    });
+
+    test('带着配置的以配置为准：认得的照它换算，是 sRGB 的、不认得的不换算', () {
+      _near(converted(tagged(icc: p3)), _convert(p3, grid));
+      expect(IccToSrgb.of(tagged(icc: srgb)), isNull);
+      expect(IccToSrgb.of(tagged(icc: Uint8List.fromList(p3)..fillRange(36, 40, 0))), isNull);
+    });
+
+    test('截断的、随便改坏的：不抛', () {
+      final file = tagged();
+      for (var n = 0; n < file.length; n++) {
+        IccToSrgb.of(Uint8List.sublistView(file, 0, n));
+      }
+      final random = math.Random(2);
+      for (var i = 0; i < 20000; i++) {
+        final broken = Uint8List.fromList(file);
+        for (var k = 1 + random.nextInt(4); k > 0; k--) {
+          broken[random.nextInt(broken.length)] = random.nextInt(256);
+        }
+        IccToSrgb.of(broken);
+      }
+    });
+  });
 }

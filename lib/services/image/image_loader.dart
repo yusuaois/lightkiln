@@ -71,7 +71,8 @@ class ImageLoader {
   /// 没有给 [targetWidth]、照片又比一张纹理放得下的还大时，按比例缩小（[GpuLimits.fitted]），
   /// 并用原来的宽高调一次 [onShrunk]。
   ///
-  /// 照片带着不是 sRGB 的颜色配置时换算成 sRGB（[IccToSrgb]）：引擎解码时换算过的不再换
+  /// 照片带着不是 sRGB 的颜色配置、或者只在 EXIF 里标着 Adobe RGB 时换算成 sRGB（[IccToSrgb]）：
+  /// 引擎解码时照配置换算过的不再换
   static Future<ui.Image> decodeBytes(
     Uint8List bytes, {
     int? targetWidth,
@@ -94,7 +95,7 @@ class ImageLoader {
     final width = image.width, height = image.height;
     final Uint8List rgba;
     try {
-      if (await _engineConverts(tiff: tiff)) return image.clone();
+      if (toSrgb.embedded && await _engineConverts(tiff: tiff)) return image.clone();
       rgba = Uint8List(width * height * 4);
       // 一条一条读回来换算：多占的内存只有结果这一份
       final rows = math.max(1, _stripPixels ~/ width);
