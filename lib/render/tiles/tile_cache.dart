@@ -603,8 +603,8 @@ final class TileCache {
 
   final _refLevels = <int, Uint8List>{};
 
-  /// 留几份 [refLevelBytes]（一份不到 3 MB，不计预算）
-  static const refLevelsKept = 2;
+  /// 留几份 [refLevelBytes]（一份不到 3 MB，不计预算）：当前文档的、规范层不同的快照的，带降噪时拖动途中的另算
+  static const refLevelsKept = 4;
 
   /// 参照色取的那一层（`autoMaskRefLevel`）读回的 RGBA8，按那一层的内容键；没有时为 null
   Uint8List? refLevelBytes(int key) {

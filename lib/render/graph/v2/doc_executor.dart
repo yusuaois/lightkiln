@@ -417,6 +417,10 @@ class DocRenderExecutor {
   /// 自动蒙版的参照色取的那一层读回了几次（测试用）
   @visibleForTesting
   int debugRefLevelReads = 0;
+
+  /// 自动蒙版：给笔画的多少个点取过参照色（测试用）
+  @visibleForTesting
+  int debugRefPoints = 0;
   @visibleForTesting
   int debugCoverageWholeFallbacks = 0;
 
@@ -1941,35 +1945,29 @@ final class _SnapshotGraph {
   }
 }
 
-/// 记在文档（或它的修饰层）对象上的派生结果（它们不可变）：键的计算器记在文档上，修饰层的计划记在修饰层上。
-/// 只由那个对象和取它时给的那一组值决定，不带任何一次渲染的状态。
-///
-/// 只有最近用过的几个对象的留着（历史里的每一份文档都活着，都留的话各带一份按矩形记的表）；每个对象留最近的几组
-/// 一笔的参照色（自动蒙版；`strokeRefColors`），按参照色的键（`TileKeyer.refKey`）记在笔画对象上：最近的两份
-final class _StrokeRefs {
-  static final _memo = Expando<_StrokeRefs>('autoMaskRefs');
-
-  int _k0 = 0, _k1 = 0;
-  Uint8List? _r0, _r1;
+/// 一笔的参照色（自动蒙版；`strokeRefColors`），按参照色的键（`TileKeyer.refKey`）记在笔画对象上：最近的几份
+abstract final class _StrokeRefs {
+  static const _kEach = 4;
+  static final _memo = Expando<List<(int, Uint8List)>>('autoMaskRefs');
 
   static Uint8List? find(Stroke s, int key) {
-    final m = _memo[s];
-    if (m == null) return null;
-    if (m._r0 != null && m._k0 == key) return m._r0;
-    if (m._r1 != null && m._k1 == key) return m._r1;
+    for (final (k, refs) in _memo[s] ?? const <(int, Uint8List)>[]) {
+      if (k == key) return refs;
+    }
     return null;
   }
 
   static void put(Stroke s, int key, Uint8List refs) {
-    final m = _memo[s] ??= _StrokeRefs();
-    m
-      .._k1 = m._k0
-      .._r1 = m._r0
-      .._k0 = key
-      .._r0 = refs;
+    final m = _memo[s] ??= [];
+    if (m.length == _kEach) m.removeAt(0);
+    m.add((key, refs));
   }
 }
 
+/// 记在文档（或它的修饰层）对象上的派生结果（它们不可变）：键的计算器记在文档上，修饰层的计划记在修饰层上。
+/// 只由那个对象和取它时给的那一组值决定，不带任何一次渲染的状态。
+///
+/// 只有最近用过的几个对象的留着（历史里的每一份文档都活着，都留的话各带一份按矩形记的表）；每个对象留最近的几组
 final class _DocDerived {
   static final _memo = Expando<_DocDerived>('docDerived');
   static final _recent = <_DocDerived>[];
@@ -5315,18 +5313,27 @@ class _Run {
     return _refBytes = bytes;
   }
 
-  /// 画 [strokes] 之前把它们的参照色备在手上（记在笔画对象上）。有缺的才取那一层的字节，取到之后图里带门的组件的
-  /// 笔画一起算
-  Future<void> _ensureRefs(List<Stroke> strokes) async {
-    if (strokes.every((s) => _StrokeRefs.find(s, keys.refKey(s)) != null)) return;
+  /// [strokes] 的参照色（记在笔画对象上）。有缺的才取那一层的字节，取到之后图里带门的组件的笔画一起算
+  Future<Map<Stroke, Uint8List>> _refsOf(List<Stroke> strokes) async {
+    final out = Map<Stroke, Uint8List>.identity();
+    bool all() => strokes.every((s) {
+      final refs = _StrokeRefs.find(s, keys.refKey(s));
+      if (refs != null) out[s] = refs;
+      return refs != null;
+    });
+    if (all()) return out;
     final bytes = await _refLevelBytes();
     for (final n in nodes) {
       if (n is! CoverageRasterNode || n.gate == null) continue;
       for (final s in n.component.strokes) {
         final k = keys.refKey(s);
-        if (_StrokeRefs.find(s, k) == null) _StrokeRefs.put(s, k, strokeRefColors(s.points, _refFrame, bytes));
+        if (_StrokeRefs.find(s, k) != null) continue;
+        _StrokeRefs.put(s, k, strokeRefColors(s.points, _refFrame, bytes));
+        ex.debugRefPoints += s.points.length;
       }
     }
+    all();
+    return out;
   }
 
   /// 带门的覆盖率区域还依赖的内容：容差、规范层在 [rect]（钳进层内）上的内容
@@ -5339,7 +5346,7 @@ class _Run {
   /// 带颜色门地光栅化 [strokes] 在 [rect] 上的覆盖率（容差 [tolerance]）
   Future<ui.Image> _drawGated(List<Stroke> strokes, TileRect rect, double tolerance, ui.Image? base) async {
     assert(!deferPasses, '带颜色门的覆盖率不在实时会话每帧的执行状态里画');
-    await _ensureRefs(strokes);
+    final refs = await _refsOf(strokes);
     final w = canonFrame.width, h = canonFrame.height;
     final g = await _guideOn(TileKeyer.gateGuideOn(rect, w, h));
     try {
@@ -5351,7 +5358,7 @@ class _Run {
           guideRect: g.rect.toRect(),
           layerRect: ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
           tolerance: tolerance,
-          refsOf: (s) => _StrokeRefs.find(s, keys.refKey(s))!,
+          refsOf: (s) => refs[s]!,
         ),
         base: base,
         region: rect.toRect(),

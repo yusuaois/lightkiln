@@ -533,6 +533,26 @@ void main() {
     expect(ex.debugRefLevelReads, 2);
   }, timeout: const Timeout(Duration(minutes: 20)));
 
+  test('⑨ 三份规范层不同的文档轮着渲染：第二轮不读回，也不给笔画再取参照色', () async {
+    final ex = DocRenderExecutor(shaders, cache: TileCache());
+    final shared = brush();
+    for (final (name, stroke) in [('每次新建的笔画', () => brush()), ('同一批笔画对象', () => shared)]) {
+      ex.cache!.clear();
+      final develops = [for (final luma in [0.0, 30.0, 60.0]) DevelopParams(exposure: 0.2, denoiseLuma: luma)];
+      for (final develop in develops) {
+        await whole(docOf([stroke()], develop: develop), DocPurpose.viewport, 1, ex: ex);
+      }
+      final reads = ex.debugRefLevelReads, points = ex.debugRefPoints;
+      for (final develop in develops) {
+        // 画面、蒙版、覆盖率不走缓存，只留下参照色取的那一层
+        CacheKind.values.forEach(ex.cache!.clearKind);
+        await whole(docOf([stroke()], develop: develop), DocPurpose.viewport, 1, ex: ex);
+      }
+      expect(ex.debugRefLevelReads, reads, reason: name);
+      if (name == '同一批笔画对象') expect(ex.debugRefPoints, points, reason: name);
+    }
+  }, timeout: const Timeout(Duration(minutes: 20)));
+
   test('⑩ 关着（产品的默认）：带 refine 的文档 ≡ 去掉 refine 的同一份，键也相同', () async {
     DocGraphBuilder.debugAutoMask = false;
     final on = docOf([brush(), plain], others: [second()]);
