@@ -200,7 +200,7 @@ class DevelopTopBar extends ConsumerWidget {
         ).push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
         priority: 20,
         // 没开照片时首页上有那一块，不用再标
-        dot: hasImage && ref.watch(updateProvider.select((s) => s is UpdateFound || s is UpdateReady || s is UpdateFailed)),
+        dot: hasImage && ref.watch(updateDotProvider),
       ),
     ];
   }
@@ -247,7 +247,7 @@ class DevelopTopBar extends ConsumerWidget {
                       _buildSelectionChip(context, selection, isVertical),
                       SizedBox(width: isVertical ? 2 : 4),
                     ],
-                    _buildSelectAllButton(ref, selection, isVertical),
+                    _buildSelectAllButton(ref, isVertical),
                   ],
                 )
               : Row(
@@ -266,7 +266,7 @@ class DevelopTopBar extends ConsumerWidget {
                       canRedo ? notifier.redo : null,
                       isVertical,
                     ),
-                    _CompareHold(
+                    CompareHold(
                       builder: (start, end) => _iconBtn(
                         compareMode == CompareViewMode.split
                             ? Icons.vertical_split
@@ -319,7 +319,7 @@ class DevelopTopBar extends ConsumerWidget {
     return SizedBox(
       width: _barBtnSize(isVertical),
       height: _barBtnSize(isVertical),
-      child: PopupMenuButton<String>(
+      child: PopupMenuButton<VoidCallback>(
         icon: Icon(
           Icons.filter_alt,
           size: _barIconSize(isVertical),
@@ -327,43 +327,8 @@ class DevelopTopBar extends ConsumerWidget {
         ),
         padding: EdgeInsets.zero,
         tooltip: tr('filter'),
-        itemBuilder: (_) => [
-          for (int r = 0; r <= 5; r++)
-            CheckedPopupMenuItem(
-              value: 'rating_$r',
-              checked: ref.read(shotFilterProvider).minRating == r,
-              child: Text(r == 0 ? tr('filterAllRatings') : '★ ≥ $r'),
-            ),
-          const PopupMenuDivider(),
-          CheckedPopupMenuItem(
-            value: 'flag_all',
-            checked: ref.read(shotFilterProvider).flag == FlagFilter.all,
-            child: Text(tr('filterAllFlags')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'flag_pick',
-            checked: ref.read(shotFilterProvider).flag == FlagFilter.pickOnly,
-            child: Text(tr('filterPickOnly')),
-          ),
-          CheckedPopupMenuItem(
-            value: 'flag_hidereject',
-            checked:
-                ref.read(shotFilterProvider).flag == FlagFilter.rejectHidden,
-            child: Text(tr('filterHideReject')),
-          ),
-        ],
-        onSelected: (key) {
-          final n = ref.read(shotFilterProvider.notifier);
-          if (key.startsWith('rating_')) {
-            n.setMinRating(int.parse(key.split('_')[1]));
-          } else if (key == 'flag_all') {
-            n.setFlag(FlagFilter.all);
-          } else if (key == 'flag_pick') {
-            n.setFlag(FlagFilter.pickOnly);
-          } else if (key == 'flag_hidereject') {
-            n.setFlag(FlagFilter.rejectHidden);
-          }
-        },
+        itemBuilder: (_) => shotFilterItems(ref),
+        onSelected: (choose) => choose(),
       ),
     );
   }
@@ -575,20 +540,45 @@ class DevelopTopBar extends ConsumerWidget {
   }
 
   /// "全选 / 全不选"
-  Widget _buildSelectAllButton(
-    WidgetRef ref,
-    ExportSelection selection,
-    bool isVertical,
-  ) {
-    final visible = ref.watch(filteredShotsProvider);
-    final isAll = visible.isNotEmpty && visible.every((s) => selection.selectedPaths.contains(s.path));
-    final label = isAll ? tr('selectNone') : tr('selectAll');
-
-    return _iconBtn(isAll ? Icons.deselect : Icons.select_all, label, () {
-      final n = ref.read(exportSelectionNotifierProvider.notifier);
-      isAll ? n.clearSelection() : n.selectAll(visible.map((s) => s.path));
-    }, isVertical);
+  Widget _buildSelectAllButton(WidgetRef ref, bool isVertical) {
+    final (:icon, :label, :onPressed) = selectAllAction(ref);
+    return _iconBtn(icon, label, onPressed, isVertical);
   }
+}
+
+/// 筛选菜单里的各项，值是选中它时要做的
+List<PopupMenuEntry<VoidCallback>> shotFilterItems(WidgetRef ref) {
+  final filter = ref.read(shotFilterProvider);
+  final notifier = ref.read(shotFilterProvider.notifier);
+  return [
+    for (int r = 0; r <= 5; r++)
+      CheckedPopupMenuItem(
+        value: () => notifier.setMinRating(r),
+        checked: filter.minRating == r,
+        child: Text(r == 0 ? tr('filterAllRatings') : '★ ≥ $r'),
+      ),
+    const PopupMenuDivider(),
+    for (final (flag, label) in [
+      (FlagFilter.all, tr('filterAllFlags')),
+      (FlagFilter.pickOnly, tr('filterPickOnly')),
+      (FlagFilter.rejectHidden, tr('filterHideReject')),
+    ])
+      CheckedPopupMenuItem(
+        value: () => notifier.setFlag(flag),
+        checked: filter.flag == flag,
+        child: Text(label),
+      ),
+  ];
+}
+
+/// 多选时的「全选」；筛选显示的都选上了就是「取消全选」
+({IconData icon, String label, VoidCallback onPressed}) selectAllAction(WidgetRef ref) {
+  final selected = ref.watch(exportSelectionNotifierProvider).selectedPaths;
+  final visible = ref.watch(filteredShotsProvider);
+  final notifier = ref.read(exportSelectionNotifierProvider.notifier);
+  return visible.isNotEmpty && visible.every((s) => selected.contains(s.path))
+      ? (icon: Icons.deselect, label: tr('selectNone'), onPressed: notifier.clearSelection)
+      : (icon: Icons.select_all, label: tr('selectAll'), onPressed: () => notifier.selectAll(visible.map((s) => s.path)));
 }
 
 class _BarAction {
@@ -622,15 +612,15 @@ class _BarAction {
 }
 
 /// 长按看原图，松手、手势被取消都回到按之前。按着的时候按钮没有了（进全屏、换成多选那一排），松手不会再来，也收回
-class _CompareHold extends ConsumerStatefulWidget {
-  const _CompareHold({required this.builder});
+class CompareHold extends ConsumerStatefulWidget {
+  const CompareHold({super.key, required this.builder});
   final Widget Function(VoidCallback start, VoidCallback end) builder;
 
   @override
-  ConsumerState<_CompareHold> createState() => _CompareHoldState();
+  ConsumerState<CompareHold> createState() => _CompareHoldState();
 }
 
-class _CompareHoldState extends ConsumerState<_CompareHold> {
+class _CompareHoldState extends ConsumerState<CompareHold> {
   late final _mode = ref.read(compareViewModeProvider.notifier);
   bool _held = false;
 

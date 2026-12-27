@@ -70,6 +70,14 @@ final updateFolderProvider = FutureProvider<Directory>((ref) => updateFolder());
 
 final updateProvider = NotifierProvider<UpdateNotifier, UpdateState>(UpdateNotifier.new);
 
+/// 有要用户来看的：「设置」和收着它的菜单上标一个点
+final updateDotProvider = Provider<bool>(
+  (ref) => switch (ref.watch(updateProvider)) {
+    UpdateFound() || UpdateReady() || UpdateFailed() => true,
+    _ => false,
+  },
+);
+
 class UpdateNotifier extends Notifier<UpdateState> {
   static const _versionKey = 'app_version';
   static const _installingKey = 'update_installing_version';
