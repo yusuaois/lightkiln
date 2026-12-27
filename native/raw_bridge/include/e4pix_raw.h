@@ -22,7 +22,7 @@ extern "C"
   // error_code 里本库自己的错误码（其余是 LibRaw 的：负数见 libraw_const.h 的 LibRaw_errors，正数是 errno）。
   //
   // LibRaw 认得这个文件（能打开，缩略图、元数据都读得出），但没有它用的压缩格式的解码器。例：Nikon Z 8 / Z 9 /
-  // Z f / Z6III 的高效压缩（HE / HE*，TicoRAW）、没有 DNG SDK 时的 JPEG XL DNG。只有要解出像素的入口
+  // Z f / Z6III 的高效压缩（HE / HE*，TicoRAW）、还有马赛克的 JPEG XL DNG。只有要解出像素的入口
   // （e4pix_decode_*、e4pix_read_lens_metadata）会返回它；error_message 是压缩格式的名字（英文）。
   // Dart 侧的同名常量在 raw_bridge.dart（kRawErrUnsupportedCompression）
 #define E4PIX_ERR_UNSUPPORTED_COMPRESSION (-1003)

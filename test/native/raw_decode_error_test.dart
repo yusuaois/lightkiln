@@ -57,7 +57,7 @@ void main() {
       ),
     );
     expect(RawDecodeException.of(-100009, 'x'), isNot(isA<RawUnsupportedCompressionException>()));
-    expect(RawDecodeException.of(-1003, 'JPEG XL DNG'), isA<RawUnsupportedCompressionException>());
+    expect(RawDecodeException.of(-1003, 'JPEG XL mosaic DNG'), isA<RawUnsupportedCompressionException>());
   });
 
   test('取消：错误码与原生源码相同；8 位的入口在每一步之后查取消，并且把 LibRaw 登记到令牌上', () {

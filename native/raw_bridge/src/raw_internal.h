@@ -1,4 +1,4 @@
-// e4pix_raw.cpp 和 merge_job.cpp 共用的：取消令牌、打开文件、合成时照片算哪一种
+// e4pix_raw.cpp 和 merge_job.cpp 共用的：取消令牌、解码器、打开文件、合成时照片算哪一种
 #ifndef E4PIX_RAW_INTERNAL_H
 #define E4PIX_RAW_INTERNAL_H
 
@@ -10,6 +10,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <string>
 
 // 取消令牌（e4pix_raw.h）：requested 由别的线程置位；raw 是正在用这个令牌解码的 LibRaw（mutex 保护）
 struct E4pixCancel
@@ -58,6 +59,21 @@ namespace e4pix
             bool requested() const { return c && c->requested.load(std::memory_order_relaxed); }
         };
 
+        // LibRaw，加上它没有的一种解码：用 JPEG XL 压缩的、已经解过马赛克的整数 DNG
+        class Raw : public LibRaw
+        {
+          public:
+            // 打开之后调：是这一种的话，unpack 就用自己的解码，之后和不压缩的线性 DNG 一样
+            void use_jxl(const char *path);
+
+          private:
+            void load_jxl();
+            std::string path_;
+        };
+
+        // 解码用几个线程
+        int decode_threads();
+
         // LibRaw 用的输入流：要在 LibRaw 对象**之前**声明（流要比它活得久）
         using RawStream = std::unique_ptr<LibRaw_abstract_datastream>;
 
@@ -74,7 +90,7 @@ namespace e4pix
         }
 
         // 打开 RAW 文件交给 raw。失败时把原因写进 result，返回 false
-        bool open_raw(LibRaw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result);
+        bool open_raw(Raw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result);
 
         // 文件用的压缩格式没有解码器时回它的名字（英文），有就回 nullptr。open_raw 之后调用
         const char *missing_decoder(LibRaw &raw);

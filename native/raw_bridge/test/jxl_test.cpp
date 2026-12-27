@@ -1,6 +1,8 @@
 // JPEG XL 压缩的 DNG 的测试：块都是这里用 libjxl 的编码器造的。带参数时当小工具用：
+//   jxl_test fuzz <路径> <次数> [种子]   把文件随机改坏、截断，再走一遍所有的入口
 //   jxl_test dump <路径> <输出>          把主图按 float32（小端，行优先，RGB）倒出来
 #include "check.h"
+#include "e4pix_raw.h"
 #include "jxl_decode.h"
 #include "wide_dng.h"
 
@@ -9,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -38,10 +41,29 @@ namespace
         }
     };
 
+    std::string temp_path(const char *name)
+    {
+        const char *dir = std::getenv("TMPDIR");
+#ifdef _WIN32
+        if (!dir)
+            dir = std::getenv("TEMP");
+#endif
+        return std::string(dir ? dir : "/tmp") + "/" + name;
+    }
+
     bool save(const std::string &path, const Buffer &data)
     {
         e4pix::File f;
         return f.open(path.c_str(), e4pix::File::Mode::create) && f.write_at(0, data.data(), data.size());
+    }
+
+    bool load(const std::string &path, Buffer &data)
+    {
+        FileBytes f;
+        if (!f.open(path.c_str()))
+            return false;
+        data.resize(static_cast<size_t>(f.size()));
+        return f.read(0, data.data(), data.size());
     }
 
     struct Memory : Bytes
@@ -745,6 +767,182 @@ namespace
         CHECK(read_all(file, got, layout, 2, [&] { return asked.fetch_add(1) > 4; }) == Status::cancelled);
     }
 
+    // ---------- 导出的接口 ----------
+    struct Result
+    {
+        int error = 0;
+        std::string message;
+        int width = 0, height = 0, channels = 0, wide = 0, format = 0;
+        Buffer pixels;
+        bool operator==(const Result &o) const
+        {
+            return error == o.error && message == o.message && width == o.width && height == o.height && channels == o.channels &&
+                   wide == o.wide && format == o.format && pixels == o.pixels;
+        }
+    };
+
+    Result take(E4pixDecodeResult *r)
+    {
+        Result out;
+        out.error = r->error_code;
+        out.message = r->error_message;
+        out.width = r->width;
+        out.height = r->height;
+        out.channels = r->channels;
+        out.wide = r->wide;
+        out.format = r->thumb_format;
+        if (r->pixels)
+            out.pixels.assign(r->pixels, r->pixels + r->pixels_size);
+        e4pix_free_result(r);
+        return out;
+    }
+
+    // 8 位里只留最高的几位就够比对了：照平方根压
+    const Buffer &lut()
+    {
+        static const Buffer table = [] {
+            Buffer t(65536);
+            for (size_t i = 0; i < t.size(); i++)
+                t[i] = static_cast<uint8_t>(std::lround(std::sqrt(static_cast<double>(i) / 65535) * 255));
+            return t;
+        }();
+        return table;
+    }
+
+    Result rgba8(const std::string &path, E4pixCancel *cancel = nullptr) { return take(e4pix_decode_rgba8(path.c_str(), 0, lut().data(), cancel)); }
+
+    // 压成无损的 JPEG XL 和不压缩的，解出来一模一样
+    void test_same_as_plain()
+    {
+        SECTION("same as plain");
+        const std::string path = temp_path("e4pix_jxl.dng");
+        for (const bool floating : {false, true})
+            for (const int margin : {0, 10})
+            {
+                const Picture p = picture(300, 200, floating, 16);
+                Dng how;
+                how.margin = margin;
+                how.exposure = 0.5;
+                if (!floating)
+                {
+                    how.black = {100, 200, 300};
+                    how.white = {60000, 60000, 60000};
+                }
+                CHECK(save(path, make_dng(p, how)));
+                const Result packed = rgba8(path);
+                how.jxl = false;
+                CHECK(save(path, make_dng(p, how)));
+                const Result plain = rgba8(path);
+                CHECK_OP(plain.error, ==, 0);
+                CHECK_OP(plain.width, ==, 300 - 2 * margin);
+                CHECK_OP(plain.wide, ==, floating ? 1 : 0);
+                CHECK_OP(plain.channels, ==, floating ? 8 : 4);
+                CHECK(packed == plain);
+            }
+
+        // 不到 16 位的：和用 16 位存同样的数、写明最大是多少的一样
+        for (const int bits : {8, 12})
+        {
+            Picture p = picture(300, 200, false, bits);
+            CHECK(save(path, make_dng(p, Dng())));
+            const Result narrow = rgba8(path);
+            Dng how;
+            how.white = std::vector<uint16_t>(3, static_cast<uint16_t>((1 << bits) - 1));
+            p.bits = 16;
+            how.jxl = false;
+            CHECK(save(path, make_dng(p, how)));
+            CHECK_OP(narrow.error, ==, 0);
+            CHECK(narrow == rgba8(path));
+        }
+
+        // 多项式：过了它的，和先算好再存的差不到一级
+        const Picture source = picture(300, 200, false, 16);
+        Picture shaped = source;
+        Dng how;
+        how.curves = {{0, 3, {0, 0.4, 0.6}}};
+        const std::vector<float> values = expected(source, how);
+        for (size_t i = 0; i < values.size(); i++)
+            shaped.rgb[i] = static_cast<uint16_t>(std::lround(static_cast<double>(values[i]) * 65535));
+        CHECK(save(path, make_dng(source, how)));
+        const Result curved = rgba8(path);
+        CHECK(save(path, make_dng(shaped, Dng())));
+        const Result stored = rgba8(path);
+        CHECK_OP(curved.error, ==, 0);
+        CHECK(curved.pixels.size() == stored.pixels.size() && !curved.pixels.empty());
+        int worst = 0;
+        for (size_t i = 0; i < std::min(curved.pixels.size(), stored.pixels.size()); i++)
+            worst = std::max(worst, std::abs(curved.pixels[i] - stored.pixels[i]));
+        CHECK_OP(worst, <=, 1);
+        std::remove(path.c_str());
+    }
+
+    // 几张合成一张时用的线性值也一样
+    void test_merge_decode()
+    {
+        SECTION("merge decode");
+        const std::string path = temp_path("e4pix_jxl.dng"), values = temp_path("e4pix_jxl.values");
+        const Picture p = picture(300, 200, false, 16);
+        Buffer read[2];
+        for (int jxl = 0; jxl < 2; jxl++)
+        {
+            Dng how;
+            how.jxl = jxl == 1;
+            CHECK(save(path, make_dng(p, how)));
+            E4pixMergeInfo info;
+            std::memset(&info, 0, sizeof info);
+            CHECK(e4pix_merge_probe(path.c_str(), &info) == 0);
+            E4pixMergeFrame *frame = e4pix_merge_decode(path.c_str(), values.c_str(), nullptr, nullptr, &info);
+            CHECK(frame != nullptr);
+            CHECK(load(values, read[jxl]));
+            e4pix_merge_frame_free(frame);
+        }
+        CHECK(!read[0].empty());
+        CHECK(read[0] == read[1]);
+        std::remove(values.c_str());
+        std::remove(path.c_str());
+    }
+
+    void test_api_errors()
+    {
+        SECTION("api errors");
+        const std::string path = temp_path("e4pix_jxl.dng");
+        for (const bool floating : {false, true})
+        {
+            const Picture p = picture(300, 200, floating, 16);
+            Buffer good = make_dng(p, Dng());
+            // 坏了一块；下一次解别的照片不受影响
+            Memory file;
+            file.data = good;
+            Layout layout;
+            CHECK(probe(file, layout) == Status::ok);
+            Buffer bad = good;
+            std::fill_n(bad.begin() + static_cast<std::ptrdiff_t>(layout.offsets[5]) + 16, 60, uint8_t(0xff));
+            CHECK(save(path, bad));
+            const Result broken = rgba8(path);
+            CHECK(broken.error != 0 && broken.error != E4PIX_ERR_UNSUPPORTED_COMPRESSION);
+            CHECK(broken.pixels.empty());
+            CHECK(save(path, good));
+            CHECK_OP(rgba8(path).error, ==, 0);
+
+            // 取消过的令牌
+            E4pixCancel *cancel = e4pix_cancel_new();
+            e4pix_cancel_request(cancel);
+            CHECK_OP(rgba8(path, cancel).error, ==, E4PIX_ERR_CANCELLED);
+            e4pix_cancel_free(cancel);
+        }
+        // 还有马赛克的：说清楚是什么不支持；尺寸照样读得出
+        Dng how;
+        how.mosaic = true;
+        CHECK(save(path, make_dng(picture(300, 200, false, 16), how)));
+        const Result mosaic = rgba8(path);
+        CHECK_OP(mosaic.error, ==, E4PIX_ERR_UNSUPPORTED_COMPRESSION);
+        CHECK(mosaic.message == "JPEG XL mosaic DNG");
+        const Result metadata = take(e4pix_read_metadata(path.c_str()));
+        CHECK_OP(metadata.error, ==, 0);
+        CHECK_OP(metadata.width, ==, 300);
+        std::remove(path.c_str());
+    }
+
     // ---------- 小工具 ----------
     int dump(const std::string &from, const std::string &to)
     {
@@ -758,6 +956,49 @@ namespace
         std::printf("%d %d\n", layout.width, layout.height);
         return save(to, bytes) ? 0 : 1;
     }
+
+    // 改坏的有四种：几个字节、一段抹成一样的、截断、只改文件头附近
+    int fuzz(const std::string &from, int runs, uint64_t seed)
+    {
+        Buffer source;
+        if (!load(from, source) || source.size() < 100)
+            return 1;
+        const std::string path = temp_path(("e4pix_jxl_fuzz_" + std::to_string(seed) + ".dng").c_str());
+        Rng rng(seed);
+        int opened = 0, refused = 0;
+        double slowest = 0;
+        for (int i = 0; i < runs; i++)
+        {
+            Buffer data = source;
+            const uint32_t size = static_cast<uint32_t>(data.size()), kind = rng.below(4);
+            if (kind == 2)
+                data.resize(rng.below(size));
+            else
+                for (uint32_t n = 1 + rng.below(kind == 1 ? 2 : 12); n > 0; n--)
+                {
+                    const uint32_t from_end = rng.below(2) ? 0 : size - std::min(size, 4096u);
+                    const uint32_t at = kind == 3 ? from_end + rng.below(std::min(size, 4096u)) : rng.below(size);
+                    const uint32_t run = kind == 1 ? 1 + rng.below(2000) : 1;
+                    const uint8_t value = static_cast<uint8_t>(rng.below(4) ? rng.below(256) : rng.below(2) * 255);
+                    std::fill_n(data.begin() + static_cast<std::ptrdiff_t>(at), std::min(run, size - at), value);
+                }
+            if (!save(path, data))
+                return 1;
+            const auto start = std::chrono::steady_clock::now();
+            const Result results[] = {rgba8(path), take(e4pix_extract_thumb(path.c_str())), take(e4pix_read_metadata(path.c_str()))};
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            if (seconds > slowest)
+            {
+                slowest = seconds;
+                if (seconds > 2)
+                    save(path + ".slow", data);
+            }
+            (results[0].error == 0 ? opened : refused)++;
+        }
+        std::remove(path.c_str());
+        std::printf("%d runs, %d opened, %d refused, slowest %.3f s\n", runs, opened, refused, slowest);
+        return 0;
+    }
 } // namespace
 
 int main(int argc, char **argv)
@@ -765,11 +1006,16 @@ int main(int argc, char **argv)
     const std::string mode = argc > 1 ? argv[1] : "";
     if (mode == "dump" && argc > 3)
         return dump(argv[2], argv[3]);
+    if (mode == "fuzz" && argc > 3)
+        return fuzz(argv[2], std::atoi(argv[3]), argc > 4 ? std::strtoull(argv[4], nullptr, 10) : 1);
     test_lossless();
     test_lossy();
     test_refused();
     test_cancel();
     test_scan();
     test_bad_dng();
+    test_same_as_plain();
+    test_merge_decode();
+    test_api_errors();
     return check_summary();
 }

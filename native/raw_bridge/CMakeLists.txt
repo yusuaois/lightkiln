@@ -261,5 +261,5 @@ if(E4PIX_RAW_TESTS)
 
     # 块用 libjxl 的编码器造：链整个 jxl（解码也在里面），发布的库里没有编码
     e4pix_raw_test(jxl_test src/wide_dng.cpp src/jxl_decode.cpp src/file_io.cpp)
-    target_link_libraries(jxl_test PRIVATE e4pix_deflate jxl Threads::Threads)
+    target_link_libraries(jxl_test PRIVATE e4pix_raw e4pix_deflate jxl Threads::Threads)
 endif()

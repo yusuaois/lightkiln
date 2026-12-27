@@ -28,6 +28,7 @@
 namespace
 {
     using e4pix::internal::CancelScope;
+    using e4pix::internal::Raw;
 
     // ---------- 内存与错误工具 ----------
     E4pixDecodeResult *alloc_result()
@@ -97,11 +98,11 @@ namespace
     using RawStream = std::unique_ptr<LibRaw_abstract_datastream>;
 
     // 解码器对象有几百 KB，放在堆上：调用它的线程，栈可能比它还小。失败时把原因写进 [result]，返回空
-    std::unique_ptr<LibRaw> new_raw(E4pixDecodeResult *result)
+    std::unique_ptr<Raw> new_raw(E4pixDecodeResult *result)
     {
         try
         {
-            return std::unique_ptr<LibRaw>(new LibRaw);
+            return std::unique_ptr<Raw>(new Raw);
         }
         catch (const std::bad_alloc &)
         {
@@ -111,7 +112,7 @@ namespace
     }
 
     // 打开 RAW 文件交给 [raw]。失败时把原因写进 [result]，返回 false
-    bool open_file(LibRaw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
+    bool open_file(Raw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
     {
         if (!path || !*path)
         {
@@ -165,6 +166,7 @@ namespace
             return false;
         }
         e4pix::internal::extend_curve(raw.imgdata.color.curve);
+        raw.use_jxl(path);
         return true;
     }
 
@@ -174,7 +176,8 @@ namespace
     // 就能看出来（decoder_flags 带 LIBRAW_DECODER_UNSUPPORTED_FORMAT）。LibRaw 0.22 里有三种：
     //   nikon_he_load_raw             Nikon Z 8 / Z 9 / Z f / Z6III 的高效压缩（HE / HE*：TicoRAW，基于 JPEG XS；
     //                                 tiff.cpp 按原始数据开头的 ff 10 ff 50 认出来）
-    //   jxl_dng_load_raw_placeholder  JPEG XL 压缩的 DNG（要 Adobe DNG SDK，我们没有编进来）
+    //   jxl_dng_load_raw_placeholder  JPEG XL 压缩的 DNG（要 Adobe DNG SDK，我们没有编进来）。三通道、解过马赛克的
+    //                                 自己解，走到这里的是别的
     //   vc5_dng_load_raw_placeholder  GoPro 的 VC-5 DNG（要 GPR SDK，同上）
     // 返回压缩格式的名字（给用户看的，英文）；解码器支持这个文件时返回 nullptr。open_file 之后调用
     const char *unsupported_compression(LibRaw &raw)
@@ -189,7 +192,7 @@ namespace
         if (std::strstr(name, "nikon_he"))
             return "Nikon High Efficiency (HE / HE*)";
         if (std::strstr(name, "jxl_dng"))
-            return "JPEG XL DNG";
+            return raw.imgdata.idata.filters ? "JPEG XL mosaic DNG" : "JPEG XL DNG";
         if (std::strstr(name, "vc5_dng"))
             return "GoPro VC-5 DNG";
         // 以后 LibRaw 新加的占位解码器：报它的名字（静态字符串）
@@ -318,10 +321,10 @@ namespace
             return nullptr;
 
         RawStream stream; // 在 raw 之前声明，见 open_file
-        const std::unique_ptr<LibRaw> holder = new_raw(result);
+        const std::unique_ptr<Raw> holder = new_raw(result);
         if (!holder)
             return result;
-        LibRaw &raw = *holder;
+        Raw &raw = *holder;
         if (!open_file(raw, path, stream, result))
             return result;
         int err = 0;
@@ -431,7 +434,7 @@ namespace
         if (status == Status::ok)
         {
             pixels.reset(static_cast<uint8_t *>(std::malloc(bytes)));
-            const int threads = static_cast<int>(std::min(std::thread::hardware_concurrency(), 8u));
+            const int threads = e4pix::internal::decode_threads();
             const auto cancelled = [cancel] { return cancel && cancel->requested.load() != 0; };
             status = pixels ? develop(file, layout, look, threads, cancelled, pixels.get()) : Status::out_of_memory;
         }
@@ -482,10 +485,10 @@ namespace
         }
 
         RawStream stream; // 在 raw 之前声明，见 open_file
-        const std::unique_ptr<LibRaw> holder = new_raw(result);
+        const std::unique_ptr<Raw> holder = new_raw(result);
         if (!holder)
             return result;
-        LibRaw &raw = *holder;
+        Raw &raw = *holder;
         CancelScope scope(cancel, raw); // 在 raw 之后声明：先于它析构
         // 被取消：统一报 E4PIX_ERR_CANCELLED（LibRaw 报的是 LIBRAW_CANCELLED_BY_CALLBACK）
         auto cancelled = [&](int err) {
@@ -637,7 +640,69 @@ namespace
 
 } // namespace
 
-bool e4pix::internal::open_raw(LibRaw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
+int e4pix::internal::decode_threads()
+{
+    return static_cast<int>(std::min(std::max(std::thread::hardware_concurrency(), 1u), 8u));
+}
+
+void e4pix::internal::Raw::use_jxl(const char *path)
+{
+    const auto &d = imgdata.idata;
+    const char *decoder = unpack_function_name();
+    if (!decoder || !std::strstr(decoder, "jxl_dng") || d.filters || d.colors != 3 || is_floating_point())
+        return;
+    path_ = path;
+    load_raw = static_cast<void (LibRaw::*)()>(&Raw::load_jxl);
+}
+
+// LibRaw 已经备好 image：可见区那么宽，每个像素 4 个数，全是 0
+void e4pix::internal::Raw::load_jxl()
+{
+    using namespace e4pix::wide;
+    const auto &size = imgdata.sizes;
+    const int left = size.left_margin, top = size.top_margin, width = size.width, height = size.height;
+    FileBytes file;
+    Layout layout;
+    Status status = file.open(path_.c_str()) ? probe(file, layout) : Status::io_failed;
+    if (status == Status::ok && (layout.width != size.raw_width || layout.height != size.raw_height))
+        status = Status::unsupported;
+    if (status == Status::ok)
+    {
+        // 换回存的那种数：黑白电平还由 LibRaw 去减、去除
+        float unit[3];
+        for (int c = 0; c < 3; c++)
+            unit[c] = layout.white[c] - layout.black[c];
+        const auto cancelled = [this] {
+            return callbacks.progress_cb && callbacks.progress_cb(callbacks.progresscb_data, LIBRAW_PROGRESS_LOAD_RAW, 0, 2) != 0;
+        };
+        status = scan(file, layout, decode_threads(), cancelled, [&](int x, int y, int n, const float *rgb) {
+            if (y < top || y >= top + height)
+                return;
+            ushort(*row)[4] = imgdata.image + static_cast<size_t>(y - top) * static_cast<size_t>(width);
+            for (int i = std::max(0, left - x); i < std::min(n, left + width - x); i++)
+                for (int c = 0; c < 3; c++)
+                    row[x + i - left][c] =
+                        static_cast<ushort>(std::min(rgb[i * 3 + c] * unit[c] + layout.black[c] + 0.5f, 65535.0f));
+        });
+    }
+    switch (status)
+    {
+    case Status::ok:
+        return;
+    case Status::cancelled:
+        throw LIBRAW_EXCEPTION_CANCELLED_BY_CALLBACK;
+    case Status::out_of_memory:
+        throw LIBRAW_EXCEPTION_ALLOC;
+    case Status::io_failed:
+        throw LIBRAW_EXCEPTION_IO_EOF;
+    case Status::unsupported:
+        throw LIBRAW_EXCEPTION_UNSUPPORTED_FORMAT;
+    default:
+        throw LIBRAW_EXCEPTION_DECODE_RAW;
+    }
+}
+
+bool e4pix::internal::open_raw(Raw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
 {
     return open_file(raw, path, stream, result);
 }
@@ -654,10 +719,10 @@ extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
         return nullptr;
 
     RawStream stream; // 在 raw 之前声明，见 open_file
-    const std::unique_ptr<LibRaw> holder = new_raw(result);
+    const std::unique_ptr<Raw> holder = new_raw(result);
     if (!holder)
         return result;
-    LibRaw &raw = *holder;
+    Raw &raw = *holder;
     if (!open_file(raw, path, stream, result))
         return result;
     int err = 0;
@@ -762,10 +827,10 @@ extern "C" E4pixDecodeResult *e4pix_read_metadata(const char *path)
         return nullptr;
 
     RawStream stream; // 在 raw 之前声明，见 open_file
-    const std::unique_ptr<LibRaw> holder = new_raw(result);
+    const std::unique_ptr<Raw> holder = new_raw(result);
     if (!holder)
         return result;
-    LibRaw &raw = *holder;
+    Raw &raw = *holder;
     if (!open_file(raw, path, stream, result))
         return result;
 
@@ -814,10 +879,10 @@ extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
         return nullptr;
 
     RawStream stream; // 在 raw 之前声明，见 open_file
-    const std::unique_ptr<LibRaw> holder = new_raw(result);
+    const std::unique_ptr<Raw> holder = new_raw(result);
     if (!holder)
         return result;
-    LibRaw &raw = *holder;
+    Raw &raw = *holder;
     if (!open_file(raw, path, stream, result))
         return result;
     int err = 0;

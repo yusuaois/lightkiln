@@ -219,7 +219,7 @@ namespace
         std::vector<uint16_t> cell_max;
     };
 
-    class MergeRaw : public LibRaw
+    class MergeRaw : public e4pix::internal::Raw
     {
       public:
         Measured measured;
@@ -385,7 +385,7 @@ namespace
     }
 
     // 打开、看是哪一种。不收的写进 info，回 false
-    bool open_and_check(LibRaw &raw, const char *path, RawStream &stream, E4pixMergeInfo *info)
+    bool open_and_check(e4pix::internal::Raw &raw, const char *path, RawStream &stream, E4pixMergeInfo *info)
     {
         E4pixDecodeResult opened;
         std::memset(&opened, 0, sizeof(opened));
@@ -1067,8 +1067,8 @@ extern "C" int32_t e4pix_merge_probe(const char *path, E4pixMergeInfo *info)
     try
     {
         RawStream stream;
-        const std::unique_ptr<LibRaw> holder(new LibRaw);
-        LibRaw &raw = *holder;
+        const std::unique_ptr<e4pix::internal::Raw> holder(new e4pix::internal::Raw);
+        e4pix::internal::Raw &raw = *holder;
         open_and_check(raw, path, stream, info);
         return info->error_code;
     }
