@@ -727,11 +727,12 @@ class DocRenderExecutor {
 
   /// 预加载（阶段 6 子步骤 h）：把输出层里 [outRect]（LOD 像素矩形，不必对齐 tile）要读的那一块源图上传好、留在
   /// 缓存里。只对全尺寸的像素在内存里的源图（RAW）有用：之后平移到这一块里的新区域时不用现上传。整层的图本来就有、
-  /// 缓存里已经有包住它的一块、算不出输入区域或者区域太大时什么都不做
+  /// 缓存里已经有包住它的一块、算不出输入区域或者区域太大时什么都不做。一小块一小块地传（[_kPrewarmBlock]）、块之间
+  /// 让路，落笔时停在下一块；停下时传过的不留，下一次重来
   Future<void> prewarmSource(DocRenderRequest req, TileRect outRect) async {
     if (cache == null || !req.purpose.spec.tiles || req.source.pixels == null) return;
     final p = await _prepare(req, cache: cache);
-    final run = p.run;
+    final run = p.run..yieldingBlock = _kPrewarmBlock;
     try {
       final r = outRect.intersect(TileLayer.output(run.chain.outputSize, p.k!).bounds);
       if (r.isEmpty) return;
@@ -744,6 +745,8 @@ class DocRenderExecutor {
       run.disposeAll();
     }
   }
+
+  static const int _kPrewarmBlock = 1024;
 
   /// 把 [tiles] 的**不随调色变的中间结果**备进缓存（阶段 6 子步骤 h 的收尾）：`warp` 之后的图、各个局部调整的
   /// 蒙版、恢复历史画面读的快照的画面，连同算它们要用的覆盖率、修饰层的补丁、源图的区域。这些已经都在缓存里的
@@ -1683,7 +1686,7 @@ class DocRenderExecutor {
     int renderMs, sourceMs = 0;
     var whole = false;
     try {
-      final run = p.run..yieldSourceBlocks = true;
+      final run = p.run..yieldingBlock = sourceBlock;
       await run.step();
       whole = debugSpotWholeLayer ?? run.spotSearchWholeLayer(window);
       final ({ui.Image image, TileRect rect}) region;
@@ -3540,7 +3543,7 @@ class _Run {
   /// 整层画和分块画逐位相同）。要的是全尺寸那一层时也分块上传（Skia 上整张上传，见那里；超过最大纹理边长时抛
   /// `TextureTooLarge`：整层的全尺寸只有整图渲染要，按 tile / 按批渲染走 [_sourceOn]）。不是金字塔某一层的尺寸时
   /// （规范空间的截断点按长边定 frame，例如污点修复搜索用的 frame）最后一步缩放（[scaleLevel]），与从图逐级缩小相同。
-  /// [yieldSourceBlocks]（污点修复的搜索）时块之间、缩放之前都是检查点（[step]：更高的一档在算时这里等，不和它抢
+  /// [yieldingBlock]（污点修复的搜索）时块之间、缩放之前都是检查点（[step]：更高的一档在算时这里等，不和它抢
   /// 界面线程和 GPU），全尺寸那一层也分块上传（见 [pyramidLevelFromPixels] 的 `blockLevel0`）。别的渲染照原来的样子：
   /// 视口、局部画笔的会话在块之间多停几次、源图区域多拼一次，量到「松手 → 下一笔能备好」和连画的帧时间都变差了
   Future<ui.Image> _levelFromPixels(SourcePixels px, int tw, int th) async {
@@ -3548,14 +3551,14 @@ class _Run {
       shaders,
       px,
       pyramidLevelAbove(px.width, px.height, tw, th),
-      block: DocRenderExecutor.sourceBlock,
+      block: yieldingBlock ?? DocRenderExecutor.sourceBlock,
       checkCancelled: checkCancelled,
-      checkpoint: yieldSourceBlocks ? step : null,
-      blockLevel0: yieldSourceBlocks,
+      checkpoint: yieldingBlock == null ? null : step,
+      blockLevel0: yieldingBlock != null,
     );
     if (level.width == tw && level.height == th) return level;
     try {
-      if (yieldSourceBlocks) await step();
+      if (yieldingBlock != null) await step();
       return await scaleLevel(
         shaders,
         level,
@@ -3587,9 +3590,9 @@ class _Run {
   /// 测试 / 性能脚本：这个执行状态在 [_sourceOn]（源图那一层：上传、逐级缩小、缩放）里花的时间
   int debugSourceUs = 0;
 
-  /// 从全尺寸的像素建源图那一层时块之间让路、全尺寸那一层分块上传（[_levelFromPixels]）。只有污点修复的搜索打开：
-  /// 它在整图预览那一档，与可见的 tile、实时会话同时跑
-  bool yieldSourceBlocks = false;
+  /// 从全尺寸的像素取源图时按这么大的块上传、块之间让路，全尺寸那一层也分块（[pyramidLevelFromPixels]）；null = 不
+  /// 让路。污点修复的搜索和源图的预加载打开：它们与可见的 tile、实时会话同时跑
+  int? yieldingBlock;
 
   Future<({ui.Image image, TileRect rect})> _sourceOnTimed(TileRect need) async {
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
@@ -3624,10 +3627,10 @@ class _Run {
     shaders,
     px,
     m,
-    block: DocRenderExecutor.sourceBlock,
+    block: yieldingBlock ?? DocRenderExecutor.sourceBlock,
     checkCancelled: checkCancelled,
-    checkpoint: yieldSourceBlocks ? step : null,
-    blockLevel0: yieldSourceBlocks,
+    checkpoint: yieldingBlock == null ? null : step,
+    blockLevel0: yieldingBlock != null,
     region: r,
   );
 

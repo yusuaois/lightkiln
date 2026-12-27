@@ -1,5 +1,5 @@
 // 源图那一层的让路（污点修复的搜索从全尺寸的像素算规范层：块之间、缩放之前是渲染的检查点；m = 0 时分块上传
-// 再拼）：让过路 ≡ 没让路 ≡ 整张上传，逐字节。别的渲染不让路、不分块（`_Run.yieldSourceBlocks` 只有搜索打开）。
+// 再拼）：让过路 ≡ 没让路 ≡ 整张上传，逐字节。别的渲染不让路、不分块（`_Run.yieldingBlock` 只有搜索、源图的预加载打开）。
 // 搜索途中取消（分块途中、整层那条路途中）：活着的图只有缓存里的，在同一个缓存上接着搜 ≡ 从头搜。
 //
 // 主机是 Skia（另存要读回），m = 0 默认整张上传：分块那条路用 `debugBlockLevel0` 打开，块的边长用
@@ -64,6 +64,13 @@ EditDocument _doc() => EditDocument(
     ],
   ),
 );
+
+/// 等到活着的图只剩缓存里的，最多 2 秒：真机上限量的读回各拿着一张 1×1 的小图，晚一点才放
+Future<void> _settled(LiveImages live, TileCache cache) async {
+  for (var i = 0; i < 400 && live.count != cache.length; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
 
 void main() {
   late ShaderRegistry shaders;
@@ -257,13 +264,6 @@ void main() {
       }
     }
 
-    // 真机上限量的读回各拿着一张 1×1 的小图，晚一点才放
-    Future<void> settled(LiveImages live, TileCache cache) async {
-      for (var i = 0; i < 400 && live.count != cache.length; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-    }
-
     DocRenderExecutor.spotScoreInIsolate = false;
     debugBlockLevel0 = true;
     DocRenderExecutor.debugSourceBlock = 256;
@@ -283,13 +283,13 @@ void main() {
           try {
             cancelAt = k;
             await expectLater(search(cache), throwsA(isA<DocRenderCancelled>()), reason: what);
-            await settled(live, cache);
+            await _settled(live, cache);
             expect(live.count, cache.length, reason: '$what：活着的图只有缓存里的');
             cancelAt = 0;
             final (got, offset) = await search(cache);
             expect(_diff(got, ref), 0, reason: '$what：接着搜读回的那一块 ≠ 从头搜');
             expect(offset, refOffset, reason: what);
-            await settled(live, cache);
+            await _settled(live, cache);
             expect(live.count, cache.length, reason: what);
             cache.clear();
             expect(live.count, 0, reason: what);
@@ -303,4 +303,48 @@ void main() {
       DocRenderExecutor.spotScoreInIsolate = true;
     }
   }, timeout: const Timeout(Duration(minutes: 4)));
+
+  test('⑤ 源图的预加载：1024 一块地传，块之间停；途中取消不留图，再来一次 ≡ 整张上传', () async {
+    debugBlockLevel0 = true;
+    final doc = EditDocument(source: sourceOf(_w, _h));
+    var cancelled = false;
+    Future<int> prewarm(TileCache cache, {bool cancel = false}) async {
+      cancelled = false;
+      final before = SourcePixels.debugUploadedPixels;
+      final job = DocRenderExecutor(shaders, cache: cache).prewarmSource(
+        DocRenderRequest(
+          document: doc,
+          purpose: DocPurpose.viewport,
+          source: CanonicalSource(level, doc.source),
+          outputLod: 0,
+          prefetch: true,
+          isCancelled: () => cancelled,
+          pause: () {
+            cancelled = cancel;
+            return cancel ? Future<void>.value() : null;
+          },
+        ),
+        const TileRect(100, 100, 1250, 880),
+      );
+      cancel ? await expectLater(job, throwsA(isA<DocRenderCancelled>())) : await job;
+      return SourcePixels.debugUploadedPixels - before;
+    }
+
+    final cache = TileCache(budgetBytes: 256 << 20);
+    final live = LiveImages();
+    try {
+      expect(await prewarm(cache, cancel: true), 1024 * _h, reason: '停在第二块之前');
+      await _settled(live, cache);
+      expect((live.count, cache.length), (0, 0));
+      expect(await prewarm(cache), _w * _h);
+      await _settled(live, cache);
+      expect((live.count, cache.length), (1, 1));
+      final got = await _bytes(cache.debugImages.single.$2);
+      expect(_diff(got, await _bytes(image)), 0);
+      expect(await prewarm(cache), 0, reason: '缓存里已经有了');
+    } finally {
+      live.stop();
+      cache.clear();
+    }
+  });
 }
