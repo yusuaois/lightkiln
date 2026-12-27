@@ -13,9 +13,16 @@ class AppInfo {
   /// github.com/owner/repo
   static const String repoDisplay = 'github.com/$repoOwner/$repoName';
 
+  static const _testReleaseApi = String.fromEnvironment('E4PIX_UPDATE_API');
+
+  /// 试更新用的：`--dart-define=E4PIX_UPDATE_API=http://127.0.0.1:8000/latest`，照 GitHub 的格式回答。
+  /// 只有这时下载地址可以不是 https
+  static const bool testRelease = _testReleaseApi != '';
+
   /// GitHub API 发布地址
-  static const String latestReleaseApi =
-      'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
+  static const String latestReleaseApi = testRelease
+      ? _testReleaseApi
+      : 'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
 
   static String? _version;
 

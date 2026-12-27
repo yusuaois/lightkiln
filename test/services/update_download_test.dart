@@ -1,0 +1,183 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:e4pix/services/app/update_download.dart';
+import 'package:e4pix/services/app/update_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  late Directory dir;
+  late HttpServer server;
+  late Uint8List bytes;
+
+  /// 每次请求要的范围；[answer] 换掉默认的回答
+  late List<String?> ranges;
+  Future<void> Function(HttpRequest)? answer;
+
+  UpdateAsset asset({String? digest, int? size}) => UpdateAsset(
+    name: 'e4pix_v3.0.1_Windows_Setup.exe',
+    url: 'http://127.0.0.1:${server.port}/setup.exe',
+    size: size ?? bytes.length,
+    sha256: digest ?? sha256.convert(bytes).toString(),
+  );
+
+  List<String> files() => [if (dir.existsSync()) ...dir.listSync().map((f) => p.basename(f.path))]..sort();
+
+  final never = Completer<void>().future;
+
+  Future<File?> download(UpdateAsset a, {Future<void>? cancelled, void Function(int)? onProgress}) =>
+      UpdateDownloader(dir).download(a, onProgress: onProgress ?? (_) {}, cancelled: cancelled ?? never);
+
+  Matcher failsWith(UpdateProblem problem) =>
+      throwsA(isA<UpdateException>().having((e) => e.problem, 'problem', problem));
+
+  /// 只给一半就断开
+  Future<void> half(HttpRequest request) async {
+    request.response.contentLength = bytes.length;
+    final socket = await request.response.detachSocket();
+    socket.add(bytes.sublist(0, bytes.length ~/ 2));
+    await socket.flush();
+    socket.destroy();
+  }
+
+  setUp(() async {
+    dir = Directory(p.join(Directory.systemTemp.createTempSync('e4pix_update_').path, '更新 1'));
+    final random = Random(1);
+    bytes = Uint8List.fromList(List.generate(3 << 20, (_) => random.nextInt(256)));
+    ranges = [];
+    answer = null;
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final range = request.headers.value(HttpHeaders.rangeHeader);
+      ranges.add(range);
+      if (answer != null) return answer!(request);
+      final from = range == null ? 0 : int.parse(RegExp(r'^bytes=(\d+)-$').firstMatch(range)!.group(1)!);
+      final response = request.response;
+      if (range != null) {
+        response.statusCode = HttpStatus.partialContent;
+        response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $from-${bytes.length - 1}/${bytes.length}');
+      }
+      response.contentLength = bytes.length - from;
+      response.add(bytes.sublist(from));
+      await response.close();
+    });
+  });
+
+  tearDown(() async {
+    await server.close(force: true);
+    dir.parent.deleteSync(recursive: true);
+  });
+
+  test('下载、核对；已经下好的不再下', () async {
+    final seen = <int>[];
+    final file = await download(asset(), onProgress: seen.add);
+    expect(file!.readAsBytesSync(), bytes);
+    expect(seen.first, 0);
+    expect(seen.last, bytes.length);
+    expect((await download(asset()))!.path, file.path);
+    expect(ranges, hasLength(1));
+    expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
+  });
+
+  test('断了的接着下', () async {
+    answer = half;
+    await expectLater(download(asset()), failsWith(UpdateProblem.download));
+    final got = File(p.join(dir.path, files().single)).lengthSync();
+    expect(got, greaterThan(0));
+
+    answer = null;
+    final seen = <int>[];
+    expect((await download(asset(), onProgress: seen.add))!.readAsBytesSync(), bytes);
+    expect(ranges.last, 'bytes=$got-');
+    expect(seen.first, got);
+    expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
+  });
+
+  test('服务器不会接着给：从头来', () async {
+    answer = half;
+    await expectLater(download(asset()), failsWith(UpdateProblem.download));
+    for (final status in [HttpStatus.ok, HttpStatus.requestedRangeNotSatisfiable]) {
+      answer = (request) async {
+        final again = request.headers.value(HttpHeaders.rangeHeader) != null;
+        request.response.statusCode = again ? status : HttpStatus.ok;
+        if (request.response.statusCode == HttpStatus.ok) request.response.add(bytes);
+        await request.response.close();
+      };
+      final file = await download(asset());
+      expect(file!.readAsBytesSync(), bytes);
+      await file.delete();
+      answer = half;
+      await expectLater(download(asset()), failsWith(UpdateProblem.download));
+    }
+  });
+
+  test('大小、校验和对不上：不留下', () async {
+    for (final wrong in [asset(digest: '0' * 64), asset(size: bytes.length - 1), asset(size: bytes.length + 1)]) {
+      await expectLater(download(wrong), failsWith(UpdateProblem.mismatch));
+      expect(files(), isEmpty);
+    }
+    // 服务器不说有多长，一直给
+    answer = (request) async {
+      request.response.add(bytes);
+      request.response.add(bytes);
+      await request.response.close().catchError((_) {});
+    };
+    await expectLater(download(asset()), failsWith(UpdateProblem.mismatch));
+    expect(files(), isEmpty);
+  });
+
+  test('取消：停下，下到一半的删掉', () async {
+    final gate = Completer<void>();
+    answer = (request) async {
+      request.response.contentLength = bytes.length;
+      request.response.add(bytes.sublist(0, 1 << 20));
+      await request.response.flush();
+      await gate.future;
+    };
+    final cancel = Completer<void>();
+    final result = download(
+      asset(),
+      cancelled: cancel.future,
+      onProgress: (n) {
+        if (n > 0 && !cancel.isCompleted) cancel.complete();
+      },
+    );
+    expect(await result, isNull);
+    expect(files(), isEmpty);
+    gate.complete();
+  });
+
+  test('服务器出错、连不上', () async {
+    answer = (request) async {
+      request.response.statusCode = HttpStatus.forbidden;
+      await request.response.close();
+    };
+    await expectLater(download(asset()), failsWith(UpdateProblem.download));
+    final gone = asset();
+    await server.close(force: true);
+    await expectLater(download(gone), failsWith(UpdateProblem.download));
+  });
+
+  test('下好以后被改过、发布里没有校验和：不算', () async {
+    final file = (await download(asset()))!;
+    expect(await UpdateDownloader.isIntact(file, asset()), isTrue);
+    file.writeAsBytesSync([...bytes.sublist(1), 0]);
+    expect(await UpdateDownloader.isIntact(file, asset()), isFalse);
+    final plain = UpdateAsset(name: asset().name, url: asset().url, size: bytes.length);
+    expect(await UpdateDownloader.isIntact(file, plain), isFalse);
+  });
+
+  test('只留这一个版本的', () async {
+    await download(asset());
+    File(p.join(dir.path, 'e4pix_v3.0.0_Windows_Setup.exe')).writeAsBytesSync([1]);
+    File(p.join(dir.path, 'e4pix_v3.0.0_Windows_Setup.exe.01234567.part')).writeAsBytesSync([1]);
+    await UpdateDownloader(dir).keepOnly(asset());
+    expect(files(), ['e4pix_v3.0.1_Windows_Setup.exe']);
+    await UpdateDownloader(dir).keepOnly(null);
+    expect(files(), isEmpty);
+  });
+}

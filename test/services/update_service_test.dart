@@ -1,0 +1,155 @@
+import 'package:e4pix/services/app/update_http.dart';
+import 'package:e4pix/services/app/update_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+UpdateAsset asset(String name) => UpdateAsset(name: name, url: 'https://example.com/$name', size: 1);
+
+void main() {
+  group('装的是哪一种', () {
+    const image = {'APPIMAGE': '/home/a/e4pix.AppImage', 'APPDIR': '/tmp/.mount_e4pixAb'};
+    InstallKind? kind(String os, String executable, [Map<String, String> environment = const {}]) =>
+        installKindOf(os: os, executable: executable, environment: environment);
+
+    test('各个平台', () {
+      expect(kind('windows', r'C:\e4pix\e4pix.exe'), InstallKind.windows);
+      expect(kind('macos', '/Applications/e4pix.app/Contents/MacOS/e4pix'), InstallKind.macos);
+      expect(kind('android', '/system/bin/app_process64'), InstallKind.android);
+      expect(kind('fuchsia', '/pkg/bin/e4pix'), isNull);
+    });
+
+    test('Linux 三种包', () {
+      expect(kind('linux', '/tmp/.mount_e4pixAb/usr/bin/e4pix', image), InstallKind.appImage);
+      expect(kind('linux', '/opt/e4pix/e4pix'), InstallKind.deb);
+      expect(kind('linux', '/home/a/e4pix/e4pix'), InstallKind.tarGz);
+    });
+
+    test('从别的 AppImage 里打开的，不算 AppImage', () {
+      expect(kind('linux', '/home/a/e4pix/e4pix', image), InstallKind.tarGz);
+      expect(kind('linux', '/opt/e4pix/e4pix', image), InstallKind.deb);
+      expect(kind('linux', '/tmp/.mount_e4pixAbc/e4pix', image), InstallKind.tarGz);
+      expect(kind('linux', '/home/a/e4pix', {'APPIMAGE': '', 'APPDIR': ''}), InstallKind.tarGz);
+    });
+  });
+
+  group('挑文件', () {
+    final release = [
+      asset('e4pix_3.0.0_Linux_amd64.deb'),
+      asset('e4pix_v3.0.0_Android_arm64-v8a.apk'),
+      asset('e4pix_v3.0.0_Android_armeabi-v7a.apk'),
+      asset('e4pix_v3.0.0_Android_universal.apk'),
+      asset('e4pix_v3.0.0_Linux_AppImage.AppImage'),
+      asset('e4pix_v3.0.0_Linux_Portable.tar.gz'),
+      asset('e4pix_v3.0.0_Windows_Portable.zip'),
+      asset('e4pix_v3.0.0_Windows_Setup.exe'),
+      asset('e4pix_v3.0.0_macOS.dmg'),
+    ];
+    String? pick(InstallKind kind, {String? abi, List<UpdateAsset>? from}) =>
+        pickAsset(from ?? release, kind, abi: abi)?.name;
+
+    test('每一种拿自己的', () {
+      expect(pick(InstallKind.windows), 'e4pix_v3.0.0_Windows_Setup.exe');
+      expect(pick(InstallKind.macos), 'e4pix_v3.0.0_macOS.dmg');
+      expect(pick(InstallKind.appImage), 'e4pix_v3.0.0_Linux_AppImage.AppImage');
+      expect(pick(InstallKind.deb), 'e4pix_3.0.0_Linux_amd64.deb');
+      expect(pick(InstallKind.tarGz), 'e4pix_v3.0.0_Linux_Portable.tar.gz');
+    });
+
+    test('安卓照设备的架构，没有单独的包用通用的', () {
+      expect(pick(InstallKind.android, abi: 'arm64-v8a'), 'e4pix_v3.0.0_Android_arm64-v8a.apk');
+      expect(pick(InstallKind.android, abi: 'armeabi-v7a'), 'e4pix_v3.0.0_Android_armeabi-v7a.apk');
+      expect(pick(InstallKind.android, abi: 'x86_64'), 'e4pix_v3.0.0_Android_universal.apk');
+      expect(pick(InstallKind.android), 'e4pix_v3.0.0_Android_universal.apk');
+    });
+
+    test('发布里没有的不拿别的凑', () {
+      expect(pick(InstallKind.windows, from: [release[6]]), isNull);
+      expect(pick(InstallKind.appImage, from: [release[0], release[5]]), isNull);
+      expect(pick(InstallKind.android, abi: 'x86_64', from: [release[1]]), isNull);
+    });
+  });
+
+  group('读发布', () {
+    final digest = 'ab' * 32;
+    Map<String, dynamic> json({List<Object?>? assets, String tag = 'v3.0.1'}) => {
+      'tag_name': tag,
+      'html_url': 'https://github.com/yusuaois/e4pix/releases/tag/$tag',
+      'body': '## 修复\n* 一处\n\n---\n下载说明',
+      'assets': assets,
+    };
+    Map<String, Object?> file(String name, {String? digest, String scheme = 'https'}) => {
+      'name': name,
+      'browser_download_url': '$scheme://github.com/$name',
+      'size': 7,
+      'digest': digest,
+    };
+
+    test('版本、说明、文件', () {
+      final info = UpdateService.parseRelease(
+        json(assets: [file('a_Windows_Setup.exe', digest: 'sha256:$digest')]),
+        current: '3.0.0',
+      )!;
+      expect(info.latestVersion, '3.0.1');
+      expect(info.hasUpdate, isTrue);
+      expect(info.body, '## 修复\n* 一处');
+      expect(info.assets.single.size, 7);
+      expect(info.assets.single.sha256, digest);
+    });
+
+    test('没有校验和、别的算法、写坏的：都当没有', () {
+      final info = UpdateService.parseRelease(
+        json(
+          assets: [
+            file('a'),
+            file('b', digest: 'sha512:$digest'),
+            file('c', digest: 'sha256:${digest.substring(1)}'),
+            file('d', digest: 'sha256:${digest.toUpperCase()}'),
+          ],
+        ),
+        current: '3.0.0',
+      )!;
+      expect([for (final a in info.assets) a.sha256], everyElement(isNull));
+      expect(info.assets, hasLength(4));
+    });
+
+    test('不是 https 的、名字带路径的不要', () {
+      final info = UpdateService.parseRelease(
+        json(
+          assets: [
+            file('a', scheme: 'http'),
+            file('../a'),
+            file(r'..\a'),
+            file('.a'),
+            file(''),
+          ],
+        ),
+        current: '3.0.0',
+      )!;
+      expect(info.assets, isEmpty);
+    });
+
+    test('版本号', () {
+      expect(UpdateService.parseRelease(json(tag: ''), current: '3.0.0'), isNull);
+      expect(UpdateService.parseRelease(json(tag: '3.0.0'), current: '3.0.0')!.hasUpdate, isFalse);
+      expect(UpdateService.isNewer('3.0.0', '2.10.1'), isTrue);
+      expect(UpdateService.isNewer('3.0.10', '3.0.9'), isTrue);
+      expect(UpdateService.isNewer('3.0.0', '3.0.0+97'), isFalse);
+      expect(UpdateService.isNewer('2.10.1', '3.0.0'), isFalse);
+      expect(UpdateService.isNewer('3.1.0', '3.1.0-beta.1+98'), isTrue);
+      expect(UpdateService.isNewer('3.1.0-beta.1', '3.1.0'), isFalse);
+      expect(UpdateService.isNewer('3.1.0', '3.1.0'), isFalse);
+      expect(UpdateService.isNewer('3.0.9', '3.1.0-beta.1'), isFalse);
+    });
+  });
+
+  test('Windows 的代理设置', () {
+    final api = Uri.parse('https://api.github.com/x');
+    expect(proxyFor(api, '127.0.0.1:7890', ''), 'PROXY 127.0.0.1:7890');
+    expect(proxyFor(api, 'http://127.0.0.1:7890', ''), 'PROXY 127.0.0.1:7890');
+    expect(proxyFor(api, 'http=a:1;https=b:2', ''), 'PROXY b:2');
+    expect(proxyFor(api, 'http=a:1;socks=c:3', ''), 'DIRECT');
+    expect(proxyFor(api, 'a:1', '*.github.com;<local>'), 'DIRECT');
+    expect(proxyFor(api, 'a:1', 'github.com;192.168.*'), 'PROXY a:1');
+    expect(proxyFor(Uri.parse('http://nas/x'), 'a:1', '<local>'), 'DIRECT');
+    expect(proxyFor(Uri.parse('http://192.168.1.2/x'), 'a:1', '192.168.*'), 'DIRECT');
+  });
+}
