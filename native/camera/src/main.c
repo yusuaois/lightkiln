@@ -271,9 +271,10 @@ open_camera (const char *port, const CameraAbilities *abilities, GPContext *cont
 	return result;
 }
 
-/* 断开时拍的：认得出来的只有句柄。第一次连上时记下已经有的，再连上时多出来的就是 */
+/* 断开时拍的：认得出来的只有句柄。第一次列出来的是已经有的，以后多出来的就是 */
 
 static PTPObjectHandles known;
+static int has_list; /* 列成过 */
 
 static int
 has_handle (const PTPObjectHandles *handles, uint32_t handle)
@@ -299,23 +300,46 @@ add_event (PTPParams *params, uint32_t handle)
 	return GP_OK;
 }
 
+static uint32_t
+le32 (const unsigned char *bytes)
+{
+	return bytes[0] | bytes[1] << 8 | bytes[2] << 16 | (uint32_t) bytes[3] << 24;
+}
+
+/* 列出相机里全部的。库里的那个在相机不答应时当成一张也没有，这里要分得出来 */
+static uint16_t
+list_all (PTPParams *params, PTPObjectHandles *handles)
+{
+	PTPContainer ptp = { .Code = PTP_OC_GetObjectHandles, .Nparam = 3, .Param1 = PTP_HANDLER_SPECIAL };
+	unsigned char *data = NULL;
+	unsigned int size = 0;
+	uint16_t result = ptp_transaction (params, &ptp, PTP_DP_GETDATA, 0, &data, &size);
+
+	/* 先是个数，后面一个句柄 4 个字节 */
+	if (result == PTP_RC_OK && size >= 4)
+		for (uint32_t i = 0; i < le32 (data) && i < (size - 4) / 4; i++)
+			array_push_back (handles, le32 (data + 4 + 4 * i));
+	free (data);
+	return result;
+}
+
 static void
-find_missed (Camera *camera, int is_first)
+find_missed (Camera *camera)
 {
 	PTPParams *params = &camera->pl->params;
 	PTPObjectHandles now = {0};
 	uint32_t gone = 0;
 
 	/* 索尼在联机模式下不能列，照片留在它的内存里，连上之后会自己来 */
-	if (params->deviceinfo.VendorExtensionID == PTP_VENDOR_SONY ||
-	    LOG_ON_PTP_E (ptp_getobjecthandles (params, PTP_HANDLER_SPECIAL, 0, 0, &now)) != PTP_RC_OK)
+	if (params->deviceinfo.VendorExtensionID == PTP_VENDOR_SONY || LOG_ON_PTP_E (list_all (params, &now)) != PTP_RC_OK)
 		return;
 	for_each (uint32_t *, handle, known)
 		gone += !has_handle (&now, *handle);
-	if (is_first || gone * 2 > known.len) {
+	if (!has_list || gone * 2 > known.len) {
 		/* 原来的大半都不在了：换了卡，或者相机重新编了号，分不出哪些是新的 */
 		free_array (&known);
 		known = now;
+		has_list = 1;
 	} else {
 		for_each (uint32_t *, handle, now)
 			if (!has_handle (&known, *handle))
@@ -619,7 +643,7 @@ tether (Camera *camera, GPContext *context)
 			forget_photos (camera);
 		} else if (type == GP_EVENT_TIMEOUT && missed == MISSED) {
 			/* 没有问到的、没有取完的：手上的都收完了，回头找一遍 */
-			find_missed (camera, 0);
+			find_missed (camera);
 			missed = LOOKED_AGAIN;
 		} else if (type == GP_EVENT_TIMEOUT) {
 			missed = NONE_MISSED;
@@ -653,7 +677,7 @@ capture_tethered (const char *port, GPContext *context)
 			channel_wait (RECONNECT_MS);
 			continue;
 		}
-		find_missed (camera, !connected_before);
+		find_missed (camera);
 		connected_before = 1;
 		say (stdout, "Connected to %s", found.name);
 		tether (camera, context);
