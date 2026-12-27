@@ -1,0 +1,85 @@
+// 改渲染的前后逐位比：改之前跑一次记下每份文档的像素，改之后再跑一次，一个字节都不能变。
+//
+//   E4PIX_BASELINE=<文件>  文件不存在：把哈希写进去；存在：和里面的比。没有这个环境变量就跳过
+// 哈希跟着机器和 Flutter 版本走：只能同一台机器上前后比，不提交
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
+import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/source_pixels.dart';
+
+import '../../helpers/doc_v2_samples.dart';
+import '../../helpers/random_session.dart';
+import '../../helpers/render_helpers.dart';
+
+const int kW = 768, kH = 512;
+
+void main() {
+  final path = Platform.environment['E4PIX_BASELINE'];
+
+  test('每份文档的像素和记下的一样', () async {
+    final shaders = await loadShaderRegistry();
+    final image = await photoLikeSource(kW, kH, sensorNoise: 4);
+    final bytes = (await image.toByteData())!.buffer.asUint8List();
+    final pixels = SourcePixels.copyOf(bytes, kW, kH);
+    final whole = CanonicalSource(image, sourceOf(kW, kH));
+    // 只带一张缩小图，细的层级从全尺寸的像素上传
+    final small = await photoLikeSource(kW ~/ 2, kH ~/ 2);
+    final tiled = CanonicalSource(small, sourceOf(kW, kH), pixels: pixels);
+    addTearDown(() {
+      image.dispose();
+      small.dispose();
+      pixels.release();
+      DocGraphBuilder.debugEdgeRefine = false;
+    });
+    final hashes = <String>[];
+
+    Future<void> render(
+      String name,
+      EditDocument doc,
+      DocPurpose purpose, {
+      CanonicalSource? source,
+      int? lod,
+      NodeId? mask,
+    }) async {
+      final r = await DocRenderExecutor(shaders).render(
+        DocRenderRequest(document: doc, purpose: purpose, source: source ?? whole, outputLod: lod, maskLocal: mask),
+      );
+      final data = await r.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      hashes.add('$name ${purpose.name} ${lod ?? '-'} ${r.image.width}x${r.image.height} ${sha1.convert(data!.buffer.asUint8List())}');
+      r.dispose();
+    }
+
+    DocGraphBuilder.debugEdgeRefine = true;
+    for (final MapEntry(key: name, value: doc) in {...sampleDocs(kW, kH), ...historyRestoreDocs(kW, kH)}.entries) {
+      await render(name, doc, DocPurpose.export);
+      await render(name, doc, DocPurpose.viewport, lod: 1);
+      await render('$name/tiled', doc, DocPurpose.viewport, lod: 0, source: tiled);
+      if (doc.locals.isNotEmpty) await render(name, doc, DocPurpose.maskView, lod: 0, mask: doc.locals.last.id);
+      if (doc.retouch.layers.isNotEmpty) await render(name, doc, DocPurpose.samGuide);
+    }
+    DocGraphBuilder.debugEdgeRefine = false;
+    for (var seed = 1; seed <= 3; seed++) {
+      final session = RandomEditSession(seed, EditDocument(source: sourceOf(kW, kH)), w: kW, h: kH, componentKinds: 6, strokeEdits: true);
+      for (var i = 0; i < 40; i++) {
+        session.step();
+        if (i % 4 == 3) await render('random$seed/$i', session.doc, DocPurpose.viewport, lod: i % 8 == 3 ? 0 : 1);
+      }
+    }
+
+    final file = File(path!);
+    if (!file.existsSync()) {
+      file.writeAsStringSync('${hashes.join('\n')}\n');
+      // ignore: avoid_print
+      print('${hashes.length} hashes written to $path');
+      return;
+    }
+    expect(hashes, file.readAsLinesSync());
+  }, skip: path == null ? '设置 E4PIX_BASELINE 才运行' : null, timeout: const Timeout(Duration(minutes: 10)));
+}
