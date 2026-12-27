@@ -1,5 +1,5 @@
 // The AI settings: "Suggest automatically while tethering" takes effect at once wherever it is
-// switched, and the chosen model is the one that is used.
+// switched, the chosen model is the one that is used, and nothing is saved without "Save".
 import 'package:e4pix/services/ai/ai_providers.dart';
 import 'package:e4pix/services/ai/ai_settings.dart';
 import 'package:e4pix/state/providers.dart';
@@ -93,4 +93,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'claude-next'), findsOneWidget);
   });
+
+  for (final (button, keys) in [
+    ('Cancel', ['old', null]),
+    ('Save', ['new', 'other']),
+  ]) {
+    testWidgets('keys typed for two providers stay while the other one is shown, and "$button" leaves $keys', (tester) async {
+      loadTranslations('en-US');
+      SharedPreferences.setMockInitialValues({'ai_key_anthropic': 'old'});
+      await tester.pumpWidget(
+        const ProviderScope(child: MaterialApp(home: Scaffold(body: AISettingsDialog()))),
+      );
+      await tester.pumpAndSettle();
+      Future<void> show(String id) async {
+        await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(AIProviderPreset.byId(id).displayName).last);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.enterText(find.byType(TextField).last, 'new');
+      await show('openai');
+      await tester.enterText(find.byType(TextField).last, 'other');
+      await show('anthropic');
+      expect(find.widgetWithText(TextField, 'new'), findsOneWidget);
+      await tester.tap(find.text(button));
+      await tester.pumpAndSettle();
+      final saved = await SharedPreferences.getInstance();
+      expect([saved.getString('ai_key_anthropic'), saved.getString('ai_key_openai')], keys);
+      expect(saved.getString('ai_provider'), button == 'Save' ? 'anthropic' : null);
+    });
+  }
 }

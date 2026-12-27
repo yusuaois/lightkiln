@@ -24,6 +24,9 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
   bool _autoAI = false;
   bool _loaded = false;
 
+  /// What the fields held for each provider that was shown. Only "Save" writes it.
+  final _typed = <String, ({String key, String endpoint, String model})>{};
+
   @override
   void initState() {
     super.initState();
@@ -35,12 +38,13 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     await _loadPreset(await AISettings.getProvider());
   }
 
-  /// Fills the fields with what is saved for provider [id].
+  /// Fills the fields with what they held for provider [id] before, or else with what is saved.
   Future<void> _loadPreset(String id) async {
     final preset = AIProviderPreset.byId(id);
-    final key = await AISettings.getApiKey(id);
-    final model = await AISettings.getModel(id);
-    final endpoint = preset.requiresEndpoint ? await AISettings.getEndpoint(id) : '';
+    final typed = _typed[id];
+    final key = typed?.key ?? await AISettings.getApiKey(id);
+    final model = typed?.model ?? await AISettings.getModel(id);
+    final endpoint = typed?.endpoint ?? (preset.requiresEndpoint ? await AISettings.getEndpoint(id) : '');
     if (!mounted) return;
     setState(() {
       _presetId = id;
@@ -53,30 +57,29 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     });
   }
 
-  /// Save data for the currently selected preset (without changing provider).
-  Future<void> _saveCurrentPreset() async {
-    final preset = AIProviderPreset.byId(_presetId);
-    await AISettings.setApiKey(_presetId, _keyController.text.trim());
-    if (preset.requiresEndpoint) {
-      await AISettings.setEndpoint(_presetId, _endpointController.text.trim());
-    }
-    final effectiveModel = _useCustomModel ? _customModelController.text.trim() : _modelId;
-    if (effectiveModel.isNotEmpty) {
-      await AISettings.setModel(_presetId, effectiveModel);
-    }
-  }
+  /// Remembers what the fields hold for the provider that is shown.
+  void _keepTyped() => _typed[_presetId] = (
+    key: _keyController.text.trim(),
+    endpoint: _endpointController.text.trim(),
+    model: _useCustomModel ? _customModelController.text.trim() : _modelId,
+  );
 
   /// Switch to a different provider preset.
   Future<void> _onProviderChanged(String? newId) async {
     if (newId == null || newId == _presetId) return;
-    await _saveCurrentPreset();
+    _keepTyped();
     await _loadPreset(newId);
   }
 
   Future<void> _save() async {
     final auto = ref.read(aiAutoNotifierProvider.notifier);
+    _keepTyped();
     await AISettings.setProvider(_presetId);
-    await _saveCurrentPreset();
+    for (final MapEntry(key: id, value: typed) in _typed.entries) {
+      await AISettings.setApiKey(id, typed.key);
+      if (AIProviderPreset.byId(id).requiresEndpoint) await AISettings.setEndpoint(id, typed.endpoint);
+      if (typed.model.isNotEmpty) await AISettings.setModel(id, typed.model);
+    }
     await auto.setEnabled(_autoAI);
     if (mounted) Navigator.pop(context, true);
   }
