@@ -2,10 +2,12 @@ import 'dart:async';
 import '../core/models/v1_document_interop.dart';
 import 'dart:io';
 
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/constants/raw_formats.dart';
+import '../core/document/document.dart';
 import '../services/ai/ai_color_service.dart';
 import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
@@ -119,6 +121,17 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     await _runSuggestion();
   }
 
+  /// Renders the current photo with the edits [doc] for a request, into a file that the caller deletes. Throws when
+  /// the photo is no longer [path].
+  ///
+  /// Reads the picture anew each time, because a sharper one replaces it a few seconds after the photo was opened.
+  Future<String> renderInput(String path, EditDocument doc) async {
+    final maxEdge = await AISettings.getMaxEdge();
+    final shaders = ref.read(shaderRegistryProvider).value, image = ref.read(imageNotifierProvider).value;
+    if (shaders == null || image == null || image.path != path) throw AIException(tr('photoChangedNotApplied'));
+    return AIInputRenderer.renderToTempFile(shaders, sourceImage: image.uiImage, params: doc, maxEdge: maxEdge);
+  }
+
   Future<void> requestNow() => _runSuggestion();
 
   Future<void> _runSuggestion() async {
@@ -145,12 +158,7 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
 
     String? tempPath;
     try {
-      tempPath = await AIInputRenderer.renderToTempFile(
-        shaders,
-        sourceImage: imageState.uiImage,
-        params: doc,
-        maxEdge: await AISettings.getMaxEdge(),
-      );
+      tempPath = await renderInput(shotPath!, doc);
       final bytes = await File(tempPath).readAsBytes();
 
       final languageCode = Platform.localeName.split('_').first;

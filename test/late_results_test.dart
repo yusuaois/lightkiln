@@ -21,6 +21,7 @@ import 'package:lightkiln/core/document/document.dart';
 import 'package:lightkiln/render/graph/shader_registry.dart';
 import 'package:lightkiln/render/graph/v2/doc_purposes.dart';
 import 'package:lightkiln/services/ai/ai_color_service.dart';
+import 'package:lightkiln/services/ai/ai_input_renderer.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/services/local/canonical_guide.dart';
 import 'package:lightkiln/services/local/segmentation_service.dart';
@@ -300,6 +301,31 @@ void main() {
         await until(() => !c.read(aiAutoNotifierProvider).inProgress);
         expect(client.aborted, isTrue);
       }, () => client);
+    });
+
+    test('manual: a sharper picture that replaces the one the dialog was opened with is used, also when it comes while rendering', () async {
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(paths, (_) async => dir.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+      await import();
+      final images = c.read(imageNotifierProvider.notifier) as _Image;
+      final first = imageA.clone();
+      images.show(a, first);
+      final doc = docOf(a)!;
+      File(await ai().renderInput(a, doc)).deleteSync();
+
+      images.show(a, imageB);
+      first.dispose();
+      File(await ai().renderInput(a, doc)).deleteSync();
+
+      final replaced = imageA.clone();
+      final rendering = AIInputRenderer.renderToTempFile(shaders, sourceImage: replaced, params: doc);
+      replaced.dispose();
+      expect(File(await rendering).lengthSync(), greaterThan(0));
+
+      open(b);
+      await expectLater(ai().renderInput(a, doc), throwsA(isA<AIException>()));
     });
 
     test('manual: nothing is written when the photo changes while the dialog is open', () async {

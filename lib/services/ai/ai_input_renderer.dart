@@ -22,15 +22,22 @@ class AIInputRenderer {
     int maxEdge = 768,
     int jpegQuality = 85,
   }) async {
-    final result = await DocRenderExecutor(shaders).render(
-      DocRenderRequest(
-        document: params,
-        purpose: DocPurpose.aiInput,
-        source: CanonicalSource(sourceImage, params.source),
-        outputLod: wholeImageLod(params, DocPurpose.aiInput, 2 * maxEdge),
-      ),
-    );
-    final rendered = result.image;
+    // [sourceImage] may be replaced and disposed while this renders.
+    final source = sourceImage.clone();
+    final ui.Image rendered;
+    try {
+      final result = await DocRenderExecutor(shaders).render(
+        DocRenderRequest(
+          document: params,
+          purpose: DocPurpose.aiInput,
+          source: CanonicalSource(source, params.source),
+          outputLod: wholeImageLod(params, DocPurpose.aiInput, 2 * maxEdge),
+        ),
+      );
+      rendered = result.image;
+    } finally {
+      source.dispose();
+    }
 
     final byteData = await rendered.toByteData(
       format: ui.ImageByteFormat.rawRgba,

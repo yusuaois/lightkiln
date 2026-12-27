@@ -25,7 +25,6 @@ import '../services/hdr/hdr_merge_job.dart';
 import '../services/hdr/raw_merge_auto.dart';
 import '../services/export/sidecar_service.dart';
 import '../services/ai/ai_color_service.dart';
-import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
 import '../services/lens/lensfun_update_service.dart';
 import '../services/notifications/export_notification_service.dart';
@@ -307,14 +306,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       barrierDismissible: false,
       builder: (_) => AISuggestionDialog(
         currentParams: doc.v1Global,
-        renderPreviewToFile: () async {
-          return AIInputRenderer.renderToTempFile(
-            shaders,
-            sourceImage: image.uiImage,
-            params: doc,
-            maxEdge: await AISettings.getMaxEdge(),
-          );
-        },
+        renderPreviewToFile: () => ref.read(aiAutoNotifierProvider.notifier).renderInput(path, doc),
       ),
     );
 
