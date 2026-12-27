@@ -67,7 +67,6 @@ class TetherSessionNotifier extends Notifier<TetherSession?> {
     bool suppressNotification = false,
   }) async {
     if (state != null || _starting) return;
-    debugPrint('[Tether] Starting session: $watchPath');
     final watcher = TetherWatcher(watchPath);
     _starting = true;
     try {
@@ -98,7 +97,7 @@ class TetherSessionNotifier extends Notifier<TetherSession?> {
 
   Future<void> stop() async {
     final session = state;
-    debugPrint('[Tether] Stopping session: ${session?.watchPath}');
+    if (session != null) debugPrint('[Tether] no longer watching the folder');
     await _sub?.cancel();
     _sub = null;
     _watcher = null;
@@ -312,17 +311,16 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     final path = file.path;
 
     // Import mode and duplicates.
-    if (mode == ImportMode.rawOnly && !RawFormats.isRaw(path)) {
-      return; // RAW only: ignore standard images
-    }
-    if (!RawFormats.isSupported(path)) return; // not a photo
+    void leftOut(String why) => debugPrint('[Tether] left out ${logName(path)}: $why');
+    if (mode == ImportMode.rawOnly && !RawFormats.isRaw(path)) return leftOut('only RAW files are wanted');
+    if (!RawFormats.isSupported(path)) return leftOut('not a supported photo');
     if (_byPath.containsKey(path)) {
       await _showNewShot(path);
       return;
     }
 
     final rawFirst = mode == ImportMode.rawPriority;
-    if (rawFirst && _hasRawTwin(path)) return;
+    if (rawFirst && _hasRawTwin(path)) return leftOut('its RAW file is listed');
 
     if (!_reading.add(path)) return; // being read, the earlier call adds it
     final Future<bool> shown;
@@ -333,7 +331,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       // those of the current photo when none follows yet. Fetched only when it is added to the
       // list, since they may change during the wait.
       final src = ref.read(preserveParamsProvider) && _follows(shot) ? await SourceProbe.of(path) : null;
-      if (_isDisposed || rawFirst && _hasRawTwin(path)) return;
+      if (_isDisposed) return;
+      if (rawFirst && _hasRawTwin(path)) return leftOut('its RAW file is listed');
       final activePath = ref.read(activeShotPathProvider);
       // Remove standard images replaced by a RAW only now, or the current photo would be missing in
       // the list for a while.
@@ -380,6 +379,8 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     }
 
     final listed = await _loadThumbnail(path);
+    final error = _byPath[path]?.error;
+    debugPrint('[Tether] new photo ${logName(path)}${error == null ? '' : ', cannot read its thumbnail: $error'}');
     if (await shown && listed && !_isDisposed) {
       ref.read(aiAutoNotifierProvider.notifier).onNewShotArrived(path);
     }

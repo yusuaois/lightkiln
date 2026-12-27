@@ -15,6 +15,7 @@ import 'package:lightkiln/services/camera/gphoto2_camera_controller.dart';
 import 'package:lightkiln/services/notifications/tether_notification_service.dart';
 import 'package:lightkiln/state/providers.dart';
 
+import 'helpers/log_lines.dart';
 import 'helpers/temp_dir.dart';
 
 const _camera = DetectedCamera(model: 'Test Camera', port: 'usb:001,003');
@@ -523,6 +524,89 @@ void main() {
         'cameraReceiveFailed',
         'cameraNoResponse',
         'CameraDisconnected',
+      ]);
+    });
+
+    test('the log has every line of the helper and only failures reach the user', () async {
+      late final List<CameraEvent> events;
+      final lines = await logLines(() async {
+        final camera = controller(bundled: true);
+        final session = collect(camera.startTether(camera: _camera, saveFolder: saves.path));
+        await until(() => started.isNotEmpty);
+        process.out.add(utf8.encode('Connected to Camera of Bob\nModel DC-S5, firmware 2.9, used as Panasonic DC-S5\n'));
+        await pumpEventQueue();
+        await camera.triggerCapture();
+        process.err.add(
+          utf8.encode(
+            'camera: refused command 9404 (3000011 0 0): PTP General Error 2002\r\n'
+            '*** Error: capture failed: Unspecified error\r\n',
+          ),
+        );
+        await pumpEventQueue();
+        File(p.join(inbox(saves), 'P1.RW2')).writeAsStringSync('photo');
+        process.out.add(utf8.encode('Saving file as P1.RW2\n'));
+        process.exit(1);
+        events = await session;
+      });
+      expect(events.map((e) => e is CameraError ? e.message : '${e.runtimeType}'), [
+        'CameraConnected',
+        'cameraCaptureFailed',
+        'cameraExited',
+        'CameraShotSaved',
+        'CameraDisconnected',
+      ]);
+      expect(lines, [
+        '[Camera] connecting to usb:001,003 with lightkiln_camera',
+        '[Camera] lightkiln_camera: connected',
+        '[Camera] lightkiln_camera: Model DC-S5, firmware 2.9, used as Panasonic DC-S5',
+        '[Camera] take a photo',
+        '[Camera] lightkiln_camera: camera: refused command 9404 (3000011 0 0): PTP General Error 2002',
+        '[Camera] lightkiln_camera: *** Error: capture failed: Unspecified error',
+        '[Camera] lightkiln_camera: Saving file as P1.RW2',
+        '[Camera] lightkiln_camera ended by itself with exit code 1',
+        '[Camera] received "P1.RW2", 5 B',
+      ]);
+    });
+
+    test('the log of gphoto2 leaves out the settings that the camera reports all the time', () async {
+      final lines = await logLines(() async {
+        final session = collect(controller(bundled: false).startTether(camera: _camera, saveFolder: saves.path));
+        await until(() => started.isNotEmpty);
+        process.out.add(utf8.encode('UNKNOWN PTP Property d20d changed\n' * 50));
+        process.out.add(utf8.encode('UNKNOWN PTP Event c107\n'));
+        process.exit(0);
+        await session;
+      });
+      expect(lines, [
+        '[Camera] connecting to Test Camera (usb:001,003) with gphoto2',
+        '[Camera] gphoto2: UNKNOWN PTP Event c107',
+        '[Camera] gphoto2 ended by itself with exit code 0',
+      ]);
+    });
+
+    test('a search is logged when its result changes, with ids and the reason of a failure', () async {
+      Future<List<String>> searching(Future<Process> Function(String command) reply, {int times = 1}) {
+        answer = reply;
+        return logLines(() async {
+          for (var i = 0; i < times; i++) {
+            await controller(bundled: true).detectCameras().then<void>((_) {}, onError: (_) {});
+          }
+        });
+      }
+
+      const line = 'Camera of Bob                  usb:04da,2382\n';
+      expect(await searching((_) async => _FakeProcess.ended(0, out: line), times: 3), [
+        '[Camera] search: found usb:04da,2382',
+      ]);
+      expect(await searching((_) async => _FakeProcess.ended(0, err: 'not supported: 05ac:12a8\n'), times: 2), [
+        '[Camera] search: no camera\nnot supported: 05ac:12a8',
+      ]);
+      expect(await searching((_) async => _FakeProcess.ended(3, err: '*** Error: no channel')), [
+        '[Camera] search: lightkiln_camera failed with exit code 3: *** Error: no channel',
+      ]);
+      Never denied(String command) => throw ProcessException(command, const [], 'Access is denied', 5);
+      expect(await searching((command) async => denied(command)), [
+        '[Camera] search: cannot start lightkiln_camera: Access is denied (5)',
       ]);
     });
 

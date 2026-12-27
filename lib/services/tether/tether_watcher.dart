@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 import 'package:watcher/watcher.dart';
 
 import '../../core/constants/raw_formats.dart';
+import '../debug/file_facts.dart';
 import '../permission/storage_permission_service.dart';
 import 'tether_inbox.dart';
 
@@ -26,12 +28,14 @@ class TetherWatcher {
     if (Platform.isAndroid) {
       bool granted = await _requestAndroidPermission();
       if (!granted) {
+        debugPrint('[Tether] cannot watch the folder: no access to files');
         throw Exception(tr('tetherPermissionDenied'));
       }
     }
 
     final dir = Directory(watchPath);
     if (!await dir.exists()) {
+      debugPrint('[Tether] cannot watch the folder: it does not exist${unusualPath(watchPath)}');
       throw Exception(tr('tetherFolderNotExist', args: [watchPath]));
     }
 
@@ -47,7 +51,11 @@ class TetherWatcher {
     _isRunning = true;
     // Files that appear before it is ready count as existing and are never reported, so wait for
     // it. In a huge folder, do not wait forever.
-    await watcher.ready.timeout(const Duration(seconds: 5), onTimeout: () {});
+    await watcher.ready.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () => debugPrint('[Tether] failed to list the folder within 5 s'),
+    );
+    debugPrint('[Tether] watching a folder with ${_seen.length} photos${unusualPath(watchPath)}');
   }
 
   Future<bool> _requestAndroidPermission() async {
@@ -62,7 +70,10 @@ class TetherWatcher {
 
     final file = File(ev.path);
     final stable = await _waitUntilStable(file);
-    if (!stable) return;
+    if (!stable) {
+      debugPrint('[Tether] left out ${logName(ev.path)}: it is gone or did not stop growing within 8 s');
+      return;
+    }
     if (_seen.contains(ev.path)) return; // check again after the wait
 
     _seen.add(ev.path);

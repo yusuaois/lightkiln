@@ -149,6 +149,15 @@ ptp_usb_getresp (PTPParams *params, PTPContainer *resp)
 			return ret;
 	}
 	replied = 0;
+	if (reply.code != PTP_RC_OK) {
+		const char *name = ptp_get_opcode_name (params, command.code);
+		const char *why = ptp_strerror (reply.code, params->deviceinfo.VendorExtensionID);
+
+		if (!strncmp (name, "Unknown", 7))
+			name = "command";
+		gp_log (GP_LOG_ERROR, "camera", "refused %s %04x (%x %x %x): %s %04x", name, command.code,
+			command.params[0], command.params[1], command.params[2], why ? why : "answer", reply.code);
+	}
 	resp->Code = reply.code;
 	resp->SessionID = params->session_id;
 	resp->Transaction_ID = params->transaction_id - 1;

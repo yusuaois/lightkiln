@@ -7,13 +7,16 @@ import 'package:path/path.dart' as p;
 /// `"a.nef" (on the network, non-ASCII path)`.
 ///
 /// The quotes let `LogRedactor` find names with spaces.
-String logName(String path) {
+String logName(String path) => '"${p.basename(path)}"${unusualPath(path)}';
+
+/// What about a path can keep it from working, for a line that leaves out the name: ` (on the network)`, or empty.
+String unusualPath(String path) {
   final unusual = [
     if (path.startsWith(r'\\') || path.startsWith('//')) 'on the network',
     if (path.length >= 260) 'path of ${path.length} characters',
     if (path.contains(RegExp(r'[^\x00-\x7F]'))) 'non-ASCII path',
   ];
-  return ['"${p.basename(path)}"', if (unusual.isNotEmpty) '(${unusual.join(', ')})'].join(' ');
+  return unusual.isEmpty ? '' : ' (${unusual.join(', ')})';
 }
 
 /// `27.6 MB`, or why the file cannot be read. Blocks, so on the main isolate use [bytesForLog] with a known size.

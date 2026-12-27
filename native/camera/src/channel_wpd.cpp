@@ -283,7 +283,7 @@ channel_open (const char *port)
 	}
 	if (SUCCEEDED (hr))
 		hr = device->Advise (0, &callback, nullptr, &cookie);
-	GP_LOG_D ("open %s: %08lx", port, hr);
+	gp_log (SUCCEEDED (hr) ? GP_LOG_DEBUG : GP_LOG_ERROR, "channel_open", "%s: %08lx", port, hr);
 	if (SUCCEEDED (hr)) {
 		device_port = port;
 		return GP_OK;

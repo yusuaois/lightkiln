@@ -7,6 +7,8 @@ import 'package:lightkiln/services/camera/libgphoto2_android_controller.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'helpers/log_lines.dart';
+
 const _camera = MethodChannel('lightkiln/camera');
 const _events = MethodChannel('lightkiln/camera/events');
 const _found = DetectedCamera(model: 'Fake', port: 'usb:001,002');
@@ -49,10 +51,10 @@ void main() {
   });
 
   /// Delivers an event from the plugin. The engine drops it when nothing listens.
-  Future<void> native(int session, String type) async {
+  Future<void> native(int session, String type, [Map<String, String?> facts = const {'model': 'Fake'}]) async {
     await messenger.handlePlatformMessage(
       _events.name,
-      const StandardMethodCodec().encodeSuccessEnvelope({'type': type, 'session': session, 'model': 'Fake'}),
+      const StandardMethodCodec().encodeSuccessEnvelope({'type': type, 'session': session, ...facts}),
       (_) {},
     );
     await pumpEventQueue();
@@ -133,6 +135,35 @@ void main() {
     await pumpEventQueue();
     expect(got, ['CameraError', 'CameraDisconnected', 'done']);
     expect(c.isActive, isFalse);
+  });
+
+  test('the log has every event with its details, and codes that the messages leave out', () async {
+    final lines = await logLines(() async {
+      refuse = PlatformException(code: 'E_CAMERA', message: 'Could not claim the USB device (-53)');
+      start();
+      await pumpEventQueue();
+      refuse = null;
+      final (c, _) = start();
+      await pumpEventQueue();
+      final me = sessions.last;
+      await native(me, 'connected', {'model': 'DC-S5'});
+      await c.triggerCapture();
+      await native(me, 'takingShot', {});
+      await native(me, 'shotSaved', {'filename': 'P1000123.RW2', 'path': '/storage/emulated/0/Bob/P1000123.RW2'});
+      await native(me, 'notSaved', {'filename': 'P1000124.RW2'});
+      await native(me, 'disconnected', {'code': '-52'});
+    });
+    expect(lines, [
+      '[Camera] connecting to Fake (usb:001,002)',
+      '[Camera] cannot connect: E_CAMERA, Could not claim the USB device (-53)',
+      '[Camera] connecting to Fake (usb:001,002)',
+      '[Camera] connected DC-S5',
+      '[Camera] take a photo',
+      '[Camera] takingShot',
+      '[Camera] shotSaved "P1000123.RW2"',
+      '[Camera] cannot save "P1000124.RW2"',
+      '[Camera] disconnected -52',
+    ]);
   });
 
   test('the reason follows the error code and texts of the plugin are not shown; photos that were not received are named', () async {

@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:lightkiln/services/tether/tether_inbox.dart';
 import 'package:lightkiln/services/tether/tether_watcher.dart';
 
+import 'helpers/log_lines.dart';
 import 'helpers/temp_dir.dart';
 
 void main() {
@@ -233,6 +234,18 @@ void main() {
     await sub.cancel();
     watcher.dispose();
     await inbox.close();
+  });
+
+  test('the log says how many photos the watched folder has, or why it cannot be watched', () async {
+    put(saves.path, 'IMG_1.JPG', 'one');
+    put(saves.path, 'notes.txt', 'none');
+    final watcher = TetherWatcher(saves.path);
+    addTearDown(watcher.dispose);
+    expect(await logLines(watcher.start), ['[Tether] watching a folder with 1 photos']);
+    final lines = await logLines(
+      () => expectLater(TetherWatcher(p.join(root.path, '照片')).start(), throwsException),
+    );
+    expect(lines, ['[Tether] cannot watch the folder: it does not exist (non-ASCII path)']);
   });
 
   test('recognizes files in the inbox', () {

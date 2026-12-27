@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../debug/error_log.dart';
+import '../debug/file_facts.dart';
 import '../tether/tether_inbox.dart';
 import 'camera_controller.dart';
 
@@ -68,6 +71,18 @@ class Gphoto2CameraController implements CameraController {
 
   static bool _isMissing(Object e) => e is ProcessException && e.errorCode == 2;
 
+  /// Name of the program in the log.
+  String get _tool => _bundled ? 'lightkiln_camera' : 'gphoto2';
+
+  /// [camera] in the log. Windows shows the name that the user gave it, so only the port, which has the ids.
+  String _nameInLog(DetectedCamera camera) => _bundled ? camera.port : '$camera';
+
+  void _logLine(String line) {
+    // Changed settings, which some cameras report many times a second.
+    if (line.startsWith('UNKNOWN PTP Property')) return;
+    debugPrint('[Camera] $_tool: ${_bundled && line.startsWith(_connected) ? 'connected' : line}');
+  }
+
   Future<T> _withCommand<T>(Future<T> Function(String command) launch) async {
     for (var i = 0; ; i++) {
       try {
@@ -109,7 +124,8 @@ class Gphoto2CameraController implements CameraController {
     final Process process;
     try {
       process = await _withCommand((command) => _start(command, ['--auto-detect']));
-    } catch (e) {
+    } catch (e, stack) {
+      logCameraSearch('cannot start $_tool: ${_describeStart(e, stack)}');
       throw CameraException(_startError(e));
     }
     _detecting.add(process);
@@ -125,18 +141,30 @@ class Gphoto2CameraController implements CameraController {
       // Without this it would keep running, and every look would add another.
       process.kill(ProcessSignal.sigkill);
       read.ignore();
+      logCameraSearch('$_tool failed to answer within ${_detectWait.inSeconds} s: ${'$err'.trim()}');
       throw CameraException(tr('cameraUsbTimeout'));
     } finally {
       _detecting.remove(process);
     }
     await read.timeout(const Duration(seconds: 1), onTimeout: () => const []);
 
+    final details = '$err'.trim();
+    if (exitCode != 0) logCameraSearch('$_tool failed with exit code $exitCode: $details');
     if (_bundled && exitCode == _exitNoChannel) throw CameraException(tr('cameraNoMediaFeature'));
     if (exitCode != 0) {
-      throw CameraException(tr('cameraDetectFailed', args: ['$err'.trim()]));
+      throw CameraException(tr('cameraDetectFailed', args: [details]));
     }
-    return _parseAutoDetect('$out');
+    final found = _parseAutoDetect('$out');
+    logCameraSearch([
+      found.isEmpty ? 'no camera' : 'found ${found.map(_nameInLog).join(', ')}',
+      if (details.isNotEmpty) details,
+    ].join('\n'));
+    return found;
   }
+
+  /// Without the path of the program.
+  static String _describeStart(Object e, StackTrace stack) =>
+      e is ProcessException ? '${e.message} (${e.errorCode})' : describeError(e, stack);
 
   static final _cameraLineRe = RegExp(r'^(.+?)\s{2,}(usb:\S+|ptpip:\S+)\s*$');
 
@@ -180,14 +208,21 @@ class Gphoto2CameraController implements CameraController {
   }
 
   Future<void> _tether(DetectedCamera camera, String saveFolder, void Function(CameraEvent) emit) async {
+    debugPrint('[Camera] connecting to ${_nameInLog(camera)} with $_tool');
     TetherInbox? inbox;
     Timer? timer;
     try {
       final box = inbox = await TetherInbox.open(
         saveFolder,
         now: _now(),
-        onSaved: (path) => emit(CameraShotSaved(p.basename(path))),
-        onError: (e) => emit(CameraError('$e')),
+        onSaved: (path) {
+          debugPrint('[Camera] received ${logName(path)}, ${fileSize(path)}');
+          emit(CameraShotSaved(p.basename(path)));
+        },
+        onError: (e) {
+          debugPrint('[Camera] cannot move a photo to the folder: ${e.message}, ${e.osError}');
+          emit(CameraError('$e'));
+        },
       );
       await box.recoverOthers(now: _now());
       await stopDetecting();
@@ -202,14 +237,18 @@ class Gphoto2CameraController implements CameraController {
       var isBusy = false;
       final output = [
         _lines(process.stdout).forEach((line) {
+          _logLine(line);
           final event = _eventOf(line);
           if (event != null) emit(event);
           box.sweep();
         }),
         _lines(process.stderr).forEach((line) {
+          _logLine(line);
+          // Other lines of the bundled program are details for the log.
+          final isError = line.contains('*** Error') || !_bundled && line.contains('ERROR');
           if (line.contains('Could not claim')) {
             isBusy = true;
-          } else if (!line.startsWith(_cannotConnect) && (line.contains('ERROR') || line.contains('*** Error'))) {
+          } else if (!line.startsWith(_cannotConnect) && isError) {
             emit(CameraError(_errorOf(line)));
           }
         }),
@@ -217,9 +256,11 @@ class Gphoto2CameraController implements CameraController {
       timer = Timer.periodic(const Duration(milliseconds: 500), (_) => box.sweep());
 
       final exitCode = await process.exitCode;
+      final byItself = _stopping == null;
       // The last lines, which tell why it exited, may not be read yet. Wait only briefly: when
       // another process holds the pipe, the end never comes.
       await Future.wait(output).timeout(const Duration(seconds: 1), onTimeout: () => const []);
+      debugPrint('[Camera] $_tool ended${byItself ? ' by itself' : ''} with exit code $exitCode');
       if (exitCode != 0 && _stopping == null) {
         emit(
           CameraError(switch (exitCode) {
@@ -230,7 +271,8 @@ class Gphoto2CameraController implements CameraController {
           }),
         );
       }
-    } catch (e) {
+    } catch (e, stack) {
+      debugPrint('[Camera] cannot start $_tool: ${_describeStart(e, stack)}');
       emit(CameraError(_startError(e)));
     } finally {
       timer?.cancel();
@@ -291,6 +333,7 @@ class Gphoto2CameraController implements CameraController {
   Future<void> triggerCapture() async {
     final process = _process;
     if (process == null || _stopping != null) return;
+    debugPrint('[Camera] take a photo');
     if (_bundled) {
       process.stdin.writeln('capture');
     } else {
@@ -320,6 +363,7 @@ class Gphoto2CameraController implements CameraController {
     try {
       await process.exitCode.timeout(const Duration(seconds: 4));
     } on TimeoutException {
+      debugPrint('[Camera] $_tool failed to end within 4 s and is killed');
       process.kill(ProcessSignal.sigkill);
     }
   }

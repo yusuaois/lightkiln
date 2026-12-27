@@ -110,8 +110,9 @@ It saves into the current folder. The differences:
 | Camera is gone | The process ends | It prints `Disconnected`, waits, and prints `Connected to …` when the camera is back |
 | Photos on the card | Stay, with `--keep` | Stay |
 
-Standard output has one line for each event, and errors go to standard error as `*** Error: <what>: <why>`. The exit
-codes 3 and 4 mean that Windows has no media feature, and that no camera was found.
+Standard output has one line for each event, and errors go to standard error as `*** Error: <what>: <why>`. Its other
+lines are details for the log: what the camera refused, and errors of the driver. The exit codes 3 and 4 mean that
+Windows has no media feature, and that no camera was found.
 
 Some cameras keep a tethered photo only in their memory, not on the card. It is released after the file is complete on
 the computer, never before. For Fujifilm cameras `gphoto2` runs without `--keep` for the same reason: the memory of the

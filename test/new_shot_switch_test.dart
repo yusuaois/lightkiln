@@ -16,6 +16,8 @@ import 'package:lightkiln/core/models/tethered_shot.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
 
+import 'helpers/log_lines.dart';
+
 const _grid = SourceInfo(600, 400);
 
 /// Records which photos were asked for automatic suggestions.
@@ -256,6 +258,25 @@ void main() {
     expect(c.read(cropEditModeProvider), isFalse);
     expect(ai.asked.map(p.basename), ['a.nef']);
     scheduler().interactionEnded();
+  });
+
+  test('the log tells which photos came in and why others were left out', () async {
+    Future<List<String>> arriving(List<String> names) => logLines(() async {
+      for (final name in names) {
+        await shots().onNewShot(File(photo(name)));
+      }
+    });
+    await build(mode: ImportMode.rawPriority);
+    expect(await arriving(['a.nef', 'a.jpg', 'notes.txt']), [
+      startsWith('[Tether] new photo "a.nef"'),
+      '[Tether] left out "a.jpg": its RAW file is listed',
+      '[Tether] left out "notes.txt": not a supported photo',
+    ]);
+    c.read(importModeProvider.notifier).set(ImportMode.rawOnly);
+    expect(await arriving(['b.jpg', 'b.nef']), [
+      '[Tether] left out "b.jpg": only RAW files are wanted',
+      startsWith('[Tether] new photo "b.nef", cannot read its thumbnail: '),
+    ]);
   });
 
   // A test with a fake clock fails when a timer is still pending at its end.

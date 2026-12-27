@@ -55,6 +55,7 @@ void main() {
       ('photo', 'cannot decode 小明.ARW today', 'cannot decode <file 1, non-ASCII>.arw today'),
       ('in parentheses, with spaces and parentheses', '[RawBridge] full: 812ms (My photo (2).ARW)', '[RawBridge] full: 812ms (<file 1>.arw)'),
       ('in quotes', 'readImageBytes "Bob logo.png" failed', 'readImageBytes "<file 1>.png" failed'),
+      ('from a camera', 'lightkiln_camera: Saving file as _BOB1234.NEF', 'lightkiln_camera: Saving file as <file 1>.nef'),
       ('pictures in the assets do not count', 'assets/borders/logos/light/canon.png', 'assets/borders/logos/light/canon.png'),
     ]) {
       test(what, () => expect(redact(input), expected));
@@ -190,8 +191,12 @@ void main() {
         '[LutLibrary] Imported: "Bob (1).cube" -> "Bob (1)_1.cube"': 'Imported',
         '[ImageUtil] loadWatermarkFileImage "$path" failed: ${os(path)}': 'errno = 2',
         '[WatermarkAsset] readImageBytes "Bob (1).png" failed: ${os(path)}': 'errno = 2',
-        '[Tether] Starting session: ${path.substring(0, path.length - 4)}': 'Starting session',
-        '[Tether] Stopping session: ${path.substring(0, path.length - 4)}': 'Stopping session',
+        '[Tether] new photo $name, cannot read its thumbnail: ${os(path)}': 'errno = 2',
+        '[Tether] left out $name (non-ASCII path): its RAW file is listed': 'its RAW file is listed',
+        '[Camera] received $name (on the network), 36.9 MB': 'on the network), 36.9 MB',
+        '[Camera] cannot save $name': 'cannot save',
+        '[Camera] cannot move a photo to the folder: Rename failed, path = $path, OS Error: Access is denied, errno = 5':
+            'errno = 5',
         '[LensfunDB] Skipped $path: XmlParserException: bad': 'bad',
         '[FlutterError] Exception: Invalid image data (resolving an image codec)\nPath: $path\n#0      _futurize (dart:ui/painting.dart:9223)':
             'Invalid image data (resolving an image codec)',
@@ -235,6 +240,13 @@ void main() {
       '[Window] 1080x2340 at 2.75, portrait, system bars: top 90, bottom 60',
       '[Permission] cannot read photos: access to all files was refused',
       '[Import] 120 files: 100 new, 5 listed already, 15 left out by rawPriority',
+      '[Camera] search: found usb:04da,2382\nnot supported: 05ac:12a8',
+      '[Camera] lightkiln_camera: Model DC-S5, firmware 2.9, used as Panasonic DC-S5',
+      '[Camera] lightkiln_camera: camera: refused command 9404 (3000011 0 0): PTP General Error 2002',
+      '[Camera] lightkiln_camera: gp_camera_trigger_capture [gphoto2-camera.c:1365]: '
+          "'camera->functions->trigger_capture (camera, context)' failed: -1",
+      '[Camera] cannot connect: E_CAMERA, Could not claim the USB device (-53)',
+      '[Tether] watching a folder with 120 photos (on the network)',
     ]) {
       expect(redact(line), line);
     }

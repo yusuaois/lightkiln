@@ -156,6 +156,8 @@ def test_shutter_refused(brand):
     camera.send("capture").until(lambda: "capture failed" in camera.text())
     tries = sum(line.startswith(SHUTTER[brand]) for line in camera.commands())
     assert tries > 1 if brand == "panasonic" else tries == 1, f"tried {tries} times"
+    told = re.findall(r"^camera: refused .+ (\w{4}) \(.+\): .+ a002$", camera.text(), re.M)
+    assert told == [SHUTTER[brand].split()[0]], f"the command and the answer must be printed once:\n{camera.text()}"
     camera.quit(errors=1, refused=[SHUTTER[brand].split()[0]])
 
 

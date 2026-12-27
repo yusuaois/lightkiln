@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 class DetectedCamera {
   final String model;     // "Panasonic DC-S5"
   final String port;      // "usb:001,003"
@@ -46,3 +48,13 @@ abstract class CameraController {
 
   bool get isActive;
 }
+
+/// Logs what a search for cameras found. The search repeats every two seconds while the list of cameras is open, so
+/// only changes are logged.
+void logCameraSearch(String result) {
+  if (result == _lastSearch) return;
+  _lastSearch = result;
+  debugPrint('[Camera] search: $result');
+}
+
+String? _lastSearch;

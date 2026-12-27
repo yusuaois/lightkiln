@@ -8,7 +8,9 @@
  * A line "capture" on standard input takes a photo; "quit" or end of input shuts down. A photo that
  * is being received is then abandoned if it is on the card, and finished if it is only in memory.
  * When the camera disconnects, it waits for it to return and also fetches what was shot meanwhile,
- * but not photos from before the start. */
+ * but not photos from before the start.
+ * Failures are lines "*** Error: …" on standard error. Its other lines are details for a log: what the
+ * camera refused, and errors of the driver. */
 #include "config.h"
 
 #include <errno.h>
@@ -45,6 +47,7 @@ enum { EXIT_USAGE = 2, EXIT_NO_CHANNEL = 3, EXIT_NO_CAMERA = 4 };
 #define BUSY_MS		3000	/* how long to retry the shutter while the camera is busy */
 #define EXIT_MS		1500	/* longest time for shutting down */
 #define MEMORY_MS	3500	/* longest time for finishing a photo that is only in camera memory */
+#define REPEAT_MS	10000	/* an error that comes again within this time is printed once */
 #define NAME_SIZE	128
 
 static volatile int quitting;
@@ -189,6 +192,8 @@ auto_detect (void)
 	for (int i = 0; i < count && i < 16; i++)
 		if (find_abilities (&cameras[i], &abilities))
 			say (stdout, "%-30s  %s", cameras[i].name, cameras[i].port);
+		else
+			say (stderr, "not supported: %04x:%04x", cameras[i].vendor, cameras[i].product);
 	return 0;
 }
 
@@ -727,6 +732,8 @@ capture_tethered (const char *port, GPContext *context)
 		find_missed (camera);
 		connected_before = 1;
 		say (stdout, "Connected to %s", found.name);
+		say (stdout, "Model %s, firmware %s, used as %s", camera->pl->params.deviceinfo.Model,
+		     camera->pl->params.deviceinfo.DeviceVersion, abilities.model);
 		tether (camera, context);
 		if (!quitting)
 			say (stdout, "Disconnected");
@@ -746,6 +753,27 @@ write_log (GPLogLevel level, const char *domain, const char *text, void *file)
 	fprintf (file, "%9.3f %s(%s): %s\n", time_since (log_start) / 1000.0,
 		 level == GP_LOG_ERROR ? "ERROR " : "", domain, text);
 	fflush (file);
+}
+
+static void
+print_error (GPLogLevel level, const char *domain, const char *text, void *data)
+{
+	static struct { char line[256]; struct timeval at; } printed[8];
+	static int next;
+	char line[256];
+
+	/* It has the text of the error before it. */
+	if (!strcmp (domain, "gp_context_error"))
+		return;
+	snprintf (line, sizeof (line), "%s: %s", domain, text);
+	for (int i = 0; i < 8; i++)
+		if (!strcmp (printed[i].line, line) && time_since (printed[i].at) < REPEAT_MS)
+			return;
+	strcpy (printed[next].line, line);
+	printed[next].at = time_now ();
+	next = (next + 1) % 8;
+	fprintf (stderr, "%s\n", line);
+	fflush (stderr);
 }
 
 static int
@@ -796,6 +824,7 @@ main (int argc, char **argv)
 			return usage ();
 		}
 	}
+	gp_log_add_func (GP_LOG_ERROR, print_error, NULL);
 	gp_context_set_error_func (context, on_error, NULL);
 	gp_setting_set_get_func (get_setting, NULL);
 	gp_setting_set_set_func (set_setting, NULL);

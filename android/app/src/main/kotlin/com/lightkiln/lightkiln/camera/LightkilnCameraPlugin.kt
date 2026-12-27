@@ -166,13 +166,14 @@ class LightkilnCameraPlugin(
 
     private suspend fun tether(id: Int, port: String, saveFolder: String, reply: Reply) {
         var connected = false
+        var code: String? = null
         try {
             val model = open(port, saveFolder)
             connected = true
             reply.success()
             emit(id, mapOf("type" to "connected", "model" to model))
             Log.i(TAG, "Capture loop START → $saveFolder")
-            captureLoop(id, saveFolder)
+            code = captureLoop(id, saveFolder)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -186,7 +187,7 @@ class LightkilnCameraPlugin(
             GPhoto2Native.nativeCloseCamera()
             usb.close()
             Log.i(TAG, "Session closed")
-            if (connected) emit(id, mapOf("type" to "disconnected"))
+            if (connected) emit(id, mapOf("type" to "disconnected", "code" to code))
         }
     }
 
@@ -216,8 +217,8 @@ class LightkilnCameraPlugin(
         return GPhoto2Native.nativeGetCameraSummary() ?: device.productName ?: "Unknown"
     }
 
-    /** Returns when the camera is disconnected. */
-    private suspend fun captureLoop(id: Int, saveFolder: String) {
+    /** Returns the code of libgphoto2 when the camera is disconnected. */
+    private suspend fun captureLoop(id: Int, saveFolder: String): String? {
         var failures = 0
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -230,7 +231,7 @@ class LightkilnCameraPlugin(
                 // -52: the USB device is gone. -1: a general error, also seen after unplugging or
                 // when the camera sleeps. Other errors may be temporary and count as a disconnect
                 // only three times in a row.
-                if (code == "-52" || code == "-1" || ++failures == 3) return
+                if (code == "-52" || code == "-1" || ++failures == 3) return code
                 delay(200)
                 continue
             }

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../debug/file_facts.dart';
 import 'camera_controller.dart';
 
 /// USB tethering on Android.
@@ -36,7 +38,7 @@ class LibGphoto2AndroidController implements CameraController {
           .invokeListMethod<dynamic>('detectCameras')
           .timeout(const Duration(seconds: 5));
       if (list == null) return const [];
-      return list
+      final found = list
           .map((e) {
             final m = Map<String, dynamic>.from(e as Map);
             return DetectedCamera(
@@ -45,9 +47,13 @@ class LibGphoto2AndroidController implements CameraController {
             );
           })
           .toList(growable: false);
+      logCameraSearch(found.isEmpty ? 'no camera' : 'found ${found.join(', ')}');
+      return found;
     } on TimeoutException {
+      logCameraSearch('failed to answer within 5 s');
       throw CameraException(tr('cameraUsbTimeout'));
     } on PlatformException catch (e) {
+      logCameraSearch('failed: ${e.code}, ${e.message}');
       throw CameraException(
         tr('cameraDetectFailed', args: [e.message ?? e.code]),
       );
@@ -62,6 +68,7 @@ class LibGphoto2AndroidController implements CameraController {
     if (_active) {
       throw CameraException(tr('cameraActiveSession'));
     }
+    debugPrint('[Camera] connecting to $camera');
     _active = true;
     _session = ++_lastSession;
     _events = StreamController<CameraEvent>.broadcast();
@@ -81,6 +88,7 @@ class LibGphoto2AndroidController implements CameraController {
           'saveFolder': saveFolder,
         })
         .catchError((Object e) {
+          debugPrint('[Camera] cannot connect: ${e is PlatformException ? '${e.code}, ${e.message}' : e}');
           _events?.add(CameraError(_startError(e)));
           _events?.add(const CameraDisconnected());
           _cleanup();
@@ -102,6 +110,12 @@ class LibGphoto2AndroidController implements CameraController {
     final m = Map<String, dynamic>.from(data);
     final type = m['type'] as String?;
     if (type == null) return;
+    final file = m['filename'] as String?;
+    debugPrint('[Camera] ${[
+      type == 'notSaved' ? 'cannot save' : type,
+      if (file != null) logName(file),
+      for (final key in ['model', 'message', 'code']) ?m[key],
+    ].join(' ')}');
 
     final ev = _toCameraEvent(type, m);
     if (ev == null) return;
@@ -133,6 +147,7 @@ class LibGphoto2AndroidController implements CameraController {
   @override
   Future<void> stopTether() async {
     if (!_active) return;
+    debugPrint('[Camera] disconnect');
     try {
       await _channel.invokeMethod('stopTether');
     } on PlatformException catch (e) {
@@ -162,9 +177,11 @@ class LibGphoto2AndroidController implements CameraController {
 
   @override
   Future<void> triggerCapture() async {
+    debugPrint('[Camera] take a photo');
     try {
       await _channel.invokeMethod('triggerCapture');
     } on PlatformException catch (e) {
+      debugPrint('[Camera] failed to take a photo: ${e.code}, ${e.message}');
       throw CameraException(tr('cameraCaptureFailed', args: [e.message ?? e.code]));
     }
   }
