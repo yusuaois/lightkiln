@@ -1,0 +1,72 @@
+// 安卓记着的「前几次是怎么结束的」：排进日志里它发生的那个地方，一样去掉个人信息
+import 'package:e4pix/services/debug/debug_log_service.dart';
+import 'package:e4pix/services/feedback/exit_reasons.dart';
+import 'package:e4pix/services/feedback/feedback_log.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  const channel = MethodChannel('e4pix/exit_reasons');
+  late Object? Function() answer;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    messenger.setMockMethodCallHandler(channel, (_) async => answer());
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+  });
+
+  Map<String, Object?> exit(DateTime time, int reason, [String? description]) => {
+    'time': time.millisecondsSinceEpoch,
+    'reason': reason,
+    'description': description,
+  };
+
+  test('早的在前；原因写成字，认不得的写号', () async {
+    answer = () => [
+      exit(DateTime(2026, 3, 5, 9), 3),
+      exit(DateTime(2026, 3, 4, 9), 5, ' crash '),
+      exit(DateTime(2026, 3, 3, 9), 99),
+    ];
+    expect(
+      [for (final e in await recentExits()) e.toLine()],
+      [
+        '[2026-03-03 09:00:00] [Exit] reason 99',
+        '[2026-03-04 09:00:00] [Exit] native crash: crash',
+        '[2026-03-05 09:00:00] [Exit] low memory',
+      ],
+    );
+  });
+
+  test('排在它发生的那个地方，说明里的路径也去掉', () async {
+    final log = DebugLogService.instance;
+    await log.clear();
+    log.add('[Test] this time');
+    final now = log.entries.single.time;
+    answer = () => [
+      exit(now.add(const Duration(minutes: 1)), 6),
+      exit(now.subtract(const Duration(days: 9)), 4, '/data/user/0/zhang/a.arw'),
+    ];
+    final lines = (await collectFeedbackLog()).split('\n');
+    expect(lines.map((l) => l.substring(22)), [
+      '[Exit] crash: <file 1>.arw',
+      '[Test] this time',
+      '[Exit] not responding',
+    ]);
+  });
+
+  test('读不到、别的平台：没有', () async {
+    answer = () => throw PlatformException(code: 'x');
+    expect(await recentExits(), isEmpty);
+    answer = () => [exit(DateTime(2026), 3)];
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    expect(await recentExits(), isEmpty);
+  });
+}

@@ -38,6 +38,7 @@ class MainActivity : FlutterActivity() {
         // Register MethodChannel
         camera = E4pixCameraPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         updater = UpdateInstaller(this, flutterEngine.dartExecutor.binaryMessenger)
+        ExitReasons.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

@@ -10,12 +10,17 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../persistence/new_file.dart';
 import '../debug/debug_log_service.dart';
+import 'exit_reasons.dart';
 import 'feedback_report.dart';
 import 'log_redactor.dart';
 
-/// 反馈里附上的日志：最近的几行，去掉个人信息
+/// 反馈里附上的日志：最近的几行，和应用前几次是怎么结束的；去掉个人信息
 Future<String> collectFeedbackLog() async {
-  final entries = await DebugLogService.instance.recent();
+  final entries = [...await DebugLogService.instance.recent()];
+  for (final exit in await recentExits()) {
+    final next = entries.indexWhere((e) => e.time.isAfter(exit.time));
+    entries.insert(next < 0 ? entries.length : next, exit);
+  }
   final redactor = await LogRedactor.forThisDevice();
   return Isolate.run(() => FeedbackReport.redactLog(entries, redactor));
 }
