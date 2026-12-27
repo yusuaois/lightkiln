@@ -22,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/render/export/export_pixels.dart';
 import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
@@ -40,6 +41,10 @@ const _stops = 8; // 一直算到请求被取消，马上退出
 const _stopsLate = 9; // 一直算到请求被取消，再过 400ms 才退出
 const _lingers = 10; // 马上返回结果，再过 400ms 才退出
 const _stays = 11; // 马上返回结果，一直不退出
+const _counts = 12; // 分四块算，每块 50ms，每算完一块说一声
+const _stopsHalf = 13; // 分四块算，算完两块就等着取消
+const _loads = 14; // 先花 1 秒加载，再用 50ms 算完一块
+const _tile = 112; // 量快慢用的那一小块，马上算完
 
 /// 一张宽 [behavior]、高 2 的图，头 8 个字节是 [exitFlag] 的地址：慢退出的假推理在退出之前往那里写 1
 Uint8List _marked(int behavior, Pointer<Uint8> exitFlag) {
@@ -94,6 +99,24 @@ void _fakeEntry(SrIsolateParams p) {
       reply();
     case _slow:
       busyFor(const Duration(milliseconds: 600));
+      reply();
+    case _counts || _stopsHalf:
+      p.sendPort.send(0.0);
+      for (var i = 1; i <= 4; i++) {
+        busyFor(const Duration(milliseconds: 50));
+        p.sendPort.send(i / 4);
+        if (i == 2 && p.srcW == _stopsHalf) return untilCancelled();
+      }
+      reply();
+    case _loads:
+      busyFor(const Duration(seconds: 1));
+      p.sendPort.send(0.0);
+      busyFor(const Duration(milliseconds: 50));
+      p.sendPort.send(1.0);
+      reply();
+    case _tile:
+      p.sendPort.send(0.0);
+      p.sendPort.send(1.0);
       reply();
     case _dies:
       Isolate.current.kill(priority: Isolate.immediate);
@@ -187,6 +210,57 @@ void main() {
   test('给了结果却一直不退出：过了等的时间 kill 掉，结果照用', () async {
     expect((await run(_stays)).width, _stays * 2);
     expect((await run(_quick)).width, _quick * 2);
+  });
+
+  test('算到几成一路说出来；量到推理一个像素要多久，半路取消的也算', () async {
+    expect(sr.pace.value, isNull);
+    await run(_quick);
+    expect(sr.pace.value, isNull, reason: '没有报过进度');
+
+    final progress = <double>[];
+    final rgba = Uint8List(_counts * 2 * 4);
+    await sr.upscaleFull(rgba: rgba, width: _counts, height: 2, onProgress: progress.add);
+    expect(progress, [0, 0.25, 0.5, 0.75, 1]);
+    // 四块至少 200ms；慢的机器上可以更久
+    final whole = sr.pace.value!;
+    expect(whole, greaterThanOrEqualTo(195000 / (_counts * 2)));
+    await run(_quick);
+    expect(sr.pace.value, whole, reason: '这一次没有报过进度，上一次量到的留着');
+
+    var cancel = false;
+    Timer(const Duration(milliseconds: 600), () => cancel = true);
+    await expectLater(run(_stopsHalf, isCancelled: () => cancel), throwsA(isA<SrCancelledException>()));
+    expect(sr.pace.value, isNot(whole));
+    expect(sr.pace.value, greaterThanOrEqualTo(95000 / (_stopsHalf * 2 / 2)));
+  });
+
+  test('加载模型的时间不算在里面', () async {
+    await run(_loads);
+    expect(sr.pace.value! * SrService.inferredPixels(_loads, 2), inInclusiveRange(45000, 900000));
+  });
+
+  test('要推理的像素：一块以内就是图的大小，大图连重叠的部分', () {
+    expect(SrService.inferredPixels(112, 112), 112 * 112);
+    // 0–128、104–130
+    expect(SrService.inferredPixels(130, 1), 128 + 26);
+    final ratio = SrService.inferredPixels(6000, 4000) / (6000 * 4000);
+    expect(ratio, closeTo((128 / 112) * (128 / 112), 0.01));
+  });
+
+  test('要量的时候前面还有一张在算：用那一张量到的，不再量一块', () async {
+    final photo = sr.upscaleFull(rgba: Uint8List(_counts * 2 * 4), width: _counts, height: 2);
+    final measuring = sr.measure();
+    await photo;
+    final pace = sr.pace.value;
+    expect(pace, isNotNull);
+    await measuring;
+    expect(sr.pace.value, pace);
+  });
+
+  test('量一块：不成时不抛，之后照常', () async {
+    final broken = SrService.forTesting(_fakeEntry, availableMemory: () => 0);
+    await broken.measure();
+    expect(broken.pace.value, isNull);
   });
 
   test('推理出错、自己报告错误、isolate 意外退出：都报失败，之后照样执行', () async {
@@ -318,7 +392,12 @@ void main() {
     tearDownAll(() => tmp.deleteSync(recursive: true));
 
     /// 导出一张宽 [behavior]、高 2 的 PNG（开超分），返回导出图的尺寸
-    Future<List<int>> export(int behavior, {CancelCheck? isCancelled, ExportProgress? onProgress}) async {
+    Future<List<int>> export(
+      int behavior, {
+      CancelCheck? isCancelled,
+      ExportProgress? onProgress,
+      WatermarkConfig? watermark,
+    }) async {
       final input = p.join(tmp.path, 'in_$behavior.png');
       final img = await _image(behavior);
       final png = await img.toByteData(format: ui.ImageByteFormat.png);
@@ -332,6 +411,7 @@ void main() {
         shaders: shaders,
         document: EditDocument(source: SourceInfo(behavior, 2), output: const OutputParams(srEnabled: true)),
         writeExif: false,
+        watermarkConfig: watermark,
         isCancelled: isCancelled,
         onProgress: onProgress,
         srService: sr,
@@ -382,6 +462,16 @@ void main() {
       expect(stages, contains('exportSuperRes'), reason: '走到了超分这一步');
       expect(File(p.join(tmp.path, 'out_$_never.png')).existsSync(), isFalse);
       expect(ExportPixels.debugLiveCount, before);
+    });
+
+    test('超分之后还要加边框：进度只往前走', () async {
+      final seen = <double>[];
+      await export(
+        _counts,
+        watermark: const WatermarkConfig(enabled: true, backgroundType: BackgroundType.solidColor, showExif: false),
+        onProgress: (fraction, _) => seen.add(fraction),
+      );
+      expect(seen, [...seen]..sort());
     });
 
     test('开了超分、内存够：照常导出 2 倍的图', () async {

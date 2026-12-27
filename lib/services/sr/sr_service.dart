@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ffi';
 import 'dart:io' show Platform;
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:ffi/ffi.dart';
@@ -50,8 +51,8 @@ class SrInsufficientMemoryException extends SrFailedException {
   static String _gb(int bytes) => (bytes / (1 << 30)).toStringAsFixed(1);
 }
 
-/// 全图超分 isolate 的入口。约定：每算一块之前看一次 [SrIsolateParams.cancelled]，要停就放干净、什么都不发、退出；
-/// 自己建的原生对象都放掉了，才把结果发回去
+/// 全图超分 isolate 的入口。约定：每算一块之前看一次 [SrIsolateParams.cancelled]，要停就放干净、不发结果、退出；
+/// 自己建的原生对象都放掉了，才把结果发回去。开始算时发 0.0，每算完一块发算完了几成（double）
 typedef SrIsolateEntry = void Function(SrIsolateParams params);
 
 /// 超分辨率推理服务
@@ -124,6 +125,9 @@ class SrService {
 
   /// 最后一个全图超分请求（包括排队中的）结束时完成。新请求排在它后面
   Future<void> _queueTail = Future.value();
+
+  /// 推理一个像素要几微秒：最近一次全图超分（半路取消的也算）量到的
+  final pace = ValueNotifier<double?>(null);
 
   bool get available => _session != null;
 
@@ -214,6 +218,30 @@ class SrService {
   /// 累加缓冲（[kSrBytesPerInputPixel]），再加与尺寸无关的 [kSrFixedBytes]
   static int estimateFullBytes(int width, int height) => width * height * kSrBytesPerInputPixel + kSrFixedBytes;
 
+  /// 全图超分时一边切成哪几段：每段前后各多带 [_overlap]
+  static List<(int, int)> _spans(int size) => [
+    for (var at = 0; at < size; at += _tileSize - _overlap * 2)
+      (math.max(at - _overlap, 0), math.min(math.max(at - _overlap, 0) + _tileSize, size)),
+  ];
+
+  /// 全图超分一张 [width]×[height] 的图要推理多少像素（几块重叠的地方重复算）：乘上 [pace] 就是要多久
+  static int inferredPixels(int width, int height) {
+    int along(int size) => _spans(size).fold(0, (sum, span) => sum + span.$2 - span.$1);
+    return along(width) * along(height);
+  }
+
+  /// 量出 [pace]：前面有在算的就等它量好，没有才超分一小块。没做成时 [pace] 不变
+  Future<void> measure() async {
+    await _queueTail;
+    if (pace.value != null) return;
+    const side = _tileSize - _overlap * 2;
+    try {
+      await upscaleFull(rgba: Uint8List(side * side * 4), width: side, height: side);
+    } on SrFailedException catch (e) {
+      debugPrint('[SrService] measure failed: $e');
+    }
+  }
+
   /// 超分一张 [width]×[height] 的图之前检查内存：估算的需要量（[estimateFullBytes]）加上要留着的量超过系统
   /// 此刻的可用内存时抛 [SrInsufficientMemoryException]。读不到可用内存的平台不拦。
   ///
@@ -261,7 +289,7 @@ class SrService {
         debugPrint('[SrService] upscaleFull cancelled while queued');
         throw const SrCancelledException();
       }
-      return await _runFull(rgba, width, height, isCancelled);
+      return await _runFull(rgba, width, height, onProgress, isCancelled);
     } finally {
       done.complete();
     }
@@ -287,6 +315,7 @@ class SrService {
     Uint8List srcBytes,
     int srcW,
     int srcH,
+    void Function(double progress)? onProgress,
     bool Function()? isCancelled,
   ) async {
     final Uint8List modelBytes;
@@ -313,7 +342,15 @@ class SrService {
     final port = ReceivePort();
     Object? message;
     final replied = Completer<void>(), exited = Completer<void>();
+    final computing = Stopwatch();
+    double? measured;
     port.listen((m) {
+      if (m is double) {
+        computing.start();
+        if (m > 0) measured = computing.elapsedMicroseconds / (m * inferredPixels(srcW, srcH));
+        onProgress?.call(m);
+        return;
+      }
       message ??= m;
       if (!replied.isCompleted) replied.complete();
       if (m == null) exited.complete();
@@ -327,8 +364,6 @@ class SrService {
         srcBytes: srcBytes,
         srcW: srcW,
         srcH: srcH,
-        tileSize: _tileSize,
-        overlap: _overlap,
         cancelAddress: cancel.address,
         logFilePath: DebugLogService.instance.logFilePath,
       ),
@@ -350,6 +385,7 @@ class SrService {
         await _within(exited.future, _killGrace);
       }
       port.close();
+      pace.value = measured ?? pace.value;
     }
     if (cancelled) {
       debugPrint('[SrService] upscaleFull cancelled');
@@ -448,8 +484,6 @@ class SrIsolateParams {
   final Uint8List srcBytes;
   final int srcW;
   final int srcH;
-  final int tileSize;
-  final int overlap;
 
   /// 主 isolate 要它停时写 1 的那个字节的地址
   final int cancelAddress;
@@ -460,8 +494,6 @@ class SrIsolateParams {
     required this.srcBytes,
     required this.srcW,
     required this.srcH,
-    required this.tileSize,
-    required this.overlap,
     required this.cancelAddress,
     this.logFilePath,
   });
@@ -502,14 +534,12 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
 
     final srcW = p.srcW;
     final srcH = p.srcH;
-    final tileSize = p.tileSize;
-    final overlap = p.overlap;
+    const overlap = SrService._overlap;
     final srcBytes = p.srcBytes;
 
-    final effectiveTile = tileSize - overlap * 2;
-    final tilesX = (srcW / effectiveTile).ceil();
-    final tilesY = (srcH / effectiveTile).ceil();
-    final totalTiles = tilesX * tilesY;
+    final columns = SrService._spans(srcW);
+    final rows = SrService._spans(srcH);
+    final totalTiles = columns.length * rows.length;
     final outW = srcW * 2;
     final outH = srcH * 2;
     // 用 Float32 累加，避免 Uint8 中间值截断导致接缝暗带
@@ -518,17 +548,14 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
 
     debugPrint('[SrService:isolate] $totalTiles tiles');
 
+    p.sendPort.send(0.0);
     int processed = 0;
-    for (int ty = 0; ty < tilesY; ty++) {
-      for (int tx = 0; tx < tilesX; tx++) {
+    for (final (y0, y1) in rows) {
+      for (final (x0, x1) in columns) {
         if (p.cancelled) {
           debugPrint('[SrService:isolate] Cancelled at $processed/$totalTiles');
           return null;
         }
-        final x0 = (tx * effectiveTile - overlap).clamp(0, srcW);
-        final y0 = (ty * effectiveTile - overlap).clamp(0, srcH);
-        final x1 = (x0 + tileSize).clamp(0, srcW);
-        final y1 = (y0 + tileSize).clamp(0, srcH);
         final tw = x1 - x0;
         final th = y1 - y0;
 
@@ -591,6 +618,7 @@ Future<SrIsolateResult?> _upscaleTiles(SrIsolateParams p) async {
         }
 
         processed++;
+        p.sendPort.send(processed / totalTiles);
         if (processed % 100 == 0 || processed == totalTiles) {
           debugPrint(
             '[SrService:isolate] $processed/$totalTiles '

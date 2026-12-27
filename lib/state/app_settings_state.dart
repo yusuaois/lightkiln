@@ -9,6 +9,7 @@ import 'render/quality_state.dart';
 import 'stored_setting.dart';
 import 'tether/tether_state.dart';
 import 'theme_state.dart';
+import 'tools/sr_state.dart';
 import 'tools/stroke_smoothing_state.dart';
 import 'watermark/watermark_state.dart';
 
@@ -64,6 +65,7 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     dynamicColorEnabledProvider,
     seedColorProvider,
     watermarkConfigProvider,
+    srPaceProvider,
     strokeSmoothingProvider,
   ])
     container.read(setting.notifier).loaded,

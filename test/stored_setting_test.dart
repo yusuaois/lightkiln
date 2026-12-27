@@ -32,6 +32,7 @@ void main() {
     'image_cache_capacity': c.read(imageCacheCapacityProvider),
     'theme_dynamic_color': c.read(dynamicColorEnabledProvider),
     'theme_seed_color': c.read(seedColorProvider),
+    'sr_pace': c.read(srPaceProvider),
     'stroke_smoothing': c.read(strokeSmoothingProvider),
   };
 
@@ -50,6 +51,7 @@ void main() {
     'image_cache_capacity': 5,
     'theme_dynamic_color': false,
     'theme_seed_color': 0xFF123456,
+    'sr_pace': 31.5,
     'stroke_smoothing': 0.3,
     'watermark_config': '{"enabled":true,"imageScale":0.5}',
   };

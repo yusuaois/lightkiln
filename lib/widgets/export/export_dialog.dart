@@ -1,12 +1,16 @@
-import 'package:e4pix/state/export/export_state.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
-import '../../core/theme/app_colors.dart';
 
+import '../../core/document/document.dart';
+import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../render/export/export_template.dart';
 import '../../render/export/exporter.dart';
+import '../../services/sr/sr_service.dart';
+import '../../state/export/export_state.dart';
+import '../../state/tools/sr_state.dart';
 
 /// 导出对话框的返回结果
 class ExportDialogResult {
@@ -38,6 +42,10 @@ Future<ExportDialogResult?> showExportDialog(
   String template = initialTemplate;
   bool writeExif = true;
 
+  var srPixels = 0;
+  for (final EditDocument(:output, :chain) in tasks.map((t) => t.document).nonNulls) {
+    if (output.srEnabled) srPixels += SrService.inferredPixels(chain.outputSize.width, chain.outputSize.height);
+  }
   final isBatch = tasks.length > 1;
   final firstName = ExportTemplate.stripExtension(p.basename(tasks.first.path));
 
@@ -130,6 +138,7 @@ Future<ExportDialogResult?> showExportDialog(
                 ),
               ),
               const SizedBox(height: 8),
+              if (srPixels > 0) _SrTime(srPixels),
               Text(
                 [if (withWatermark) tr('exportWithWatermark'), tr('exportDescription')].join('\n'),
                 style: AppTypography.label.copyWith(
@@ -182,4 +191,25 @@ Future<ExportDialogResult?> showExportDialog(
       ),
     ),
   );
+}
+
+/// 超分 [pixels] 个像素（[SrService.inferredPixels]）大约要多久。量不出来就不说
+class _SrTime extends ConsumerWidget {
+  const _SrTime(this.pixels);
+
+  final int pixels;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final text = switch (ref.watch(srMeasuredPaceProvider)) {
+      AsyncData(value: final pace?) => _about(Duration(microseconds: (pace * pixels).round())),
+      AsyncLoading() => tr('exportSrMeasuring'),
+      _ => null,
+    };
+    return text == null ? const SizedBox.shrink() : Text(text, style: AppTypography.label.copyWith(color: AppColors.text2));
+  }
+
+  static String _about(Duration d) => d.inMinutes < 90
+      ? tr('exportSrMinutes', args: ['${d.inMinutes + 1}'])
+      : tr('exportSrHours', args: [(d.inMinutes / 60).toStringAsFixed(1)]);
 }

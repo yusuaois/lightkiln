@@ -1,15 +1,21 @@
-// 导出这一路：记住上次的格式和文件夹；有没导出的说一声，带「查看」；提示到时间自己收起
+// 导出这一路：开着超分时先说要多久；记住上次的格式和文件夹；有没导出的说一声，带「查看」；提示到时间自己收起
 import 'dart:io';
 
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/services/notifications/export_notification_service.dart';
+import 'package:e4pix/services/sr/sr_service.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/export/export_dialog.dart';
 import 'package:e4pix/widgets/export/export_queue_panel.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/translations.dart';
@@ -115,5 +121,79 @@ void main() {
     await h.settle();
     expect(find.text('1 张照片未能导出'), findsNothing);
     await h.finish();
+  });
+
+  group('导出前说超分要多久', () {
+    const plain = EditDocument(source: SourceInfo(6000, 4000));
+    final sr = plain.copyWith(output: const OutputParams(srEnabled: true));
+    // 推理三千一百三十万像素
+    final pixels = SrService.inferredPixels(6000, 4000);
+
+    Future<ProviderContainer> open(WidgetTester tester, List<EditDocument?> docs, {double? pace}) async {
+      SharedPreferences.setMockInitialValues({'sr_pace': ?pace});
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      await tester.runAsync(() => loadSettings(c));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showExportDialog(
+                  context,
+                  tasks: [for (final doc in docs) ExportTask(path: 'a.jpg', document: doc, filename: 'a.jpg')],
+                  initialFormat: ExportFormat.png,
+                  initialQuality: 90,
+                  initialTemplate: '{name}',
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      return c;
+    }
+
+    testWidgets('按这台设备上次的快慢；一批的加起来，没开超分的不算', (tester) async {
+      await open(tester, [sr], pace: 60e6 * 8.5 / pixels);
+      expect(find.text('超分辨率预计需要约 9 分钟'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, [sr, plain, null, sr], pace: 60e6 * 75 / pixels);
+      expect(find.text('超分辨率预计需要约 2.5 小时'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, [plain, null], pace: 100);
+      expect(find.textContaining('超分'), findsNothing);
+    });
+
+    testWidgets('裁掉的不算', (tester) async {
+      final half = sr.copyWith(geometry: sr.geometry.copyWith(crop: const CropBox(width: 0.5)));
+      await open(tester, [half], pace: 60e6 * 60 / pixels);
+      expect(find.text('超分辨率预计需要约 30 分钟'), findsOneWidget);
+    });
+
+    testWidgets('还没量过：先量一小块，量到的记下来；量不出来就不说', (tester) async {
+      final c = await open(tester, [sr]);
+      expect(find.text('正在估算超分辨率用时…'), findsOneWidget);
+      SrService.instance.pace.value = 60e6 * 5.5 / pixels;
+      addTearDown(() => SrService.instance.pace.value = null);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('超分辨率预计需要约 6 分钟'), findsOneWidget);
+      expect(c.read(srPaceProvider), SrService.instance.pace.value);
+      await tester.pumpWidget(const SizedBox());
+
+      // 这里没有模型
+      await open(tester, [sr]);
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.textContaining('超分'), findsNothing);
+    });
   });
 }

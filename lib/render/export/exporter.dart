@@ -331,7 +331,7 @@ class Exporter {
             width: current.width,
             height: current.height,
             onProgress: (p) {
-              onProgress?.call(0.83 + p * 0.07, tr('exportSuperRes'));
+              onProgress?.call(0.83 + p * 0.07, '${tr('exportSuperRes')} ${(p * 100).floor()}%');
             },
             isCancelled: isCancelled,
           );
@@ -346,7 +346,7 @@ class Exporter {
 
       // 水印边框合成：失败让任务失败，不导出没有水印的图
       if (watermarkConfig != null && watermarkConfig.enabled) {
-        onProgress?.call(0.85, tr("exportWatermarkBorder"));
+        onProgress?.call(0.91, tr("exportWatermarkBorder"));
         final ExportPixels composited;
         try {
           composited = await (watermarkCompositor ?? WatermarkExporter.composite)(
