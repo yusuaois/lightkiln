@@ -9,8 +9,10 @@ import '../../core/geometry/raster_frame.dart';
 import '../graph/gpu_pacer.dart';
 import '../graph/intermediate_format.dart';
 import '../graph/shader_registry.dart';
+import '../float32.dart';
 import '../graph/v2/named_uniforms.dart';
 import 'stroke_fold.dart';
+import 'stroke_gate.dart';
 
 /// 一块最多的点数（`dab_coverage.frag` 的 CHUNK_PTS）
 const kStrokeChunkPoints = 32;
@@ -19,6 +21,9 @@ const kStrokeChunkPoints = 32;
 /// （Impeller 的 runtime stage 是 6208 字节，8 块用 5440 字节）。一笔的块数超过它时按空间分成几个
 /// 区域、每个区域一次 draw（见 [StrokeRasterizer]）
 const kStrokeChunksPerDraw = 8;
+
+/// 带颜色门的 shader 一次 draw 最多的块数（`dab_coverage_gated.frag` 的 MAX_CHUNKS）：参照色也占 uniform，放不下 8 块
+const kStrokeGatedChunksPerDraw = 7;
 
 /// 分区域时的最小边长（画布像素）：不大于它的区域不再分
 const kStrokeMinRegion = 64.0;
@@ -54,7 +59,10 @@ const kStrokeAaPx = 1.0;
 final class StrokePolyline {
   final Float64List x, y, r, logFlow;
 
-  const StrokePolyline._(this.x, this.y, this.r, this.logFlow);
+  /// 每个点是这一笔的第几个点（相距太近的点合并之后留下来的那些）
+  final Int32List index;
+
+  const StrokePolyline._(this.x, this.y, this.r, this.logFlow, this.index);
 
   int get length => x.length;
 
@@ -101,7 +109,7 @@ final class StrokePolyline {
       final flow = (s.flow * map.flowScaleOf(c)).clamp(0.0, 1.0);
       lf[k] = flow >= 1.0 ? _kLogFlowOne : math.max(math.log(1 - flow), _kLogFlowOne);
     }
-    return StrokePolyline._(x, y, r, lf);
+    return StrokePolyline._(x, y, r, lf, Int32List.fromList(keep));
   }
 
   /// 按 [kStrokeChunkPoints] 分块：相邻两块共用一个端点（每段只属于一块）。一共几块
@@ -247,9 +255,47 @@ final class StrokeRasterizer {
     StrokeFold? fold,
     Future<void> Function()? checkpoint,
     bool deferred = false,
+  }) => _rasterize(
+    frame, strokes, null, //
+    base: base, baseOrigin: baseOrigin, region: region, fold: fold, checkpoint: checkpoint, deferred: deferred,
+  );
+
+  /// 带颜色门的光栅化（自动蒙版）：参数和结果的约定与 [rasterize] 相同；[strokes] 的每一笔（擦除的也是）每一段的
+  /// 笔尖值和沉积再乘这一段的颜色门（`dab_coverage_gated.frag`）。[gate] 的导向图要盖住 [StrokeGate.neededFor] 画的矩形
+  Future<ui.Image> rasterizeGated(
+    RasterFrame frame,
+    Iterable<Stroke> strokes,
+    StrokeGate gate, {
+    ui.Image? base,
+    ui.Offset? baseOrigin,
+    ui.Rect? region,
+    Future<void> Function()? checkpoint,
+    bool deferred = false,
+  }) => _rasterize(
+    frame, strokes, gate, //
+    base: base, baseOrigin: baseOrigin, region: region, checkpoint: checkpoint, deferred: deferred,
+  );
+
+  Future<ui.Image> _rasterize(
+    RasterFrame frame,
+    Iterable<Stroke> strokes,
+    StrokeGate? gate, {
+    ui.Image? base,
+    ui.Offset? baseOrigin,
+    ui.Rect? region,
+    StrokeFold? fold,
+    Future<void> Function()? checkpoint,
+    bool deferred = false,
   }) async {
     final canvasRect =
         region ?? ui.Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble());
+    assert(
+      gate == null ||
+          (gate.guide.width == gate.guideRect.width &&
+              gate.guide.height == gate.guideRect.height &&
+              gate.guideRect.intersect(gate.neededFor(canvasRect)) == gate.neededFor(canvasRect)),
+      '导向图 ${gate.guideRect} 没有盖住 $canvasRect 要读的 ${gate.neededFor(canvasRect)}（规范层 ${gate.layerRect}）',
+    );
     assert(
       canvasRect == _pixelAligned(canvasRect) && canvasRect.width >= 1 && canvasRect.height >= 1,
       'region 要在整像素上：$canvasRect',
@@ -287,7 +333,7 @@ final class StrokeRasterizer {
       final bounds = _pixelAligned(line.boundsOf(0, line.length, kStrokeAaPx));
       final rect = bounds.intersect(canvasRect);
       if (rect.isEmpty || rect.width <= 0 || rect.height <= 0) continue;
-      prepared.add((stroke: s, line: line, bounds: bounds));
+      prepared.add((stroke: s, line: line, bounds: bounds, gate: gate == null ? null : _GatedStroke.of(gate, s)));
     }
     if (prepared.isEmpty || !identical(prepared.last.stroke, live)) fold = null;
     final cells = fold != null ? null : _cellsFor(prepared, canvasRect);
@@ -332,7 +378,7 @@ final class StrokeRasterizer {
     var est = 0.0;
     for (final p in strokes) {
       final r = p.bounds.intersect(canvasRect);
-      est += GpuPacer.strokeDrawCost(r.width * r.height, accum: p.line.needsAccum);
+      est += GpuPacer.strokeDrawCost(r.width * r.height, accum: p.line.needsAccum, gated: p.gate != null);
     }
     final piece = GpuPacer.pieceMs;
     if (est < 2 * piece) return null;
@@ -404,7 +450,10 @@ final class StrokeRasterizer {
   }) async {
     final width = canvasRect.width.toInt(), height = canvasRect.height.toInt();
     final origin = canvasRect.topLeft;
-    final perDraw = (debugChunksPerDraw ?? kStrokeChunksPerDraw).clamp(1, kStrokeChunksPerDraw);
+    // 一次光栅化里的笔画要么都带门，要么都不带
+    final gated = strokes.isNotEmpty && strokes.first.gate != null;
+    final maxChunks = gated ? kStrokeGatedChunksPerDraw : kStrokeChunksPerDraw;
+    final perDraw = (debugChunksPerDraw ?? maxChunks).clamp(1, maxChunks);
     final budget = debugTempBudgetBytes ?? kStrokeTempBudgetBytes;
 
     // 画布平移到 canvasRect 的左上角（整数）；之后的 draw 都用 frame 的像素坐标
@@ -440,12 +489,12 @@ final class StrokeRasterizer {
 
         // 每个区域的最后一组画进覆盖率画布
         Future<void> draw(_RegionDraw d) async {
-          final shader = u ??= NamedUniforms.of(shaders, ShaderId.dabCoverage);
+          final shader = u ??= NamedUniforms.of(shaders, _shaderOf(p));
           _bind(shader, p, d, accum: accum, output: true);
           canvas.drawRect(d.drawRect, paint..shader = shader.shader);
           debugLastDraws++;
           debugTotalDraws++;
-          temps.cost += _account(d.drawRect.width * d.drawRect.height, accum);
+          temps.cost += _account(p, d.drawRect, accum: accum);
 
           // 按帧限量：这张画布上的 draw 攒够一段就停（大画布上每停一次要拷一整张底图：一段至少是它的几倍）
           if (temps.bytes < budget && !GpuPacer.pieceFull(temps.cost, canvasCost: canvasCost)) return;
@@ -590,7 +639,7 @@ final class StrokeRasterizer {
     final rect = prev == null ? area : area.expandToInclude(prev.rect);
     final width = rect.width.toInt(), height = rect.height.toInt();
     final temps = _Temps();
-    final u = NamedUniforms.of(shaders, ShaderId.dabCoverage);
+    final u = NamedUniforms.of(shaders, _shaderOf(p));
     final recorder = ui.PictureRecorder();
     ui.Picture? pic;
     try {
@@ -600,7 +649,7 @@ final class StrokeRasterizer {
         Future<void> draw(_RegionDraw d) async {
           _bind(u, p, d, accum: accum, output: false);
           canvas.drawRect(d.drawRect, ui.Paint()..shader = u.shader);
-          temps.cost += _account(d.drawRect.width * d.drawRect.height, accum);
+          temps.cost += _account(p, d.drawRect, accum: accum);
         }
 
         await _drawChunks(p, chunks, area, from: prev, accum: accum, perDraw: perDraw, temps: temps, draw: draw);
@@ -670,7 +719,7 @@ final class StrokeRasterizer {
       for (var c0 = 0; c0 < last; c0 += perDraw) {
         final group = _RegionDraw(rect, chunks.sublist(c0, c0 + perDraw), prev ?? from);
         final next = await _intermediatePass(p, group, accum: accum);
-        temps.cost += _account(rect.width * rect.height, accum);
+        temps.cost += _account(p, rect, accum: accum);
         if (prev != null) older.add(prev.image);
         prev = (image: next, rect: rect);
         debugLastIntermediatePasses++;
@@ -694,9 +743,24 @@ final class StrokeRasterizer {
     return _RegionDraw(rect, chunks.sublist(last), prev);
   }
 
-  /// 一次 draw（或者一个中间 pass）的成本：画 [area] 个像素；[accum] = 这一笔要算 flow 的累积
-  double _account(double area, bool accum) {
-    final cost = GpuPacer.strokeDrawCost(area, accum: accum);
+  /// 测试用：[stroke] 在 [rect]（frame 的像素网格上的整数矩形）里的头 [count] 块的中间图（模式 0：R = 到这一组为止的
+  /// fMax，G = 累积）。[gate] 不为 null 时是带门的
+  @visibleForTesting
+  Future<ui.Image> debugIntermediate(RasterFrame frame, Stroke stroke, ui.Rect rect, int count, {StrokeGate? gate}) async {
+    final line = StrokePolyline.of(stroke, frame);
+    final p = (stroke: stroke, line: line, bounds: rect, gate: gate == null ? null : _GatedStroke.of(gate, stroke));
+    final chunks = _StrokeChunk.of(line, rect).sublist(0, count);
+    return await settleDeferredPass(
+      await _intermediatePass(p, _RegionDraw(rect, chunks, null), accum: line.needsAccum),
+    );
+  }
+
+  static ShaderId _shaderOf(_PreparedStroke p) => p.gate == null ? ShaderId.dabCoverage : ShaderId.dabCoverageGated;
+
+  /// 一次 draw（或者一个中间 pass）的成本：[p] 这一笔画 [rect] 里的像素；[accum] = 要算 flow 的累积
+  double _account(_PreparedStroke p, ui.Rect rect, {required bool accum}) {
+    final area = rect.width * rect.height;
+    final cost = GpuPacer.strokeDrawCost(area, accum: accum, gated: p.gate != null);
     debugLastCost += cost;
     debugLastDrawArea += area;
     return cost;
@@ -756,7 +820,7 @@ final class StrokeRasterizer {
   Future<ui.Image> _intermediatePass(_PreparedStroke p, _RegionDraw d, {required bool accum}) async {
     final rect = d.rect;
     final recorder = ui.PictureRecorder();
-    final u = NamedUniforms.of(shaders, ShaderId.dabCoverage);
+    final u = NamedUniforms.of(shaders, _shaderOf(p));
     final ui.Picture pic;
     try {
       // 画布平移到 rect 的左上角（整数）；shader 里的坐标仍是覆盖率画布的像素
@@ -783,11 +847,13 @@ final class StrokeRasterizer {
     }
   }
 
-  /// 把一次 draw 的块（`d.chunks`，最多 [kStrokeChunksPerDraw] 块，按笔画里的顺序，不必相邻）绑定到 [u]。
+  /// 把一次 draw 的块（`d.chunks`，最多 [kStrokeChunksPerDraw] 块，带门的 [kStrokeGatedChunksPerDraw] 块，按笔画里的
+  /// 顺序，不必相邻）绑定到 [u]。
   /// [output] = true 是画进覆盖率画布的 draw，false 写中间图
   void _bind(NamedUniforms u, _PreparedStroke p, _RegionDraw d, {required bool accum, required bool output}) {
     final s = p.stroke, line = p.line, chunks = d.chunks, prev = d.prev;
-    assert(chunks.isNotEmpty && chunks.length <= kStrokeChunksPerDraw);
+    final gate = p.gate;
+    assert(chunks.isNotEmpty && chunks.length <= (gate == null ? kStrokeChunksPerDraw : kStrokeGatedChunksPerDraw));
     final last = line.length - 1;
     final pts = <double>[];
     final groups = <double>[];
@@ -814,12 +880,49 @@ final class StrokeRasterizer {
     }
     // 没有 uPrev 的 draw 也要绑一张图
     u.sampler('uPrev', prev?.image ?? blankSamplerImage());
-    u.debugExpectAll(shaderUniformNames[ShaderId.dabCoverage]!);
+    if (gate != null) gate.bind(u, line, chunks);
+    u.debugExpectAll(shaderUniformNames[_shaderOf(p)]!);
+  }
+}
+
+/// 一笔带门的光栅化要的东西：门的参数、这一笔每个点的参照色
+final class _GatedStroke {
+  final StrokeGate gate;
+  final Uint8List refs;
+
+  const _GatedStroke._(this.gate, this.refs);
+
+  factory _GatedStroke.of(StrokeGate gate, Stroke s) {
+    final refs = gate.refsOf(s);
+    assert(refs.length == s.points.length * 3, '参照色 ${refs.length} 个字节，这一笔 ${s.points.length} 个点');
+    return _GatedStroke._(gate, refs);
+  }
+
+  /// `dab_coverage_gated.frag` 比不带门的多出来的那些：容差、导向图、[chunks] 的参照色
+  void bind(NamedUniforms u, StrokePolyline line, List<_StrokeChunk> chunks) {
+    u.vec4('uGate', f32Div(1, gate.tolerance.clamp(kAutoMaskMinTolerance, 1.0)), 0, 0, 0);
+    final g = gate.guideRect, v = gate.layerRect;
+    u.vec4('uGuideRect', g.left, g.top, f32Div(1, g.width), f32Div(1, g.height));
+    u.vec4('uGuideValid', v.left, v.top, v.right, v.bottom);
+    u.sampler('uGuide', gate.guide);
+    final last = line.index[line.length - 1] * 3;
+    u.vec4('uLastRef', refs[last].toDouble(), refs[last + 1].toDouble(), refs[last + 2].toDouble(), 0);
+    // 每个点一个 float，R·65536 + G·256 + B
+    final packed = <double>[];
+    for (final c in chunks) {
+      final n = c.info[0].toInt();
+      for (var i = 0; i < kStrokeChunkPoints; i++) {
+        final o = i < n ? line.index[c.start + i] * 3 : -1;
+        packed.add(o < 0 ? 0 : refs[o] * 65536.0 + refs[o + 1] * 256.0 + refs[o + 2]);
+      }
+    }
+    u.vec4Array('uRefs', packed);
   }
 }
 
 /// 一笔在某个 frame 上准备好的东西：折线、外包（含半径和抗锯齿边，向外取整到整像素，没有裁到画布）
-typedef _PreparedStroke = ({Stroke stroke, StrokePolyline line, ui.Rect bounds});
+/// [gate]：带颜色门时它的参数和这一笔的参照色
+typedef _PreparedStroke = ({Stroke stroke, StrokePolyline line, ui.Rect bounds, _GatedStroke? gate});
 
 /// 前面那些块的结果（`dab_coverage.frag` 的模式 0 的输出）和它在画布上的矩形；矩形之外当 0
 typedef _PrevImage = ({ui.Image image, ui.Rect rect});
@@ -886,11 +989,14 @@ final class _StrokeChunk {
   /// 点数、第一个点是不是这一笔的起点、最后一个点是不是终点、所有点的 R 是否相同（各 0 / 1）
   final List<double> info;
 
-  const _StrokeChunk(this.points, this.groups, this.box, this.rect, this.info);
+  /// 第一个点在折线里的下标
+  final int start;
+
+  const _StrokeChunk(this.points, this.groups, this.box, this.rect, this.info, this.start);
 
   /// 一个点都没有的一块：在哪里都没有贡献（只把前面的结果带过来的 draw 用）
   static final none = _StrokeChunk(
-    Float64List(kStrokeChunkPoints * 4), Float64List(_kChunkGroups * 4), ui.Rect.zero, ui.Rect.zero, const [0, 0, 0, 0], //
+    Float64List(kStrokeChunkPoints * 4), Float64List(_kChunkGroups * 4), ui.Rect.zero, ui.Rect.zero, const [0, 0, 0, 0], 0, //
   );
 
   /// [line] 的各块（给了 [only] 时只要这几块，递增的序号），去掉完全在 [clip]（这一笔在画布内的外包）之外的
@@ -925,7 +1031,7 @@ final class _StrokeChunk {
           c.start == 0 ? 1 : 0,
           c.end - 1 == last ? 1 : 0,
           sameRadius ? 1 : 0,
-        ]),
+        ], c.start),
       );
     }
     return out;

@@ -94,8 +94,15 @@ abstract final class GpuPacer {
   /// （分配渲染目标、编码，约 2 ms / MP），那一部分不积压
   static double passCost(int width, int height) => 0.3 + width * height * 0.8e-6;
 
-  /// 一次笔画 draw 留在 GPU 上的工作：画 [area] 个像素；[accum] = 这一笔要算 flow 的累积（每个像素贵将近一倍）
-  static double strokeDrawCost(double area, {required bool accum}) => 0.15 + area * (accum ? 1.6e-6 : 0.9e-6);
+  /// 带颜色门的笔画 draw 是不带门的几倍（每段都求笔尖值和门，多读一张规范层）
+  static const gatedStrokeFactor = 1.7;
+
+  /// 一次笔画 draw 留在 GPU 上的工作：画 [area] 个像素；[accum] = 这一笔要算 flow 的累积（每个像素贵将近一倍）；
+  /// [gated] = 带颜色门的那一份 shader
+  static double strokeDrawCost(double area, {required bool accum, bool gated = false}) {
+    final cost = 0.15 + area * (accum ? 1.6e-6 : 0.9e-6);
+    return gated ? cost * gatedStrokeFactor : cost;
+  }
 
   /// 把 [width]×[height] 的像素上传成纹理留在 GPU 上的工作（上传的时间大半在拷贝和 IO 线程上，约 7 ms / MP，不积压）
   static double uploadCost(int width, int height) => 0.3 + width * height * 0.6e-6;

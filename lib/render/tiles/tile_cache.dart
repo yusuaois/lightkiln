@@ -77,7 +77,13 @@ final class CoverageRegion {
   final int lineage;
   final TileRect rect;
   final List<Stroke> strokes;
-  const CoverageRegion(this.key, this.frameKey, this.lineage, this.rect, this.strokes);
+
+  /// 带颜色门的组件：这一块还依赖的内容（容差、这一块规范层的内容）的键；不带门时为 0
+  final int gate;
+
+  /// 带颜色门的组件：[strokes] 各笔的参照色的键；不带门时为 null
+  final List<int>? refs;
+  const CoverageRegion(this.key, this.frameKey, this.lineage, this.rect, this.strokes, {this.gate = 0, this.refs});
 }
 
 /// 渲染的统一缓存（§3.1.9，阶段 6 子步骤 g）：按字节的预算，一个源图一份，各个用途（预览、超清、直方图、
@@ -589,7 +595,28 @@ final class TileCache {
     _activeLineages = const {};
     _holds.clear();
     _holdLast.clear();
+    _refLevels.clear();
     _bytes = 0;
+  }
+
+  // ── 自动蒙版：参照色取的那一层的字节 ──
+
+  final _refLevels = <int, Uint8List>{};
+
+  /// 留几份 [refLevelBytes]（一份不到 3 MB，不计预算）
+  static const refLevelsKept = 2;
+
+  /// 参照色取的那一层（`autoMaskRefLevel`）读回的 RGBA8，按那一层的内容键；没有时为 null
+  Uint8List? refLevelBytes(int key) {
+    final hit = _refLevels.remove(key);
+    if (hit != null) _refLevels[key] = hit;
+    return hit;
+  }
+
+  void putRefLevelBytes(int key, Uint8List bytes) {
+    _refLevels.remove(key);
+    _refLevels[key] = bytes;
+    if (_refLevels.length > refLevelsKept) _refLevels.remove(_refLevels.keys.first);
   }
 
   /// 只清一类
@@ -633,6 +660,8 @@ final class TileCache {
     List<Stroke> strokes,
     ui.Image image, {
     required int total,
+    int gate = 0,
+    List<int>? refs,
   }) {
     final known = _lineageTotals.remove(lineage);
     _lineageTotals[lineage] = total; // 重新放到末尾：最近见过的在后
@@ -641,7 +670,7 @@ final class TileCache {
     final active = _activeLineages.contains(lineage);
     final ok = put(CacheKind.coverage, key, image, priority: active ? CachePriority.pinned : CachePriority.bulk);
     if (!ok) return false;
-    _coverage[key] = CoverageRegion(key, frameKey, lineage, rect, List.unmodifiable(strokes));
+    _coverage[key] = CoverageRegion(key, frameKey, lineage, rect, List.unmodifiable(strokes), gate: gate, refs: refs);
     final versions = <_Entry>[];
     for (final m in _coverage.values.toList()) {
       if (m.frameKey != frameKey || m.lineage != lineage) continue;

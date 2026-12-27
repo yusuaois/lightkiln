@@ -15,7 +15,8 @@
 //   sampler      sampler 绑定（坐标图，看 shader 读的是哪张图、哪个纹素）
 //   raster       统一光栅化器（笔尖横截面、flow < 1 累积与 Dart 参考、笔画合成）；点很稀的笔画是连续的折线；
 //                涂抹中每帧只重画脏矩形 ≡ 从头画（阶段 7 的能力回归，S11：片元的浮点、8 位的往返要在真机上确认）
-//                很小的半径（0.1–4 个层像素）的斜线：面积、连续、粗的层上直接画与 L0 缩小的差
+//                很小的半径（0.1–4 个层像素）的斜线：面积、连续、粗的层上直接画与 L0 缩小的差；
+//                带颜色门的光栅化对 Dart 的参照
 //   retouch      修饰层语义（仿制链、依赖分段、历史画笔、层不透明度、污点修复选源）；修复的膜插值、
 //                颜色模型（PS 式 + 色度限幅）、污点修复选源（就近、不压在瑕疵上）；膜的推那一步的 2×2 对 Dart 的参照
 //   consistency  §3.1.6 ①②③（结构、同 LOD、跨 LOD）
@@ -63,6 +64,8 @@ import '../render/export/export_blocks_test.dart' as export_blocks;
 import '../render/export/watermark_tiles_test.dart' as watermark_tiles;
 import '../render/tile_cache_test.dart' as tile_cache;
 import '../render/v2/alignment_matrix_test.dart' as alignment;
+import '../render/v2/auto_mask_doc_test.dart' as auto_mask_doc;
+import '../render/v2/auto_mask_gate_test.dart' as auto_mask_gate;
 import '../render/v2/color_range_fold_test.dart' as color_range_fold;
 import '../render/v2/consistency_test.dart' as consistency;
 import '../render/v2/coverage_cache_test.dart' as coverage_cache;
@@ -235,6 +238,8 @@ void _raster() {
   group('smallRadius', small_radius.main);
   // 压力映射：逐点半径、逐点流量走累积，带压力的笔画的三条等价
   group('pressureMapping', pressure_mapping.main);
+  // 带颜色门的光栅化：写进画布的值、接力的中间图对 Dart 的参照；门恒为 1 ≡ 不带门；tile、分块、接力的等价
+  group('autoMaskGate', auto_mask_gate.main);
 }
 
 void _cache() {
@@ -267,6 +272,7 @@ void _mask() {
   group('hintTiles', mask_hint_tiles.main);
   // 边缘感知：三个 pass 逐步对 Dart 的参照，tile ≡ 整层
   group('edgeRefine', edge_refine.main);
+  group('autoMaskDoc', auto_mask_doc.main);
   // 恢复历史画面的 pass：折叠、mix、量化逐像素对 Dart 的参照
   group('historyApply', history_apply_reference.main);
   // 取样读的画面：一小块的平均 ≡ 整层上那几个像素的平均，刚渲染完就取时用得上缓存
