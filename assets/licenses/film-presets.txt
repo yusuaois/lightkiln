@@ -1,0 +1,23 @@
+RawTherapee Film Simulation Collection, version 2015-09-20
+(https://rawpedia.rawtherapee.com/Film_Simulation)
+
+By Pat David, Pavlov Dmitry and Michael Ezra. Licensed under the Creative
+Commons Attribution-ShareAlike 4.0 International license (CC BY-SA 4.0):
+https://creativecommons.org/licenses/by-sa/4.0/
+
+e4pix does not ship the profiles of this collection. The built-in presets named
+below were made by matching e4pix's own adjustments to them, so they are changed
+versions and are shared under the same license:
+
+  Fuji Acros 100
+  Fuji Astia 100F
+  Fuji Pro 400H
+  Fuji Provia 100F
+  Fuji Superia 400
+  Fuji Velvia 50
+  Ilford HP5 Plus 400
+  Kodak Ektar 100
+  Kodak Kodachrome 64
+  Kodak Portra 400
+  Kodak T-Max 400
+  Kodak Tri-X 400

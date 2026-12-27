@@ -282,6 +282,7 @@
   "lensfunUpdated": "LensFun database updated successfully",
   "lensfunAutoUpdate": "Auto-Update LensFun Database",
   "lensfunAutoUpdateHint": "Check for and download updates at startup",
+  "licenses": "Open-source licenses",
   "folderImport": "Import from Folder",
   "folderImportPickDir": "Select Photo Folder",
   "folderImportConfirm": "Import {} photos",

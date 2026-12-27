@@ -1,0 +1,54 @@
+// 许可页：原生库、模型、镜头库、胶片预设的许可都在；assets/licenses/ 里没有漏登记的
+import 'dart:io';
+
+import 'package:e4pix/services/app/third_party_licenses.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  /// 组件 → 它的许可，各份连在一起
+  Future<Map<String, String>> registered() async {
+    LicenseRegistry.reset();
+    addTearDown(LicenseRegistry.reset);
+    registerThirdPartyLicenses();
+    final texts = <String, String>{};
+    await for (final entry in LicenseRegistry.licenses) {
+      final text = entry.paragraphs.map((e) => e.text).join('\n');
+      for (final name in entry.packages) {
+        texts[name] = '${texts[name] ?? ''}$text\n';
+      }
+    }
+    return texts;
+  }
+
+  test('文件夹里的每一份都登记了，登记的每一份都有文件', () {
+    final files = Directory(thirdPartyLicensesDir).listSync().map((e) => p.basename(e.path));
+    expect(files.toSet(), thirdPartyLicenses.keys.toSet());
+  });
+
+  test('每个组件都读得到自己的许可', () async {
+    final texts = await registered();
+    expect(texts.keys.toSet(), thirdPartyLicenses.values.expand((names) => names).toSet());
+
+    const lgpl21 = 'GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1';
+    for (final name in ['LibRaw', 'libgphoto2', 'libusb', 'libltdl']) {
+      expect(texts[name], contains(lgpl21), reason: name);
+    }
+    expect(texts['libgphoto2'], contains('GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3'));
+    expect(texts['libjxl'], contains('Additional IP Rights Grant (Patents)'));
+    expect(texts['EdgeSAM'], allOf(contains('S-Lab License 1.0'), contains('non-commercial')));
+  });
+
+  test('胶片预设的名单，就是文件里写着照 RawTherapee 做的那些', () async {
+    final fromRawTherapee = {
+      for (final f in Directory('assets/presets').listSync().whereType<File>())
+        if (f.readAsStringSync().contains('RawTherapee')) p.basenameWithoutExtension(f.path),
+    };
+    final text = File('${thirdPartyLicensesDir}film-presets.txt').readAsStringSync();
+    final listed = text.split('same license:').last.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty);
+    expect(listed.toSet(), fromRawTherapee);
+  });
+}

@@ -282,6 +282,7 @@
   "lensfunUpdated": "LensFun 数据库更新成功",
   "lensfunAutoUpdate": "自动更新 LensFun 数据库",
   "lensfunAutoUpdateHint": "启动时检查并下载更新",
+  "licenses": "开源许可",
   "folderImport": "从文件夹导入",
   "folderImportPickDir": "选择照片所在的文件夹",
   "folderImportConfirm": "导入 {} 张",

@@ -1,0 +1,7 @@
+Lensfun lens database (https://lensfun.github.io, https://github.com/lensfun/lensfun)
+
+Copyright (C) the Lensfun contributors. Licensed under the Creative Commons
+Attribution-ShareAlike 3.0 license (CC BY-SA 3.0):
+https://creativecommons.org/licenses/by-sa/3.0/
+
+e4pix ships the XML files in data/db as they are, without changes.

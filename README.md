@@ -168,6 +168,20 @@ flutter run -d android   # Android
 
 [GPL v3](LICENSE)
 
+模型、镜头库和部分胶片预设为独立文件，按各自的许可证发布。使用的第三方组件（许可证原文见应用内「设置 → 关于 → 开源许可」和 [`assets/licenses/`](assets/licenses)）：
+
+| 组件 | 许可证 |
+| --- | --- |
+| [LibRaw](https://www.libraw.org) | LGPL-2.1 |
+| [libdeflate](https://github.com/ebiggers/libdeflate) | MIT |
+| [libjxl](https://github.com/libjxl/libjxl)、[Highway](https://github.com/google/highway) | BSD-3-Clause |
+| [libgphoto2](https://github.com/gphoto/libgphoto2)、[libusb](https://libusb.info)、[libltdl](https://www.gnu.org/software/libtool/)（用于安卓联机） | LGPL-2.1，个别相机驱动为 GPL-2.0 或 LGPL-3.0 |
+| [ONNX Runtime](https://onnxruntime.ai) | MIT |
+| [Lensfun](https://lensfun.github.io) 镜头库 | CC BY-SA 3.0 |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) 模型 | BSD-3-Clause |
+| [EdgeSAM](https://github.com/chongzhou96/EdgeSAM) 模型 | S-Lab License 1.0，非商用 |
+| 12 个胶片预设，基于 [RawTherapee Film Simulation Collection](https://rawpedia.rawtherapee.com/Film_Simulation) 制作 | CC BY-SA 4.0 |
+
 ---
 
 ## English
@@ -301,3 +315,17 @@ flutter run -d windows   # or -d android
 ### License
 
 [GPL v3](LICENSE)
+
+The models, the lens database and some of the film presets are separate files under their own licenses. Third-party components (full texts under **Settings → About → Open-source licenses** and in [`assets/licenses/`](assets/licenses)):
+
+| Component | License |
+| --- | --- |
+| [LibRaw](https://www.libraw.org) | LGPL-2.1 |
+| [libdeflate](https://github.com/ebiggers/libdeflate) | MIT |
+| [libjxl](https://github.com/libjxl/libjxl), [Highway](https://github.com/google/highway) | BSD-3-Clause |
+| [libgphoto2](https://github.com/gphoto/libgphoto2), [libusb](https://libusb.info), [libltdl](https://www.gnu.org/software/libtool/) (camera connection on Android) | LGPL-2.1; a few camera drivers are GPL-2.0 or LGPL-3.0 |
+| [ONNX Runtime](https://onnxruntime.ai) | MIT |
+| [Lensfun](https://lensfun.github.io) lens database | CC BY-SA 3.0 |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) model | BSD-3-Clause |
+| [EdgeSAM](https://github.com/chongzhou96/EdgeSAM) model | S-Lab License 1.0, non-commercial use only |
+| 12 film presets based on the [RawTherapee Film Simulation Collection](https://rawpedia.rawtherapee.com/Film_Simulation) | CC BY-SA 4.0 |

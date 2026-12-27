@@ -31,6 +31,7 @@ class AboutTiles extends StatelessWidget {
             _VersionTile(version: ver),
             const LensfunDatabaseTile(),
             const _LensfunAutoUpdateTile(),
+            _LicensesTile(version: ver),
             ListTile(
               shape: tileBorderRadius != null
                   ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
@@ -256,6 +257,24 @@ class _LensfunAutoUpdateTile extends ConsumerWidget {
       ),
       value: ref.watch(lensfunAutoUpdateProvider),
       onChanged: (v) => ref.read(lensfunAutoUpdateProvider.notifier).set(v),
+    );
+  }
+}
+
+// ── 开源许可 ───────────────────────────────────────────────────────
+
+class _LicensesTile extends StatelessWidget {
+  final String version;
+  const _LicensesTile({required this.version});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      key: const ValueKey('settingsLicenses'),
+      leading: const Icon(Icons.description_outlined, size: 20),
+      title: Text(tr('licenses'), style: AppTypography.title),
+      trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+      onTap: () => showLicensePage(context: context, applicationName: 'e4pix', applicationVersion: version),
     );
   }
 }

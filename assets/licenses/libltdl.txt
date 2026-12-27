@@ -1,0 +1,9 @@
+GNU Libltdl 2.4.7 (https://www.gnu.org/software/libtool/), used for tethered
+shooting on Android. Built by scripts/build_android_libs.sh from the
+unmodified upstream release.
+
+Copyright (C) 1998-2000, 2004-2008, 2011-2019, 2021-2022 Free Software
+Foundation, Inc.
+
+Licensed under the GNU Lesser General Public License, version 2 or later;
+the text of version 2.1 is below.
