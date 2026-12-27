@@ -32,6 +32,9 @@ class MultiPassPreview extends ConsumerStatefulWidget {
   final int idleMaxEdge;
   final int draggingMaxEdge;
 
+  /// Shown until the first frame.
+  final Widget placeholder;
+
   const MultiPassPreview({
     super.key,
     required this.shaders,
@@ -40,6 +43,9 @@ class MultiPassPreview extends ConsumerStatefulWidget {
     this.purpose = DocPurpose.viewport,
     this.idleMaxEdge = 2400,
     this.draggingMaxEdge = 800,
+    this.placeholder = const Center(
+      child: SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+    ),
   });
 
   @override
@@ -240,15 +246,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       if (prev == true && next == false) _runRender();
     });
 
-    if (_rendered == null) {
-      return const Center(
-        child: SizedBox(
-          width: 24,
-          height: 24,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-      );
-    }
+    if (_rendered == null) return widget.placeholder;
     return SizedBox.expand(
       child: RawImage(image: _rendered, fit: BoxFit.fill),
     );

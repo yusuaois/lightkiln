@@ -189,6 +189,19 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     );
   }
 
+  /// Lays [child] out at [size] and shows it through [matrix].
+  Widget _transformed(Matrix4 matrix, {required Size size, required Widget child}) => Transform(
+    transform: matrix,
+    child: OverflowBox(
+      minWidth: size.width,
+      maxWidth: size.width,
+      minHeight: size.height,
+      maxHeight: size.height,
+      alignment: Alignment.topLeft,
+      child: child,
+    ),
+  );
+
   Widget _buildCropEdit(
     DecodedImageState state,
     EditDocument params,
@@ -225,39 +238,37 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                 // The child is the unrotated image at display scale: child coordinates ÷ scale →
                 // pixels of the chain → oriented → display.
                 final scale = view.outputLengthToDisplay(1);
-                final childSize = chain.sizeOf(GeoSpace.perspectiveCorrected) * scale;
-                final matrix = view.outputToDisplayMatrix()
-                  ..multiply(
-                    chain.canvasMatrix(
-                      from: GeoSpace.perspectiveCorrected,
-                      to: GeoSpace.oriented,
-                    )!,
-                  )
-                  ..multiply(Matrix4.diagonal3Values(1 / scale, 1 / scale, 1));
+                final shrunk = Matrix4.diagonal3Values(1 / scale, 1 / scale, 1);
                 Widget imageContent = SizedBox.fromSize(
                   size: displaySize,
                   child: ClipRect(
-                    child: Transform(
-                      transform: matrix,
-                      child: OverflowBox(
-                        minWidth: childSize.width,
-                        maxWidth: childSize.width,
-                        minHeight: childSize.height,
-                        maxHeight: childSize.height,
-                        alignment: Alignment.topLeft,
-                        child: SizedBox(
-                          width: childSize.width,
-                          height: childSize.height,
-                          // Cropping renders the document without the crop group but with lens and
-                          // perspective. The matrix above applies orientation, straighten and flip,
-                          // and CropOverlay draws the frame.
-                          child: MultiPassPreview(
-                            shaders: shaders,
-                            sourceImage: state.uiImage,
-                            document: params,
-                            purpose: DocPurpose.cropEditor,
-                            idleMaxEdge: 2400,
-                            draggingMaxEdge: 800,
+                    child: _transformed(
+                      view.outputToDisplayMatrix()
+                        ..multiply(chain.canvasMatrix(from: GeoSpace.perspectiveCorrected, to: GeoSpace.oriented)!)
+                        ..multiply(shrunk),
+                      size: chain.sizeOf(GeoSpace.perspectiveCorrected) * scale,
+                      // Cropping renders the document without the crop group but with lens and
+                      // perspective. The matrix above applies orientation, straighten and flip,
+                      // and CropOverlay draws the frame.
+                      child: MultiPassPreview(
+                        shaders: shaders,
+                        sourceImage: state.uiImage,
+                        document: params,
+                        purpose: DocPurpose.cropEditor,
+                        idleMaxEdge: 2400,
+                        draggingMaxEdge: 800,
+                        // The picture of the main preview, at its place in the uncropped image.
+                        placeholder: _transformed(
+                          Matrix4.inverted(
+                            params.chain.canvasMatrix(from: GeoSpace.perspectiveCorrected, to: GeoSpace.output)!
+                              ..multiply(shrunk),
+                          ),
+                          size: params.chain.sizeOf(GeoSpace.output),
+                          child: Consumer(
+                            builder: (_, ref, _) => RawImage(
+                              image: ref.watch(viewportRenderProvider.select((s) => s.base)),
+                              fit: BoxFit.fill,
+                            ),
                           ),
                         ),
                       ),
