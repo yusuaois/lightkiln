@@ -329,7 +329,7 @@ void main() {
     });
   }
 
-  testWidgets('import a damaged XMP: the log says why it failed', (tester) async {
+  testWidgets('import a damaged XMP: the message says once that it failed and why, and so does the log', (tester) async {
     final file = File(p.join(p.dirname(a), 'cut.xmp'))..writeAsStringSync('<html');
     await show(
       tester,
@@ -344,6 +344,9 @@ void main() {
       await wait(tester, () => find.byType(SnackBar).evaluate().isNotEmpty);
     });
     expect(lines, contains(startsWith('[Presets] cannot import "cut.xmp", 5 B, starts with 3C 68 74 6D 6C: FormatException: ')));
+    final message = tester.widget<Text>(find.descendant(of: find.byType(SnackBar), matching: find.byType(Text))).data!;
+    expect(message, startsWith('XMP 导入失败：'));
+    expect(message.substring('XMP 导入失败：'.length), allOf(isNotEmpty, isNot(contains('导入失败')), isNot(contains('Exception'))));
   });
 
   testWidgets('auto lens correction tapped while the document is already the next photo and the picture still the previous one: writes to neither', (tester) async {

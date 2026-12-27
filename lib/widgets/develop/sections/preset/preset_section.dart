@@ -578,8 +578,7 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
     );
   } catch (e, st) {
     debugPrint('[Presets] cannot import ${logName(path)}, ${brokenFile(path)}: ${describeError(e, st)}');
-    messenger.showSnackBar(
-      SnackBar(content: Text(tr('xmpImportFailed', args: [e.toString()]))),
-    );
+    final reason = e is FormatException ? e.message : '$e';
+    messenger.showSnackBar(SnackBar(content: Text(tr('xmpImportFailed', args: [reason]))));
   }
 }

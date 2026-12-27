@@ -58,7 +58,7 @@ class XmpImport {
     try {
       doc = XmlDocument.parse(cleaned);
     } on XmlException catch (e) {
-      throw FormatException(tr('xmpImportFailed', args: [e.message]));
+      throw FormatException(e.message);
     }
     final values = _extractCrsValues(doc);
     final curveHit = _parseCurves(doc, base);
