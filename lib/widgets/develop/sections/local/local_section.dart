@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/constants/math_constants.dart';
@@ -19,11 +22,38 @@ import 'local_view.dart';
 /// 局部调整面板（5c，文档 v2）：局部调整列表；选中项的蒙版（数量、反相、组件列表：加 / 减 / 交）
 /// 和局部参数。名字为空的项（迁移生成的、新建的）按预设 / 第一个组件类型显示翻译后的默认名
 /// （§3.5.11 决定 3，`display_names.dart`）
-class LocalPanel extends ConsumerWidget {
+class LocalPanel extends ConsumerStatefulWidget {
   const LocalPanel({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LocalPanel> createState() => _LocalPanelState();
+}
+
+class _LocalPanelState extends ConsumerState<LocalPanel> {
+  final _lastRow = GlobalKey(), _mask = GlobalKey();
+
+  /// 新加的一项排在最后：它那一行到蒙版组件没有都看得见时，滚到那一行在面板顶上。面板放不下这一段、
+  /// 又开着取样时，先让最下面「取样」那一行看得见
+  void _showAdded(NodeId? id) {
+    if (id == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final row = _lastRow.currentContext, mask = _mask.currentContext?.findRenderObject();
+      if (row == null || mask == null) return;
+      final box = row.findRenderObject()!, viewport = RenderAbstractViewport.of(box);
+      final position = Scrollable.of(row).position;
+      final top = viewport.getOffsetToReveal(box, 0).offset, bottom = viewport.getOffsetToReveal(mask, 1).offset;
+      if (bottom <= position.pixels && position.pixels <= top) return;
+      position.moveTo(
+        ref.read(componentSampleProvider) == null ? top : math.max(top, bottom),
+        duration: MediaQuery.disableAnimationsOf(context) ? null : const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+        clamp: true,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final items = watchLocalItems(ref);
     final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
     final selectedId = ref.watch(selectedLocalIdProvider);
@@ -35,7 +65,7 @@ class LocalPanel extends ConsumerWidget {
         children: [
           const SectionLabel(title: SectionTags.local),
           const SizedBox(height: 6),
-          if (!readOnly) _AddButtons(ref: ref),
+          if (!readOnly) _AddButtons(ref: ref, onAdded: _showAdded),
           if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -48,6 +78,7 @@ class LocalPanel extends ConsumerWidget {
             ),
           for (final item in items)
             LocalRow(
+              key: item == items.last ? _lastRow : null,
               index: item.index,
               isSelected: item.id == selectedId,
               readOnly: readOnly,
@@ -56,7 +87,7 @@ class LocalPanel extends ConsumerWidget {
             const SizedBox(height: 6),
             const Divider(height: 1, color: AppColors.hairline),
             const MaskOverlayToggle(),
-            LocalMaskControls(local: selected, readOnly: readOnly),
+            LocalMaskControls(key: _mask, local: selected, readOnly: readOnly),
             const Divider(height: 1, color: AppColors.hairline),
             if (selected.effect is HistoryRestoreEffect)
               HistoryRestoreControls(id: selected.id, readOnly: readOnly)
@@ -80,16 +111,17 @@ class LocalPanel extends ConsumerWidget {
 
 class _AddButtons extends StatelessWidget {
   final WidgetRef ref;
-  const _AddButtons({required this.ref});
+  final ValueChanged<NodeId?> onAdded;
+  const _AddButtons({required this.ref, required this.onAdded});
 
-  Widget _button(String label, VoidCallback onPressed) => Expanded(
+  Widget _button(String label, NodeId? Function() add) => Expanded(
     child: OutlinedButton(
       style: OutlinedButton.styleFrom(
         visualDensity: VisualDensity.compact,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 6),
       ),
-      onPressed: onPressed,
+      onPressed: () => onAdded(add()),
       child: SegmentLabel(label),
     ),
   );
