@@ -23,6 +23,8 @@ import 'package:lightkiln/services/image/raw_full_decode.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/services/sr/sr_service.dart';
 
+import 'helpers/log_lines.dart';
+
 const _w = 8, _h = 4;
 
 /// An opaque gray image.
@@ -126,6 +128,48 @@ void main() {
     await done.future;
     job.progress.removeListener(check);
   }
+
+  group('log', () {
+    /// Lines of [merge] without memory and times, which change.
+    Future<List<String>> lines(HdrMergeJob merge) async {
+      final all = await logLines(() => merge.run().then<void>((_) {}, onError: (_) {}));
+      return [
+        for (final line in all)
+          if (line.startsWith('[HDR]'))
+            line
+                .replaceAll(RegExp(r', \d+ MB used(, \d+ MB free)?'), '')
+                .replaceAll(RegExp(r'\d+ ms'), '0 ms')
+                .replaceAll(RegExp(r'\d+\.\d s'), '0 s'),
+      ];
+    }
+
+    test('names the photos and the result', () async {
+      expect(await lines(job(['a.jpg', 'b c.jpg'])), [
+        '[HDR] merge started: "a.jpg", "b c.jpg"',
+        '[HDR] merge done in 0 s (check 0 ms, decode 0 ms, merge 0 ms, save 0 ms), "a_HDR.jpg", 8x4',
+      ]);
+    });
+
+    test('a failure has the step and the cause', () async {
+      expect(
+        (await lines(job(['a.jpg', 'b.jpg'], entry: _reportsError))).last,
+        '[HDR] merge failed in merge, 30% after 0 s (check 0 ms, decode 0 ms, merge 0 ms): Exception: fusion broke',
+      );
+      decoder.fails['b.jpg'] = const FormatException('cut off');
+      expect(
+        (await lines(job(['a.jpg', 'b.jpg']))).last,
+        allOf(startsWith('[HDR] merge failed in decode, 15% after 0 s'), endsWith('b.jpg: FormatException: cut off')),
+      );
+    });
+
+    test('a merge that is canceled at a question says so', () async {
+      final merge = job(['a.jpg', 'b.jpg'], entry: _asks);
+      merge.progress.addListener(() {
+        if (merge.progress.value.asks) merge.cancel();
+      });
+      expect((await lines(merge)).last, startsWith('[HDR] merge cancelled in waiting for an answer, 50% after 0 s'));
+    });
+  });
 
   group('before the start', () {
     test('different sizes: nothing is decoded', () async {

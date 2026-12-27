@@ -1228,8 +1228,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   Future<T?> _runMerge<T>(MergeJob<T> job) async {
     try {
       return await runHdrMerge(context, job);
-    } catch (e, st) {
-      debugPrint('[HDR] Merge failed: $e\n$st');
+    } catch (e) {
       _snack(mergeErrorText(e) ?? tr('hdrMergeFailed'));
       return null;
     }

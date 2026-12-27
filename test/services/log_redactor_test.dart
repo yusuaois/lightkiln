@@ -169,8 +169,13 @@ void main() {
         '[Sidecar] $path: unknown entries kept verbatim [locals.0.new]': 'locals.0.new',
         '[Sidecar] $path: recorded source 6000x4000 does not match 7008x4672, read-only': '7008x4672',
         '[Sidecar] not writing $path: SidecarLoadFailed': 'SidecarLoadFailed',
-        '[HDR] Saved $path': 'Saved',
-        '[RawMerge] Saved $path': 'Saved',
+        '[HDR] merge started: $name, $name x, 812 MB used': 'merge started: ',
+        '[HDR] merge done in 3.1 s (check 5 ms, decode 1000 ms, merge 2000 ms, save 80 ms), $name, 6000x4000':
+            'done in 3.1 s (check 5 ms, decode 1000 ms, merge 2000 ms, save 80 ms)',
+        '[HDR] merge failed in decode, 15% after 1.0 s (decode 1000 ms), 812 MB used: HDR merge: failed to decode $path: boom':
+            'failed in decode, 15% after 1.0 s (decode 1000 ms), 812 MB used: HDR merge: failed to decode',
+        '[RawMerge] $name: Nikon Z 6_2, mosaic, 6064x4040, 0.0333 s, ISO 100, f/5.6':
+            'Nikon Z 6_2, mosaic, 6064x4040, 0.0333 s, ISO 100, f/5.6',
         '[SourceProbe] $path: ${os(path)}': 'errno = 2',
         '[AI] skip JPG in rawPriority mode: $path': 'rawPriority',
         '[Export] $name started: jpeg 95, watermark, exposure 0.50, lutNameA, curves, 812 MB used, 3105 MB free':

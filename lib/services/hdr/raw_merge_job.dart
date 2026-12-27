@@ -15,6 +15,8 @@ import '../../native/raw_merge.dart';
 import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../persistence/new_file.dart';
 import '../../utils/system_memory.dart';
+import '../debug/file_facts.dart';
+import '../debug/task_log.dart';
 import '../image/raw_full_decode.dart';
 import '../sr/sr_service.dart';
 import 'gray_level.dart';
@@ -89,6 +91,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     asks: false,
   ));
 
+  late final _log = TaskLog('[RawMerge] merge', [...paths.map(logName), 'deghosting ${deghost.name}'].join(', '));
   bool _cancelled = false;
   RawMergeCancel? _cancel;
   Completer<bool>? _answer;
@@ -259,11 +262,15 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     final stamp = '$kTempPrefix$pid-${DateTime.now().microsecondsSinceEpoch}-';
     _running.add(stamp);
     try {
-      return await _run(frames, cancel, stamp);
-    } on RawDecodeCancelled {
-      return null;
-    } catch (_) {
-      if (_cancelled) return null;
+      final output = await _run(frames, cancel, stamp);
+      output == null ? _log.cancelled() : _log.done();
+      return output;
+    } catch (e, stack) {
+      if (_cancelled || e is RawDecodeCancelled) {
+        _log.cancelled();
+        return null;
+      }
+      _log.failed(e, stack);
       rethrow;
     } finally {
       for (final frame in frames) {
@@ -277,7 +284,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
 
   Future<RawMergeOutput?> _run(List<RawMergeFrame> frames, RawMergeCancel cancel, String stamp) async {
     final n = paths.length;
-    debugPrint('[RawMerge] Merging $n photos');
+    _log.stage('check');
 
     // Checks that need no decoding: unsupported or different photos, too little memory or disk
     // space, no place for the result.
@@ -285,6 +292,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     for (final path in paths) {
       infos.add(await _guard(path, () => _native.probe(path)));
       if (_cancelled) return null;
+      debugPrint('[RawMerge] ${logName(path)}: ${infos.last}');
       if (!infos.last.matches(infos.first)) throw const RawMergeMismatchException();
     }
     final width = infos.first.width, height = infos.first.height;
@@ -324,7 +332,6 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
       );
       frames.add(frame);
       if (_cancelled) return null;
-      debugPrint('[RawMerge] Decoded ${i + 1}/$n: ${frame.info.width}x${frame.info.height}');
     }
 
     _report(kProgressDecodeEnd, 'hdrAlignConverting');
@@ -389,8 +396,10 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
       // By now the claimed name is a finished file or was deleted.
       await _dropNote(note, held);
     }
-    debugPrint('[RawMerge] Saved ${file.path}');
     _report(1, 'hdrMergeComplete', cancellable: false);
+    _log.detail =
+        '${logName(file.path)}, ${(result!.movedShare * 100).round()}% moved'
+        '${result!.deghostDropped ? ', deghosting left out' : ''}';
     return (file: file, result: result!);
   }
 
@@ -450,6 +459,8 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
     return answer.future;
   }
 
-  void _report(double value, String key, {List<String>? args, bool cancellable = true, bool asks = false}) =>
-      progress.value = (value: value, text: tr(key, args: args), cancellable: cancellable, asks: asks);
+  void _report(double value, String key, {List<String>? args, bool cancellable = true, bool asks = false}) {
+    logMergeProgress(_log, value, key);
+    progress.value = (value: value, text: tr(key, args: args), cancellable: cancellable, asks: asks);
+  }
 }

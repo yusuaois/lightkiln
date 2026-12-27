@@ -11,6 +11,8 @@ import '../../core/constants/raw_formats.dart';
 import '../../native/raw_merge.dart' show RawMergeKind, RawMergeUnsupportedException;
 import '../../utils/system_memory.dart';
 import '../debug/debug_log_service.dart';
+import '../debug/file_facts.dart';
+import '../debug/task_log.dart';
 import '../image/image_loader.dart';
 import '../image/raw_full_decode.dart';
 import '../image/source_probe.dart';
@@ -83,6 +85,17 @@ abstract interface class MergeJob<T> {
   bool cancel();
 }
 
+/// Tells [log] how far a merge is. [key] is the text shown.
+void logMergeProgress(TaskLog log, double value, String key) => log
+  ..stage(switch (key) {
+    'hdrMergeDecoding' => 'decode',
+    'hdrAlignConverting' => 'align',
+    'hdrMergeFusing' => 'merge',
+    'hdrMergeSaving' || 'hdrMergeComplete' => 'save',
+    _ => 'waiting for an answer',
+  })
+  ..detail = '${(value * 100).round()}%';
+
 /// An HDR merge: checks size and memory, decodes photo by photo, aligns and fuses in an isolate,
 /// and saves next to the first photo.
 ///
@@ -114,6 +127,7 @@ class HdrMergeJob implements MergeJob<File> {
     asks: false,
   ));
 
+  late final _log = TaskLog('[HDR] merge', paths.map(logName).join(', '));
   bool _cancelled = false;
   void Function()? _cancelDecode;
   void Function()? _goOn;
@@ -162,15 +176,21 @@ class HdrMergeJob implements MergeJob<File> {
   @override
   Future<File?> run() async {
     try {
-      return await _run();
-    } catch (_) {
-      if (_cancelled) return null;
+      final file = await _run();
+      file == null ? _log.cancelled() : _log.done();
+      return file;
+    } catch (e, stack) {
+      if (_cancelled) {
+        _log.cancelled();
+        return null;
+      }
+      _log.failed(e, stack);
       rethrow;
     }
   }
 
   Future<File?> _run() async {
-    debugPrint('[HDR] Merging ${paths.length} images');
+    _log.stage('check');
     // Checks that need no decoding: do not start with different sizes or too little memory.
     ({int width, int height})? size;
     for (final path in paths) {
@@ -200,7 +220,6 @@ class HdrMergeJob implements MergeJob<File> {
         _cancelDecode = null;
       }
       if (_cancelled) return null;
-      debugPrint('[HDR] Decoded ${i + 1}/${paths.length}: ${image.width}x${image.height}');
       final known = size != null;
       size = _sameSize(size, image.width, image.height);
       if (!known) _ensureMemory(image.width * image.height);
@@ -217,8 +236,8 @@ class HdrMergeJob implements MergeJob<File> {
       width: fused.width,
       height: fused.height,
     );
-    debugPrint('[HDR] Saved ${file.path}');
     _report(1, 'hdrMergeComplete', cancellable: false);
+    _log.detail = '${logName(file.path)}, ${fused.width}x${fused.height}';
     return file;
   }
 
@@ -303,7 +322,6 @@ class HdrMergeJob implements MergeJob<File> {
     try {
       message = await replied.future;
     } on TimeoutException {
-      debugPrint('[HDR] Timed out');
       worker.kill(priority: Isolate.immediate);
       rethrow;
     } finally {
@@ -313,8 +331,10 @@ class HdrMergeJob implements MergeJob<File> {
     throw Exception(message is List ? '${message.first}' : message ?? 'the worker exited without a result');
   }
 
-  void _report(double value, String key, {List<String>? args, bool cancellable = true, bool asks = false}) =>
-      progress.value = (value: value, text: tr(key, args: args), cancellable: cancellable, asks: asks);
+  void _report(double value, String key, {List<String>? args, bool cancellable = true, bool asks = false}) {
+    logMergeProgress(_log, value, key);
+    progress.value = (value: value, text: tr(key, args: args), cancellable: cancellable, asks: asks);
+  }
 
   /// Decodes [path]. RAW files as in exports (AHD, 8-bit sRGB), within the process-wide decode
   /// slot.

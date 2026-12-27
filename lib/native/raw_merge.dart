@@ -86,6 +86,11 @@ class RawMergeInfo {
       pattern == other.pattern &&
       make == other.make &&
       model == other.model;
+
+  @override
+  String toString() =>
+      '$make $model, ${kind.name}, ${width}x$height, ${shutter.toStringAsPrecision(3)} s, ISO ${iso.round()}, '
+      'f/${aperture.toStringAsFixed(1)}';
 }
 
 /// Error of the native merge. [code] is a `kRawErrMerge*`, a `kRawErr*` or a LibRaw code.

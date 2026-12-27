@@ -15,6 +15,7 @@ import 'package:lightkiln/services/hdr/raw_merge_job.dart';
 import 'package:lightkiln/services/sr/sr_service.dart';
 
 import 'helpers/fake_raw_merge.dart';
+import 'helpers/log_lines.dart';
 
 const _w = kFakeRawWidth, _h = kFakeRawHeight;
 
@@ -138,6 +139,33 @@ void main() {
     expect(j.progress.value.value, 1);
     expect(j.progress.value.cancellable, isFalse);
     expect(j.cancel(), isFalse);
+  });
+
+  test('the log has every photo, the steps and the result', () async {
+    native.infos['a.dng'] = FakeRawMergeNative.info(iso: 100, shutter: 1 / 30, aperture: 5.6);
+    final lines = await logLines(() => job(['a.dng', 'b.dng']).run());
+    expect(
+      [
+        for (final line in lines)
+          line
+              .replaceAll(RegExp(r', \d+ MB used(, \d+ MB free)?'), '')
+              .replaceAll(RegExp(r'\d+ ms'), '0 ms')
+              .replaceAll(RegExp(r'\d+\.\d s \('), '0 s ('),
+      ],
+      [
+        '[RawMerge] merge started: "a.dng", "b.dng", deghosting medium',
+        '[RawMerge] "a.dng": Lightkiln X, mosaic, 6000x4000, 0.0333 s, ISO 100, f/5.6',
+        startsWith('[RawMerge] "b.dng": '),
+        startsWith('[RawMerge] Reference'),
+        startsWith('[RawMerge] 1 -> reference'),
+        matches(
+          RegExp(
+            r'^\[RawMerge\] merge done in 0 s \(check 0 ms, decode 0 ms, align 0 ms, merge 0 ms, save 0 ms\), '
+            r'"a_HDR\.dng", \d+% moved$',
+          ),
+        ),
+      ],
+    );
   });
 
   test('a name in use moves on to the next one; an edit file of that name next to it counts as in use too', () async {
