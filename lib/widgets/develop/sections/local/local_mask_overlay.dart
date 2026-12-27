@@ -915,14 +915,16 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final readOnly = ref.watch(documentProvider.select((s) => s.readOnly));
     if (doc == null) return const SizedBox.shrink();
     final chain = doc.chain;
-    final locals = doc.locals;
+    final presetMode = widget.presetPlacement != null;
+    // Preset brushes have no gradient handles: none are drawn, and none can be grabbed when the
+    // overlay is no canvas, on a photo that cannot be edited.
+    final locals = presetMode ? const <LocalAdjustment>[] : doc.locals;
     final selectedId = ref.watch(selectedLocalIdProvider);
     final selected = selectedId == null ? null : doc.localById(selectedId);
     final brush = ref.watch(brushSettingsProvider);
     final zoomScale = ref.watch(zoomScaleProvider);
     // The minus sign of the cursor follows Alt ([_erases]).
     ref.watch(altHeldProvider);
-    final presetMode = widget.presetPlacement != null;
     final maskVisible = ref.watch(maskOverlayVisibleProvider);
     // The placement depends on the selected component and, for a new history restore, on the
     // source. The prepared session must follow.

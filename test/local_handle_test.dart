@@ -1,6 +1,7 @@
 // Gradient handles: the hit radius is fixed on screen (22 logical pixels for a finger, 10 for mouse
 // and pen), whatever the zoom. During a drag the handle is drawn at the pointer without waiting for
-// the document, which is throttled to 33 ms.
+// the document, which is throttled to 33 ms. Preset brushes (dodge, burn, sponge, history restore)
+// show no handles and cannot grab them, also on a photo that cannot be edited.
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -31,7 +32,7 @@ const _start = Vec2(200, 200), _end = Vec2(600, 200);
 /// panned to keep it centered when zooming.
 const _center = Offset(200, 150);
 
-Widget _host(ProviderContainer c, TransformationController tc) => UncontrolledProviderScope(
+Widget _host(ProviderContainer c, TransformationController tc, LocalMaskOverlay overlay) => UncontrolledProviderScope(
   container: c,
   child: MaterialApp(
     home: Scaffold(
@@ -45,7 +46,7 @@ Widget _host(ProviderContainer c, TransformationController tc) => UncontrolledPr
             maxScale: 8,
             panEnabled: false,
             scaleEnabled: false,
-            child: const LocalMaskOverlay(imageDisplaySize: _size),
+            child: overlay,
           ),
         ),
       ),
@@ -78,7 +79,12 @@ void main() {
     });
   });
 
-  Future<void> open(WidgetTester tester, double zoom) async {
+  Future<void> open(
+    WidgetTester tester,
+    double zoom, {
+    LocalMaskOverlay overlay = const LocalMaskOverlay(imageDisplaySize: _size),
+    SourceInfo source = _grid,
+  }) async {
     await tester.runAsync(() async {
       final path = p.join(dir.path, 'a.jpg');
       File(path).writeAsBytesSync([0, 1, 2, 3]);
@@ -86,7 +92,7 @@ void main() {
     });
     c.read(documentProvider.notifier).applyLoaded(
       EditDocument(
-        source: _grid,
+        source: source,
         locals: [
           LocalAdjustment(
             id: _localId,
@@ -105,7 +111,7 @@ void main() {
       Matrix4.diagonal3Values(zoom, zoom, 1)..setTranslationRaw(_center.dx - 100 * zoom, _center.dy - 100 * zoom, 0),
     );
     addTearDown(tc.dispose);
-    await tester.pumpWidget(_host(c, tc));
+    await tester.pumpWidget(_host(c, tc, overlay));
     await tester.pump();
   }
 
@@ -224,6 +230,40 @@ void main() {
       await dragAcross(tester);
       expect(c.read(selectedLocalIdProvider), _localId);
     });
+  });
+
+  testWidgets('a preset brush shows no handles', (tester) async {
+    await open(tester, 1.0);
+    expect(painter(tester).locals, hasLength(1));
+    await open(tester, 1.0, overlay: LocalMaskOverlay(imageDisplaySize: _size, presetPlacement: (_) => null));
+    expect(painter(tester).locals, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('a preset brush grabs no handle on a photo that cannot be edited', (tester) async {
+    // Edits made for another size of the photo are read-only, and the overlay is no canvas then.
+    await open(
+      tester,
+      1.0,
+      overlay: LocalMaskOverlay(imageDisplaySize: _size, presetPlacement: (_) => null),
+      source: const SourceInfo(804, 600),
+    );
+    expect(c.read(documentProvider).readOnly, isTrue);
+    c.read(selectedLocalIdProvider.notifier).set(null);
+    await tester.pump();
+
+    final g = await tester.startGesture(viewOrigin(tester) + _center, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    await g.moveBy(const Offset(0, 10));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(c.read(isUserDraggingSliderProvider), isFalse);
+    await g.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.read(selectedLocalIdProvider), isNull);
+    expect(c.read(selectedComponentIdProvider), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 400));
   });
 
   for (final zoom in const [1.0, 8.0]) {
