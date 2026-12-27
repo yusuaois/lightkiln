@@ -39,9 +39,9 @@ void main() {
     expect(
       [for (final e in await recentExits()) e.toLine()],
       [
-        '[2026-03-03 09:00:00] [Exit] reason 99',
-        '[2026-03-04 09:00:00] [Exit] native crash: crash',
-        '[2026-03-05 09:00:00] [Exit] low memory',
+        '[2026-03-03 09:00:00.000] [Exit] reason 99',
+        '[2026-03-04 09:00:00.000] [Exit] native crash: crash',
+        '[2026-03-05 09:00:00.000] [Exit] low memory',
       ],
     );
   });
@@ -56,7 +56,7 @@ void main() {
       exit(now.subtract(const Duration(days: 9)), 4, '/data/user/0/zhang/a.arw'),
     ];
     final lines = (await collectFeedbackLog()).split('\n');
-    expect(lines.map((l) => l.substring(22)), [
+    expect(lines.map((l) => l.substring(26)), [
       '[Exit] crash: <file 1>.arw',
       '[Test] this time',
       '[Exit] not responding',

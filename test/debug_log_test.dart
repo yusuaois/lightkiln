@@ -57,7 +57,7 @@ void main() {
 
   List<String> messages(DebugLogService service) => [for (final e in service.entries) e.message];
 
-  /// Lines now in the file, without their timestamps.
+  /// First lines of the entries now in the file, without their timestamps.
   List<String> written() => [
     if (log.existsSync())
       for (final l in log.readAsLinesSync()) l.substring(l.indexOf('] ') + 2),
@@ -175,7 +175,8 @@ void main() {
     final service = await start();
     expect(service.length, DebugLogService.maxEntries);
     for (final (i, e) in service.entries.indexed) {
-      expect(e.toLine(), line(count - DebugLogService.maxEntries + i));
+      expect('[2026-03-04 05:06:07] ${e.message}', line(count - DebugLogService.maxEntries + i));
+      expect(e.time, DateTime(2026, 3, 4, 5, 6, 7));
     }
     final kept = log.readAsLinesSync();
     expect(log.lengthSync(), inInclusiveRange((1 << 20) - 200, 1 << 20));
@@ -227,6 +228,40 @@ void main() {
     await background(service, 'worker');
     await service.syncNewEntriesFromDisk();
     expect(messages(service), ['[Error] first line\nsecond line\r\n[2026] third line', 'half a \uD800 surrogate', 'after', 'worker']);
+  });
+
+  test('after a restart an entry still has all its lines, whichever isolate wrote it', () async {
+    const error = '[Export] failed: disk full\n#0      write (package:lightkiln/a.dart:1)\n\n#1      main (package:lightkiln/b.dart:2)';
+    final before = await start();
+    before.add('$error\n');
+    await background(before, '[RawBridge] $error\n');
+    before.add('[Export] next');
+    await before.syncNewEntriesFromDisk();
+    final expected = [error, '[RawBridge] $error', '[Export] next'];
+    expect(messages(before), expected);
+
+    final after = await start();
+    expect(messages(after), expected);
+    expect(after.entries.map((e) => e.level), ['error', 'error', 'info']);
+  });
+
+  test('entries from the background stand where they belong by time, not at the end', () async {
+    final service = await start();
+    for (var i = 0; i < 3; i++) {
+      service.add('main $i');
+      await background(service, 'background $i');
+    }
+    service.add('main 3');
+    await service.syncNewEntriesFromDisk();
+    expect(messages(service), ['main 0', 'background 0', 'main 1', 'background 1', 'main 2', 'background 2', 'main 3']);
+  });
+
+  test('the time has milliseconds, and older entries without them are still read', () async {
+    log.writeAsStringSync('[2026-03-04 05:06:07] old\n[2026-03-04 05:06:07.089] new\n');
+    final service = await start();
+    expect([for (final e in service.entries) e.time], [DateTime(2026, 3, 4, 5, 6, 7), DateTime(2026, 3, 4, 5, 6, 7, 89)]);
+    expect(messages(service), ['old', 'new']);
+    expect(service.entries.last.toLine(), '[2026-03-04 05:06:07.089] new');
   });
 
   test('a line the background has half written is read once it is complete, without splitting Chinese characters', () async {

@@ -22,14 +22,11 @@ class LogEntry {
 
   LogEntry(this.time, this.message, {this.tag, this.level = 'info'});
 
+  /// `[YYYY-MM-DD HH:MM:SS.mmm] message`. The other lines of a longer message follow without a time.
   String toLine() {
-    final y = time.year.toString().padLeft(4, '0');
-    final mo = time.month.toString().padLeft(2, '0');
-    final d = time.day.toString().padLeft(2, '0');
-    final h = time.hour.toString().padLeft(2, '0');
-    final m = time.minute.toString().padLeft(2, '0');
-    final s = time.second.toString().padLeft(2, '0');
-    return '[$y-$mo-$d $h:$m:$s] $message';
+    String pad(int v, [int width = 2]) => '$v'.padLeft(width, '0');
+    return '[${pad(time.year, 4)}-${pad(time.month)}-${pad(time.day)} '
+        '${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}.${pad(time.millisecond, 3)}] $message';
   }
 }
 
@@ -47,9 +44,10 @@ class DebugLogService {
   static const _tailBytes = 1 << 20;
   static const _shrinkAbove = 4 << 20;
 
-  /// [YYYY-MM-DD HH:MM:SS] message
-  static final _linePatternNew = RegExp(
-    r'^\[(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})\] (.*)$',
+  /// The time at the start of an entry. Older logs have no milliseconds.
+  static final _start = RegExp(
+    r'^\[(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{3}))?\](?: |$)',
+    multiLine: true,
   );
 
   final List<LogEntry> _entries = [];
@@ -81,9 +79,8 @@ class DebugLogService {
   /// How far the log file was read. Only the reader advances it.
   int _lastSyncedOffset = 0;
 
-  /// Lines written by the main isolate and not read back yet, by their first line. They are already
-  /// in memory and skipped when read.
-  final _ownLines = ListQueue<String>();
+  /// Entries written by the main isolate and not read back yet, as in the file and in memory.
+  final _own = ListQueue<(String, LogEntry)>();
   bool _syncing = false;
 
   /// Number of calls of [clear]. A read that started before one is discarded.
@@ -134,23 +131,15 @@ class DebugLogService {
     logCount.dispose();
   }
 
-  /// Parses a line that starts with [YYYY-MM-DD HH:MM:SS] or, in older files, [HH:MM:SS].
-  LogEntry? _parseLine(String line) {
-    var match = _linePatternNew.firstMatch(line);
-    if (match != null) {
-      final time = DateTime(
-        int.parse(match.group(1)!),
-        int.parse(match.group(2)!),
-        int.parse(match.group(3)!),
-        int.parse(match.group(4)!),
-        int.parse(match.group(5)!),
-        int.parse(match.group(6)!),
-      );
-      final msg = match.group(7)!;
-      final (tag, level) = parseTagAndLevel(msg);
-      return LogEntry(time, msg, tag: tag, level: level);
-    }
-    return null;
+  /// Parses an entry of [_decodeEntries].
+  static LogEntry _parse(String entry) {
+    final match = _start.matchAsPrefix(entry)!;
+    final [year, month, day, hour, minute, second, millisecond] = [
+      for (var i = 1; i <= 7; i++) int.parse(match[i] ?? '0'),
+    ];
+    final message = entry.substring(match.end);
+    final (tag, level) = parseTagAndLevel(message);
+    return LogEntry(DateTime(year, month, day, hour, minute, second, millisecond), message, tag: tag, level: level);
   }
 
   /// Redirects debugPrint in another isolate. Call it first in an `Isolate.run()` callback.
@@ -167,19 +156,8 @@ class DebugLogService {
     final file = File(logFilePath);
 
     debugPrint = (String? message, {int? wrapWidth}) {
-      final msg = message ?? '';
-      final now = DateTime.now();
-      final y = now.year.toString().padLeft(4, '0');
-      final mo = now.month.toString().padLeft(2, '0');
-      final d = now.day.toString().padLeft(2, '0');
-      final h = now.hour.toString().padLeft(2, '0');
-      final m = now.minute.toString().padLeft(2, '0');
-      final s = now.second.toString().padLeft(2, '0');
       try {
-        file.writeAsStringSync(
-          '[$y-$mo-$d $h:$m:$s] $msg\n',
-          mode: FileMode.append,
-        );
+        file.writeAsStringSync('${LogEntry(DateTime.now(), message ?? '').toLine()}\n', mode: FileMode.append);
       } catch (_) {}
     };
   }
@@ -212,7 +190,7 @@ class DebugLogService {
     // When starting in the middle, the first line is probably incomplete.
     if (start > 0) tail = Uint8List.sublistView(tail, tail.indexOf(_newline) + 1);
     // Entries logged during the read come after these.
-    _entries.insertAll(0, [for (final line in _decodeLines(tail)) ?_parseLine(line)]);
+    _entries.insertAll(0, _decodeEntries(tail).map(_parse));
     if (_entries.length > maxEntries) _entries.removeRange(0, _entries.length - maxEntries);
     logCount.value = _entries.length;
     if (size > _shrinkAbove) await AtomicFile.writeBytes(file.path, tail);
@@ -231,11 +209,18 @@ class DebugLogService {
     }
   }
 
-  static List<String> _decodeLines(List<int> bytes) => utf8.decode(bytes, allowMalformed: true).split('\n');
+  /// Splits a part of the file into entries. Lines without a time belong to the entry before them,
+  /// such as a stack trace to its error; at the start of [bytes] they are dropped.
+  static List<String> _decodeEntries(List<int> bytes) {
+    final text = utf8.decode(bytes, allowMalformed: true);
+    final starts = [for (final match in _start.allMatches(text)) match.start, text.length];
+    return [for (var i = 0; i + 1 < starts.length; i++) text.substring(starts[i], starts[i + 1]).trimRight()];
+  }
 
   /// Adds an entry. While logging is off it stays in memory, so that a problem report has the log
   /// of this run.
   void add(String message) {
+    message = message.trimRight();
     final (tag, level) = parseTagAndLevel(message);
     final entry = LogEntry(DateTime.now(), message, tag: tag, level: level);
     _entries.add(entry);
@@ -244,26 +229,26 @@ class DebugLogService {
     }
     logCount.value = _entries.length;
 
-    if (enabled) _writeLine(entry.toLine());
+    if (enabled) _write(entry);
   }
 
-  /// Appends a line to the log file, synchronously.
-  void _writeLine(String line) {
+  /// Appends an entry to the log file, synchronously.
+  void _write(LogEntry entry) {
     final file = _logFile;
     if (file == null) return;
     try {
-      final data = utf8.encode('$line\n');
+      final data = utf8.encode('${entry.toLine()}\n');
       final out = _out ??= file.openSync(mode: FileMode.writeOnlyAppend);
       // Other isolates append to this file too, so always write at the current end.
       out.setPositionSync(out.lengthSync());
       out.writeFromSync(data);
-      // Remember the line as it will be read back: lone surrogates do not survive UTF-8.
-      _ownLines.add(_decodeLines(data).first);
+      // Remember the entry as it will be read back: lone surrogates do not survive UTF-8.
+      _own.addAll([for (final text in _decodeEntries(data)) (text, entry)]);
     } catch (_) {
       _closeOut();
     }
     // Nobody reads the file while the log page is closed. Do not let this grow.
-    if (_ownLines.length > maxEntries) syncNewEntriesFromDisk();
+    if (_own.length > maxEntries) syncNewEntriesFromDisk();
   }
 
   void _closeOut() {
@@ -273,20 +258,20 @@ class DebugLogService {
     _out = null;
   }
 
-  /// Reads lines that other isolates have added to the file. The log page calls it regularly.
+  /// Reads entries that other isolates have added to the file. The log page calls it regularly.
   Future<void> syncNewEntriesFromDisk() async {
     final file = _logFile;
     if (file == null || !enabled || _syncing) return;
     _syncing = true;
     final cleared = _cleared;
-    var own = _ownLines.length;
+    var own = _own.length;
     try {
       final size = await file.length();
       if (cleared != _cleared) return;
       if (size < _lastSyncedOffset) {
-        // The file was replaced or cleared, so lines written before cannot be read back.
+        // The file was replaced or cleared, so entries written before cannot be read back.
         _lastSyncedOffset = size;
-        _ownLines.clear();
+        _own.clear();
         own = 0;
       }
       if (size == _lastSyncedOffset) return;
@@ -297,19 +282,29 @@ class DebugLogService {
       final end = bytes.lastIndexOf(_newline) + 1;
       _lastSyncedOffset += end;
       final prevCount = _entries.length;
-      for (final line in _decodeLines(Uint8List.sublistView(bytes, 0, end))) {
-        if (_ownLines.isNotEmpty && line == _ownLines.first) {
-          _ownLines.removeFirst();
-          own--;
-        } else if (_parseLine(line) case final entry?) {
-          _entries.add(entry);
+      // Entries of other isolates go between those of the main isolate, as in the file.
+      final first = _own.isEmpty ? prevCount : max(0, _entries.indexOf(_own.first.$2));
+      final waiting = ListQueue.of(_entries.skip(first));
+      _entries.length = first;
+      for (final entry in _decodeEntries(Uint8List.sublistView(bytes, 0, end))) {
+        if (_own.isEmpty || entry != _own.first.$1) {
+          _entries.add(_parse(entry));
+          continue;
+        }
+        final written = _own.removeFirst().$2;
+        own--;
+        // Not there when the list was full and dropped it.
+        if (!waiting.contains(written)) continue;
+        while (!identical(_entries.lastOrNull, written)) {
+          _entries.add(waiting.removeFirst());
         }
       }
+      _entries.addAll(waiting);
 
-      // Everything written before the read is in this block. Stop waiting for lines without a
+      // Everything written before the read is in this block. Stop waiting for entries without a
       // match: they were mixed with an unfinished line of another isolate.
       for (; own > 0; own--) {
-        _ownLines.removeFirst();
+        _own.removeFirst();
       }
 
       if (_entries.length > maxEntries) _entries.removeRange(0, _entries.length - maxEntries);
@@ -323,7 +318,7 @@ class DebugLogService {
   Future<void> clear() async {
     _cleared++;
     _entries.clear();
-    _ownLines.clear();
+    _own.clear();
     _lastSyncedOffset = 0;
     logCount.value = 0;
     // Clear the file synchronously, so that no new line gets in between.

@@ -64,14 +64,14 @@ void main() {
     final log = FeedbackReport.redactLog([
       LogEntry(DateTime(2026, 3, 4, 5, 6, 7), r'[HDR] Saved C:\Users\Bob\a.jpg'),
     ], LogRedactor());
-    expect(log, '[2026-03-04 05:06:07] [HDR] Saved <file 1>.jpg');
+    expect(log, '[2026-03-04 05:06:07.000] [HDR] Saved <file 1>.jpg');
     expect(report(r'C:\Users\Bob\a.ARW 打不开').logFile(log), '${r'C:\Users\Bob\a.ARW 打不开'}\n\n$info\n\n$log\n');
   });
 
   test('an overlong line of the log is cut at a space, dropping the whole next word', () {
     String line(String message) =>
         FeedbackReport.redactLog([LogEntry(DateTime(2026), message)], LogRedactor(secrets: ['key-0123456789']));
-    const time = '[2026-01-01 00:00:00]';
+    const time = '[2026-01-01 00:00:00.000]';
     expect(line('${'word ' * 395}key-0123456789'), '$time ${'word ' * 395}…');
     expect(line('a.b-' * 10000), '$time …');
     // Every line of an entry counts on its own.
