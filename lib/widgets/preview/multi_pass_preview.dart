@@ -167,7 +167,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       // After the first render, warm up node by node when idle. Any texture will do as sampler.
       if (!_hasWarmedUp) {
         _hasWarmedUp = true;
-        _runWarmup(result.image);
+        _runWarmup(result.image, wide: CanonicalSource(src, doc.source).wide);
       }
       // The first real frame of this photo is done: compute the next finer level of the source
       // while idle.
@@ -215,7 +215,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
     }
   }
 
-  void _runWarmup(ui.Image sample) {
+  void _runWarmup(ui.Image sample, {required bool wide}) {
     if (!mounted) return;
 
     ui.Image clone;
@@ -225,7 +225,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
       return;
     }
 
-    final tasks = buildWarmupTasks(shaders: widget.shaders, sample: clone);
+    final tasks = buildWarmupTasks(shaders: widget.shaders, sample: clone, wide: wide);
     if (tasks.isEmpty) {
       clone.dispose();
       return;
@@ -236,6 +236,7 @@ class _MultiPassPreviewState extends ConsumerState<MultiPassPreview> {
         clone,
         isMounted: () => mounted,
         idle: () => ref.read(renderSchedulerProvider).idleFor(RenderScheduler.kIdleBeforePrefetch),
+        wide: wide,
       ),
     );
   }

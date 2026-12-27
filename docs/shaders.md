@@ -15,8 +15,9 @@ give the same result on both, and how to add one.
   tables `shaderUniformNames` and `shaderSamplerNames` list what each shader declares.
 - [passes.dart](../lib/render/graph/v2/passes.dart): `passToRect` draws a shader over a rectangle of a layer.
   [intermediate_format.dart](../lib/render/graph/intermediate_format.dart) rasterizes the result.
-- [gpu_warmup.dart](../lib/render/gpu_warmup.dart): renders small documents after startup that use every shader once, so
-  that the first real edit doesn't wait for compilation.
+- [gpu_warmup.dart](../lib/render/gpu_warmup.dart): renders small documents after the first photo that use every shader
+  once, and again for the `_wide` variants after the first wide-range photo, so that the first real edit doesn't wait
+  for compilation.
 
 [architecture_test.dart](../test/architecture_test.dart) checks the tables against the shader sources, and enforces
 several of the rules below by scanning them.

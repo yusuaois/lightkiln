@@ -1855,7 +1855,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       // After the first render, warm up node by node when idle. Any texture will do as sampler.
       if (!_warmedUp && debugWarmup) {
         _warmedUp = true;
-        _runWarmup(shaders, result.image);
+        _runWarmup(shaders, result.image, wide: CanonicalSource(src, doc.source).wide);
       }
       // First final frame of this photo: prepare the next finer source level when idle. Without
       // full-size pixels (RAW from the decode cache) nothing can be prepared, so do not record it
@@ -1950,7 +1950,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     }
   }
 
-  void _runWarmup(ShaderRegistry shaders, ui.Image sample) {
+  void _runWarmup(ShaderRegistry shaders, ui.Image sample, {required bool wide}) {
     if (_disposed) return;
     ui.Image clone;
     try {
@@ -1958,7 +1958,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     } catch (_) {
       return;
     }
-    final tasks = buildWarmupTasks(shaders: shaders, sample: clone);
+    final tasks = buildWarmupTasks(shaders: shaders, sample: clone, wide: wide);
     if (tasks.isEmpty) {
       clone.dispose();
       return;
@@ -1969,6 +1969,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         clone,
         isMounted: () => !_disposed,
         idle: () => _scheduler.idleFor(RenderScheduler.kIdleBeforePrefetch),
+        wide: wide,
       ),
     );
   }

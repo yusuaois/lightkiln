@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/scheduler.dart';
@@ -12,6 +13,7 @@ import 'graph/intermediate_format.dart';
 import 'graph/shader_registry.dart';
 import 'graph/v2/doc_executor.dart';
 import 'graph/v2/doc_purposes.dart';
+import 'source_pixels.dart';
 
 const _src = SourceInfo(64, 64);
 
@@ -137,49 +139,54 @@ void installGpuFrameHook() {
 
 /// Builds the warmup tasks, one per minimal document, each rendered at 64×64 by the real executor.
 ///
+/// They read [sample], or with [wide] a wide image, which other versions of the shaders draw
+/// ([ShaderId.wide]).
+///
 /// A node whose shader did not load fails here and is only logged; real renders throw
 /// [ShaderNotReady].
 List<(String, Future<void> Function())> buildWarmupTasks({
   required ShaderRegistry shaders,
   required ui.Image sample,
+  bool wide = false,
 }) {
   final executor = DocRenderExecutor(shaders);
+  Future<void> render(EditDocument doc, {DocPurpose purpose = DocPurpose.viewport, NodeId? maskLocal}) async {
+    final pixels = wide ? _widePixels() : null;
+    try {
+      final r = await executor.render(
+        DocRenderRequest(
+          document: doc,
+          purpose: purpose,
+          maskLocal: maskLocal,
+          source: pixels == null ? CanonicalSource(sample, doc.source) : CanonicalSource.fromPixels(pixels, doc.source),
+          outputLod: 0,
+        ),
+      );
+      await _settled(r);
+    } finally {
+      pixels?.release();
+    }
+  }
+
   return [
     // Render targets are checked against this limit later.
     ('gpuLimits', () async => GpuLimits.probe()),
-    for (final (name, doc) in [..._warmupDocs, _historyRestoreWarmup])
-      (
-        name,
-        () async {
-          final r = await executor.render(
-            DocRenderRequest(
-              document: doc,
-              purpose: DocPurpose.viewport,
-              source: CanonicalSource(sample, doc.source),
-              outputLod: 0,
-            ),
-          );
-          await _settled(r);
-        },
-      ),
+    for (final (name, doc) in [..._warmupDocs, _historyRestoreWarmup]) (name, () => render(doc)),
     // mask_compose.frag runs only when a mask is drawn as an image.
     (
       'maskView',
-      () async {
+      () {
         final doc = _warmupDocs.firstWhere((d) => d.$1 == 'locals').$2;
-        final r = await executor.render(
-          DocRenderRequest(
-            document: doc,
-            purpose: DocPurpose.maskView,
-            maskLocal: doc.locals.first.id,
-            source: CanonicalSource(sample, doc.source),
-            outputLod: 0,
-          ),
-        );
-        await _settled(r);
+        return render(doc, purpose: DocPurpose.maskView, maskLocal: doc.locals.first.id);
       },
     ),
   ];
+}
+
+/// Returns a white wide image of the size of [_src].
+SourcePixels _widePixels() {
+  final bytes = Uint8List(_src.width * _src.height * 8);
+  return SourcePixels.copyOf(bytes..fillRange(0, bytes.length, 255), _src.width, _src.height, wide: true);
 }
 
 /// Waits for the raster thread, which compiles the shaders. Small passes may still be queued when
@@ -192,13 +199,13 @@ Future<void> _settled(DocRenderResult r) async {
   }
 }
 
-/// The warmup runs once per process.
-bool _warmupDone = false;
-bool _warmupRunning = false;
+/// The warmups that ran in this process or are running: for wide-range photos (true) and for all
+/// others.
+final _warmups = <bool>{};
 
 /// Resets the warmup for tests.
 @visibleForTesting
-void debugResetWarmup() => _warmupDone = _warmupRunning = false;
+void debugResetWarmup() => _warmups.clear();
 
 /// Delay before asking again while the app is busy.
 const Duration _kWarmupPoll = Duration(milliseconds: 40);
@@ -209,34 +216,36 @@ const Duration _kWarmupPoll = Duration(milliseconds: 40);
 /// It must not wait for frames: a still picture has none, and the remaining tasks would then
 /// compile shaders during the first frames of the user's next action.
 ///
-/// Disposes [sample] when it finishes or stops early.
+/// Runs once per process, and once more for [wide]. Disposes [sample] when it finishes or stops
+/// early.
 Future<void> runWarmupChain(
   List<(String, Future<void> Function())> tasks,
   ui.Image sample, {
   required bool Function() isMounted,
   required bool Function() idle,
+  bool wide = false,
 }) async {
-  if (_warmupDone || _warmupRunning) {
+  if (!_warmups.add(wide)) {
     sample.dispose();
     return;
   }
-  _warmupRunning = true;
+  var done = false;
   try {
     for (final (i, (name, task)) in tasks.indexed) {
       while (isMounted() && !idle()) {
         await Future<void>.delayed(_kWarmupPoll);
       }
       if (!isMounted()) return;
-      debugPrint('[Warmup] $name (${i + 1}/${tasks.length})');
+      debugPrint('[Warmup] ${wide ? 'wide ' : ''}$name (${i + 1}/${tasks.length})');
       try {
         await task();
       } catch (e) {
         debugPrint('[Warmup] $name failed: $e');
       }
     }
-    _warmupDone = true;
+    done = true;
   } finally {
+    if (!done) _warmups.remove(wide);
     sample.dispose();
-    _warmupRunning = false;
   }
 }
