@@ -53,7 +53,7 @@ class AssetsInit {
     // 自己的版本号，就不会按旧规则清目录
     final versionKey = 'assets_release_version_$namespace';
     final currentVersion = (await PackageInfo.fromPlatform()).version;
-    if (prefs.getString(versionKey) == currentVersion) return ReleaseResult.skipped;
+    if (prefs.get(versionKey) == currentVersion) return ReleaseResult.skipped;
 
     await Directory(targetDirPath).create(recursive: true);
 
@@ -185,10 +185,10 @@ class AssetsInit {
   static String _hashesKey(String namespace) => 'assets_release_hashes_$namespace';
 
   static Map<String, String> _loadHashes(SharedPreferences prefs, String namespace) {
-    final raw = prefs.getString(_hashesKey(namespace));
+    final raw = prefs.get(_hashesKey(namespace));
     if (raw == null) return {};
     try {
-      return Map<String, String>.from(jsonDecode(raw) as Map);
+      return Map<String, String>.from(jsonDecode(raw as String) as Map);
     } catch (_) {
       return {};
     }

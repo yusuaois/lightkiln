@@ -255,10 +255,10 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
 
   Future<Set<String>> _loadDeleted() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_spKey);
+    final raw = prefs.get(_spKey);
     if (raw == null) return {};
     try {
-      return Set<String>.from(jsonDecode(raw) as List);
+      return Set<String>.from(jsonDecode(raw as String) as List);
     } catch (_) {
       return {};
     }

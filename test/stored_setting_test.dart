@@ -1,8 +1,13 @@
-// 存在偏好里的设置：重开之后第一次用到的就是存着的值；读完之前改过的不被旧值盖掉；认不出的按默认值
+// 存在偏好里的设置：重开之后第一次用到的就是存着的值；读完之前改过的不被旧值盖掉；认不出的按默认值，
+// 一份里有几项的（快捷键、水印）只有认不出的那一项用默认值
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:e4pix/core/keybindings/app_action.dart';
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/render/cache/decoded_image_cache.dart';
 import 'package:e4pix/state/providers.dart';
@@ -129,5 +134,59 @@ void main() {
     final StoredSetting<bool> n = c.read(sidecarEnabledProvider.notifier);
     c.dispose();
     await n.loaded;
+  });
+
+  group('快捷键', () {
+    final j = LogicalKeyboardKey.keyJ.keyId, k = LogicalKeyboardKey.keyK.keyId;
+
+    /// 打开、等它读完
+    Future<ProviderContainer> openKeys(String saved) async {
+      final c = open({'keybindings_v1': saved});
+      c.read(keybindingServiceProvider);
+      await pumpEventQueue();
+      return c;
+    }
+
+    Future<Object?> onDisk() async => (await SharedPreferences.getInstance()).get('keybindings_v1');
+
+    test('一项读不出：那一项用默认键，别的照旧，改一个键之后也还在', () async {
+      final c = await openKeys(jsonEncode({'rate1': j, 'rate2': 'Ctrl+2', 'enterCrop': null, 'flagPick': 1.5, '别的': []}));
+      final keys = c.read(keybindingServiceProvider.notifier);
+      expect(keys.keyFor(AppAction.rate1), LogicalKeyboardKey.keyJ);
+      expect(keys.keyFor(AppAction.enterCrop), isNull, reason: '清掉的还是空着');
+      expect(keys.keyFor(AppAction.rate2), LogicalKeyboardKey.digit2);
+      expect(keys.keyFor(AppAction.flagPick), LogicalKeyboardKey.keyP);
+
+      await keys.setBinding(AppAction.rate3, LogicalKeyboardKey.keyK);
+      final saved = jsonDecode(await onDisk() as String) as Map<String, dynamic>;
+      expect((saved['rate1'], saved['rate3'], saved['enterCrop']), (j, k, null));
+    });
+
+    test('整份读不出：用默认键；只打开、关掉时存着的原样还在', () async {
+      const damaged = '{"rate1": 10';
+      final c = await openKeys(damaged);
+      expect(c.read(keybindingServiceProvider).bindings, kDefaultBindings);
+      c.dispose();
+      await pumpEventQueue();
+      expect(await onDisk(), damaged);
+    });
+  });
+
+  test('水印：读不出的几项用默认值，别的照读；数收进滑块的范围', () {
+    const mine = WatermarkConfig(borderWidth: 40, logoBrand: 'sony', customExifText: '文字', fontWeightIndex: 4);
+    final json = mine.toJson();
+    expect(WatermarkConfig.fromJson({...json, 'backgroundType': '以后才有的一种', 'showExif': 'yes', 'fontSize': const []}), mine);
+    expect(WatermarkConfig.fromJson(json), mine);
+
+    const huge = 1e300;
+    final far = WatermarkConfig.fromJson({
+      ...json,
+      for (final key in json.keys)
+        if (json[key] is num && key != 'version' && key != 'backgroundColor') key: huge,
+      'enabledExifFields': const ['iso', '没有这一项', 3],
+    });
+    expect(far.enabledExifFields, {ExifField.iso});
+    expect((far.borderWidth, far.fontSize, far.fontWeightIndex, far.textPadding), (200.0, 36.0, 4, 60.0));
+    expect(WatermarkConfig.fromJson({...json, 'fontWeightIndex': -huge, 'fontSize': 0}).fontSize, 8);
   });
 }

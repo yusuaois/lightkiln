@@ -441,51 +441,49 @@ class WatermarkConfig {
     'infoPlacement': infoPlacement.name,
   };
 
+  /// 读不出的一项用默认值，别的照读；数收进界面上滑块的范围。总开关每次启动都是关的
   factory WatermarkConfig.fromJson(Map<String, dynamic> json) {
-    final exifFields =
-        (json['enabledExifFields'] as List<dynamic>?)
-            ?.map((e) => ExifField.values.byName(e as String))
-            .toSet() ??
-        const {};
+    T read<T>(String key, T fallback) => switch (json[key]) {
+      final T v => v,
+      _ => fallback,
+    };
+    double number(String key, double fallback, double min, double max) => switch (json[key]) {
+      final num v => v.toDouble().clamp(min, max),
+      _ => fallback,
+    };
+    T named<T extends Enum>(String key, List<T> values, T fallback) => values.asNameMap()[json[key]] ?? fallback;
+
+    const d = defaults;
+    final argb = json['backgroundColor'];
     return WatermarkConfig(
-      enabled: false, // 始终初始化为关闭
-      blurRadius: (json['blurRadius'] as num?)?.toDouble() ?? 30.0,
-      borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 80.0,
-      imageScale: (json['imageScale'] as num?)?.toDouble() ?? 0.85,
-      cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 12.0,
-      shadowIntensity: (json['shadowIntensity'] as num?)?.toDouble() ?? 0.35,
-      backgroundType: BackgroundType.values.byName(
-        json['backgroundType'] as String? ?? 'blurredOriginal',
-      ),
-      backgroundColor: json['backgroundColor'] != null
-          ? Color(json['backgroundColor'] as int)
-          : AppColors.fallbackBg,
-      customBackgroundPath: json['customBackgroundPath'] as String?,
-      canvasAspectRatio: CanvasAspectRatio.values.byName(
-        json['canvasAspectRatio'] as String? ?? 'auto',
-      ),
-      logoSource: LogoSource.values.byName(
-        json['logoSource'] as String? ?? 'builtin',
-      ),
-      logoBrand: json['logoBrand'] as String?,
-      customLogoPath: json['customLogoPath'] as String?,
-      logoSize: (json['logoSize'] as num?)?.toDouble() ?? 0.5,
-      logoOpacity: (json['logoOpacity'] as num?)?.toDouble() ?? 0.9,
-      showExif: json['showExif'] as bool? ?? true,
-      exifMode: ExifMode.values.byName(json['exifMode'] as String? ?? 'auto'),
-      enabledExifFields: exifFields,
-      customExifText: json['customExifText'] as String?,
-      fontFamily: json['fontFamily'] as String?,
-      fontSize: (json['fontSize'] as num?)?.toDouble() ?? 13.0,
-      fontWeightIndex: json['fontWeightIndex'] as int? ?? 2,
-      textOpacity: (json['textOpacity'] as num?)?.toDouble() ?? 0.9,
-      textPadding: (json['textPadding'] as num?)?.toDouble() ?? 12.0,
-      colorMode: WatermarkColorMode.values.byName(
-        json['colorMode'] as String? ?? 'light',
-      ),
-      infoPlacement: InfoPlacement.values.byName(
-        json['infoPlacement'] as String? ?? 'below',
-      ),
+      blurRadius: number('blurRadius', d.blurRadius, 0, 100),
+      borderWidth: number('borderWidth', d.borderWidth, 20, 200),
+      imageScale: number('imageScale', d.imageScale, 0, 1),
+      cornerRadius: number('cornerRadius', d.cornerRadius, 0, 100),
+      shadowIntensity: number('shadowIntensity', d.shadowIntensity, 0, 1),
+      backgroundType: named('backgroundType', BackgroundType.values, d.backgroundType),
+      backgroundColor: argb is int ? Color(argb) : d.backgroundColor,
+      customBackgroundPath: read('customBackgroundPath', d.customBackgroundPath),
+      canvasAspectRatio: named('canvasAspectRatio', CanvasAspectRatio.values, d.canvasAspectRatio),
+      logoSource: named('logoSource', LogoSource.values, d.logoSource),
+      logoBrand: read('logoBrand', d.logoBrand),
+      customLogoPath: read('customLogoPath', d.customLogoPath),
+      logoSize: number('logoSize', d.logoSize, 0.1, 1),
+      logoOpacity: number('logoOpacity', d.logoOpacity, 0, 1),
+      showExif: read('showExif', d.showExif),
+      exifMode: named('exifMode', ExifMode.values, d.exifMode),
+      enabledExifFields: {
+        if (json['enabledExifFields'] case final List<dynamic> names)
+          for (final name in names) ?ExifField.values.asNameMap()[name],
+      },
+      customExifText: read('customExifText', d.customExifText),
+      fontFamily: read('fontFamily', d.fontFamily),
+      fontSize: number('fontSize', d.fontSize, 8, 36),
+      fontWeightIndex: number('fontWeightIndex', d.fontWeightIndex.toDouble(), 0, 4).round(),
+      textOpacity: number('textOpacity', d.textOpacity, 0, 1),
+      textPadding: number('textPadding', d.textPadding, 4, 60),
+      colorMode: named('colorMode', WatermarkColorMode.values, d.colorMode),
+      infoPlacement: named('infoPlacement', InfoPlacement.values, d.infoPlacement),
     );
   }
 }
