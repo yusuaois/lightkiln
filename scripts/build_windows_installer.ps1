@@ -1,4 +1,4 @@
-﻿# 把整理好的程序文件夹编成安装包。-Version 收 tag 名（v3.0.0、v3.0.0-rc.1），不是版本号的（手动跑流程时的分支名）按 0.0.0
+﻿# 把整理好的程序文件夹编成安装包。-Version 像 v3.0.0、v3.1.0-beta.1，前面的 v 可以没有
 param(
   [Parameter(Mandatory)][string]$Stage,
   [Parameter(Mandatory)][string]$Version,
@@ -12,7 +12,6 @@ $innoVersion = '6.7.3'
 $innoSha256 = 'f780898e402ff80612cc8d9fcb8c6e02932bd1cb4c900ffdaa31f9341cfb49f4'
 
 $number = $Version -replace '^v', ''
-if ($number -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { $number = '0.0.0' }
 $Stage = (Resolve-Path $Stage).Path
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 
