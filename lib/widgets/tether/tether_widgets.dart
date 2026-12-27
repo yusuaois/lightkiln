@@ -12,6 +12,7 @@ import '../../core/models/tethered_shot.dart';
 import '../../core/theme/app_typography.dart';
 import '../../state/providers.dart';
 import '../app/format_label.dart';
+import 'camera_shutter_button.dart';
 
 // 顶部状态条
 class TetherStatusBar extends ConsumerWidget {
@@ -23,6 +24,9 @@ class TetherStatusBar extends ConsumerWidget {
   /// 断开了、在等它回来的相机
   final String? waitingFor;
 
+  /// 连着的相机。竖的布局给：那里别处没有它，型号和快门写在这一行
+  final CameraState? camera;
+
   final bool preserveParams;
   final ValueChanged<bool> onPreserveChanged;
 
@@ -33,6 +37,7 @@ class TetherStatusBar extends ConsumerWidget {
     required this.lastShotAt,
     required this.onStop,
     this.waitingFor,
+    this.camera,
     required this.preserveParams,
     required this.onPreserveChanged,
   });
@@ -52,6 +57,9 @@ class TetherStatusBar extends ConsumerWidget {
 
   Color get _dotColor => waitingFor == null ? AppColors.success : AppColors.warning;
 
+  /// 相机按下快门时闪一下
+  Color get _titleColor => camera?.shutterFlash ?? false ? AppColors.success : AppColors.text;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(tickerProvider);
@@ -62,6 +70,9 @@ class TetherStatusBar extends ConsumerWidget {
   }
 
   Widget _buildPhone(BuildContext context) {
+    final camera = this.camera;
+    // 等相机回来的那一句里有型号，前面不再写
+    final title = camera == null ? tr('settingsTether') : (_waiting == null ? camera.modelName : null);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: const BoxDecoration(color: Colors.transparent),
@@ -69,25 +80,33 @@ class TetherStatusBar extends ConsumerWidget {
         children: [
           _PulsingDot(color: _dotColor),
           const SizedBox(width: 8),
-          Text(
-            tr('settingsTether'),
-            style: AppTypography.label.copyWith(
-              color: AppColors.text,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              _waiting ??
-                  '$_count'
-                      '${lastShotAt == null ? '' : ' · ${_ago(lastShotAt!)}'}',
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  if (title != null) ...[
+                    TextSpan(
+                      text: title,
+                      style: TextStyle(color: _titleColor, fontWeight: FontWeight.w600),
+                    ),
+                    const WidgetSpan(child: SizedBox(width: 8)),
+                  ],
+                  TextSpan(
+                    text:
+                        _waiting ??
+                        '$_count'
+                            '${lastShotAt == null ? '' : ' · ${_ago(lastShotAt!)}'}',
+                  ),
+                ],
+              ),
               style: AppTypography.label.copyWith(
                 color: AppColors.text2,
               ),
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
+          if (camera != null) const CameraShutterButton(size: 40, iconSize: 18),
           IconButton(
             iconSize: 18,
             padding: EdgeInsets.zero,
@@ -130,7 +149,7 @@ class TetherStatusBar extends ConsumerWidget {
           Text(
             tr('settingsTether'),
             style: AppTypography.label.copyWith(
-              color: AppColors.text,
+              color: _titleColor,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -155,6 +174,7 @@ class TetherStatusBar extends ConsumerWidget {
           ),
           const SizedBox(width: 14),
 
+          if (camera != null) const CameraShutterButton(size: 40, iconSize: 18),
           _PreserveToggle(
             preserved: preserveParams,
             onChanged: onPreserveChanged,
@@ -334,8 +354,19 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.shots.isEmpty) return const SizedBox.shrink();
     final vertical = widget.axis == Axis.vertical;
+    if (widget.shots.isEmpty) {
+      if (vertical) return const SizedBox.shrink();
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.center,
+        child: Text(
+          tr('filterNoMatch'),
+          style: AppTypography.label.copyWith(color: AppColors.text3),
+          textAlign: TextAlign.center,
+        ),
+      );
+    }
 
     return Container(
       width: vertical ? 96 : null,

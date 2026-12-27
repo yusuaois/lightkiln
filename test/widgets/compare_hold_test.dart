@@ -1,4 +1,4 @@
-// 顶栏的对比按钮：长按看原图，不管怎么结束都回到按之前
+// 横的、竖的布局里上面那一栏的对比按钮：长按看原图，不管怎么结束都回到按之前
 import 'package:e4pix/state/providers.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/develop_harness.dart';
 
 void main() {
+  void both(String name, Future<void> Function(WidgetTester tester, DevelopHarness h) body) {
+    for (final (layout, size) in const [('横的', Size(1400, 900)), ('竖的', Size(360, 780))]) {
+      testWidgets('$layout：$name', (tester) async => body(tester, await DevelopHarness.pump(tester, size: size)));
+    }
+  }
+
   CompareViewMode mode(DevelopHarness h) => h.c.read(compareViewModeProvider);
 
   Future<TestGesture> hold(WidgetTester tester, DevelopHarness h, [IconData icon = Icons.compare]) async {
@@ -26,8 +32,7 @@ void main() {
     expect(mode(h), CompareViewMode.off);
   }
 
-  testWidgets('松手：回到按之前', (tester) async {
-    final h = await DevelopHarness.pump(tester);
+  both('松手：回到按之前', (tester, h) async {
     final press = await hold(tester, h);
     await press.up();
     await h.settle();
@@ -35,8 +40,7 @@ void main() {
     await stillWorks(tester, h);
   });
 
-  testWidgets('左右对比开着时长按再松手：还是左右对比', (tester) async {
-    final h = await DevelopHarness.pump(tester);
+  both('左右对比开着时长按再松手：还是左右对比', (tester, h) async {
     await tester.tap(find.byIcon(Icons.compare));
     await h.settle();
     final press = await hold(tester, h, Icons.vertical_split);
@@ -45,8 +49,7 @@ void main() {
     expect(mode(h), CompareViewMode.split);
   });
 
-  testWidgets('手势被系统取消：同样', (tester) async {
-    final h = await DevelopHarness.pump(tester);
+  both('手势被系统取消：同样', (tester, h) async {
     final press = await hold(tester, h);
     await press.cancel();
     await h.settle();
@@ -54,8 +57,7 @@ void main() {
     await stillWorks(tester, h);
   });
 
-  testWidgets('按着时进了全屏，按钮没有了：同样', (tester) async {
-    final h = await DevelopHarness.pump(tester);
+  both('按着时进了全屏，按钮没有了：同样', (tester, h) async {
     final press = await hold(tester, h);
     h.c.read(fullscreenPreviewProvider.notifier).set(true);
     await h.settle();
@@ -67,8 +69,7 @@ void main() {
     await stillWorks(tester, h);
   });
 
-  testWidgets('按着时切走窗口：同样', (tester) async {
-    final h = await DevelopHarness.pump(tester);
+  both('按着时切走窗口：同样', (tester, h) async {
     final press = await hold(tester, h);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
@@ -80,8 +81,7 @@ void main() {
     await stillWorks(tester, h);
   });
 
-  testWidgets('没有按着时按钮没有了：开着的左右对比留着', (tester) async {
-    final h = await DevelopHarness.pump(tester);
+  both('没有按着时按钮没有了：开着的左右对比留着', (tester, h) async {
     await tester.tap(find.byIcon(Icons.compare));
     await h.settle();
     h.c.read(fullscreenPreviewProvider.notifier).set(true);

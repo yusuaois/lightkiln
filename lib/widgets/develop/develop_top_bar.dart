@@ -14,6 +14,7 @@ import '../app/file_name_text.dart';
 import '../export/export_queue_panel.dart';
 import '../tether/camera_shutter_button.dart';
 
+/// 横的布局里最上面的一栏，右端空着的地方写当前照片的文件名。竖的布局用 [PortraitTopBar]
 class DevelopTopBar extends ConsumerWidget {
   final VoidCallback onExport;
   final VoidCallback onSync;
@@ -23,9 +24,6 @@ class DevelopTopBar extends ConsumerWidget {
   final VoidCallback onStopTether;
   final VoidCallback onAI;
   final VoidCallback onAILongPress;
-
-  /// 右端空着的地方写当前照片的文件名。竖的布局里不写，它在信息栏上
-  final bool showFileName;
 
   const DevelopTopBar({
     super.key,
@@ -37,13 +35,12 @@ class DevelopTopBar extends ConsumerWidget {
     required this.onStopTether,
     required this.onAI,
     required this.onAILongPress,
-    this.showFileName = false,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final _ = ref.listen(historyPanelProvider, (_, _) {});
-    final path = showFileName ? ref.watch(activeFilePathProvider) : null;
+    final path = ref.watch(activeFilePathProvider);
     final image = ref.watch(imageNotifierProvider).value;
     final shaders = ref.watch(shaderRegistryProvider).value;
 

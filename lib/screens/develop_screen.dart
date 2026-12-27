@@ -38,6 +38,7 @@ import '../widgets/ai/ai_suggestion_dialog.dart';
 import '../widgets/tether/camera_picker_dialog.dart';
 import '../widgets/develop/develop_misc_widgets.dart';
 import '../widgets/develop/develop_top_bar.dart';
+import '../widgets/develop/portrait_top_bar.dart';
 import '../widgets/develop/hdr_merge_dialog.dart';
 import '../widgets/develop/raw_merge_dialog.dart';
 import '../widgets/export/export_dialog.dart';
@@ -698,24 +699,28 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final lowest = (windowHeight * 0.4).clamp(_bottomPanelLowest, _bottomPanelMinHeight);
     final highest = math.max(lowest, math.min(_bottomPanelMaxHeight, windowHeight * 0.6));
     double panelHeight() => _bottomPanelHeight.clamp(lowest, highest);
+    // 缩略图条：裁剪时不用；收起了、面板太矮、曲线浮层占着面板时没有地方放
+    final usesStrip = hasImage && d.shotCount > 0 && !d.cropEditMode;
+    final showsStrip =
+        usesStrip &&
+        !_bottomPanelCollapsed &&
+        panelHeight() >= _bottomPanelMinHeight &&
+        overlay is NoActiveOverlay;
 
     return Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(12, 12 - PortraitTopBar.overhang, 12, 12),
       child: Column(
         children: [
-          _buildFloatingCard(
-            child: DevelopTopBar(
-              onExport: _showExportDialog,
-              onSync: _syncToSelected,
-              onHdrMerge: _hdrMergeSelected,
-              onTetherFolder: _startFolderTether,
-              onTetherCamera: _startCameraTether,
-              onStopTether: _stopAllTether,
-              onAI: _showAISuggestion,
-              onAILongPress: _showAISettings,
-            ),
+          PortraitTopBar(
+            onExport: _showExportDialog,
+            onSync: _syncToSelected,
+            onHdrMerge: _hdrMergeSelected,
+            onTetherFolder: _startFolderTether,
+            onTetherCamera: _startCameraTether,
+            onAI: _showAISuggestion,
+            onMultiSelect: usesStrip && !showsStrip ? _multiSelectOnStrip : null,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 12 - PortraitTopBar.overhang),
           if (d.session != null) ...[
             _buildFloatingCard(
               child: _buildTetherStatusBar(
@@ -723,6 +728,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                 d.shotCount,
                 d.preserve,
                 d.cameraState,
+                showsCamera: true,
               ),
             ),
             const SizedBox(height: 12),
@@ -833,11 +839,18 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                                 ),
                               ),
                               // 图片滑块 — 点击手柄折叠 / 恢复
-                              if (!_bottomPanelCollapsed &&
-                                  stripFits &&
-                                  d.shotCount > 0 &&
-                                  !d.cropEditMode)
-                                _buildThumbStrip(d.activeShot, d.selection.multiSelectMode),
+                              if (showsStrip && stripFits)
+                                Container(
+                                  height: 92,
+                                  color: AppColors.inset,
+                                  child: Row(
+                                    children: [
+                                      Expanded(child: _buildThumbStrip(d.activeShot, d.selection.multiSelectMode)),
+                                      const VerticalDivider(width: 1, indent: 8, endIndent: 8),
+                                      const ThumbStripActions(),
+                                    ],
+                                  ),
+                                ),
                               // 信息栏
                               ImageInfoBar(onImport: () => importPhotos(context)),
                               // 调整面板 — 填充剩余空间
@@ -862,6 +875,13 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
+  /// 要在缩略图条上挑照片：条先摆回来
+  void _multiSelectOnStrip() {
+    ref.read(activeOverlayProvider.notifier).close();
+    setState(() => _bottomPanelCollapsed = false);
+    ref.read(exportSelectionNotifierProvider.notifier).toggleMode();
+  }
+
   Widget _buildHorizontalLayout() {
     final d = _buildLayoutData();
     final showHistogram = !ref.watch(histogramCollapsedProvider);
@@ -880,7 +900,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
               onStopTether: _stopAllTether,
               onAI: _showAISuggestion,
               onAILongPress: _showAISettings,
-              showFileName: true,
             ),
           ),
           const SizedBox(height: 12),
@@ -970,8 +989,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     TetherSession session,
     int shotCount,
     bool preserve,
-    CameraState cameraState,
-  ) {
+    CameraState cameraState, {
+    bool showsCamera = false,
+  }) {
     return TetherStatusBar(
       watchPath: cameraState.modelName != null
           ? '${cameraState.modelName} → ${session.watchPath}'
@@ -980,6 +1000,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       lastShotAt: session.lastShotAt,
       onStop: _stopAllTether,
       waitingFor: cameraState.isWaiting ? cameraState.modelName : null,
+      camera: showsCamera && cameraState.isActive ? cameraState : null,
       preserveParams: preserve,
       onPreserveChanged: _togglePreserve,
     );

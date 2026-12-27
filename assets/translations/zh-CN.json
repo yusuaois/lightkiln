@@ -313,6 +313,7 @@
   "filterAllFlags": "全部旗标",
   "filterPickOnly": "仅显示留用",
   "filterHideReject": "隐藏排除",
+  "filterNoMatch": "没有符合筛选条件的照片",
   "flagPick": "留用",
   "flagReject": "排除",
   "syncAdjustments": "同步调整",

@@ -313,6 +313,7 @@
   "filterAllFlags": "All Flags",
   "filterPickOnly": "Picks Only",
   "filterHideReject": "Hide Rejects",
+  "filterNoMatch": "No photos match the filter",
   "flagPick": "Pick",
   "flagReject": "Reject",
   "syncAdjustments": "Sync Adjustments",

@@ -40,6 +40,7 @@ import 'package:e4pix/widgets/export/export_queue_panel.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/doc_v2_samples.dart';
+import '../helpers/fake_camera.dart';
 import '../helpers/plain_text.dart';
 import '../helpers/translations.dart';
 
@@ -430,7 +431,7 @@ void main() {
         );
         c.read(developToolProvider.notifier).set(DevelopTool.light);
         await b.page('更多菜单', develop, act: () => tap(Icons.more_vert), sizes: const [_phone, _phoneFlat, _smallWindow]);
-        await b.page('筛选菜单', develop, act: () => tap(Icons.filter_alt), sizes: const [_phone, _desktop]);
+        await b.page('筛选菜单', develop, act: () => t.tap(find.byTooltip(tr('filter'))), sizes: const [_phone, _desktop]);
         await b.page(
           '历史',
           develop,
@@ -459,6 +460,16 @@ void main() {
           lastShotAt: DateTime.now().subtract(const Duration(minutes: 42)),
         );
         await b.page('联机', develop);
+        final camera = c.read(cameraNotifierProvider.notifier);
+        for (final isWaiting in [false, true]) {
+          camera.state = CameraState(
+            controller: FakeCamera(),
+            modelName: 'Panasonic Lumix DC-S5M2X',
+            isWaiting: isWaiting,
+          );
+          await b.page(isWaiting ? '等相机回来' : '联机拍摄', develop);
+        }
+        camera.state = const CameraState();
         tether.state = null;
 
         await b.page('设置', const SettingsScreen());

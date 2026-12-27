@@ -104,6 +104,7 @@ void main() {
       final h = await DevelopHarness.pump(tester);
       // 每个按钮在哪里、有没有收进菜单的
       Future<(List<Rect>, bool)> bar(double width, {required bool name}) async {
+        await h.c.read(activeFilePathProvider.notifier).set(name ? h.a : null);
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: h.c,
@@ -122,7 +123,6 @@ void main() {
                       onStopTether: () {},
                       onAI: () {},
                       onAILongPress: () {},
-                      showFileName: name,
                     ),
                   ),
                 ),
