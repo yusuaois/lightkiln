@@ -95,13 +95,11 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
             color: Theme.of(context).colorScheme.primary,
           ),
           const SizedBox(width: 8),
-          Text(tr("aiColorSuggestion")),
+          Flexible(child: Text(tr("aiColorSuggestion"))),
         ],
       ),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(child: _buildContent()),
-      ),
+      scrollable: true,
+      content: SizedBox(width: 480, child: _buildContent()),
       actions: _buildActions(),
     );
   }
@@ -224,6 +222,16 @@ class _SuggestionView extends StatelessWidget {
   final AIColorSuggestion suggestion;
   const _SuggestionView({required this.suggestion});
 
+  /// 参数在编辑面板上的名字
+  static String _label(String key) => tr(switch (key) {
+    'highlights' => 'highlight',
+    'shadows' => 'shadow',
+    'whites' => 'white',
+    'blacks' => 'black',
+    'temperature' => 'whiteBalance',
+    _ => key,
+  });
+
   String _fmt(String key, num v) {
     switch (key) {
       case 'exposure':
@@ -297,7 +305,7 @@ class _SuggestionView extends StatelessWidget {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(e.key, style: AppTypography.label),
+                      child: Text(_label(e.key), style: AppTypography.label.copyWith(color: AppColors.text2)),
                     ),
                     Text(
                       _fmt(e.key, e.value!),
@@ -367,7 +375,7 @@ class _SuggestionView extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 1.5),
           child: Row(
             children: [
-              Expanded(child: Text(band.name, style: AppTypography.label)),
+              Expanded(child: Text(tr(band.name), style: AppTypography.label.copyWith(color: AppColors.text2))),
               Text(
                 parts.join('  '),
                 style: AppTypography.caption.copyWith(

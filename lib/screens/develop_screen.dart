@@ -169,7 +169,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
           title: Text(tr("settingsRememberFolder")),
           content: Text(
             '${tr("settingsRememberAsDefaultDesc")}\n\n$picked',
-            style: AppTypography.bodyLarge,
           ),
           actions: [
             TextButton(
@@ -677,7 +676,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     return Container(
       width: width,
       decoration: BoxDecoration(
-        color: AppColors.panelBg,
+        color: AppColors.surface,
         borderRadius: borderRadius,
       ),
       clipBehavior: Clip.antiAlias,
@@ -1020,9 +1019,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                     'syncToCount',
                     args: ['${selection.selectedPaths.length}'],
                   ),
-                  style: AppTypography.bodyLarge.copyWith(
-                    color: AppColors.mediumText,
-                  ),
+                  style: AppTypography.label.copyWith(color: AppColors.text2),
                 ),
                 const SizedBox(height: 8),
                 for (final item in SyncItem.values)
@@ -1033,7 +1030,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                     value: items.contains(item),
                     title: Text(
                       tr(item.labelKey),
-                      style: AppTypography.bodyLarge,
+                      style: AppTypography.label,
                     ),
                     subtitle: item == SyncItem.locals
                         ? Text(
@@ -1041,11 +1038,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                               tr('syncLocalsWarn'),
                               if (src.locals.any((l) => l.effect is HistoryRestoreEffect)) tr('syncSkipsHistoryRestore'),
                             ].join('\n'),
-                            style: AppTypography.labelMedium.copyWith(
-                              color: AppColors.semanticWarning.withValues(
-                                alpha: 0.8,
-                              ),
-                            ),
+                            style: AppTypography.caption.copyWith(color: AppColors.warning),
                           )
                         : null,
                     onChanged: (v) => setS(() {

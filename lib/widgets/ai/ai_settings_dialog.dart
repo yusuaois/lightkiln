@@ -141,21 +141,23 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
 
     return AlertDialog(
       title: Text(tr("aiColorSettings")),
+      scrollable: true,
       content: SizedBox(
         width: 460,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildProviderDropdown(),
-              if (preset.requiresEndpoint) _buildEndpointField(),
-              _buildModelSection(preset, effectiveModelId),
-              if (preset.requiresApiKey) _buildApiKeyField(preset),
-              const Divider(height: 28),
-              _buildAutoAiToggle(),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildProviderDropdown(),
+            if (preset.requiresEndpoint) _buildEndpointField(),
+            _buildModelSection(preset, effectiveModelId),
+            if (preset.requiresApiKey) ...[
+              const SizedBox(height: 14),
+              _buildApiKeyField(preset),
             ],
-          ),
+            const Divider(height: 28),
+            _buildAutoAiToggle(),
+          ],
         ),
       ),
       actions: [
@@ -179,6 +181,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
         ),
         const SizedBox(height: 6),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _presetId,
           isDense: true,
           decoration: const InputDecoration(
@@ -189,7 +192,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
               .map(
                 (p) => DropdownMenuItem(
                   value: p.id,
-                  child: Text(p.displayName, style: AppTypography.label),
+                  child: Text(p.displayName, style: AppTypography.label, overflow: TextOverflow.ellipsis),
                 ),
               )
               .toList(),
@@ -326,6 +329,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     if (!preset.allowsCustomModels) {
       children.add(
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: effectiveModelId,
           isDense: true,
           decoration: const InputDecoration(
@@ -336,7 +340,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
               .map(
                 (m) => DropdownMenuItem(
                   value: m.id,
-                  child: Text(m.label, style: AppTypography.label),
+                  child: Text(m.label, style: AppTypography.label, overflow: TextOverflow.ellipsis),
                 ),
               )
               .toList(),
@@ -369,6 +373,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     } else {
       children.addAll([
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _useCustomModel ? '__custom__' : effectiveModelId,
           isDense: true,
           decoration: const InputDecoration(
@@ -379,12 +384,12 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
             ...preset.preconfiguredModels.map(
               (m) => DropdownMenuItem(
                 value: m.id,
-                child: Text(m.label, style: AppTypography.label),
+                child: Text(m.label, style: AppTypography.label, overflow: TextOverflow.ellipsis),
               ),
             ),
             DropdownMenuItem(
               value: '__custom__',
-              child: Text(tr("aiCustomModelOption")),
+              child: Text(tr("aiCustomModelOption"), style: AppTypography.label, overflow: TextOverflow.ellipsis),
             ),
           ],
           onChanged: (v) {

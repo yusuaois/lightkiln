@@ -398,6 +398,7 @@ Future<void> showSavePresetDialog(
       context: ctx,
       builder: (_) => AlertDialog(
         title: Text(tr("saveCurrentAsPreset")),
+        scrollable: true,
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -503,6 +504,7 @@ Future<void> showPresetOptions(
         context: ctx,
         builder: (_) => AlertDialog(
           title: Text(tr("rename")),
+          scrollable: true,
           content: TextField(
             controller: controller,
             autofocus: true,

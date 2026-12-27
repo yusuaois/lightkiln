@@ -41,7 +41,7 @@ class ExportQueuePanel extends ConsumerWidget {
               const SizedBox(height: 8),
               _buildBody(jobs, notifier),
               const SizedBox(height: 8),
-              _buildBottomActions(notifier, pending, hasFinished),
+              SizedBox(width: double.infinity, child: _buildBottomActions(notifier, pending, hasFinished)),
             ],
           ),
         ),
@@ -54,13 +54,7 @@ class ExportQueuePanel extends ConsumerWidget {
       children: [
         const Icon(Icons.ios_share_rounded, size: 18),
         const SizedBox(width: 8),
-        Text(
-          tr('exportQueueTitle'),
-          style: AppTypography.headline.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const Spacer(),
+        Expanded(child: Text(tr('exportQueueTitle'), style: AppTypography.headline)),
         if (pending > 0)
           Text(
             tr('exportQueueRemaining', args: ['$pending']),
@@ -97,7 +91,9 @@ class ExportQueuePanel extends ConsumerWidget {
   }
 
   Widget _buildBottomActions(dynamic notifier, int pending, bool hasFinished) {
-    return Row(
+    // 一行放不下时各占一行
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
       children: [
         if (hasFinished)
           TextButton.icon(
@@ -107,8 +103,9 @@ class ExportQueuePanel extends ConsumerWidget {
               tr('exportQueueClearFinished'),
               style: AppTypography.label,
             ),
-          ),
-        const Spacer(),
+          )
+        else
+          const SizedBox.shrink(),
         if (pending > 0)
           TextButton.icon(
             onPressed: notifier.cancelAll,

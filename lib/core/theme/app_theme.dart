@@ -42,6 +42,8 @@ ThemeData appTheme(ColorScheme seedScheme) {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.sheet)),
       titleTextStyle: AppTypography.headline.copyWith(color: AppColors.text),
       contentTextStyle: AppTypography.body.copyWith(color: AppColors.text2),
+      // 上下只留一点：手机横屏开着键盘时没多少高度
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 8),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: AppColors.raised,
