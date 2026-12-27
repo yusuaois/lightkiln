@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -253,13 +254,13 @@ class DevelopTopBar extends ConsumerWidget {
                   children: [
                     _iconBtn(
                       Icons.undo,
-                      tr('undo'),
+                      undoTooltip(),
                       canUndo ? notifier.undo : null,
                       isVertical,
                     ),
                     _iconBtn(
                       Icons.redo,
-                      tr('redo'),
+                      undoTooltip(redo: true),
                       canRedo ? notifier.redo : null,
                       isVertical,
                     ),
@@ -606,6 +607,16 @@ class _BarAction {
     this.badgeCount = 0,
     this.dot = false,
   });
+}
+
+/// 撤销、重做的提示：有键盘的平台带上快捷键（macOS 写 ⌘），手机、平板只有名字
+String undoTooltip({bool redo = false}) {
+  final name = tr(redo ? 'redo' : 'undo');
+  return switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.fuchsia => name,
+    TargetPlatform.macOS => tr('withShortcut', args: [name, redo ? '⇧⌘Z' : '⌘Z']),
+    _ => tr('withShortcut', args: [name, redo ? 'Ctrl+Shift+Z' : 'Ctrl+Z']),
+  };
 }
 
 /// 长按看原图，松手、手势被取消都回到按之前。按着的时候按钮没有了（进全屏、换成多选那一排），松手不会再来，也收回

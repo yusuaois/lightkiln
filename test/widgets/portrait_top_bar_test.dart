@@ -2,6 +2,7 @@
 // 用不上的变灰；缩略图条没摆出来时筛选、多选在菜单里
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -136,6 +137,24 @@ void main() {
     }
     await h.finish();
   });
+
+  for (final size in const [Size(360, 780), Size(1400, 900)]) {
+    testWidgets(
+      '${size.width.round()} 宽，撤销、重做的提示：手机上只有名字，电脑上带快捷键',
+      (tester) async {
+        final (undo, redo) = switch (defaultTargetPlatform) {
+          TargetPlatform.android => ('撤销', '重做'),
+          TargetPlatform.macOS => ('撤销（⌘Z）', '重做（⇧⌘Z）'),
+          _ => ('撤销（Ctrl+Z）', '重做（Ctrl+Shift+Z）'),
+        };
+        final h = await DevelopHarness.pump(tester, size: size);
+        expect(find.byTooltip(undo), findsOneWidget);
+        expect(find.byTooltip(redo), findsOneWidget);
+        await h.finish();
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.windows, TargetPlatform.macOS}),
+    );
+  }
 
   testWidgets('联机、断开、裁剪、筛选：每个按钮都在原来的位置', (tester) async {
     final h = await portrait(tester);

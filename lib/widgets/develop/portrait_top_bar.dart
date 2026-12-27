@@ -97,8 +97,8 @@ class PortraitTopBar extends StatelessWidget {
     VoidCallback? unlessCropping(VoidCallback action) => isCropping ? null : action;
     return (
       [
-        _button(context, Icons.undo, tr('undo'), canUndo ? unlessCropping(document.undo) : null),
-        _button(context, Icons.redo, tr('redo'), canRedo ? unlessCropping(document.redo) : null),
+        _button(context, Icons.undo, undoTooltip(), canUndo ? unlessCropping(document.undo) : null),
+        _button(context, Icons.redo, undoTooltip(redo: true), canRedo ? unlessCropping(document.redo) : null),
         CompareHold(
           builder: (start, end) => GestureDetector(
             onLongPressStart: isCropping ? null : (_) => start(),
