@@ -46,7 +46,7 @@ void main() {
   // The app asks only once where its folder is, so all tests share one.
   setUpAll(() {
     dir = Directory.systemTemp.createTempSync('e4pix_watermark_');
-    final folder = Directory(p.join(dir.path, 'e4pix', 'custom_watermarks'))..createSync(recursive: true);
+    final folder = Directory(p.join(dir.path, 'Lightkiln', 'custom_watermarks'))..createSync(recursive: true);
     // Custom background image: 400×100 with four vertical stripes in red, green, blue and white.
     final stripes = img.Image(width: 400, height: 100);
     for (final px in stripes) {

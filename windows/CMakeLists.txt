@@ -1,6 +1,6 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
-project(e4pix LANGUAGES CXX)
+project(lightkiln LANGUAGES CXX)
 
 add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
@@ -8,7 +8,7 @@ add_compile_options("$<$<C_COMPILER_ID:MSVC>:/utf-8>")
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "e4pix")
+set(BINARY_NAME "lightkiln")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.

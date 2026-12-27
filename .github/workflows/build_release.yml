@@ -302,12 +302,12 @@ jobs:
 
           # Create .desktop entry
           mkdir -p "$APPDIR/usr/share/applications"
-          cat > "$APPDIR/usr/share/applications/e4pix.desktop" << 'EOF'
+          cat > "$APPDIR/usr/share/applications/lightkiln.desktop" << 'EOF'
           [Desktop Entry]
           Name=Lightkiln
           Comment=RAW Photo Editor
-          Exec=e4pix
-          Icon=e4pix
+          Exec=lightkiln
+          Icon=lightkiln
           Type=Application
           Categories=Graphics;Photography;
           EOF
@@ -315,8 +315,8 @@ jobs:
           # Copy app icon
           if [ -f "assets/icon/icon.png" ]; then
             mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
-            cp "assets/icon/icon.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/e4pix.png"
-            cp "assets/icon/icon.png" "$APPDIR/e4pix.png"
+            cp "assets/icon/icon.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/lightkiln.png"
+            cp "assets/icon/icon.png" "$APPDIR/lightkiln.png"
           fi
 
           export LDAI_OUTPUT="$OUTPUT"
@@ -328,19 +328,19 @@ jobs:
 
           # Run linuxdeploy (fallback to --appimage-extract-and-run if FUSE unavailable)
           "$LINUXDEPLOY" --appdir "$APPDIR" \
-            --executable "$APPDIR/e4pix" "${LIBRARIES[@]}" \
-            --desktop-file "$APPDIR/usr/share/applications/e4pix.desktop" \
+            --executable "$APPDIR/lightkiln" "${LIBRARIES[@]}" \
+            --desktop-file "$APPDIR/usr/share/applications/lightkiln.desktop" \
             --plugin gtk \
             --output appimage 2>&1 || {
               "$LINUXDEPLOY" --appimage-extract-and-run --appdir "$APPDIR" \
-                --executable "$APPDIR/e4pix" "${LIBRARIES[@]}" \
-                --desktop-file "$APPDIR/usr/share/applications/e4pix.desktop" \
+                --executable "$APPDIR/lightkiln" "${LIBRARIES[@]}" \
+                --desktop-file "$APPDIR/usr/share/applications/lightkiln.desktop" \
                 --plugin gtk \
                 --output appimage
             }
 
           # Rename if needed
-          for f in e4pix-*.AppImage; do
+          for f in Lightkiln-*.AppImage; do
             if [ -f "$f" ] && [ "$f" != "$OUTPUT" ]; then
               mv "$f" "$OUTPUT"
               break
@@ -362,33 +362,33 @@ jobs:
           DEB_DIR="build/deb/e4pix_${VERSION}_amd64"
           DEB_FILE="e4pix_${VERSION}_Linux_amd64.deb"
 
-          mkdir -p "$DEB_DIR/opt/e4pix"
+          mkdir -p "$DEB_DIR/opt/lightkiln"
           mkdir -p "$DEB_DIR/usr/share/applications"
           mkdir -p "$DEB_DIR/usr/share/icons/hicolor/256x256/apps"
           mkdir -p "$DEB_DIR/DEBIAN"
 
           # Copy Flutter bundle
-          cp -R "$BUNDLE"/* "$DEB_DIR/opt/e4pix/"
+          cp -R "$BUNDLE"/* "$DEB_DIR/opt/lightkiln/"
 
           # .desktop entry
-          cat > "$DEB_DIR/usr/share/applications/e4pix.desktop" << 'EOF'
+          cat > "$DEB_DIR/usr/share/applications/lightkiln.desktop" << 'EOF'
           [Desktop Entry]
           Name=Lightkiln
           Comment=RAW Photo Editor
-          Exec=/opt/e4pix/e4pix
-          Icon=e4pix
+          Exec=/opt/lightkiln/lightkiln
+          Icon=lightkiln
           Type=Application
           Categories=Graphics;Photography;
           EOF
 
           # Icon
           if [ -f "assets/icon/icon.png" ]; then
-            cp "assets/icon/icon.png" "$DEB_DIR/usr/share/icons/hicolor/256x256/apps/e4pix.png"
+            cp "assets/icon/icon.png" "$DEB_DIR/usr/share/icons/hicolor/256x256/apps/lightkiln.png"
           fi
 
           # DEBIAN control
           cat > "$DEB_DIR/DEBIAN/control" << EOF
-          Package: e4pix
+          Package: lightkiln
           Version: ${DEB_VERSION}
           Section: graphics
           Priority: optional
@@ -437,7 +437,7 @@ jobs:
               exit 1
             fi
           }
-          try_run portable "$BUNDLE/e4pix"
+          try_run portable "$BUNDLE/lightkiln"
           try_run AppImage "$IMAGE" --appimage-extract-and-run
 
       - name: 📤 Upload Linux Artifacts
@@ -513,7 +513,7 @@ jobs:
           <dict>
               <key>CFBundleDevelopmentRegion</key> <string>en</string>
               <key>CFBundleExecutable</key>          <string>e4pix_raw</string>
-              <key>CFBundleIdentifier</key>          <string>com.yusuaois.e4pix.raw</string>
+              <key>CFBundleIdentifier</key>          <string>com.lightkiln.lightkiln.raw</string>
               <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
               <key>CFBundleName</key>                <string>e4pix_raw</string>
               <key>CFBundlePackageType</key>         <string>FMWK</string>
@@ -545,7 +545,7 @@ jobs:
 
       - name: 📦 Bundle Libraries into .app
         run: |
-          APP="build/macos/Build/Products/Release/e4pix.app"
+          APP="build/macos/Build/Products/Release/Lightkiln.app"
           FRAMEWORKS="$APP/Contents/Frameworks"
           mkdir -p "$FRAMEWORKS"
           cp -R build/macos_framework/e4pix_raw.framework "$FRAMEWORKS/"
@@ -559,11 +559,11 @@ jobs:
 
       - name: 🧪 Check the macOS App
         run: |
-          APP="$PWD/build/macos/Build/Products/Release/e4pix.app"
+          APP="$PWD/build/macos/Build/Products/Release/Lightkiln.app"
           codesign --verify --deep --strict --verbose=2 "$APP"
 
           # Every executable and library must be universal.
-          lipo "$APP/Contents/MacOS/e4pix" -verify_arch x86_64 arm64
+          lipo "$APP/Contents/MacOS/Lightkiln" -verify_arch x86_64 arm64
           for f in "$APP"/Contents/Frameworks/*.dylib "$APP"/Contents/Frameworks/*.framework; do
             [ -d "$f" ] && f="$f/$(basename "$f" .framework)"
             lipo "$f" -verify_arch x86_64 arm64 || { echo "::error::$f is not universal"; exit 1; }
@@ -578,17 +578,17 @@ jobs:
           ./try_open "$APP/Contents/Frameworks/e4pix_raw.framework/e4pix_raw" libonnxruntime.1.22.0.dylib
 
           # A working build stays open. Exiting within 20 seconds is a failure.
-          "$APP/Contents/MacOS/e4pix" > run-macos.log 2>&1 &
+          "$APP/Contents/MacOS/Lightkiln" > run-macos.log 2>&1 &
           PID=$!
           sleep 20
           cat run-macos.log
-          kill "$PID" 2> /dev/null || { echo "::error::e4pix.app does not start"; exit 1; }
+          kill "$PID" 2> /dev/null || { echo "::error::Lightkiln.app does not start"; exit 1; }
 
       - name: 💿 Create DMG
         run: |
           DMG="e4pix_${TAG}_macOS.dmg"
           mkdir -p build/dmg
-          ditto build/macos/Build/Products/Release/e4pix.app build/dmg/e4pix.app
+          ditto build/macos/Build/Products/Release/Lightkiln.app build/dmg/Lightkiln.app
           ln -sfn /Applications build/dmg/Applications
           hdiutil create -volname "Lightkiln" -srcfolder build/dmg -ov -format UDZO "$DMG"
 

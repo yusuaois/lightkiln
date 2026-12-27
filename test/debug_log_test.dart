@@ -303,13 +303,13 @@ void main() {
 
   test('two exports in the same minute give two files', () async {
     final target = Directory(p.join(dir.path, 'out'))..createSync();
-    final source = File(p.join(dir.path, 'e4pix_log_20260304_0506.txt'));
-    for (final (text, name) in [('one', 'e4pix_log_20260304_0506.txt'), ('two', 'e4pix_log_20260304_0506_1.txt')]) {
+    final source = File(p.join(dir.path, 'lightkiln_log_20260304_0506.txt'));
+    for (final (text, name) in [('one', 'lightkiln_log_20260304_0506.txt'), ('two', 'lightkiln_log_20260304_0506_1.txt')]) {
       source.writeAsStringSync(text);
       final saved = await saveExportedLog(target.path, source);
       expect(p.basename(saved.path), name);
       expect(saved.readAsStringSync(), text);
     }
-    expect(File(p.join(target.path, 'e4pix_log_20260304_0506.txt')).readAsStringSync(), 'one');
+    expect(File(p.join(target.path, 'lightkiln_log_20260304_0506.txt')).readAsStringSync(), 'one');
   });
 }

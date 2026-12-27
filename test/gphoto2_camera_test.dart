@@ -185,7 +185,7 @@ void main() {
       await Future.wait([controller.stopTether(), controller.stopTether()]);
       expect(controller.isActive, isFalse);
       expect((await events).last, isA<CameraDisconnected>());
-      expect(names().where((n) => n.startsWith('e4pix-in')), isEmpty);
+      expect(names().where((n) => n.startsWith('lightkiln-in')), isEmpty);
       await controller.stopTether();
     }, skip: here);
 
@@ -368,7 +368,7 @@ void main() {
 
     Never missing(String command) => throw ProcessException(command, const [], 'No such file or directory', 2);
 
-    String inbox(Directory folder) => p.join(folder.path, 'e4pix-in-20260304-050607');
+    String inbox(Directory folder) => p.join(folder.path, 'lightkiln-in-20260304-050607');
 
     test('command: runs in the inbox with a file name without a path, and keeps photos on the card except on Fujifilm cameras', () async {
       final folder = Directory(p.join(saves.path, '100% (照片)'))..createSync();

@@ -1,4 +1,4 @@
-package com.yusuaois.e4pix.update
+package com.lightkiln.lightkiln.update
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,7 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import com.yusuaois.e4pix.R
+import com.lightkiln.lightkiln.R
 
 /**
  * Posts a notification after an update started from the app is installed. From Android 10 on an app
@@ -24,7 +24,7 @@ class UpdatedReceiver : BroadcastReceiver() {
             preferences(context).edit().putBoolean("updating", updating).commit()
         }
 
-        private fun preferences(context: Context) = context.getSharedPreferences("e4pix_update", Context.MODE_PRIVATE)
+        private fun preferences(context: Context) = context.getSharedPreferences("lightkiln_update", Context.MODE_PRIVATE)
     }
 
     override fun onReceive(context: Context, intent: Intent) {

@@ -62,7 +62,7 @@ InstallKind? installKindOf({
       if ((environment['APPIMAGE'] ?? '').isNotEmpty && mount.isNotEmpty && executable.startsWith('$mount/')) {
         return InstallKind.appImage;
       }
-      return executable.startsWith('/opt/e4pix/') ? InstallKind.deb : InstallKind.tarGz;
+      return executable.startsWith('/opt/lightkiln/') ? InstallKind.deb : InstallKind.tarGz;
   }
   return null;
 }

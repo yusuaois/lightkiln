@@ -54,14 +54,14 @@ Wi-Fi.
 and an event channel. On the other side are Kotlin classes and a small JNI library:
 
 - `UsbCameraManager`
-  ([UsbCameraManager.kt](../android/app/src/main/kotlin/com/yusuaois/e4pix/camera/UsbCameraManager.kt)) finds the USB
+  ([UsbCameraManager.kt](../android/app/src/main/kotlin/com/lightkiln/lightkiln/camera/UsbCameraManager.kt)) finds the USB
   device, asks for permission, and opens it. Android doesn't let native code open USB devices, so the open file
   descriptor is passed on to libgphoto2.
-- `GPhoto2Native` ([GPhoto2Native.kt](../android/app/src/main/kotlin/com/yusuaois/e4pix/camera/GPhoto2Native.kt)) copies
+- `GPhoto2Native` ([GPhoto2Native.kt](../android/app/src/main/kotlin/com/lightkiln/lightkiln/camera/GPhoto2Native.kt)) copies
   the camera drivers of libgphoto2 from the assets to the private folder of the app, because libgphoto2 loads them as
   files.
-- `E4pixCameraPlugin`
-  ([E4pixCameraPlugin.kt](../android/app/src/main/kotlin/com/yusuaois/e4pix/camera/E4pixCameraPlugin.kt)) runs a session
+- `LightkilnCameraPlugin`
+  ([LightkilnCameraPlugin.kt](../android/app/src/main/kotlin/com/lightkiln/lightkiln/camera/LightkilnCameraPlugin.kt)) runs a session
   as one coroutine: open, wait for events, download, close.
 
 There is one native camera object for the process. A new session waits until the previous one has closed it. Each event

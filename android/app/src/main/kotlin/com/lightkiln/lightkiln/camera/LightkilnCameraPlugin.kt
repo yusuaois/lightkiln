@@ -1,4 +1,4 @@
-package com.yusuaois.e4pix.camera
+package com.lightkiln.lightkiln.camera
 
 import android.app.Activity
 import android.util.Log
@@ -11,13 +11,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
-class E4pixCameraPlugin(
+class LightkilnCameraPlugin(
     private val activity: Activity,
     messenger: BinaryMessenger,
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
     companion object {
-        private const val TAG = "e4pix-plugin"
+        private const val TAG = "lightkiln-plugin"
 
         /**
          * There is one camera object per process. A tethering session holds this lock from opening to
@@ -32,8 +32,8 @@ class E4pixCameraPlugin(
         }
     }
 
-    private val methodChannel = MethodChannel(messenger, "e4pix/camera")
-    private val eventChannel  = EventChannel(messenger, "e4pix/camera/events")
+    private val methodChannel = MethodChannel(messenger, "lightkiln/camera")
+    private val eventChannel  = EventChannel(messenger, "lightkiln/camera/events")
     private val usb           = UsbCameraManager(activity)
     private val scope         = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 

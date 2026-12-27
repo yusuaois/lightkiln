@@ -317,7 +317,7 @@ void main() {
     final files = downloads.listSync().whereType<File>().toList();
     expect(files, hasLength(2));
     for (final file in files) {
-      expect(p.basename(file.path), matches(r'^e4pix-log-\d{8}-\d{4}(_1)?\.txt$'));
+      expect(p.basename(file.path), matches(r'^lightkiln-log-\d{8}-\d{4}(_1)?\.txt$'));
       expect(file.readAsStringSync(), seen);
     }
     expect(find.textContaining('已保存：${downloads.path}'), findsOneWidget);
@@ -347,12 +347,12 @@ void main() {
   testWidgets('on a phone: uses the save dialog of the system; says nothing on cancel and reports an error', (tester) async {
     await open(tester);
     await press(tester, '保存');
-    expect(picker.saved.single.$1, matches(r'^e4pix-log-\d{8}-\d{4}\.txt$'));
+    expect(picker.saved.single.$1, matches(r'^lightkiln-log-\d{8}-\d{4}\.txt$'));
     expect(picker.saved.single.$2, contains('decoded <file 1>.arw'));
     expect(find.textContaining('已保存'), findsNothing);
-    picker.answer = '/storage/emulated/0/Download/e4pix-log.txt';
+    picker.answer = '/storage/emulated/0/Download/lightkiln-log.txt';
     await press(tester, '保存');
-    expect(find.text('已保存：e4pix-log.txt'), findsOneWidget);
+    expect(find.text('已保存：lightkiln-log.txt'), findsOneWidget);
     picker.error = 'full';
     await press(tester, '保存');
     expect(find.text('保存失败：full'), findsOneWidget);

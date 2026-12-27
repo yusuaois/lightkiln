@@ -7,7 +7,7 @@ import '../theme/app_colors.dart';
 enum BackgroundType {
   solidColor,
 
-  /// Custom image from e4pix/custom_watermarks/.
+  /// Custom image from Lightkiln/custom_watermarks/.
   image,
 
   /// The developed photo with a Gaussian blur.
@@ -177,7 +177,7 @@ class WatermarkConfig {
   final BackgroundType backgroundType;
   final Color backgroundColor;
 
-  /// File name of the custom background in e4pix/custom_watermarks/.
+  /// File name of the custom background in Lightkiln/custom_watermarks/.
   final String? customBackgroundPath;
 
   /// Aspect ratio of the canvas. Null or auto follows the photo.

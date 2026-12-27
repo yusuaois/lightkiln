@@ -30,7 +30,7 @@ class ExportNotificationService {
     );
     const windowsSettings = WindowsInitializationSettings(
       appName: 'Lightkiln',
-      appUserModelId: 'com.yusuaois.e4pix',
+      appUserModelId: 'com.lightkiln.lightkiln',
       guid: '889f074a-463d-4c3e-8c85-618d360fbc35',
     );
 
@@ -97,7 +97,7 @@ class ExportNotificationService {
 
   NotificationDetails _buildNotificationDetails() => const NotificationDetails(
     android: AndroidNotificationDetails(
-      'e4pix_export',
+      'lightkiln_export',
       'Export',
       channelDescription: 'Lightkiln export results',
       importance: Importance.defaultImportance,

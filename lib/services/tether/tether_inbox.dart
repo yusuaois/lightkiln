@@ -34,7 +34,7 @@ class TetherInbox {
 
   /// No leading dot: after a forced exit the user must be able to find the photos, which may be
   /// gone from the camera.
-  static final _name = RegExp(r'^e4pix-in-\d+-\d+$');
+  static final _name = RegExp(r'^lightkiln-in-\d+-\d+$');
   static const _partPrefix = 'tmpfile';
 
   Map<String, int> _sizes = const {};
@@ -58,7 +58,7 @@ class TetherInbox {
 
   static String _nameAt(DateTime t) {
     String pad(int v) => '$v'.padLeft(2, '0');
-    return 'e4pix-in-${t.year}${pad(t.month)}${pad(t.day)}-${pad(t.hour)}${pad(t.minute)}${pad(t.second)}';
+    return 'lightkiln-in-${t.year}${pad(t.month)}${pad(t.day)}-${pad(t.hour)}${pad(t.minute)}${pad(t.second)}';
   }
 
   /// Whether [path] is in an inbox below [root]. A watcher of [root] ignores it, since the file

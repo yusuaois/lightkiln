@@ -11,7 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  const channel = MethodChannel('e4pix/exit_reasons');
+  const channel = MethodChannel('lightkiln/exit_reasons');
   late Object? Function() answer;
 
   setUp(() {

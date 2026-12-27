@@ -1,4 +1,4 @@
-package com.yusuaois.e4pix.camera
+package com.lightkiln.lightkiln.camera
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -17,8 +17,8 @@ import kotlin.coroutines.resume
 class UsbCameraManager(private val context: Context) {
 
     companion object {
-        private const val TAG = "e4pix-usb"
-        private const val ACTION_PERMISSION = "com.yusuaois.e4pix.USB_PERMISSION"
+        private const val TAG = "lightkiln-usb"
+        private const val ACTION_PERMISSION = "com.lightkiln.lightkiln.USB_PERMISSION"
 
         // Common camera vendor IDs (PTP devices)
         private val CAMERA_VIDS = setOf(

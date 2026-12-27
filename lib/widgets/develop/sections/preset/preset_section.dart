@@ -499,7 +499,7 @@ Future<void> showPresetOptions(
 @visibleForTesting
 Future<File> saveExportedPreset(String dir, String xmp) => NewFile.create(
   dir: dir,
-  base: 'e4pix_preset',
+  base: 'lightkiln_preset',
   extension: 'xmp',
   write: (file) => file.writeAsString(xmp),
 );

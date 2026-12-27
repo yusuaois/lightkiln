@@ -27,16 +27,16 @@ void main() {
     test('no package record, or a folder that is not writable: cannot be installed from the app', () async {
       final installer = WindowsInstaller(dir.path);
       expect(await installer.canInstall(), isFalse);
-      File(p.join(dir.path, 'e4pix-files.txt')).createSync();
+      File(p.join(dir.path, 'lightkiln-files.txt')).createSync();
       expect(await installer.canInstall(), isTrue);
       expect(await WindowsInstaller(p.join(dir.path, 'gone')).canInstall(), isFalse);
-      expect(dir.listSync().map((f) => p.basename(f.path)), unorderedEquals(['e4pix-files.txt', 'update']));
+      expect(dir.listSync().map((f) => p.basename(f.path)), unorderedEquals(['lightkiln-files.txt', 'update']));
     });
 
     test('arguments for the installer', () async {
       final runs = <(String, List<String>, String?, ProcessStartMode)>[];
       final installer = WindowsInstaller(
-        r'D:\照片 工具\e4pix',
+        r'D:\照片 工具\Lightkiln',
         start: (exe, args, {workingDirectory, mode = ProcessStartMode.normal}) async {
           runs.add((exe, args, workingDirectory, mode));
           return Process.start(Platform.resolvedExecutable, ['--version']);
@@ -46,12 +46,12 @@ void main() {
       expect(await installer.install(package, assetOf(''), reopen: false, language: 'de'), isTrue);
       final log = '/LOG=${p.join(dir.path, 'update_install.log')}';
       expect(runs.first.$1, package.path);
-      expect(runs.first.$2, ['/SILENT', '/UPDATE=1', r'/DIR=D:\照片 工具\e4pix', '/LANG=zh', log]);
+      expect(runs.first.$2, ['/SILENT', '/UPDATE=1', r'/DIR=D:\照片 工具\Lightkiln', '/LANG=zh', log]);
       expect(runs.last.$2, [
         '/VERYSILENT',
         '/SUPPRESSMSGBOXES',
         '/UPDATE=quiet',
-        r'/DIR=D:\照片 工具\e4pix',
+        r'/DIR=D:\照片 工具\Lightkiln',
         '/LANG=en',
         log,
       ]);
@@ -62,7 +62,7 @@ void main() {
   group('AppImage', () {
     late File image;
     setUp(() {
-      image = File(p.join(dir.path, 'My e4pix.AppImage'))..writeAsStringSync('old');
+      image = File(p.join(dir.path, 'My lightkiln.AppImage'))..writeAsStringSync('old');
       package.writeAsStringSync('new!');
     });
 
@@ -75,7 +75,7 @@ void main() {
       expect(await installer.install(package, assetOf('new!'), reopen: false, language: 'zh'), isTrue);
       expect(image.readAsStringSync(), 'new!');
       expect(image.statSync().mode & 0x1FF, 0x1ED);
-      expect(names(), ['My e4pix.AppImage', 'update']);
+      expect(names(), ['My lightkiln.AppImage', 'update']);
       // The running one is still the old one.
       expect(String.fromCharCodes(running.readSync(9)), 'old');
       running.closeSync();
@@ -87,11 +87,11 @@ void main() {
         throwsA(isA<UpdateException>().having((e) => e.problem, 'problem', UpdateProblem.mismatch)),
       );
       expect(image.readAsStringSync(), 'old');
-      expect(names(), ['My e4pix.AppImage', 'update']);
+      expect(names(), ['My lightkiln.AppImage', 'update']);
     });
 
     test('a link: the file it points to is replaced', () async {
-      final link = Link(p.join(dir.path, 'e4pix'))..createSync(image.path);
+      final link = Link(p.join(dir.path, 'lightkiln'))..createSync(image.path);
       await AppImageInstaller(link.path).install(package, assetOf('new!'), reopen: false, language: 'zh');
       expect(FileSystemEntity.isLinkSync(link.path), isTrue);
       expect(image.readAsStringSync(), 'new!');

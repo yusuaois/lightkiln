@@ -111,7 +111,7 @@ enum PresetNameResult {
 
 class PresetNotifier extends AsyncNotifier<List<Preset>> {
   String? _dir;
-  static const _spKey = 'e4pix_deleted_presets';
+  static const _spKey = 'lightkiln_deleted_presets';
   static const _namespace = 'presets';
   static const _assetPrefix = 'assets/presets/';
 

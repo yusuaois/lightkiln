@@ -102,13 +102,13 @@ function Write-Zip([string] $folder, [string] $zip) {
 
 $releaseDir = Get-FullPath $Release
 $zip = Get-FullPath $Out
-if (-not (Test-Path (Join-Path $releaseDir 'e4pix.exe'))) { throw "No e4pix.exe in $releaseDir" }
+if (-not (Test-Path (Join-Path $releaseDir 'lightkiln.exe'))) { throw "No lightkiln.exe in $releaseDir" }
 
 $vs = Get-VisualStudio
 $runtimeDir = Get-RuntimeFolder $vs
 $dumpbin = Get-Dumpbin $vs
 
-$folder = if ($Stage) { Get-FullPath $Stage } else { Join-Path ([IO.Path]::GetTempPath()) "e4pix-portable-$PID" }
+$folder = if ($Stage) { Get-FullPath $Stage } else { Join-Path ([IO.Path]::GetTempPath()) "lightkiln-portable-$PID" }
 if ((Test-Path $folder) -and (Get-ChildItem $folder -Force | Select-Object -First 1)) { throw "$folder is not empty" }
 try {
   New-Item -ItemType Directory -Force $folder | Out-Null
@@ -125,7 +125,7 @@ try {
   }
   Write-Output 'Every DLL the package needs is in it or part of Windows'
 
-  # The package carries e4pix-files.txt, and an update touches only the files in it.
+  # The package carries lightkiln-files.txt, and an update touches only the files in it.
   & (Join-Path $PSScriptRoot 'write_file_list.ps1') -Dir $folder
 
   Write-Zip $folder $zip

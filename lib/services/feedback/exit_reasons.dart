@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../debug/debug_log_service.dart';
 
-const _channel = MethodChannel('e4pix/exit_reasons');
+const _channel = MethodChannel('lightkiln/exit_reasons');
 
 /// How the last runs of the app ended (at most three, oldest first), in the form of log entries.
 ///

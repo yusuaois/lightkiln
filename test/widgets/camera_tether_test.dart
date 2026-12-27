@@ -89,7 +89,7 @@ void main() {
 
     Future<void> plug(WidgetTester tester) async {
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        'e4pix/devices',
+        'lightkiln/devices',
         const StandardMethodCodec().encodeMethodCall(const MethodCall('changed')),
         null,
       );
@@ -129,7 +129,7 @@ void main() {
     });
 
     testWidgets('no default folder, or the folder is gone: opens the dialog', (tester) async {
-      for (final folder in [null, '/e4pix-missing']) {
+      for (final folder in [null, '/lightkiln-missing']) {
         await open(tester, folder: folder);
         await plug(tester);
         await tester.tap(find.text('开始联机'));

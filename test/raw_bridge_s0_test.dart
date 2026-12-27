@@ -14,7 +14,7 @@
 // works. The library name is libe4pix_raw.so, packaged with the app:
 //   flutter run test/raw_bridge_s0_test.dart -d <device>
 //   --dart-define=E4PIX_RAW_LIB=libe4pix_raw.so
-//   --dart-define=E4PIX_RAW_SAMPLES=/sdcard/Android/data/com.yusuaois.e4pix.debug/files/s0
+//   --dart-define=E4PIX_RAW_SAMPLES=/sdcard/Android/data/com.lightkiln.lightkiln.debug/files/s0
 
 import 'dart:ffi';
 import 'dart:io';

@@ -10,7 +10,7 @@ environment:
 msix_config:
   display_name: Lightkiln
   publisher_display_name: yusuaois
-  identity_name: com.yusuaois.e4pix
+  identity_name: com.lightkiln.lightkiln
   logo_path: assets\icon\icon.png
   install_certificate: false
 

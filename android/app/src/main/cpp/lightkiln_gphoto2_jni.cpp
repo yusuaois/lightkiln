@@ -1,4 +1,4 @@
-// e4pix_gphoto2_jni.cpp
+// lightkiln_gphoto2_jni.cpp
 // JNI bridge to libgphoto2 for Android USB tethered capture.
 
 #include <jni.h>
@@ -19,7 +19,7 @@
 #include <gphoto2/gphoto2-port-info-list.h>
 #include <gphoto2/gphoto2-version.h>
 
-#define TAG "e4pix-jni"
+#define TAG "lightkiln-jni"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
@@ -74,10 +74,10 @@ namespace
 } // namespace
 
 // ============================================================================
-// JNI bindings — package: com.yusuaois.e4pix.camera.GPhoto2Native
+// JNI bindings — package: com.lightkiln.lightkiln.camera.GPhoto2Native
 // ============================================================================
 #define JNI_FN(ret, name) extern "C" JNIEXPORT ret JNICALL \
-    Java_com_yusuaois_e4pix_camera_GPhoto2Native_##name
+    Java_com_lightkiln_lightkiln_camera_GPhoto2Native_##name
 
 // Smoke test
 JNI_FN(jstring, nativeGetLibraryVersion)(JNIEnv *env, jclass)

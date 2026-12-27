@@ -12,7 +12,7 @@ class CameraArrivals {
     _channel.setMethodCallHandler((_) async => _debouncer.run(const Duration(seconds: 1), _look));
   }
 
-  static const _channel = MethodChannel('e4pix/devices');
+  static const _channel = MethodChannel('lightkiln/devices');
 
   final Future<List<DetectedCamera>> Function() detect;
 

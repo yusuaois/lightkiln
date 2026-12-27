@@ -1,4 +1,4 @@
-package com.yusuaois.e4pix
+package com.lightkiln.lightkiln
 
 import android.app.ActivityManager
 import android.content.Context
@@ -14,7 +14,7 @@ object ExitReasons {
     private const val MAX = 3
 
     fun register(context: Context, messenger: BinaryMessenger) {
-        MethodChannel(messenger, "e4pix/exit_reasons").setMethodCallHandler { call, result ->
+        MethodChannel(messenger, "lightkiln/exit_reasons").setMethodCallHandler { call, result ->
             if (call.method == "recent") result.success(recent(context)) else result.notImplemented()
         }
     }

@@ -33,7 +33,7 @@ Future<String> collectFeedbackLog() async {
 Future<String?> saveFeedbackLog(String text, {Future<void> Function(String path) reveal = _reveal}) async {
   final now = DateTime.now();
   String two(int v) => '$v'.padLeft(2, '0');
-  final name = 'e4pix-log-${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}';
+  final name = 'lightkiln-log-${now.year}${two(now.month)}${two(now.day)}-${two(now.hour)}${two(now.minute)}';
   switch (defaultTargetPlatform) {
     case TargetPlatform.windows || TargetPlatform.linux || TargetPlatform.macOS:
       final path = await _saveToDownloads(name, text);

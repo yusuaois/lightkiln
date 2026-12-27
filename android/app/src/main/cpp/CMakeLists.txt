@@ -1,21 +1,21 @@
 cmake_minimum_required(VERSION 3.22)
-project(e4pix_android)
+project(lightkiln_android)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-message(STATUS "==== e4pix_android build ====")
+message(STATUS "==== lightkiln_android build ====")
 message(STATUS "  ANDROID_ABI:        ${ANDROID_ABI}")
 message(STATUS "  ANDROID_PLATFORM:   ${ANDROID_PLATFORM}")
-message(STATUS "  E4PIX_ROOT:         ${E4PIX_ROOT}")
+message(STATUS "  LIGHTKILN_ROOT:         ${LIGHTKILN_ROOT}")
 
-if(NOT DEFINED E4PIX_ROOT)
-    message(FATAL_ERROR "E4PIX_ROOT is not set. Check the cmake arguments in build.gradle.kts")
+if(NOT DEFINED LIGHTKILN_ROOT)
+    message(FATAL_ERROR "LIGHTKILN_ROOT is not set. Check the cmake arguments in build.gradle.kts")
 endif()
 
 # The RAW bridge
 add_subdirectory(
-    ${E4PIX_ROOT}/native/raw_bridge
+    ${LIGHTKILN_ROOT}/native/raw_bridge
     ${CMAKE_BINARY_DIR}/raw_bridge
 )
 
@@ -43,15 +43,15 @@ set_target_properties(libgphoto2 PROPERTIES
     IMPORTED_LOCATION "${JNI_LIBS_DIR}/libgphoto2.so")
 
 # JNI Bridge
-add_library(e4pix_jni SHARED
-    e4pix_gphoto2_jni.cpp
+add_library(lightkiln_jni SHARED
+    lightkiln_gphoto2_jni.cpp
 )
 
-target_include_directories(e4pix_jni PRIVATE
-    ${E4PIX_ROOT}/third_party/libgphoto2-headers
+target_include_directories(lightkiln_jni PRIVATE
+    ${LIGHTKILN_ROOT}/third_party/libgphoto2-headers
 )
 
-target_link_libraries(e4pix_jni
+target_link_libraries(lightkiln_jni
     libgphoto2
     libgphoto2_port
     libusb1.0
@@ -60,4 +60,4 @@ target_link_libraries(e4pix_jni
     android
 )
 
-message(STATUS "JNI lib will be at: $<TARGET_FILE:e4pix_jni>")
+message(STATUS "JNI lib will be at: $<TARGET_FILE:lightkiln_jni>")

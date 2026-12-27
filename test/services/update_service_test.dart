@@ -8,28 +8,28 @@ UpdateAsset asset(String name) => UpdateAsset(name: name, url: 'https://example.
 
 void main() {
   group('which kind is installed', () {
-    const image = {'APPIMAGE': '/home/a/e4pix.AppImage', 'APPDIR': '/tmp/.mount_e4pixAb'};
+    const image = {'APPIMAGE': '/home/a/lightkiln.AppImage', 'APPDIR': '/tmp/.mount_lightkilnAb'};
     InstallKind? kind(String os, String executable, [Map<String, String> environment = const {}]) =>
         installKindOf(os: os, executable: executable, environment: environment);
 
     test('each platform', () {
-      expect(kind('windows', r'C:\e4pix\e4pix.exe'), InstallKind.windows);
-      expect(kind('macos', '/Applications/e4pix.app/Contents/MacOS/e4pix'), InstallKind.macos);
+      expect(kind('windows', r'C:\Lightkiln\lightkiln.exe'), InstallKind.windows);
+      expect(kind('macos', '/Applications/Lightkiln.app/Contents/MacOS/Lightkiln'), InstallKind.macos);
       expect(kind('android', '/system/bin/app_process64'), InstallKind.android);
-      expect(kind('fuchsia', '/pkg/bin/e4pix'), isNull);
+      expect(kind('fuchsia', '/pkg/bin/lightkiln'), isNull);
     });
 
     test('three Linux packages', () {
-      expect(kind('linux', '/tmp/.mount_e4pixAb/usr/bin/e4pix', image), InstallKind.appImage);
-      expect(kind('linux', '/opt/e4pix/e4pix'), InstallKind.deb);
-      expect(kind('linux', '/home/a/e4pix/e4pix'), InstallKind.tarGz);
+      expect(kind('linux', '/tmp/.mount_lightkilnAb/usr/bin/lightkiln', image), InstallKind.appImage);
+      expect(kind('linux', '/opt/lightkiln/lightkiln'), InstallKind.deb);
+      expect(kind('linux', '/home/a/lightkiln/lightkiln'), InstallKind.tarGz);
     });
 
     test('opened from another AppImage: does not count as an AppImage', () {
-      expect(kind('linux', '/home/a/e4pix/e4pix', image), InstallKind.tarGz);
-      expect(kind('linux', '/opt/e4pix/e4pix', image), InstallKind.deb);
-      expect(kind('linux', '/tmp/.mount_e4pixAbc/e4pix', image), InstallKind.tarGz);
-      expect(kind('linux', '/home/a/e4pix', {'APPIMAGE': '', 'APPDIR': ''}), InstallKind.tarGz);
+      expect(kind('linux', '/home/a/lightkiln/lightkiln', image), InstallKind.tarGz);
+      expect(kind('linux', '/opt/lightkiln/lightkiln', image), InstallKind.deb);
+      expect(kind('linux', '/tmp/.mount_lightkilnAbc/lightkiln', image), InstallKind.tarGz);
+      expect(kind('linux', '/home/a/lightkiln', {'APPIMAGE': '', 'APPDIR': ''}), InstallKind.tarGz);
     });
   });
 

@@ -613,7 +613,7 @@ void main() {
           progress: 0.4,
           stage: tr('exportSuperRes'),
           error: status == ExportJobStatus.failed ? tr('exportEditsUnreadable') : null,
-          outputPath: '/storage/emulated/0/Pictures/e4pix/P1022345_edit_1.jpg',
+          outputPath: '/storage/emulated/0/Pictures/Lightkiln/P1022345_edit_1.jpg',
         );
         c.read(exportQueueProvider.notifier).state = [for (final s in ExportJobStatus.values) job(s)];
         await dialog('export queue', (at) => showExportQueue(at));

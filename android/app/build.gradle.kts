@@ -14,7 +14,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.yusuaois.e4pix"
+    namespace = "com.lightkiln.lightkiln"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -34,7 +34,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.yusuaois.e4pix"
+        applicationId = "com.lightkiln.lightkiln"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -49,7 +49,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments.addAll(listOf(
-                    "-DE4PIX_ROOT=${rootDir.absolutePath}/..",
+                    "-DLIGHTKILN_ROOT=${rootDir.absolutePath}/..",
                     "-DANDROID_STL=c++_shared"
                 ))
                 cppFlags.addAll(listOf("-std=c++17"))

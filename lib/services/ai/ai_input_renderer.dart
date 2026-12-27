@@ -63,7 +63,7 @@ class AIInputRenderer {
 
     final tempDir = await getTemporaryDirectory();
     final path =
-        '${tempDir.path}/e4pix_ai_${DateTime.now().millisecondsSinceEpoch}.jpg';
+        '${tempDir.path}/lightkiln_ai_${DateTime.now().millisecondsSinceEpoch}.jpg';
     await File(path).writeAsBytes(jpegBytes);
     return path;
   }

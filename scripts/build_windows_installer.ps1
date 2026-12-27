@@ -15,7 +15,7 @@ $number = $Version -replace '^v', ''
 $Stage = (Resolve-Path $Stage).Path
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 
-$inno = Join-Path ([IO.Path]::GetTempPath()) "e4pix-inno-$innoVersion"
+$inno = Join-Path ([IO.Path]::GetTempPath()) "lightkiln-inno-$innoVersion"
 if (-not (Test-Path "$inno\tools\ISCC.exe")) {
   $zip = "$inno.zip"
   Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/tools.innosetup/$innoVersion/tools.innosetup.$innoVersion.nupkg" -OutFile $zip -UseBasicParsing
@@ -27,6 +27,6 @@ if (-not (Test-Path "$inno\tools\ISCC.exe")) {
 & "$PSScriptRoot\write_file_list.ps1" -Dir $Stage
 $size = (Get-ChildItem $Stage -Recurse -File -Force | Measure-Object Length -Sum).Sum
 & "$inno\tools\ISCC.exe" /Qp "/DVersion=$number" "/DStage=$Stage" "/DStageSize=$size" `
-  "/O$(Split-Path $Out)" "/F$([IO.Path]::GetFileNameWithoutExtension($Out))" "$PSScriptRoot\..\windows\installer\e4pix.iss"
+  "/O$(Split-Path $Out)" "/F$([IO.Path]::GetFileNameWithoutExtension($Out))" "$PSScriptRoot\..\windows\installer\lightkiln.iss"
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 Get-Item $Out | Select-Object Name, Length

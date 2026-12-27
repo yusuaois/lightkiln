@@ -43,7 +43,7 @@ InstallKind? currentInstallKind() => installKindOf(
 );
 
 Future<bool> _isWritable(String folder) async {
-  final probe = File(p.join(folder, '.e4pix-update-$pid'));
+  final probe = File(p.join(folder, '.lightkiln-update-$pid'));
   try {
     await probe.writeAsBytes(const []);
     await probe.delete();
@@ -53,7 +53,7 @@ Future<bool> _isWritable(String folder) async {
   }
 }
 
-/// Starts the setup program (windows/installer/e4pix.iss). It waits for the app to exit, replaces
+/// Starts the setup program (windows/installer/lightkiln.iss). It waits for the app to exit, replaces
 /// the files, and restores them on failure.
 class WindowsInstaller implements UpdateInstaller {
   const WindowsInstaller(this.folder, {this.start = Process.start});
@@ -77,7 +77,7 @@ class WindowsInstaller implements UpdateInstaller {
   /// Local builds have none.
   @override
   Future<bool> canInstall() async =>
-      await File(p.join(folder, 'e4pix-files.txt')).exists() && await _isWritable(folder);
+      await File(p.join(folder, 'lightkiln-files.txt')).exists() && await _isWritable(folder);
 
   @override
   Future<bool> install(File package, UpdateAsset asset, {required bool reopen, required String language}) async {
@@ -152,7 +152,7 @@ class AppImageInstaller implements UpdateInstaller {
 class AndroidInstaller implements UpdateInstaller {
   const AndroidInstaller();
 
-  static const _channel = MethodChannel('e4pix/update');
+  static const _channel = MethodChannel('lightkiln/update');
 
   @override
   InstallKind get kind => InstallKind.android;

@@ -200,7 +200,7 @@ const _wallClockAllowed = <String, Map<String, String>>{
     'final ts = DateTime.now().millisecondsSinceEpoch;': 'ids of the local adjustments made from an AI suggestion',
   },
   'lib/services/ai/ai_input_renderer.dart': {
-    r'e4pix_ai_${DateTime.now().millisecondsSinceEpoch}.jpg': 'name of the temporary file with the input image for the AI',
+    r'lightkiln_ai_${DateTime.now().millisecondsSinceEpoch}.jpg': 'name of the temporary file with the input image for the AI',
   },
   'lib/services/camera/gphoto2_camera_controller.dart': {
     'now ?? (() => DateTime.now())': 'name of a tether inbox; also whether a leftover inbox has been untouched for a day (compared with file modification times)',

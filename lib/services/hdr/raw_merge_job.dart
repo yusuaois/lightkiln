@@ -94,7 +94,7 @@ class RawMergeJob implements MergeJob<RawMergeOutput> {
   Completer<bool>? _answer;
 
   /// Subfolder of the temporary folder, and prefix of the file names in it.
-  static const kTempFolder = 'raw_merge', kTempPrefix = 'e4pix-merge-';
+  static const kTempFolder = 'raw_merge', kTempPrefix = 'lightkiln-merge-';
 
   /// Suffix of the note that records where the result goes, and of the result while it is being
   /// written. The latter keeps an image extension, because Android media folders refuse others.

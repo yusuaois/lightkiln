@@ -21,7 +21,7 @@ void main() {
       ('long path prefix', r'\\?\C:\Users\Bob\a.NEF is gone', '<file 1>.nef is gone'),
       ('Android', '[Sidecar] skipped writing /storage/emulated/0/DCIM/Bob/IMG_1.dng: read-only', '[Sidecar] skipped writing <file 1>.dng: read-only'),
       ('Android, without a space before it', 'path:/storage/emulated/0/DCIM/IMG_1.dng', 'path:<file 1>.dng'),
-      ('folder of the app on Android', '/data/user/0/com.yusuaois.e4pix/files/luts/bob.cube', '<file 1>.cube'),
+      ('folder of the app on Android', '/data/user/0/com.lightkiln.lightkiln/files/luts/bob.cube', '<file 1>.cube'),
       ('Linux', '/home/bob/a b/c.raf not found', '<file 1>.raf not found'),
       ('external drive on macOS', '/Volumes/Bob SSD/c.raf not found', '<file 1>.raf not found'),
       ('content://', 'open content://media/external/images/media/1000012345 failed', 'open <path 1> failed'),

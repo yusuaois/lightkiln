@@ -7,11 +7,11 @@ import 'camera_controller.dart';
 
 /// USB tethering on Android.
 class LibGphoto2AndroidController implements CameraController {
-  static const _channel = MethodChannel('e4pix/camera');
+  static const _channel = MethodChannel('lightkiln/camera');
 
   /// Shared by all controllers: with one stream each, closing the first would also close the next.
   static final Stream<dynamic> _nativeEvents = const EventChannel(
-    'e4pix/camera/events',
+    'lightkiln/camera/events',
   ).receiveBroadcastStream();
 
   /// Number of the session, carried by its events: those of a slow previous session can arrive

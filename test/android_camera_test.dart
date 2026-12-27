@@ -7,8 +7,8 @@ import 'package:e4pix/services/camera/libgphoto2_android_controller.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const _camera = MethodChannel('e4pix/camera');
-const _events = MethodChannel('e4pix/camera/events');
+const _camera = MethodChannel('lightkiln/camera');
+const _events = MethodChannel('lightkiln/camera/events');
 const _found = DetectedCamera(model: 'Fake', port: 'usb:001,002');
 
 void main() {

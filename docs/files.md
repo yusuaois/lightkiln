@@ -8,7 +8,7 @@ folders. This page describes those files and the rules for reading and writing t
 | Edits of `IMG_1.ARW` | `IMG_1.ARW.e4pix.json`, next to the photo |
 | Large masks of the same photo | `IMG_1.ARW.e4pix.assets/`, next to the photo |
 | Presets | `presets/` in the documents folder of the app, as `.xmp` |
-| Watermark pictures | `e4pix/custom_watermarks/` in the documents folder of the app |
+| Watermark pictures | `Lightkiln/custom_watermarks/` in the documents folder of the app |
 | LUTs | `luts/` in the support folder of the app, as `.cube` or `.vlt` |
 | Lens database | `lensfun/` in the support folder of the app |
 | Settings | See [Settings](#settings) |

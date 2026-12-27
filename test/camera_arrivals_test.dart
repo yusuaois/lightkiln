@@ -29,7 +29,7 @@ void main() {
   }
 
   Future<void> change(WidgetTester tester) => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-    'e4pix/devices',
+    'lightkiln/devices',
     const StandardMethodCodec().encodeMethodCall(const MethodCall('changed')),
     null,
   );

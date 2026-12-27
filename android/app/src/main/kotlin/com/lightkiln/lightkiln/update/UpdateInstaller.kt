@@ -1,4 +1,4 @@
-package com.yusuaois.e4pix.update
+package com.lightkiln.lightkiln.update
 
 import android.app.Activity
 import android.app.PendingIntent
@@ -32,11 +32,11 @@ import kotlin.concurrent.thread
 class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
 
     companion object {
-        private const val TAG = "e4pix-update"
+        private const val TAG = "lightkiln-update"
         private const val PERMISSION_REQUEST = 0xE4F
     }
 
-    private val channel = MethodChannel(messenger, "e4pix/update").also { it.setMethodCallHandler(this) }
+    private val channel = MethodChannel(messenger, "lightkiln/update").also { it.setMethodCallHandler(this) }
     private val main = Handler(Looper.getMainLooper())
     private val action = "${activity.packageName}.UPDATE_STATUS"
     private val tokenKey = "${activity.packageName}.UPDATE_TOKEN"
@@ -119,10 +119,10 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
         sessionId = id
         val token = UUID.randomUUID().toString()
         this.token = token
-        thread(name = "e4pix-update") {
+        thread(name = "lightkiln-update") {
             try {
                 installer.openSession(id).use { session ->
-                    session.openWrite("e4pix.apk", 0, apk.length()).use { out ->
+                    session.openWrite("lightkiln.apk", 0, apk.length()).use { out ->
                         apk.inputStream().use { it.copyTo(out, 1 shl 16) }
                         session.fsync(out)
                     }

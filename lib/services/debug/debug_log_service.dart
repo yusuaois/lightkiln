@@ -116,7 +116,7 @@ class DebugLogService {
 
   /// Receives lines from other isolates ([setupIsolateLogging]).
   RawReceivePort? _inbox;
-  static const _portName = 'e4pix/log';
+  static const _portName = 'lightkiln/log';
 
   void _openInbox() {
     final inbox = _inbox = RawReceivePort((Object? message) => add(message as String));
@@ -353,7 +353,7 @@ class DebugLogService {
     final ts =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}'
         '_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
-    final file = File(p.join(dir.path, 'e4pix_log_$ts.txt'));
+    final file = File(p.join(dir.path, 'lightkiln_log_$ts.txt'));
 
     final buf = StringBuffer();
     (await SystemInfo.collect()).toMap().forEach((name, value) => buf.writeln('$name: $value'));
@@ -371,7 +371,7 @@ class DebugLogService {
     final ts =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}'
         '_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
-    final file = File(p.join(dir.path, 'e4pix_log_$ts.json'));
+    final file = File(p.join(dir.path, 'lightkiln_log_$ts.json'));
 
     final entriesList = _entries.map((e) {
       final t = e.time;

@@ -126,7 +126,7 @@ void main() {
       update.show(_states['new version found']!);
       await tester.pump();
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        'e4pix/devices',
+        'lightkiln/devices',
         const StandardMethodCodec().encodeMethodCall(const MethodCall('changed')),
         null,
       );

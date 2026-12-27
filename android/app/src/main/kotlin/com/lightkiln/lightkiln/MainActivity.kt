@@ -1,4 +1,4 @@
-package com.yusuaois.e4pix
+package com.lightkiln.lightkiln
 
 import android.content.Intent
 import android.os.Build
@@ -6,9 +6,9 @@ import android.os.Bundle
 import android.os.Process
 import android.util.Log
 import android.view.WindowManager
-import com.yusuaois.e4pix.camera.E4pixCameraPlugin
-import com.yusuaois.e4pix.camera.GPhoto2Native
-import com.yusuaois.e4pix.update.UpdateInstaller
+import com.lightkiln.lightkiln.camera.LightkilnCameraPlugin
+import com.lightkiln.lightkiln.camera.GPhoto2Native
+import com.lightkiln.lightkiln.update.UpdateInstaller
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -19,7 +19,7 @@ class MainActivity : FlutterActivity() {
         var alive = 0
     }
 
-    private var camera: E4pixCameraPlugin? = null
+    private var camera: LightkilnCameraPlugin? = null
     private var updater: UpdateInstaller? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -28,15 +28,15 @@ class MainActivity : FlutterActivity() {
         // Smoke test
         try {
             val v = GPhoto2Native.nativeGetLibraryVersion()
-            Log.i("e4pix-main", "============================================")
-            v.lines().forEach { Log.i("e4pix-main", it) }
-            Log.i("e4pix-main", "============================================")
+            Log.i("lightkiln-main", "============================================")
+            v.lines().forEach { Log.i("lightkiln-main", it) }
+            Log.i("lightkiln-main", "============================================")
         } catch (e: Throwable) {
-            Log.e("e4pix-main", "version smoke test failed", e)
+            Log.e("lightkiln-main", "version smoke test failed", e)
         }
 
         // Register MethodChannel
-        camera = E4pixCameraPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+        camera = LightkilnCameraPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         updater = UpdateInstaller(this, flutterEngine.dartExecutor.binaryMessenger)
         ExitReasons.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
     }
@@ -73,6 +73,6 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         super.onDestroy()
         alive--
-        if (isFinishing) E4pixCameraPlugin.whenCameraClosed { if (alive == 0) Process.killProcess(Process.myPid()) }
+        if (isFinishing) LightkilnCameraPlugin.whenCameraClosed { if (alive == 0) Process.killProcess(Process.myPid()) }
     }
 }

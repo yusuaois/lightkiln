@@ -54,7 +54,7 @@ void main() {
 
   test('no file of that name: moved with its name, and closing removes the inbox', () async {
     final inbox = await open();
-    expect(p.basename(inbox.path), 'e4pix-in-20260304-050607');
+    expect(p.basename(inbox.path), 'lightkiln-in-20260304-050607');
     put(inbox.path, 'IMG_1.CR3', 'one');
     await sweepTwice(inbox);
     expect(read('IMG_1.CR3'), 'one');
@@ -66,7 +66,7 @@ void main() {
 
   test('opened twice within one second: each has its own inbox', () async {
     final a = await open(), b = await open();
-    expect(p.basename(b.path), 'e4pix-in-20260304-050608');
+    expect(p.basename(b.path), 'lightkiln-in-20260304-050608');
     await a.close();
     await b.close();
   });
@@ -193,10 +193,10 @@ void main() {
     final time = DateTime.now();
     Directory leave(String name) => Directory(p.join(saves.path, name))..createSync();
     final mine = await open(at: time);
-    final recent = leave('e4pix-in-20260101-000000');
+    final recent = leave('lightkiln-in-20260101-000000');
     put(recent.path, 'IMG_1.JPG', 'one');
     put(recent.path, 'tmpfile000', 'half');
-    final other = leave('e4pix-in-notes');
+    final other = leave('lightkiln-in-notes');
     put(other.path, 'IMG_2.JPG', 'two');
     put(mine.path, 'IMG_3.JPG', 'three');
 
@@ -235,10 +235,10 @@ void main() {
 
   test('recognizes files in the inbox', () {
     final root = p.join('a', 'b');
-    expect(TetherInbox.contains(root, p.join(root, 'e4pix-in-20260304-050607', 'x.jpg')), isTrue);
-    expect(TetherInbox.contains(root, p.join(root, 'e4pix-in-20260304-050607')), isFalse);
+    expect(TetherInbox.contains(root, p.join(root, 'lightkiln-in-20260304-050607', 'x.jpg')), isTrue);
+    expect(TetherInbox.contains(root, p.join(root, 'lightkiln-in-20260304-050607')), isFalse);
     expect(TetherInbox.contains(root, p.join(root, 'x.jpg')), isFalse);
-    expect(TetherInbox.contains(root, p.join(root, 'e4pix-in-notes', 'x.jpg')), isFalse);
+    expect(TetherInbox.contains(root, p.join(root, 'lightkiln-in-notes', 'x.jpg')), isFalse);
   });
 }
 

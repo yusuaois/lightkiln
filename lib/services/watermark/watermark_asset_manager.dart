@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../../utils/documents_folder.dart';
 
-/// Custom watermark images of the user, in `e4pix/custom_watermarks/`: png, webp, jpg.
+/// Custom watermark images of the user, in `Lightkiln/custom_watermarks/`: png, webp, jpg.
 class WatermarkAssetManager {
   WatermarkAssetManager._();
 
@@ -16,7 +16,7 @@ class WatermarkAssetManager {
   static Future<String> get dir async {
     if (_dir != null) return _dir!;
     final appDir = await documentsFolder();
-    _dir = p.join(appDir.path, 'e4pix', 'custom_watermarks');
+    _dir = p.join(appDir.path, 'Lightkiln', 'custom_watermarks');
     await Directory(_dir!).create(recursive: true);
     return _dir!;
   }

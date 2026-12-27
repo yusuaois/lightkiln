@@ -1,4 +1,4 @@
-package com.yusuaois.e4pix.camera
+package com.lightkiln.lightkiln.camera
 
 import android.content.Context
 import android.util.Log
@@ -6,7 +6,7 @@ import java.io.File
 import java.io.IOException
 
 object GPhoto2Native {
-    private const val TAG = "e4pix-jni"
+    private const val TAG = "lightkiln-jni"
 
     init {
         try {
@@ -14,7 +14,7 @@ object GPhoto2Native {
             System.loadLibrary("usb-1.0")
             System.loadLibrary("gphoto2_port")
             System.loadLibrary("gphoto2")
-            System.loadLibrary("e4pix_jni")
+            System.loadLibrary("lightkiln_jni")
             Log.i(TAG, "✅ All native libs loaded")
         } catch (e: UnsatisfiedLinkError) {
             Log.e(TAG, "❌ Failed to load native libs", e)

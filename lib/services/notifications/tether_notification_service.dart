@@ -34,7 +34,7 @@ class TetherNotificationService {
     );
     const windowsSettings = WindowsInitializationSettings(
       appName: 'Lightkiln',
-      appUserModelId: 'com.yusuaois.e4pix',
+      appUserModelId: 'com.lightkiln.lightkiln',
       guid: '889f074a-463d-4c3e-8c85-618d360fbc35',
     );
 
@@ -75,7 +75,7 @@ class TetherNotificationService {
       title: tr('tetherCameraNotificationTitle'),
       body: '$model (${tr('saveTo')}: $saveFolder)',
       notificationDetails: _buildNotificationDetails(
-        'e4pix_camera_tether',
+        'lightkiln_camera_tether',
         'Camera Tethering',
       ),
     );
@@ -98,7 +98,7 @@ class TetherNotificationService {
       title: tr('tetherWatcherNotificationTitle'),
       body: watchPath,
       notificationDetails: _buildNotificationDetails(
-        'e4pix_folder_watcher',
+        'lightkiln_folder_watcher',
         'Folder Watcher',
       ),
     );

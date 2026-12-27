@@ -78,7 +78,7 @@ namespace
         if (!dir)
             dir = std::getenv("TEMP");
 #endif
-        return std::string(dir ? dir : "/tmp") + "/e4pix-merge-" + name;
+        return std::string(dir ? dir : "/tmp") + "/lightkiln-merge-" + name;
     }
 
     // Checks without opening the file: on Windows nobody else can open the temporary file of a

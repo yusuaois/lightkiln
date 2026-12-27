@@ -386,7 +386,7 @@ void main() {
       });
 
       test('deleted ones do not come back, new ones are added', () async {
-        SharedPreferences.setMockInitialValues({...prefs, 'e4pix_deleted_presets': jsonEncode([name, 'Fuji Eterna'])});
+        SharedPreferences.setMockInitialValues({...prefs, 'lightkiln_deleted_presets': jsonEncode([name, 'Fuji Eterna'])});
         await launch('B');
         expect(names(), isNot(contains(name)));
         expect(names(), isNot(contains('Fuji Eterna')));
@@ -645,8 +645,8 @@ void main() {
   test('exporting a preset: a number is added when the folder already has one, and the existing file is unchanged', () async {
     final first = await saveExportedPreset(docs.path, _xmp('1'));
     final second = await saveExportedPreset(docs.path, _xmp('2'));
-    expect(p.basename(first.path), 'e4pix_preset.xmp');
-    expect(p.basename(second.path), 'e4pix_preset_1.xmp');
+    expect(p.basename(first.path), 'lightkiln_preset.xmp');
+    expect(p.basename(second.path), 'lightkiln_preset_1.xmp');
     expect(first.readAsStringSync(), _xmp('1'));
     expect(second.readAsStringSync(), _xmp('2'));
   });

@@ -8,7 +8,7 @@
 ; update-unfinished.txt stays in {app}, and the next run of the installer first undoes the swap, then installs again.
 ; Windows starts that run at the next login if the power went out.
 ;
-; e4pix-files.txt lists the installed files, also in the portable package. Updating and uninstalling touch only the
+; lightkiln-files.txt lists the installed files, also in the portable package. Updating and uninstalling touch only the
 ; files in it and leave everything else in the folder alone.
 ;
 ; An update from the app registers the folder as usual if it was registered before. Any other folder is a portable copy:
@@ -20,7 +20,7 @@
 ; Windows file versions are numbers only: 3.0.0-rc.1 becomes 3.0.0.
 #define Numbers Copy(Version, 1, Pos("-", Version + "-") - 1)
 #define StageMB Str(Int(StageSize) / 1048576 + 1)
-#define Id "com.yusuaois.e4pix"
+#define Id "com.lightkiln.lightkiln"
 #define Url "https://github.com/yusuaois/e4pix"
 
 [Setup]
@@ -33,7 +33,7 @@ AppPublisherURL={#Url}
 AppSupportURL={#Url}/issues
 AppUpdatesURL={#Url}/releases
 VersionInfoVersion={#Numbers}
-DefaultDirName={autopf}\e4pix
+DefaultDirName={autopf}\Lightkiln
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -46,7 +46,7 @@ CloseApplications=no
 SetupMutex={#Id}.setup
 Uninstallable=not IsPortable
 UninstallDisplayName=Lightkiln
-UninstallDisplayIcon={app}\e4pix.exe
+UninstallDisplayIcon={app}\lightkiln.exe
 SetupIconFile=..\runner\resources\app_icon.ico
 ShowLanguageDialog=no
 WizardStyle=modern dynamic
@@ -77,17 +77,17 @@ en.Unfinished=The Lightkiln update did not finish. Run the installer again to re
 zh.Unfinished=Lightkiln 更新未完成。请重新运行安装程序进行修复，设置、预设和照片编辑不受影响。%n下载地址：{#Url}/releases
 
 [Files]
-Source: "{#Stage}\*"; DestDir: "{app}\.update\new"; Excludes: "\e4pix-files.txt"; Flags: recursesubdirs ignoreversion uninsneveruninstall
+Source: "{#Stage}\*"; DestDir: "{app}\.update\new"; Excludes: "\lightkiln-files.txt"; Flags: recursesubdirs ignoreversion uninsneveruninstall
 ; The list goes last: once it is unpacked, the new version is complete.
-Source: "{#Stage}\e4pix-files.txt"; DestDir: "{app}\.update\new"; Flags: ignoreversion uninsneveruninstall; AfterInstall: SwapIn
+Source: "{#Stage}\lightkiln-files.txt"; DestDir: "{app}\.update\new"; Flags: ignoreversion uninsneveruninstall; AfterInstall: SwapIn
 
 [Icons]
-Name: "{autoprograms}\e4pix"; Filename: "{app}\e4pix.exe"; Check: not IsUpdate
-Name: "{autodesktop}\e4pix"; Filename: "{app}\e4pix.exe"; Check: WantsDesktopIcon
+Name: "{autoprograms}\Lightkiln"; Filename: "{app}\lightkiln.exe"; Check: not IsUpdate
+Name: "{autodesktop}\Lightkiln"; Filename: "{app}\lightkiln.exe"; Check: WantsDesktopIcon
 
 [Run]
-Filename: "{app}\e4pix.exe"; Description: "{cm:LaunchProgram,Lightkiln}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\e4pix.exe"; Flags: nowait; Check: WantsReopen
+Filename: "{app}\lightkiln.exe"; Description: "{cm:LaunchProgram,Lightkiln}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\lightkiln.exe"; Flags: nowait; Check: WantsReopen
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\.update"
@@ -95,8 +95,8 @@ Type: files; Name: "{app}\update-unfinished.txt"
 
 [Code]
 const
-  Exe = 'e4pix.exe';
-  ListFile = 'e4pix-files.txt';
+  Exe = 'lightkiln.exe';
+  ListFile = 'lightkiln-files.txt';
   MarkFile = 'update-unfinished.txt';
   RunOnce = 'Software\Microsoft\Windows\CurrentVersion\RunOnce';
 
@@ -350,7 +350,7 @@ begin
   DesktopIcon.Width := WizardForm.SelectDirPage.Width - DesktopIcon.Left;
   DesktopIcon.Height := ScaleY(20);
   DesktopIcon.Caption := CustomMessage('DesktopIcon');
-  DesktopIcon.Checked := (Registered = '') or FileExists(ExpandConstant('{autodesktop}\e4pix.lnk'));
+  DesktopIcon.Checked := (Registered = '') or FileExists(ExpandConstant('{autodesktop}\Lightkiln.lnk'));
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
