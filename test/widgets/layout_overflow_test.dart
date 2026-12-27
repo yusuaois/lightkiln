@@ -1,4 +1,5 @@
-// 每一页、每种窗口大小、中英文、三档系统字号都摆一遍：没有东西伸到格子外面（Flutter 报 overflowed）
+// 每一页、每种窗口大小、中英文、三档系统字号都摆一遍：没有东西伸到格子外面（Flutter 报 overflowed）；
+// 开发页、对比、裁剪的主画面不小于定下的线（摆得下、照片却小得没法用，前一条查不出来）
 import 'dart:async';
 
 import 'package:easy_localization/easy_localization.dart' hide TextDirection;
@@ -37,6 +38,8 @@ import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
 import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
 import 'package:e4pix/widgets/export/export_dialog.dart';
 import 'package:e4pix/widgets/export/export_queue_panel.dart';
+import 'package:e4pix/widgets/preview/crop_overlay.dart';
+import 'package:e4pix/widgets/preview/preview_area.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/doc_v2_samples.dart';
@@ -57,6 +60,9 @@ const _sizes = [
 ];
 const _windows = [_desktop, Size(1920, 1080), _smallWindow];
 const _scales = [1.0, 1.3, 2.0];
+
+/// 主画面的短边至少这么多
+const _leastSide = 120.0;
 
 NodeId _id(String s) => NodeId(s);
 
@@ -172,7 +178,8 @@ class _Bench {
   );
 
   /// 同一页的每种大小、每档字号。[act] 在摆好之后做（点开菜单、弹出对话框），这时每一种都重新摆；
-  /// 不用做什么的，摆好之后只改窗口和字号。[keyboard] 时手机上再开着键盘来一遍
+  /// 不用做什么的，摆好之后只改窗口和字号。[keyboard] 时手机上再开着键盘来一遍。[picture]：这一页的主画面，
+  /// 和它至少占窗口面积的几成（短边另外不小于 [_leastSide]）
   Future<void> page(
     String name,
     Widget home, {
@@ -180,6 +187,7 @@ class _Bench {
     Future<void> Function()? act,
     List<Size> sizes = _sizes,
     bool keyboard = false,
+    (Finder, double)? picture,
   }) async {
     // 手机、平板用触屏的尺寸，窗口用鼠标的
     for (final (platform, group) in [
@@ -220,6 +228,12 @@ class _Bench {
               if (act != null) {
                 await act();
                 await settle();
+              }
+              if (picture case (final at, final share)?) {
+                final r = t.getSize(at);
+                if (r.shortestSide < _leastSide || r.width * r.height < share * size.width * size.height) {
+                  found.add('$where：主画面只有 ${r.width.round()}×${r.height.round()}');
+                }
               }
             }
           }
@@ -418,7 +432,11 @@ void main() {
           if (f.evaluate().isNotEmpty) await t.tap(f.first, warnIfMissed: false);
         }
 
-        await b.page('开发页', develop);
+        // 主画面的线是现在量出来的最小值往下一点：预览区最小 376×124（400×520 的窗口），占 22%
+        await b.page('开发页', develop, picture: (find.byType(PreviewArea), 0.2));
+        c.read(compareViewModeProvider.notifier).toggleSplit();
+        await b.page('对比', develop, picture: (find.byType(PreviewArea), 0.2));
+        c.read(compareViewModeProvider.notifier).turnOff();
         await b.page(
           '局部',
           develop,
@@ -447,7 +465,8 @@ void main() {
         c.read(exportSelectionNotifierProvider.notifier).toggleMode();
 
         c.read(cropEditModeProvider.notifier).set(true);
-        await b.page('裁剪', develop);
+        // 裁剪时量的是照片自己（3:2 的横片）：最小 185×123（400×520、字号 2 倍），占 10.9%
+        await b.page('裁剪', develop, picture: (find.byType(CropOverlay), 0.1));
         c.read(cropEditModeProvider.notifier).set(false);
 
         final tether = c.read(tetherSessionNotifierProvider.notifier);
