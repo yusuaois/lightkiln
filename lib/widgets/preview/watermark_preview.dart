@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
 import '../../core/models/watermark_config.dart';
-import '../../native/raw_bridge.dart';
 import '../../utils/image_loader_util.dart';
 import '../../render/watermark_geometry.dart';
 import '../../render/graph/shader_registry.dart';
@@ -24,8 +23,8 @@ import 'multi_pass_preview.dart';
 /// - [FittedBox] 将整块画布等比缩放适配 UI 容器
 ///
 /// Layer 0: 背景（纯色 / 图片 / 模糊原图）
-/// Layer 1: Logo + EXIF 信息
-/// Layer 2: 清晰调色原图
+/// Layer 1: 清晰调色原图
+/// Layer 2: Logo + EXIF 信息
 class WatermarkPreview extends ConsumerWidget {
   final DecodedImageState state;
   final EditDocument params;
@@ -40,18 +39,13 @@ class WatermarkPreview extends ConsumerWidget {
     final cropAspect = out.width / out.height;
     final hasLogo = watermarkHasLogo(config);
     final exifStr = resolveWatermarkExif(config, state.metadata);
-    final showExif = watermarkShowExif(config, exifText: exifStr);
 
     final geometry = WatermarkGeometry.compute(
       imageAspectRatio: cropAspect,
       config: config,
       hasLogo: hasLogo,
-      showExif: showExif,
+      showExif: exifStr != null,
     );
-
-    final textColor = config.colorMode == WatermarkColorMode.light
-        ? AppColors.textPrimary
-        : Colors.black;
 
     final shaders = ref.watch(shaderRegistryProvider).value;
     if (shaders == null) {
@@ -61,7 +55,6 @@ class WatermarkPreview extends ConsumerWidget {
     return _WatermarkCanvas(
       geometry: geometry,
       config: config,
-      textColor: textColor,
       imageLayer: _ComplexImageLayer(
         shaders: shaders,
         sourceImage: state.uiImage,
@@ -69,13 +62,7 @@ class WatermarkPreview extends ConsumerWidget {
         geometry: geometry,
       ),
       backgroundLayer: _buildBackground(config, geometry, shaders),
-      infoLayer: _InfoLayer(
-        metadata: state.metadata,
-        config: config,
-        geometry: geometry,
-        textColor: textColor,
-        exifText: exifStr,
-      ),
+      infoLayer: _InfoLayer(config: config, geometry: geometry, exifText: exifStr),
     );
   }
 
@@ -113,18 +100,16 @@ class WatermarkPreview extends ConsumerWidget {
 class _WatermarkCanvas extends StatelessWidget {
   final WatermarkGeometry geometry;
   final WatermarkConfig config;
-  final Color textColor;
   final Widget imageLayer;
   final Widget? backgroundLayer;
-  final Widget? infoLayer;
+  final Widget infoLayer;
 
   const _WatermarkCanvas({
     required this.geometry,
     required this.config,
-    required this.textColor,
     required this.imageLayer,
     this.backgroundLayer,
-    this.infoLayer,
+    required this.infoLayer,
   });
 
   @override
@@ -141,7 +126,7 @@ class _WatermarkCanvas extends StatelessWidget {
         height: geometry.canvasSize.height,
         color: config.backgroundType == BackgroundType.solidColor
             ? config.backgroundColor
-            : Colors.black,
+            : AppColors.fallbackBg,
         child: Stack(
           clipBehavior: Clip.hardEdge,
           children: _buildStackChildren(shadowColor, showShadow),
@@ -153,24 +138,9 @@ class _WatermarkCanvas extends StatelessWidget {
   List<Widget> _buildStackChildren(Color shadowColor, bool showShadow) {
     return [
       if (backgroundLayer != null) Positioned.fill(child: backgroundLayer!),
-      if (infoLayer != null && geometry.infoBehindImage)
-        _buildInfoLayer(behind: true)!,
       _buildImageLayerShadow(shadowColor, showShadow),
-      if (infoLayer != null && !geometry.infoBehindImage)
-        _buildInfoLayer(behind: false)!,
+      Positioned.fromRect(rect: geometry.infoRect, child: infoLayer),
     ];
-  }
-
-  Widget? _buildInfoLayer({required bool behind}) {
-    if (infoLayer == null) return null;
-    if (geometry.infoBehindImage != behind) return null;
-    return Positioned(
-      left: geometry.infoRect.left,
-      top: geometry.infoRect.top,
-      width: geometry.infoRect.width,
-      height: geometry.infoRect.height,
-      child: infoLayer!,
-    );
   }
 
   Widget _buildImageLayerShadow(Color shadowColor, bool showShadow) {
@@ -202,7 +172,7 @@ class _WatermarkCanvas extends StatelessWidget {
 }
 
 // ──────────────────────────────────────────────────────────────
-// Layer 2: MultiPassPreview
+// Layer 1: MultiPassPreview
 // ──────────────────────────────────────────────────────────────
 
 class _ComplexImageLayer extends ConsumerWidget {
@@ -343,14 +313,11 @@ class _BlurredBackgroundLayerState
     return ClipRect(
       child: ImageFiltered(
         imageFilter: ui.ImageFilter.blur(
-          sigmaX: b.compensatedSigma.clamp(0.0, 50.0),
-          sigmaY: b.compensatedSigma.clamp(0.0, 50.0),
+          sigmaX: b.canvasSigma,
+          sigmaY: b.canvasSigma,
+          tileMode: TileMode.clamp,
         ),
-        child: SizedBox(
-          width: b.thumbW.toDouble(),
-          height: b.thumbH.toDouble(),
-          child: RawImage(image: bg, fit: BoxFit.cover),
-        ),
+        child: RawImage(image: bg, fit: BoxFit.cover),
       ),
     );
   }
@@ -402,32 +369,19 @@ class _CustomImageBackgroundState extends State<_CustomImageBackground> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_image == null) {
-      return Container(color: AppColors.fallbackBg);
-    }
-    return RawImage(image: _image, fit: BoxFit.cover);
-  }
+  Widget build(BuildContext context) => RawImage(image: _image, fit: BoxFit.cover);
 }
 
 // ──────────────────────────────────────────────────────────────
-// Layer 1: Logo + EXIF 信息层
+// Layer 2: Logo + EXIF 信息层
 // ──────────────────────────────────────────────────────────────
 
 class _InfoLayer extends StatelessWidget {
-  final RawMetadata? metadata;
   final WatermarkConfig config;
   final WatermarkGeometry geometry;
-  final Color textColor;
   final String? exifText;
 
-  const _InfoLayer({
-    required this.metadata,
-    required this.config,
-    required this.geometry,
-    required this.textColor,
-    this.exifText,
-  });
+  const _InfoLayer({required this.config, required this.geometry, this.exifText});
 
   @override
   Widget build(BuildContext context) {
@@ -436,19 +390,11 @@ class _InfoLayer extends StatelessWidget {
     }
 
     final exifStr = exifText;
+    final hasLogo = geometry.hasLogo;
 
-    final fontWeight = fontWeightFromIndex(config.fontWeightIndex);
-    final textStyle = TextStyle(
-      fontSize: geometry.fontSize,
-      fontWeight: fontWeight,
-      color: textColor.withValues(alpha: config.textOpacity),
-      fontFamily: config.fontFamily,
-    );
-
-    final hasLogo = watermarkHasLogo(config);
-
+    // 上下不留边：内容按整个信息区居中，和导出一样
     return Padding(
-      padding: EdgeInsets.all(geometry.textPad),
+      padding: EdgeInsets.symmetric(horizontal: geometry.textPad),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
@@ -463,9 +409,10 @@ class _InfoLayer extends StatelessWidget {
           if (exifStr != null)
             Text(
               exifStr,
-              style: textStyle,
+              style: watermarkTextStyle(config),
+              textScaler: TextScaler.noScaling,
               textAlign: TextAlign.center,
-              maxLines: 2,
+              maxLines: kWatermarkTextLines,
               overflow: TextOverflow.ellipsis,
             ),
         ],

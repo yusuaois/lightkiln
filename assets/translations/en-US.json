@@ -11,6 +11,7 @@
   "format": "Format",
   "quality": "Quality",
   "exportDescription": "Will be rendered and saved at full resolution. This may take some time.",
+  "exportWithWatermark": "Watermark border is on and will be exported with the image",
   "stop": "Stop",
   "done": "Done",
   "collapse": "Collapse",

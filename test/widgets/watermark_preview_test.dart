@@ -1,0 +1,98 @@
+// 水印边框的预览：只在水印页上出现；边框上那行字排得和导出一样；导出之前说一声会带上
+import 'package:e4pix/core/models/watermark_config.dart';
+import 'package:e4pix/render/export/watermark_exporter.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/export/export_dialog.dart';
+import 'package:e4pix/widgets/preview/watermark_preview.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'dart:ui' as ui;
+
+import '../helpers/develop_harness.dart';
+import '../helpers/translations.dart';
+
+void main() {
+  setUp(() => loadTranslations('zh-CN'));
+
+  const on = WatermarkConfig(
+    enabled: true,
+    backgroundType: BackgroundType.solidColor,
+    exifMode: ExifMode.custom,
+  );
+
+  Future<DevelopHarness> open(WidgetTester tester, WatermarkConfig config, {DevelopTool tool = DevelopTool.watermark}) async {
+    final h = await DevelopHarness.pump(tester);
+    h.c.read(watermarkConfigProvider.notifier).update(config);
+    h.c.read(developToolProvider.notifier).set(tool);
+    await h.settle();
+    return h;
+  }
+
+  testWidgets('开着：只有水印页上看到带边框的样子', (tester) async {
+    final h = await open(tester, on, tool: DevelopTool.light);
+    expect(find.byType(WatermarkPreview), findsNothing);
+    h.c.read(developToolProvider.notifier).set(DevelopTool.watermark);
+    await h.settle();
+    expect(find.byType(WatermarkPreview), findsOneWidget);
+    h.c.read(watermarkConfigProvider.notifier).update(on.copyWith(enabled: false));
+    await h.settle();
+    expect(find.byType(WatermarkPreview), findsNothing);
+  });
+
+  for (final (what, text) in [('一行', 'e4pix 50mm'), ('放不下', '写得很长的一行字 ' * 60)]) {
+    testWidgets('字排得和导出一样，不跟界面的字号和主题：$what', (tester) async {
+      final config = on.copyWith(customExifText: text);
+      await open(tester, config);
+      final line = find.descendant(of: find.byType(WatermarkPreview), matching: find.byType(RichText));
+      final shown = tester.renderObject<RenderParagraph>(line);
+      final exported = WatermarkExporter.textParagraph(text.trim(), config, 1)
+        ..layout(ui.ParagraphConstraints(width: shown.constraints.maxWidth));
+      addTearDown(exported.dispose);
+      expect(shown.size.height, closeTo(exported.height, 0.01));
+      expect(exported.numberOfLines, what == '一行' ? 1 : 2);
+
+      // 在信息区里上下居中：离照片的下边和画布的下边框一样远
+      final area = tester.renderObject<RenderBox>(find.ancestor(of: line, matching: find.byType(Padding)).first);
+      final top = shown.localToGlobal(Offset.zero, ancestor: area).dy;
+      expect(top, closeTo((area.size.height - shown.size.height) / 2, 0.01));
+    });
+  }
+
+  testWidgets('关着「显示拍摄信息」：没有那行字', (tester) async {
+    await open(tester, on.copyWith(customExifText: '不该有', showExif: false));
+    expect(find.descendant(of: find.byType(WatermarkPreview), matching: find.byType(RichText)), findsNothing);
+  });
+
+  testWidgets('照片大小的读数是百分数', (tester) async {
+    await open(tester, on.copyWith(imageScale: 0.85));
+    expect(find.text('85%'), findsOneWidget);
+  });
+
+  testWidgets('导出对话框：开着水印时说一声', (tester) async {
+    for (final watermark in [true, false]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showExportDialog(
+                context,
+                tasks: const [ExportTask(path: 'a.jpg', document: null, filename: 'a.jpg')],
+                initialQuality: 90,
+                initialTemplate: '{name}',
+                withWatermark: watermark,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('已启用水印边框'), watermark ? findsOneWidget : findsNothing);
+      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+      await tester.pumpAndSettle();
+    }
+  });
+}

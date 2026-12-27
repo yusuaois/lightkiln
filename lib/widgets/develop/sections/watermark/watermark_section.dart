@@ -157,12 +157,11 @@ class WatermarkSection extends ConsumerWidget {
         ),
         DevelopSliderTile(
           label: tr('watermarkImageScale'),
-          value: cfg.imageScale,
+          value: cfg.imageScale * 100,
           min: 0,
-          max: 1.0,
+          max: 100,
           suffix: '%',
-          fractionDigits: 0,
-          onChanged: (v) => set(cfg.copyWith(imageScale: v)),
+          onChanged: (v) => set(cfg.copyWith(imageScale: v / 100)),
         ),
       ],
     );

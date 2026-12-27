@@ -312,8 +312,12 @@ void main() {
     await h.settle();
     expect(await ctrl1(), isTrue);
     h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig(enabled: true));
+    h.c.read(developToolProvider.notifier).set(DevelopTool.watermark);
     await h.settle();
     expect(await ctrl1(), isFalse);
+    h.c.read(developToolProvider.notifier).set(DevelopTool.light);
+    await h.settle();
+    expect(await ctrl1(), isTrue, reason: '开着水印，但不在水印页上');
     await h.settle();
   });
 

@@ -40,9 +40,6 @@ class WatermarkGeometry {
   /// 阴影 Y 偏移
   final double shadowOffsetY;
 
-  /// 文字字号
-  final double fontSize;
-
   /// Logo 最大高度
   final double logoMaxH;
 
@@ -55,9 +52,6 @@ class WatermarkGeometry {
   /// 是否有 EXIF
   final bool hasExif;
 
-  /// 信息层在原图 Z 轴之后（原图覆盖信息层）
-  final bool infoBehindImage;
-
   /// 原图缩放比例（config.imageScale 的快照）
   final double imageScale;
 
@@ -69,12 +63,10 @@ class WatermarkGeometry {
     required this.cornerRadius,
     required this.shadowBlur,
     required this.shadowOffsetY,
-    required this.fontSize,
     required this.logoMaxH,
     required this.textPad,
     required this.hasLogo,
     required this.hasExif,
-    required this.infoBehindImage,
     required this.imageScale,
   });
 
@@ -104,7 +96,7 @@ class WatermarkGeometry {
 
     // ── 信息层高度 ──
     final logoH = hasLogo ? config.logoSize * 48.0 : 0.0;
-    final estTextH = showExif ? config.fontSize * 2.0 : 0.0;
+    final estTextH = showExif ? config.fontSize * kWatermarkTextLines : 0.0;
     final gap = (hasLogo && showExif) ? config.textPadding / 2.0 : 0.0;
     final infoContentH = logoH + gap + estTextH + 2 * config.textPadding;
     final infoH = infoContentH;
@@ -137,7 +129,7 @@ class WatermarkGeometry {
 
     // ── 各层坐标 ──
     final imageX = offsetX + borderW;
-    final imageY = offsetY + borderW;
+    final imageY = offsetY + borderW + (placement == InfoPlacement.above ? infoH : 0);
 
     // 信息层坐标
     final double infoX, infoY;
@@ -177,12 +169,10 @@ class WatermarkGeometry {
       cornerRadius: config.cornerRadius,
       shadowBlur: config.shadowIntensity * 30.0,
       shadowOffsetY: config.shadowIntensity * 8.0,
-      fontSize: config.fontSize,
       logoMaxH: logoH,
       textPad: config.textPadding,
       hasLogo: hasLogo,
       hasExif: showExif,
-      infoBehindImage: placement.behindImage,
       imageScale: imageScale,
     );
   }
@@ -243,19 +233,9 @@ bool watermarkHasLogo(WatermarkConfig c) {
   return false;
 }
 
-/// 判断是否应显示 EXIF（自动模式下需有有效元数据）
-bool watermarkShowExif(WatermarkConfig c, {String? exifText}) {
-  if (!c.showExif) return false;
-  if (c.exifMode == ExifMode.custom) {
-    return (c.customExifText?.trim().isNotEmpty ?? false);
-  }
-  return exifText != null && exifText.isNotEmpty;
-}
-
-/// 解析 EXIF 显示字符串
-///
-/// 自定义模式下返回用户输入文本，自动模式下从 [metadata] 提取
+/// 边框上要写的那行字：自定义模式下是用户输入的，自动模式下从 [metadata] 提取。关着、没有内容时为 null
 String? resolveWatermarkExif(WatermarkConfig config, RawMetadata? metadata) {
+  if (!config.showExif) return null;
   if (config.exifMode == ExifMode.custom) {
     final t = config.customExifText?.trim();
     return (t != null && t.isNotEmpty) ? t : null;
@@ -264,6 +244,21 @@ String? resolveWatermarkExif(WatermarkConfig config, RawMetadata? metadata) {
   final s = metadata.watermarkExif(enabledFields: config.enabledExifFields);
   return s.isEmpty ? null : s;
 }
+
+/// 那行字最多几行：[WatermarkGeometry] 给信息区留的就是两行
+const int kWatermarkTextLines = 2;
+
+/// 那行字的样式，预览和导出同一份；不接界面主题的样式。[scale]：参考画布 → 实际画布
+TextStyle watermarkTextStyle(WatermarkConfig config, {double scale = 1}) => TextStyle(
+  inherit: false,
+  fontSize: config.fontSize * scale,
+  fontWeight: fontWeightFromIndex(config.fontWeightIndex),
+  color: (config.colorMode == WatermarkColorMode.light ? Colors.white : Colors.black).withValues(
+    alpha: config.textOpacity,
+  ),
+  fontFamily: config.fontFamily,
+  locale: config.locale,
+);
 
 /// 将 0–4 索引映射为 [FontWeight]
 FontWeight fontWeightFromIndex(int index) {
@@ -285,10 +280,8 @@ String logoAssetPath(String brand, WatermarkColorMode mode) {
 
 /// 背景模糊降采样参数
 ///
-/// 两阶段策略：降采样到缩略图 → 在缩略图上模糊 → 拉伸填充画布
-/// 返回 (缩略图宽, 缩略图高, 降采样比, 补偿后的模糊 sigma)
-({int thumbW, int thumbH, double downscale, double compensatedSigma})
-computeBlurParams({
+/// 导出先在缩略图上模糊再放大铺满画布，用 thumbSigma；预览直接在参考画布上模糊，用 canvasSigma。两者一样糊
+({int thumbW, int thumbH, double canvasSigma, double thumbSigma}) computeBlurParams({
   required double srcWidth,
   required double srcHeight,
   required double blurSigma,
@@ -298,14 +291,9 @@ computeBlurParams({
 }) {
   final srcLong = math.max(srcWidth, srcHeight);
   final downscale = srcLong > maxThumbEdge ? maxThumbEdge / srcLong : 1.0;
-  final thumbW = (srcWidth * downscale).round();
-  final thumbH = (srcHeight * downscale).round();
+  final thumbW = math.max(1, (srcWidth * downscale).round());
+  final thumbH = math.max(1, (srcHeight * downscale).round());
   final fillScale = math.max(refCanvasWidth / thumbW, refCanvasHeight / thumbH);
-  final compensatedSigma = blurSigma * downscale * fillScale;
-  return (
-    thumbW: thumbW,
-    thumbH: thumbH,
-    downscale: downscale,
-    compensatedSigma: compensatedSigma,
-  );
+  final canvasSigma = (blurSigma * downscale * fillScale).clamp(0.0, 50.0);
+  return (thumbW: thumbW, thumbH: thumbH, canvasSigma: canvasSigma, thumbSigma: canvasSigma / fillScale);
 }

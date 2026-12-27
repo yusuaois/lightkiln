@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/document/document.dart';
 import '../../widgets/develop/sections/local/preset_brush_section.dart' show activePresetBrushProvider, presetStrokeLocal;
 import '../document/document_state.dart';
-import '../watermark/watermark_state.dart';
 import 'brush_state.dart';
 import 'color_picker_state.dart';
 import 'compare_state.dart';
@@ -48,16 +47,12 @@ BrushComponent? previousStrokeTarget(LocalAdjustment l, NodeId? selectedComponen
 /// 这一页上现在落笔会接着画进去的局部调整：画过的笔画只在它里面选、改。
 ///
 /// 局部调整页是选中的那一个，手里要是画笔（手绘模式）；减淡 / 加深、海绵、恢复历史画面页上，
-/// 选中的要是这支画笔自己生成的、能接着画的。别的页面、只读、裁剪、左右对比、水印预览时为 null
+/// 选中的要是这支画笔自己生成的、能接着画的。别的页面、只读、裁剪、左右对比时为 null
 final strokeEditLocalProvider = Provider<NodeId?>((ref) => _strokeEditLocal(ref.watch));
 
 /// [strokeEditLocalProvider] 的值，用 [get] 读：`ref.watch`，或者要当下的值时 `ref.read`
 NodeId? _strokeEditLocal(ProviderReader get) {
-  if (get(cropEditModeProvider) ||
-      get(compareViewModeProvider) == CompareViewMode.split ||
-      get(watermarkConfigProvider.select((c) => c.enabled))) {
-    return null;
-  }
+  if (get(cropEditModeProvider) || get(compareViewModeProvider) == CompareViewMode.split) return null;
   final id = get(selectedLocalIdProvider);
   final preset = get(activePresetBrushProvider);
   if (id == null) return null;
@@ -79,7 +74,7 @@ NodeId? _strokeEditLocal(ProviderReader get) {
 /// 改画过的笔画的状态。
 ///
 /// 只取消选中：那一笔不在文档里了，它的组件关掉了，选中的组件换成了别的画笔组件。
-/// 两样都关：[strokeEditLocalProvider] 换了（换了局部调整、它没了、只读、离开这一页、进裁剪、左右对比、水印预览、
+/// 两样都关：[strokeEditLocalProvider] 换了（换了局部调整、它没了、只读、离开这一页、进裁剪、左右对比、
 /// 画笔换成点选、选中的组件不是画笔了），换了照片，开着「选择笔画」时一笔能选的都没有了。都是主动关：回来时不会还开着。
 /// 「选择笔画」和顶栏的取色器只能开一个；在照片上取样时选中的组件不是画笔，这里本来就关着
 class StrokeSelectionNotifier extends Notifier<StrokeSelection> {
@@ -89,7 +84,6 @@ class StrokeSelectionNotifier extends Notifier<StrokeSelection> {
     ref.listen(selectedLocalIdProvider, (_, _) => _recheck());
     ref.listen(cropEditModeProvider, (_, _) => _recheck());
     ref.listen(compareViewModeProvider, (_, _) => _recheck());
-    ref.listen(watermarkConfigProvider.select((c) => c.enabled), (_, _) => _recheck());
     ref.listen(brushSettingsProvider.select((b) => b.mode), (_, _) => _recheck());
     ref.listen(activePresetBrushProvider, (_, _) => _recheck());
     ref.listen(selectedComponentIdProvider, (_, next) {

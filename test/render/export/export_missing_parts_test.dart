@@ -14,6 +14,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/export_config.dart';
 import 'package:e4pix/core/models/export_errors.dart';
 import 'package:e4pix/core/models/export_job.dart';
+import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
@@ -89,13 +90,14 @@ void main() {
     }
 
     var batch = 0;
-    Future<Map<String, ExportJob>> run() async {
+    Future<Map<String, ExportJob>> run({WatermarkConfig? watermark, bool writeExif = false}) async {
       final config = ExportConfig(
         format: ExportFormat.jpeg,
         jpegQuality: 90,
         filenameTemplate: '{name}',
         outputDir: out.path,
-        writeExif: false,
+        writeExif: writeExif,
+        watermark: watermark,
       );
       c.read(exportQueueProvider.notifier).enqueue(ExportTask.toJobs(c.read(exportTasksProvider), config, batchId: ++batch));
       while (c.read(exportQueueProvider).any((j) => !j.isFinished)) {
@@ -122,6 +124,34 @@ void main() {
       expect(jobs['broken.jpg']!.status, ExportJobStatus.done);
       expect(jobs['broken.jpg']!.document!.develop.exposure, 0.5);
       expect(written(), ['broken.jpg', 'good.jpg']);
+    });
+
+    group('水印边框', () {
+      const on = WatermarkConfig(enabled: true, backgroundType: BackgroundType.solidColor, showExif: false, imageScale: 1);
+      img.Image output(String name) => img.decodeJpg(File(p.join(out.path, name)).readAsBytesSync())!;
+
+      test('照入队那一刻的，之后再开、再关都不管', () async {
+        c.read(watermarkConfigProvider.notifier).update(on);
+        select([good]);
+        await run();
+        expect((output('good.jpg').width, output('good.jpg').height), (24, 16));
+        c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig());
+        select([good]);
+        await run(watermark: on);
+        expect(written(), ['good.jpg', 'good_1.jpg']);
+        expect(output('good_1.jpg').width, greaterThan(24));
+      });
+
+      test('带着边框也写拍摄信息', () async {
+        final path = p.join(dir.path, 'shot.jpg');
+        final image = img.Image(width: 24, height: 16)..exif.imageIfd['Model'] = 'Z 6';
+        File(path).writeAsBytesSync(img.encodeJpg(image));
+        await c.read(shotsNotifierProvider.notifier).addFiles([path]);
+        select([path]);
+        await run(watermark: on, writeExif: true);
+        expect(output('shot.jpg').width, greaterThan(24));
+        expect(output('shot.jpg').exif.imageIfd.model, 'Z 6');
+      });
     });
 
     /// 编辑文件里曝光加两档的照片，在单独一个文件夹里

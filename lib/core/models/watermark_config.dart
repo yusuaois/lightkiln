@@ -42,9 +42,6 @@ enum InfoPlacement {
 
 /// [InfoPlacement] 辅助扩展
 extension InfoPlacementExt on InfoPlacement {
-  /// 信息层是否在 Z 轴位于原图之后（即原图覆盖在信息层上方）
-  bool get behindImage => this == InfoPlacement.above;
-
   /// 是否为叠加模式（信息层覆盖在原图之上）
   bool get isOverlay => switch (this) {
     InfoPlacement.overlayTopLeft ||
@@ -239,6 +236,9 @@ class WatermarkConfig {
   final WatermarkColorMode colorMode;
   final InfoPlacement infoPlacement;
 
+  /// 界面的语言：同一个汉字，各国的字形不同。导出时才带上，不存盘；预览里跟着界面
+  final Locale? locale;
+
   const WatermarkConfig({
     this.enabled = false,
     this.blurRadius = 30.0,
@@ -266,6 +266,7 @@ class WatermarkConfig {
     this.textPadding = 12.0,
     this.colorMode = WatermarkColorMode.light,
     this.infoPlacement = InfoPlacement.below,
+    this.locale,
   });
 
   static const defaults = WatermarkConfig();
@@ -305,6 +306,7 @@ class WatermarkConfig {
     double? textPadding,
     WatermarkColorMode? colorMode,
     InfoPlacement? infoPlacement,
+    Locale? locale,
   }) => WatermarkConfig(
     enabled: enabled ?? this.enabled,
     blurRadius: blurRadius ?? this.blurRadius,
@@ -340,6 +342,7 @@ class WatermarkConfig {
     textPadding: textPadding ?? this.textPadding,
     colorMode: colorMode ?? this.colorMode,
     infoPlacement: infoPlacement ?? this.infoPlacement,
+    locale: locale ?? this.locale,
   );
 
   @override
@@ -371,7 +374,8 @@ class WatermarkConfig {
           textOpacity == other.textOpacity &&
           textPadding == other.textPadding &&
           colorMode == other.colorMode &&
-          infoPlacement == other.infoPlacement;
+          infoPlacement == other.infoPlacement &&
+          locale == other.locale;
 
   @override
   int get hashCode => Object.hashAll([
@@ -401,6 +405,7 @@ class WatermarkConfig {
     textPadding,
     colorMode,
     infoPlacement,
+    locale,
   ]);
 
   // ──────────────────────────────────────────────────────────

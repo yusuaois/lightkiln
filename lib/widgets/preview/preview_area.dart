@@ -127,10 +127,9 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     if (compareMode == CompareViewMode.split) {
       return _buildSplitCompare(widget.state, params, ref);
     }
-    final watermarkOn = ref.watch(
-      watermarkConfigProvider.select((c) => c.enabled),
-    );
-    if (watermarkOn) {
+    // 带水印的样子只在水印页上看：它盖着画面时画不了、取不了色、放不大
+    if (ref.watch(developToolProvider) == DevelopTool.watermark &&
+        ref.watch(watermarkConfigProvider.select((c) => c.enabled))) {
       return _buildWatermarkPreview(widget.state, params, ref);
     }
     return _buildCroppedPreview(widget.state, params, ref);

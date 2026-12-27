@@ -98,12 +98,12 @@ const _developUniformFiles = {
 };
 
 /// 渲染节点的采样档位（§3.5.10）：medium / high 在 Skia 和 Impeller 上语义不同，Impeller 上 high
-/// 让同一次渲染不可重复。扫描 lib/render/ 和 lib/retouch/
-final _highFilter = RegExp(r'FilterQuality\.(medium|high)\b');
+/// 让同一次渲染不可重复。Flutter 的 paintImage 不写就是 medium。扫描 lib/render/ 和 lib/retouch/
+final _highFilter = RegExp(r'FilterQuality\.(medium|high)\b|\bpaintImage\(');
 const _filterScanDirs = ['lib/render/', 'lib/retouch/'];
 const _highFilterAllowed = <String, int>{
-  // 导出阶段的水印 / 边框合成：不属于渲染图，在 SR 之后把最终图缩放进边框
-  'lib/render/export/watermark_exporter.dart': 1,
+  // 导出阶段的水印 / 边框合成：不属于渲染图，在 SR 之后把最终图缩放进边框；背景图和两千像素宽的 Logo 照预览的画法
+  'lib/render/export/watermark_exporter.dart': 3,
 };
 
 /// 高级混合和 saveLayer（阶段 6 子步骤 b，S10）。扫描 lib/render/ 和 lib/retouch/。

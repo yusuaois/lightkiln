@@ -323,9 +323,11 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       return;
     }
 
+    final watermark = ref.read(watermarkConfigProvider);
     final result = await showExportDialog(
       context,
       tasks: tasks,
+      withWatermark: watermark.enabled,
       initialQuality: ref.read(exportQualityProvider),
       initialTemplate: ref.read(exportTemplateProvider),
     );
@@ -337,13 +339,13 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final folder = await FilePicker.getDirectoryPath(dialogTitle: tr('saveTo'));
     if (folder == null || !mounted) return;
 
-    // 快照当前全局 LUT
     final config = ExportConfig(
       format: result.format,
       jpegQuality: result.jpegQuality,
       filenameTemplate: result.filenameTemplate,
       outputDir: folder,
       writeExif: result.writeExif,
+      watermark: watermark.enabled ? watermark.copyWith(locale: Localizations.localeOf(context)) : null,
     );
 
     final baseId = DateTime.now().microsecondsSinceEpoch;

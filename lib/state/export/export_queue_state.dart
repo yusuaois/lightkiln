@@ -180,7 +180,6 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
       return;
     }
 
-    final watermarkCfg = ref.read(watermarkConfigProvider);
     final cfg = job.config;
 
     try {
@@ -197,7 +196,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         writeExif: cfg.writeExif,
         onProgress: (f, s) => _patch(job.id, progress: f, stage: s),
         isCancelled: () => _cancelled.contains(job.id),
-        watermarkConfig: watermarkCfg.enabled ? watermarkCfg : null,
+        watermarkConfig: cfg.watermark,
       );
       _patch(
         job.id,

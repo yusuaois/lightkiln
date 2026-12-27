@@ -375,10 +375,7 @@ class Exporter {
         outHeight: current.height,
       );
 
-      final writeMeta =
-          !(watermarkConfig?.enabled ?? false) &&
-          writeExif &&
-          _hasValidMetadata(metadata);
+      final writeMeta = writeExif && _hasValidMetadata(metadata);
       final bytes = await _encode(
         current.address,
         current.width,

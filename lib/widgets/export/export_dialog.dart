@@ -30,6 +30,7 @@ Future<ExportDialogResult?> showExportDialog(
   required List<ExportTask> tasks,
   required int initialQuality,
   required String initialTemplate,
+  bool withWatermark = false,
 }) {
   ExportFormat format = ExportFormat.png;
   int quality = initialQuality;
@@ -129,7 +130,7 @@ Future<ExportDialogResult?> showExportDialog(
               ),
               const SizedBox(height: 8),
               Text(
-                tr('exportDescription'),
+                [if (withWatermark) tr('exportWithWatermark'), tr('exportDescription')].join('\n'),
                 style: AppTypography.label.copyWith(
                   color: AppColors.text2,
                 ),

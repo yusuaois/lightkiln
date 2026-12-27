@@ -304,9 +304,6 @@ void main() {
     h.c.read(compareViewModeProvider.notifier).toggleSplit();
     await none('左右对比');
     h.c.read(compareViewModeProvider.notifier).turnOff();
-    h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig(enabled: true));
-    await none('水印预览');
-    h.c.read(watermarkConfigProvider.notifier).update(const WatermarkConfig());
     for (final tool in [DevelopTool.spotRemove, DevelopTool.dodgeBurn]) {
       h.c.read(developToolProvider.notifier).set(tool);
       h.c.read(documentProvider.notifier).applyLoaded(const EditDocument(source: SourceInfo(100, 80)));

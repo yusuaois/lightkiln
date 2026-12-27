@@ -96,7 +96,7 @@ class WatermarkExporter {
     try {
       // ── 3. Logo（源文件重新解码）、EXIF 段落（导出分辨率）、背景图 ──
       if (hasLogo) logoImg = await WatermarkLogoLoader.load(config);
-      final exifPara = exifStr == null ? null : _buildExifParagraph(exifStr, config, scale, geometry);
+      final exifPara = exifStr == null ? null : textParagraph(exifStr, config, scale);
       exifPara?.layout(
         ui.ParagraphConstraints(width: (geometry.infoRect.width - 2 * geometry.textPad) * scale),
       );
@@ -305,7 +305,7 @@ class WatermarkExporter {
   }
 
   /// 模糊背景：原图的缩略图（长边 ≤ 256，CPU 上按块平均，在 isolate 里）→ 在缩略图上模糊。画布上再把它
-  /// 拉伸铺满（[_Layers.paint]）。与预览 [_BlurredBackgroundLayer] 相同的两阶段做法
+  /// 放大铺满（[_Layers.paint]）
   static Future<ui.Image> _makeBlurBg(
     ExportPixels src,
     double sigma,
@@ -331,8 +331,8 @@ class WatermarkExporter {
         ui.Rect.fromLTWH(0, 0, thumbW.toDouble(), thumbH.toDouble()),
         ui.Paint()
           ..imageFilter = ui.ImageFilter.blur(
-            sigmaX: b.compensatedSigma.clamp(0.0, 50.0),
-            sigmaY: b.compensatedSigma.clamp(0.0, 50.0),
+            sigmaX: b.thumbSigma,
+            sigmaY: b.thumbSigma,
             tileMode: ui.TileMode.clamp,
           ),
       );
@@ -380,57 +380,21 @@ class WatermarkExporter {
     return out;
   }
 
-  // ────────────────────────────────────────────────────────────
-  // EXIF 段落（使用 ParagraphBuilder，矢量文本）
-  // ────────────────────────────────────────────────────────────
-
-  static ui.Paragraph _buildExifParagraph(
-    String text,
-    WatermarkConfig config,
-    double scale,
-    WatermarkGeometry geometry,
-  ) {
-    final tc = config.colorMode == WatermarkColorMode.light
-        ? const Color(0xFFFFFFFF)
-        : const Color(0xFF000000);
-    final fw = fontWeightFromIndex(config.fontWeightIndex);
-    final ts = TextStyle(
-      fontSize: geometry.fontSize * scale,
-      fontWeight: fw,
-      color: tc.withValues(alpha: config.textOpacity),
-      fontFamily: config.fontFamily,
-    );
+  @visibleForTesting
+  static ui.Paragraph textParagraph(String text, WatermarkConfig config, double scale) {
     final pb =
         ui.ParagraphBuilder(
             ui.ParagraphStyle(
               textAlign: TextAlign.center,
-              maxLines: 3,
+              maxLines: kWatermarkTextLines,
               ellipsis: '…',
               textDirection: ui.TextDirection.ltr,
             ),
           )
-          ..pushStyle(_toUiStyle(ts))
+          ..pushStyle(watermarkTextStyle(config, scale: scale).getTextStyle())
           ..addText(text);
     return pb.build();
   }
-
-  // ────────────────────────────────────────────────────────────
-  // 工具
-  // ────────────────────────────────────────────────────────────
-
-  static ui.TextStyle _toUiStyle(TextStyle ts) => ui.TextStyle(
-    color: ts.color != null
-        ? ui.Color.fromARGB(
-            (ts.color!.a * 255).round(),
-            (ts.color!.r * 255).round(),
-            (ts.color!.g * 255).round(),
-            (ts.color!.b * 255).round(),
-          )
-        : null,
-    fontSize: ts.fontSize,
-    fontWeight: ts.fontWeight,
-    fontFamily: ts.fontFamily,
-  );
 }
 
 /// 水印画布上的全部图层（坐标都是整幅画布上的像素）：每一块用同一组命令画一遍
@@ -482,12 +446,7 @@ class _Layers {
     if (config.backgroundType == BackgroundType.solidColor) {
       cvs.drawRect(canvas, ui.Paint()..color = config.backgroundColor);
     } else if (bg != null) {
-      cvs.drawImageRect(
-        bg,
-        ui.Rect.fromLTWH(0, 0, bg.width.toDouble(), bg.height.toDouble()),
-        canvas,
-        ui.Paint()..filterQuality = ui.FilterQuality.low,
-      );
+      paintImage(canvas: cvs, rect: canvas, image: bg, fit: BoxFit.cover);
     } else {
       cvs.drawRect(canvas, ui.Paint()..color = AppColors.fallbackBg);
     }
@@ -502,7 +461,10 @@ class _Layers {
         ),
         ui.Paint()
           ..color = ui.Color.fromARGB(shadowAlpha, 0, 0, 0)
-          ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, geometry.shadowBlur * scale),
+          ..maskFilter = ui.MaskFilter.blur(
+            ui.BlurStyle.normal,
+            Shadow.convertRadiusToSigma(geometry.shadowBlur) * scale,
+          ),
       );
     }
 
@@ -538,13 +500,13 @@ class _Layers {
     if (para != null) contentH += para.height;
     var y = infoT + (infoH - contentH) / 2.0;
     if (logoImg != null) {
-      final logoW = logoH * logoImg.width / logoImg.height;
-      cvs.drawImageRect(
-        logoImg,
-        ui.Rect.fromLTWH(0, 0, logoImg.width.toDouble(), logoImg.height.toDouble()),
-        ui.Rect.fromLTWH(infoL + (infoW - logoW) / 2.0, y, logoW, logoH),
-        ui.Paint()
-          ..color = ui.Color.fromARGB((config.logoOpacity * 255).round().clamp(0, 255), 255, 255, 255),
+      // 放不下这么宽的缩小了放
+      paintImage(
+        canvas: cvs,
+        rect: ui.Rect.fromLTWH(infoL + textPad, y, infoW - 2 * textPad, logoH),
+        image: logoImg,
+        opacity: config.logoOpacity,
+        fit: BoxFit.contain,
       );
       y += logoH;
       if (para != null) y += textPad / 2.0;

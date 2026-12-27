@@ -11,6 +11,7 @@
   "format": "格式",
   "quality": "质量",
   "exportDescription": "将以全分辨率渲染并保存。可能耗时较久。",
+  "exportWithWatermark": "已启用水印边框，将随图片导出",
   "stop": "停止",
   "done": "完成",
   "collapse": "收起",

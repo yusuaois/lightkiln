@@ -314,12 +314,11 @@ void main() {
       expectClosed(h);
     });
 
-    testWidgets('进裁剪、左右对比、水印预览；退出来也不会又开着', (tester) async {
+    testWidgets('进裁剪、左右对比；退出来也不会又开着', (tester) async {
       final h = await open(tester);
       final toggles = <String, void Function()>{
         '裁剪': () => h.c.read(cropEditModeProvider.notifier).set(!h.c.read(cropEditModeProvider)),
         '左右对比': h.c.read(compareViewModeProvider.notifier).toggleSplit,
-        '水印预览': h.c.read(watermarkConfigProvider.notifier).toggle,
       };
       for (final MapEntry(key: what, value: toggle) in toggles.entries) {
         n(h).togglePicking();

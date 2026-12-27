@@ -19,7 +19,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart' show Color;
+import 'package:flutter/material.dart' show BoxShadow, Color, Colors;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -300,6 +300,62 @@ void main() {
         }
       });
     }
+  });
+
+  test('阴影和预览里那个组件画的一样深、一样宽', () async {
+    const w = 800, h = 600;
+    const config = WatermarkConfig(
+      enabled: true,
+      backgroundType: BackgroundType.solidColor,
+      backgroundColor: Color(0xFFFFFFFF),
+      borderWidth: 100,
+      imageScale: 1.0,
+      cornerRadius: 0,
+      shadowIntensity: 1.0,
+      showExif: false,
+    );
+    final px = ExportPixels.allocate(w, h);
+    addTearDown(px.dispose);
+    final out = await WatermarkExporter.composite(image: px, config: config, metadata: null);
+    addTearDown(out.dispose);
+    final layout = WatermarkExporter.debugLayout(width: w, height: h, config: config, metadata: null);
+    final g = WatermarkGeometry.compute(imageAspectRatio: w / h, config: config, hasLogo: false, showExif: false);
+    final scale = g.exportScale(w);
+
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder)..drawColor(const Color(0xFFFFFFFF), ui.BlendMode.src);
+    final shadow = BoxShadow(
+      color: Colors.black.withValues(alpha: 0.6),
+      blurRadius: g.shadowBlur,
+      offset: Offset(0, g.shadowOffsetY),
+    ).scale(scale);
+    // 测试里 toPaint 不带模糊（debugDisableShadows）
+    final paint = shadow.toPaint()..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, shadow.blurSigma);
+    canvas.drawRect(layout.image.toRect().shift(shadow.offset), paint);
+    final image = await recorder.endRecording().toImage(out.width, out.height);
+    addTearDown(image.dispose);
+    final want = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+
+    // 照片下边正中往下一列：阴影从最深到没有
+    final r = layout.image;
+    final x = r.left + r.width ~/ 2;
+    for (var y = r.bottom; y < out.height; y++) {
+      final i = (y * out.width + x) * 4;
+      expect(out.bytes[i], closeTo(want[i], 2), reason: 'y = $y');
+    }
+    expect(want[(r.bottom * out.width + x) * 4], lessThan(180));
+  });
+
+  test('又细又长的照片：模糊背景的缩略图至少一个像素', () async {
+    final px = ExportPixels.allocate(4000, 2);
+    addTearDown(px.dispose);
+    final out = await WatermarkExporter.composite(
+      image: px,
+      config: const WatermarkConfig(enabled: true, showExif: false),
+      metadata: null,
+    );
+    addTearDown(out.dispose);
+    expect(out.width, greaterThan(4000 ~/ 2));
   });
 
   test('画布超过最大纹理边长也能合成，结果与不设上限时相同（只差取整）', () async {
