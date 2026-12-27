@@ -160,7 +160,8 @@ class HdrMergeJob implements MergeJob<File> {
     // 不解码就知道的尺寸：不一样的、内存不够的，不开始
     ({int width, int height})? size;
     for (final path in paths) {
-      final info = await SourceProbe.of(path);
+      // 知道的不 await：它是同步完成的，后面抛的错会赶在 [run] 接住之前，再当成没有接住的报一遍
+      final info = SourceProbe.peek(path) ?? await SourceProbe.of(path);
       if (_cancelled) return null;
       // 已经是合成出来的：这里的融合要的是 8 位图
       if (info != null && info.wide) {

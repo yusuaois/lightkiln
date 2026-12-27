@@ -133,6 +133,13 @@ void main() {
       expect(files(), isEmpty);
     });
 
+    test('尺寸早就知道的（打开过的照片）：只抛这一次，不另外冒出没有接住的错误', () async {
+      SourceProbe.remember(at('a.jpg'), const SourceInfo(_w, _h));
+      SourceProbe.remember(at('b.jpg'), const SourceInfo(_h, _w));
+      await expectLater(job(['a.jpg', 'b.jpg']).run(), throwsA(isA<HdrSizeMismatchException>()));
+      await pumpEventQueue();
+    });
+
     test('探测不出尺寸：解出来不一样时也用同一个说明', () async {
       decoder.sizes['b.jpg'] = (_h, _w);
       await expectLater(job(['a.jpg', 'b.jpg', 'c.jpg']).run(), throwsA(isA<HdrSizeMismatchException>()));
