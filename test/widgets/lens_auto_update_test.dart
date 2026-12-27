@@ -1,0 +1,68 @@
+// 镜头库自动更新：关着（默认）时启动不发请求，开着时查一次；设置里能拨
+import 'package:e4pix/core/theme/app_theme.dart';
+import 'package:e4pix/screens/settings_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../helpers/develop_harness.dart';
+import '../helpers/translations.dart';
+
+/// 打开主界面，返回启动时发往 lensfun 仓库的请求
+Future<List<Uri>> lensRequestsAtStart(WidgetTester tester, Map<String, Object> prefs) async {
+  final sent = <Uri>[];
+  await http.runWithClient(
+    () => DevelopHarness.pump(tester, prefs: prefs),
+    () => MockClient((request) async {
+      sent.add(request.url);
+      return http.Response('', 500);
+    }),
+  );
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(sent, isNotEmpty, reason: '应用自己的更新照样查');
+  return sent.where((u) => u.path.contains('/lensfun/')).toList();
+}
+
+void main() {
+  testWidgets('没有设过：启动时不查', (tester) async {
+    expect(await lensRequestsAtStart(tester, {}), isEmpty);
+  });
+
+  testWidgets('打开了：启动时查一次', (tester) async {
+    expect(await lensRequestsAtStart(tester, {'lensfun_auto_update': true}), hasLength(1));
+  });
+
+  testWidgets('设置里拨开就存下来，不马上去查', (tester) async {
+    loadTranslations('zh-CN');
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(800, 3000) * tester.view.devicePixelRatio;
+    addTearDown(tester.view.resetPhysicalSize);
+    final sent = <Uri>[];
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(theme: appTheme(customColorScheme(0xFF888888)), home: const SettingsScreen()),
+          ),
+        );
+        await tester.pump();
+        final tile = find.byKey(const ValueKey('settingsLensfunAutoUpdate'));
+        expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+        await tester.tap(tile);
+        await tester.pump();
+        expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+      },
+      () => MockClient((request) async {
+        sent.add(request.url);
+        return http.Response('', 500);
+      }),
+    );
+    expect((await SharedPreferences.getInstance()).getBool('lensfun_auto_update'), isTrue);
+    expect(sent, isEmpty);
+  });
+}

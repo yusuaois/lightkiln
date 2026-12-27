@@ -280,6 +280,8 @@
   "lensfunDatabase": "LensFun 数据库",
   "lensfunUpToDate": "LensFun 数据库已是最新",
   "lensfunUpdated": "LensFun 数据库更新成功",
+  "lensfunAutoUpdate": "自动更新 LensFun 数据库",
+  "lensfunAutoUpdateHint": "启动时检查并下载更新",
   "folderImport": "从文件夹导入",
   "folderImportPickDir": "选择照片所在的文件夹",
   "folderImportConfirm": "导入 {} 张",

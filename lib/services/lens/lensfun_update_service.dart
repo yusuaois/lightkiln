@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../persistence/atomic_file.dart';
+import 'lensfun_database.dart';
 
 class LensfunUpdateService {
   static const _versionKey = 'lensfun_db_sha';
@@ -62,6 +63,35 @@ class LensfunUpdateService {
 
   /// 目录里换回了自带的数据库：下载来的那一份已经不在
   static Future<void> clearLocalSha(SharedPreferences prefs) => prefs.remove(_versionKey);
+
+  // ── 启动时检查 ────────────────────────────────────────────────────
+
+  /// 有新的就下载，不提示；失败只记日志，下次启动再来
+  static Future<void> autoUpdate() async {
+    try {
+      final latestSha = await fetchLatestSha();
+      if (latestSha == null) {
+        debugPrint('[LensfunDB] Startup check: failed to fetch latest SHA');
+        return;
+      }
+      // 释放自带的数据库会清掉本地版本的记录，等它做完再读
+      await LensfunDatabase.instance.ensureReleased();
+      final current = await localSha();
+      if (current == latestSha) {
+        debugPrint('[LensfunDB] Startup check: already up to date ($current)');
+        return;
+      }
+      debugPrint('[LensfunDB] Startup check: updating from ${current ?? "none"} to $latestSha');
+      if (await downloadAndExtract(latestSha)) {
+        LensfunDatabase.instance.invalidate();
+        debugPrint('[LensfunDB] Startup check: updated to $latestSha');
+      } else {
+        debugPrint('[LensfunDB] Startup check: download failed');
+      }
+    } catch (e) {
+      debugPrint('[LensfunDB] Startup check error: $e');
+    }
+  }
 
   // ── 下载 & 解压 ──────────────────────────────────────────────────
 

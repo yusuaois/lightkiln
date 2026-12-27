@@ -2,6 +2,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
@@ -11,6 +12,7 @@ import '../../core/theme/app_typography.dart';
 import '../../services/app/update_service.dart';
 import '../../services/lens/lensfun_database.dart';
 import '../../services/lens/lensfun_update_service.dart';
+import '../../state/providers.dart';
 
 class AboutTiles extends StatelessWidget {
   final BorderRadius? tileBorderRadius;
@@ -28,6 +30,7 @@ class AboutTiles extends StatelessWidget {
           children: [
             _VersionTile(version: ver),
             const LensfunDatabaseTile(),
+            const _LensfunAutoUpdateTile(),
             ListTile(
               shape: tileBorderRadius != null
                   ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
@@ -234,6 +237,25 @@ class _LensfunDatabaseTileState extends State<LensfunDatabaseTile> {
         ],
       ),
       onTap: _busy ? null : _check,
+    );
+  }
+}
+
+class _LensfunAutoUpdateTile extends ConsumerWidget {
+  const _LensfunAutoUpdateTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return SwitchListTile(
+      key: const ValueKey('settingsLensfunAutoUpdate'),
+      secondary: const Icon(Icons.sync, size: 20),
+      title: Text(tr('lensfunAutoUpdate'), style: AppTypography.title),
+      subtitle: Text(
+        tr('lensfunAutoUpdateHint'),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
+      ),
+      value: ref.watch(lensfunAutoUpdateProvider),
+      onChanged: (v) => ref.read(lensfunAutoUpdateProvider.notifier).set(v),
     );
   }
 }

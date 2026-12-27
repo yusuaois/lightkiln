@@ -49,6 +49,11 @@ final preserveHistoryProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('preserve_history', true),
 );
 
+/// 启动时检查镜头库，有新的就下载
+final lensfunAutoUpdateProvider = NotifierProvider<StoredSetting<bool>, bool>(
+  () => StoredSetting('lensfun_auto_update', false),
+);
+
 /// 启动时先读完的设置
 Future<void> loadSettings(ProviderContainer container) => Future.wait([
   for (final NotifierProvider<StoredSetting<Object?>, Object?> setting in [
@@ -62,6 +67,7 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     rawMergeAutoProvider,
     skipExitConfirmProvider,
     preserveHistoryProvider,
+    lensfunAutoUpdateProvider,
     importModeProvider,
     previewQualityProvider,
     exportQualityProvider,

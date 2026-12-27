@@ -280,6 +280,8 @@
   "lensfunDatabase": "LensFun Database",
   "lensfunUpToDate": "LensFun database is up to date",
   "lensfunUpdated": "LensFun database updated successfully",
+  "lensfunAutoUpdate": "Auto-Update LensFun Database",
+  "lensfunAutoUpdateHint": "Check for and download updates at startup",
   "folderImport": "Import from Folder",
   "folderImportPickDir": "Select Photo Folder",
   "folderImportConfirm": "Import {} photos",

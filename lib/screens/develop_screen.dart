@@ -27,7 +27,6 @@ import '../services/export/sidecar_service.dart';
 import '../services/ai/ai_color_service.dart';
 import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
-import '../services/lens/lensfun_database.dart';
 import '../services/lens/lensfun_update_service.dart';
 import '../services/app/preferences_file.dart';
 import '../services/app/update_service.dart';
@@ -144,7 +143,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
   Future<void> _silentUpdateCheck() async {
     _silentAppUpdateCheck();
-    _silentLensfunUpdateCheck();
+    await ref.read(lensfunAutoUpdateProvider.notifier).loaded;
+    if (mounted && ref.read(lensfunAutoUpdateProvider)) LensfunUpdateService.autoUpdate();
   }
 
   Future<void> _silentAppUpdateCheck() async {
@@ -159,35 +159,6 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         builder: (_) => UpdateDialog(info: info, showIgnore: true),
       );
     } catch (_) {}
-  }
-
-  Future<void> _silentLensfunUpdateCheck() async {
-    try {
-      final latestSha = await LensfunUpdateService.fetchLatestSha();
-      if (latestSha == null) {
-        debugPrint('[LensfunDB] Startup check: failed to fetch latest SHA');
-        return;
-      }
-      debugPrint('[LensfunDB] Startup check: latest SHA=$latestSha');
-      await LensfunDatabase.instance.ensureReleased();
-      final localSha = await LensfunUpdateService.localSha();
-      if (localSha == latestSha) {
-        debugPrint('[LensfunDB] Startup check: already up to date ($localSha)');
-        return;
-      }
-      debugPrint(
-        '[LensfunDB] Startup check: updating from ${localSha ?? "none"} to $latestSha',
-      );
-      final ok = await LensfunUpdateService.downloadAndExtract(latestSha);
-      if (ok) {
-        LensfunDatabase.instance.invalidate();
-        debugPrint('[LensfunDB] Startup check: updated to $latestSha');
-      } else {
-        debugPrint('[LensfunDB] Startup check: download failed');
-      }
-    } catch (e) {
-      debugPrint('[LensfunDB] Startup check error: $e');
-    }
   }
 
   Future<void> _startFolderTether() async {
