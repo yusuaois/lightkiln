@@ -84,7 +84,7 @@
 ## View
 
 - **Histogram**: Live RGB histogram, draggable
-- **Color picker**: RGB and HEX values
+- **Color picker**: RGB and HEX values; a click copies the HEX value
 - **Before and after**: Split view, or hold `\` to show the original
 
 ## AI suggestions

@@ -1,8 +1,10 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
@@ -22,6 +24,8 @@ import '../../utils/single_pointer_gesture_detector.dart';
 ///
 /// Mounted only in sampling mode. Renders the preview at [_readbackEdge] px, reads it back once and
 /// samples from that buffer on mouse moves. Renders again only when parameters change.
+///
+/// Releasing the pointer copies the color.
 class ColorPickerOverlay extends ConsumerStatefulWidget {
   final ShaderRegistry shaders;
   final ui.Image sourceImage;
@@ -43,11 +47,15 @@ class ColorPickerOverlay extends ConsumerStatefulWidget {
 class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
   static const _readbackEdge = 512;
 
+  /// All but the trackpad, on which two fingers pan the picture. A click on it comes as a mouse.
+  static final _devices = {...PointerDeviceKind.values}..remove(PointerDeviceKind.trackpad);
+
   Uint8List? _rgba; // Pixels of the small render.
   int _rbW = 0, _rbH = 0;
   bool _rendering = false;
   bool _stale = false; // Photo or edits changed during the render: render again afterwards.
   Offset? _cursor; // Current cursor position.
+  Offset? _released; // Where the pointer was released, until the color there is copied.
   /// Shares the render cache of the photo with the preview.
   late DocRenderExecutor _executor = DocRenderExecutor(widget.shaders, cache: ref.read(renderCacheProvider));
 
@@ -110,12 +118,19 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
     } finally {
       _rendering = false;
       if (_stale && mounted) _render();
+      if (mounted) _copyReleased();
     }
   }
 
   void _updateReadingAt(Offset localPos) {
+    final color = _colorAt(localPos);
+    if (color != null) ref.read(pickedColorProvider.notifier).set(color);
+  }
+
+  /// Null until the first render has been read.
+  PickedColor? _colorAt(Offset localPos) {
     final rgba = _rgba;
-    if (rgba == null || _rbW == 0 || _rbH == 0) return;
+    if (rgba == null || _rbW == 0 || _rbH == 0) return null;
 
     // The readback covers the whole output: take the pixel that contains the point.
     final n = ViewTransform.normalized(
@@ -127,10 +142,36 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
     final py = u.y.floor().clamp(0, _rbH - 1);
 
     final idx = (py * _rbW + px) * 4;
-    if (idx < 0 || idx + 3 >= rgba.length) return;
-    ref
-        .read(pickedColorProvider.notifier)
-        .set(PickedColor(rgba[idx], rgba[idx + 1], rgba[idx + 2], nx, ny));
+    if (idx < 0 || idx + 3 >= rgba.length) return null;
+    return PickedColor(rgba[idx], rgba[idx + 1], rgba[idx + 2], nx, ny);
+  }
+
+  void _leave() {
+    _cursor = null;
+    ref.read(pickedColorProvider.notifier).set(null);
+  }
+
+  void _onRelease() {
+    _released = _cursor;
+    _copyReleased();
+  }
+
+  /// Copies the color at [_released]. Does nothing during a render, whose end calls it again: until
+  /// then the pixels are those of the picture before.
+  Future<void> _copyReleased() async {
+    final at = _released;
+    if (at == null || _rendering) return;
+    _released = null;
+    final hex = _colorAt(at)?.hex;
+    if (hex == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    await Clipboard.setData(ClipboardData(text: hex));
+    messenger
+      // With hideCurrentSnackBar the messages of quick clicks queue up and show an older color.
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(tr('colorCopied', args: [hex])), duration: const Duration(seconds: 2)),
+      );
   }
 
   @override
@@ -145,25 +186,31 @@ class _ColorPickerOverlayState extends ConsumerState<ColorPickerOverlay> {
             _updateReadingAt(e.localPosition);
           },
           // The mouse left the area.
-          onExit: (_) {
-            _cursor = null;
-            ref.read(pickedColorProvider.notifier).set(null);
-          },
-          child: SinglePointerGestureDetector(
+          onExit: (_) => _leave(),
+          child: Listener(
             behavior: HitTestBehavior.translucent,
-            onTapDown: (d) {
-              _cursor = d.localPosition;
-              _updateReadingAt(d.localPosition);
-            },
-            onPanStart: (d) {
-              _cursor = d.localPosition;
-              _updateReadingAt(d.localPosition);
-            },
-            onPanUpdate: (d) {
-              _cursor = d.localPosition;
-              _updateReadingAt(d.localPosition);
-            },
-            child: const SizedBox.expand(),
+            // The system took the pointer, as for the back gesture. A drag then ends as if released.
+            onPointerCancel: (_) => _leave(),
+            child: SinglePointerGestureDetector(
+              behavior: HitTestBehavior.translucent,
+              supportedDevices: _devices,
+              onTapDown: (d) {
+                _cursor = d.localPosition;
+                _updateReadingAt(d.localPosition);
+              },
+              onPanStart: (d) {
+                _cursor = d.localPosition;
+                _updateReadingAt(d.localPosition);
+              },
+              onPanUpdate: (d) {
+                _cursor = d.localPosition;
+                _updateReadingAt(d.localPosition);
+              },
+              onTapUp: (_) => _onRelease(),
+              // A mouse click that slips by a few pixels is a drag.
+              onPanEnd: (_) => _onRelease(),
+              child: const SizedBox.expand(),
+            ),
           ),
         ),
       ],

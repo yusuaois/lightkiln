@@ -439,6 +439,7 @@
   "imageCacheCapacityHint": "Number of photos to keep; higher values use more memory",
   "disabled": "Disabled",
   "colorPicker": "Color Picker",
+  "colorCopied": "Copied {}",
   "exportQueued": "Added to export queue ({})",
   "exportQueueTitle": "Export Queue",
   "exportQueueRemaining": "{} Remaining",

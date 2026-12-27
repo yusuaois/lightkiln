@@ -77,8 +77,8 @@ class DevelopHarness {
   /// Pumps the develop page. The app draws the title bar when a `FakeWindow` is set up before.
   ///
   /// [size] is the logical window size, [source] the size of the photo, [metadata] its camera data,
-  /// [viewport] the stand-in for the main preview, [overrides] the additional provider overrides, and [home] the page
-  /// with the develop page in it.
+  /// [viewport] the stand-in for the main preview, [shaders] what the color picker renders with (without them it reads
+  /// nothing), [overrides] the additional provider overrides, and [home] the page with the develop page in it.
   static Future<DevelopHarness> pump(
     WidgetTester tester, {
     Size size = const Size(1400, 900),
@@ -88,6 +88,7 @@ class DevelopHarness {
     RawMetadata? metadata,
     Map<String, Object> prefs = const {},
     ViewportRenderNotifier Function() viewport = _NoRender.new,
+    ShaderRegistry? shaders,
     List<Override> overrides = const [],
     Widget home = const DevelopScreen(),
   }) async {
@@ -145,7 +146,7 @@ class DevelopHarness {
         viewportRenderProvider.overrideWith(viewport),
         cameraNotifierProvider.overrideWith(_NoCamera.new),
         thumbnailRendererProvider.overrideWith(_Thumbnails.new),
-        shaderRegistryProvider.overrideWith((ref) async => ShaderRegistry.of(const {})),
+        shaderRegistryProvider.overrideWith((ref) async => shaders ?? ShaderRegistry.of(const {})),
         ...overrides,
       ],
     );

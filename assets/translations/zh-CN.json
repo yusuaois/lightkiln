@@ -439,6 +439,7 @@
   "imageCacheCapacityHint": "缓存的照片数量，数值越大占用内存越多",
   "disabled": "禁用",
   "colorPicker": "取色器",
+  "colorCopied": "已复制 {}",
   "exportQueued": "已加入导出队列（{}）",
   "exportQueueTitle": "导出队列",
   "exportQueueRemaining": "剩余 {}",
