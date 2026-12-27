@@ -98,7 +98,7 @@ void main() {
   });
 
   test('发版流程核对的文件名，每一种装法都挑得到自己的', () {
-    final workflow = File('.github/workflows/build_release.yml').readAsStringSync();
+    final workflow = File('.github/workflows/build_release.yml').readAsStringSync().replaceAll('\r\n', '\n');
     final steps = RegExp(r'- name: [^\n]*Check the Files\n(.*?)\n\s*- name:', dotAll: true);
     final step = steps.firstMatch(workflow)?.group(1);
     expect(step, isNotNull, reason: 'draft-release 里核对文件名的那一步');
