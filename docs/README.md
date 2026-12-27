@@ -38,3 +38,4 @@ build, understand, or change it.
 - [tethering.md](tethering.md): cameras over USB and watched folders.
 - [tour.md](tour.md): the tour at the first start, and how to change it ([简体中文](tour.zh-CN.md)).
 - [testing.md](testing.md): the tests, and how to run them on a device.
+- [reading-logs.md](reading-logs.md): how to find the cause of a problem in a log ([简体中文](reading-logs.zh-CN.md)).
