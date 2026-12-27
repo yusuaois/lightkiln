@@ -18,6 +18,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import kotlin.concurrent.thread
 
 /**
@@ -36,12 +37,19 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
     private val channel = MethodChannel(messenger, "e4pix/update").also { it.setMethodCallHandler(this) }
     private val main = Handler(Looper.getMainLooper())
     private val action = "${activity.packageName}.UPDATE_STATUS"
+    private val tokenKey = "${activity.packageName}.UPDATE_TOKEN"
     private val installer get() = activity.packageManager.packageInstaller
 
     /** 正在装的这一次；为 null 时没有在装 */
     private var result: MethodChannel.Result? = null
     private var apk: File? = null
     private var sessionId = -1
+
+    /**
+     * 这一次的口令，只有自己和系统知道。安卓 13 以前别的应用也能给 [status] 发广播，系统的回话里带着它才认：
+     * 回话是系统往 [statusIntent] 里添结果发回来的，原来放进去的东西都还在
+     */
+    private var token: String? = null
 
     private val status = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = onStatus(intent)
@@ -106,6 +114,8 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
             return fail("createSession: $e")
         }
         sessionId = id
+        val token = UUID.randomUUID().toString()
+        this.token = token
         thread(name = "e4pix-update") {
             try {
                 installer.openSession(id).use { session ->
@@ -114,7 +124,7 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
                         session.fsync(out)
                     }
                     UpdatedReceiver.expect(activity, true)
-                    session.commit(statusIntent().intentSender)
+                    session.commit(statusIntent(token).intentSender)
                 }
             } catch (e: Exception) {
                 if (e !is IOException && e !is SecurityException && e !is IllegalStateException) throw e
@@ -124,14 +134,18 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
     }
 
     /** 系统要往里面填结果，所以是可变的；指明了只发给自己 */
-    private fun statusIntent(): PendingIntent {
+    private fun statusIntent(token: String): PendingIntent {
         val mutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-        val intent = Intent(action).setPackage(activity.packageName)
+        val intent = Intent(action).setPackage(activity.packageName).putExtra(tokenKey, token)
         return PendingIntent.getBroadcast(activity, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutable)
     }
 
     private fun onStatus(intent: Intent) {
         if (intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != sessionId || result == null) return
+        if (token == null || intent.getStringExtra(tokenKey) != token) {
+            Log.w(TAG, "Status without the token")
+            return
+        }
         when (val code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
@@ -161,6 +175,7 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
         val result = result
         this.result = null
         apk = null
+        token = null
         if (sessionId != -1) {
             try {
                 installer.abandonSession(sessionId)
