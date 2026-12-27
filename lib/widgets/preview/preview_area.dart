@@ -554,6 +554,9 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
     final withBanner = Stack(
       children: [
         inner,
+        // Switching photos clears the picture, and a RAW takes a while to decode.
+        if (ref.watch(imageNotifierProvider.select((image) => image.isLoading)))
+          const Positioned.fill(child: _DelayedProgress()),
         const Positioned(
           top: 8,
           left: 8,
@@ -590,6 +593,22 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
       ],
     );
   }
+}
+
+/// A progress ring that fades in after a moment, so that it does not flash when loading is quick.
+class _DelayedProgress extends StatelessWidget {
+  const _DelayedProgress();
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 400),
+      curve: const Interval(0.6, 1),
+      builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
+      child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+    ),
+  );
 }
 
 class _FormatMarquee extends StatefulWidget {
