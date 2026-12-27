@@ -23,6 +23,7 @@ import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/render/gpu_limits.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/graph/v2/passes.dart';
 import 'package:e4pix/render/source_pixels.dart';
@@ -467,9 +468,11 @@ void main() {
       cache: TileCache(budgetBytes: 256 << 20, availableMemory: () => null),
     );
 
-    for (final name in ['everything', 'refine', 'denoise']) {
-      test('$name 的 tile', () async {
-        final doc = far(uncropped(name));
+    for (final (name, gated) in [('everything', false), ('refine', false), ('denoise', false), ('everything', true)]) {
+      test('$name${gated ? '（画笔带颜色门）' : ''} 的 tile', () async {
+        DocGraphBuilder.debugAutoMask = gated;
+        addTearDown(() => DocGraphBuilder.debugAutoMask = false);
+        final doc = far(gated ? withAutoMask(uncropped(name)) : uncropped(name));
         final req = DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: big, outputLod: 1);
         final tiles = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 1).tiles;
         Future<Map<TileId, Uint8List>> draw(int? limit, {bool ahead = false}) async {

@@ -3513,6 +3513,8 @@ class _Run {
     _refineMemo.clear();
     _guideMemo?.image.dispose();
     _guideMemo = null;
+    _gateGuide?.image.dispose();
+    _gateGuide = null;
     _regionKeep.clear();
     for (final c in _ck.values) {
       c.dispose();
@@ -3563,6 +3565,7 @@ class _Run {
       img.dispose();
     }
     _guideMemo?.image.dispose();
+    _gateGuide?.image.dispose();
     for (final c in _ck.values) {
       c.dispose();
     }
@@ -5292,7 +5295,8 @@ class _Run {
 
   Uint8List? _refBytes;
 
-  /// 那一层的 RGBA8。按整层的内容键留在缓存里；没有时这次渲染自己渲染那一层、读回（不等别的渲染）
+  /// 那一层的 RGBA8（宽照片的收成 8 位：比白亮的都当白）。按整层的内容键留在缓存里；没有时这次渲染自己渲染那一层、
+  /// 读回（不等别的渲染）
   Future<Uint8List> _refLevelBytes() async {
     final kept = _refBytes;
     if (kept != null) return kept;
@@ -5300,13 +5304,14 @@ class _Run {
     final hit = cache?.refLevelBytes(key);
     if (hit != null) return _refBytes = hit;
     final r = await ex._render(cache: batched ? null : cache, priority: priority, _refRequest);
+    final level = wide ? await _to8Bit(r.image) : r.image;
     final Uint8List bytes;
     try {
-      final data = await r.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final data = await level.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (data == null) throw StateError('参照色那一层读不回来');
       bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
     } finally {
-      r.image.dispose();
+      level.dispose();
     }
     ex.debugRefLevelReads++;
     cache?.putRefLevelBytes(key, bytes);
@@ -5336,6 +5341,35 @@ class _Run {
     return out;
   }
 
+  /// 宽图收成 8 位；[image] 放掉
+  Future<ui.Image> _to8Bit(ui.Image image) async {
+    try {
+      return await narrowImage(shaders, image);
+    } finally {
+      image.dispose();
+    }
+  }
+
+  /// 颜色门用的导向图，这次渲染里留着（[_gateGuideOn]）
+  ({ui.Image image, TileRect rect})? _gateGuide;
+
+  void keepGateGuide(ui.Image image, TileRect rect) {
+    _gateGuide?.image.dispose();
+    _gateGuide = (image: image, rect: rect);
+  }
+
+  /// 颜色门的导向图：规范层在层里 [need] 上的内容（[_guideOn]），宽照片的收成 8 位（比白亮的都当白）。图归调用方，
+  /// 可以比 [need] 大
+  Future<({ui.Image image, TileRect rect})> _gateGuideOn(TileRect need) async {
+    final kept = _gateGuide;
+    if (kept != null && kept.rect.contains(need)) return (image: kept.image.clone(), rect: kept.rect);
+    final g = await _guideOn(need);
+    if (!wide) return g;
+    final image = await _to8Bit(g.image);
+    keepGateGuide(image.clone(), g.rect);
+    return (image: image, rect: g.rect);
+  }
+
   /// 带门的覆盖率区域还依赖的内容：容差、规范层在 [rect]（钳进层内）上的内容
   int _gateKey(double gate, TileRect rect) => contentKey([
     'covGate',
@@ -5348,7 +5382,7 @@ class _Run {
     assert(!deferPasses, '带颜色门的覆盖率不在实时会话每帧的执行状态里画');
     final refs = await _refsOf(strokes);
     final w = canonFrame.width, h = canonFrame.height;
-    final g = await _guideOn(TileKeyer.gateGuideOn(rect, w, h));
+    final g = await _gateGuideOn(TileKeyer.gateGuideOn(rect, w, h));
     try {
       return await ex._raster.rasterizeGated(
         canonFrame,
@@ -5392,10 +5426,7 @@ class _Run {
     try {
       final g = await _guideOn(plan.guide);
       guide = g.image;
-      if (wide) {
-        guide = await narrowImage(shaders, g.image);
-        g.image.dispose();
-      }
+      if (wide) guide = await _to8Bit(g.image);
       await step();
       ex._ran(DocNodeKind.edgeRefine);
       final out = await runEdgeRefine(

@@ -2,7 +2,8 @@
 // ① tile ≡ 整图，② 带缓存 ≡ 冷渲染，③ 导出 ≡ 预览；④ 门只会把蒙版变小、覆盖率为空的组件；
 // ⑤ 修饰改了规范层：蒙版只在规范层变了的像素、参照色变了的那几段上变；⑥ 改容差只重算这个组件；
 // ⑦ 不同 LOD：差 ≥ 0.1 的像素只在粗的那一层上跨着颜色边的那一列；⑧ 碰到带门的组件的一笔不开实时会话；
-// ⑨ 参照色取的那一层只读回一次；⑩ 关着（产品的默认）时带 refine 的文档 ≡ 去掉 refine 的。
+// ⑨ 参照色取的那一层只读回一次；⑩ 关着（产品的默认）时带 refine 的文档 ≡ 去掉 refine 的；
+// ⑪ 宽照片：导向图和参照色先收成 8 位，蒙版 ≡ 收成 8 位的那张照片的。
 // 每条打印一行 `AUTOMASKDOC|{json}`。
 import 'dart:async';
 import 'dart:convert';
@@ -21,12 +22,14 @@ import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
+import 'package:e4pix/render/graph/v2/passes.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
 import '../../helpers/doc_v2_samples.dart';
 import '../../helpers/live_strokes.dart';
 import '../../helpers/render_helpers.dart';
+import '../../helpers/wide_samples.dart';
 
 Future<ui.Image> _toImage(Uint8List rgba, int w, int h) {
   final done = Completer<ui.Image>();
@@ -575,5 +578,73 @@ void main() {
       expect(a[id], b[id], reason: '$id');
     }
     expect(ex.debugRefLevelReads, 0);
+  }, timeout: const Timeout(Duration(minutes: 20)));
+
+  test('⑪ 宽照片：蒙版 ≡ 收成 8 位的那张照片的；tile ≡ 整图，带缓存 ≡ 冷渲染', () async {
+    await shaders.loadWide();
+    final photo = Uint8List(kW * kH * 4);
+    for (var i = 0; i < photo.length; i += 4) {
+      final x = (i ~/ 4) % kW, y = (i ~/ 4) ~/ kW;
+      final edge = math.sin(x / 37) + math.cos(y / 29) > 0.2 ? 70 : 0;
+      photo[i] = 90 + edge + x % 9;
+      photo[i + 1] = 60 + edge + y % 7;
+      photo[i + 2] = 120 + (x * 60) ~/ kW;
+      photo[i + 3] = 255;
+    }
+    for (final gain in [1.0, 1.6]) {
+      final from = wideSource(widened(photo, kW, kH, gain: gain), kW, kH);
+      final pixels = from.pixels!;
+      final whole8 = await pixels.upload(const TileRect(0, 0, kW, kH));
+      final flat = await narrowImage(shaders, whole8);
+      whole8.dispose();
+      final plainInfo = SourceInfo(
+        kW,
+        kH,
+        orientation: const SourceOrientation.libraw(0),
+        decoder: const SourceDecoder.libraw('0.22.0', Demosaic.ahd),
+      );
+      final plainFrom = CanonicalSource(flat, plainInfo);
+      try {
+        for (final (name, d) in [
+          ('一个组件', docOf([brush()])),
+          ('几何', docOf([brush(more: true), plain], geometry: geo)),
+          ('修饰和降噪', docOf([brush()], retouch: cloneOnBrush, develop: const DevelopParams(denoiseLuma: 40))),
+        ]) {
+          final wide = onWide(d), narrow = d.copyWith(source: plainInfo);
+          final (a, w) = await whole(wide, DocPurpose.maskView, 0, from: from);
+          expect(a.any((v) => v > 0 && v < 255), isTrue);
+          // 修饰、降噪出来的规范层，普通照片每一步都取整到 8 位，宽照片只在最后收一次
+          if (d.retouch.isEmpty) {
+            final (b, _) = await whole(narrow, DocPurpose.maskView, 0, from: plainFrom);
+            expect(a, b, reason: '$name ×$gain：蒙版与收成 8 位的照片的不同');
+          }
+
+          final layer = DocRenderExecutor.outputLayer(wide, DocPurpose.viewport, 0);
+          final (full, fw) = await whole(wide, DocPurpose.viewport, 0, from: from);
+          expect(fw, w);
+          final ex = DocRenderExecutor(shaders, cache: TileCache());
+          for (final round in ['冷', '再一次']) {
+            final images = <TileId, ui.Image>{};
+            await ex.renderTiles(req(wide, DocPurpose.viewport, 0, from: from), layer.tiles, (id, img) => images[id] = img);
+            for (final e in images.entries) {
+              final rect = layer.rectOf(e.key), t = await _bytes(e.value);
+              e.value.dispose();
+              for (var y = 0; y < rect.height; y++) {
+                final at = ((rect.top + y) * fw + rect.left) * 4, row = rect.width * 4;
+                expect(
+                  Uint8List.sublistView(t, y * row, (y + 1) * row),
+                  Uint8List.sublistView(full, at, at + row),
+                  reason: '$name ×$gain $round：${e.key} 第 $y 行',
+                );
+              }
+            }
+          }
+          ex.cache!.clear();
+        }
+      } finally {
+        flat.dispose();
+        pixels.release();
+      }
+    }
   }, timeout: const Timeout(Duration(minutes: 20)));
 }
