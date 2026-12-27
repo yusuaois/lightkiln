@@ -937,6 +937,13 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     return _executor!;
   }
 
+  /// Lets changes that are still pending reach their listeners. Call it when a render has returned,
+  /// before checking whether its result is still wanted: the next read of [state] would do the
+  /// same, between that check and showing the result.
+  void _catchUp() {
+    if (!_disposed) state;
+  }
+
   // ---- Sampling ----
 
   /// Side of the sampled patch on screen in logical pixels.
@@ -1278,6 +1285,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         },
         cacheOnly: true,
       );
+      _catchUp();
       // Released ([_staleCoarse]): drop the coarser batch. The one scheduled by the release renders
       // the finer level.
       if (_disposed || viewGen != _viewGen || docGen != _docGen || _staleCoarse(coarse)) {
@@ -1379,7 +1387,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       return;
     }
     final t = _target();
-    if (t == null) return;
+    // Reading the document may have delivered a change of it, whose listener starts a batch itself.
+    if (t == null || _rendering) return;
     ref.read(renderCacheProvider).setFocus(t.focus);
     final shaders = ref.read(shaderRegistryProvider).value;
     if (shaders == null) return; // not loaded yet, the next trigger tries again
@@ -1470,6 +1479,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         visible,
         (id, image) {
           rendered++;
+          _catchUp();
           atomic ??= replaces();
           if (atomic!) {
             fresh[id] = image;
@@ -1491,6 +1501,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       );
       if (debugRecordSelEvents) _selEvent('vbe r=${stats.rendered} h=${stats.hits}');
       _protectNext = false;
+      _catchUp();
       // Filled in newly visible tiles: log the time per tile.
       if (atomic == false && !dragging && viewGen == _viewGen) _noteFillCost(stats);
       if (_disposed) {
@@ -1760,6 +1771,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
         ref.read(debouncedDocumentProvider) == null) {
       return;
     }
+    // As in [_schedule].
+    if (_baseRendering) return;
     _baseRendering = true;
     _basePending = false;
     _prefetchGen++;
@@ -1803,6 +1816,7 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       ticket.end();
       ticket = null;
       if (draft) _basePending = true;
+      _catchUp();
       if (gen != _baseGen || _disposed) {
         result.dispose();
         return;

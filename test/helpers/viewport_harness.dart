@@ -205,7 +205,7 @@ class ViewportHarness {
   double get dpr => ui.PlatformDispatcher.instance.views.first.devicePixelRatio;
 
   void setDoc(EditDocument d) => container.read(_docProvider.notifier).set(d);
-  void setImage(ui.Image i) => container.read(_imageProvider.notifier).set(i);
+  void setImage(ui.Image? i) => container.read(_imageProvider.notifier).set(i);
 
   /// Sets whether the full-size pixels have arrived, as for a RAW: [image] is a pyramid level and
   /// the test attaches the pixels to it with `SourcePixels.attach`. Create the harness with

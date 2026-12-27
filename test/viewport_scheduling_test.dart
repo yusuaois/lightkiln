@@ -800,6 +800,184 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
+  // A change of the document or the photo reaches the notifier an event loop turn later, or as soon
+  // as something reads a provider derived from it. That can be the notifier itself, in the middle of
+  // an update.
+  group('a change that the notifier has not noticed yet', () {
+    // Without common tiles: what is on screen would be compared with the state, which notices.
+    const here = Offset(0.2, 0.2), there = Offset(0.8, 0.8);
+    late EditDocument edited, warped;
+
+    setUp(() {
+      edited = exposed(doc, 0.3);
+      warped = doc.copyWith(
+        geometry: const DocumentGeometry(
+          lens: LensCorrectionParams(enabled: true, distortionEnabled: true, distortionK1: 0.1),
+        ),
+      );
+      ViewportRenderNotifier.debugRecordSelEvents = true;
+      addTearDown(() {
+        ViewportRenderNotifier.debugRecordSelEvents = false;
+        DocRenderExecutor.debugStepDelay = null;
+      });
+    });
+
+    /// Calls [change] so that the notifier learns of it only when it reads what has changed.
+    void unnoticed(void Function() change) => runZoned(
+      change,
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, f) =>
+            parent.createTimer(zone, duration + const Duration(seconds: 30), f),
+      ),
+    );
+
+    /// Calls [act] and, after the viewport has settled, [check]. In between nothing is rendered after
+    /// [render] completes, but results come from the cache. At the end [last] is on screen.
+    Future<void> run(
+      ViewportHarness h, {
+      Future<void>? render,
+      required Future<void> Function() act,
+      required void Function(List<ViewportRenderState> states) check,
+      required EditDocument last,
+    }) async {
+      final states = <ViewportRenderState>[];
+      final sub = h.container.listen(viewportRenderProvider, (_, s) => states.add(s));
+      final gate = Completer<void>();
+      var closed = render == null;
+      render?.then((_) => closed = true);
+      DocRenderExecutor.debugStepDelay = () => closed ? gate.future : Future<void>.value();
+      h.notifier.debugSelEvents.clear();
+      try {
+        await act();
+        await render;
+        await Future<void>.delayed(ViewportRenderNotifier.kViewSettle * 2);
+        check(states);
+      } finally {
+        sub.close();
+        gate.complete();
+        DocRenderExecutor.debugStepDelay = null;
+      }
+      expect(identical(h.doc, last), isTrue);
+      await h.quiet(what: 'after the change');
+      await h.expectShowsCurrent('after the change');
+    }
+
+    /// Both places in the cache, [there] on screen.
+    Future<(ViewportHarness, double)> visitedBoth() async {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      for (final place in [here, there]) {
+        h.view(zoom, place);
+        await h.quiet(what: '$place');
+      }
+      expect(h.state.complete, isTrue);
+      return (h, zoom);
+    }
+
+    test('missing tiles from the cache: the picture before an edit is not reported as sharp', () async {
+      final (h, zoom) = await visitedBoth();
+      await run(
+        h,
+        act: () async {
+          h.view(zoom, here);
+          unnoticed(() => h.setDoc(edited));
+        },
+        check: (states) => expect(states.where((s) => s.complete), isEmpty),
+        last: edited,
+      );
+    });
+
+    test('missing tiles from the cache: after a change of geometry the old ones are not shown', () async {
+      final (h, zoom) = await visitedBoth();
+      await run(
+        h,
+        act: () async {
+          h.view(zoom, here);
+          unnoticed(() => h.setDoc(warped));
+        },
+        check: (_) => expect(h.state.tiles, isEmpty),
+        last: warped,
+      );
+    });
+
+    test('a batch that is just finished: the same', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      h.view(zoomFor(h, doc, 0), here);
+      await h.quiet(what: 'zoomed in');
+      addTearDown(() => DocRenderExecutor.debugAfterLastTile = null);
+      final drawn = Completer<void>();
+      DocRenderExecutor.debugAfterLastTile = () async {
+        DocRenderExecutor.debugAfterLastTile = null;
+        unnoticed(() => h.setDoc(warped));
+        drawn.complete();
+      };
+      await run(
+        h,
+        render: drawn.future,
+        act: () async => h.setDoc(edited),
+        check: (_) => expect(h.state.tiles, isEmpty),
+        last: warped,
+      );
+    });
+
+    test('the viewport settles: one batch is started', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = zoomFor(h, doc, 0);
+      h.view(zoom, here);
+      await h.quiet(what: 'zoomed in');
+      await run(
+        h,
+        act: () async {
+          h.view(zoom, there);
+          await Future<void>.delayed(ViewportRenderNotifier.kViewSettle ~/ 2);
+          unnoticed(() => h.setDoc(edited));
+        },
+        check: (_) => expect(h.notifier.debugSelEvents.where((e) => e.$1.startsWith('vb ')), hasLength(1)),
+        last: edited,
+      );
+    });
+
+    test('the preview quality changes: the base is rendered once', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      await h.quiet(what: 'whole picture');
+      var renders = 0;
+      final sub = h.container.listen(renderedPreviewGenerationProvider, (_, _) => renders++);
+      addTearDown(sub.close);
+      await run(
+        h,
+        act: () async {
+          unnoticed(() => h.setDoc(edited));
+          h.container.read(previewEdgesProvider.notifier).set((idle: 131, dragging: 70, matchScreen: false));
+        },
+        check: (_) => expect(renders, 0),
+        last: edited,
+      );
+      expect(renders, 1);
+    });
+
+    test('the photo is closed while its base is being rendered: the picture does not come back', () async {
+      final h = await harness();
+      h.setDoc(doc);
+      await h.quiet(what: 'whole picture');
+      final closed = Completer<void>();
+      DocRenderExecutor.debugStepDelay = () async {
+        DocRenderExecutor.debugStepDelay = null;
+        unnoticed(() => h.setImage(null));
+        closed.complete();
+      };
+      h.setDoc(edited);
+      await closed.future;
+      // Not [ViewportHarness.quiet] yet: it reads the notifier, which then notices.
+      expect(await until(() => DocRenderExecutor.debugLiveRuns == 0), isTrue);
+      await h.quiet(what: 'closed');
+      expect(h.state.base, isNull);
+    });
+  });
+
   group('coarser tiles during a slider drag', () {
     setUp(() => ViewportRenderNotifier.dragCoarserTiles = true);
 
