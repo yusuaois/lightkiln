@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import '../../brushes/brush_manifest.dart';
 import '../../brushes/shared/stamp/stamp_mark.dart';
@@ -15,6 +16,7 @@ import '../../persistence/atomic_file.dart';
 import '../../persistence/sidecar_envelope.dart';
 import '../../persistence/sidecar_io_types.dart';
 import '../../persistence/tolerant_json.dart';
+import '../debug/file_facts.dart';
 
 export '../../persistence/sidecar_io_types.dart';
 
@@ -91,7 +93,8 @@ class SidecarService {
       case _DecodeOk(:final data, :final missingAssets):
         if (missingAssets.isNotEmpty) {
           debugPrint(
-            '[Sidecar] $rawPath: selection data is missing (cannot read assets $missingAssets), references are kept',
+            '[Sidecar] ${logName(rawPath)}: selection data is missing (cannot read assets $missingAssets), '
+            'references are kept',
           );
         }
         return data;
@@ -104,7 +107,10 @@ class SidecarService {
     String detail, {
     SidecarFingerprint? fingerprint,
   }) {
-    debugPrint('[Sidecar] cannot read $rawPath (${failure.name}): $detail; the file will not be overwritten');
+    debugPrint(
+      '[Sidecar] cannot read the edits of ${logName(rawPath)} (${failure.name}): $detail; '
+      'the file will not be overwritten',
+    );
     final data = SidecarData.failed(failure, detail, fingerprint: fingerprint);
     _notices.add(
       SidecarReadFailedNotice(
@@ -204,7 +210,7 @@ class SidecarService {
   /// Reports a conflict found by the state layer, for example edits made while saving was off when
   /// the disk holds edits too.
   static void reportConflict(String rawPath, SidecarConflictKind kind) {
-    debugPrint('[Sidecar] not writing $rawPath: ${kind.name}');
+    debugPrint('[Sidecar] cannot save ${logName(rawPath)}: ${kind.name}');
     _notices.add(SidecarConflictNotice(rawPath, kind));
   }
 
@@ -216,13 +222,13 @@ class SidecarService {
   static void _report(String rawPath, SidecarWriteResult result) {
     switch (result) {
       case SidecarWriteFailed(:final message):
-        debugPrint('[Sidecar] cannot write $rawPath: $message');
+        debugPrint('[Sidecar] cannot save ${logName(rawPath)}: $message');
         if (_lastWriteFailure[rawPath] != message) {
           _lastWriteFailure[rawPath] = message;
           _notices.add(SidecarWriteFailedNotice(rawPath, result));
         }
       case SidecarWriteSkipped(:final reason):
-        debugPrint('[Sidecar] skipped writing $rawPath: $reason');
+        debugPrint('[Sidecar] skipped saving ${logName(rawPath)}: $reason');
       case SidecarWriteConflict(:final found):
         reportConflict(
           rawPath,
@@ -233,14 +239,19 @@ class SidecarService {
       case SidecarWritten(:final quarantinedTo):
         _lastWriteFailure.remove(rawPath);
         if (quarantinedTo != null) {
-          debugPrint('[Sidecar] the original file of $rawPath is unreadable and was renamed to $quarantinedTo');
+          debugPrint(
+            '[Sidecar] the original file of ${logName(rawPath)} is unreadable and was renamed to '
+            '*${p.extension(quarantinedTo)}',
+          );
           _notices.add(SidecarQuarantinedNotice(rawPath, quarantinedTo));
         }
       case SidecarDeleted():
         _lastWriteFailure.remove(rawPath);
       case SidecarDiscarded(:final movedTo):
         _lastWriteFailure.remove(rawPath);
-        debugPrint('[Sidecar] discarded the unreadable file of $rawPath, renamed to $movedTo');
+        debugPrint(
+          '[Sidecar] discarded the unreadable file of ${logName(rawPath)}, renamed to *${p.extension(movedTo)}',
+        );
         _notices.add(SidecarQuarantinedNotice(rawPath, movedTo));
     }
   }
@@ -463,7 +474,7 @@ class SidecarService {
             if (e.value is Map && (e.value as Map).containsKey('file')) e.key,
         });
       } catch (e) {
-        debugPrint('[Sidecar] cannot clean up the assets of $path: $e');
+        debugPrint('[Sidecar] cannot clean up the assets of ${logName(path)}: $e');
       }
       return SidecarWritten(
         SidecarFingerprint.ofBytes(bytes),

@@ -29,6 +29,7 @@ import 'package:lightkiln/services/export/sidecar_service.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
 
+import 'helpers/log_lines.dart';
 import 'helpers/sidecar_helpers.dart';
 
 const _grid = SourceInfo(600, 400);
@@ -124,6 +125,47 @@ void main() {
 
   List<String> noticed<T extends SidecarNotice>() =>
       notices.whereType<T>().map((n) => n.rawPath).toList();
+
+  test('the log says with which edits a photo was opened, and whether later ones were saved', () async {
+    final a = photo('a.jpg'), b = photo('b.jpg'), old = photo('old.jpg'), broken = photo('broken.jpg');
+    final locked = photo('locked.jpg');
+    putSidecar(old, exposure: 0.5);
+    sidecarOf(broken).writeAsStringSync('{');
+    final lines = await logLines(() async {
+      await import([a, b, old, broken, locked]);
+      edit(0.3);
+      await settle();
+      edit(0.4);
+      select(old);
+      await settle();
+      select(a);
+      select(broken);
+      edit(1);
+      await settle();
+      select(locked);
+      sidecarOf(locked).writeAsStringSync('{"changed": "by another program"}');
+      edit(1);
+      expect(await sync().flushAll(), isFalse);
+      select(b);
+      select(locked);
+      await setAutoSave(false);
+    });
+    expect(lines.where((line) => line.startsWith('[Sidecar]')).map((line) => line.substring(10)), [
+      startsWith('cannot read the edits of "broken.jpg" (corrupt): '),
+      '"a.jpg": nothing saved before, no edits',
+      'saved "a.jpg": exposure 0.30',
+      '"old.jpg": edits read from a file of an old version, exposure 0.50',
+      'saved "a.jpg": exposure 0.40',
+      '"a.jpg": first saved in this run, exposure 0.40',
+      '"broken.jpg": saved edits are unreadable (corrupt), no edits',
+      'cannot save "broken.jpg": saved edits are unreadable (corrupt)',
+      '"locked.jpg": nothing saved before, no edits',
+      'cannot save "locked.jpg": changedOnDisk',
+      '"b.jpg": nothing saved before, no edits',
+      '"locked.jpg": not saved any more (changedOnDisk), exposure 1.00',
+      'saving edits is off',
+    ]);
+  });
 
   test('not read: imported with "Auto-save edits" off and read once it is turned on; changing photos does not delete it', () async {
     final a = photo('a.jpg'), b = photo('b.jpg');

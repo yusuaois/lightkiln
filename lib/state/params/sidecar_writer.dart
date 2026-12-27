@@ -10,6 +10,10 @@ import '../../core/models/tethered_shot.dart';
 import '../../persistence/codec_v2/sidecar_v2.dart';
 import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../persistence/sidecar_envelope.dart';
+import '../../services/debug/document_facts.dart';
+import '../../services/debug/error_log.dart';
+import '../../services/debug/file_facts.dart';
+import '../../services/debug/save_log.dart';
 import '../../services/image/source_probe.dart';
 import '../../utils/debouncer.dart';
 import '../../services/export/sidecar_service.dart';
@@ -239,8 +243,12 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     _write,
     first: () => ref.mounted ? ref.read(activeShotPathProvider) : null,
     onError: (path, e) => SidecarService.reportWrite(path, SidecarWriteFailed('$e')),
-    onIdle: _retryLater,
+    onIdle: () {
+      _saveLog.report();
+      _retryLater();
+    },
   );
+  final _saveLog = SaveLog();
 
   /// Reading the missing sidecars after auto save was turned on, null when done. Never throws.
   Future<void>? _catchUp;
@@ -275,7 +283,12 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       _stopRetrying();
       _writer.dispose();
     });
+    ref.listen(activeShotPathProvider, (_, path) {
+      _saveLog.report(now: true);
+      if (path != null) debugPrint('[Sidecar] ${logName(path)}: ${_describe(path)}');
+    });
     ref.listen<bool>(sidecarEnabledProvider, (prev, next) {
+      debugPrint('[Sidecar] saving edits is ${next ? 'on' : 'off'}');
       if (!next) {
         _stopRetrying();
       } else if (prev == false) {
@@ -294,8 +307,8 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       await previous;
       try {
         if (ref.mounted) await _loadNotLoaded();
-      } catch (e) {
-        debugPrint('[Sidecar] reading missing sidecars failed: $e');
+      } catch (e, stack) {
+        debugPrint('[Sidecar] reading missing sidecars failed: ${describeError(e, stack)}');
       }
       if (identical(_catchUp, run)) _catchUp = null;
     }();
@@ -359,6 +372,30 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
   SidecarStatus statusOf(String path) =>
       state[path] ?? const SidecarNotLoaded();
 
+  /// Where the edits of a photo come from, whether they can be saved, and what they are, for the log.
+  String _describe(String path) {
+    final shot = ref.read(shotsNotifierProvider.notifier).shotByPath(path);
+    return [
+      switch (statusOf(path)) {
+        SidecarAbsent() => 'nothing saved before',
+        SidecarLoaded(sourceMismatch: false) => switch (_files[path]?.writer?.value) {
+          null => 'first saved in this run',
+          {'app': final String app} => 'edits read from a file of version $app',
+          _ => 'edits read from a file of an old version',
+        },
+        final status => _whyNotSaved(status),
+      },
+      describeEdits(shot?.document),
+    ].join(', ');
+  }
+
+  static String _whyNotSaved(SidecarStatus status) => switch (status) {
+    SidecarNotLoaded() => 'saved edits were not read',
+    SidecarLoadFailed(:final failure) => 'saved edits are unreadable (${failure.name})',
+    SidecarConflict(:final kind) => 'not saved any more (${kind.name})',
+    SidecarLoaded() || SidecarAbsent() => 'saved edits are for another size of the photo',
+  };
+
   void _set(String path, SidecarStatus status) {
     state = {...state, path: status};
     if (ref.read(activeShotPathProvider) == path) {
@@ -414,11 +451,11 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
         return null;
       case SidecarV2Loaded(:final file, :final fingerprint):
         if (r.unknowns.isNotEmpty) {
-          debugPrint('[Sidecar] $path: unknown entries kept verbatim ${r.unknowns}');
+          debugPrint('[Sidecar] ${logName(path)}: unknown entries kept verbatim ${r.unknowns}');
         }
         if (r.sourceMismatch) {
           debugPrint(
-            '[Sidecar] $path: recorded source ${file.document.source} does not match $source, read-only',
+            '[Sidecar] ${logName(path)}: recorded source ${file.document.source} does not match $source, read-only',
           );
         }
         _files[path] = file;
@@ -468,7 +505,7 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     final status = statusOf(path);
     final expected = status.expected;
     if (expected == null) {
-      debugPrint('[Sidecar] not writing $path: ${status.runtimeType}');
+      debugPrint('[Sidecar] cannot save ${logName(path)}: ${_whyNotSaved(status)}');
       return;
     }
     var doc = r.document;
@@ -497,9 +534,11 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
     if (!ref.mounted) return;
     switch (result) {
       case SidecarWritten(:final fingerprint):
+        _saveLog.add(path, doc);
         _files[path] = file;
         _set(path, SidecarLoaded(fingerprint));
       case SidecarDeleted():
+        if (base != null) _saveLog.add(path, null);
         _files.remove(path);
         _set(path, const SidecarAbsent());
       case SidecarWriteConflict(:final found):
@@ -725,7 +764,13 @@ class SidecarSyncNotifier extends Notifier<Map<String, SidecarStatus>> {
       _requestUnsaved();
       await _writer.flushAll();
     }
-    return !ref.mounted || _conflicts == before && _unsavedPaths().isEmpty;
+    if (!ref.mounted) return true;
+    _saveLog.report(now: true);
+    final unsaved = _unsavedPaths();
+    if (unsaved.isNotEmpty) {
+      debugPrint('[Sidecar] failed to save ${unsaved.length} photos: ${unsaved.take(3).map(logName).join(', ')}');
+    }
+    return _conflicts == before && unsaved.isEmpty;
   }
 
   /// Waits for late reads and all writes, starting debounced ones at once.

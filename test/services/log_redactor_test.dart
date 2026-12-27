@@ -159,18 +159,25 @@ void main() {
             'Invalid image data (65500 × 65500, 650 B), 650 B, starts with FF D8',
         '[Import] thumbnails read, 812 ms, 3 failed: $name RawDecodeException(-2): Unsupported file format, $name x':
             'RawDecodeException(-2): Unsupported file format',
-        '[Sidecar] $path: selection data is missing (cannot read assets [a1.png]), references are kept': 'selection data is missing',
-        '[Sidecar] cannot read $path (corrupt): FormatException: Unexpected end; the file will not be overwritten': 'Unexpected end',
-        '[Sidecar] cannot read $path (ioError): ${os('$path.lightkiln.json')}; the file will not be overwritten': 'errno = 2',
-        '[Sidecar] not writing $path: newer': 'newer',
-        '[Sidecar] cannot write $path: ${os('$path.lightkiln.json')}': 'errno = 2',
-        '[Sidecar] skipped writing $path: read-only': 'read-only',
-        '[Sidecar] the original file of $path is unreadable and was renamed to $path.lightkiln.json.corrupt-2026': 'renamed to',
-        '[Sidecar] discarded the unreadable file of $path, renamed to $path.lightkiln.json.bak': 'renamed to',
-        '[Sidecar] cannot clean up the assets of $path: ${os(path)}': 'errno = 2',
-        '[Sidecar] $path: unknown entries kept verbatim [locals.0.new]': 'locals.0.new',
-        '[Sidecar] $path: recorded source 6000x4000 does not match 7008x4672, read-only': '7008x4672',
-        '[Sidecar] not writing $path: SidecarLoadFailed': 'SidecarLoadFailed',
+        '[Sidecar] $name: selection data is missing (cannot read assets [a1.png]), references are kept': 'selection data is missing',
+        '[Sidecar] cannot read the edits of $name (corrupt): FormatException: Unexpected end; the file will not be overwritten':
+            'Unexpected end',
+        '[Sidecar] cannot read the edits of $name (ioError): ${os('$path.lightkiln.json')}; the file will not be overwritten':
+            'errno = 2',
+        '[Sidecar] cannot save $name: changedOnDisk': 'changedOnDisk',
+        '[Sidecar] cannot save $name: saved edits are unreadable (corrupt)': 'saved edits are unreadable (corrupt)',
+        '[Sidecar] cannot save $name: ${os('$path.lightkiln.json')}': 'errno = 2',
+        '[Sidecar] skipped saving $name: read-only': 'read-only',
+        '[Sidecar] the original file of $name is unreadable and was renamed to *.corrupt-20260304T050607Z':
+            'renamed to *.corrupt-20260304T050607Z',
+        '[Sidecar] discarded the unreadable file of $name, renamed to *.corrupt-20260304T050607Z': 'renamed to *.corrupt-',
+        '[Sidecar] cannot clean up the assets of $name: ${os(path)}': 'errno = 2',
+        '[Sidecar] $name: unknown entries kept verbatim [locals.0.new]': 'locals.0.new',
+        '[Sidecar] $name: recorded source 6000x4000 does not match 7008x4672, read-only': '7008x4672',
+        '[Sidecar] $name: edits read from a file of version 3.0.0+98, exposure 0.50, crop':
+            'edits read from a file of version 3.0.0+98, exposure 0.50, crop',
+        '[Sidecar] saved $name 14 times: exposure 0.50, curves': '14 times: exposure 0.50, curves',
+        '[Sidecar] failed to save 2 photos: $name, $name': 'failed to save 2 photos',
         '[HDR] merge started: $name, $name x, 812 MB used': 'merge started: ',
         '[HDR] merge done in 3.1 s (check 5 ms, decode 1000 ms, merge 2000 ms, save 80 ms), $name, 6000x4000':
             'done in 3.1 s (check 5 ms, decode 1000 ms, merge 2000 ms, save 80 ms)',
