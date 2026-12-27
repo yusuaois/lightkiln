@@ -161,7 +161,9 @@ LensAutoCorrection? autoLensCorrection(
   (double, double)? ca;
   final withTca = closest((l) => l.tca.isNotEmpty);
   if (withTca != null) {
-    ca = averageTca(interpolateFocal(withTca.tca, focal, plain: 2)!, corner(withTca));
+    final (red, blue) = averageTca(interpolateFocal(withTca.tca, focal, plain: 2)!, corner(withTca));
+    // 库里的都在 0.998 – 1.002，差得远的是写坏的数
+    if ((red - 1).abs() < 0.2 && (blue - 1).abs() < 0.2) ca = (red, blue);
   }
   List<double>? vignetting;
   final withVignetting = closest((l) => l.vignetting.isNotEmpty);
@@ -173,11 +175,12 @@ LensAutoCorrection? autoLensCorrection(
       focalSpan: withVignetting.maxFocal - withVignetting.minFocal,
     );
     if (k != null) {
-      vignetting = fitVignetting(
+      final fitted = fitVignetting(
         k,
         corner: withVignetting.crop / camera.crop,
         lensK: distortion?.k ?? const [0, 0, 0, 0, 0],
       );
+      if (fitted.every((v) => v.isFinite)) vignetting = fitted;
     }
   }
   if (distortion == null && ca == null && vignetting == null) return null;

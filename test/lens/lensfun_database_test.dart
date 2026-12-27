@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/services/lens/lens_match.dart';
@@ -9,6 +10,8 @@ import 'package:e4pix/services/lens/lensfun_database.dart';
 import 'package:e4pix/services/lens/lensfun_xml.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/damage.dart';
 
 Matcher _near(num want) => closeTo(want, 2e-6);
 
@@ -257,6 +260,56 @@ void main() {
       );
       await expectLater(auto(db, 'Acme 50mm f/2'), throwsStateError);
       expect((await auto(db, 'Acme 50mm f/2'))?.lens, 'Acme 50mm f/2');
+    });
+
+    test('写坏的数：算不出来的那一样不校正，参数都是有限的', () async {
+      const lens = '<lens><maker>Acme</maker><model>Acme 24-70mm f/2</model><mount>Test</mount>'
+          '<cropfactor>1</cropfactor><aspect-ratio>3:2</aspect-ratio><calibration>'
+          '<distortion model="ptlens" focal="24" a="0.01" b="-0.03" c="0.02"/>'
+          '<distortion model="ptlens" focal="70" a="0.002" b="-0.003" c="0.001"/>'
+          '<tca model="poly3" focal="24" vr="1.0003" vb="1.0001" br="0.0001" cr="0.0002"/>'
+          '<tca model="poly3" focal="70" vr="1.0003" vb="1.0001"/>'
+          '<vignetting model="pa" focal="24" aperture="2.8" distance="10" k1="-0.5" k2="0.1" k3="-0.1"/>'
+          '<vignetting model="pa" focal="70" aperture="2.8" distance="10" k1="-0.4" k2="0.1" k3="-0.1"/>'
+          '</calibration></lens>';
+      write('a.xml', 'Acme 50mm f/2');
+      final file = File(p.join(dir.path, 'a.xml'));
+      final text = file.readAsStringSync().replaceFirst(RegExp('<lens>.*</lens>', dotAll: true), lens);
+      Future<LensCorrectionParams?> read(String xml, [double focal = 35]) async {
+        file.writeAsStringSync(xml);
+        return autoLensCorrection(
+          await readLensfunDir(dir.path),
+          cameraMake: 'Acme',
+          cameraModel: 'One',
+          lensNames: const ['Acme 24-70mm f/2'],
+          focalLength: focal,
+          aperture: 4,
+          width: 6000,
+          height: 4000,
+        )?.params;
+      }
+
+      final good = (await read(text))!;
+      expect((good.enabled, good.distortionEnabled, good.vignettingEnabled), (true, true, true));
+      for (final value in ['0', '1e999', 'NaN', '1e308']) {
+        final got = (await read(text.replaceAll('vr="1.0003"', 'vr="$value"')))!;
+        expect((got.enabled, got.distortionEnabled, got.vignettingEnabled), (false, true, true), reason: value);
+      }
+      final random = math.Random(3);
+      for (var i = 0; i < 400; i++) {
+        final LensCorrectionParams? got;
+        try {
+          got = await read(damagedText(random, text), const [24.0, 35.0, 0.0][i % 3]);
+        } on FileSystemException {
+          continue;
+        }
+        if (got == null) continue;
+        final numbers = [
+          got.caRed, got.caBlue, got.distortionScale, got.distortionK1, got.distortionK2, got.distortionK3, //
+          got.distortionK4, got.distortionK5, got.vignettingK1, got.vignettingK2, got.vignettingK3,
+        ];
+        expect(numbers.every((v) => v.isFinite), isTrue, reason: '$i: $numbers');
+      }
     });
 
     test('只有一样标定的镜头：别的两样关着、是中性的', () async {

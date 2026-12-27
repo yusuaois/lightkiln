@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../persistence/atomic_file.dart';
+
 class LensfunUpdateService {
   static const _versionKey = 'lensfun_db_sha';
   static const _owner = 'lensfun';
@@ -63,7 +65,7 @@ class LensfunUpdateService {
 
   // ── 下载 & 解压 ──────────────────────────────────────────────────
 
-  /// 下载 zipball 并提取 XML 文件直接覆盖到 lensfun 目录
+  /// 下载 zipball 并提取 XML 文件换进 lensfun 目录。有一个读不了就都不换
   /// 返回 true 表示成功
   static Future<bool> downloadAndExtract(String sha) async {
     try {
@@ -91,11 +93,12 @@ class LensfunUpdateService {
           continue;
         }
         final filename = parts.last;
-        if (!filename.endsWith('.xml')) continue;
-        final bytes = file.readBytes();
-        if (bytes != null) {
-          xmlEntries[filename] = bytes;
-        }
+        // 压缩包里的名字不能带 `\`、`:`：在 Windows 上会写到别的文件夹去
+        if (!RegExp(r'^[\w.-]+\.xml$').hasMatch(filename)) continue;
+        // 现在最大的一个不到 1 MB
+        final bytes = file.size > 64 << 20 ? null : file.readBytes();
+        if (bytes == null || getCrc32(bytes) != file.crc32) throw FormatException('Damaged zip entry', filename);
+        xmlEntries[filename] = bytes;
       }
 
       if (xmlEntries.isEmpty) {
@@ -103,7 +106,7 @@ class LensfunUpdateService {
         return false;
       }
 
-      // 3. 直接覆盖写入 lensfun 目录
+      // 3. 换进 lensfun 目录
       final base = await getApplicationSupportDirectory();
       final targetDir = Directory(p.join(base.path, 'lensfun'));
       if (!await targetDir.exists()) {
@@ -111,8 +114,7 @@ class LensfunUpdateService {
       }
 
       for (final entry in xmlEntries.entries) {
-        final outFile = File(p.join(targetDir.path, entry.key));
-        await outFile.writeAsBytes(entry.value);
+        await AtomicFile.writeBytes(p.join(targetDir.path, entry.key), entry.value);
       }
 
       // 4. 持久化 SHA
