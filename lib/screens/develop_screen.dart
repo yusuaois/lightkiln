@@ -29,6 +29,7 @@ import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
 import '../services/lens/lensfun_update_service.dart';
 import '../services/notifications/export_notification_service.dart';
+import '../services/permission/notification_permission_service.dart';
 import '../services/app/preferences_file.dart';
 import '../services/app/user_error.dart';
 import '../state/providers.dart';
@@ -374,6 +375,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
     final baseId = DateTime.now().microsecondsSinceEpoch;
     ref.read(exportQueueProvider.notifier).enqueue(ExportTask.toJobs(tasks, config, batchId: baseId));
+    unawaited(NotificationPermissionService.requestOnce());
 
     // Leave multi-selection after a batch.
     if (tasks.length > 1) {

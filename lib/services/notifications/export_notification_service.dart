@@ -2,8 +2,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 
-import '../permission/notification_permission_service.dart';
-
 /// Notifications about finished and failed exports.
 class ExportNotificationService {
   ExportNotificationService._();
@@ -42,10 +40,6 @@ class ExportNotificationService {
     );
 
     await _plugin.initialize(settings: settings);
-
-    // Android 13+ needs the permission at runtime.
-    await NotificationPermissionService.requestNotificationPermission(_plugin);
-
     _initialized = true;
   }
 

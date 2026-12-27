@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:easy_localization/easy_localization.dart';
 
+import '../permission/notification_permission_service.dart';
+
 /// Ongoing notifications for tethering and folder watching.
 class TetherNotificationService {
   TetherNotificationService._();
@@ -58,6 +60,7 @@ class TetherNotificationService {
 
   Future<void> _ensureInit() async {
     if (!_initialized) await init();
+    await NotificationPermissionService.requestOnce();
   }
 
   // ---- Camera ----

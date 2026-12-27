@@ -20,9 +20,11 @@ import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/develop_harness.dart';
+import '../helpers/fake_permissions.dart';
 import '../helpers/translations.dart';
 
 class _Picker extends FilePickerPlatform {
@@ -67,8 +69,10 @@ class _Done extends ExportQueueNotifier {
 
 void main() {
   late _Picker picker;
+  late FakePermissions permissions;
   setUp(() {
     loadTranslations('zh-CN');
+    permissions = FakePermissions();
     final before = FilePickerPlatform.instance;
     FilePickerPlatform.instance = picker = _Picker();
     addTearDown(() => FilePickerPlatform.instance = before);
@@ -135,6 +139,17 @@ void main() {
       ..toggleShot(h.b);
     await h.settle();
     await shows('_b.png');
+    await h.finish();
+  });
+
+  testWidgets('asks for the permission to show notifications', (tester) async {
+    final h = await DevelopHarness.pump(tester);
+    expect(permissions.asked, isEmpty);
+    await export(tester, h);
+    expect(permissions.asked, isEmpty, reason: 'no folder chosen');
+    picker.folder = Directory.systemTemp.path;
+    await export(tester, h);
+    expect(permissions.asked, [Permission.notification]);
     await h.finish();
   });
 
