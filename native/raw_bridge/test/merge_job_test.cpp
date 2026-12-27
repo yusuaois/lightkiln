@@ -208,6 +208,8 @@ namespace
         // 一条竖带里是亮到满量程这么多倍的底，上面每 16 个像素有 8 个像素宽的暗竖线（亮天空前面的树枝）；0 = 没有。
         // 线的边落在缩小时的一格中间
         double fence = 0;
+        // 一盏亮到满量程这么多倍的圆灯，边上几个像素里暗下来；0 = 没有
+        double lamp = 0;
 
         // 白平衡之后的线性值，参考张的满量程 = 1
         double balanced(int c, double px, double py) const
@@ -223,6 +225,8 @@ namespace
                 const double a = (x - 0.7 * width) / (0.11 * width), b = (y - 0.35 * height) / (0.11 * width);
                 s += sun * std::exp(-0.5 * (a * a + b * b));
             }
+            if (lamp > 0)
+                s += lamp / (1 + std::exp((std::hypot(x - 0.6 * width, y - 0.5 * height) - 0.3 * height) / 0.7));
             if (in_fence(x))
                 s = (static_cast<int>(std::floor(x)) + 14) % 16 < 8 ? 0.03 : fence;
             return s;
@@ -1157,6 +1161,60 @@ namespace
         CHECK_OP(tint, <=, 2);
     }
 
+    // 最短的那张也削顶的亮处前面有细的暗线：合出来的整片不偏色
+    void test_blown_fine_detail()
+    {
+        SECTION("dark lines against a sky blown in every shot");
+        Scene scene;
+        scene.width = 1640;
+        scene.height = 328;
+        scene.fence = 3.0;
+        Group g;
+        CHECK(prepare(g, "blown", scene, bracket(Kind::bayer, {1.0, 0.5})) == 2);
+        if (g.frames.size() != 2)
+            return;
+        CHECK(merge(g, 0, 4) == 0);
+        Wide image;
+        CHECK(read_wide(g.output, image));
+        const Tags tags = read_tags(g.output);
+        double sum[3] = {0, 0, 0};
+        for (int y = 24; y < image.height - 24; y++)
+            for (int x = 0; x < image.width; x++)
+                for (int c = 0; c < 3 && scene.in_fence(x - 16) && scene.in_fence(x + 16); c++)
+                    sum[c] += image.at(c, x, y) * tags.wb[c];
+        std::printf("   red %.4f, blue %.4f of green\n", sum[0] / sum[1], sum[2] / sum[1]);
+        CHECK_OP(std::fabs(sum[0] / sum[1] - 1), <, 0.01);
+        CHECK_OP(std::fabs(sum[2] / sum[1] - 1), <, 0.01);
+    }
+
+    // 最短的那张也削顶的灯：边上没有一圈彩色的点
+    void test_blown_lamp()
+    {
+        SECTION("the rim of a lamp blown in every shot");
+        Scene scene;
+        scene.width = 1640;
+        scene.height = 820;
+        scene.lamp = 4.0;
+        Group g;
+        CHECK(prepare(g, "lamp", scene, bracket(Kind::bayer, {1.0, 0.5})) == 2);
+        if (g.frames.size() != 2)
+            return;
+        CHECK(merge(g, 0, 4) == 0);
+        Wide image;
+        CHECK(read_wide(g.output, image));
+        const Tags tags = read_tags(g.output);
+        double worst = 1;
+        for (int y = 24; y < image.height - 24; y++)
+            for (int x = image.width * 2 / 5; x < image.width * 4 / 5; x++)
+            {
+                const double r = image.at(0, x, y) * tags.wb[0], n = image.at(1, x, y) * tags.wb[1],
+                             b = image.at(2, x, y) * tags.wb[2];
+                worst = std::min(worst, std::min({r, n, b}) / std::max({r, n, b}));
+            }
+        std::printf("   weakest channel %.2f of the strongest\n", worst);
+        CHECK_OP(worst, >, 0.5);
+    }
+
     constexpr size_t kSmallStack = 512 * 1024;
 
 #ifdef _WIN32
@@ -1580,6 +1638,8 @@ int main(int argc, char **argv)
     test_far_apart();
     test_small_images();
     test_preview_fine_detail();
+    test_blown_fine_detail();
+    test_blown_lamp();
     test_small_stack();
     test_matrices();
     test_refusals();

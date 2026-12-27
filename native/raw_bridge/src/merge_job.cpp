@@ -223,10 +223,16 @@ namespace
     {
       public:
         Measured measured;
-        MergeRaw() { callbacks.pre_scalecolors_cb = &MergeRaw::before_scale; }
+        MergeRaw()
+        {
+            callbacks.pre_scalecolors_cb = &MergeRaw::before_scale;
+            callbacks.pre_interpolate_cb = &MergeRaw::before_demosaic;
+        }
 
       private:
-        static void before_scale(void *self) { static_cast<MergeRaw *>(static_cast<LibRaw *>(self))->measure(); }
+        static MergeRaw &of(void *self) { return *static_cast<MergeRaw *>(static_cast<LibRaw *>(self)); }
+        static void before_scale(void *self) { of(self).measure(); }
+        static void before_demosaic(void *self) { of(self).lift_clipped(); }
 
         void measure()
         {
@@ -276,6 +282,46 @@ namespace
             {
                 m.failed = true;
             }
+        }
+
+        // 马赛克里削顶的样本抬到上下左右四个的中位数（都乘过白平衡；也削顶的算作最亮的白），全削顶的地方就是白的。
+        // 留给解马赛克的话，绿先削顶，亮处和暗的细节挨在一起时插出来的颜色会偏品红；一律抬到最亮，灯的边上会有一圈青
+        void lift_clipped()
+        {
+            const Measured &m = measured;
+            if (imgdata.idata.filters == 0 || !m.done)
+                return;
+            const int w = m.width, h = m.height;
+            double line[3], white = 0;
+            for (int c = 0; c < 3; c++)
+            {
+                const int pile = merge::pile_up(m.histogram.data() + static_cast<size_t>(c) * 65536, 65536,
+                                                static_cast<int>(m.maximum));
+                line[c] = (pile > 0 ? pile : m.maximum) * 65535.0 / m.maximum * imgdata.color.pre_mul[c];
+                white = std::max(white, line[c]);
+                line[c] -= 1; // 乘白平衡时取整会少一点
+            }
+            const auto own = [&](int y, int x) -> ushort & {
+                return imgdata.image[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)][COLOR(y, x)];
+            };
+            // 抬过的仍然在线上：就地改，不会接着往外传
+            const auto seen = [&](int y, int x) -> double {
+                const ushort v = own(y, x);
+                return v < line[COLOR(y, x)] ? v : white;
+            };
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    ushort &v = own(y, x);
+                    if (v < line[COLOR(y, x)])
+                        continue;
+                    const double beside[4] = {seen(y > 0 ? y - 1 : 1, x), seen(y + 1 < h ? y + 1 : y - 1, x),
+                                              seen(y, x > 0 ? x - 1 : 1), seen(y, x + 1 < w ? x + 1 : x - 1)};
+                    const double sum = beside[0] + beside[1] + beside[2] + beside[3];
+                    const double around =
+                        (sum - *std::max_element(beside, beside + 4) - *std::min_element(beside, beside + 4)) / 2;
+                    v = std::max(v, static_cast<ushort>(std::min(around, 65535.0)));
+                }
         }
     };
 
