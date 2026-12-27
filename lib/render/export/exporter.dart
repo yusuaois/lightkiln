@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:image/image.dart' as img_pkg;
 import 'package:path/path.dart' as p;
 
@@ -17,6 +17,8 @@ import '../../core/constants/raw_formats.dart';
 import '../../core/document/document.dart';
 import '../../core/models/watermark_config.dart';
 import '../../native/raw_bridge.dart';
+import '../../services/debug/file_facts.dart';
+import '../../services/debug/task_log.dart';
 import '../../services/image/image_loader.dart';
 import '../../services/image/raw_full_decode.dart';
 import '../../services/image/source_probe.dart';
@@ -101,6 +103,8 @@ class Exporter {
   ///
   /// A null [document] exports the photo unedited, on its decoded grid. When the document was made
   /// for another grid, it is scaled to this one, like in the preview.
+  ///
+  /// Tells [log] the stage and how far it is. The caller ends it.
   static Future<File> exportDocument({
     required String inputPath,
     required String outputDir,
@@ -115,6 +119,7 @@ class Exporter {
     CancelCheck? isCancelled,
     WatermarkConfig? watermarkConfig,
     SrService? srService,
+    TaskLog? log,
 
     /// Manifest of this export: render graph and export stages.
     void Function(DocManifest manifest)? onManifest,
@@ -127,6 +132,7 @@ class Exporter {
       final size = document.chain.outputSize;
       (srService ?? SrService.instance).ensureMemoryFor(size.width, size.height);
     }
+    log?.stage('decode');
     onProgress?.call(0.05, tr('exportDecodingImage'));
 
     // A standard photo is one image. A RAW stays in memory at full size, and each block uploads
@@ -164,6 +170,7 @@ class Exporter {
     try {
       _checkCancel(isCancelled);
       final stage = tr('exportRenderingImage');
+      log?.stage('render');
       onProgress?.call(_kRenderStart, stage);
       result = await renderPixels(
         shaders: shaders,
@@ -172,8 +179,10 @@ class Exporter {
             ? CanonicalSource.fromPixels(sourcePixels, doc.source)
             : CanonicalSource(sourceImage!, doc.source),
         isCancelled: isCancelled,
-        onBlock: (done, total) =>
-            onProgress?.call(_kRenderStart + (_kRenderEnd - _kRenderStart) * done / total, stage),
+        onBlock: (done, total) {
+          log?.detail = '$done of $total blocks';
+          onProgress?.call(_kRenderStart + (_kRenderEnd - _kRenderStart) * done / total, stage);
+        },
       );
     } finally {
       // The source is no longer needed after rendering.
@@ -207,6 +216,7 @@ class Exporter {
       isCancelled: isCancelled,
       watermarkConfig: watermarkConfig,
       srService: srService,
+      log: log,
       watermarkCompositor: watermarkCompositor,
     );
   }
@@ -242,7 +252,7 @@ class Exporter {
       final resolved = await executor.resolvePendingSpotHeals(document, source, isCancelled: isCancelled);
       debugLastUnresolvedSpotHeals = resolved.notFound.length;
       if (resolved.notFound.isNotEmpty) {
-        dev.log('${resolved.notFound.length} spot-heal stroke(s) without a suitable source: not rendered', name: 'Exporter');
+        debugPrint('[Export] left out ${resolved.notFound.length} spot heal strokes without a suitable source');
       }
       var done = 0;
       final manifest = await executor.renderRegions(
@@ -299,6 +309,7 @@ class Exporter {
     required CancelCheck? isCancelled,
     required WatermarkConfig? watermarkConfig,
     required SrService? srService,
+    required TaskLog? log,
     required WatermarkCompositor? watermarkCompositor,
   }) async {
     final outputStages = <String>[];
@@ -310,6 +321,7 @@ class Exporter {
 
       // Super-resolution
       if (srEnabled) {
+        log?.stage('super-resolution');
         onProgress?.call(0.83, tr('exportSuperRes'));
 
         // Waits for another export's super-resolution. A failure throws SrFailedException and fails
@@ -321,6 +333,7 @@ class Exporter {
             width: current.width,
             height: current.height,
             onProgress: (p) {
+              log?.detail = '${(p * 100).floor()}%';
               onProgress?.call(0.83 + p * 0.07, '${tr('exportSuperRes')} ${(p * 100).floor()}%');
             },
             isCancelled: isCancelled,
@@ -336,6 +349,7 @@ class Exporter {
 
       // Watermark. A failure fails the task.
       if (watermarkConfig != null && watermarkConfig.enabled) {
+        log?.stage('watermark');
         onProgress?.call(0.91, tr("exportWatermarkBorder"));
         final ExportPixels composited;
         try {
@@ -364,6 +378,7 @@ class Exporter {
         outHeight: current.height,
       );
 
+      log?.stage('encode');
       final writeMeta = writeExif && _hasValidMetadata(metadata);
       final bytes = await _encode(
         current.address,
@@ -376,6 +391,8 @@ class Exporter {
 
       _checkCancel(isCancelled); // Last check before writing the file
 
+      log?.stage('write');
+      log?.detail = '${current.width}x${current.height}, ${bytesForLog(bytes.length)}';
       onProgress?.call(0.95, tr('writingFile'));
       final file = await NewFile.create(
         dir: outputDir,

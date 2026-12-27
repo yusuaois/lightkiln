@@ -173,7 +173,12 @@ void main() {
         '[RawMerge] Saved $path': 'Saved',
         '[SourceProbe] $path: ${os(path)}': 'errno = 2',
         '[AI] skip JPG in rawPriority mode: $path': 'rawPriority',
-        '[ExportQueue] Job failed: $path: Exception: boom': 'boom',
+        '[Export] $name started: jpeg 95, watermark, exposure 0.50, lutNameA, curves, 812 MB used, 3105 MB free':
+            'started: jpeg 95, watermark, exposure 0.50, lutNameA, curves, 812 MB used, 3105 MB free',
+        '[Export] $name still in super-resolution after 30.0 s, 12%, 812 MB used': 'in super-resolution after 30.0 s, 12%, 812 MB used',
+        '[Export] $name done in 1.6 s (decode 1200 ms, render 340 ms, encode 40 ms, write 20 ms), 6000x4000, 8.1 MB':
+            'done in 1.6 s (decode 1200 ms, render 340 ms, encode 40 ms, write 20 ms), 6000x4000, 8.1 MB',
+        '[Export] $name failed in write after 1.5 s (decode 1000 ms, write 5 ms), 812 MB used: ${os(path)}': 'failed in write after 1.5 s',
         '[LutLibrary] Import failed for $path: ${os(path)}': 'errno = 2',
         '[LutTextureCache] Failed to load LUT "Bob (1).vlt": FormatException: LUT_3D_SIZE': 'LUT_3D_SIZE',
         '[LutLibrary] Deleted: "Bob (1).cube"': 'Deleted',
@@ -211,7 +216,8 @@ void main() {
       '[RawMerge] Reference 2, exposures [1.0, 4.0], 0 not aligned',
       '#12     RawUnsupportedCompressionException.throwIfUnsupported (package:lightkiln/native/raw_bridge.dart:120:5)',
       '[SrService] Session ready. inputs=[input]',
-      "[ExportQueue] type 'Null' is not a subtype of type 'String' in type cast",
+      "[HDR] type 'Null' is not a subtype of type 'String' in type cast",
+      '[Export] batch ended: 11 done, 1 failed, 0 cancelled',
       '[Log] left out 620 repeats of: [Preview] failed: lost device',
       '[App] app: 3.0.0 (98), os: Android 14 (API 34, arm64-v8a), model: Google Pixel 8, '
           'firmware: shiba AP2A.240805.005 release-keys, renderer: Impeller, memory: 12 GB, cpus: 8, locale: zh_CN, '

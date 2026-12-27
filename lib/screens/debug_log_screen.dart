@@ -88,7 +88,7 @@ Color _tagColor(String tag) {
   if (t.startsWith('hdr') || t == 'rawmerge' || t == 'luttexturecache') {
     return AppColors.debugProcessing;
   }
-  if (t == 'exportqueue' ||
+  if (t == 'export' ||
       t == 'sidecar' ||
       t == 'lutlibrary' ||
       t == 'presetnotifier' ||
@@ -416,7 +416,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
             tag == 'imageloader' ||
             tag == 'rawbridge';
       case _Filter.export:
-        return tag == 'exportqueue' ||
+        return tag == 'export' ||
             tag == 'sidecar' ||
             tag == 'lutlibrary' ||
             tag == 'presetnotifier';

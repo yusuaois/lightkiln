@@ -9,6 +9,9 @@ import '../../render/export/exporter.dart';
 import '../../render/graph/v2/doc_graph.dart';
 import '../../services/app/app_settings.dart';
 import '../../services/app/user_error.dart';
+import '../../services/debug/document_facts.dart';
+import '../../services/debug/file_facts.dart';
+import '../../services/debug/task_log.dart';
 import '../../services/image/source_probe.dart';
 import '../../services/notifications/export_notification_service.dart';
 import '../providers.dart';
@@ -31,6 +34,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
   /// Adds jobs and starts the queue when it is idle.
   void enqueue(List<ExportJob> jobs) {
     if (jobs.isEmpty) return;
+    debugPrint('[Export] ${jobs.length} photos queued');
     state = [...state, ...jobs];
     _pump();
   }
@@ -147,6 +151,8 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     ];
     final done = names(ExportJobStatus.done);
     final failed = names(ExportJobStatus.failed);
+    debugPrint('[Export] batch ended: ${done.length} done, ${failed.length} failed, '
+        '${batch.length - done.length - failed.length} cancelled');
     final lost = [
       for (final j in batch)
         if (j.selectionMissing) j.displayName,
@@ -175,11 +181,20 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     };
   }
 
+  static String _describe(ExportJob job) {
+    final cfg = job.config;
+    return [
+      if (cfg.format == ExportFormat.jpeg) 'jpeg ${cfg.jpegQuality}' else cfg.format.name,
+      if (cfg.watermark?.enabled ?? false) 'watermark',
+      if (job.editsUnread) 'the edits are read again' else describeEdits(job.document),
+    ].join(', ');
+  }
+
   Future<void> _runJob(ExportJob job) async {
     // [_claimNext] has marked it as running.
 
     final cfg = job.config;
-
+    final log = TaskLog('[Export] ${logName(job.inputPath)}', _describe(job));
     try {
       final shaders = ref.read(shaderRegistryProvider).value;
       if (shaders == null) {
@@ -188,6 +203,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
           status: ExportJobStatus.failed,
           error: 'Shader not loaded',
         );
+        log.failed('the shaders are not loaded', StackTrace.empty);
         return;
       }
       final document = job.editsUnread ? await _readEdits(job.inputPath) : job.document;
@@ -204,7 +220,9 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         onProgress: (f, s) => _patch(job.id, progress: f, stage: s),
         isCancelled: () => _cancelled.contains(job.id),
         watermarkConfig: cfg.watermark,
+        log: log,
       );
+      log.done();
       _patch(
         job.id,
         status: ExportJobStatus.done,
@@ -213,10 +231,10 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         selectionMissing: document != null && DocGraphBuilder.selectionDataMissing(document),
       );
     } on ExportCancelledException {
+      log.cancelled();
       _patch(job.id, status: ExportJobStatus.cancelled);
     } catch (e, st) {
-      debugPrint('[ExportQueue] Job failed: ${job.inputPath}: $e');
-      debugPrint('[ExportQueue] $st');
+      log.failed(e, st);
       // Known errors, such as too little memory for super-resolution, get an explanation, others
       // are shown as they are.
       final message = userErrorText(e, path: job.inputPath);
