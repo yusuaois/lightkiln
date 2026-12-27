@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
@@ -14,18 +13,11 @@ import '../../core/registry/local_params.dart';
 import '../debug/error_log.dart';
 import '../debug/file_facts.dart';
 import '../debug/task_log.dart';
+import 'ai_api.dart';
 import 'ai_providers.dart';
 import 'ai_settings.dart';
 
-class AIException implements Exception {
-  final String message;
-
-  /// The reason for the log, in English. Never contains the answer, which describes the photo.
-  final String? cause;
-  AIException(this.message, [this.cause]);
-  @override
-  String toString() => message;
-}
+export 'ai_api.dart' show AIException;
 
 const _hslBandNames = HslBand.values;
 
@@ -178,7 +170,6 @@ class AIColorSuggestion {
 }
 
 class AIColorService {
-  static const _anthropicVersion = '2023-06-01';
   static const _timeout = Duration(minutes: 2);
 
   /// When [abort] completes, a request that is still waiting ends.
@@ -263,21 +254,7 @@ class AIColorService {
       ?res.headers['content-type'],
       bytesForLog(res.bodyBytes.length),
     ].join(', ');
-    Map<dynamic, dynamic>? json;
-    try {
-      json = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
-    } catch (_) {
-      // Not from the provider, or cut off.
-    }
-    // A provider that passes requests on may report a failure with status 200.
-    if (res.statusCode == 200 && json != null && json['error'] == null) return json;
-    final msg = switch (json) {
-      {'error': {'message': final Object message}} => '$message',
-      _ => 'HTTP ${res.statusCode}',
-    };
-    // Some servers repeat the whole request in the message.
-    final cause = json == null ? 'the answer is no JSON' : msg.substring(0, min(msg.length, 300));
-    throw AIException(tr("aiColorSuggestionApiKeyError", args: [msg]), cause);
+    return readAnswer(res);
   }
 
   // ============================================================
@@ -295,7 +272,7 @@ class AIColorService {
   ) async {
     final json = await _post(
       endpoint,
-      {'x-api-key': apiKey, 'anthropic-version': _anthropicVersion},
+      authHeaders(AIProtocol.anthropic, apiKey),
       {
         ...options,
         'messages': [
@@ -342,7 +319,7 @@ class AIColorService {
   ) async {
     final json = await _post(
       endpoint,
-      {'Authorization': 'Bearer $apiKey'},
+      authHeaders(AIProtocol.openai, apiKey),
       {
         ...options,
         'messages': [
