@@ -12,6 +12,7 @@
 #include "check.h"
 #include "e4pix_raw.h"
 #include "file_io.h"
+#include "raw_internal.h"
 #include "wide_dng.h"
 
 #include <libraw/libraw.h>
@@ -1494,6 +1495,30 @@ namespace
         return scene;
     }
 
+    // 曲线表后面没有写到的格子照最后一个值；整张都写到了的、没有表的不动
+    void test_curve()
+    {
+        SECTION("curve table");
+        const auto make = [](int written) {
+            std::vector<unsigned short> curve(65536);
+            for (int i = 0; i < 65536; i++)
+                curve[static_cast<size_t>(i)] = static_cast<unsigned short>(i < written ? std::min(i * 4, 4095) : i);
+            return curve;
+        };
+        std::vector<unsigned short> curve = make(1025);
+        e4pix::internal::extend_curve(curve.data());
+        CHECK_OP(curve[1000], ==, 4000);
+        CHECK_OP(curve[1024], ==, 4095);
+        CHECK_OP(curve[1025], ==, 4095);
+        CHECK_OP(curve[65535], ==, 4095);
+        for (const int written : {0, 65536})
+        {
+            const std::vector<unsigned short> before = curve = make(written);
+            e4pix::internal::extend_curve(curve.data());
+            CHECK(curve == before);
+        }
+    }
+
     // 三张：第 1 张（曝光居中）是参考，另外两张的画面各挪了几个像素，像手持拍的
     int write_samples(const std::string &dir)
     {
@@ -1632,6 +1657,7 @@ int main(int argc, char **argv)
     if (argc >= 5 && std::strcmp(argv[1], "time") == 0)
         return time_run(std::atoi(argv[2]), std::atoi(argv[3]), std::atoi(argv[4]), argc >= 6 ? std::atoi(argv[5]) : 4);
     test_layout();
+    test_curve();
     test_kinds();
     test_orientation();
     test_saturation();

@@ -164,6 +164,7 @@ namespace
             set_error(result, err, libraw_strerror(err));
             return false;
         }
+        e4pix::internal::extend_curve(raw.imgdata.color.curve);
         return true;
     }
 

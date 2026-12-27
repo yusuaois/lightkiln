@@ -6,6 +6,7 @@
 
 #include <libraw/libraw.h>
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -59,6 +60,18 @@ namespace e4pix
 
         // LibRaw 用的输入流：要在 LibRaw 对象**之前**声明（流要比它活得久）
         using RawStream = std::unique_ptr<LibRaw_abstract_datastream>;
+
+        // 曲线表（65536 格）只从文件里读到某一格，后面是 LibRaw 事先填的「第 i 格 = i」。有损压缩会让最亮的样本
+        // 超出表尾一点，照后面的取就成了白里的暗点：后面都改成表里的最后一个值
+        inline void extend_curve(unsigned short *curve)
+        {
+            for (int i = 1; i < 65536; i++)
+                if (curve[i] == i && curve[i - 1] > i)
+                {
+                    std::fill(curve + i, curve + 65536, curve[i - 1]);
+                    return;
+                }
+        }
 
         // 打开 RAW 文件交给 raw。失败时把原因写进 result，返回 false
         bool open_raw(LibRaw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result);
