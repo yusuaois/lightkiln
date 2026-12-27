@@ -6,9 +6,8 @@
 // `test/helpers/spot_heal_search_6da6d55.dart`. Strokes are random: radius 1–40, clicks, polylines
 // and long strokes with many points, at edges and corners, and with reduced frames, whose pixels
 // are coarser than C. Images: synthetic photo-like ones, a flat one (all candidates tie, so the top
-// 5 depend only on the scan order) and a half flat one. Blocks of a real photo (`_photoPath`) are
-// added when it exists on this machine. It is not in the repository, and that group is skipped
-// without it.
+// 5 depend only on the scan order) and a half flat one. Blocks of a real photo are added when
+// `E4PIX_PHOTO` is the path of one. That group is skipped without it.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -25,7 +24,7 @@ import 'package:e4pix/retouch/spot_heal_search.dart';
 import '../helpers/doc_v2_samples.dart';
 import '../helpers/spot_heal_search_6da6d55.dart';
 
-const _photoPath = 'docs/plan/E4PIX_EXAMPLE/EXAMPLE/PANA7231_edited.png';
+final _photoPath = Platform.environment['E4PIX_PHOTO'] ?? '';
 
 /// An image (the pixels of the search frame) and the C range it covers.
 class _Img {
