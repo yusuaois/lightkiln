@@ -6,6 +6,7 @@ import '../../core/theme/app_typography.dart';
 import '../../services/ai/ai_providers.dart';
 import '../../services/ai/ai_settings.dart';
 import '../../state/providers.dart';
+import '../app/text_dialog.dart';
 
 class AISettingsDialog extends ConsumerStatefulWidget {
   const AISettingsDialog({super.key});
@@ -104,9 +105,8 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     }
 
     final preset = AIProviderPreset.byId(_presetId);
-    return AlertDialog(
+    return TextDialog(
       title: Text(tr("aiColorSettings")),
-      scrollable: true,
       content: SizedBox(
         width: 460,
         child: Column(

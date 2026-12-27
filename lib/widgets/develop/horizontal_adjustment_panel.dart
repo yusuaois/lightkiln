@@ -75,7 +75,7 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
     }
   }
 
-  /// Height of the panel below which the histogram block is hidden.
+  /// Height of the panel below which the histogram block is hidden and the margin at the bottom is smaller.
   static const _histogramMinHeight = 240.0;
 
   @override
@@ -103,7 +103,7 @@ class HorizontalAdjustmentPanel extends ConsumerWidget {
                     Offstage(offstage: c.maxHeight < _histogramMinHeight, child: _buildHistogramToggle(ref)),
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.only(top: 8, bottom: 24),
+                        padding: EdgeInsets.only(top: 8, bottom: c.maxHeight < _histogramMinHeight ? 8 : 24),
                         child: _section(tool, ref),
                       ),
                     ),

@@ -2,6 +2,7 @@
 // histogram block makes room first, and the field being edited stays above the keyboard.
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/develop_top_bar.dart';
 import 'package:e4pix/widgets/develop/histogram_panel.dart';
 import 'package:e4pix/widgets/develop/horizontal_adjustment_panel.dart';
 import 'package:flutter/material.dart';
@@ -38,7 +39,7 @@ void main() {
     await tester.ensureVisible(field);
     await h.settle();
     await tester.tap(field);
-    for (final keyboard in [0.0, 160.0, 200.0, 240.0, 0.0]) {
+    for (final keyboard in [0.0, 160.0, 200.0, 240.0, 300.0, 0.0]) {
       tester.view.viewInsets = FakeViewPadding(bottom: keyboard * tester.view.devicePixelRatio);
       await h.settle();
       await tester.pump(const Duration(seconds: 1));
@@ -49,8 +50,9 @@ void main() {
       expect(at.top, greaterThanOrEqualTo(tester.getRect(panel).top), reason: reason);
       expect(field.hitTestable(), findsOneWidget, reason: reason);
       // A panel 340 high has room for the histogram, but not one of 180 or less with the keyboard
-      // up.
+      // up. The lowest one needs the room of the toolbar too.
       expect(histogram.hitTestable(), keyboard == 0 ? findsOneWidget : findsNothing, reason: reason);
+      expect(find.byType(DevelopTopBar), keyboard < 240 ? findsOneWidget : findsNothing, reason: reason);
     }
     expect(find.text('LUMA').hitTestable(), findsOneWidget);
     await h.finish();

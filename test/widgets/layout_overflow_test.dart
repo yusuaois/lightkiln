@@ -25,10 +25,13 @@ import 'package:e4pix/core/models/v1_document_interop.dart';
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/retouch/retouch_tool_state.dart';
+import 'package:e4pix/screens/debug_log_screen.dart';
 import 'package:e4pix/screens/develop_screen.dart';
+import 'package:e4pix/screens/feedback_screen.dart';
 import 'package:e4pix/screens/keybinding_settings_screen.dart';
 import 'package:e4pix/screens/settings_screen.dart';
 import 'package:e4pix/services/ai/ai_color_service.dart';
+import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/lut/lut_library.dart';
 import 'package:e4pix/services/tether/tether_watcher.dart';
 import 'package:e4pix/state/providers.dart';
@@ -164,6 +167,22 @@ class _Bench {
     t.platformDispatcher.textScaleFactorTestValue = scale;
   }
 
+  /// Puts the cursor into each text field. The keyboard starts at [bottom].
+  Future<void> _type(double bottom) async {
+    final fields = find.byType(EditableText);
+    for (var i = 0; i < fields.evaluate().length; i++) {
+      final field = t.state<EditableTextState>(fields.at(i));
+      field.widget.focusNode.requestFocus();
+      await settle();
+      final editable = field.renderEditable;
+      final line = editable.getLocalRectForCaret(field.textEditingValue.selection.extent);
+      final list = Scrollable.maybeOf(field.context);
+      final shown = list == null ? Offset.zero & Size.infinite : t.getRect(find.byWidget(list.widget));
+      final (top, end) = (editable.localToGlobal(line.topLeft).dy, editable.localToGlobal(line.bottomLeft).dy);
+      if (top < shown.top || end > shown.bottom || end > bottom) found.add('$where: text field ${i + 1} is not visible');
+    }
+  }
+
   Future<void> _mount(Widget home) => t.pumpWidget(
     UncontrolledProviderScope(
       container: c,
@@ -181,8 +200,9 @@ class _Bench {
   /// One page in every size and at every font scale. [act] runs after the layout (opens a menu or a
   /// dialog), and each combination is then laid out from scratch. Without it, only the window and
   /// the font size change after the first layout. With [keyboard], phones are repeated with the
-  /// keyboard open. [picture] is the main picture of the page and the smallest share of the window
-  /// area it may take; its short side must be at least [_leastSide].
+  /// keyboard open, and the line being typed must be visible in every text field. [picture] is the
+  /// main picture of the page and the smallest share of the window area it may take; its short side
+  /// must be at least [_leastSide].
   Future<void> page(
     String name,
     Widget home, {
@@ -217,7 +237,7 @@ class _Bench {
             for (final raised in [
               0.0,
               if (keyboard && size == _phone) 300.0,
-              if (keyboard && size == _phoneFlat) 200.0,
+              if (keyboard && size == _phoneFlat) 265.0,
             ]) {
               where = '$name ${size.width.toInt()}×${size.height.toInt()} font scale $scale${raised > 0 ? ' with keyboard' : ''}';
               _window(size, scale, keyboard: raised);
@@ -232,6 +252,7 @@ class _Bench {
                 await act();
                 await settle();
               }
+              if (raised > 0) await _type(size.height - raised);
               if (picture case (final at, final share)?) {
                 final r = t.getSize(at);
                 if (r.shortestSide < _leastSide || r.width * r.height < share * size.width * size.height) {
@@ -493,6 +514,11 @@ void main() {
         tether.state = null;
 
         await b.page('settings', const SettingsScreen());
+        await b.page('feedback', const FeedbackScreen(), sizes: const [_phone, _phoneFlat, _desktop], keyboard: true);
+        for (var i = 0; i < 30; i++) {
+          DebugLogService.instance.add('[HDR] $i.RW2 failed: a longer message about what went wrong');
+        }
+        await b.page('log', const DebugLogScreen(), sizes: const [_phone, _phoneFlat, _desktop], keyboard: true);
         await b.page(
           'shortcuts',
           const KeybindingSettingsScreen(),

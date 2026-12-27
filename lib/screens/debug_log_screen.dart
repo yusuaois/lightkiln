@@ -10,6 +10,7 @@ import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../persistence/new_file.dart';
 import '../services/debug/debug_log_service.dart';
+import '../widgets/app/text_dialog.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Log message parsing
@@ -475,12 +476,14 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.surround,
-      appBar: AppBar(
-        title: Text(tr('debugLog')),
-        backgroundColor: AppColors.surround,
-        elevation: 0,
-        actions: _buildAppBarActions(filtered),
-      ),
+      appBar: keyboardLeavesLittle(context)
+          ? null
+          : AppBar(
+              title: Text(tr('debugLog')),
+              backgroundColor: AppColors.surround,
+              elevation: 0,
+              actions: _buildAppBarActions(filtered),
+            ),
       body: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -571,8 +574,10 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
       children: [
         _buildFloatingCard(child: _buildSearchBar()),
         const SizedBox(height: 12),
-        _buildFloatingCard(child: _buildFilterBar(filterCounts)),
-        const SizedBox(height: 12),
+        if (!keyboardLeavesLittle(context)) ...[
+          _buildFloatingCard(child: _buildFilterBar(filterCounts)),
+          const SizedBox(height: 12),
+        ],
       ],
     );
   }

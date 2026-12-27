@@ -13,6 +13,7 @@ import '../../render/export/exporter.dart';
 import '../../services/sr/sr_service.dart';
 import '../../state/export/export_state.dart';
 import '../../state/tools/sr_state.dart';
+import '../app/text_dialog.dart';
 
 /// Result of the export dialog.
 class ExportDialogResult {
@@ -55,13 +56,12 @@ Future<ExportDialogResult?> showExportDialog(
   return showDialog<ExportDialogResult>(
     context: context,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setS) => AlertDialog(
+      builder: (ctx, setS) => TextDialog(
         title: Text(
           isBatch
               ? '${tr('exportBatch')}  ·  ${tasks.length}'
               : tr('exportImage'),
         ),
-        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

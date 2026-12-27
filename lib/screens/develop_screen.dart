@@ -50,6 +50,7 @@ import '../widgets/develop/histogram_panel.dart';
 import '../widgets/develop/histogram_info_combo.dart';
 import '../widgets/app/image_info_bar.dart';
 import '../widgets/app/import_photos.dart';
+import '../widgets/app/text_dialog.dart';
 import '../widgets/app/update_notice.dart';
 import '../widgets/develop/vertical_adjustment_panel.dart';
 import '../widgets/develop/sections/preset/preset_section.dart';
@@ -937,31 +938,33 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       padding: const EdgeInsets.all(12),
       child: Column(
         children: [
-          _buildFloatingCard(
-            child: DevelopTopBar(
-              onExport: _showExportDialog,
-              onSync: _syncToSelected,
-              onHdrMerge: _hdrMergeSelected,
-              onTetherFolder: _startFolderTether,
-              onTetherCamera: _startCameraTether,
-              onStopTether: _stopAllTether,
-              onAI: _showAISuggestion,
-              onAILongPress: _showAISettings,
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (d.session != null) ...[
+          if (!keyboardLeavesLittle(context)) ...[
             _buildFloatingCard(
-              child: _buildTetherStatusBar(
-                d.session!,
-                d.shotCount,
-                d.preserve,
-                d.cameraState,
+              child: DevelopTopBar(
+                onExport: _showExportDialog,
+                onSync: _syncToSelected,
+                onHdrMerge: _hdrMergeSelected,
+                onTetherFolder: _startFolderTether,
+                onTetherCamera: _startCameraTether,
+                onStopTether: _stopAllTether,
+                onAI: _showAISuggestion,
+                onAILongPress: _showAISettings,
               ),
             ),
             const SizedBox(height: 12),
+            if (d.session != null) ...[
+              _buildFloatingCard(
+                child: _buildTetherStatusBar(
+                  d.session!,
+                  d.shotCount,
+                  d.preserve,
+                  d.cameraState,
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            const AIBanner(),
           ],
-          const AIBanner(),
           Expanded(
             child: Row(
               children: [

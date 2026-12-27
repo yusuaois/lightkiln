@@ -9,6 +9,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/models/adjustment_params.dart';
 import '../../core/theme/app_typography.dart';
 import '../../services/ai/ai_color_service.dart';
+import '../app/text_dialog.dart';
 import '../develop/sections/shared.dart';
 
 class AISuggestionDialog extends StatefulWidget {
@@ -94,7 +95,7 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return TextDialog(
       title: Row(
         children: [
           Icon(
@@ -106,7 +107,6 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
           Flexible(child: Text(tr("aiColorSuggestion"))),
         ],
       ),
-      scrollable: true,
       content: SizedBox(width: 480, child: _buildContent()),
       actions: _buildActions(),
     );

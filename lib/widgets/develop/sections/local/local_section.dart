@@ -13,6 +13,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/neutral_slider.dart';
 import '../../../../services/local/sam_session.dart';
 import '../../../../state/providers.dart';
+import '../../../app/text_dialog.dart';
 import '../../tracked_slider.dart';
 import '../shared.dart';
 import 'history_restore_section.dart';
@@ -311,9 +312,11 @@ class LocalRow extends ConsumerWidget {
   Future<void> _rename(BuildContext context, WidgetRef ref, _RowView row) async {
     // When the dialog closes, the photo may have changed and this row may be gone.
     final docs = ref.read(documentProvider.notifier), path = ref.read(documentProvider).path;
-    final newName = await showDialog<String>(
-      context: context,
-      builder: (_) => _RenameDialog(initial: row.given.isEmpty ? row.shown : row.given),
+    final newName = await showNameDialog(
+      context,
+      title: tr('rename'),
+      confirm: tr('confirm'),
+      name: row.given.isEmpty ? row.shown : row.given,
     );
     // Same as the default name shown: keep it empty, so that no language gets into the file.
     if (newName == null || newName == row.given) return;
@@ -325,44 +328,6 @@ class LocalRow extends ConsumerWidget {
       labelKeys: const ['rename'],
     );
   }
-}
-
-/// Rename dialog. Returns the trimmed name, or null when cancelled. It owns the text controller,
-/// which its closing animation still needs.
-class _RenameDialog extends StatefulWidget {
-  const _RenameDialog({required this.initial});
-  final String initial;
-
-  @override
-  State<_RenameDialog> createState() => _RenameDialogState();
-}
-
-class _RenameDialogState extends State<_RenameDialog> {
-  late final _ctrl = TextEditingController(text: widget.initial);
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  void _done() => Navigator.pop(context, _ctrl.text.trim());
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('rename')),
-    scrollable: true,
-    content: TextField(
-      controller: _ctrl,
-      autofocus: true,
-      textInputAction: TextInputAction.done,
-      onSubmitted: (_) => _done(),
-    ),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('cancel'))),
-      TextButton(onPressed: _done, child: Text(tr('confirm'))),
-    ],
-  );
 }
 
 /// Small slider in one row, for the local adjustments panel.

@@ -17,6 +17,7 @@ import '../../../../persistence/new_file.dart';
 import '../../../../services/export/xmp_export.dart';
 import '../../../../services/export/xmp_import.dart';
 import '../../../../state/providers.dart';
+import '../../../app/text_dialog.dart';
 
 class PresetBar extends ConsumerStatefulWidget {
   const PresetBar({super.key});
@@ -394,50 +395,28 @@ Future<void> showSavePresetDialog(
   BuildContext ctx,
   PresetNotifier notifier,
 ) async {
-  final controller = TextEditingController();
   // Save the edits of the photo as they are now: a tethered photo may arrive and become current
   // while the name is typed.
   final params = notifier.currentParams();
-  try {
-    final name = await showDialog<String>(
-      context: ctx,
-      builder: (_) => AlertDialog(
-        title: Text(tr("saveCurrentAsPreset")),
-        scrollable: true,
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(hintText: tr("presetNameHint")),
-          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(tr("cancel")),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: Text(tr("save")),
-          ),
-        ],
-      ),
-    );
-    if (name == null) return;
-    final result = await notifier.saveCurrentAs(name, params: params);
-    if (!ctx.mounted) return;
-    final cleaned = PresetNotifier.cleanName(name);
-    switch (result) {
-      case PresetNameResult.ok || PresetNameResult.empty:
-        break;
-      case PresetNameResult.reserved:
-        _presetNameTaken(ctx, cleaned);
-      case PresetNameResult.taken:
-        if (await _confirmReplacePreset(ctx, cleaned)) {
-          await notifier.saveCurrentAs(name, params: params, replace: true);
-        }
-    }
-  } finally {
-    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+  final name = await showNameDialog(
+    ctx,
+    title: tr("saveCurrentAsPreset"),
+    confirm: tr("save"),
+    hint: tr("presetNameHint"),
+  );
+  if (name == null) return;
+  final result = await notifier.saveCurrentAs(name, params: params);
+  if (!ctx.mounted) return;
+  final cleaned = PresetNotifier.cleanName(name);
+  switch (result) {
+    case PresetNameResult.ok || PresetNameResult.empty:
+      break;
+    case PresetNameResult.reserved:
+      _presetNameTaken(ctx, cleaned);
+    case PresetNameResult.taken:
+      if (await _confirmReplacePreset(ctx, cleaned)) {
+        await notifier.saveCurrentAs(name, params: params, replace: true);
+      }
   }
 }
 
@@ -503,42 +482,15 @@ Future<void> showPresetOptions(
       await notifier.delete(preset.id);
     }
   } else if (action == 'rename') {
-    final controller = TextEditingController(text: preset.name);
-    try {
-      final newName = await showDialog<String>(
-        context: ctx,
-        builder: (_) => AlertDialog(
-          title: Text(tr("rename")),
-          scrollable: true,
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(tr("cancel")),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-              child: Text(tr("confirm")),
-            ),
-          ],
-        ),
-      );
-      if (newName == null) return;
-      final result = await ref
-          .read(presetNotifierProvider.notifier)
-          .rename(preset.id, newName);
-      if (!ctx.mounted) return;
-      if (result == PresetNameResult.taken ||
-          result == PresetNameResult.reserved) {
-        _presetNameTaken(ctx, PresetNotifier.cleanName(newName));
-      }
-    } finally {
-      WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
+    final newName = await showNameDialog(ctx, title: tr("rename"), confirm: tr("confirm"), name: preset.name);
+    if (newName == null) return;
+    final result = await ref
+        .read(presetNotifierProvider.notifier)
+        .rename(preset.id, newName);
+    if (!ctx.mounted) return;
+    if (result == PresetNameResult.taken ||
+        result == PresetNameResult.reserved) {
+      _presetNameTaken(ctx, PresetNotifier.cleanName(newName));
     }
   }
 }
