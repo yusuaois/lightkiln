@@ -118,39 +118,52 @@ class UpdateService {
     return parseRelease(json, current: info.version); // 如 2.6.3
   }
 
-  /// GitHub 的 release → 更新信息；没有版本号的返回 null
+  /// GitHub 的 release → 更新信息；没有版本号的返回 null。哪一项不是该有的样子就当它没有：只要读得出版本号，
+  /// 就说得出有新版本
   static UpdateInfo? parseRelease(Map<String, dynamic> json, {required String current}) {
-    final tag = (json['tag_name'] as String?) ?? '';
+    final tag = _text(json['tag_name']);
     final latest = tag.startsWith('v') ? tag.substring(1) : tag;
     if (latest.isEmpty) return null;
 
-    final rawBody = (json['body'] as String?) ?? '';
+    final rawBody = _text(json['body']);
     final sepIdx = rawBody.indexOf('---');
     final body = sepIdx >= 0
         ? rawBody.substring(0, sepIdx).trimRight()
         : rawBody.trimRight();
 
+    final page = _text(json['html_url']);
+    final assets = json['assets'];
     return UpdateInfo(
       latestVersion: latest,
       tagName: tag,
-      releaseUrl: (json['html_url'] as String?) ?? '',
+      releaseUrl: _isWebAddress(page) ? page : AppInfo.releasesUrl,
       body: body,
-      assets: [for (final a in json['assets'] as List? ?? const []) ?_asset(a as Map<String, dynamic>)],
+      assets: [
+        if (assets is List)
+          for (final a in assets)
+            if (a is Map<String, dynamic>) ?_asset(a),
+      ],
       hasUpdate: isNewer(latest, current),
     );
   }
 
+  static String _text(Object? value) => value is String ? value : '';
+
+  static bool _isWebAddress(String url) {
+    final scheme = Uri.tryParse(url)?.scheme;
+    return scheme == 'https' || AppInfo.testRelease && scheme == 'http';
+  }
+
   /// 文件名要拿来当路径、网址要拿来下载：不像样的不要
   static UpdateAsset? _asset(Map<String, dynamic> m) {
-    final name = (m['name'] as String?) ?? '';
-    final url = (m['browser_download_url'] as String?) ?? '';
-    final scheme = Uri.tryParse(url)?.scheme;
-    if (!RegExp(r'^\w[\w.+-]*$').hasMatch(name)) return null;
-    if (scheme != 'https' && !(AppInfo.testRelease && scheme == 'http')) return null;
+    final name = _text(m['name']);
+    final url = _text(m['browser_download_url']);
+    final size = m['size'];
+    if (!RegExp(r'^\w[\w.+-]*$').hasMatch(name) || !_isWebAddress(url)) return null;
     return UpdateAsset(
       name: name,
       url: url,
-      size: (m['size'] as int?) ?? 0,
+      size: size is int ? size : 0,
       sha256: RegExp(r'^sha256:([0-9a-f]{64})$').firstMatch('${m['digest']}')?.group(1),
     );
   }

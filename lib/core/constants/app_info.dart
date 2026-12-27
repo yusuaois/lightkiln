@@ -10,6 +10,9 @@ class AppInfo {
   /// 主页
   static const String repoUrl = 'https://github.com/$repoOwner/$repoName';
 
+  /// 全部版本的那一页
+  static const String releasesUrl = '$repoUrl/releases';
+
   /// github.com/owner/repo
   static const String repoDisplay = 'github.com/$repoOwner/$repoName';
 

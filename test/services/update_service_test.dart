@@ -154,6 +154,36 @@ void main() {
       expect(info.assets, isEmpty);
     });
 
+    test('有几项的写法变了：照样知道有新版本，能读的文件照样读', () {
+      final info = UpdateService.parseRelease({
+        'tag_name': 'v3.0.1',
+        'html_url': 7,
+        'body': ['x'],
+        'assets': [
+          'x',
+          {'name': 3, 'browser_download_url': null},
+          {...file('a_Windows_Setup.exe', digest: 'sha256:$digest'), 'size': '7'},
+          file('b_Windows_Setup.exe', digest: 'sha256:$digest'),
+        ],
+      }, current: '3.0.0')!;
+      expect(info.hasUpdate, isTrue);
+      expect(info.body, '');
+      expect([for (final a in info.assets) (a.name, a.size)], [('a_Windows_Setup.exe', 0), ('b_Windows_Setup.exe', 7)]);
+
+      expect(UpdateService.parseRelease({'tag_name': 'v3.0.1', 'assets': 'x'}, current: '3.0.0')!.assets, isEmpty);
+      expect(UpdateService.parseRelease({'tag_name': 301}, current: '3.0.0'), isNull);
+    });
+
+    test('发布页的地址不像样时，给全部版本的那一页', () {
+      const all = 'https://github.com/yusuaois/e4pix/releases';
+      const pages = [null, 7, '', 'x', 'http://github.com/yusuaois/e4pix/releases/tag/v3.0.1', 'file:///C:/a.exe'];
+      for (final page in pages) {
+        final info = UpdateService.parseRelease({...json(), 'html_url': page}, current: '3.0.0')!;
+        expect(info.releaseUrl, all, reason: '$page');
+      }
+      expect(UpdateService.parseRelease(json(), current: '3.0.0')!.releaseUrl, '$all/tag/v3.0.1');
+    });
+
     test('版本号', () {
       expect(UpdateService.parseRelease(json(tag: ''), current: '3.0.0'), isNull);
       expect(UpdateService.parseRelease(json(tag: '3.0.0'), current: '3.0.0')!.hasUpdate, isFalse);
