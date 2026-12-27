@@ -41,12 +41,13 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     await _loadPreset(await AISettings.getProvider());
   }
 
-  /// Fills the fields with what they held for provider [id] before, or else with what is saved.
+  /// Fills the fields with what they held for provider [id] before, or else with what is saved. An
+  /// emptied model name is replaced too, because [_save] does not store it.
   Future<void> _loadPreset(String id) async {
     final preset = AIProviderPreset.byId(id);
     final typed = _typed[id];
     final key = typed?.key ?? await AISettings.getApiKey(id);
-    final model = typed?.model ?? await AISettings.getModel(id);
+    final model = typed == null || typed.model.isEmpty ? await AISettings.getModel(id) : typed.model;
     final endpoint = typed?.endpoint ?? (preset.requiresEndpoint ? await AISettings.getEndpoint(id) : '');
     if (!mounted) return;
     setState(() {

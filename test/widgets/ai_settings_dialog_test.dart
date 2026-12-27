@@ -136,28 +136,43 @@ void main() {
     expect(find.widgetWithText(TextField, 'claude-next'), findsOneWidget);
   });
 
+  /// Opens the dialog in English with [saved] in the settings file.
+  Future<void> open(WidgetTester tester, Map<String, Object> saved) async {
+    loadTranslations('en-US');
+    SharedPreferences.setMockInitialValues(saved);
+    await tester.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: Scaffold(body: AISettingsDialog()))),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// Chooses [option] in the [list] of the dialog, 0 for the providers and 1 for the models.
+  Future<void> pick(WidgetTester tester, int list, String option) async {
+    await tester.tap(find.byType(DropdownButtonFormField<String>).at(list));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(option).last);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a model name that is emptied is the saved one again after a look at another provider', (tester) async {
+    await open(tester, {'ai_provider': 'anthropic', 'ai_model_anthropic': 'claude-next'});
+    await pick(tester, 1, 'Custom…');
+    await tester.enterText(find.byType(TextField).last, '');
+    await pick(tester, 0, AIProviderPreset.byId('openai').displayName);
+    await pick(tester, 0, AIProviderPreset.byId('anthropic').displayName);
+    expect(find.widgetWithText(DropdownButtonFormField<String>, 'claude-next'), findsOneWidget);
+  });
+
   for (final (button, keys) in [
     ('Cancel', ['old', null]),
     ('Save', ['new', 'other']),
   ]) {
     testWidgets('keys typed for two providers stay while the other one is shown, and "$button" leaves $keys', (tester) async {
-      loadTranslations('en-US');
-      SharedPreferences.setMockInitialValues({'ai_key_anthropic': 'old'});
-      await tester.pumpWidget(
-        const ProviderScope(child: MaterialApp(home: Scaffold(body: AISettingsDialog()))),
-      );
-      await tester.pumpAndSettle();
-      Future<void> show(String id) async {
-        await tester.tap(find.byType(DropdownButtonFormField<String>).first);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(AIProviderPreset.byId(id).displayName).last);
-        await tester.pumpAndSettle();
-      }
-
+      await open(tester, {'ai_key_anthropic': 'old'});
       await tester.enterText(find.byType(TextField).last, 'new');
-      await show('openai');
+      await pick(tester, 0, AIProviderPreset.byId('openai').displayName);
       await tester.enterText(find.byType(TextField).last, 'other');
-      await show('anthropic');
+      await pick(tester, 0, AIProviderPreset.byId('anthropic').displayName);
       expect(find.widgetWithText(TextField, 'new'), findsOneWidget);
       await tester.tap(find.text(button));
       await tester.pumpAndSettle();
