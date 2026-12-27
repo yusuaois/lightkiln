@@ -1,7 +1,8 @@
 // 蒙版提示的 tile ≡ 整图蒙版在那里的像素（7d：放大时视口按可见的 tile 渲染 `Tap.mask`，与效果同一批、同一套键）。
 //
-// 逐位、同 LOD：画笔、线性渐变、径向渐变各一份，带几何校正（透视 + 旋转 + 拉直）的一份；每份在 LOD 0、1 上把整层的
-// tile 都画出来，与整图渲染（`render`）裁出来的那一块比。tile 调小（`TileLayer.debugTileEdge`），768×512 的图也分成十几个
+// 逐位、同 LOD：画笔、线性渐变、径向渐变各一份，带几何校正（透视 + 旋转 + 拉直）的一份，组件多到要分几个 pass 折叠的
+// 一份，要读画面的（明亮度范围、边缘感知）各一份；每份在 LOD 0、1 上把整层的 tile 都画出来，与整图渲染（`render`）裁出来
+// 的那一块比。整图渲染时，蒙版不读画面的那几份从源图到 `warp` 都不算。tile 调小（`TileLayer.debugTileEdge`），768×512 的图也分成十几个
 // tile，笔画、渐变的边都跨过 tile 的边。设备套件的 `mask` 组里也跑（tile 与整图在同一台设备上逐位相同，后端的差别看
 // 不出来，但取样、对齐的错看得出来）。
 import 'dart:typed_data';
@@ -15,6 +16,7 @@ import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
@@ -44,10 +46,12 @@ void main() {
   setUp(() {
     TileLayer.debugTileEdge = 160;
     TileLayer.debugSingleTileMaxEdge = 160;
+    DocGraphBuilder.debugEdgeRefine = true;
   });
   tearDown(() {
     TileLayer.debugTileEdge = null;
     TileLayer.debugSingleTileMaxEdge = null;
+    DocGraphBuilder.debugEdgeRefine = false;
   });
 
   final brush = BrushComponent(
@@ -68,7 +72,14 @@ void main() {
   );
   const effect = {'exposure': 0.8};
   final docs = <String, EditDocument>{
-    'brush': EditDocument(source: src, locals: [localOf(_local.value, [brush], effect)]),
+    'brush': EditDocument(
+      source: src,
+      locals: [
+        // 别的局部调整要读画面，与这一个的蒙版无关
+        localOf('l_other', const [LuminanceRangeComponent(id: NodeId('c_other'), curve: LumPresetCurve(LumPreset.midtones))], effect),
+        localOf(_local.value, [brush], effect),
+      ],
+    ),
     'linear': EditDocument(source: src, locals: [localOf(_local.value, const [linear], effect)]),
     'radial': EditDocument(source: src, locals: [localOf(_local.value, const [radial], effect)]),
     'geometry': EditDocument(
@@ -79,7 +90,45 @@ void main() {
         orient: OrientGeometry(quarterTurns: 1, straighten: -7),
       ),
     ),
+    'groups': EditDocument(
+      source: src,
+      locals: [
+        localOf(_local.value, [
+          brush,
+          for (var i = 0; i < 4; i++)
+            BrushComponent(
+              id: NodeId('c_more$i'),
+              op: i.isEven ? MaskOp.add : MaskOp.subtract,
+              strokes: [
+                strokeOf('m_$i', [Vec2(120.0 + 130 * i, 80), Vec2(180.0 + 130 * i, 430)], radius: 24.0 + 6 * i),
+              ],
+            ),
+        ], effect),
+      ],
+    ),
+    'range': EditDocument(
+      source: src,
+      locals: [
+        localOf(_local.value, [
+          brush,
+          const LuminanceRangeComponent(id: NodeId('c_lum'), op: MaskOp.intersect, curve: LumPresetCurve(LumPreset.midtones)),
+        ], effect),
+      ],
+    ),
+    'refine': EditDocument(
+      source: src,
+      locals: [
+        localOf(_local.value, [
+          BrushComponent(
+            id: brush.id,
+            strokes: brush.strokes,
+            refine: const EdgeRefine(tolerance: 0.4, edgeStrength: 0.8),
+          ),
+        ], effect),
+      ],
+    ),
   };
+  const readPicture = {'range', 'refine'};
 
   for (final e in docs.entries) {
     for (final lod in const [0, 1]) {
@@ -92,7 +141,11 @@ void main() {
           source: source,
           outputLod: lod,
         );
-        final whole = await DocRenderExecutor(shaders).render(req());
+        final ex = DocRenderExecutor(shaders);
+        final whole = await ex.render(req());
+        for (final kind in const [DocNodeKind.source, DocNodeKind.geometryWarp]) {
+          expect(ex.debugRunsOf(kind), readPicture.contains(e.key) ? greaterThan(0) : 0, reason: '整图的蒙版：$kind');
+        }
         final wholePx = await _rgba(whole.image);
         final ww = whole.image.width;
         whole.dispose();

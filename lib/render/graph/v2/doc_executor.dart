@@ -3189,19 +3189,24 @@ class _Run {
   Future<ui.Image> renderRect(List<DocNode> nodes, DocTap tap, TileRect tile, TileRect layer) =>
       _runRect(nodes, tap, tile, layer);
 
-  /// 截断点是蒙版显示时，节点 [n] 的结果会不会被用到：只有这个局部调整自己的蒙版节点、warp（给出画布的
-  /// 尺寸）、以及它有明亮度范围组件时的调色。别的局部调整不影响它的蒙版，不用算
+  /// 截断点是蒙版显示时，节点 [n] 要不要执行：只有这个局部调整自己的蒙版节点、warp、以及它有明亮度、颜色范围
+  /// 组件时的调色。别的局部调整不影响它的蒙版，不用算
   bool _neededForMask(DocNode n, NodeId local, bool hasRange) => switch (n) {
     GeometryWarpNode() => true,
     DocDevelopNode() => hasRange,
     _ => _maskLocalOf(n) == local,
   };
 
+  /// 局部调整 [local] 的蒙版要不要读画面：明亮度、颜色范围读调色之后的图，精修读规范层当导向图
+  static bool _maskReadsPicture(List<DocNode> nodes, NodeId local) =>
+      nodes.any((n) => (n is RangeMaskNode || n is EdgeRefineNode) && _maskLocalOf(n) == local);
+
   /// 在输出层的矩形 [tile] 上执行输出空间的节点。用上取出来的检查点（[_ck]）：`warp` 之后的图命中时不需要
   /// 规范层；一个组件在输出空间的覆盖率命中时不光栅化、不 warp。算出来的 `warp` 结果和组件覆盖率放进缓存。
   /// 蒙版在这个矩形上处处为 0 的局部调整整个不执行（[maskIsZeroOn]；蒙版显示除外）
   ///
-  /// [wholeRender]：整图渲染（[execute]）——规范层到这里才算（`warp` 之后的图命中时不用算），warp 之后就放掉
+  /// [wholeRender]：整图渲染（[execute]）——规范层到这里才算（`warp` 之后的图命中时、看一个不读画面的蒙版时不用算），
+  /// warp 之后就放掉
   Future<ui.Image> _runRect(
     List<DocNode> nodes,
     DocTap tap,
@@ -3227,9 +3232,10 @@ class _Run {
     try {
       var start = prefix;
       final warped = ck?.warped;
-      if (warped != null) {
-        ck!.warped = null;
-        rr.image = warped;
+      if (warped != null || (wholeRender && maskTap != null && !_maskReadsPicture(nodes, maskTap))) {
+        ck?.warped = null;
+        // 不读画面的蒙版：一个像素的空图，只用来占住不用的 sampler
+        rr.image = warped ?? await drawToImage(1, 1, (_) {});
         start = nodes.indexWhere((n) => n is GeometryWarpNode) + 1;
         assert(start > 0);
       } else if (wholeRender) {
@@ -5331,11 +5337,11 @@ class _Run {
   /// 局部调整 [n] 的组件折叠成的各项（`mask_fold.dart`）。带纹理的组件从 [covO] 里取（取走，归返回的
   /// `owned`）。组件超过一个 pass 的容量时，前面几组先各用一个 `mask_compose` 的 pass 折叠成中间结果（8 位），
   /// 作为下一组的第一项。返回最后一组的项——由调用方的 pass 折叠，连同反相和数量——和这个 pass 画完之后要
-  /// 释放的图。[size] 只用它的尺寸（也当不用的 sampler 的占位）
+  /// 释放的图。[placeholder]：不用的 sampler 绑它
   Future<({List<MaskFoldItem> items, List<ui.Image> owned})> _foldItems(
     MaskComposeNode n,
     TileRect rect,
-    ui.Image size,
+    ui.Image placeholder,
     ui.Image? developed,
     Map<CoverageWarpNode, ui.Image> covO,
   ) async {
@@ -5378,12 +5384,12 @@ class _Run {
           lodScale: lodScale,
           amount: 1,
           invert: false,
-          placeholder: size,
+          placeholder: placeholder,
           developed: developed,
         );
-        u.vec2('uSize', size.width.toDouble(), size.height.toDouble());
+        u.vec2('uSize', rect.width.toDouble(), rect.height.toDouble());
         u.debugExpectAll(shaderUniformNames[ShaderId.maskCompose]!);
-        final next = await passToImage(u, size.width, size.height, deferred: deferPasses);
+        final next = await passToImage(u, rect.width, rect.height, deferred: deferPasses);
         for (final img in owned) {
           img.dispose();
         }
@@ -5402,11 +5408,11 @@ class _Run {
   Future<ui.Image> _composeMask(
     MaskComposeNode n,
     TileRect rect,
-    ui.Image size,
+    ui.Image placeholder,
     ui.Image? developed,
     Map<CoverageWarpNode, ui.Image> covO,
   ) async {
-    final fold = await _foldItems(n, rect, size, developed, covO);
+    final fold = await _foldItems(n, rect, placeholder, developed, covO);
     try {
       final u = NamedUniforms.of(shaders, ShaderId.maskCompose);
       bindMaskFold(
@@ -5416,12 +5422,12 @@ class _Run {
         lodScale: lodScale,
         amount: n.local.amount,
         invert: n.local.invert,
-        placeholder: size,
+        placeholder: placeholder,
         developed: developed,
       );
-      u.vec2('uSize', size.width.toDouble(), size.height.toDouble());
+      u.vec2('uSize', rect.width.toDouble(), rect.height.toDouble());
       u.debugExpectAll(shaderUniformNames[ShaderId.maskCompose]!);
-      return await passToImage(u, size.width, size.height, deferred: deferPasses);
+      return await passToImage(u, rect.width, rect.height, deferred: deferPasses);
     } finally {
       for (final img in fold.owned) {
         img.dispose();
