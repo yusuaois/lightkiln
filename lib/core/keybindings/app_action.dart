@@ -1,18 +1,15 @@
 import 'package:flutter/services.dart';
 
-String keyDisplayName(LogicalKeyboardKey? k) {
-  if (k == null) return '—';
-  // Keys that have no printable label.
-  const special = {0x00000020: 'Space'};
-  if (k == LogicalKeyboardKey.backslash) return '\\';
-  if (k == LogicalKeyboardKey.slash) return '/';
-  if (k == LogicalKeyboardKey.f11) return 'F11';
-  if (k == LogicalKeyboardKey.space) return 'Space';
-  if (k == LogicalKeyboardKey.tab) return 'Tab';
-  if (special.containsKey(k.keyId)) return special[k.keyId]!;
-  if (k.keyLabel.isNotEmpty) return k.keyLabel.toUpperCase();
-  return k.debugName ?? 'Key';
-}
+/// Name of a key in the UI, a dash for none.
+String keyDisplayName(LogicalKeyboardKey? key) => switch (key) {
+  null => '—',
+  LogicalKeyboardKey.space => 'Space',
+  LogicalKeyboardKey.arrowUp => '↑',
+  LogicalKeyboardKey.arrowDown => '↓',
+  LogicalKeyboardKey.arrowLeft => '←',
+  LogicalKeyboardKey.arrowRight => '→',
+  _ => key.keyLabel.isEmpty ? key.debugName ?? 'Key' : key.keyLabel,
+};
 
 /// Actions whose key can be changed: single keys and holds.
 ///

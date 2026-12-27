@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../core/keybindings/app_action.dart';
 import '../../core/theme/app_colors.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -102,7 +103,7 @@ class DevelopTopBar extends ConsumerWidget {
       if (hasImage)
         _BarAction(
           icon: Icons.crop,
-          tooltip: tr('crop'),
+          tooltip: withKeyOf(ref, AppAction.enterCrop, tr('crop')),
           menuKey: 'crop',
           onPressed: () => enterCropMode(ref),
           priority: 95,
@@ -175,8 +176,7 @@ class DevelopTopBar extends ConsumerWidget {
       if (hasImage)
         _BarAction(
           icon: Icons.fullscreen,
-          tooltip: tr('fullscreenPreviewBtnHint'),
-          menuLabel: tr('fullscreenPreview'),
+          tooltip: withKeyOf(ref, AppAction.toggleFullscreen, tr('fullscreenPreview')),
           menuKey: 'fullscreen',
           onPressed: () =>
               ref.read(fullscreenPreviewProvider.notifier).set(true),
@@ -278,9 +278,7 @@ class DevelopTopBar extends ConsumerWidget {
                         compareMode == CompareViewMode.split
                             ? Icons.vertical_split
                             : Icons.compare,
-                        compareMode == CompareViewMode.split
-                            ? tr('splitCompareExit')
-                            : tr('compareHint'),
+                        compareTooltip(ref, isSplit: compareMode == CompareViewMode.split),
                         () => ref
                             .read(compareViewModeProvider.notifier)
                             .toggleSplit(),
@@ -472,7 +470,7 @@ class DevelopTopBar extends ConsumerWidget {
                             ? _dotted(Icon(a.icon, size: 18, color: a.color))
                             : Icon(a.icon, size: 18, color: a.color),
                         const SizedBox(width: 12),
-                        Flexible(child: Text(a.menuLabel ?? a.tooltip)),
+                        Flexible(child: Text(a.tooltip)),
                       ],
                     ),
                   ),
@@ -591,9 +589,6 @@ List<PopupMenuEntry<VoidCallback>> shotFilterItems(WidgetRef ref) {
 class _BarAction {
   final IconData icon;
   final String tooltip;
-
-  /// Label in the menu, defaults to [tooltip].
-  final String? menuLabel;
   final VoidCallback? onPressed;
   final VoidCallback? onLongPress;
   final Color? color;
@@ -607,7 +602,6 @@ class _BarAction {
     required this.icon,
     required this.tooltip,
     required this.menuKey,
-    this.menuLabel,
     this.onPressed,
     this.onLongPress,
     this.color,
@@ -618,16 +612,18 @@ class _BarAction {
   });
 }
 
-/// Tooltip of undo and redo: with the shortcut on platforms with a keyboard (⌘ on macOS), only the
-/// name on phones and tablets.
-String undoTooltip({bool redo = false}) {
-  final name = tr(redo ? 'redo' : 'undo');
-  return switch (defaultTargetPlatform) {
-    TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.fuchsia => name,
-    TargetPlatform.macOS => tr('withShortcut', args: [name, redo ? '⇧⌘Z' : '⌘Z']),
-    _ => tr('withShortcut', args: [name, redo ? 'Ctrl+Shift+Z' : 'Ctrl+Z']),
-  };
-}
+/// Tooltip of undo and redo.
+String undoTooltip({bool redo = false}) => withShortcut(
+  tr(redo ? 'redo' : 'undo'),
+  defaultTargetPlatform == TargetPlatform.macOS
+      ? (redo ? '⇧⌘Z' : '⌘Z')
+      : (redo ? 'Ctrl+Shift+Z' : 'Ctrl+Z'),
+);
+
+/// Tooltip of the button to compare with the original.
+String compareTooltip(WidgetRef ref, {required bool isSplit}) => isSplit
+    ? tr('splitCompareExit')
+    : '${withKeyOf(ref, AppAction.compareHold, tr('compareHint'))} · ${tr('compareSplitHint')}';
 
 /// Shows the original while pressed. A release or cancelled gesture goes back to before, and so
 /// does unmounting (entering fullscreen, multi-select), after which no release comes.

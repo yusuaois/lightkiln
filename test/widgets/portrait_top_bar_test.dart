@@ -6,10 +6,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:e4pix/core/keybindings/app_action.dart';
 import 'package:e4pix/core/models/adjustment_params.dart';
 import 'package:e4pix/core/models/export_config.dart';
 import 'package:e4pix/core/models/export_job.dart';
@@ -142,16 +144,27 @@ void main() {
 
   for (final size in const [Size(360, 780), Size(1400, 900)]) {
     testWidgets(
-      '${size.width.round()} wide, tooltips of undo and redo: only the name on a phone, with the shortcut on a computer',
+      '${size.width.round()} wide, tooltips: only the name on a phone, with the shortcut on a computer, also after it has changed',
       (tester) async {
         final (undo, redo) = switch (defaultTargetPlatform) {
           TargetPlatform.android => ('撤销', '重做'),
           TargetPlatform.macOS => ('撤销（⌘Z）', '重做（⇧⌘Z）'),
           _ => ('撤销（Ctrl+Z）', '重做（Ctrl+Shift+Z）'),
         };
+        String on(String phone, String computer) => defaultTargetPlatform == TargetPlatform.android ? phone : computer;
         final h = await DevelopHarness.pump(tester, size: size);
-        expect(find.byTooltip(undo), findsOneWidget);
-        expect(find.byTooltip(redo), findsOneWidget);
+        void shows(String crop, String compare) {
+          for (final tooltip in [undo, redo, crop, '$compare · 点击切换分屏']) {
+            expect(find.byTooltip(tooltip), findsOneWidget, reason: tooltip);
+          }
+        }
+
+        shows(on('裁剪', '裁剪（R）'), on('按住对比原片', r'按住对比原片（\）'));
+        final keys = h.c.read(keybindingServiceProvider.notifier);
+        await keys.setBinding(AppAction.enterCrop, LogicalKeyboardKey.arrowRight);
+        await keys.clearBinding(AppAction.compareHold);
+        await h.settle();
+        shows(on('裁剪', '裁剪（→）'), '按住对比原片');
         await h.finish();
       },
       variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.windows, TargetPlatform.macOS}),

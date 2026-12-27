@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/keybindings/app_action.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -112,7 +113,7 @@ class PortraitTopBar extends StatelessWidget {
             child: _button(
               context,
               isSplit ? Icons.vertical_split : Icons.compare,
-              tr(isSplit ? 'splitCompareExit' : 'compareHint'),
+              compareTooltip(ref, isSplit: isSplit),
               unlessCropping(ref.read(compareViewModeProvider.notifier).toggleSplit),
               active: compare != CompareViewMode.off,
               hasLongPress: true,
@@ -122,7 +123,7 @@ class PortraitTopBar extends StatelessWidget {
       ],
       const SizedBox(),
       [
-        _button(context, Icons.crop, tr('crop'), () {
+        _button(context, Icons.crop, withKeyOf(ref, AppAction.enterCrop, tr('crop')), () {
           if (!isCropping) enterCropMode(ref);
         }, active: isCropping),
         GestureDetector(

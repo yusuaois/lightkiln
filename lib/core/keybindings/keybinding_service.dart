@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -109,3 +110,16 @@ final keybindingServiceProvider =
     NotifierProvider<KeybindingNotifier, KeybindingState>(
       KeybindingNotifier.new,
     );
+
+/// [name] followed by [shortcut], as in a tooltip. Only [name] without one, and on phones and
+/// tablets.
+String withShortcut(String name, String? shortcut) => switch (defaultTargetPlatform) {
+  TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.fuchsia => name,
+  _ => shortcut == null ? name : tr('withShortcut', args: [name, shortcut]),
+};
+
+/// [name] followed by the key of [action], see [withShortcut].
+String withKeyOf(WidgetRef ref, AppAction action, String name) {
+  final key = ref.watch(keybindingServiceProvider.select((keys) => keys.keyFor(action)));
+  return withShortcut(name, key == null ? null : keyDisplayName(key));
+}

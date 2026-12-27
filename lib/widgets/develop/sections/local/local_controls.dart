@@ -873,19 +873,15 @@ class LocalParamsControls extends ConsumerWidget {
   }
 }
 
-/// Switch for the mask hint, with its shortcut (O by default, configurable).
+/// Switch for the mask hint.
 class MaskOverlayToggle extends ConsumerWidget {
   const MaskOverlayToggle({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final visible = ref.watch(maskOverlayVisibleProvider);
-    final key = ref.watch(
-      keybindingServiceProvider.select((k) => k.keyFor(AppAction.toggleMaskOverlay)),
-    );
-    final label = key == null ? tr('localShowMask') : tr('withShortcut', args: [tr('localShowMask'), keyDisplayName(key)]);
     return SwitchTile.tile(
-      label: label,
+      label: withKeyOf(ref, AppAction.toggleMaskOverlay, tr('localShowMask')),
       value: visible,
       onChanged: (v) => ref.read(maskOverlayVisibleProvider.notifier).set(v),
     );
