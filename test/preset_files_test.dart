@@ -5,6 +5,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +26,8 @@ import 'package:e4pix/services/export/xmp_import.dart';
 import 'package:e4pix/services/lens/lensfun_database.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/develop/sections/preset/preset_section.dart';
+
+import 'helpers/damage.dart';
 
 const _hashesKey = 'assets_release_hashes_presets';
 const _versionKey = 'assets_release_version_presets';
@@ -387,6 +390,29 @@ void main() {
       await launch('C');
       expect(read('Gone Changed'), _xmp('1'));
     });
+  });
+
+  test('改坏的预设：别的照常在列表里；再打开、升级、保存别的之后，一个字节都不变', () async {
+    await launch('A');
+    final random = math.Random(4);
+    final good = _xmp('+0.50');
+    write('My Look', good);
+    final broken = {
+      for (var i = 0; i < 40; i++)
+        'Broken $i': i.isEven ? damaged(random, utf8.encode(good)) : utf8.encode(damagedText(random, good)),
+      // 自带的名字
+      'Vintage Warm': utf8.encode(good.substring(0, 60)),
+    };
+    for (final MapEntry(:key, :value) in broken.entries) {
+      file(key).writeAsBytesSync(value);
+    }
+    for (final version in ['A', 'B']) {
+      final (notifier, container) = await launch(version);
+      expect(listed(container), allOf(contains('My Look'), isNot(contains('Vintage Warm'))));
+      expect(await notifier.saveCurrentAs('Saved in $version'), PresetNameResult.ok);
+      expect(await notifier.saveCurrentAs('Vintage Warm'), PresetNameResult.taken);
+      expect({for (final name in broken.keys) name: file(name).readAsBytesSync()}, broken);
+    }
   });
 
   test('打包的预设：每个字段都认得，名字放得下，不写曝光、白平衡、锐化、降噪', () async {
