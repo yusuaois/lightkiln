@@ -28,6 +28,12 @@ class ImageInfoBar extends ConsumerWidget {
     final path = ref.watch(activeFilePathProvider);
     final name = path == null ? null : p.basename(path);
     final exif = opened?.metadata?.summary ?? '';
+    final info = Text(
+      image == null ? name ?? tr('imageNotChosen') : (exif.isEmpty ? tr('noCameraInfo') : exif),
+      style: AppTypography.caption.copyWith(color: image != null && exif.isEmpty ? AppColors.text3 : null),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -38,12 +44,20 @@ class ImageInfoBar extends ConsumerWidget {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  image == null ? name ?? tr('imageNotChosen') : (exif.isEmpty ? tr('noCameraInfo') : exif),
-                  style: AppTypography.caption.copyWith(color: image != null && exif.isEmpty ? AppColors.text3 : null),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                // 窄的手机上写不全：点一下显示整行
+                child: exif.isEmpty
+                    ? info
+                    : Tooltip(
+                        message: exif,
+                        triggerMode: TooltipTriggerMode.tap,
+                        showDuration: const Duration(seconds: 4),
+                        excludeFromSemantics: true,
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 32),
+                          alignment: Alignment.centerLeft,
+                          child: info,
+                        ),
+                      ),
               ),
               if (opened != null) ...[
                 const SizedBox(width: 8),

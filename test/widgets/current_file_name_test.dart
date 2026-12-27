@@ -13,6 +13,7 @@ import 'package:e4pix/widgets/develop/develop_misc_widgets.dart';
 import 'package:e4pix/widgets/develop/develop_top_bar.dart';
 import 'package:e4pix/widgets/develop/histogram_info_combo.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -272,6 +273,24 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets('拍摄信息写不全时点一下显示整行；这一行不因此变高', (tester) async {
+      if (!await loadRoboto(tester)) return;
+      await bar(tester, width: 320, metadata: null);
+      final height = tester.getSize(find.byType(ImageInfoBar)).height;
+      await bar(tester, width: 320);
+      expect(tester.getSize(find.byType(ImageInfoBar)).height, height);
+      final line = tester.renderObject<RenderParagraph>(find.text(exif));
+      expect(line.didExceedMaxLines, isTrue);
+      await tester.tapAt(tester.getRect(find.text(exif)).centerLeft + const Offset(20, 14));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(exif), findsNWidgets(2));
+      final whole = tester.renderObject<RenderParagraph>(find.text(exif).last);
+      expect(whole.didExceedMaxLines, isFalse);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text(exif), findsOneWidget);
+    });
 
     testWidgets('手机上相机的文件名写得全', (tester) async {
       if (!await loadRoboto(tester)) return;
