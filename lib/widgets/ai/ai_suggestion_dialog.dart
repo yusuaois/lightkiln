@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:e4pix/core/models/hsl_bands.dart';
@@ -33,6 +34,9 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
   String? _error;
   String? _tempPath;
 
+  /// Completes when the dialog closes, which ends a request that is still waiting.
+  final _closed = Completer<void>();
+
   @override
   void initState() {
     super.initState();
@@ -44,6 +48,7 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
   @override
   void dispose() {
     _intentController.dispose();
+    _closed.complete();
     _cleanup();
     super.dispose();
   }
@@ -75,6 +80,7 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
         currentParams: widget.currentParams,
         userIntent: _intentController.text,
         languageCode: languageCode,
+        abort: _closed.future,
       );
 
       if (mounted) setState(() => _suggestion = result);

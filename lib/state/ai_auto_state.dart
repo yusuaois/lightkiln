@@ -49,6 +49,9 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
   int _retryCount = 0;
   static const _maxRetries = 20;
 
+  /// Completes to end the request that is waiting, once its answer would not be used.
+  Completer<void>? _abort;
+
   @override
   AIAutoState build() {
     AISettings.getAutoAI().then((v) {
@@ -59,8 +62,14 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
   }
 
   Future<void> setEnabled(bool v) async {
+    if (!v) _endRequest();
     state = state.copyWith(enabled: v);
     await AISettings.setAutoAI(v);
+  }
+
+  void _endRequest() {
+    _abort?.complete();
+    _abort = null;
   }
 
   Future<void> onNewShotArrived(String shotPath) async {
@@ -130,6 +139,9 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     final params = doc.v1Global;
 
     state = state.copyWith(inProgress: true);
+    // The answer is for this photo only, so the request ends when another one becomes the current.
+    final abort = _abort = Completer<void>();
+    final current = ref.listen(activeFilePathProvider, (_, _) => _endRequest());
 
     String? tempPath;
     try {
@@ -146,6 +158,7 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
         imageBytes: bytes,
         currentParams: params,
         languageCode: languageCode,
+        abort: abort.future,
       );
 
       if (!ref.mounted) return;
@@ -158,6 +171,8 @@ class AIAutoNotifier extends Notifier<AIAutoState> {
     } catch (e) {
       debugPrint('[AI] Auto-AI failed: $e');
     } finally {
+      current.close();
+      _abort = null;
       if (ref.mounted) {
         state = state.copyWith(inProgress: false);
       }

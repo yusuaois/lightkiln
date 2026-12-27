@@ -5,12 +5,15 @@
 // The photo list, documents and smart select are real. The test provides the image and decides when
 // the file changes over.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -65,6 +68,25 @@ class _AutoAI extends AIAutoNotifier {
 
   void suggest(String path, AIColorSuggestion s) =>
       state = state.copyWith(pendingShotPath: path, pendingSuggestion: s);
+}
+
+/// A provider that never answers. Its request fails once it is aborted, as on a real connection.
+class _Waiting extends http.BaseClient {
+  int requests = 0;
+  bool aborted = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    requests++;
+    final answer = Completer<http.StreamedResponse>();
+    if (request case http.Abortable(:final abortTrigger?)) {
+      abortTrigger.whenComplete(() {
+        aborted = true;
+        answer.completeError(http.RequestAbortedException(request.url));
+      });
+    }
+    return answer.future;
+  }
 }
 
 void main() {
@@ -243,6 +265,41 @@ void main() {
       await tester.pump();
       expect([docOf(a)!.develop.exposure, docOf(b)], [0.5, before[1]]);
       expect(banner, findsNothing);
+    });
+
+    test('automatic: the request ends when another photo becomes the current one, which then gets its own, and when switched off', () async {
+      SharedPreferences.setMockInitialValues({'sidecar_enabled': false, 'ai_key_anthropic': 'k'});
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(paths, (_) async => dir.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+      await import();
+      final client = _Waiting();
+      Future<void> until(bool Function() reached) async {
+        while (!reached()) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }
+
+      await http.runWithClient(() async {
+        await ai().setEnabled(true);
+        await c.read(importModeProvider.notifier).set(ImportMode.all);
+        final first = ai().requestNow();
+        await until(() => client.requests == 1);
+        expect([client.aborted, c.read(aiAutoNotifierProvider).inProgress], [false, true]);
+
+        // A new shot is shown and then reported, as in a tethered session.
+        open(b);
+        ai().onNewShotArrived(b);
+        await first;
+        expect(client.aborted, isTrue);
+        await until(() => client.requests == 2);
+
+        client.aborted = false;
+        await ai().setEnabled(false);
+        await until(() => !c.read(aiAutoNotifierProvider).inProgress);
+        expect(client.aborted, isTrue);
+      }, () => client);
     });
 
     test('manual: nothing is written when the photo changes while the dialog is open', () async {

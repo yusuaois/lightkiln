@@ -18,6 +18,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/roboto.dart';
 import '../helpers/translations.dart';
 
+/// Never answers, and records when its request is aborted.
+class _Waiting extends http.BaseClient {
+  int requests = 0;
+  bool aborted = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    requests++;
+    if (request case http.Abortable(:final abortTrigger?)) abortTrigger.whenComplete(() => aborted = true);
+    return Completer<http.StreamedResponse>().future;
+  }
+}
+
 void main() {
   for (final (lang, regenerate, apply, request) in [
     ('zh-CN', '重新生成', '应用', '请求建议'),
@@ -133,5 +146,47 @@ void main() {
       ),
     );
     expect(requests, 0);
+  });
+
+  testWidgets('Cancel while the provider is thinking ends the request', (tester) async {
+    loadTranslations('en-US');
+    SharedPreferences.setMockInitialValues({'ai_key_anthropic': 'k'});
+    final dir = Directory.systemTemp.createTempSync('e4pix_ai');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final client = _Waiting();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => AISuggestionDialog(
+                currentParams: AdjustmentParams.neutral,
+                renderPreviewToFile: () async => (File('${dir.path}/photo.jpg')..writeAsBytesSync([1, 2, 3])).path,
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => http.runWithClient(() async {
+        await tester.tap(find.text('Request Suggestion'));
+        await tester.pump();
+        while (client.requests == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(client.aborted, isFalse);
+        await tester.tap(find.text('Cancel'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(AISuggestionDialog), findsNothing);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }, () => client),
+    );
+    expect(client.aborted, isTrue);
   });
 }

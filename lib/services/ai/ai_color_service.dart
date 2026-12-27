@@ -173,12 +173,14 @@ class AIColorService {
   static const _anthropicVersion = '2023-06-01';
   static const _timeout = Duration(minutes: 2);
 
+  /// When [abort] completes, a request that is still waiting ends.
   static Future<AIColorSuggestion> suggest({
     required Uint8List imageBytes,
     required AdjustmentParams currentParams,
     String? userIntent,
     String mediaType = 'image/jpeg',
     String languageCode = 'en',
+    Future<void>? abort,
   }) async {
     final presetId = await AISettings.getProvider();
     final preset = AIProviderPreset.byId(presetId);
@@ -212,18 +214,27 @@ class AIColorService {
       prompt,
       base64Image,
       mediaType,
+      abort,
     );
 
     return _parseResponse(text);
   }
 
   /// Posts [body] and returns the answer, a JSON object.
-  static Future<Map<dynamic, dynamic>> _post(Uri endpoint, Map<String, String> headers, Map<String, Object> body) async {
+  static Future<Map<dynamic, dynamic>> _post(
+    Uri endpoint,
+    Map<String, String> headers,
+    Map<String, Object> body,
+    Future<void>? abort,
+  ) async {
     final http.Response res;
     try {
-      res = await http
-          .post(endpoint, headers: {...headers, 'content-type': 'application/json'}, body: jsonEncode(body))
-          .timeout(_timeout);
+      final request = http.AbortableRequest('POST', endpoint, abortTrigger: abort)
+        ..headers.addAll({...headers, 'content-type': 'application/json'})
+        ..body = jsonEncode(body);
+      final client = http.Client();
+      final answer = client.send(request).then(http.Response.fromStream).whenComplete(client.close);
+      res = await answer.timeout(_timeout);
     } catch (e) {
       debugPrint('[AI] No answer: $e');
       throw AIException(tr("aiColorSuggestionNoConnection", args: [endpoint.host]));
@@ -254,6 +265,7 @@ class AIColorService {
     String prompt,
     String base64Image,
     String mediaType,
+    Future<void>? abort,
   ) async {
     final json = await _post(
       endpoint,
@@ -277,6 +289,7 @@ class AIColorService {
           },
         ],
       },
+      abort,
     );
     if (json case {'content': final List<dynamic> blocks}) {
       for (final block in blocks) {
@@ -296,6 +309,7 @@ class AIColorService {
     String prompt,
     String base64Image,
     String mediaType,
+    Future<void>? abort,
   ) async {
     final json = await _post(
       endpoint,
@@ -315,6 +329,7 @@ class AIColorService {
           },
         ],
       },
+      abort,
     );
     final choices = json['choices'];
     if (choices is! List || choices.isEmpty) throw AIException(tr("aiColorSuggestionLackChoices"));

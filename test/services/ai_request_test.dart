@@ -1,5 +1,6 @@
 // What a request for a color suggestion contains for each provider, which model it names, and what
 // is read from the answer.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -189,6 +190,24 @@ void main() {
         reason: endpoint,
       );
     }
+  });
+
+  testWidgets('a provider that sends nothing back: after two minutes the message says that it cannot be reached', (tester) async {
+    loadTranslations('en-US');
+    SharedPreferences.setMockInitialValues({'ai_key_anthropic': 'k'});
+    Object? error;
+    unawaited(
+      http
+          .runWithClient(
+            () => AIColorService.suggest(imageBytes: Uint8List(3), currentParams: AdjustmentParams.neutral),
+            () => MockClient((_) => Completer<http.Response>().future),
+          )
+          .then<void>((_) {}, onError: (Object e) => error = e),
+    );
+    await tester.pump(const Duration(seconds: 119));
+    expect(error, isNull);
+    await tester.pump(const Duration(seconds: 1));
+    expect(error, isA<AIException>().having((e) => e.message, 'message', contains('api.anthropic.com. Check')));
   });
 
   test('a saved model that a provider has switched off gives way to the default, but not at a custom address', () async {
