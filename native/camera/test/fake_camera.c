@@ -13,8 +13,10 @@
  *   FAKE_MEMORY  1: photos are only in the memory of the camera and not on the card, like Fujifilm
  *                when tethered (card/ still gets a copy to compare with)
  *   FAKE_ROOM    number of files that fit into memory; when full, the shutter does nothing
+ *   FAKE_EXPOSURE milliseconds a photo takes; the computer cannot release the shutter meanwhile
  *   FAKE_REFUSE  refuse the first request for every photo: 1 for its info, 2 for its content;
  *                3 and 4: refuse the first one or two requests to list all photos
+ *   FAKE_FOCUS   0: the camera cannot focus and refuses the shutter from the computer
  *   FAKE_SIZE    size of a file in bytes
  *   FAKE_SPEED   bytes per millisecond, without a delay when not set */
 #include <pthread.h>
@@ -126,6 +128,7 @@ static int object_count, kept_objects; /* kept_objects: folders, which stay afte
 static int photos; /* last number used in a file name */
 static int presses;
 static int lists_refused;
+static long long ready; /* time in milliseconds when the last photo is taken */
 
 static int in_memory (void) { return setting ("FAKE_MEMORY", brand->vendor_extension == 0x0e); }
 static int only_memory (void) { return in_memory () && brand->vendor_extension == 0x0e; } /* the card is not visible either */
@@ -292,6 +295,15 @@ photo_added (const struct object *object)
 	}
 }
 
+static long long
+milliseconds (void)
+{
+	struct timespec now;
+
+	clock_gettime (CLOCK_MONOTONIC, &now);
+	return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+}
+
 static void
 press (void)
 {
@@ -301,9 +313,22 @@ press (void)
 		used += objects[i].data != NULL;
 	if (in_memory () && used >= setting ("FAKE_ROOM", 1000))
 		return;
+	ready = milliseconds () + setting ("FAKE_EXPOSURE", 0);
 	add_photo (0, photo_added);
 	if (brand->vendor_extension == 0x1c)
 		push_event (0xc107, 0x12000020);
+}
+
+/* The shutter from the computer. */
+static int
+shutter (void)
+{
+	if (!setting ("FAKE_FOCUS", 1))
+		return 0xa002;
+	if (milliseconds () < ready)
+		return brand->vendor_extension == 0x1c ? 0x2002 : BUSY; /* the S5 does not say BUSY */
+	press ();
+	return OK;
 }
 
 /* Runs a command. Puts response data into out and returns the response code. */
@@ -410,8 +435,7 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 	case 0x9404:
 		if (p[0] != 0x3000011)
 			return 0x201d;
-		press ();
-		return OK;
+		return shutter ();
 
 	/* ---- Canon ---- */
 	case 0x9114:
@@ -440,13 +464,9 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 		if (!remote_mode)
 			return BUSY;
 		half_pressed |= p[0] & 1;
-		if (p[0] & 2) {
-			if (!half_pressed)
-				return BUSY;
-			press ();
-		} else {
-			canon_property (0xd108, 3);
-		}
+		if (p[0] & 2)
+			return half_pressed ? shutter () : BUSY;
+		canon_property (0xd108, 3);
 		return OK;
 	case 0x9129:
 		if (p[0] & 1)
@@ -477,7 +497,7 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 		pending.size = pending_count = 0;
 		return OK;
 	case 0x90c8:
-		return OK;
+		return milliseconds () < ready ? BUSY : OK;
 	case 0x90c3:
 		return free_memory (p[0]);
 
@@ -490,17 +510,14 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 		put16 (out, p[0] == 0xd209 ? 2 : 1);
 		return OK;
 	case 0x1016:
-		if (p[0] == 0xd208 && in[1] == 3)
-			press ();
-		return OK;
+		return p[0] == 0xd208 && in[1] == 3 ? shutter () : OK;
 	}
 
 	switch (brand->vendor_extension << 16 | command->code) {
 	case 0x0a9207:
 		if (!control_mode || p[1] != 0)
 			return 0xa004;
-		press ();
-		return OK;
+		return shutter ();
 	case 0x119201:
 		return OK;
 	case 0x119202:
@@ -511,9 +528,7 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 	case 0x119205:
 		return OK;
 	case 0x119207:
-		if (p[0] == 0xd2c2 && in[0] == 2)
-			press ();
-		return OK;
+		return p[0] == 0xd2c2 && in[0] == 2 ? shutter () : OK;
 	case 0x119209:
 		memory_object (&count);
 		put32 (out, 3);

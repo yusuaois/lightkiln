@@ -472,6 +472,14 @@ finish_file (const char *camera_name)
 	return GP_OK;
 }
 
+/* While it takes a photo, a Panasonic refuses the next one with an error that says nothing about it. */
+static int
+is_busy (Camera *camera, int result)
+{
+	return result == GP_ERROR_CAMERA_BUSY ||
+	       (result == GP_ERROR && camera->pl->params.deviceinfo.VendorExtensionID == PTP_VENDOR_PANASONIC);
+}
+
 static void
 capture (Camera *camera, GPContext *context)
 {
@@ -480,7 +488,7 @@ capture (Camera *camera, GPContext *context)
 
 	__atomic_sub_fetch (&captures, 1, __ATOMIC_SEQ_CST);
 	reason[0] = 0;
-	while ((result = gp_camera_trigger_capture (camera, context)) == GP_ERROR_CAMERA_BUSY &&
+	while (is_busy (camera, result = gp_camera_trigger_capture (camera, context)) &&
 	       time_since (start) < BUSY_MS && !quitting && !channel_lost ())
 		usleep (100 * 1000);
 	if (result == GP_OK)

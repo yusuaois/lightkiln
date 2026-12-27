@@ -140,6 +140,25 @@ def test_burst(brand):
     same(camera.received(), camera.on_card())
 
 
+def test_quick_clicks(brand):
+    """The shutter three times at once: while the camera takes a photo it refuses the next one, which then waits."""
+    camera = Camera(brand, files="JPG", exposure=700).connected()
+    for _ in range(3):
+        camera.send("capture")
+    camera.saved(3).quit(refused=["9404", "9128", "9207", "90c8", "1016"])
+    same(camera.received(), camera.on_card())
+
+
+def test_shutter_refused(brand):
+    """The camera cannot focus and refuses the shutter: says so without trying again. A Panasonic is asked again, as its
+    answer is the same as when it takes a photo."""
+    camera = Camera(brand, focus=0).connected()
+    camera.send("capture").until(lambda: "capture failed" in camera.text())
+    tries = sum(line.startswith(SHUTTER[brand]) for line in camera.commands())
+    assert tries > 1 if brand == "panasonic" else tries == 1, f"tried {tries} times"
+    camera.quit(errors=1, refused=[SHUTTER[brand].split()[0]])
+
+
 def test_shutter_while_receiving(brand):
     """The shutter while a photo arrives: brands that send in blocks do not wait for the rest of it."""
     camera = Camera(brand, files="RAW", size=8_000_000, speed=4000).connected().hand("press")
