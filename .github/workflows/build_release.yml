@@ -591,6 +591,31 @@ jobs:
           sed "s|__SHA__|$GITHUB_SHA|g" assets/changelog/CHANGELOG.md > temp_changelog.md
           perl -0777 -pe 's/^##[^\n]*\s+(?=^##|^---)//gms' temp_changelog.md > release_body.md
 
+      # 装出去的应用按名字的结尾找自己的更新包（lib/services/app/update_service.dart 的 pickAsset），那张表改不了：
+      # 少一个、多一个、改了名，都不出草稿
+      - name: 🔍 Check the Files
+        run: |
+          cd release-artifacts
+          WANT=(
+            "e4pix_${TAG}_Android_arm64-v8a.apk"
+            "e4pix_${TAG}_Android_armeabi-v7a.apk"
+            "e4pix_${TAG}_Android_universal.apk"
+            "e4pix_${TAG}_Linux_AppImage.AppImage"
+            "e4pix_${TAG}_Linux_Portable.tar.gz"
+            "e4pix_${TAG#v}_Linux_amd64.deb"
+            "e4pix_${TAG}_Windows_Portable.zip"
+            "e4pix_${TAG}_Windows_Setup.exe"
+            "e4pix_${TAG}_macOS.dmg"
+          )
+          RC=0
+          for name in "${WANT[@]}"; do
+            [ -s "$name" ] || { echo "::error::草稿里少了 $name"; RC=1; }
+          done
+          for name in *; do
+            [[ " ${WANT[*]} " == *" $name "* ]] || { echo "::error::多了 $name：新加的包要写进这一步的单子"; RC=1; }
+          done
+          exit $RC
+
       - name: 📮 Create Draft Release
         run: |
           # 换掉同一个版本号的旧草稿，已经公开的不动

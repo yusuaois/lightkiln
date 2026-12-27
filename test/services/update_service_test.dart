@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:e4pix/services/app/update_http.dart';
 import 'package:e4pix/services/app/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -93,6 +95,27 @@ void main() {
       expect(pick(InstallKind.appImage, from: [release[0], release[5]]), isNull);
       expect(pick(InstallKind.android, abi: 'x86_64', from: [release[1]]), isNull);
     });
+  });
+
+  test('发版流程核对的文件名，每一种装法都挑得到自己的', () {
+    final workflow = File('.github/workflows/build_release.yml').readAsStringSync();
+    final steps = RegExp(r'- name: [^\n]*Check the Files\n(.*?)\n\s*- name:', dotAll: true);
+    final step = steps.firstMatch(workflow)?.group(1);
+    expect(step, isNotNull, reason: 'draft-release 里核对文件名的那一步');
+    final names = [
+      for (final m in RegExp(r'"(e4pix_\$\{TAG[^"]+)"').allMatches(step!))
+        m[1]!.replaceAll(r'${TAG#v}', '3.0.1').replaceAll(r'${TAG}', 'v3.0.1'),
+    ];
+    expect(names, hasLength(9));
+    String? pick(InstallKind kind, [String? abi]) => pickAsset([for (final n in names) asset(n)], kind, abi: abi)?.name;
+    expect(pick(InstallKind.windows), 'e4pix_v3.0.1_Windows_Setup.exe');
+    expect(pick(InstallKind.macos), 'e4pix_v3.0.1_macOS.dmg');
+    expect(pick(InstallKind.appImage), 'e4pix_v3.0.1_Linux_AppImage.AppImage');
+    expect(pick(InstallKind.deb), 'e4pix_3.0.1_Linux_amd64.deb');
+    expect(pick(InstallKind.tarGz), 'e4pix_v3.0.1_Linux_Portable.tar.gz');
+    expect(pick(InstallKind.android, 'arm64-v8a'), 'e4pix_v3.0.1_Android_arm64-v8a.apk');
+    expect(pick(InstallKind.android, 'armeabi-v7a'), 'e4pix_v3.0.1_Android_armeabi-v7a.apk');
+    expect(pick(InstallKind.android, 'x86_64'), 'e4pix_v3.0.1_Android_universal.apk');
   });
 
   group('读发布', () {
