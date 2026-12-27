@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:easy_localization/easy_localization.dart';
@@ -440,7 +441,7 @@ class _TetherThumbStripState extends State<TetherThumbStrip> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: List.generate(
-                              shot.rating,
+                              math.min(shot.rating, 5),
                               (_) => const Icon(
                                 Icons.star,
                                 size: 9,

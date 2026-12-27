@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/models/tethered_shot.dart';
 import 'package:e4pix/core/theme/app_colors.dart';
+import 'package:e4pix/persistence/codec_v2/codec_v2.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
 import 'package:e4pix/services/image/source_probe.dart';
 import 'package:e4pix/state/providers.dart';
@@ -185,6 +186,16 @@ void main() {
         jsonDecode(File(SidecarService.sidecarPath(path)).readAsStringSync())
             as Map;
     expect((saved['rating'], saved['flag']), (2, 'reject'));
+  });
+
+  testWidgets('文件里的星级大得离谱：两处都是五颗，照样能改', (tester) async {
+    final file = SidecarV2(document: const EditDocument(source: SourceInfo(600, 400)), rating: 300);
+    await openPhoto(tester, sidecar: jsonEncode(SidecarV2Codec.encodeEmbedded(file)));
+    expect(starsIn(strip), 5);
+    expect(starsIn(bar), 5);
+    await tapStar(tester, 2);
+    expectSame(tester, rating: 2, flag: ShotFlag.none);
+    await settleWrites(tester);
   });
 
   testWidgets('读取失败的图：可以改，两处一致，标出未保存，文件不动', (tester) async {

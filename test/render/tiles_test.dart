@@ -12,6 +12,8 @@ import 'package:e4pix/render/hi_res/hi_res_tiles.dart';
 import 'package:e4pix/render/tiles/stroke_index.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
+import '../helpers/damage.dart';
+
 Stroke _stroke(int i, List<Vec2> pts, double radius) =>
     Stroke(id: NodeId('s$i'), radius: radius, points: StrokePoints.fromVecs(pts));
 
@@ -102,6 +104,28 @@ void main() {
         _stroke(1, const [Vec2(10, 10)], 5),
       ]);
       expect(index.queryIndices(const ui.Rect.fromLTWH(0, 0, 100, 100)), [1]);
+    });
+
+    test('半径、坐标大得离谱的笔画：不逐格记，照样查得到', () async {
+      final hits = await inTime(const Duration(seconds: 5), () {
+        final index = StrokeIndex([
+          _stroke(0, const [Vec2(100, 100)], 1e9),
+          _stroke(1, const [Vec2(10, 10)], 5),
+          _stroke(2, const [Vec2(0, 0), Vec2(1e30, 10)], 5),
+          _stroke(3, const [Vec2(1e30, 1e30)], 1e300),
+          _stroke(4, const [Vec2(20, 20), Vec2(30000, 20000)], 5),
+        ]);
+        return [
+          index.queryIndices(const ui.Rect.fromLTWH(0, 0, 100, 100)),
+          index.queryIndices(const ui.Rect.fromLTWH(5000, 5000, 100, 100)),
+          index.queryIndices(const ui.Rect.fromLTRB(-1e300, -1e300, 1e300, 1e300)),
+        ];
+      });
+      expect(hits, [
+        [0, 1, 2, 3, 4],
+        [0, 3, 4],
+        [0, 1, 2, 3, 4],
+      ]);
     });
 
     test('of：同一个持有者、同一份笔画只建一次；笔画换了就重建', () {

@@ -69,11 +69,12 @@ final class CropStage extends GeoStage {
 
   CropStage._(this.offset, this.outputSize, this.isIdentity);
 
+  /// 宽高按不超过 1 算：坏文件里的数可以大得离谱，输出不能比裁剪前还大
   factory CropStage(CropBox b, double wo, double ho) => CropStage._(
     Vec2((b.x * wo).roundToDouble(), (b.y * ho).roundToDouble()),
     Size2i(
-      math.max(1, (b.width * wo).round()),
-      math.max(1, (b.height * ho).round()),
+      math.max(1, (math.min(b.width, 1.0) * wo).round()),
+      math.max(1, (math.min(b.height, 1.0) * ho).round()),
     ),
     b.isFull,
   );

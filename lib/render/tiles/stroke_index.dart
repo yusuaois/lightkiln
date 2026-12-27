@@ -12,9 +12,14 @@ final class StrokeIndex {
   /// 格子边长（C 像素）
   static const double cell = 1024;
 
+  /// 一笔盖住的格子多过这个数就不进格子，每次查询都看它的外包：坏文件里的半径、坐标可以大到格子记不完。
+  /// 6 万 × 4 万像素的照片整张是 2360 格
+  static const int maxCells = 4096;
+
   final List<Stroke> strokes;
   final List<ui.Rect?> _bounds;
   final Map<(int, int), List<int>> _cells = {};
+  final List<int> _outside = [];
 
   static final _memo = Expando<StrokeIndex>('strokeIndex');
 
@@ -30,33 +35,46 @@ final class StrokeIndex {
     for (var i = 0; i < strokes.length; i++) {
       final b = _bounds[i];
       if (b == null) continue;
-      final x0 = (b.left / cell).floor(), x1 = (b.right / cell).floor();
-      final y0 = (b.top / cell).floor(), y1 = (b.bottom / cell).floor();
-      for (var y = y0; y <= y1; y++) {
-        for (var x = x0; x <= x1; x++) {
+      final on = _cellsOn(b);
+      if (on == null) {
+        _outside.add(i);
+        continue;
+      }
+      for (var y = on.y0; y <= on.y1; y++) {
+        for (var x = on.x0; x <= on.x1; x++) {
           (_cells[(x, y)] ??= []).add(i);
         }
       }
     }
   }
 
+  /// [r] 盖住的格子；多过 [maxCells] 或者离原点太远时为 null
+  static ({int x0, int y0, int x1, int y1})? _cellsOn(ui.Rect r) {
+    const far = cell * (1 << 20);
+    if (!(r.left > -far && r.top > -far && r.right < far && r.bottom < far)) return null;
+    final x0 = (r.left / cell).floor(), x1 = (r.right / cell).floor();
+    final y0 = (r.top / cell).floor(), y1 = (r.bottom / cell).floor();
+    return (x1 - x0 + 1) * (y1 - y0 + 1) > maxCells ? null : (x0: x0, y0: y0, x1: x1, y1: y1);
+  }
+
   /// 外包与 [rect]（C 像素）相交的笔画的下标，升序（= 文档顺序）
   List<int> queryIndices(ui.Rect rect) {
-    final x0 = (rect.left / cell).floor(), x1 = (rect.right / cell).floor();
-    final y0 = (rect.top / cell).floor(), y1 = (rect.bottom / cell).floor();
-    final hit = <int>{};
-    for (var y = y0; y <= y1; y++) {
-      for (var x = x0; x <= x1; x++) {
-        for (final i in _cells[(x, y)] ?? const <int>[]) {
-          // 闭区间比较：贴着边的也算相交（保守）
-          final b = _bounds[i]!;
-          if (b.left <= rect.right &&
-              b.right >= rect.left &&
-              b.top <= rect.bottom &&
-              b.bottom >= rect.top) {
-            hit.add(i);
-          }
-        }
+    // 闭区间比较：贴着边的也算相交（保守）
+    bool hits(int i) {
+      final b = _bounds[i];
+      return b != null &&
+          b.left <= rect.right &&
+          b.right >= rect.left &&
+          b.top <= rect.bottom &&
+          b.bottom >= rect.top;
+    }
+
+    final on = _cellsOn(rect);
+    if (on == null) return [for (var i = 0; i < strokes.length; i++) if (hits(i)) i];
+    final hit = {..._outside.where(hits)};
+    for (var y = on.y0; y <= on.y1; y++) {
+      for (var x = on.x0; x <= on.x1; x++) {
+        hit.addAll((_cells[(x, y)] ?? const <int>[]).where(hits));
       }
     }
     return hit.toList()..sort();
