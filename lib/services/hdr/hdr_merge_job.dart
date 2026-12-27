@@ -63,10 +63,24 @@ typedef HdrDecode = ({Future<HdrSource> result, void Function() cancel}) Functio
 /// [text] 是问的话（[HdrMergeJob.goOn] 是继续，不继续就取消）
 typedef HdrMergeProgress = ({double value, String text, bool cancellable, bool asks});
 
+/// 一次能看进度、能取消、中间会问的合成；跑完回 [T]。进度对话框（`runHdrMerge`）只认它
+abstract interface class MergeJob<T> {
+  ValueListenable<HdrMergeProgress> get progress;
+
+  /// 跑完回结果，取消了回 null，失败时抛错
+  Future<T?> run();
+
+  /// 回答「继续」（[HdrMergeProgress] 的 asks）。没有在问时什么都不做
+  void goOn();
+
+  /// 不要了：[run] 以 null 结束，不留文件。来不及了回 false
+  bool cancel();
+}
+
 /// 一次 HDR 合成：先看尺寸和内存，一张一张解码，在单独的 isolate 里对齐、融合，存到第一张旁边。
 ///
 /// 像素都在 Dart 堆里：取消、超时时把 isolate kill 掉就还了
-class HdrMergeJob {
+class HdrMergeJob implements MergeJob<File> {
   HdrMergeJob(
     this.paths, {
     HdrDecode decode = decodeSource,
@@ -85,6 +99,7 @@ class HdrMergeJob {
   final Duration _timeout;
   final int? Function() _availableMemory;
 
+  @override
   final ValueNotifier<HdrMergeProgress> progress = ValueNotifier((
     value: 0,
     text: tr('hdrMergeProgress'),
@@ -110,6 +125,7 @@ class HdrMergeJob {
   static int estimateBytes(int pixels, int count) => pixels * (kBytesPerSource * count + kBytesOnce);
 
   /// 回答「继续」：没能对齐的照原样融合。没有在问时什么都不做
+  @override
   void goOn() {
     final answer = _goOn;
     _goOn = null;
@@ -117,6 +133,7 @@ class HdrMergeJob {
   }
 
   /// 开始存结果之前随时可以取消：[run] 以 null 结束，不留文件。来不及了（在存、跑完了）回 false
+  @override
   bool cancel() {
     if (!progress.value.cancellable) return false;
     _cancelled = true;
@@ -128,6 +145,7 @@ class HdrMergeJob {
 
   /// 跑完回存下来的文件；取消了回 null。失败时抛 [HdrSizeMismatchException]、[HdrNotEnoughMemoryException]、
   /// [RawMergeUnsupportedException]（有一张是合成出来的 DNG）、[HdrDecodeException]，或者对齐、融合、存盘里的错
+  @override
   Future<File?> run() async {
     try {
       return await _run();

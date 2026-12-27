@@ -596,6 +596,7 @@
   "hdrMergeFailed": "HDR 融合失败",
   "hdrMergeComplete": "HDR 融合完成",
   "hdrMergeUnaligned": "有 {} 张没能对齐，融合后可能有重影。要继续吗？",
+  "hdrMergeSameExposure": "所选照片的曝光相同，合成效果有限。是否继续？",
   "hdrMergeAnyway": "继续",
   "hdrMergeDecoding": "正在解码 {}/{}...",
   "hdrMergeFusing": "正在融合曝光...",

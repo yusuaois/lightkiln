@@ -49,10 +49,10 @@ typedef RawMergeAlign =
     Future<List<List<double>?>> Function(List<List<GrayLevel>> levels, int reference, int width, int height);
 
 /// 一次 RAW 合成：先看每一张的种类、尺寸、机身，算内存和盘上的地方，一张一张解（全尺寸的线性值放临时文件），
-/// 对齐，合成成一个宽范围的 DNG，存到第一张旁边。
+/// 对齐，合成成一个宽范围的 DNG，存到第一张旁边。曝光都一样的、有没能对齐的，停下来问一句要不要继续。
 ///
 /// 像素都在原生那边：取消时原生的调用在下一个检查点结束；怎么结束都把解好的几张放掉、临时文件删掉
-class RawMergeJob {
+class RawMergeJob implements MergeJob<RawMergeOutput> {
   RawMergeJob(
     this.paths, {
     this.deghost = RawMergeDeghost.medium,
@@ -77,6 +77,7 @@ class RawMergeJob {
   final Future<Directory> Function() _tempDir;
   final int _threads;
 
+  @override
   final ValueNotifier<HdrMergeProgress> progress = ValueNotifier((
     value: 0,
     text: tr('hdrMergeProgress'),
@@ -114,6 +115,16 @@ class RawMergeJob {
     final decoding = pixels * kBytesDecode + (count - 1) * small;
     final merging = count * small + threads * 256 * width * (8 + 4 * count) + (64 << 20);
     return math.max(decoding, merging);
+  }
+
+  /// 拍摄信息里的曝光（快门 × ISO ÷ 光圈²）最多和最少的差不到这么多倍：当作一样。相机的一档最细是 1/3 EV（1.26 倍）
+  static const kSameExposure = 1.2;
+
+  /// 照拍摄信息看，这几张的曝光是不是都一样；有一张不知道快门或 ISO 的不算
+  static bool sameExposure(List<RawMergeInfo> infos) {
+    final exposures = [for (final i in infos) i.shutter * i.iso / (i.aperture > 0 ? i.aperture * i.aperture : 1)];
+    final least = exposures.reduce(math.min);
+    return least > 0 && exposures.reduce(math.max) < least * kSameExposure;
   }
 
   /// 清掉以前没来得及删的临时文件（应用崩溃、被系统杀掉留下的）：只删 [kTempFolder] 里名字以 [kTempPrefix] 开头、
@@ -196,7 +207,8 @@ class RawMergeJob {
     () => ImageAlignmentService.estimate(levels: levels, reference: reference, width: width, height: height),
   );
 
-  /// 回答「继续」：没能对齐的照原样合。没有在问时什么都不做
+  /// 回答「继续」：接着做，没能对齐的照原样合。没有在问时什么都不做
+  @override
   void goOn() {
     final answer = _answer;
     _answer = null;
@@ -204,6 +216,7 @@ class RawMergeJob {
   }
 
   /// 开始改名之前随时可以取消：[run] 以 null 结束，不留文件。来不及了（在存、跑完了）回 false
+  @override
   bool cancel() {
     if (!progress.value.cancellable) return false;
     _cancelled = true;
@@ -217,6 +230,7 @@ class RawMergeJob {
   /// 跑完回存下来的文件和结果；取消了回 null。失败时抛 [RawMergeUnsupportedException]（有不收的种类）、
   /// [RawMergeMismatchException]、[HdrNotEnoughMemoryException]、[RawMergeNotEnoughDiskException]、
   /// [HdrDecodeException]（某一张打不开、解不出），或者合成、存盘里的错
+  @override
   Future<RawMergeOutput?> run() async {
     final frames = <RawMergeFrame>[];
     final cancel = _cancel = _native.newCancel();
@@ -261,6 +275,7 @@ class RawMergeJob {
     await temp.create(recursive: true);
     final outputDir = p.dirname(paths.first);
     _ensureDisk(temp.path, outputDir, width * height);
+    if (sameExposure(infos) && !await _ask(0, 'hdrMergeSameExposure')) return null;
 
     for (final (i, path) in paths.indexed) {
       void report(double part) =>
@@ -307,11 +322,7 @@ class RawMergeJob {
     for (final (i, m) in matrices.indexed) {
       if (m != null && i != plan.reference) debugPrint('[RawMerge] ${i + 1} -> reference: $m');
     }
-    if (unaligned > 0) {
-      final answer = _answer = Completer<bool>();
-      _report(kProgressAlignEnd, 'hdrMergeUnaligned', args: ['$unaligned'], asks: true);
-      if (!await answer.future) return null;
-    }
+    if (unaligned > 0 && !await _ask(kProgressAlignEnd, 'hdrMergeUnaligned', args: ['$unaligned'])) return null;
 
     _report(kProgressAlignEnd, 'hdrMergeFusing');
     RawMergeResult? result;
@@ -405,6 +416,13 @@ class RawMergeJob {
 
     need(tempDir, inTemp, together ? forTemp + forOutput : forTemp);
     need(outputDir, inOutput, forOutput);
+  }
+
+  /// 停下来问一句，等 [goOn] 或 [cancel]；取消了回 false
+  Future<bool> _ask(double value, String key, {List<String>? args}) {
+    final answer = _answer = Completer<bool>();
+    _report(value, key, args: args, asks: true);
+    return answer.future;
   }
 
   void _report(double value, String key, {List<String>? args, bool cancellable = true, bool asks = false}) =>

@@ -3,182 +3,23 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:e4pix/native/raw_bridge.dart';
 import 'package:e4pix/native/raw_merge.dart';
 import 'package:e4pix/services/hdr/gray_level.dart';
 import 'package:e4pix/services/hdr/hdr_merge_job.dart';
 import 'package:e4pix/services/hdr/raw_merge_job.dart';
 import 'package:e4pix/services/sr/sr_service.dart';
 
-const _w = 6000, _h = 4000;
+import 'helpers/fake_raw_merge.dart';
 
-class _Cancel implements RawMergeCancel {
-  final requested = Completer<void>();
-  bool disposed = false;
-
-  @override
-  void cancel() {
-    if (!requested.isCompleted) requested.complete();
-  }
-
-  @override
-  void dispose() => disposed = true;
-}
-
-/// 假的原生层：记下每一次调用；解码真的建一个临时文件、[free] 真的删；[held] 里的那一步要等放行（取消时以
-/// [RawDecodeCancelled] 结束，和真的一样）
-class _Native implements RawMergeNative {
-  final log = <String>[];
-  final infos = <String, RawMergeInfo>{};
-  final fails = <String, Exception>{};
-  final held = <String, Completer<void>>{};
-  final alive = <int, String>{};
-  final cancels = <_Cancel>[];
-  final gains = <double>[];
-
-  /// 合成那一步开始时，临时文件夹里记着结果写到哪里的小文件（名字 → 内容）
-  final notes = <String, String>{};
-  List<List<double>?>? matrices;
-  int? freeTemp, freeOutput;
-  var exposure = const [4.0, 1.0, 0.25];
-  int _next = 1;
-
-  static RawMergeInfo info({
-    int width = _w,
-    int height = _h,
-    String model = 'X',
-    RawMergeKind kind = RawMergeKind.mosaic,
-  }) => RawMergeInfo(kind: kind, width: width, height: height, flip: 0, pattern: 7, make: 'E4pix', model: model);
-
-  Future<void> _step(String key, RawMergeCancel? cancel) async {
-    log.add(key);
-    final requested = (cancel as _Cancel?)?.requested;
-    if (requested != null && requested.isCompleted) throw const RawDecodeCancelled();
-    final hold = held[key];
-    if (hold != null) {
-      await Future.any([hold.future, if (requested != null) requested.future]);
-      if (requested != null && requested.isCompleted) throw const RawDecodeCancelled();
-    }
-    if (fails[key] case final error?) throw error;
-  }
-
-  @override
-  RawMergeCancel newCancel() {
-    cancels.add(_Cancel());
-    return cancels.last;
-  }
-
-  @override
-  Future<RawMergeInfo> probe(String path) async {
-    final name = p.basename(path);
-    await _step('probe $name', null);
-    return infos[name] ?? info();
-  }
-
-  @override
-  Future<RawMergeFrame> decode(
-    String path,
-    String tempPath, {
-    required RawMergeCancel cancel,
-    RawMergeStage? onProgress,
-  }) async {
-    final name = p.basename(path);
-    File(tempPath).writeAsBytesSync([1, 2, 3]);
-    try {
-      onProgress?.call(kRawMergeStageDevelop, 0, 0);
-      await _step('decode $name', cancel);
-      onProgress?.call(kRawMergeStageStore, _h, _h);
-    } catch (_) {
-      File(tempPath).deleteSync();
-      rethrow;
-    }
-    alive[_next] = tempPath;
-    return RawMergeFrame(_next++, infos[name] ?? info());
-  }
-
-  @override
-  Future<RawMergePlan> plan(List<RawMergeFrame> frames) async {
-    await _step('plan', null);
-    return RawMergePlan(
-      reference: 1,
-      exposure: exposure.sublist(0, frames.length),
-      measured: [for (final _ in frames) true],
-    );
-  }
-
-  @override
-  Future<List<RawMergeGray>> gray(RawMergeFrame frame, double gain) async {
-    log.add('gray ${frame.address}');
-    gains.add(gain);
-    return [
-      (data: Uint8List(24 * 16)..fillRange(0, 24 * 16, 128), width: 24, height: 16),
-      (data: Uint8List(6 * 4)..fillRange(0, 6 * 4, 128), width: 6, height: 4),
-    ];
-  }
-
-  @override
-  Future<RawMergeResult> run(
-    List<RawMergeFrame> frames, {
-    required List<List<double>?> matrices,
-    required int deghost,
-    required int threads,
-    required String outputPath,
-    required RawMergeCancel cancel,
-    RawMergeStage? onProgress,
-  }) async {
-    this.matrices = matrices;
-    for (final entry in File(alive.values.first).parent.listSync()) {
-      final name = p.basename(entry.path);
-      if (name.endsWith(RawMergeJob.kNoteSuffix)) notes[name] = _noteText(entry as File);
-    }
-    File(outputPath).writeAsBytesSync([9, 9, 9, 9]);
-    try {
-      onProgress?.call(kRawMergeStageMerge, _h ~/ 2, _h);
-      await _step('run ${p.basename(outputPath)} deghost $deghost', cancel);
-    } catch (_) {
-      File(outputPath).deleteSync();
-      rethrow;
-    }
-    return RawMergeResult(
-      reference: 1,
-      exposure: exposure.sublist(0, frames.length),
-      measured: [for (final _ in frames) true],
-      histogram: List.filled(194, 1),
-      movedShare: 0.02,
-      deghostDropped: false,
-      baselineExposure: 2,
-    );
-  }
-
-  /// 小文件里写的东西。Windows 上锁着的文件别的句柄读不了：只说得出它锁着、有多长
-  static String _noteText(File note) {
-    try {
-      return note.readAsStringSync();
-    } on FileSystemException {
-      return lockedNote(note.lengthSync());
-    }
-  }
-
-  static String lockedNote(int bytes) => 'locked, $bytes bytes';
-
-  @override
-  void free(RawMergeFrame frame) {
-    log.add('free ${frame.address}');
-    File(alive.remove(frame.address)!).deleteSync();
-  }
-
-  @override
-  int? freeSpace(String dir) => p.basename(dir) == RawMergeJob.kTempFolder ? freeTemp : freeOutput;
-}
+const _w = kFakeRawWidth, _h = kFakeRawHeight;
 
 void main() {
   late Directory dir;
-  late _Native native;
+  late FakeRawMergeNative native;
   var aligned = <List<double>?>[];
   var alignCalls = 0;
   const identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -187,7 +28,7 @@ void main() {
   setUp(() {
     dir = Directory.systemTemp.createTempSync('e4pix_raw_merge_');
     Directory(p.join(dir.path, 'photos')).createSync();
-    native = _Native();
+    native = FakeRawMergeNative();
     aligned = [shifted, identity, identity];
     alignCalls = 0;
   });
@@ -288,7 +129,8 @@ void main() {
     final photo = p.join(dir.path, 'photos', 'a_HDR');
     expect(native.notes.keys.single, startsWith(RawMergeJob.kTempPrefix));
     final text = '$photo.dng\n$photo.part.dng\n';
-    expect(native.notes.values.single, Platform.isWindows ? _Native.lockedNote(utf8.encode(text).length) : text);
+    final locked = FakeRawMergeNative.lockedNote(utf8.encode(text).length);
+    expect(native.notes.values.single, Platform.isWindows ? locked : text);
     // 进度只往前走，到 1 为止；跑完了不能再取消
     expect(values, orderedEquals([...values]..sort()));
     expect(j.progress.value.value, 1);
@@ -331,9 +173,9 @@ void main() {
     });
 
     for (final (name, other) in [
-      ('尺寸', _Native.info(width: _w - 2)),
-      ('机身', _Native.info(model: 'Y')),
-      ('种类', _Native.info(kind: RawMergeKind.mono)),
+      ('尺寸', FakeRawMergeNative.info(width: _w - 2)),
+      ('机身', FakeRawMergeNative.info(model: 'Y')),
+      ('种类', FakeRawMergeNative.info(kind: RawMergeKind.mono)),
     ]) {
       test('$name不一样：不解码', () async {
         native.infos['c.dng'] = other;
@@ -356,7 +198,7 @@ void main() {
       );
       expect(native.log.where((l) => l.startsWith('decode')), isEmpty);
       expectNothingLeft();
-      native = _Native();
+      native = FakeRawMergeNative();
       expect(await job(['a.dng', 'b.dng', 'c.dng'], availableMemory: () => required + reserve).run(), isNotNull);
     });
 
@@ -395,14 +237,14 @@ void main() {
         job(['a.dng', 'b.dng']).run(),
         throwsA(isA<RawMergeNotEnoughDiskException>().having((e) => p.basename(e.dir), 'dir', 'photos')),
       );
-      native = _Native()
+      native = FakeRawMergeNative()
         ..freeTemp = temp + output - 1
         ..freeOutput = temp + output - 1;
       await expectLater(
         job(['a.dng', 'b.dng']).run(),
         throwsA(isA<RawMergeNotEnoughDiskException>().having((e) => e.requiredBytes, 'required', temp + output)),
       );
-      native = _Native()
+      native = FakeRawMergeNative()
         ..freeTemp = temp + output
         ..freeOutput = temp + output;
       expect(await job(['a.dng', 'b.dng']).run(), isNotNull);
@@ -577,10 +419,62 @@ void main() {
     });
   });
 
+  group('曝光都一样', () {
+    // 1/100 s f/2.8 和 1/50 s f/4 差 2 %
+    void same() {
+      native.infos['a.dng'] = FakeRawMergeNative.info(iso: 100, shutter: 1 / 100, aperture: 2.8);
+      native.infos['b.dng'] = FakeRawMergeNative.info(iso: 100, shutter: 1 / 50, aperture: 4);
+    }
+
+    test('解码之前问一句；继续就照常合', () async {
+      same();
+      final j = job(['a.dng', 'b.dng']);
+      final result = j.run();
+      await until(j, (v) => v.asks);
+      expect(j.progress.value.text, 'hdrMergeSameExposure');
+      expect(j.progress.value.cancellable, isTrue);
+      expect(native.log, ['probe a.dng', 'probe b.dng']);
+      j.goOn();
+      expect(await result, isNotNull);
+      expect(photos(), ['a_HDR.dng']);
+    });
+
+    test('不继续：不解码，什么都不留', () async {
+      same();
+      final j = job(['a.dng', 'b.dng']);
+      final result = j.run();
+      await until(j, (v) => v.asks);
+      expect(j.cancel(), isTrue);
+      expect(await result, isNull);
+      expect(native.log, ['probe a.dng', 'probe b.dng']);
+      expectNothingLeft();
+    });
+
+    test('又合不了：只说合不了，不问', () async {
+      same();
+      native.freeTemp = 0;
+      final j = job(['a.dng', 'b.dng']);
+      j.progress.addListener(() => expect(j.progress.value.asks, isFalse));
+      await expectLater(j.run(), throwsA(isA<RawMergeNotEnoughDiskException>()));
+    });
+
+    test('差 1/3 EV 就不算一样；不知道的不算', () {
+      RawMergeInfo info(double shutter, {double iso = 100, double aperture = 8}) =>
+          FakeRawMergeNative.info(iso: iso, shutter: shutter, aperture: aperture);
+      expect(RawMergeJob.sameExposure([info(1 / 100), info(1 / 100), info(1 / 100)]), isTrue);
+      expect(RawMergeJob.sameExposure([info(1 / 100), info(1 / 200, iso: 200)]), isTrue);
+      expect(RawMergeJob.sameExposure([info(1 / 100), info(1 / 125)]), isFalse);
+      expect(RawMergeJob.sameExposure([info(1 / 100), info(1 / 100), info(1 / 400)]), isFalse);
+      expect(RawMergeJob.sameExposure([info(1 / 100, aperture: 0), info(1 / 100, aperture: 0)]), isTrue);
+      expect(RawMergeJob.sameExposure([info(0), info(0)]), isFalse);
+      expect(RawMergeJob.sameExposure([info(1 / 100), info(1 / 100, iso: 0)]), isFalse);
+    });
+  });
+
   test('能不能放在一起：种类、尺寸、机身、马赛克的排列都一样才行', () {
-    final a = _Native.info();
-    expect(a.matches(_Native.info()), isTrue);
-    expect(a.matches(_Native.info(height: _h - 2)), isFalse);
+    final a = FakeRawMergeNative.info();
+    expect(a.matches(FakeRawMergeNative.info()), isTrue);
+    expect(a.matches(FakeRawMergeNative.info(height: _h - 2)), isFalse);
     expect(
       a.matches(
         const RawMergeInfo(
