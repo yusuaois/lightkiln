@@ -33,6 +33,7 @@ class AboutTiles extends StatelessWidget {
             const LensfunDatabaseTile(),
             const _LensfunAutoUpdateTile(),
             _LicensesTile(version: ver),
+            const _TourTile(),
             const _FeedbackTile(),
             ListTile(
               shape: tileBorderRadius != null
@@ -56,6 +57,21 @@ class AboutTiles extends StatelessWidget {
       },
     );
   }
+}
+
+class _TourTile extends ConsumerWidget {
+  const _TourTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ListTile(
+    leading: const Icon(Icons.explore_outlined, size: 20),
+    title: Text(tr('tour'), style: AppTypography.title),
+    trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+    onTap: () {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      ref.read(tourSeenProvider.notifier).set(false);
+    },
+  );
 }
 
 class _FeedbackTile extends StatelessWidget {

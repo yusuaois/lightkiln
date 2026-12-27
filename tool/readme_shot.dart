@@ -59,6 +59,7 @@ Future<List<ui.Image>> _shoot(Directory temp) async {
   final container = ProviderContainer();
   await loadSettings(container);
   await container.read(updateCheckOnStartProvider.notifier).set(false);
+  await container.read(tourSeenProvider.notifier).set(true);
   await container.read(sidecarEnabledProvider.notifier).set(false);
 
   final photo = File(p.join(temp.path, 'DSC04127.jpg'));

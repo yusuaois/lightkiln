@@ -36,4 +36,5 @@ build, understand, or change it.
 - [files.md](files.md): edit files, presets, XMP, LUTs, and settings.
 - [models.md](models.md): subject selection, super-resolution, and adjustment suggestions.
 - [tethering.md](tethering.md): cameras over USB and watched folders.
+- [tour.md](tour.md): the tour at the first start, and how to change it ([简体中文](tour.zh-CN.md)).
 - [testing.md](testing.md): the tests, and how to run them on a device.

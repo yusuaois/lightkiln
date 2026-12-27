@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 /// Storage permission.
@@ -19,7 +18,7 @@ class StoragePermissionService {
 
   /// Whether all files are readable. True outside Android.
   static Future<bool> isAllFilesAccessGranted() async {
-    if (!Platform.isAndroid) return true;
+    if (defaultTargetPlatform != TargetPlatform.android) return true;
     return (await _permission()).isGranted;
   }
 

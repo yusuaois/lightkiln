@@ -1716,7 +1716,12 @@ Future<void> main() async {
   await _setSmoothingPref(_s7Smooth);
   // Sidecars are always on, like the default of the app, without reading or changing the preference
   // of the user, so that every platform takes the same path for reading and writing.
-  c = ProviderContainer(overrides: [sidecarEnabledProvider.overrideWithBuild((_, _) => true)]);
+  c = ProviderContainer(
+    overrides: [
+      sidecarEnabledProvider.overrideWithBuild((_, _) => true),
+      tourSeenProvider.overrideWithBuild((_, _) => true),
+    ],
+  );
   // The local brush has a fixed size of 0.03 (`"brushRadius"` changes it). Scenario 3 and the brush
   // scenarios paint through the overlay with the brush settings of the app. The width decides the
   // area of the coverage and how many tiles a stroke touches, so results stay comparable when the

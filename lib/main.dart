@@ -9,6 +9,7 @@ import 'package:lightkiln/services/hdr/raw_merge_job.dart';
 import 'package:lightkiln/services/notifications/notification_manager.dart';
 import 'package:lightkiln/widgets/app/app_exit_guard.dart';
 import 'package:lightkiln/widgets/app/stylus_mode_guard.dart';
+import 'package:lightkiln/widgets/tour/tour.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -93,7 +94,7 @@ class LightkilnApp extends ConsumerWidget {
           localizationsDelegates: context.localizationDelegates,
           supportedLocales: context.supportedLocales,
           locale: context.locale,
-          home: const StylusModeGuard(child: AppExitGuard(child: DevelopScreen())),
+          home: const StylusModeGuard(child: AppExitGuard(child: TourStarter(child: DevelopScreen()))),
         );
       },
     );

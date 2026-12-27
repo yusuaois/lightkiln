@@ -45,10 +45,13 @@ import 'package:lightkiln/widgets/export/export_dialog.dart';
 import 'package:lightkiln/widgets/export/export_queue_panel.dart';
 import 'package:lightkiln/widgets/preview/preview_area.dart';
 import 'package:lightkiln/widgets/settings/icon_style_tile.dart';
+import 'package:lightkiln/widgets/tour/tour.dart';
+import 'package:lightkiln/widgets/tour/tour_steps.dart';
 
 import '../helpers/develop_harness.dart';
 import '../helpers/doc_v2_samples.dart';
 import '../helpers/fake_camera.dart';
+import '../helpers/fake_permissions.dart';
 import '../helpers/plain_text.dart';
 import '../helpers/translations.dart';
 
@@ -514,6 +517,25 @@ void main() {
         camera.state = const CameraState();
         tether.state = null;
 
+        FakePermissions();
+        await b.page(
+          'tour',
+          develop,
+          sizes: const [_phone, _phoneFlat, _desktop, _smallWindow],
+          act: () async {
+            unawaited(showTour(t.element(find.byType(DevelopScreen))));
+            for (final button in ['tourStart', for (final _ in tourSteps) 'tourNext']) {
+              await b.settle();
+              final tour = find.byType(TourSpotlight), next = find.text(tr(button));
+              final area = t.widget<TourSpotlight>(tour).area ?? Rect.zero;
+              final card = t.getRect(find.descendant(of: tour, matching: find.byType(Material)).first);
+              if (card.expandToInclude(t.getRect(tour)) != t.getRect(tour)) b.found.add('${b.where}: the card is cut');
+              if (card.overlaps(area)) b.found.add('${b.where}: the card covers the button');
+              if (next.evaluate().isEmpty) break;
+              await t.tap(next);
+            }
+          },
+        );
         await b.page('settings', const SettingsScreen());
         await b.page('feedback', const FeedbackScreen(), sizes: const [_phone, _phoneFlat, _desktop], keyboard: true);
         for (var i = 0; i < 30; i++) {

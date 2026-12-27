@@ -54,6 +54,9 @@ final updateCheckOnStartProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('update_check_on_start', true),
 );
 
+/// Whether the first-run tour was shown. Setting it to false shows the tour again.
+final tourSeenProvider = NotifierProvider<StoredSetting<bool>, bool>(() => StoredSetting('tour_seen', false));
+
 final preserveHistoryProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('preserve_history', true),
 );
@@ -77,6 +80,7 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     feedbackDraftProvider,
     skipExitConfirmProvider,
     updateCheckOnStartProvider,
+    tourSeenProvider,
     preserveHistoryProvider,
     lensfunAutoUpdateProvider,
     importModeProvider,

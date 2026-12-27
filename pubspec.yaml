@@ -90,6 +90,7 @@ flutter:
     - assets/licenses/
     - assets/icon/styles/
     - assets/icon/styles/small/
+    - assets/tour/
 
   shaders:
     - assets/shaders/denoise.frag

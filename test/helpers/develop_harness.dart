@@ -76,7 +76,8 @@ class DevelopHarness {
   /// Pumps the develop page.
   ///
   /// [size] is the logical window size, [source] the size of the photo, [metadata] its camera data,
-  /// [viewport] the stand-in for the main preview and [overrides] the additional provider overrides.
+  /// [viewport] the stand-in for the main preview, [overrides] the additional provider overrides, and [home] the page
+  /// with the develop page in it.
   static Future<DevelopHarness> pump(
     WidgetTester tester, {
     Size size = const Size(1400, 900),
@@ -87,6 +88,7 @@ class DevelopHarness {
     Map<String, Object> prefs = const {},
     ViewportRenderNotifier Function() viewport = _NoRender.new,
     List<Override> overrides = const [],
+    Widget home = const DevelopScreen(),
   }) async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false, ...prefs});
     // The update check at startup asks for the current version.
@@ -166,7 +168,7 @@ class DevelopHarness {
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
-          home: const DevelopScreen(),
+          home: home,
         ),
       ),
     );

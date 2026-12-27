@@ -491,6 +491,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   void _setupListeners(WidgetRef ref) {
     // Keeps the spot-heal search alive while this page exists.
     ref.listen(spotHealResolverProvider, (_, _) {});
+    // Nothing else watches it without a photo, and it would change during the build that shows the next one.
+    ref.listen(debouncedDocumentProvider, (_, _) {});
     ref.listen(editNoticesProvider, (prev, next) {
       final notice = next.value;
       if (notice == null || !mounted) return;

@@ -790,6 +790,21 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
     _forgetGroup();
     _setState(const []);
   }
+
+  /// Takes a photo off the list. Its files stay.
+  void remove(String path) {
+    if (ref.read(activeShotPathProvider) == path) {
+      ref.read(activeShotPathProvider.notifier).set(null);
+      ref.read(activeFilePathProvider.notifier).set(null);
+    }
+    _byPath[path]?.disposeThumbnail();
+    _unfollow(path);
+    _setState([
+      for (final s in state)
+        if (s.path != path) s,
+    ]);
+    _deselectHidden();
+  }
 }
 
 final shotsNotifierProvider =
