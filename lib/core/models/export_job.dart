@@ -28,6 +28,9 @@ class ExportJob {
   final String? error;
   final String? outputPath;
 
+  /// 导出了，但图里少了一块：用到的选区数据缺失
+  final bool selectionMissing;
+
   const ExportJob({
     required this.id,
     required this.inputPath,
@@ -41,6 +44,7 @@ class ExportJob {
     this.stage,
     this.error,
     this.outputPath,
+    this.selectionMissing = false,
   });
 
   bool get isFinished =>
@@ -54,6 +58,7 @@ class ExportJob {
     String? stage,
     String? error,
     String? outputPath,
+    bool? selectionMissing,
   }) => ExportJob(
     id: id,
     inputPath: inputPath,
@@ -67,6 +72,7 @@ class ExportJob {
     stage: stage ?? this.stage,
     error: error ?? this.error,
     outputPath: outputPath ?? this.outputPath,
+    selectionMissing: selectionMissing ?? this.selectionMissing,
   );
 
   @override

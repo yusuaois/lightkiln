@@ -24,13 +24,17 @@ enum EditNoticeKind {
 
   /// 一批导完，有几张（[EditNotice.count]）没有导出
   exportFailed,
+
+  /// 一批导完，有几张（[EditNotice.count]）导出了、选区数据缺失；只有一张时 [EditNotice.name] 是它的文件名
+  exportSelectionMissing,
 }
 
 /// 一条提示（每条是一个新对象：连着两条同样的提示也各自送到）
 class EditNotice {
   final EditNoticeKind kind;
   final int count;
-  EditNotice(this.kind, {this.count = 0});
+  final String? name;
+  EditNotice(this.kind, {this.count = 0, this.name});
 }
 
 class EditNotices {
@@ -38,7 +42,8 @@ class EditNotices {
 
   static Stream<EditNotice> get stream => _controller.stream;
 
-  static void add(EditNoticeKind kind, {int count = 0}) => _controller.add(EditNotice(kind, count: count));
+  static void add(EditNoticeKind kind, {int count = 0, String? name}) =>
+      _controller.add(EditNotice(kind, count: count, name: name));
 }
 
 final editNoticesProvider = StreamProvider<EditNotice>((ref) => EditNotices.stream);

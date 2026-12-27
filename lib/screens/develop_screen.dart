@@ -28,6 +28,7 @@ import '../services/ai/ai_color_service.dart';
 import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
 import '../services/lens/lensfun_update_service.dart';
+import '../services/notifications/export_notification_service.dart';
 import '../services/app/preferences_file.dart';
 import '../services/app/user_error.dart';
 import '../state/providers.dart';
@@ -470,17 +471,21 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     ref.listen(editNoticesProvider, (prev, next) {
       final notice = next.value;
       if (notice == null || !mounted) return;
+      // 导出的两种：留久一点，带「查看」打开导出队列
+      final export = notice.kind == EditNoticeKind.exportFailed || notice.kind == EditNoticeKind.exportSelectionMissing;
       _snack(
-        tr(switch (notice.kind) {
-          EditNoticeKind.spotHealNoSource => 'spotHealNoSource',
-          EditNoticeKind.spotHealFailed => 'spotHealFailed',
-          EditNoticeKind.newShotHidden => 'newShotHidden',
-          EditNoticeKind.exportFailed => 'exportSomeFailed',
-        }, args: ['${notice.count}']),
-        seconds: notice.kind == EditNoticeKind.exportFailed ? 10 : 4,
-        action: notice.kind == EditNoticeKind.exportFailed
-            ? SnackBarAction(label: tr('view'), onPressed: () => showExportQueue(context))
-            : null,
+        switch (notice.kind) {
+          EditNoticeKind.spotHealNoSource => tr('spotHealNoSource'),
+          EditNoticeKind.spotHealFailed => tr('spotHealFailed'),
+          EditNoticeKind.newShotHidden => tr('newShotHidden'),
+          EditNoticeKind.exportFailed => tr('exportSomeFailed', args: ['${notice.count}']),
+          EditNoticeKind.exportSelectionMissing => ExportNotificationService.selectionMissingText(
+            notice.count,
+            notice.name,
+          ),
+        },
+        seconds: export ? 10 : 4,
+        action: export ? SnackBarAction(label: tr('view'), onPressed: () => showExportQueue(context)) : null,
       );
     });
     ref.listen(sidecarNoticesProvider, (prev, next) {

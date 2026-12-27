@@ -1,8 +1,11 @@
-// 导出这一路：开着超分时先说要多久；记住上次的格式和文件夹；有没导出的说一声，带「查看」；提示到时间自己收起
+// 导出这一路：开着超分时先说要多久；记住上次的格式和文件夹；有没导出的、选区数据缺失的说一声，带「查看」；
+// 提示到时间自己收起
 import 'dart:io';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
+import 'package:e4pix/core/models/export_config.dart';
+import 'package:e4pix/core/models/export_job.dart';
 import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/services/notifications/export_notification_service.dart';
@@ -34,6 +37,30 @@ class _Picker extends FilePickerPlatform {
     asked.add(initialDirectory);
     return folder;
   }
+}
+
+/// 队列里已经有一张导完的，选区数据缺失
+class _Done extends ExportQueueNotifier {
+  @override
+  List<ExportJob> build() => const [
+    ExportJob(
+      id: '1',
+      inputPath: 'a.jpg',
+      displayName: 'a.jpg',
+      document: null,
+      config: ExportConfig(
+        format: ExportFormat.jpeg,
+        jpegQuality: 90,
+        filenameTemplate: '{name}',
+        outputDir: 'out',
+        writeExif: false,
+      ),
+      seq: 0,
+      status: ExportJobStatus.done,
+      outputPath: 'out/a.jpg',
+      selectionMissing: true,
+    ),
+  ];
 }
 
 void main() {
@@ -91,6 +118,28 @@ void main() {
       watermark.copyWith(locale: const Locale('en', 'US')),
       null,
     ]);
+    await h.finish();
+  });
+
+  testWidgets('导出了、选区数据缺失：说是哪一张或者有几张，「查看」打开队列，那一行标着', (tester) async {
+    final h = await DevelopHarness.pump(tester, overrides: [exportQueueProvider.overrideWith(_Done.new)]);
+    Future<void> said(String text, {int count = 0, String? name}) async {
+      EditNotices.add(EditNoticeKind.exportSelectionMissing, count: count, name: name);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.widgetWithText(SnackBar, text), findsOneWidget);
+    }
+
+    await said('3 张照片的选区数据缺失', count: 3);
+    ScaffoldMessenger.of(tester.element(find.byType(SnackBar))).removeCurrentSnackBar();
+    await h.settle();
+    await said('a.jpg：选区数据缺失', count: 1, name: 'a.jpg');
+    await tester.tap(find.text('查看'));
+    await h.settle();
+    expect(find.descendant(of: find.byType(ExportQueuePanel), matching: find.text('选区数据缺失')), findsOneWidget);
+    Navigator.of(tester.element(find.byType(ExportQueuePanel))).pop();
+    await h.settle();
     await h.finish();
   });
 

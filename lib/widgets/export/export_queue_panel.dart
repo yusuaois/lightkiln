@@ -234,6 +234,9 @@ class _JobRow extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
+        // 导出了，图里少了一块
+        if (job.selectionMissing)
+          Text(tr('localComponentMissingAsset'), style: AppTypography.caption.copyWith(color: AppColors.warning)),
       ],
     );
   }

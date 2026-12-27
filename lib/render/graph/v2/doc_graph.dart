@@ -526,6 +526,22 @@ abstract final class DocGraphBuilder {
     };
   }
 
+  /// [doc] 渲染出来少了一块选区：进渲染图的局部调整（[localApplies]）里，有开着、强度不是 0 的组件选区数据缺失
+  /// （[UnknownComponent.missingAsset]，渲染时当它不在）。恢复历史画面用到的快照里的也算
+  static bool selectionDataMissing(EditDocument doc) {
+    for (final local in doc.locals) {
+      if (local.isPlaceholder || !localApplies(local, doc)) continue;
+      for (final c in local.components) {
+        if (c is UnknownComponent && c.missingAsset && c.raw['enabled'] != false && c.raw['opacity'] != 0) return true;
+      }
+      if (local.effect case HistoryRestoreEffect(:final snapshotId)) {
+        final then = doc.snapshotDocumentWithLocals(snapshotId);
+        if (then != null && selectionDataMissing(then)) return true;
+      }
+    }
+    return false;
+  }
+
   /// 快照 [id] 和比它早的、读得懂的快照的指纹（它的子文档带的就是这些）
   static List<int> _snapshotFps(EditDocument doc, NodeId id) {
     final snap = doc.snapshots[id];

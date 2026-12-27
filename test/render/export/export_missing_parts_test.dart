@@ -1,4 +1,5 @@
-// 缺了东西的不导出：存过的编辑读不出来的、用到的 LUT 找不到的，任务失败并说明，不留下一张缺了编辑的图
+// 缺了东西的不导出：存过的编辑读不出来的、用到的 LUT 找不到的，任务失败并说明，不留下一张缺了编辑的图。
+// 选区数据缺失的照常导出，完成之后说明
 
 import 'dart:async';
 import 'dart:io';
@@ -18,6 +19,7 @@ import 'package:e4pix/core/models/watermark_config.dart';
 import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
+import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/services/app/user_error.dart';
 import 'package:e4pix/services/export/sidecar_service.dart';
@@ -296,6 +298,142 @@ void main() {
       c.read(selectShotProvider)(c.read(shotsNotifierProvider.notifier).shotByPath(broken)!);
       await pumpEventQueue();
       expect((await run())['broken.jpg']!.status, ExportJobStatus.done);
+    });
+  });
+
+  group('选区数据缺失', () {
+    const snapId = NodeId('h_s');
+
+    /// 一个局部调整：一个渐变，加一个选区数据缺失的组件
+    LocalAdjustment local({
+      bool on = true,
+      double amount = 1,
+      bool part = true,
+      double opacity = 1,
+      bool neutral = false,
+      bool missing = true,
+    }) => LocalAdjustment(
+      id: const NodeId('l_s'),
+      enabled: on,
+      amount: amount,
+      components: [
+        const LinearGradientComponent(id: NodeId('c_g'), start: Vec2(0, 0), end: Vec2(24, 0)),
+        UnknownComponent(
+          RawJson({
+            'id': 'c_s',
+            'type': 'subject',
+            'op': 'add',
+            'enabled': part,
+            'opacity': opacity,
+          }, reason: missing ? UnknownComponent.missingAssetReason : 'unknown'),
+        ),
+      ],
+      effect: ParamsEffect(LocalParamValues(neutral ? const {} : const {'exposure': 1})),
+    );
+    EditDocument doc(LocalAdjustment l) => EditDocument(source: _grid, locals: [l]);
+
+    /// 快照里有那个局部调整，文档用「恢复历史画面」引用它（[used]）或者没有引用
+    EditDocument inSnapshot({required bool used}) => EditDocument(
+      source: _grid,
+      locals: [
+        if (used)
+          const LocalAdjustment(
+            id: NodeId('l_h'),
+            components: [LinearGradientComponent(id: NodeId('c_h'), start: Vec2(0, 0), end: Vec2(24, 0))],
+            effect: HistoryRestoreEffect(snapId),
+          ),
+      ],
+      snapshots: {snapId: HistorySnapshot(label: 's', at: DateTime.utc(2026), fromRevision: 1, locals: [local()])},
+    );
+
+    test('只算真会起作用的：局部调整开着、数量不是 0、有效果，组件开着、强度不是 0；用到的快照里的也算', () {
+      expect(DocGraphBuilder.selectionDataMissing(const EditDocument(source: _grid)), isFalse);
+      expect(DocGraphBuilder.selectionDataMissing(doc(local())), isTrue);
+      expect(DocGraphBuilder.selectionDataMissing(doc(local(on: false))), isFalse);
+      expect(DocGraphBuilder.selectionDataMissing(doc(local(amount: 0))), isFalse);
+      expect(DocGraphBuilder.selectionDataMissing(doc(local(neutral: true))), isFalse);
+      expect(DocGraphBuilder.selectionDataMissing(doc(local(part: false))), isFalse);
+      expect(DocGraphBuilder.selectionDataMissing(doc(local(opacity: 0))), isFalse);
+      expect(DocGraphBuilder.selectionDataMissing(doc(local(missing: false))), isFalse, reason: '别的读不懂的组件不是这一种');
+      expect(DocGraphBuilder.selectionDataMissing(inSnapshot(used: true)), isTrue);
+      expect(DocGraphBuilder.selectionDataMissing(inSnapshot(used: false)), isFalse);
+    });
+
+    group('导出', () {
+      late ProviderContainer c;
+      late List<(String, String)> shown;
+      late List<(EditNoticeKind, int, String?)> notices;
+
+      setUp(() async {
+        SharedPreferences.setMockInitialValues({});
+        shown = [];
+        notices = [];
+        ExportNotificationService.debugShow = (title, body) => shown.add((title, body));
+        final heard = EditNotices.stream.listen((n) => notices.add((n.kind, n.count, n.name)));
+        c = ProviderContainer(overrides: [shaderRegistryProvider.overrideWith((ref) async => shaders)]);
+        await c.read(shaderRegistryProvider.future);
+        addTearDown(() async {
+          await heard.cancel();
+          c.dispose();
+          ExportNotificationService.debugShow = null;
+        });
+      });
+
+      var batch = 0;
+      Future<Map<String, ExportJob>> run(Map<String, EditDocument?> docs) async {
+        final config = ExportConfig(
+          format: ExportFormat.jpeg,
+          jpegQuality: 90,
+          filenameTemplate: '{name}',
+          outputDir: out.path,
+          writeExif: false,
+        );
+        batch++;
+        c.read(exportQueueProvider.notifier).enqueue([
+          for (final (i, e) in docs.entries.indexed)
+            ExportJob(
+              id: '$batch-$i',
+              inputPath: photo(e.key),
+              displayName: e.key,
+              document: e.value,
+              config: config,
+              seq: i,
+            ),
+        ]);
+        while (c.read(exportQueueProvider).any((j) => !j.isFinished)) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        return {for (final j in c.read(exportQueueProvider)) j.displayName: j};
+      }
+
+      test('一张：照常导出，完成之后另说一条，带文件名', () async {
+        final jobs = await run({'a.jpg': doc(local())});
+        expect(jobs['a.jpg']!.status, ExportJobStatus.done);
+        expect(jobs['a.jpg']!.selectionMissing, isTrue);
+        expect(written(), ['a.jpg']);
+        expect(shown, [('导出完成', 'a.jpg'), ('部分选区未导出', 'a.jpg：选区数据缺失')]);
+        expect(notices, [(EditNoticeKind.exportSelectionMissing, 1, 'a.jpg')]);
+      });
+
+      test('一批：说有几张，队列里标着是哪几张；不起作用的、没有缺的不算', () async {
+        final jobs = await run({
+          'a.jpg': doc(local()),
+          'b.jpg': null,
+          'c.jpg': inSnapshot(used: true),
+          'd.jpg': doc(local(on: false)),
+        });
+        expect(jobs.values.map((j) => j.status), everyElement(ExportJobStatus.done));
+        expect({for (final j in jobs.values) if (j.selectionMissing) j.displayName}, {'a.jpg', 'c.jpg'});
+        expect(written(), ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg']);
+        expect(shown, [('批量导出完成', '已导出 4 张'), ('部分选区未导出', '2 张照片的选区数据缺失')]);
+        expect(notices, [(EditNoticeKind.exportSelectionMissing, 2, null)]);
+      });
+
+      test('没有缺的：不多说', () async {
+        await run({'a.jpg': doc(local(missing: false)), 'b.jpg': null});
+        expect(shown, [('批量导出完成', '已导出 2 张')]);
+        expect(notices, isEmpty);
+      });
     });
   });
 

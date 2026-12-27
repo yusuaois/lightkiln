@@ -6,6 +6,7 @@ import '../../core/models/export_errors.dart';
 import '../../core/models/export_job.dart';
 import '../../persistence/codec_v2/sidecar_v2_io.dart';
 import '../../render/export/exporter.dart';
+import '../../render/graph/v2/doc_graph.dart';
 import '../../services/app/app_settings.dart';
 import '../../services/app/user_error.dart';
 import '../../services/image/source_probe.dart';
@@ -84,6 +85,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     String? stage,
     String? error,
     String? outputPath,
+    bool? selectionMissing,
   }) {
     state = [
       for (final j in state)
@@ -94,6 +96,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
             stage: stage,
             error: error,
             outputPath: outputPath,
+            selectionMissing: selectionMissing,
           )
         else
           j,
@@ -131,7 +134,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
     }
   }
 
-  /// [job] 跑完了。它那一批都结束了，就说一次成功的、说一次没导出的；取消的不算
+  /// [job] 跑完了。它那一批都结束了，就说一次成功的、说一次没导出的、说一次导出了但选区数据缺失的；取消的不算
   void _jobEnded(ExportJob job) {
     final batch = _ended[job.config] ??= [];
     if (_find(job.id) case final ended?) batch.add(ended);
@@ -141,8 +144,19 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         if (j.status == status) j.displayName,
     ];
     final failed = names(ExportJobStatus.failed);
-    ExportNotificationService.instance.notifyBatch(done: names(ExportJobStatus.done), failed: failed);
+    final lost = [
+      for (final j in batch)
+        if (j.selectionMissing) j.displayName,
+    ];
+    ExportNotificationService.instance.notifyBatch(
+      done: names(ExportJobStatus.done),
+      failed: failed,
+      selectionMissing: lost,
+    );
     if (failed.isNotEmpty) EditNotices.add(EditNoticeKind.exportFailed, count: failed.length);
+    if (lost.isNotEmpty) {
+      EditNotices.add(EditNoticeKind.exportSelectionMissing, count: lost.length, name: lost.length == 1 ? lost.single : null);
+    }
   }
 
   /// 应用没有读到的编辑，自己读一次：可能盘接回来了。只管这一次导出，照片的状态不变
@@ -191,6 +205,7 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
         status: ExportJobStatus.done,
         progress: 1.0,
         outputPath: file.path,
+        selectionMissing: document != null && DocGraphBuilder.selectionDataMissing(document),
       );
     } on ExportCancelledException {
       _patch(job.id, status: ExportJobStatus.cancelled);

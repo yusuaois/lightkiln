@@ -51,8 +51,17 @@ class ExportNotificationService {
     _initialized = true;
   }
 
-  /// 一批导完（文件名）：成功的一条，没导出的另一条
-  Future<void> notifyBatch({required List<String> done, required List<String> failed}) async {
+  /// 导出了、选区数据缺失的照片：一张时带文件名（[name]），几张时说张数
+  static String selectionMissingText(int count, String? name) => count == 1 && name != null
+      ? tr('exportSelectionMissingOne', args: [name])
+      : tr('exportSelectionMissingMany', args: ['$count']);
+
+  /// 一批导完（文件名）：成功的一条，没导出的另一条，导出了但选区数据缺失的（[selectionMissing]，在 [done] 里）再一条
+  Future<void> notifyBatch({
+    required List<String> done,
+    required List<String> failed,
+    List<String> selectionMissing = const [],
+  }) async {
     if (done.isNotEmpty) {
       final one = done.length == 1;
       await _show(
@@ -64,6 +73,12 @@ class ExportNotificationService {
       await _show(
         tr('exportNotifyFailedTitle'),
         failed.length == 1 ? failed.single : tr('exportSomeFailed', args: ['${failed.length}']),
+      );
+    }
+    if (selectionMissing.isNotEmpty) {
+      await _show(
+        tr('exportSelectionMissingTitle'),
+        selectionMissingText(selectionMissing.length, selectionMissing.firstOrNull),
       );
     }
   }
