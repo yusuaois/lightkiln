@@ -254,7 +254,8 @@ class _ComponentRow extends ConsumerWidget {
                 value: c.op,
                 isDense: true,
                 underline: const SizedBox.shrink(),
-                style: AppTypography.caption,
+                // 下拉框不接着用外面的字体，要自己带上
+                style: DefaultTextStyle.of(context).style.merge(AppTypography.caption),
                 onChanged: readOnly
                     ? null
                     : (op) {
