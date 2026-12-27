@@ -88,9 +88,11 @@ class _VerticalAdjustmentPanelState
 
   Widget _buildTabBar() {
     final primary = Theme.of(context).colorScheme.primary;
-    // 图标和横向布局的工具栏是同一套；tab 48 高
+    // 图标和横向布局的工具栏是同一套；tab 48 高，系统字号放大时跟着字长高
+    final fontSize = AppTypography.caption.fontSize!;
+    final height = AppSpacing.hitTouch + math.max(0.0, MediaQuery.textScalerOf(context).scale(fontSize) - fontSize);
     Tab tab(DevelopTool t, String text) => Tab(
-      height: AppSpacing.hitTouch,
+      height: height,
       iconMargin: const EdgeInsets.only(bottom: 2),
       icon: Icon(developToolIcon(t), size: 18),
       text: text,

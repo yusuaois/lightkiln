@@ -260,7 +260,9 @@ class SectionTextAction extends StatelessWidget {
 class SwitchTile extends StatelessWidget {
   final String label;
   final bool value;
-  final ValueChanged<bool> onChanged;
+
+  /// 不给就是禁用的
+  final ValueChanged<bool>? onChanged;
   final EdgeInsetsGeometry padding;
 
   const SwitchTile({
@@ -276,7 +278,7 @@ class SwitchTile extends StatelessWidget {
     Key? key,
     required String label,
     required bool value,
-    required ValueChanged<bool> onChanged,
+    required ValueChanged<bool>? onChanged,
   }) {
     return SwitchTile(
       key: key,
@@ -304,11 +306,12 @@ class SwitchTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final onChanged = this.onChanged;
     // 行高和原来一样（开关 40）；点这一行的任何地方都切换
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
-        onTap: () => onChanged(!value),
+        onTap: onChanged == null ? null : () => onChanged(!value),
         child: Padding(
           padding: padding,
           child: Row(
@@ -321,6 +324,22 @@ class SwitchTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 面板里标签、数值的格宽：[width] 是系统字号 1 倍时的，跟着系统字号放大
+double textCellWidth(BuildContext context, double width) => width * MediaQuery.textScalerOf(context).scale(12) / 12;
+
+/// 分段按钮里的字：一段放不下时缩小，不换行、不截断
+class SegmentLabel extends StatelessWidget {
+  final String text;
+  final TextStyle style;
+  const SegmentLabel(this.text, {super.key, this.style = AppTypography.caption});
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    child: Text(text, maxLines: 1, softWrap: false, style: style),
+  );
 }
 
 /// 首帧延迟构建：首帧渲染空占位，下一帧真正构建，减少 TabBarView 或列表初始开销

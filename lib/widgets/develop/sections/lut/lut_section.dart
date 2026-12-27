@@ -361,7 +361,6 @@ class _LutSlotState extends ConsumerState<_LutSlot> {
             child: Text(
               tr('lutMissing', args: [widget.lutName!]),
               style: AppTypography.caption.copyWith(color: AppColors.warning),
-              maxLines: 2,
             ),
           ),
         ],

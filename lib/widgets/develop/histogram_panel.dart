@@ -239,11 +239,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
                   HistogramMode.luma => 'LUMA',
                   HistogramMode.color => 'COLOR',
                 },
-                style: AppTypography.labelSmall.copyWith(
-                  fontFamily: 'monospace',
-                  letterSpacing: 1,
-                  color: AppColors.disabledText,
-                ),
+                style: AppTypography.caption.copyWith(letterSpacing: 1, color: AppColors.text3),
               ),
             ),
           ],

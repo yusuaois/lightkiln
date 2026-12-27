@@ -79,11 +79,10 @@ class LocalMaskControls extends ConsumerWidget {
           formatter: (v) => (v * 100).round().toString(),
           onChanged: readOnly ? null : (v) => update((l) => l.copyWith(amount: v)),
         ),
-        _switchRow(
-          context,
-          tr('invert'),
-          local.invert,
-          readOnly ? null : (v) => apply((l) => l.copyWith(invert: v)),
+        SwitchTile.tile(
+          label: tr('invert'),
+          value: local.invert,
+          onChanged: readOnly ? null : (v) => apply((l) => l.copyWith(invert: v)),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 8, 2),
@@ -114,24 +113,6 @@ class LocalMaskControls extends ConsumerWidget {
     );
   }
 }
-
-Widget _switchRow(BuildContext context, String label, bool value, ValueChanged<bool>? onChanged) =>
-    Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          SizedBox(
-            width: textCellWidth(context, 64),
-            child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2)),
-          ),
-          Switch(
-            value: value,
-            onChanged: onChanged,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ),
-        ],
-      ),
-    );
 
 class _AddComponentMenu extends ConsumerWidget {
   final LocalAdjustment local;
@@ -337,11 +318,10 @@ class _ComponentControls extends ConsumerWidget {
                 (x) => (x as RadialGradientComponent).copyWith(feather: v),
               ),
             ),
-            _switchRow(
-              context,
-              tr('invert'),
-              c.inverted,
-              (v) => edit(
+            SwitchTile.tile(
+              label: tr('invert'),
+              value: c.inverted,
+              onChanged: (v) => edit(
                 (x) => (x as RadialGradientComponent).copyWith(inverted: v),
               ),
             ),
@@ -557,17 +537,17 @@ class BrushControls extends ConsumerWidget {
             segments: [
               ButtonSegment(
                 value: BrushMode.paint,
-                label: Text(tr('brush'), style: AppTypography.caption),
+                label: SegmentLabel(tr('brush')),
                 icon: const Icon(Icons.brush_outlined, size: 14),
               ),
               ButtonSegment(
                 value: BrushMode.wand,
-                label: Text(tr('localBrushIntellgentArea'), style: AppTypography.caption),
+                label: SegmentLabel(tr('localBrushIntellgentArea')),
                 icon: const Icon(Icons.auto_fix_normal_outlined, size: 14),
               ),
               ButtonSegment(
                 value: BrushMode.subject,
-                label: Text(tr('localBrushSubject'), style: AppTypography.caption),
+                label: SegmentLabel(tr('localBrushSubject')),
                 icon: const Icon(Icons.center_focus_strong_outlined, size: 14),
               ),
             ],
@@ -619,11 +599,10 @@ class BrushControls extends ConsumerWidget {
         formatter: (v) => (v * 100).round().toString(),
         onChanged: (v) => ref.read(brushSettingsProvider.notifier).setWandTolerance(v),
       ),
-      _switchRow(
-        context,
-        tr('localBrushInverse'),
-        brush.wandInvert,
-        (v) => ref.read(brushSettingsProvider.notifier).setWandInvert(v),
+      SwitchTile.tile(
+        label: tr('localBrushInverse'),
+        value: brush.wandInvert,
+        onChanged: (v) => ref.read(brushSettingsProvider.notifier).setWandInvert(v),
       ),
     ],
   );
@@ -644,8 +623,8 @@ class BrushControls extends ConsumerWidget {
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
         child: SegmentedButton<bool>(
           segments: [
-            ButtonSegment(value: false, label: Text(tr('localBrushSubjectExcludeAdd'), style: AppTypography.caption), icon: const Icon(Icons.add, size: 14)),
-            ButtonSegment(value: true, label: Text(tr('localBrushSubjectExcludeSubtract'), style: AppTypography.caption), icon: const Icon(Icons.remove, size: 14)),
+            ButtonSegment(value: false, label: SegmentLabel(tr('localBrushSubjectExcludeAdd')), icon: const Icon(Icons.add, size: 14)),
+            ButtonSegment(value: true, label: SegmentLabel(tr('localBrushSubjectExcludeSubtract')), icon: const Icon(Icons.remove, size: 14)),
           ],
           selected: {brush.samNegative},
           showSelectedIcon: false,
@@ -653,11 +632,10 @@ class BrushControls extends ConsumerWidget {
           onSelectionChanged: (s) => ref.read(brushSettingsProvider.notifier).setSamNegative(s.first),
         ),
       ),
-      _switchRow(
-        context,
-        tr('localBrushInverse'),
-        brush.wandInvert,
-        (v) => ref.read(brushSettingsProvider.notifier).setWandInvert(v),
+      SwitchTile.tile(
+        label: tr('localBrushInverse'),
+        value: brush.wandInvert,
+        onChanged: (v) => ref.read(brushSettingsProvider.notifier).setWandInvert(v),
       ),
     ],
   );
@@ -736,8 +714,8 @@ class BrushStrokeSettings extends ConsumerWidget {
                 Expanded(
                   child: SegmentedButton<bool>(
                     segments: [
-                      ButtonSegment(value: false, label: Text(tr('localBrushModePaint'), style: AppTypography.caption), icon: const Icon(Icons.add, size: 14)),
-                      ButtonSegment(value: true, label: Text(tr('localBrushModeErase'), style: AppTypography.caption), icon: const Icon(Icons.remove, size: 14)),
+                      ButtonSegment(value: false, label: SegmentLabel(tr('localBrushModePaint')), icon: const Icon(Icons.add, size: 14)),
+                      ButtonSegment(value: true, label: SegmentLabel(tr('localBrushModeErase')), icon: const Icon(Icons.remove, size: 14)),
                     ],
                     selected: {brush.erase},
                     showSelectedIcon: false,
@@ -789,28 +767,13 @@ class BrushStrokeSettings extends ConsumerWidget {
         ),
         const PressureControls(),
         if (showAutoMask) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: textCellWidth(context, 64),
-                  child: Text(tr('localBrushAutoMask'), style: AppTypography.label.copyWith(color: AppColors.text2)),
-                ),
-                Switch(
-                  value: brush.autoMask,
-                  onChanged: n.setAutoMask,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    tr('localBrushAutoMaskPending'),
-                    style: AppTypography.caption.copyWith(color: AppColors.text2),
-                    maxLines: 2,
-                  ),
-                ),
-              ],
+          SwitchTile.tile(label: tr('localBrushAutoMask'), value: brush.autoMask, onChanged: n.setAutoMask),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
+            child: Text(
+              tr('localBrushAutoMaskPending'),
+              style: AppTypography.caption.copyWith(color: AppColors.text3),
             ),
           ),
           if (brush.autoMask) ...[
@@ -916,9 +879,9 @@ Widget _lumPresetButtons(
   LumPreset? preset,
 ) => SegmentedButton<LumPreset>(
   segments: [
-    ButtonSegment(value: LumPreset.shadows, label: Text(tr('dodgeBurnShadows'), style: AppTypography.caption)),
-    ButtonSegment(value: LumPreset.midtones, label: Text(tr('dodgeBurnMidtones'), style: AppTypography.caption)),
-    ButtonSegment(value: LumPreset.highlights, label: Text(tr('dodgeBurnHighlights'), style: AppTypography.caption)),
+    ButtonSegment(value: LumPreset.shadows, label: SegmentLabel(tr('dodgeBurnShadows'))),
+    ButtonSegment(value: LumPreset.midtones, label: SegmentLabel(tr('dodgeBurnMidtones'))),
+    ButtonSegment(value: LumPreset.highlights, label: SegmentLabel(tr('dodgeBurnHighlights'))),
   ],
   selected: {?preset},
   emptySelectionAllowed: true,

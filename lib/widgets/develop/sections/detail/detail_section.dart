@@ -220,13 +220,15 @@ class _DetailSectionState extends State<DetailSection> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
             child: Row(
               children: [
-                Text(
-                  tr('grainAdvanced'),
-                  style: AppTypography.caption.copyWith(
-                    color: _grainAdvanced
-                        ? AppColors.text2
-                        : AppColors.text3,
-                    fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Text(
+                    tr('grainAdvanced'),
+                    style: AppTypography.caption.copyWith(
+                      color: _grainAdvanced
+                          ? AppColors.text2
+                          : AppColors.text3,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 6),

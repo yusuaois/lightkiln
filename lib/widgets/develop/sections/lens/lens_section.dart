@@ -293,7 +293,7 @@ class _LensSectionState extends ConsumerState<LensSection> {
         // 四角不能由滑块表示（旧版本的「按轴缩放」等）：照原样渲染，滑块显示 0
         if (persp.isCustom)
           Padding(
-            padding: const EdgeInsets.only(bottom: 4),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
             child: Text(
               tr('perspectiveCustom'),
               style: AppTypography.caption.copyWith(

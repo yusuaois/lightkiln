@@ -121,8 +121,9 @@ class _SrSectionState extends ConsumerState<SrSection> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       child: Row(
         children: [
-          Text(tr('superResScale'), style: AppTypography.label),
-          const Spacer(),
+          Expanded(
+            child: Text(tr('superResScale'), style: AppTypography.label.copyWith(color: AppColors.text2)),
+          ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
@@ -169,9 +170,11 @@ class _SrSectionState extends ConsumerState<SrSection> {
         children: [
           Icon(icon, size: 16, color: iconColor),
           const SizedBox(width: 8),
-          Text(
-            label,
-            style: AppTypography.caption.copyWith(color: labelColor),
+          Expanded(
+            child: Text(
+              label,
+              style: AppTypography.caption.copyWith(color: labelColor),
+            ),
           ),
         ],
       ),

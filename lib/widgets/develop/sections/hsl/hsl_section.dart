@@ -4,6 +4,7 @@ import '../../../../core/theme/app_colors.dart';
 
 import '../../../../core/models/hsl_bands.dart';
 import '../../../../core/theme/app_typography.dart';
+import '../../../../core/theme/neutral_slider.dart';
 import '../../../../utils/signed_text.dart';
 import '../../tracked_slider.dart';
 import '../shared.dart';
@@ -73,14 +74,11 @@ class _HslSectionState extends State<HslSection> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: SegmentedButton<int>(
-              style: SegmentedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                textStyle: AppTypography.label,
-              ),
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
               segments: [
-                ButtonSegment(value: 0, label: Text(tr("hue"))),
-                ButtonSegment(value: 1, label: Text(tr("sat"))),
-                ButtonSegment(value: 2, label: Text(tr("lum"))),
+                ButtonSegment(value: 0, label: SegmentLabel(tr("hue"))),
+                ButtonSegment(value: 1, label: SegmentLabel(tr("sat"))),
+                ButtonSegment(value: 2, label: SegmentLabel(tr("lum"))),
               ],
               selected: {_mode},
               onSelectionChanged: (s) => setState(() => _mode = s.first),
@@ -131,12 +129,12 @@ class _BandRow extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           SizedBox(
-            width: 56,
-            child: Text(label, style: AppTypography.label),
+            width: textCellWidth(context, 56),
+            child: Text(label, style: AppTypography.label.copyWith(color: AppColors.text2)),
           ),
           Expanded(
             child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(trackHeight: 2.5),
+              data: SliderTheme.of(context).copyWith(trackShape: const NeutralTrackShape(neutral: 0.5)),
               child: TrackedSlider(
                 value: value.clamp(-100.0, 100.0),
                 min: -100,
@@ -148,16 +146,11 @@ class _BandRow extends StatelessWidget {
           GestureDetector(
             onDoubleTap: () => onChanged(0),
             child: SizedBox(
-              width: 36,
+              width: textCellWidth(context, 36),
               child: Text(
                 signedText(value, 0, plus: true),
                 textAlign: TextAlign.right,
-                style: AppTypography.caption.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  color: isNeutral
-                      ? AppColors.text3
-                      : AppColors.text,
-                ),
+                style: AppTypography.value.copyWith(color: isNeutral ? AppColors.text3 : AppColors.text),
               ),
             ),
           ),
