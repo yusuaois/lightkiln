@@ -87,8 +87,12 @@ class ExportNotificationService {
 
   Future<void> _show(String title, String body) async {
     if (debugShow case final show?) return show(title, body);
-    await init();
-    await _plugin.show(id: ++_idCounter, title: title, body: body, notificationDetails: _buildNotificationDetails());
+    try {
+      await init();
+      await _plugin.show(id: ++_idCounter, title: title, body: body, notificationDetails: _buildNotificationDetails());
+    } catch (e) {
+      debugPrint('[Notification] $e'); // Such as a Linux desktop without a notification service
+    }
   }
 
   NotificationDetails _buildNotificationDetails() => const NotificationDetails(
