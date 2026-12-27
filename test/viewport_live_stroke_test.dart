@@ -1020,15 +1020,22 @@ void main() {
     int effectPoints(ViewportHarness h) => h.notifier.debugLiveShownPoints;
     int maskPoints(ViewportHarness h) => h.notifier.debugLiveMaskShownPoints;
 
-    /// 落笔，出过真实结果（前 3 个点），之后的块都挡着
-    Future<({ViewportHarness h, BrushStrokePlacement p, double zoom})> open({bool fit = false, bool mask = false}) async {
+    /// 落笔，出过真实结果（前 3 个点），之后的块都挡着。[mask]：带蒙版提示的会话；[shown]：「显示蒙版」开着（关着时
+    /// 提示那一张要重画一次，整块的覆盖率又进了缓存：再清一次，落笔时另开会话）
+    Future<({ViewportHarness h, BrushStrokePlacement p, double zoom})> open({
+      bool fit = false,
+      bool mask = false,
+      bool? shown,
+      EditDocument? document,
+    }) async {
       final h = await harness();
-      on = doc;
-      h.setDoc(doc);
-      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      on = document ?? doc;
+      await h.container.read(activeFilePathProvider.notifier).set('a.jpg');
+      h.setDoc(on);
+      final zoom = fit ? 1.0 : zoomFor(h, on, 0);
       h.view(zoom);
       await h.quiet(what: '打开');
-      if (mask) h.notifier.showMask(_local);
+      if (shown ?? mask) h.notifier.showMask(_local);
       final intent = LiveBrushIntent(
         placeInto(_local, _comp),
         mask: mask ? const LiveMaskTarget(_local) : null,
@@ -1040,16 +1047,20 @@ void main() {
       h.notifier.liveArm(null);
       h.notifier.liveArm(intent);
       await h.quiet(what: '再备');
-      return (h: h, p: h.notifier.liveStart(intent), zoom: zoom);
+      if (!mask || (shown ?? mask)) return (h: h, p: h.notifier.liveStart(intent), zoom: zoom);
+      h.container.read(renderCacheProvider).clear();
+      final p = intent.placement;
+      final reopen = BrushStrokePlacement(local: p.local, apply: p.apply, labelKeys: p.labelKeys, key: 'reopen');
+      return (h: h, p: h.notifier.liveStart(LiveBrushIntent(reopen, mask: intent.mask)), zoom: zoom);
     }
 
-    Future<void> firstReal(ViewportHarness h, Stroke s) async {
+    Future<void> firstReal(ViewportHarness h, Stroke s, {bool neutral = false}) async {
       feedTo(h, s, 3);
       await h.liveFrame();
       // 落笔时这一块还没有备好：先是笔迹，备好之后才换成真实结果。主机上备料在一帧之内做完，真机上要隔几帧
       final mask = h.notifier.debugLiveMaskSession;
       await pumpUntil(
-        () => h.notifier.debugLiveSettled && effectPoints(h) == 3 && (mask == null || maskPoints(h) == 3),
+        () => h.notifier.debugLiveSettled && (neutral || effectPoints(h) == 3) && (mask == null || maskPoints(h) == 3),
         '第一次真实结果',
       );
       expect(h.state.liveTraces, isEmpty);
@@ -1314,6 +1325,80 @@ void main() {
         await h.expectShowsCurrent(how);
       });
     }
+
+    for (final shown in [false, true]) {
+      test('提示后面接着笔迹时松手（效果是中性的，「显示蒙版」${shown ? '开着：笔迹留到换上' : '关着：提示和笔迹一起收'}）', () async {
+        final neutral = ParamsEffect(LocalParamValues(const {}));
+        final o = await open(
+          mask: true,
+          shown: shown,
+          document: doc.updateLocal(_local, (l) => l.copyWith(effect: neutral)),
+        );
+        final h = o.h, s = across(o.zoom);
+        await firstReal(h, s, neutral: true);
+        final at = await walkOut(h, s, () => h.notifier.debugLiveWaiting.mask, (_) {});
+        final red = maskPoints(h);
+        joined(h, red, at, waits: true);
+        final after = <({List<LiveTrace> traces, NodeId? mask})>[];
+        final sub = h.container.listen(
+          viewportRenderProvider,
+          (_, st) => after.add((traces: st.liveTraces, mask: st.maskLocal)),
+        );
+        addTearDown(sub.close);
+        final fin = strokeCommitted(strokePrefix(s, at));
+        h.notifier.liveCommit(fin);
+        h.setDoc(o.p.apply(on, fin));
+        await pumpFrame();
+        expect(after, isNotEmpty);
+        if (shown) {
+          joined(h, red, at, waits: true, where: '松手之后、换上之前');
+        } else {
+          expect([for (final a in after) (a.traces.length, a.mask)], everyElement((0, null)));
+        }
+        openGates();
+        await h.quiet(what: '提交');
+        if (!shown) expect([for (final a in after) (a.traces.length, a.mask)], everyElement((0, null)));
+        expect(h.state.liveTraces, isEmpty);
+        await h.expectShowsCurrent('提交之后');
+      });
+    }
+
+    test('效果的更新还没回来时松手：这一帧不再更新提示的会话，两个都照常晋升', () async {
+      final o = await open(mask: true);
+      final h = o.h, s = across(o.zoom);
+      await firstReal(h, s);
+      gates.remove(h.notifier.debugLiveSession!)!.complete();
+      final mask = h.notifier.debugLiveMaskSession!;
+      final at = await walkOut(h, s, () => h.notifier.debugLiveWaiting.mask, (_) {});
+      final hold = Completer<void>();
+      var held = 0;
+      LiveSession.debugBeforeRender = () {
+        held++;
+        return hold.future;
+      };
+      addTearDown(() => LiveSession.debugBeforeRender = null);
+      final n = math.min(at + 2, 60);
+      feedTo(h, s, n);
+      await pumpUntil(() => held == 1, '停在效果的更新里');
+      release(mask);
+      for (var i = 0; i < 5; i++) {
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      final updates = h.notifier.debugLiveWork['mask']![0];
+      final fin = strokeCommitted(strokePrefix(s, n));
+      h.notifier.liveCommit(fin);
+      final committed = o.p.apply(on, fin);
+      h.setDoc(committed);
+      LiveSession.debugBeforeRender = null;
+      hold.complete();
+      openGates();
+      await h.quiet(what: '提交');
+      expect(h.notifier.debugLiveWork['mask']![0], updates);
+      expect(h.state.liveTraces, isEmpty);
+      await h.expectShowsCurrent('提交之后');
+      await h.expectMaskShows(committed, _local, '提交之后的提示');
+    });
 
     test('整块的在手上的一笔：结果晚到几帧也不出笔迹', () async {
       final h = await harness();

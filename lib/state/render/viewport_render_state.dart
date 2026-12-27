@@ -2422,8 +2422,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   //
   // overlay 把「画笔工具现在指着哪里」报上来（[liveArm]），这里趁空闲把会话备好（`DocRenderExecutor.beginLive`：
   // 渲染图、键、各个目标的检查点、已提交的覆盖率）；落笔（[liveStart]）时备好的还对得上就直接用，否则现在备。
-  // 涂抹中 overlay 每来一个点报一次（[liveUpdate]），这里**每帧只算一次**——在那一帧开始的时候（transient 回调），
-  // 用到那一刻为止的全部点：会话的 pass 不等提交，结果当场写进状态，这一帧构建时就带着它；栅格线程把这些 pass
+  // 涂抹中 overlay 每来一个点报一次（[liveUpdate]），这里**每帧只算一次**——在那一帧开始的时候（transient 回调；备好的
+  // 一笔的第一个点当场就算），用到那一刻为止的全部点：会话的 pass 不等提交，结果当场写进状态，这一帧构建时就带着它；栅格线程把这些 pass
   // 排在这一帧前面做完。松手（[liveCommit]）时会话把最后的图按提交后的文档的键放进缓存（晋升），这里把它们换进
   // 画面：tile 连同键换进 `state.tiles`；基层、蒙版提示的那一张留着显示（[_keptBase] / [_keptMask]），到正常的
   // 渲染把它们换掉。之后提交后的文档的那一批全部命中，画面不动。
@@ -2456,7 +2456,8 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
   /// overlay 交上来的这一笔在显示坐标里的样子（[liveUpdate]），画笔迹用
   LiveTrace? _liveDisplay;
 
-  /// 这一笔已经换成了真实结果：之后不再显示笔迹（会话重开时清掉，[_restartLive]）
+  /// 这一笔已经换成了真实结果：之后不再显示整笔的笔迹，只有接在结果后面的那一段（[_tailSlot]）。会话重开时清掉
+  /// （[_restartLive]）
   bool _strokeReal = false;
 
   /// [_liveFrame] 上一次判定这一笔的真实结果还出不来（显示了笔迹）：之后每帧由 [_queueTrace] 更新笔迹，直到换成真实结果
@@ -2881,15 +2882,19 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
     if (_disposed || _strokeIntent == null) return;
     // 结果后面接着笔迹的一笔（结果不逐帧，或者在等下一块）：松手那一刻要留在画面上的那一段笔迹（结果之后新加的；还没有
     // 结果时是整笔）
-    final lag = _lagging || _tailSlot != null;
-    final lagShown = lag ? _traceNow() : null;
-    final lagWhole = lag ? _liveDisplay : null;
+    final tail = _tailSlot;
+    final lag = _lagging || tail != null;
     final tempMask = _maskShown != _maskWant;
+    // 接在临时显示的蒙版提示后面的笔迹跟着提示一起收，不留到晋升
+    final dropTail = tempMask && (tail?.isMask ?? false);
+    final lagShown = lag && !dropTail ? _traceNow() : null;
+    final lagWhole = lag ? _liveDisplay : null;
     _strokeIntent = null;
     _liveStroke = null;
     _lastLiveStroke = null;
     _liveRetarget.cancel();
     // 涂抹期间临时显示的蒙版提示（关着、效果是中性）：松手就按开关收起
+    if (dropTail) _liveTrace = null;
     if (tempMask) _set();
     final g = _liveGroup;
     // 这样的一笔：会话备好了（或者已经在出结果）就照常晋升——会话在 `commit` 里把整笔算最后一次，这期间画面上
@@ -3220,7 +3225,9 @@ class ViewportRenderNotifier extends Notifier<ViewportRenderState> {
       for (final slot in slots) {
         // 还在开：等它（笔迹已经在画面上了）
         final s = slot.ready ?? await slot.session;
-        if (s == null || g.cancelled || _disposed) continue;
+        // 上面、上一个会话的 `update` 都会等：其间松了手、换了会话的，这一帧不再碰它们（`commit` 自己把整笔算最后一次）
+        if (g.cancelled || _disposed || !identical(_liveGroup, g)) return;
+        if (s == null) continue;
         if (slot.isMask && maskEveryOtherFrame && s.realShown && slot.waiting == null) {
           final skip = _skipsMask(g);
           _skipMaskNext = !skip;
