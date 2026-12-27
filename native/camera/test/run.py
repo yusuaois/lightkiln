@@ -1,0 +1,314 @@
+"""用假相机走一遍：python3 test/run.py <e4pix_camera> [名字里有这几个字的才跑]
+
+Linux 上也能跑给 Windows 编的 e4pix_camera_fake.exe，要装 wine。"""
+
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+EXE = [os.path.abspath(sys.argv[1])]
+if EXE[0].endswith(".exe") and os.name != "nt":
+    EXE.insert(0, "wine")
+BRANDS = {
+    "panasonic": "usb:04da,2382",
+    "canon": "usb:04a9,32f8",
+    "nikon": "usb:04b0,044c",
+    "sony": "usb:054c,0da7",
+    "fuji": "usb:04cb,02dc",
+}
+SHUTTER = {"panasonic": "9404", "canon": "9128 2", "nikon": "9207", "sony": "9207 d2c2 <02", "fuji": "1016 d208 <0403"}
+# 只在相机内存里的照片，存好了发这条放掉
+RELEASE = {"canon": "9117", "nikon": "90c3", "fuji": "100b"}
+# 删照片、写卡、格式化、重置、关机、改时间
+NEVER = ["100b", "100c", "100d", "100f", "1010", "1012", "1013", "1017", "1019", "101a", "9406", "940d", "9606", "9607", "1016 5011"]
+
+
+class Camera:
+    def __init__(self, brand, files="JPG,RAW", port=None, before=lambda folder: None, **settings):
+        self.brand = brand
+        self.in_memory = settings.get("memory", brand == "fuji")
+        self.dir = pathlib.Path(tempfile.mkdtemp(prefix="fake_camera_"))
+        self.inbox = self.dir / "inbox"
+        self.inbox.mkdir()
+        before(self.inbox)
+        env = {**os.environ, "FAKE_DIR": str(self.dir), "FAKE_BRAND": brand, "FAKE_FILES": files}
+        env.update({f"FAKE_{key.upper()}": str(value) for key, value in settings.items()})
+        self.output = open(self.dir / "output", "w")
+        self.process = subprocess.Popen(
+            [*EXE, "--port", port or BRANDS[brand], "--capture-tethered", "--filename", "%f.%C", "--debug-logfile", self.dir / "log"],
+            cwd=self.inbox, env=env, stdin=subprocess.PIPE, stdout=self.output, stderr=subprocess.STDOUT, text=True)
+
+    def text(self):
+        return (self.dir / "output").read_text()
+
+    def commands(self):
+        return (self.dir / "commands").read_text().splitlines()
+
+    def until(self, what, seconds=10):
+        end = time.time() + seconds
+        while not what():
+            if time.time() > end:
+                raise AssertionError(f"等不到\n{self.text()}")
+            time.sleep(0.01)
+        return self
+
+    def connected(self, times=1):
+        return self.until(lambda: self.text().count("Connected to") == times)
+
+    def saved(self, count):
+        return self.until(lambda: self.text().count("Saving file as") >= count, 20)
+
+    def hand(self, action):
+        with open(self.dir / "control", "a") as file:
+            file.write(action + "\n")
+        time.sleep(0.05)
+        return self
+
+    def send(self, line):
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+        return self
+
+    def on_card(self, slot=1):
+        return {path.name: path.read_bytes() for path in (self.dir / "card" / str(slot)).iterdir()}
+
+    def received(self):
+        return {path.name: path.read_bytes() for path in self.inbox.iterdir()}
+
+    def released(self):
+        return [line.split()[1] for line in self.commands() if self.in_memory and line.startswith(RELEASE[self.brand])]
+
+    def quit(self, close=False, errors=0, refused=()):
+        start = time.time()
+        if close:
+            self.process.stdin.close()
+        else:
+            self.send("quit")
+        code = self.process.wait(5)
+        assert code == 0, f"退出码 {code}\n{self.text()}"
+        assert time.time() - start < 2, "退得太慢"
+        assert self.text().count("*** Error") == errors, self.text()
+        for command in self.commands():
+            if self.in_memory and command.startswith("1008") and command.endswith("refused"):
+                continue  # 已经放掉的，尼康又报了一次
+            if command.split()[0] in refused:
+                continue
+            assert "refused" not in command, f"相机不认得：{command}"
+            if command.startswith(RELEASE.get(self.brand, "-")):
+                assert self.in_memory, f"卡里的不该放掉：{command}"
+                continue
+            assert not any(command.startswith(code) for code in NEVER), f"不该发：{command}"
+
+
+def same(got, want):
+    assert sorted(got) == sorted(want), f"收到 {sorted(got)}，应该是 {sorted(want)}"
+    for name in want:
+        assert got[name] == want[name], f"{name} 的内容不一样"
+
+
+def test_body_and_computer_shutter(brand):
+    """机身快门、电脑快门各一张，收到的和卡里的一样；以前的照片不收"""
+    camera = Camera(brand, old=3).connected()
+    old = camera.on_card()
+    time.sleep(0.5)
+    assert not camera.received()
+    camera.hand("press").saved(2).send("capture").saved(4)
+    assert camera.text().count("Capturing") == 1, camera.text()
+    camera.quit()
+    same(camera.received(), {name: data for name, data in camera.on_card().items() if name not in old})
+
+
+def test_new_model(brand):
+    """驱动的型号表里没有的新机型，照样收、照样能拍"""
+    camera = Camera(brand, port=BRANDS[brand][:9] + "fff0", product=0xfff0).connected()
+    camera.hand("press").saved(2).send("capture").saved(4).quit()
+    same(camera.received(), camera.on_card())
+
+
+def test_burst(brand):
+    """半秒一张按四次电脑快门，传得慢，一张不漏"""
+    camera = Camera(brand, size=2_000_000, speed=4000).connected()
+    for _ in range(4):
+        camera.send("capture")
+        time.sleep(0.5)
+    camera.saved(8).quit()
+    same(camera.received(), camera.on_card())
+
+
+def test_shutter_while_receiving(brand):
+    """正在取照片时按快门：能一块一块取的，不用等这一张取完"""
+    camera = Camera(brand, files="RAW", size=8_000_000, speed=4000).connected().hand("press")
+    camera.until(lambda: (camera.inbox / "tmpfile").exists() or brand == "sony")
+    time.sleep(0.5)
+    camera.send("capture").saved(2).quit()
+    same(camera.received(), camera.on_card())
+    if brand in ("panasonic", "canon", "nikon"):
+        commands = camera.commands()
+        shutter = next(i for i, line in enumerate(commands) if line.startswith(SHUTTER[brand]))
+        first = next(line for line in commands if line.startswith("101b")).split()[1]
+        assert any(line.startswith(f"101b {first}") for line in commands[shutter:]), "快门等到了取完才按"
+
+
+def test_replug(brand):
+    """断开时拍的，接回来补上；以前就有的不收"""
+    camera = Camera(brand, old=3).connected()
+    old = camera.on_card()
+    camera.hand("press").saved(2)
+    camera.hand("unplug").until(lambda: "Disconnected" in camera.text())
+    camera.hand("press")
+    camera.hand("plug").connected(2).saved(4)
+    camera.hand("press").saved(6)
+    camera.quit()
+    same(camera.received(), {name: data for name, data in camera.on_card().items() if name not in old})
+
+
+def test_format(brand):
+    """格式化之后，相机从头编号：同样的句柄、同样的名字，是另一张"""
+    camera = Camera(brand).connected().hand("press").saved(2)
+    first = camera.on_card()
+    time.sleep(1)
+    camera.hand("format").hand("press").saved(4).quit()
+    got = camera.received()
+    same({name: data for name, data in got.items() if "_1" not in name}, first)
+    same({name.replace("_1", ""): data for name, data in got.items() if "_1" in name}, camera.on_card())
+
+
+def test_unplug_while_receiving(brand):
+    """传到一半拔线：不留半张，接回来重新收"""
+    camera = Camera(brand, files="RAW", size=8_000_000, speed=4000).connected().hand("press")
+    time.sleep(0.7)
+    camera.hand("unplug").until(lambda: "Disconnected" in camera.text())
+    assert not camera.received()
+    if brand == "sony":
+        camera.hand("plug").connected(2).quit()
+        return
+    camera.hand("plug").connected(2).saved(1).quit()
+    same(camera.received(), camera.on_card())
+
+
+def test_two_slots(brand):
+    """两张卡存一样的，只收一份"""
+    camera = Camera(brand, slots=2, memory=0).connected().hand("press").saved(2)
+    time.sleep(0.7)
+    camera.quit()
+    assert camera.text().count("Saving file as") == 2, camera.text()
+    same(camera.received(), camera.on_card())
+
+
+def test_memory(brand):
+    """只在相机内存里的：存好以后才放掉，内存只放得下两次快门也能一直拍"""
+    camera = Camera(brand, memory=1, room=4).connected()
+    for count in range(2, 12, 2):
+        camera.hand("press").saved(count)
+        camera.until(lambda: len(camera.released()) == count)
+    camera.quit()
+    assert sorted(camera.received().values()) == sorted(camera.on_card().values())
+    log = [line for line in (camera.dir / "log").read_text().splitlines() if "(say): Saving" in line or f"(camera): {RELEASE[brand]}(" in line]
+    assert all("Saving" in line for line in log[::2]) and not any("Saving" in line for line in log[1::2]), "没有存好就放掉了"
+
+
+def test_info_refused(brand):
+    """照片的信息第一次没有问到：回头再找，不丢"""
+    camera = Camera(brand, refuse=1).connected()
+    camera.hand("press").saved(2).hand("press").saved(4).quit(refused=["1008"])
+    same(camera.received(), camera.on_card())
+
+
+def test_transfer_refused(brand):
+    """取照片时相机答不行（线没有拔）：回头再取，不丢，不留半张"""
+    camera = Camera(brand, refuse=2).connected()
+    camera.hand("press").saved(2).hand("press").saved(4)
+    camera.quit(errors=camera.text().count("*** Error"), refused=["1009", "101b"])
+    same(camera.received(), camera.on_card())
+
+
+def test_cannot_save(brand):
+    """存不了盘：说一次，不留半张，相机内存里的不放掉；能存了就存好"""
+    camera = Camera(brand, files="JPG", memory=int(brand in RELEASE), before=lambda folder: (folder / "tmpfile").mkdir()).connected()
+    camera.hand("press").until(lambda: "cannot save" in camera.text())
+    time.sleep(1.2)
+    assert not camera.released()
+    (camera.inbox / "tmpfile").rmdir()
+    camera.saved(1)
+    if brand in RELEASE:
+        camera.until(camera.released)
+    camera.quit(errors=1)
+    assert list(camera.received().values()) == list(camera.on_card().values())
+
+
+def test_quit_while_receiving(brand):
+    """正在收的时候关掉标准输入：很快退出，不留半张"""
+    camera = Camera(brand, files="RAW", size=60_000_000, speed=4000).connected().hand("press")
+    time.sleep(0.7)
+    camera.quit(close=True)
+    assert not [name for name in camera.received() if name != "tmpfile"]
+    if brand in ("panasonic", "canon", "nikon"):
+        assert not camera.received()
+
+
+def test_idle(brand):
+    """没有事的时候不连着问"""
+    camera = Camera(brand).connected()
+    before = len(camera.commands())
+    time.sleep(2)
+    count = len(camera.commands()) - before
+    camera.quit()
+    assert count < 40, f"两秒问了 {count} 次"
+
+
+def test_existing_name(brand):
+    """文件夹里已经有同名的：不盖掉"""
+    camera = Camera(brand, files="JPG", before=lambda folder: (folder / "P0000001.JPG").write_text("mine")).connected()
+    camera.hand("press").saved(1).quit()
+    got = camera.received()
+    assert got.pop("P0000001.JPG") == b"mine"
+    same(got, {"P0000001_1.JPG": camera.on_card()["P0000001.JPG"]})
+
+
+def test_movie(brand):
+    """视频不收"""
+    camera = Camera(brand, files="MOV,JPG").connected().hand("press").saved(1)
+    camera.until(lambda: "Skipping" in camera.text()).quit()
+    assert list(camera.received()) == ["P0000001.JPG"]
+
+
+def test_detect(brand):
+    """列出来的样子和 gphoto2 一样"""
+    folder = tempfile.mkdtemp(prefix="fake_camera_")
+    text = subprocess.run([*EXE, "--auto-detect"], env={**os.environ, "FAKE_DIR": folder, "FAKE_BRAND": brand},
+                          capture_output=True, text=True, check=True).stdout
+    last = re.match(r"^(.+?)\s{2,}(usb:\S+|ptpip:\S+)\s*$", text.splitlines()[-1])
+    assert last and last[2] == BRANDS[brand], text
+
+
+def test_no_camera(brand):
+    """相机不在：说一声就退"""
+    camera = Camera(brand, port="usb:ffff,ffff")
+    assert camera.process.wait(5) == 4
+    assert "*** Error" in camera.text()
+
+
+def run(case):
+    test, brand = case
+    try:
+        test(brand)
+        return None
+    except Exception as error:
+        return f"{test.__name__}[{brand}] {test.__doc__}\n    {type(error).__name__}: {error}"
+
+
+wanted = sys.argv[2] if len(sys.argv) > 2 else ""
+# 索尼的内存里不放视频；富士靠比较句柄找新照片，句柄一样时认不出来
+SKIPPED = ["test_movie[sony]", "test_format[fuji]"] + [f"test_memory[{brand}]" for brand in BRANDS if brand not in RELEASE]
+cases = [(test, brand) for name, test in list(globals().items()) if name.startswith("test_") for brand in BRANDS
+         if wanted in f"{name}[{brand}]" and f"{name}[{brand}]" not in SKIPPED]
+with ThreadPoolExecutor(12) as pool:
+    failures = [failure for failure in pool.map(run, cases) if failure]
+print("\n".join(failures))
+print(f"{len(cases) - len(failures)} / {len(cases)}")
+sys.exit(bool(failures))

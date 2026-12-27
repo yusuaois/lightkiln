@@ -1,0 +1,32 @@
+只在相机内存里的照片（没有存进卡的），驱动取到电脑内存里就告诉佳能「传完了」，那时还没有存盘；尼康的不放掉。
+改成记下是哪一张，存好了由外面放掉。
+
+--- a/camlibs/ptp2/library.c
++++ b/camlibs/ptp2/library.c
+@@ -6695,7 +6695,7 @@
+ 					/*old C_PTP_REP (ptp_canon_eos_getpartialobject (params, newobject, 0, oi.ObjectSize, &ximage));*/
+ 					/* C_PTP_REP (ptp_canon_eos_getpartialobject (params, newobject, 0, eos_event.u.object.ObjectSize, (unsigned char**)&ximage));*/
+ #undef BLOBSIZE
+-					C_PTP_REP (ptp_canon_eos_transfercomplete (params, eos_event.u.object.Handle));
++					camera->pl->in_memory = eos_event.u.object.Handle;
+ 
+ /*
+ 					ret = gp_file_set_data_and_size(file, (char*)ximage, eos_event.u.object.ObjectSize);
+@@ -6995,6 +6995,7 @@
+ 
+ 					GP_LOG_D ("trying to get object size=0x%lx", (unsigned long)oi.ObjectSize);
+ 					C_PTP_REP (ptp_getobject (params, oi.Handle, (unsigned char**)&ximage));
++					camera->pl->in_memory = newobject;
+ 					ret = gp_file_set_data_and_size(file, (char*)ximage, oi.ObjectSize);
+ 					if (ret != GP_OK) {
+ 						ptp_free_objectinfo (&oi);
+--- a/camlibs/ptp2/ptp-private.h
++++ b/camlibs/ptp2/ptp-private.h
+@@ -177,6 +177,7 @@
+ struct _CameraPrivateLibrary {
+ 	PTPParams params;
+ 	int checkevents;
++	uint32_t in_memory;	/* object camera_wait_for_event read from the camera's memory: the caller releases it */
+ };
+ 
+ struct _PTPData {

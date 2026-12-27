@@ -1,0 +1,264 @@
+/* ptp2 驱动的收发层，代替 libgphoto2 的 camlibs/ptp2/usb.c：同样的函数，底下换成 channel.h。
+ *
+ * ptp2 先发命令，再取数据、发数据或者等回应；系统的通道要一次说清命令和数据的方向。
+ * 所以 ptp_usb_sendreq 只记下命令，下一步叫的是哪个函数，就在那里发出去。 */
+#include "config.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <gphoto2/gphoto2-library.h>
+#include <gphoto2/gphoto2-port-library.h>
+#include <gphoto2/gphoto2-port-locking.h>
+#include <gphoto2/gphoto2-port-log.h>
+#include <gphoto2/gphoto2-result.h>
+
+#include <ltdl.h>
+
+#undef ARRAYSIZE /* windows.h 里也有一个 */
+#include "ptp.h"
+#include "ptp-private.h"
+
+#include "channel.h"
+#include "transport.h"
+
+static struct channel_message command, reply;
+static int replied;
+static uint32_t deletable;
+
+void transport_allow_delete (uint32_t handle) { deletable = handle; }
+
+/* 会删照片、改卡里的内容、格式化、关机、重置、升级固件的，一条都不发 */
+static int
+is_forbidden (const PTPParams *params, const PTPContainer *req)
+{
+	switch (req->Code) {
+	case PTP_OC_DeleteObject:
+		if (deletable && req->Param1 == deletable) {
+			deletable = 0;
+			return 0;
+		}
+	case PTP_OC_SendObjectInfo:
+	case PTP_OC_SendObject:
+	case PTP_OC_FormatStore:
+	case PTP_OC_ResetDevice:
+	case PTP_OC_SetObjectProtection:
+	case PTP_OC_PowerDown:
+	case PTP_OC_ResetDevicePropValue:
+	case PTP_OC_MoveObject:
+	case PTP_OC_CopyObject:
+		return 1;
+	}
+	if (params->deviceinfo.VendorExtensionID != PTP_VENDOR_PANASONIC)
+		return 0;
+	switch (req->Code) {
+	case PTP_OC_PANASONIC_9406: /* 格式化、清洁传感器、升级固件 */
+	case PTP_OC_PANASONIC_PowerControl:
+	case PTP_OC_PANASONIC_SendDataInfo:
+	case PTP_OC_PANASONIC_StartSendData:
+		return 1;
+	}
+	return 0;
+}
+
+static uint16_t
+run (enum channel_direction direction, const uint8_t *data, size_t size, channel_sink sink, void *context)
+{
+	struct timeval start = time_now ();
+	int result = channel_run (&command, direction, data, size, sink, context, &reply);
+
+	replied = result == GP_OK;
+	gp_log (result == GP_OK ? GP_LOG_DEBUG : GP_LOG_ERROR, "camera",
+		"%04x(%d: %x %x %x %x) -> %04x, %d ms%s%s", command.code, command.count,
+		command.params[0], command.params[1], command.params[2], command.params[3],
+		replied ? reply.code : 0, time_since (start),
+		result == GP_OK ? "" : ", ", result == GP_OK ? "" : gp_port_result_as_string (result));
+	if (result == GP_OK)
+		return PTP_RC_OK;
+	return result == GP_ERROR_IO_USB_FIND ? PTP_ERROR_NODEVICE : PTP_ERROR_IO;
+}
+
+uint16_t
+ptp_usb_sendreq (PTPParams *params, PTPContainer *req, int dataphase)
+{
+	if (is_forbidden (params, req)) {
+		GP_LOG_E ("%04x is not allowed", req->Code);
+		return PTP_RC_OperationNotSupported;
+	}
+	command = (struct channel_message) {
+		req->Code, req->Nparam, { req->Param1, req->Param2, req->Param3, req->Param4, req->Param5 },
+	};
+	replied = 0;
+	/* 会话是系统的驱动开着的 */
+	if (req->Code == PTP_OC_OpenSession || req->Code == PTP_OC_CloseSession) {
+		reply = (struct channel_message) { .code = PTP_RC_OK };
+		replied = 1;
+	}
+	return PTP_RC_OK;
+}
+
+uint16_t
+ptp_usb_senddata (PTPParams *params, PTPContainer *ptp, uint64_t size, PTPDataHandler *handler)
+{
+	unsigned long got = 0;
+	unsigned char *data = malloc (size + 1);
+	uint16_t ret;
+
+	if (!data)
+		return PTP_RC_GeneralError;
+	ret = handler->getfunc (params, handler->priv, size, data, &got);
+	if (ret == PTP_RC_OK)
+		ret = got == size ? run (CHANNEL_WRITE, data, size, NULL, NULL) : PTP_RC_GeneralError;
+	free (data);
+	return ret;
+}
+
+struct sink {
+	PTPParams *params;
+	PTPDataHandler *handler;
+	uint16_t ret;
+};
+
+static void
+put (void *context, const uint8_t *data, size_t size)
+{
+	struct sink *sink = context;
+
+	if (sink->ret == PTP_RC_OK)
+		sink->ret = sink->handler->putfunc (sink->params, sink->handler->priv, size, (unsigned char *) data);
+}
+
+uint16_t
+ptp_usb_getdata (PTPParams *params, PTPContainer *ptp, PTPDataHandler *handler)
+{
+	struct sink sink = { params, handler, PTP_RC_OK };
+	uint16_t ret = run (CHANNEL_READ, NULL, 0, put, &sink);
+
+	return ret == PTP_RC_OK ? sink.ret : ret;
+}
+
+uint16_t
+ptp_usb_getresp (PTPParams *params, PTPContainer *resp)
+{
+	if (!replied) {
+		uint16_t ret = run (CHANNEL_NO_DATA, NULL, 0, NULL, NULL);
+		if (ret != PTP_RC_OK)
+			return ret;
+	}
+	replied = 0;
+	resp->Code = reply.code;
+	resp->SessionID = params->session_id;
+	resp->Transaction_ID = params->transaction_id - 1;
+	resp->Nparam = reply.count;
+	resp->Param1 = reply.params[0];
+	resp->Param2 = reply.params[1];
+	resp->Param3 = reply.params[2];
+	resp->Param4 = reply.params[3];
+	resp->Param5 = reply.params[4];
+	return reply.code;
+}
+
+static uint16_t
+next_event (PTPParams *params, PTPContainer *event, int wait)
+{
+	struct channel_message message;
+
+	if (!channel_event (&message)) {
+		if (channel_lost ())
+			return PTP_ERROR_NODEVICE;
+		if (wait <= 0)
+			return PTP_ERROR_TIMEOUT;
+		channel_wait (wait);
+		if (!channel_event (&message))
+			return channel_lost () ? PTP_ERROR_NODEVICE : PTP_ERROR_TIMEOUT;
+	}
+	memset (event, 0, sizeof (*event));
+	event->Code = message.code;
+	event->SessionID = params->session_id;
+	event->Nparam = message.count;
+	event->Param1 = message.params[0];
+	event->Param2 = message.params[1];
+	event->Param3 = message.params[2];
+	return PTP_RC_OK;
+}
+
+uint16_t
+ptp_usb_event_wait (PTPParams *params, PTPContainer *event)
+{
+	int timeout = 0;
+
+	gp_port_get_timeout (((PTPData *) params->data)->camera->port, &timeout);
+	return next_event (params, event, timeout);
+}
+
+uint16_t
+ptp_usb_event_check (PTPParams *params, PTPContainer *event)
+{
+	return next_event (params, event, 50);
+}
+
+uint16_t
+ptp_usb_event_check_queue (PTPParams *params, PTPContainer *event)
+{
+	return next_event (params, event, 0);
+}
+
+/* USB 的控制请求，系统的通道不给用 */
+uint16_t ptp_usb_control_get_extended_event_data (PTPParams *params, char *buffer, int *size) { return PTP_ERROR_IO; }
+uint16_t ptp_usb_control_get_device_status (PTPParams *params, char *buffer, int *size) { return PTP_ERROR_IO; }
+uint16_t ptp_usb_control_device_reset_request (PTPParams *params) { return PTP_RC_OK; }
+uint16_t ptp_usb_control_cancel_request (PTPParams *params, uint32_t transaction) { return PTP_RC_OK; }
+
+/* 端口：路径就是 channel_open 要的那个 */
+static int
+port_open (GPPort *port)
+{
+	GPPortInfo info;
+	char *path;
+	int result = gp_port_get_info (port, &info);
+
+	if (result == GP_OK)
+		result = gp_port_info_get_path (info, &path);
+	return result == GP_OK ? channel_open (path) : result;
+}
+
+static int
+port_close (GPPort *port)
+{
+	channel_close ();
+	return GP_OK;
+}
+
+static int port_ok (GPPort *port) { return GP_OK; }
+static int port_find (GPPort *port, int vendor, int product) { return GP_OK; }
+
+static GPPortOperations *
+port_operations (void)
+{
+	/* 端口关上时会 free 掉它 */
+	GPPortOperations *operations = calloc (1, sizeof (*operations));
+
+	if (operations)
+		*operations = (GPPortOperations) {
+			.init = port_ok,
+			.exit = port_ok,
+			.open = port_open,
+			.close = port_close,
+			.update = port_ok,
+			.find_device = port_find,
+		};
+	return operations;
+}
+
+void *
+lt_dlsym (lt_dlhandle handle, const char *symbol)
+{
+	if (!strcmp (symbol, "camera_init"))
+		return camera_init;
+	if (!strcmp (symbol, "gp_port_library_operations"))
+		return port_operations;
+	return NULL;
+}
+
+void gpi_libltdl_lock (void) {}
+void gpi_libltdl_unlock (void) {}
