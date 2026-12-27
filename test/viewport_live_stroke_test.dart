@@ -1289,10 +1289,24 @@ void main() {
           await h.dispose();
         }
         expect(ran.first, ran.last);
+        // 1:1 时基层不在缓存里（[open] 清过），两遍都把它画一次
+        if (fit) expect(ran.first.values, everyElement(0));
       });
     }
 
-    for (final how in ['放弃', '撤销', '换文档', '平移', '缩小']) {
+    /// 换一张照片（这个夹具里源图和文档没有变：重新挂基层、调色改一点，由这里代劳）；换完画面 ≡ [now]
+    Future<void> switchPhoto(ViewportHarness h, EditDocument now) async {
+      await h.container.read(activeFilePathProvider.notifier).set('b.jpg');
+      await pumpFrame();
+      expect(h.state.liveTraces, isEmpty, reason: '换照片：上一张的笔迹马上撤掉');
+      expect(h.state.liveTiles, isEmpty, reason: '换照片：上一张的结果马上撤掉');
+      h.notifier
+        ..detachBase()
+        ..attachBase();
+      h.setDoc(now.copyWith(develop: now.develop.copyWith(exposure: now.develop.exposure + 0.05)));
+    }
+
+    for (final how in ['放弃', '撤销', '换照片', '平移', '缩小']) {
       test('等着时$how：没有留下的笔迹、泄漏的图，画面 ≡ 当前文档', () async {
         final o = await open();
         final h = o.h, s = across(o.zoom);
@@ -1304,16 +1318,22 @@ void main() {
           case '放弃':
             h.notifier.liveCancel();
             expect(h.state.liveTraces, isEmpty);
-          case '撤销' || '换文档':
-            base = on.copyWith(develop: on.develop.copyWith(exposure: how == '撤销' ? -0.2 : 0.3));
+          case '撤销':
+            // 撤掉同一个组件里的上一笔
+            base = on.updateLocal(
+              _local,
+              (l) => l.updateComponent(_comp, (c) => (c as BrushComponent).removeStroke(c.strokes.last.id)),
+            );
             h.setDoc(base);
+          case '换照片':
+            await switchPhoto(h, on);
           case '平移':
             h.view(o.zoom, const Offset(0.62, 0.55));
           case _:
             h.view(1);
         }
         openGates();
-        if (how != '放弃') {
+        if (how != '放弃' && how != '换照片') {
           await pumpUntil(
             () => !identical(h.notifier.debugLiveSession, was) && h.notifier.debugLiveSettled && h.state.liveTraces.isEmpty,
             how,
@@ -1399,6 +1419,137 @@ void main() {
       await h.expectShowsCurrent('提交之后');
       await h.expectMaskShows(committed, _local, '提交之后的提示');
     });
+
+    test('每一次状态更新：笔迹从结果的最后一个点画起，画到的点只增不减', () async {
+      final o = await open();
+      final h = o.h, s = across(o.zoom);
+      await firstReal(h, s);
+      final eff = h.notifier.debugLiveSession!;
+      var drawn = effectPoints(h), tails = 0, dropped = 0, had = false;
+      final wrong = <String>[];
+      final sub = h.container.listen(viewportRenderProvider, (_, st) {
+        final real = effectPoints(h), t = st.liveTraces.firstOrNull;
+        if (t != null) {
+          tails++;
+          if (t.from != real - 1) wrong.add('从 ${t.from} 画起，结果到 $real');
+        } else if (had) {
+          dropped++;
+        }
+        had = t != null;
+        final to = t?.points.length ?? real;
+        if (to < drawn) wrong.add('从 $drawn 个点退回 $to');
+        drawn = to;
+      });
+      addTearDown(sub.close);
+      for (var n = 4; n <= 60; n++) {
+        feedTo(h, s, n);
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+        if (n % 7 == 0) release(eff);
+      }
+      openGates();
+      await pumpUntil(() => h.notifier.debugLiveSettled, '画完');
+      expect(wrong, isEmpty);
+      expect(drawn, 60);
+      expect(h.state.liveTraces, isEmpty);
+      expect(tails, greaterThan(5));
+      expect(dropped, greaterThan(0));
+      h.notifier.liveCancel();
+      await h.quiet(what: '放弃');
+    });
+
+    test('备下一块出一次错：由更新自己备，照常出真实结果', () async {
+      final o = await open();
+      final h = o.h, s = across(o.zoom);
+      await firstReal(h, s);
+      gates.clear();
+      var failures = 0;
+      LiveSession.debugBeforePrepareNext = (_) async {
+        if (failures++ == 0) throw StateError('测试：备下一块出错');
+      };
+      for (var n = 4; n <= 60; n++) {
+        feedTo(h, s, n);
+        await pumpFrame();
+      }
+      await pumpUntil(() => h.notifier.debugLiveSettled, '画完');
+      expect(failures, greaterThan(1), reason: '出过错之后还照常备');
+      expect((effectPoints(h), h.notifier.debugTraceFrames), (60, 1), reason: '只有落笔那一帧是整笔的笔迹');
+      await h.expectLiveShows(o.p.apply(on, s), '画完');
+      h.notifier.liveCancel();
+      await h.quiet(what: '放弃');
+    });
+
+    test('备下一块一直出错：退回整笔的笔迹，松手照常提交，没有泄漏', () async {
+      final warm = await open();
+      warm.h.notifier.liveCancel();
+      await warm.h.quiet(what: '预热');
+      await warm.h.dispose();
+      final live = LiveImages();
+      addTearDown(live.stop);
+      final sessions0 = DocRenderExecutor.debugLiveSessions;
+      final o = await open();
+      final h = o.h, s = across(o.zoom);
+      await firstReal(h, s);
+      gates.clear();
+      LiveSession.debugBeforePrepareNext = (_) => throw StateError('测试：备下一块出错');
+      LiveSession.debugWhileDrawing = (_) => throw StateError('测试：现备也出错');
+      addTearDown(() => LiveSession.debugWhileDrawing = null);
+      for (var n = 4; n <= 40; n++) {
+        feedTo(h, s, n);
+        await pumpFrame();
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      final t = h.state.liveTraces.single;
+      expect((t.from, t.points.length), (0, 40));
+      expect(DocRenderExecutor.debugLiveSessions, sessions0, reason: '出错的会话放掉了');
+      LiveSession.debugWhileDrawing = null;
+      final fin = strokeCommitted(strokePrefix(s, 40));
+      h.notifier.liveCommit(fin);
+      h.setDoc(o.p.apply(on, fin));
+      await h.quiet(what: '提交');
+      expect(h.state.liveTraces, isEmpty);
+      await h.expectShowsCurrent('提交之后');
+      final cache = h.container.read(renderCacheProvider);
+      await h.dispose();
+      cache.clear();
+      await live.settle();
+      expect(live.count, 0, reason: live.describe());
+    });
+
+    for (final how in ['松手', '放弃', '换照片']) {
+      test('块到了、更新还没回来时$how：画面 ≡ 当前文档，没有还在画的块', () async {
+        final o = await open();
+        final h = o.h, s = across(o.zoom);
+        await firstReal(h, s);
+        final at = await walkOut(h, s, () => h.notifier.debugLiveWaiting.effect, (_) {});
+        final hold = Completer<void>();
+        var held = 0;
+        LiveSession.debugBeforeRender = () {
+          held++;
+          return hold.future;
+        };
+        addTearDown(() => LiveSession.debugBeforeRender = null);
+        openGates();
+        await pumpUntil(() => held == 1, '停在更新里');
+        switch (how) {
+          case '松手':
+            final fin = strokeCommitted(strokePrefix(s, at));
+            h.notifier.liveCommit(fin);
+            h.setDoc(o.p.apply(on, fin));
+          case '放弃':
+            h.notifier.liveCancel();
+          case _:
+            await switchPhoto(h, on);
+        }
+        LiveSession.debugBeforeRender = null;
+        hold.complete();
+        await h.quiet(what: how);
+        expect(LiveSession.debugDrawingBlocks(h.notifier.debugExecutor!), 0);
+        expect(h.state.liveTraces, isEmpty);
+        expect(h.state.liveTiles, isEmpty);
+        await h.expectShowsCurrent(how);
+      });
+    }
 
     test('整块的在手上的一笔：结果晚到几帧也不出笔迹', () async {
       final h = await harness();
