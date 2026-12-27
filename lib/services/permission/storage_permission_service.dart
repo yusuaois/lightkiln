@@ -26,6 +26,12 @@ class StoragePermissionService {
   /// user to return.
   static Future<bool> requestAllFilesAccess() async {
     if (await isAllFilesAccessGranted()) return true;
-    return (await _permission()).request().isGranted;
+    final granted = await (await _permission()).request().isGranted;
+    debugPrint(
+      granted
+          ? '[Permission] access to all files was granted'
+          : '[Permission] cannot read photos: access to all files was refused',
+    );
+    return granted;
   }
 }

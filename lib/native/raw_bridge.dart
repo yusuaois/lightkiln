@@ -9,6 +9,7 @@ import '../core/color/srgb_lut.dart';
 import '../core/geometry/source_info.dart';
 import '../core/models/watermark_config.dart';
 import '../services/debug/debug_log_service.dart';
+import '../services/debug/file_facts.dart';
 import 'raw_bridge_bindings.dart';
 
 /// A full-size decode to 8-bit sRGB RGBA ([RawBridge.decodeRgba8]), in native memory.
@@ -336,34 +337,18 @@ class RawBridge {
   static RawBridgeBindings? _bindings;
 
   static RawBridgeBindings _ensureLoaded() {
-    if (_bindings != null) return _bindings!;
-    debugPrint('[RawBridge] Loading native library...');
-    _bindings = RawBridgeBindings(_openLibrary());
-    debugPrint(
-      '[RawBridge] Native library loaded. '
-      'LibRaw ${_bindings!.version().toDartString()}',
-    );
-    return _bindings!;
+    return _bindings ??= RawBridgeBindings(openLibrary());
   }
 
-  /// Opens the native library without logging, for other bindings to it (`RawMergeBindings`). Each
-  /// isolate opens its own.
-  static DynamicLibrary openLibrary() => _openLibrary(log: false);
-
-  static DynamicLibrary _openLibrary({bool log = true}) {
+  /// Opens the native library, also for other bindings to it (`RawMergeBindings`). Each isolate opens its own.
+  static DynamicLibrary openLibrary() {
     if (Platform.isWindows) {
-      if (log) debugPrint('[RawBridge] Opening lightkiln_raw.dll');
       return DynamicLibrary.open('lightkiln_raw.dll');
     } else if (Platform.isMacOS) {
-      if (log) debugPrint('[RawBridge] Opening lightkiln_raw.framework');
       return DynamicLibrary.open(
         '@executable_path/../Frameworks/lightkiln_raw.framework/lightkiln_raw',
       );
-    } else if (Platform.isLinux) {
-      if (log) debugPrint('[RawBridge] Opening liblightkiln_raw.so');
-      return DynamicLibrary.open('liblightkiln_raw.so');
-    } else if (Platform.isAndroid) {
-      if (log) debugPrint('[RawBridge] Opening liblightkiln_raw.so (Android)');
+    } else if (Platform.isLinux || Platform.isAndroid) {
       return DynamicLibrary.open('liblightkiln_raw.so');
     }
     throw UnsupportedError(
@@ -426,19 +411,15 @@ class RawBridge {
   static RawNativeRgba8? _decodeRgba8Sync(String path, bool ahd, String? logFilePath, int cancelToken) {
     DebugLogService.setupIsolateLogging(logFilePath: logFilePath);
     final b = _ensureLoaded();
-    final sw = Stopwatch()..start();
+    final done = logDecode(path, ahd ? 'ahd' : 'ppg');
     final pathPtr = path.toNativeUtf8();
     final lut = malloc<Uint8>(65536);
     Pointer<LightkilnDecodeResult>? resultPtr;
     try {
       lut.asTypedList(65536).setAll(0, srgbLut16To8);
       resultPtr = b.decodeRgba8(pathPtr, ahd ? 1 : 0, lut, Pointer<Void>.fromAddress(cancelToken));
-      sw.stop();
       final r = resultPtr.ref;
-      debugPrint(
-        '[RawBridge] rgba8 ${ahd ? 'ahd' : 'ppg'}: ${sw.elapsedMilliseconds}ms '
-        '${r.errorCode == kRawErrCancelled ? 'cancelled ' : ''}(${path.split('/').last})',
-      );
+      done(r);
       if (r.errorCode == kRawErrCancelled) return null;
       // Errors are thrown here; metadata is read as usual.
       final meta = _convertResult(r, isMetadataOnly: true).metadata;
@@ -536,7 +517,7 @@ class RawBridge {
   ) {
     DebugLogService.setupIsolateLogging(logFilePath: logFilePath);
     final b = _ensureLoaded();
-    final sw = Stopwatch()..start();
+    final done = mode == _DecodeMode.metadata ? null : logDecode(path, mode.name);
     final pathPtr = path.toNativeUtf8();
     Pointer<LightkilnDecodeResult>? resultPtr;
     try {
@@ -546,11 +527,7 @@ class RawBridge {
         _DecodeMode.full => b.decodeFull(pathPtr),
         _DecodeMode.metadata => b.readMetadata(pathPtr),
       };
-      sw.stop();
-      debugPrint(
-        '[RawBridge] ${mode.name}: ${sw.elapsedMilliseconds}ms '
-        '(${path.split('/').last})',
-      );
+      done?.call(resultPtr.ref);
       return _convertResult(
         resultPtr.ref,
         isMetadataOnly: mode == _DecodeMode.metadata,
@@ -559,6 +536,25 @@ class RawBridge {
       if (resultPtr != null) b.freeResult(resultPtr);
       malloc.free(pathPtr);
     }
+  }
+
+  /// Starts timing a decode. Call the result with the outcome, which is logged with what LibRaw says about the file.
+  ///
+  /// The start is not logged: the log has the photo already when it is opened, exported or merged.
+  @visibleForTesting
+  static void Function(LightkilnDecodeResult) logDecode(String path, String mode) {
+    final watch = Stopwatch()..start();
+    return (r) {
+      if (r.errorCode == kRawErrCancelled) return;
+      final decode = '${logName(path)}, $mode, ${watch.elapsedMilliseconds} ms';
+      final description = _readFixedCString(r.descriptionBytes, 384).replaceAll(RegExp(r'\s+'), ' ');
+      debugPrint(switch (r.errorCode) {
+        0 => '[RawBridge] decoded $decode: $description',
+        final code =>
+          '[RawBridge] cannot decode $decode: ${_readFixedCString(r.errorMessageBytes, 256)} ($code), '
+              '${description.isEmpty ? '' : '$description, '}${brokenFile(path)}',
+      });
+    };
   }
 
   /// Converts a native result like the decode functions do, for tests.

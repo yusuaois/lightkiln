@@ -15,6 +15,9 @@ import '../../render/graph/v2/passes.dart' show narrowImage;
 import '../../render/raw_to_ui_image.dart' show kPreviewMaxEdge;
 import '../../render/source_pixels.dart';
 import '../../render/source_pyramid.dart';
+import '../../services/debug/file_facts.dart';
+import '../../services/debug/run_log.dart' show memoryNow;
+import '../../services/debug/error_log.dart';
 import '../../services/image/image_loader.dart';
 import '../../services/image/raw_full_decode.dart';
 import '../providers.dart';
@@ -466,6 +469,7 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
     _dropPixels();
 
     final hit = _cache.get(path);
+    debugPrint('[Photo] open ${logName(path)}${hit == null ? '' : ', decoded before'}');
     if (hit != null) {
       _swapHeld(hit.image);
       // The cache has only the reduced image of a RAW, because full-size pixels take 100–250 MB
@@ -499,10 +503,20 @@ class ImageNotifier extends AsyncNotifier<DecodedImageState?> {
       );
     }
 
-    if (RawFormats.isStandard(path)) {
-      return _buildStandard(path, gen);
+    final watch = Stopwatch()..start();
+    try {
+      final opened = await (RawFormats.isStandard(path) ? _buildStandard(path, gen) : _buildRaw(path, gen));
+      if (opened != null) {
+        debugPrint('[Photo] ${logName(path)} is shown after ${watch.elapsedMilliseconds} ms, ${memoryNow()}');
+      }
+      return opened;
+    } catch (e, stack) {
+      debugPrint('[Photo] cannot open ${logName(path)}: ${describeError(e, stack)}');
+      rethrow;
     }
+  }
 
+  Future<DecodedImageState?> _buildRaw(String path, int gen) async {
     // One full-size decode (PPG) to 8-bit sRGB in native memory. The UI holds one level of its
     // pyramid, and rendering takes finer parts from the pixels. On Android it waits in
     // RawFullDecoder for a decode that is still running.

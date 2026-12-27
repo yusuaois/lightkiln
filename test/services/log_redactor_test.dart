@@ -3,6 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:lightkiln/services/debug/file_facts.dart';
 import 'package:lightkiln/services/feedback/log_redactor.dart';
 
 void main() {
@@ -132,10 +133,30 @@ void main() {
     const win = r"C:\Users\Bob Smith\Bob's 照片\Bob (1).ARW", phone = '/storage/emulated/0/Bob Smith/Bob (1).ARW';
     String os(String path) => "PathNotFoundException: Cannot open file, path = '$path' (OS Error: not found, errno = 2)";
     for (final path in [win, phone]) {
-      final last = path.split('/').last;
+      final last = path.split('/').last, name = logName(path);
       final lines = {
-        '[RawBridge] rgba8 ahd: 812ms cancelled ($last)': 'rgba8 ahd: 812ms cancelled',
         '[RawBridge] full: 812ms ($last)': 'full: 812ms',
+        '[Photo] open $name, decoded before': 'decoded before',
+        '[Photo] $name is shown after 1402 ms, 812 MB used, 3105 MB free': 'is shown after 1402 ms, 812 MB used',
+        '[Photo] cannot open $name: RawDecodeException(-100009): Input/output error': '(-100009): Input/output error',
+        '[Photo] cannot open $name: ${os(path)}': 'errno = 2',
+        '[RawBridge] decoded $name, ppg, 1222 ms: Nikon Z 6_2, nikon_load_raw(), 14 bit, Bayer, 6064x4040, software Ver.01.00, '
+                'black 1008, white 15520, brightest 15520, damaged data (3)':
+            'ppg, 1222 ms: Nikon Z 6_2, nikon_load_raw(), 14 bit, Bayer, 6064x4040, software Ver.01.00, '
+            'black 1008, white 15520, brightest 15520, damaged data (3)',
+        '[RawBridge] decoded $name, ahd, 900 ms: Google Pixel 8, DNG 1.4, lossless_dng_load_raw(), 12 bit, no mosaic, '
+                '4096x3072, software Adobe DNG Converter 15.4 (Windows), no white balance, no color matrix':
+            'Google Pixel 8, DNG 1.4, lossless_dng_load_raw(), 12 bit, no mosaic, 4096x3072, '
+            'software Adobe DNG Converter 15.4 (Windows), no white balance, no color matrix',
+        '[RawBridge] cannot decode $name, ppg, 3 ms: Unsupported file format or not RAW file (-2), 800 B, '
+                'starts with 3C 21 44 4F 43 54 59 50 45 20 68 74':
+            'not RAW file (-2), 800 B, starts with 3C 21 44 4F 43 54 59 50 45 20 68 74',
+        '[ImageLoader] decoded $name, 180 ms: Canon EOS R5, 6000x4000, EXIF orientation 6, RGB color profile "Display P3", converted':
+            'Canon EOS R5, 6000x4000, EXIF orientation 6, RGB color profile "Display P3", converted',
+        '[ImageLoader] cannot decode $name, 3 ms: FormatException: Invalid image data (65500 × 65500, 650 B), 650 B, starts with FF D8':
+            'Invalid image data (65500 × 65500, 650 B), 650 B, starts with FF D8',
+        '[Import] thumbnails read, 812 ms, 3 failed: $name RawDecodeException(-2): Unsupported file format, $name x':
+            'RawDecodeException(-2): Unsupported file format',
         '[Sidecar] $path: selection data is missing (cannot read assets [a1.png]), references are kept': 'selection data is missing',
         '[Sidecar] cannot read $path (corrupt): FormatException: Unexpected end; the file will not be overwritten': 'Unexpected end',
         '[Sidecar] cannot read $path (ioError): ${os('$path.lightkiln.json')}; the file will not be overwritten': 'errno = 2',
@@ -201,6 +222,8 @@ void main() {
       '[App] the last run did not close: it crashed, was killed, or is still open',
       '[App] in the background, 812 MB used, 3105 MB free',
       '[Window] 1080x2340 at 2.75, portrait, system bars: top 90, bottom 60',
+      '[Permission] cannot read photos: access to all files was refused',
+      '[Import] 120 files: 100 new, 5 listed already, 15 left out by rawPriority',
     ]) {
       expect(redact(line), line);
     }

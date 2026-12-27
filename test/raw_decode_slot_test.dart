@@ -37,6 +37,7 @@ import 'package:lightkiln/services/image/image_loader.dart';
 import 'package:lightkiln/services/image/raw_full_decode.dart';
 import 'package:lightkiln/state/providers.dart';
 
+import 'helpers/log_lines.dart';
 import 'helpers/render_helpers.dart';
 
 const int _w = 96, _h = 64;
@@ -174,6 +175,24 @@ void main() {
       pixelReloadIdle = wasIdle;
       upgradeRawToAhd = wasAhd;
     });
+  });
+
+  test('the log says which photo is opened and when it is shown, or why it is not', () async {
+    fake.fails = (name, ahd) => name.startsWith('bad');
+    final lines = await logLines(() async {
+      for (final name in ['a', 'bad', 'a']) {
+        await select(raw(name));
+        await until(() => st()?.path == raw(name) || name == 'bad' && c.read(imageNotifierProvider).hasError, name);
+      }
+    });
+    expect(lines, [
+      '[Photo] open "a.ARW"',
+      matches(r'^\[Photo\] "a.ARW" is shown after \d+ ms, \d+ MB used'),
+      '[Photo] open "bad.ARW"',
+      // A mistake in the program comes with its stack trace.
+      allOf(startsWith('[Photo] cannot open "bad.ARW": Bad state: fake decode error\n'), contains('_FakeDecoder.call')),
+      '[Photo] open "a.ARW", decoded before',
+    ]);
   });
 
   test('changing photos in a row: the next decode starts only after the previous one returned from the native side, and only one runs at any time', () async {

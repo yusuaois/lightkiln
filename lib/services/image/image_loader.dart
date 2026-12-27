@@ -12,6 +12,7 @@ import '../../native/raw_bridge.dart';
 import '../../render/gpu_limits.dart';
 import '../../render/graph/intermediate_format.dart';
 import '../debug/debug_log_service.dart';
+import '../debug/file_facts.dart';
 import 'icc_to_srgb.dart';
 
 /// Decodes photos to 8-bit sRGB [ui.Image]: RAW with LibRaw, standard images with the Flutter
@@ -41,14 +42,26 @@ class ImageLoader {
     void Function(int width, int height)? onShrunk,
   }) async {
     final bytes = await File(path).readAsBytes();
-    final logPath = DebugLogService.instance.logFilePath;
-    final metaFuture = Isolate.run(() {
-      DebugLogService.setupIsolateLogging(logFilePath: logPath);
-      return readExif(bytes);
-    });
-    final image = await decodeBytes(bytes, onShrunk: onShrunk);
-    final meta = await metaFuture ?? emptyMetadata;
-    return (image, meta.withS0(image.width, image.height));
+    final watch = Stopwatch()..start();
+    try {
+      final logPath = DebugLogService.instance.logFilePath;
+      final metaFuture = Isolate.run(() {
+        DebugLogService.setupIsolateLogging(logFilePath: logPath);
+        return readExif(bytes);
+      });
+      final image = await decodeBytes(bytes, onShrunk: onShrunk);
+      final meta = await metaFuture ?? emptyMetadata;
+      final camera = '${meta.cameraMake} ${meta.cameraModel}'.trim();
+      debugPrint(
+        '[ImageLoader] decoded ${logName(path)}, ${watch.elapsedMilliseconds} ms: '
+        '${camera.isEmpty ? 'no camera name' : camera}, ${image.width}x${image.height}, '
+        'EXIF orientation ${meta.exifOrientation ?? 'missing'}, ${IccToSrgb.describe(bytes)}',
+      );
+      return (image, meta.withS0(image.width, image.height));
+    } catch (e) {
+      debugPrint('[ImageLoader] cannot decode ${logName(path)}, ${watch.elapsedMilliseconds} ms: $e, ${brokenBytes(bytes)}');
+      rethrow;
+    }
   }
 
   /// Decodes a thumbnail that is [maxEdge] wide.

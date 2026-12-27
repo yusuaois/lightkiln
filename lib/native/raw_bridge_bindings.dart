@@ -93,6 +93,10 @@ final class LightkilnDecodeResult extends Struct {
   /// `lightkiln_decode_rgba8` (see lightkiln_raw.h).
   @Int32()
   external int wide;
+
+  /// What the file is, for logs.
+  @Array(384)
+  external Array<Uint8> descriptionBytes;
 }
 
 // ============================================================================

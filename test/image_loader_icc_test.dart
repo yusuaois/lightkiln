@@ -152,6 +152,29 @@ void main() {
     await _expectColors(await ImageLoader.decodeBytes(tagged), cases['Adobe RGB']!.$2, within: 3);
   });
 
+  test('the log names the profile and says what became of it', () {
+    List<int> u32(int v) => [v >> 24 & 0xFF, v >> 16 & 0xFF, v >> 8 & 0xFF, v & 0xFF];
+    const name = 'Display P3';
+    final v2 = [...'desc'.codeUnits, ...u32(0), ...u32(name.length + 1), ...name.codeUnits, 0, 0];
+    final v4 = [
+      ...'mluc'.codeUnits, ...u32(0), ...u32(1), ...u32(12), ...'enUS'.codeUnits, ...u32(name.length * 2), ...u32(28), //
+      for (final unit in name.codeUnits) ...[0, unit],
+    ];
+    String describe(Uint8List? profile) => IccToSrgb.describe(jpeg(_image, profile));
+    for (final description in [v2, v4]) {
+      expect(describe(icc(p3Primaries, srgbCurve, more: {'desc': description})), 'RGB color profile "Display P3", converted');
+    }
+    expect(describe(null), 'no color profile');
+    expect(describe(adobe), 'RGB color profile, converted');
+    expect(describe(srgb), 'RGB color profile, taken as sRGB');
+    expect(describe(icc(p3Primaries, srgbCurve, space: 'CMYK')), 'CMYK color profile, taken as sRGB');
+    expect(describe(Uint8List.sublistView(p3, 0, 14)), 'damaged color profile, taken as sRGB');
+    expect(
+      IccToSrgb.describe(withSegments(jpeg(_image), exifColor(colorSpace: 0xFFFF, interop: 'R03'))),
+      'Adobe RGB by EXIF, converted',
+    );
+  });
+
   test('JPEG tagged sRGB in EXIF: byte-identical to what the engine decodes', () async {
     final tagged = withSegments(jpeg(_image), exifColor(colorSpace: 1, interop: 'R98'));
     final image = await ImageLoader.decodeBytes(tagged);

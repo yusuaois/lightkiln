@@ -888,6 +888,7 @@ namespace
         CHECK(meta->s0_width == width && meta->s0_height == height);
         CHECK(r->wide == 1 && r->channels == 8 && r->bits_per_channel == 8);
         CHECK(std::string(r->camera_model) == tags.model);
+        CHECK(std::string(r->description).find(", floating point") != std::string::npos);
         const double gain = std::pow(2.0, tags.baseline);
         const float least = std::min(tags.wb[0], std::min(tags.wb[1], tags.wb[2]));
         const auto perceptual = [](double v) {
@@ -1770,6 +1771,36 @@ namespace
         lightkiln::File::remove(packed.c_str());
     }
 
+    // The description of a file goes to the log.
+    void test_description()
+    {
+        SECTION("description of a file");
+        Scene scene;
+        scene.width = 706;
+        scene.height = 538;
+        const std::string path = temp_path("description.dng");
+        for (const auto &[kind, expected] : {
+                 std::make_pair(Kind::bayer, "Bayer, 706x538, software merge_job_test"),
+                 std::make_pair(Kind::six, "X-Trans, 706x538, software merge_job_test"),
+                 std::make_pair(Kind::linear, "no mosaic, 706x538, software merge_job_test"),
+                 std::make_pair(Kind::mono, "no mosaic, 706x538, software merge_job_test, no white balance, no color matrix"),
+             })
+        {
+            Shot shot;
+            shot.kind = kind;
+            CHECK(write_shot(path, scene, shot));
+            LightkilnDecodeResult *r = lightkiln_decode_rgba8(path.c_str(), 1, lut(), nullptr);
+            const std::string text = r ? r->description : "";
+            const size_t end = text.find(", brightest ");
+            CHECK(end != std::string::npos);
+            if (text.substr(0, end) != "Lightkiln Synthetic, DNG 1.4, packed_dng_load_raw(), 16 bit, " + std::string(expected) +
+                                           ", black 512, white 16383")
+                lightkiln_test::fail(__FILE__, __LINE__, text.c_str());
+            lightkiln_free_result(r);
+        }
+        lightkiln::File::remove(path.c_str());
+    }
+
     // Entries after the filled part of the curve get its last value. A completely filled curve and
     // a missing one stay unchanged.
     void test_curve()
@@ -1935,6 +1966,7 @@ int main(int argc, char **argv)
         return time_run(std::atoi(argv[2]), std::atoi(argv[3]), std::atoi(argv[4]), argc >= 6 ? std::atoi(argv[5]) : 4);
     test_layout();
     test_two_at_once();
+    test_description();
     test_curve();
     test_kinds();
     test_orientation();

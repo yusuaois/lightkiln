@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../../core/constants/raw_formats.dart';
 import '../../core/document/document.dart';
 import '../../core/models/sync_options.dart';
+import '../../services/debug/file_facts.dart';
 import '../../services/image/source_probe.dart';
 import '../../core/models/tethered_shot.dart';
 import '../../persistence/codec_v2/sidecar_v2.dart';
@@ -417,13 +418,17 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
   /// earlier call selects its own. [anyMode] ignores the import mode, for merged photos. [develop]
   /// is the start for new photos without a sidecar, saved at once.
   Future<void> addFiles(List<String> paths, {bool anyMode = false, DevelopParams? develop}) async {
+    final given = paths.length;
     if (!anyMode) paths = filterByImportMode(paths, ref.read(importModeProvider));
-    if (paths.isEmpty) return;
-
     final fresh = [
       for (final path in paths)
         if (!_byPath.containsKey(path) && _reading.add(path)) path,
     ];
+    debugPrint(
+      '[Import] $given files: ${fresh.length} new, ${paths.length - fresh.length} listed already, '
+      '${given - paths.length} left out by ${ref.read(importModeProvider).name}',
+    );
+    if (paths.isEmpty) return;
     if (fresh.isEmpty) {
       _selectImported(paths);
       return;
@@ -456,10 +461,19 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
       _reading.removeAll(fresh);
     }
 
+    final watch = Stopwatch()..start();
     for (final path in fresh) {
       await _loadThumbnail(path);
       if (_isDisposed) return;
     }
+    final failed = [
+      for (final path in fresh)
+        if (_byPath[path]?.error case final error?) '${logName(path)} $error',
+    ];
+    debugPrint(
+      '[Import] thumbnails read, ${watch.elapsedMilliseconds} ms'
+      '${failed.isEmpty ? '' : ', ${failed.length} failed: ${failed.take(3).join(', ')}'}',
+    );
   }
 
   /// Syncs settings to the selected photos and saves them at once.

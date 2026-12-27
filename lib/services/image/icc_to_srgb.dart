@@ -63,16 +63,7 @@ final class IccToSrgb {
   static Int32List? _read(ByteData icc) {
     final gray = _text(icc, 16) == 'GRAY';
     if (_text(icc, 36) != 'acsp' || _text(icc, 20) != 'XYZ ' || !gray && _text(icc, 16) != 'RGB ') return null;
-    // Tag table: name, offset, length.
-    ByteData? tag(String name) {
-      for (var at = 132, left = icc.getUint32(128); left > 0; at += 12, left--) {
-        if (_text(icc, at) != name) continue;
-        final start = icc.getUint32(at + 4);
-        return ByteData.sublistView(icc, start, start + icc.getUint32(at + 8));
-      }
-      return null;
-    }
-
+    ByteData? tag(String name) => _tag(icc, name);
     if (tag('A2B0') != null) return null;
     return _table(
       [for (final c in 'rgb'.split('')) _curve(tag(gray ? 'kTRC' : '${c}TRC')!)],
@@ -82,6 +73,45 @@ final class IccToSrgb {
             for (var i = 0; i < 3; i++) tag('${c}XYZ')!.getInt32(8 + i * 4) / 65536,
       ],
     );
+  }
+
+  /// Looks up the tag table: name, offset, length.
+  static ByteData? _tag(ByteData icc, String name) {
+    for (var at = 132, left = icc.getUint32(128); left > 0; at += 12, left--) {
+      if (_text(icc, at) != name) continue;
+      final start = icc.getUint32(at + 4);
+      return ByteData.sublistView(icc, start, start + icc.getUint32(at + 8));
+    }
+    return null;
+  }
+
+  /// The color profile of [file] and what [of] makes of it, for logs: `RGB color profile "Display P3", converted`.
+  static String describe(Uint8List file) {
+    final conversion = of(file);
+    if (conversion != null && !conversion.embedded) return 'Adobe RGB by EXIF, converted';
+    var profile = 'damaged color profile';
+    try {
+      final icc = embeddedIcc(file);
+      if (icc == null) return 'no color profile';
+      final data = ByteData.sublistView(icc);
+      profile = '${_text(data, 16).trim()} color profile';
+      profile += ' "${_nameOf(_tag(data, 'desc')!)}"';
+    } catch (_) {
+      // Damaged, or without a name.
+    }
+    return '$profile, ${conversion == null ? 'taken as sRGB' : 'converted'}';
+  }
+
+  /// The text of a `desc` tag. Version 4 has UTF-16 in several languages, of which this takes the first.
+  static String _nameOf(ByteData tag) {
+    final List<int> units;
+    if (_text(tag, 0) == 'mluc') {
+      final length = tag.getUint32(20), start = tag.getUint32(24);
+      units = [for (var at = start; at < start + length; at += 2) tag.getUint16(at)];
+    } else {
+      units = Uint8List.sublistView(tag, 12, 12 + tag.getUint32(8));
+    }
+    return String.fromCharCodes(units.where((unit) => unit != 0));
   }
 
   /// Computes [_light] from the curves of the three channels and the XYZ of red, green and blue

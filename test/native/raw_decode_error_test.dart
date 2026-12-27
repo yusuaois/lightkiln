@@ -10,9 +10,13 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:lightkiln/native/raw_bridge.dart';
 import 'package:lightkiln/native/raw_bridge_bindings.dart';
+
+import '../helpers/log_lines.dart';
+import '../helpers/temp_dir.dart';
 
 /// What set_error leaves on the native side: an error code and a message ending in 0.
 Pointer<LightkilnDecodeResult> _failed(int code, String message) {
@@ -85,6 +89,28 @@ void main() {
       expect(read(timestamp: timestamp).timestamp, isNull, reason: '$timestamp');
     }
     expect(read(timestamp: 1700000000).timestamp, DateTime.utc(2023, 11, 14, 22, 13, 20));
+  });
+
+  test('a decode is logged with what the file is, or with why it failed and how the file starts', () async {
+    final dir = Directory.systemTemp.createTempSync('lightkiln_decode_log_');
+    addTearDown(() => deleteTempDir(dir));
+    final path = (File(p.join(dir.path, 'My photo.ARW'))..writeAsStringSync('<html>')).path;
+    Future<List<String>> decode(int code, String message, String description) => logLines(() {
+      final ptr = _failed(code, message);
+      addTearDown(() => calloc.free(ptr));
+      for (final (i, unit) in description.codeUnits.indexed) {
+        ptr.ref.descriptionBytes[i] = unit;
+      }
+      RawBridge.logDecode(path, 'ppg')(ptr.ref);
+    });
+
+    const camera = 'Sony ILCE-7M4, sony_arw2_load_raw(), 14 bit';
+    expect(await decode(0, '', 'Sony ILCE-7M4,\n sony_arw2_load_raw(), 14 bit'), [
+      matches(r'^\[RawBridge\] decoded "My photo.ARW", ppg, \d+ ms: ' + RegExp.escape(camera) + r'$'),
+    ]);
+    expect((await decode(-100009, 'Input/output error', camera)).last, endsWith(' ms: Input/output error (-100009), $camera, 6 B, starts with 3C 68 74 6D 6C 3E'));
+    expect((await decode(-2, 'Unsupported file format', '')).last, endsWith(' ms: Unsupported file format (-2), 6 B, starts with 3C 68 74 6D 6C 3E'));
+    expect(await decode(kRawErrCancelled, 'Cancelled', camera), isEmpty);
   });
 
   test('cancel: the error code matches the native source, and the 8-bit entry checks for a cancel after every step and registers LibRaw with the token', () {

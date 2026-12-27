@@ -125,6 +125,40 @@ namespace
         return LIBRAW_SUCCESS;
     }
 
+    // Writes what the file is to description. Call it after opening, when nothing has been changed yet.
+    void describe_file(LibRaw &raw, LightkilnDecodeResult *r)
+    {
+        const auto &d = raw.imgdata;
+        const auto &id = d.idata;
+        const char *decoder = raw.unpack_function_name();
+        char dng[24] = "";
+        if (id.dng_version)
+            std::snprintf(dng, sizeof(dng), "DNG %u.%u, ", id.dng_version >> 24, (id.dng_version >> 16) & 0xff);
+        // Set when neither the file nor the camera table has a color matrix.
+        const bool no_matrix = raw.get_internal_data_pointer()->internal_output_params.raw_color != 0;
+        std::snprintf(r->description, sizeof(r->description), "%s %s, %s%s, %u bit, %s, %ux%u, %s%s%s%s%s",
+                      id.make, id.model, dng, decoder ? decoder : "unknown decoder", d.color.raw_bps,
+                      id.filters == 9 ? "X-Trans" : id.filters ? "Bayer" : "no mosaic",
+                      static_cast<unsigned>(d.sizes.raw_width), static_cast<unsigned>(d.sizes.raw_height),
+                      id.software[0] ? "software " : "no software name", id.software,
+                      d.color.cam_mul[0] > 0 ? "" : ", no white balance", no_matrix ? ", no color matrix" : "",
+                      raw.is_floating_point() ? ", floating point" : "");
+    }
+
+    // Adds what the decode found: the black and white level of the file, the brightest value, and damaged data.
+    void describe_data(LibRaw &raw, LightkilnDecodeResult *r)
+    {
+        // The levels as stored in the file. Processing subtracts the black level from the others.
+        const auto &levels = raw.imgdata.rawdata.color;
+        const unsigned black = levels.black + levels.cblack[0] + (levels.cblack[4] && levels.cblack[5] ? levels.cblack[6] : 0);
+        size_t used = std::strlen(r->description);
+        std::snprintf(r->description + used, sizeof(r->description) - used, ", black %u, white %u, brightest %u",
+                      black, levels.maximum, raw.imgdata.color.data_maximum + black);
+        used = std::strlen(r->description);
+        if (const int damaged = raw.error_count())
+            std::snprintf(r->description + used, sizeof(r->description) - used, ", damaged data (%d)", damaged);
+    }
+
     // Opens a RAW file for [raw]. Returns false on failure, with the reason in [result].
     bool open_file(Raw &raw, const char *path, RawStream &stream, LightkilnDecodeResult *result)
     {
@@ -176,7 +210,10 @@ namespace
         err = raw.open_datastream(stream.get());
 #endif
         if (err == LIBRAW_SUCCESS)
+        {
+            describe_file(raw, result);
             err = check_size(raw);
+        }
         if (err != LIBRAW_SUCCESS)
         {
             set_error(result, err, libraw_strerror(err));
@@ -414,6 +451,7 @@ namespace
         std::memcpy(result->pixels, img->data, img->data_size);
 
         copy_metadata(raw, result);
+        describe_data(raw, result);
 
         LibRaw::dcraw_clear_mem(img);
         raw.recycle();
@@ -641,6 +679,7 @@ namespace
         }
 
         copy_metadata(raw, result);
+        describe_data(raw, result);
         // Free the working buffer before the conversion.
         raw.recycle();
 

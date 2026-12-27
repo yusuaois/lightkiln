@@ -28,6 +28,8 @@ import 'package:lightkiln/services/image/image_loader.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
 
+import 'helpers/log_lines.dart';
+
 const _grid = SourceInfo(600, 400);
 
 void main() {
@@ -218,6 +220,20 @@ void main() {
       await first;
       expect(listed(), ['a.jpg', 'b.jpg', 'd.jpg']);
       expect(active(), 'd.jpg', reason: 'once the earlier import is done, its first photo is selected');
+    });
+
+    test('the log says how many files were taken and which thumbnails failed', () async {
+      final a = photo('a.png', real: true), bad = photo('bad 1.png'), twin = photo('a.arw');
+      final lines = await logLines(() async {
+        await shots().addFiles([a]);
+        await shots().addFiles([a, bad, twin]);
+      });
+      expect(lines.where((line) => line.startsWith('[Import]')), [
+        '[Import] 1 files: 1 new, 0 listed already, 0 left out by rawPriority',
+        matches(r'^\[Import\] thumbnails read, \d+ ms$'),
+        '[Import] 3 files: 2 new, 0 listed already, 1 left out by rawPriority',
+        matches(r'^\[Import\] thumbnails read, \d+ ms, 2 failed: "bad 1.png" .+, "a.arw" .+'),
+      ]);
     });
 
     test('the same path given twice in one import is listed once', () async {

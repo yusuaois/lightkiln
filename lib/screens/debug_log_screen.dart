@@ -76,13 +76,16 @@ Color _tagColor(String tag) {
       t.startsWith('srservice')) {
     return AppColors.debugAi;
   }
-  if (t.startsWith('imageloader') ||
+  if (t == 'photo' ||
+      t == 'import' ||
+      t == 'sourceprobe' ||
+      t.startsWith('imageloader') ||
       t.startsWith('imagenotifier') ||
       t.startsWith('imageutil') ||
       t == 'histogram') {
     return AppColors.debugImageIO;
   }
-  if (t.startsWith('hdr') || t == 'luttexturecache') {
+  if (t.startsWith('hdr') || t == 'rawmerge' || t == 'luttexturecache') {
     return AppColors.debugProcessing;
   }
   if (t == 'exportqueue' ||
@@ -405,7 +408,12 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
         return tag == 'pipeline' ||
             tag == 'multipasspreview' ||
             tag.startsWith('hdr') ||
+            tag == 'rawmerge' ||
             tag == 'luttexturecache' ||
+            tag == 'photo' ||
+            tag == 'import' ||
+            tag == 'sourceprobe' ||
+            tag == 'imageloader' ||
             tag == 'rawbridge';
       case _Filter.export:
         return tag == 'exportqueue' ||

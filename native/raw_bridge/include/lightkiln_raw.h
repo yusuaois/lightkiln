@@ -110,6 +110,10 @@ extern "C"
     // 1 for a wide-range linear DNG (floating point, three channels, no mosaic), for which
     // lightkiln_decode_rgba8 returns a "wide image".
     int32_t wide;
+
+    // For logs: camera, format, decoder, size and software, and after a decode the levels and whether data was damaged.
+    // Empty when the file could not be opened.
+    char description[384];
   } LightkilnDecodeResult;
 
   // Extracts the embedded thumbnail. With thumb_format 0 it is 8-bit RGB, already upright. This
