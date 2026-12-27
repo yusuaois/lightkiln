@@ -171,6 +171,56 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   });
 
+  group('拖着手柄的时候这一项有了画笔：这一次照常拖完，之后才是画布', () {
+    const brush = BrushComponent(id: NodeId('c_brush'));
+
+    /// 从起点手柄往下拖 30，做 [then]，再拖 30，抬起
+    Future<void> dragAcross(WidgetTester tester, {VoidCallback? then}) async {
+      final g = await tester.startGesture(viewOrigin(tester) + _center, kind: PointerDeviceKind.mouse);
+      for (var i = 0; i < 6; i++) {
+        await g.moveBy(const Offset(0, 10));
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(c.read(isUserDraggingSliderProvider), isTrue);
+        if (i == 2) then?.call();
+      }
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(c.read(isUserDraggingSliderProvider), isFalse);
+      // 屏幕上 60 = C 里 120
+      expect(docComponent().start, _start + const Vec2(0, 120));
+      expect(FakeViewport.of(c).log, isNot(contains('start')));
+
+      final stroke = await tester.startGesture(viewOrigin(tester) + const Offset(300, 250), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(FakeViewport.of(c).log, contains('start'));
+      await stroke.cancel();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    testWidgets('另一根手指加上的', (tester) async {
+      await open(tester, 1.0);
+      await dragAcross(
+        tester,
+        then: () => c.read(documentProvider.notifier).apply(
+          (doc) => doc.updateLocal(_localId, (l) => l.addComponent(brush)),
+          labelKeys: const ['local'],
+        ),
+      );
+    });
+
+    testWidgets('原来就有，只是拖的时候才选中它', (tester) async {
+      await open(tester, 1.0);
+      c.read(documentProvider.notifier).applyLoaded(
+        c.read(documentProvider).doc!.updateLocal(_localId, (l) => l.addComponent(brush)),
+      );
+      c.read(selectedLocalIdProvider.notifier).set(null);
+      await tester.pump(const Duration(milliseconds: 100));
+      await dragAcross(tester);
+      expect(c.read(selectedLocalIdProvider), _localId);
+    });
+  });
+
   for (final zoom in const [1.0, 8.0]) {
     testWidgets('拖动中手柄画在指针那里，不等节流后的文档（缩放 $zoom 倍）', (tester) async {
       await open(tester, zoom);

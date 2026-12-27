@@ -955,6 +955,8 @@ class _PreviewZoomViewState extends ConsumerState<PreviewZoomView>
   }
 
   void _onPointerGone(PointerEvent e) {
+    // 按着的时候这个预览换掉了，抬起照样送到这里
+    if (!mounted) return;
     if (e is PointerUpEvent) _onPointerAt(e);
     if (_panPointers.contains(e.pointer)) setState(() => _panPointers.remove(e.pointer));
     if (!_down.remove(e.pointer) || _down.isNotEmpty) return;

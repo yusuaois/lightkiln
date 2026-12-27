@@ -890,7 +890,8 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final sampling = !readOnly && sampleTarget != null && sampleTarget.local == selectedId;
     final picking = ref.watch(strokeSelectionProvider.select((s) => s.picking != null));
     final clickMode = (sampling || picking) && !_holdingDragFlag;
-    final isBrush = !readOnly && _hasBrush(selected);
+    // 手柄还在拖的时候这一项有了画笔：拖完再换成画布，不然这一次拖动没有结尾
+    final isBrush = !readOnly && !_holdingDragFlag && _hasBrush(selected);
     final isWand = !presetMode && isBrush && brush.mode == BrushMode.wand;
     final isSubject = !presetMode && isBrush && brush.mode == BrushMode.subject;
     final busy = brush.wandBusy || brush.samBusy;
@@ -898,7 +899,7 @@ class _LocalMaskOverlayState extends ConsumerState<LocalMaskOverlay> implements 
     final stylusMode = ref.watch(stylusModeProvider.select((s) => s.enabled));
     // 画笔：整个 overlay 是画布（一笔还在画的时候不换成别的，等它结束）
     final strokeMode = (isBrush && !isWand && !isSubject && !sampling && !picking) || _stroke != null;
-    // 按着的时候画布没有了：那一次不会再有回调
+    // 按着的时候画布没有了：那一次不会再有回调，留在按下的地方的十字也收掉
     if (!strokeMode && !clickMode && _press != _Press.stroke) {
       _press = _Press.stroke;
       _cursorScreen = null;

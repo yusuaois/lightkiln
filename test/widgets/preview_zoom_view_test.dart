@@ -209,6 +209,39 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  testWithDir('按着中键平移的时候控件重建了：抬起不出错，再按下照常平移', (tester) async {
+    await open(tester);
+    await tester.pumpWidget(host(imageKey: 'A-ppg', viewKey: _viewA));
+    await tester.pump();
+    await zoomAt(tester, const Offset(200, 200), 3);
+
+    /// 按住中键往左拖，还没抬起；画面跟着走了
+    Future<TestGesture> pan() async {
+      final before = controller(tester).getTranslation().x;
+      final g = await tester.startGesture(
+        const Offset(200, 200),
+        kind: PointerDeviceKind.mouse,
+        buttons: kMiddleMouseButton,
+      );
+      for (var i = 0; i < 5; i++) {
+        await g.moveBy(const Offset(-12, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(controller(tester).getTranslation().x, lessThan(before - 40));
+      return g;
+    }
+
+    final held = await pan();
+    await tester.pumpWidget(host(imageKey: 'A-ahd', viewKey: _viewA));
+    await tester.pump();
+    await held.up();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await (await pan()).up();
+    await tester.pump(const Duration(seconds: 1));
+    expectConsistent(tester, '重建之后又平移');
+  });
+
   testWithDir('控件没有重建、输出尺寸变了（提交裁剪）：复位并发布', (tester) async {
     await open(tester);
     await tester.pumpWidget(host(imageKey: 'A', viewKey: _viewA));

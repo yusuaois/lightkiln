@@ -884,6 +884,41 @@ void main() {
     expect(painter(tester).cursor, isNull);
   });
 
+  for (final how in ['Esc', '安卓的返回键', '另一根手指再点一下「取样」']) {
+    testWidgets('没有画笔的局部调整：按着照片的时候取样关掉了（$how），照片上不留光标，之后的每一笔都在', (tester) async {
+      final h = await open(tester, [_graded(), _painted(_mid, _other)]);
+      await tapChip(h);
+      final g = await press(h, on(h, 0.6, 0.6), steps: 4);
+      expect(painter(tester).cursor, isNotNull);
+      switch (how) {
+        case 'Esc':
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        case '安卓的返回键':
+          await tester.binding.handlePopRoute();
+        default:
+          await tester.tap(chip(), pointer: 7);
+      }
+      await h.settle();
+      expect(sampling(h), isNull);
+      await g.up();
+      await h.settle();
+      expect(viewport(h).samples, isEmpty);
+      expect(painter(tester).cursor, isNull);
+
+      h.c.read(selectedLocalIdProvider.notifier).set(_other);
+      await h.settle();
+      expect(painter(tester).cursor, isNull);
+      for (final (i, y) in [0.3, 0.5].indexed) {
+        final stroke = await press(h, on(h, 0.3, y), pointer: 20 + i, steps: 8);
+        await stroke.up();
+        await h.settle();
+        // 原来就有一笔
+        expect((local(h, _other).components.first as BrushComponent).strokes, hasLength(i + 2));
+      }
+      await h.finish();
+    });
+  }
+
   testWidgets('减淡、加深页没有取样；在那里画不受上一页开过取样的影响', (tester) async {
     final h = await open(tester, [_painted()]);
     await tapChip(h);
