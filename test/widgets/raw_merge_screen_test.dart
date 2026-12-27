@@ -210,6 +210,8 @@ void main() {
   testWidgets('做不了的：各说各的原因，列表和文件夹不变', (tester) async {
     final paths = await pump(tester, ['x.NEF', 'y.NEF']);
     final before = files();
+    // Windows 上说得出是哪个盘
+    final diskFull = Platform.isWindows ? 'rawMergeDriveFull' : 'rawMergeDiskFull';
     for (final (notices, arrange) in <(String, void Function())>[
       ('rawMergeMismatch', () => native.infos['y.NEF'] = FakeRawMergeNative.info(model: 'Y')),
       ('rawMergeMismatch', () => native.infos['y.NEF'] = FakeRawMergeNative.info(width: 3000)),
@@ -222,8 +224,8 @@ void main() {
         () => native.fails['probe y.NEF'] = const RawMergeUnsupportedException(RawMergeKind.float, ''),
       ),
       ('hdrNotEnoughMemory', () => memory = 1 << 20),
-      ('rawMergeDiskFull', () => native.freeTemp = 1 << 20),
-      ('rawMergeDiskFull', () => native.freeOutput = 1 << 20),
+      (diskFull, () => native.freeTemp = 1 << 20),
+      (diskFull, () => native.freeOutput = 1 << 20),
       ('hdrMergeDecodeFailed', () => native.fails['probe x.NEF'] = RawDecodeException(-1, 'missing')),
       ('hdrMergeDecodeFailed', () => native.fails['decode y.NEF'] = RawDecodeException(-2, 'broken')),
       (
