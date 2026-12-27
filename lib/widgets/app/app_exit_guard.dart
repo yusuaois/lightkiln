@@ -103,7 +103,7 @@ class AppExitGuard extends ConsumerStatefulWidget {
       }
       await _stopTether(container);
       notice.close();
-      if (saved == true && context.mounted) await _installOnExit(context, container);
+      if (context.mounted) await _installOnExit(context, container, saved: saved == true);
       RunLog.close();
       return true;
     } finally {
@@ -111,10 +111,11 @@ class AppExitGuard extends ConsumerStatefulWidget {
     }
   }
 
-  /// Installs a downloaded update on exit without restarting. Exits even when that fails.
-  static Future<void> _installOnExit(BuildContext context, ProviderContainer container) async {
+  /// Installs a downloaded update on exit without restarting, unless edits are not [saved]. Exits even when that fails.
+  static Future<void> _installOnExit(BuildContext context, ProviderContainer container, {required bool saved}) async {
     final update = container.read(updateProvider);
     if (update is! UpdateReady || !update.installsOnExit) return;
+    if (!saved) return debugPrint('[Update] not installed on exit, because some edits are not saved');
     final notice = _Notice(context, 'updateInstalling');
     try {
       await container

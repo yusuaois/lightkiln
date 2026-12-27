@@ -6,6 +6,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../debug/file_facts.dart';
+import '../debug/task_log.dart';
 import 'update_http.dart';
 import 'update_service.dart';
 
@@ -55,7 +57,7 @@ class UpdateDownloader {
       try {
         await entry.delete(recursive: true);
       } on FileSystemException catch (e) {
-        debugPrint('[Update] cannot delete ${entry.path}: $e');
+        debugPrint('[Update] cannot delete ${logName(entry.path)}: ${e.osError ?? e.message}');
       }
     }
   }
@@ -68,9 +70,29 @@ class UpdateDownloader {
     UpdateAsset asset, {
     required void Function(int received) onProgress,
     required Future<void> cancelled,
-  }) => withSystemProxy(() => _download(asset, onProgress, cancelled));
+  }) async {
+    final log = TaskLog('[Update] download', '${asset.name}, ${bytesForLog(asset.size)}');
+    void progress(int received) {
+      log.detail = '${bytesForLog(received)} received';
+      onProgress(received);
+    }
 
-  Future<File?> _download(UpdateAsset asset, void Function(int received) onProgress, Future<void> cancelled) async {
+    try {
+      final file = await withSystemProxy(() => _download(asset, progress, cancelled, log));
+      file == null ? log.cancelled() : log.done();
+      return file;
+    } catch (e, stack) {
+      log.failed(e, stack);
+      rethrow;
+    }
+  }
+
+  Future<File?> _download(
+    UpdateAsset asset,
+    void Function(int received) onProgress,
+    Future<void> cancelled,
+    TaskLog log,
+  ) async {
     var stop = false;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     unawaited(
@@ -84,11 +106,12 @@ class UpdateDownloader {
       await folder.create(recursive: true);
       if (await isIntact(file(asset), asset)) return file(asset);
       if (!await part.exists() || await part.length() != asset.size) {
-        await _receive(client, asset, part, onProgress, () => stop);
+        await _receive(client, asset, part, onProgress, () => stop, log);
       }
       if (!stop) {
+        log.stage('verify');
         if (await isIntact(part, asset)) return await part.rename(file(asset).path);
-        throw const UpdateException(UpdateProblem.mismatch);
+        throw const UpdateException(UpdateProblem.mismatch, 'wrong checksum');
       }
     } on UpdateException {
       await _discard(part);
@@ -108,7 +131,7 @@ class UpdateDownloader {
     try {
       if (await part.exists()) await part.delete();
     } on FileSystemException catch (e) {
-      debugPrint('[Update] cannot delete ${part.path}: $e');
+      debugPrint('[Update] cannot delete ${logName(part.path)}: ${e.osError ?? e.message}');
     }
   }
 
@@ -118,9 +141,11 @@ class UpdateDownloader {
     File part,
     void Function(int received) onProgress,
     bool Function() stopped,
+    TaskLog log,
   ) async {
     var from = await part.exists() ? await part.length() : 0;
     if (from > asset.size) from = 0;
+    log.stage('connect');
     final request = await client.getUrl(Uri.parse(asset.url));
     if (from > 0) request.headers.set(HttpHeaders.rangeHeader, 'bytes=$from-');
     final response = await request.close().timeout(stallTimeout);
@@ -131,12 +156,15 @@ class UpdateDownloader {
       from = 0; // The server does not continue: start over
     } else if (from > 0 && response.statusCode == HttpStatus.requestedRangeNotSatisfiable) {
       await part.delete();
-      return _receive(client, asset, part, onProgress, stopped);
+      return _receive(client, asset, part, onProgress, stopped, log);
     } else {
       throw HttpException('HTTP ${response.statusCode}');
     }
+    log.stage(from > 0 ? 'receive from ${bytesForLog(from)}' : 'receive');
     final length = response.contentLength;
-    if (length >= 0 && from + length != asset.size) throw const UpdateException(UpdateProblem.mismatch);
+    if (length >= 0 && from + length != asset.size) {
+      throw UpdateException(UpdateProblem.mismatch, 'the server sends ${bytesForLog(length)}');
+    }
 
     final out = await part.open(mode: from > 0 ? FileMode.append : FileMode.write);
     try {
@@ -145,7 +173,7 @@ class UpdateDownloader {
       await for (final chunk in response.timeout(stallTimeout)) {
         if (stopped()) return;
         received += chunk.length;
-        if (received > asset.size) throw const UpdateException(UpdateProblem.mismatch);
+        if (received > asset.size) throw const UpdateException(UpdateProblem.mismatch, 'too long');
         await out.writeFrom(chunk);
         onProgress(received);
       }

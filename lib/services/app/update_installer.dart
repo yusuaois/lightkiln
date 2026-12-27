@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
@@ -48,7 +50,8 @@ Future<bool> _isWritable(String folder) async {
     await probe.writeAsBytes(const []);
     await probe.delete();
     return true;
-  } on FileSystemException {
+  } on FileSystemException catch (e) {
+    debugPrint('[Update] the folder of the app is not writable: ${e.osError ?? e.message}');
     return false;
   }
 }
@@ -76,19 +79,27 @@ class WindowsInstaller implements UpdateInstaller {
   /// Needs the file list made when packaging, from which the setup program knows the old files.
   /// Local builds have none.
   @override
-  Future<bool> canInstall() async =>
-      await File(p.join(folder, 'lightkiln-files.txt')).exists() && await _isWritable(folder);
+  Future<bool> canInstall() async {
+    if (await File(p.join(folder, 'lightkiln-files.txt')).exists()) return _isWritable(folder);
+    debugPrint('[Update] the folder of the app has no lightkiln-files.txt');
+    return false;
+  }
 
   @override
   Future<bool> install(File package, UpdateAsset asset, {required bool reopen, required String language}) async {
-    final cache = package.parent.parent.path;
+    final cache = package.parent.parent.path, log = setupLog(package.parent);
+    try {
+      if (await log.exists()) await log.delete(); // Of an earlier update.
+    } on FileSystemException catch (e) {
+      debugPrint('[Update] cannot delete the log of the setup program: ${e.osError ?? e.message}');
+    }
     await start(
       package.path,
       [
         ...reopen ? const ['/SILENT', '/UPDATE=1'] : const ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/UPDATE=quiet'],
         '/DIR=$folder',
         '/LANG=${language == 'zh' ? 'zh' : 'en'}',
-        '/LOG=${p.join(cache, 'update_install.log')}',
+        '/LOG=${log.path}',
       ],
       workingDirectory: cache,
       mode: ProcessStartMode.detached,
@@ -96,6 +107,40 @@ class WindowsInstaller implements UpdateInstaller {
     return true;
   }
 }
+
+/// Log of the setup program (Inno Setup) from the last update. [folder] is the folder for downloads.
+File setupLog(Directory folder) => File(p.join(folder.parent.path, 'update_install.log'));
+
+/// [setupLog] for the log of the app: the last 100 lines without those about files that were installed as expected.
+/// Null when there is none.
+Future<String?> readSetupLog(Directory folder) async {
+  final log = setupLog(folder);
+  final String text;
+  try {
+    if (!await log.exists()) return null;
+    text = utf8.decode(await log.readAsBytes(), allowMalformed: true);
+  } on FileSystemException catch (e) {
+    return 'unreadable: ${e.osError ?? e.message}';
+  }
+  final kept = <String>[];
+  String? file; // Line with the name of the file that is being installed.
+  for (final line in const LineSplitter().convert(text)) {
+    if (line.contains('Dest filename: ')) {
+      file = line;
+    } else if (line.contains('Successfully installed the file.')) {
+      file = null;
+    } else if (line.trim().isNotEmpty && !_usualForFile.hasMatch(line)) {
+      kept.addAll([?file, line]);
+      file = null;
+    }
+  }
+  kept.addAll([?file]);
+  return kept.skip(max(0, kept.length - 100)).join('\n');
+}
+
+final _usualForFile = RegExp(
+  '-- File entry --|Dest file exists|Time stamp of |Version of (our|existing) file|Installing the file|Creating directory: ',
+);
 
 /// Replaces the AppImage file: the new one is placed next to it, checked, then renamed over it. The
 /// running app keeps the old file open and is not affected.
@@ -126,7 +171,9 @@ class AppImageInstaller implements UpdateInstaller {
       final written = await fresh.open(mode: FileMode.append);
       await written.flush();
       await written.close();
-      if (!await UpdateDownloader.isIntact(fresh, asset)) throw const UpdateException(UpdateProblem.mismatch);
+      if (!await UpdateDownloader.isIntact(fresh, asset)) {
+        throw const UpdateException(UpdateProblem.mismatch, 'the copy differs');
+      }
       final chmod = await Process.run('chmod', ['755', fresh.path]);
       if (chmod.exitCode != 0) throw UpdateException(UpdateProblem.install, chmod.stderr);
       await fresh.rename(target);

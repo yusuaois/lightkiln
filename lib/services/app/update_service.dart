@@ -107,7 +107,6 @@ class UpdateService {
   }
 
   static Future<UpdateInfo?> check() async {
-    debugPrint('[UpdateService] Checking for updates...');
     final resp = await withSystemProxy(
       () => http.get(
         Uri.parse(AppInfo.latestReleaseApi),
@@ -115,14 +114,18 @@ class UpdateService {
       ),
     ).timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) {
-      debugPrint('[UpdateService] API returned ${resp.statusCode}');
+      // GitHub allows 60 requests an hour for each address on the internet, which many devices can share.
+      final limited = resp.headers['x-ratelimit-remaining'] == '0';
+      debugPrint('[Update] check failed: HTTP ${resp.statusCode}${limited ? ', too many requests' : ''}');
       return null;
     }
 
     final json =
         jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
     final info = await PackageInfo.fromPlatform();
-    return parseRelease(json, current: info.version); // For example 2.6.3
+    final release = parseRelease(json, current: info.version); // For example 2.6.3
+    if (release == null) debugPrint('[Update] check failed: the answer has no version');
+    return release;
   }
 
   /// Converts a GitHub release, null without a version. Fields that are not as expected count as

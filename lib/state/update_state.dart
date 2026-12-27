@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/app/update_download.dart';
 import '../services/app/update_installer.dart';
 import '../services/app/update_service.dart';
+import '../services/debug/error_log.dart';
+import '../services/debug/file_facts.dart';
 import 'app_settings_state.dart';
 
 /// Progress of an update.
@@ -103,6 +105,9 @@ class UpdateNotifier extends Notifier<UpdateState> {
       tried = prefs.getString(_installingKey);
       if (last != current) await prefs.setString(_versionKey, current);
       if (tried != null) await prefs.remove(_installingKey);
+      if (last != null && last != current) debugPrint('[Update] this is $current, the last run was $last');
+      if (!ref.mounted) return;
+      if (tried != null) await _logInstallation(tried, worked: tried == current);
       if (!ref.mounted) return;
       if (last != null && UpdateService.isNewer(current, last)) {
         state = UpdateDone(current);
@@ -112,6 +117,14 @@ class UpdateNotifier extends Notifier<UpdateState> {
       debugPrint('[Update] previous version unknown: $e');
     }
     if (ref.mounted && ref.read(updateCheckOnStartProvider)) await _check(automatic: true, tried: tried);
+  }
+
+  Future<void> _logInstallation(String version, {required bool worked}) async {
+    final log = await readSetupLog(await ref.read(updateFolderProvider.future));
+    debugPrint(
+      '[Update] ${worked ? 'installed' : 'failed to install'} $version'
+      '${log == null ? '' : ', log of the setup program:\n$log'}',
+    );
   }
 
   /// A check by the user also reports a skipped version.
@@ -124,11 +137,15 @@ class UpdateNotifier extends Notifier<UpdateState> {
       if (state is UpdateDownloading) return UpdateCheck.found;
 
       if (!info.hasUpdate) {
+        debugPrint('[Update] up to date, the latest version is ${info.latestVersion}');
         await (await _downloader).keepOnly(null);
         if (ref.mounted && state is! UpdateDone) state = const UpdateNone();
         return UpdateCheck.upToDate;
       }
-      if (automatic && await UpdateService.ignoredVersion() == info.latestVersion) return UpdateCheck.found;
+      if (automatic && await UpdateService.ignoredVersion() == info.latestVersion) {
+        debugPrint('[Update] ${info.latestVersion} is available, but was skipped');
+        return UpdateCheck.found;
+      }
 
       final installer = ref.read(updateInstallerProvider);
       final kind = installer?.kind ?? currentInstallKind();
@@ -137,6 +154,13 @@ class UpdateNotifier extends Notifier<UpdateState> {
       final downloader = await _downloader;
       await downloader.keepOnly(installs ? asset : null);
       final ready = installs && await UpdateDownloader.isIntact(downloader.file(asset!), asset);
+      debugPrint(
+        '[Update] ${info.latestVersion} is available: ${[
+          asset == null ? 'no file for ${kind?.name}' : '${asset.name}, ${bytesForLog(asset.size)}',
+          if (asset != null && !installs) 'cannot be installed in the app',
+          if (ready) 'downloaded already',
+        ].join(', ')}',
+      );
       if (!ref.mounted) return UpdateCheck.failed;
       state = switch (ready) {
         true when tried == info.latestVersion => UpdateFailed(info, asset!, UpdateProblem.install),
@@ -146,8 +170,8 @@ class UpdateNotifier extends Notifier<UpdateState> {
         false => UpdateFound(info, installs || installer == null ? asset : null, installs: installs),
       };
       return UpdateCheck.found;
-    } catch (e) {
-      debugPrint('[Update] check failed: $e');
+    } catch (e, stack) {
+      debugPrint('[Update] check failed: ${describeError(e, stack)}');
       return UpdateCheck.failed;
     }
   }
@@ -181,7 +205,6 @@ class UpdateNotifier extends Notifier<UpdateState> {
       if (!ref.mounted) return;
       state = file == null ? UpdateFound(info, asset, installs: true) : _ready(info, asset);
     } on UpdateException catch (e) {
-      debugPrint('[Update] download failed: $e');
       if (ref.mounted) state = UpdateFailed(info, asset, e.problem);
     } finally {
       if (_cancel == cancel) _cancel = null;
@@ -215,15 +238,18 @@ class UpdateNotifier extends Notifier<UpdateState> {
       final package = (await _downloader).file(asset);
       if (!await UpdateDownloader.isIntact(package, asset)) {
         if (await package.exists()) await package.delete();
-        throw const UpdateException(UpdateProblem.mismatch);
+        throw const UpdateException(UpdateProblem.mismatch, 'changed since the download');
       }
       await prefs.setString(_installingKey, info.latestVersion);
+      debugPrint('[Update] installing ${asset.name} ${reopen ? 'and starting again' : 'on exit'}');
       if (await ref.read(updateInstallerProvider)!.install(package, asset, reopen: reopen, language: language)) {
+        debugPrint('[Update] closing the app for the update');
         return true;
       }
+      debugPrint('[Update] installation cancelled or not allowed');
       await prefs.remove(_installingKey);
-    } catch (e) {
-      debugPrint('[Update] installation failed: $e');
+    } catch (e, stack) {
+      debugPrint('[Update] installation failed: ${describeError(e, stack)}');
       await prefs.remove(_installingKey);
       final problem = e is UpdateException ? e.problem : UpdateProblem.install;
       if (ref.mounted) state = UpdateFailed(info, asset, problem);

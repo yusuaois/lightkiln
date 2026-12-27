@@ -17,6 +17,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'helpers/log_lines.dart';
+
 class FakeInstaller implements UpdateInstaller {
   FakeInstaller({this.writable = true, this.quits = true, this.error});
   bool writable, quits;
@@ -174,6 +176,32 @@ void main() {
     expect(state(), isA<UpdateReady>());
   });
 
+  test('the log has what a check found', () async {
+    Future<List<String>> checking() => logLines(() => online(notifier().check));
+    expect(await logLines(start), ['[Update] 3.0.1 is available: $name, 2.5 MB']);
+    installer.writable = false;
+    expect(await checking(), ['[Update] 3.0.1 is available: $name, 2.5 MB, cannot be installed in the app']);
+    await notifier().skip();
+    expect(await logLines(start), ['[Update] 3.0.1 is available, but was skipped']);
+    release!['assets'] = <Object?>[];
+    expect(await checking(), ['[Update] 3.0.1 is available: no file for windows']);
+    release!['tag_name'] = 'v3.0.0';
+    expect(await checking(), ['[Update] up to date, the latest version is 3.0.0']);
+    release!['tag_name'] = null;
+    expect(await checking(), ['[Update] check failed: the answer has no version']);
+    release = null;
+    expect(await checking(), ['[Update] check failed: SocketException: offline']);
+    expect(
+      await logLines(
+        () => http.runWithClient(
+          notifier().check,
+          () => MockClient((_) async => http.Response('', 403, headers: {'x-ratelimit-remaining': '0'})),
+        ),
+      ),
+      ['[Update] check failed: HTTP 403, too many requests'],
+    );
+  });
+
   group('after the download', () {
     setUp(() async {
       package().parent.createSync(recursive: true);
@@ -208,6 +236,28 @@ void main() {
       open();
       await start();
       expect(state(), isA<UpdateReady>(), reason: 'not tried again, so not mentioned again');
+    });
+
+    test('the log says that it was tried and how it ended, with the log of the setup program', () async {
+      final trying = await logLines(() => notifier().install(reopen: false, language: 'zh'));
+      expect(trying, ['[Update] installing $name on exit', '[Update] closing the app for the update']);
+      setupLog(package().parent).writeAsStringSync('*** Setup exit code: 5\r\n');
+      open();
+      expect(await logLines(start), [
+        '[Update] failed to install 3.0.1, log of the setup program:\n*** Setup exit code: 5',
+        '[Update] 3.0.1 is available: $name, 2.5 MB, downloaded already',
+      ]);
+      expect(await logLines(start), hasLength(1), reason: 'told only once');
+
+      await notifier().download();
+      await install();
+      setupLog(package().parent).deleteSync();
+      open();
+      expect(await logLines(() => start(version: '3.0.1')), [
+        '[Update] this is 3.0.1, the last run was 3.0.0',
+        '[Update] installed 3.0.1',
+        '[Update] up to date, the latest version is 3.0.1',
+      ]);
     });
 
     test('verified again before the installation: a changed package is deleted, not installed', () async {

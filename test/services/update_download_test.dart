@@ -9,6 +9,8 @@ import 'package:lightkiln/services/app/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/log_lines.dart';
+
 /// A file that another program has open: it can be read and written, but not deleted.
 class _HeldFile implements File {
   _HeldFile(this._file);
@@ -122,6 +124,29 @@ void main() {
     expect(ranges.last, 'bytes=$got-');
     expect(seen.first, got);
     expect(files(), ['lightkiln_v3.0.1_Windows_Setup.exe']);
+  });
+
+  test('the log has the time of each stage and how far a broken download got', () async {
+    answer = half;
+    final broken = await logLines(() => expectLater(download(asset()), throwsA(anything)));
+    answer = null;
+    final whole = await logLines(() => download(asset()));
+    answer = (request) async {
+      request.response.contentLength = 20;
+      request.response.write('<html>Sign in</html>');
+      await request.response.close();
+    };
+    final page = await logLines(() => expectLater(download(asset(digest: '1' * 64)), throwsA(anything)));
+
+    const name = r'\[Update\] download';
+    expect([...broken, ...whole, ...page], [
+      matches('^$name started: lightkiln_v3.0.1_Windows_Setup.exe, 3.1 MB, '),
+      matches('^$name failed in receive, 1\\.\\d MB received after .*connect \\d+ ms, receive .*Connection closed'),
+      matches('^$name started: '),
+      matches('^$name done in .*connect \\d+ ms, receive from 1\\.\\d MB \\d+ ms, verify \\d+ ms'),
+      matches('^$name started: '),
+      matches('^$name failed in receive after .*mismatch, the server sends 20 B'),
+    ]);
   });
 
   test('the server cannot continue: starts again', () async {

@@ -7,6 +7,8 @@ import 'package:lightkiln/services/app/update_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/log_lines.dart';
+
 void main() {
   late Directory dir;
   late File package;
@@ -56,6 +58,72 @@ void main() {
         log,
       ]);
       expect({for (final r in runs) (r.$3, r.$4)}, {(dir.path, ProcessStartMode.detached)});
+    });
+
+    test('the log says why it cannot be installed from the app', () async {
+      expect(await logLines(WindowsInstaller(dir.path).canInstall), [
+        '[Update] the folder of the app has no lightkiln-files.txt',
+      ]);
+    });
+
+    group('log of the setup program', () {
+      String line(String text) => '2026-03-04 05:06:07.089   $text';
+      List<String> file(String name, [List<String> then = const ['Successfully installed the file.']]) => [
+        '-- File entry --',
+        'Dest filename: C:\\Lightkiln\\$name',
+        'Time stamp of our file: 2026-03-04 05:06:08.000',
+        'Dest file exists.',
+        'Time stamp of existing file: 2026-02-03 04:05:06.000',
+        'Installing the file.',
+        'Creating directory: C:\\Lightkiln\\data',
+        ...then,
+      ].map(line).toList();
+
+      Future<List<String>?> read(List<String> lines) async {
+        setupLog(package.parent).writeAsStringSync('\uFEFF${lines.join('\r\n')}\r\n');
+        return (await readSetupLog(package.parent))?.split('\n');
+      }
+
+      test('leaves out the files that were installed as expected', () async {
+        final start = line('Setup version: Inno Setup version 6.7.1');
+        final box = [
+          line('Defaulting to OK for suppressed message box (OK):'),
+          '                          无法替换文件：',
+          r'                          C:\Lightkiln\data\icudtl.dat',
+        ];
+        final lines = [
+          '\uFEFF$start',
+          ...file('lightkiln.exe'),
+          ...file('data\\a.txt'),
+          ...box,
+          line('*** Setup exit code: 5'),
+        ];
+        expect(await read(lines), ['\uFEFF$start', ...box, line('*** Setup exit code: 5')]);
+      });
+
+      test('names the file that failed, also when the log ends there', () async {
+        final name = line(r'Dest filename: C:\Lightkiln\b.dll'), retry = line('The existing file appears to be in use (32). Retrying.');
+        expect(await read(file('b.dll', ['The existing file appears to be in use (32). Retrying.'])), [name, retry]);
+        expect(await read(file('b.dll', const [])), [name]);
+      });
+
+      test('has at most the last 100 lines, and none is no problem', () async {
+        expect(await readSetupLog(package.parent), isNull);
+        final lines = [for (var i = 0; i < 250; i++) line('Cannot move $i')];
+        expect(await read(lines), lines.sublist(150));
+      });
+
+      test('that of an earlier update is deleted before the next one', () async {
+        final log = setupLog(package.parent)..writeAsStringSync('old');
+        final installer = WindowsInstaller(
+          dir.path,
+          start: (_, _, {workingDirectory, mode = ProcessStartMode.normal}) async {
+            expect(log.existsSync(), isFalse);
+            return Process.start(Platform.resolvedExecutable, ['--version']);
+          },
+        );
+        await installer.install(package, assetOf(''), reopen: false, language: 'zh');
+      });
     });
   });
 

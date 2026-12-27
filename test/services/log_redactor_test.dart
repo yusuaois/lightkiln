@@ -197,6 +197,14 @@ void main() {
         '[Camera] cannot save $name': 'cannot save',
         '[Camera] cannot move a photo to the folder: Rename failed, path = $path, OS Error: Access is denied, errno = 5':
             'errno = 5',
+        '[Update] failed to install 3.0.1, log of the setup program:\n'
+                '2026-03-04 05:06:07.089   Setup command line: /VERYSILENT /DIR=${path.replaceAll('.ARW', '')} /LANG=zh\n'
+                '2026-03-04 05:06:07.089   Dest filename: $path\n'
+                '2026-03-04 05:06:07.089   The existing file appears to be in use (32). Retrying.':
+            'The existing file appears to be in use (32). Retrying.',
+        '[Update] download failed in receive, 1.6 MB received after 9.1 s, 312 MB used: '
+                'UpdateException(download, FileSystemException: writeFrom failed, path = $path (OS Error: full, errno = 28))':
+            'errno = 28',
         '[LensfunDB] Skipped $path: XmlParserException: bad': 'bad',
         '[FlutterError] Exception: Invalid image data (resolving an image codec)\nPath: $path\n#0      _futurize (dart:ui/painting.dart:9223)':
             'Invalid image data (resolving an image codec)',
@@ -247,6 +255,9 @@ void main() {
           "'camera->functions->trigger_capture (camera, context)' failed: -1",
       '[Camera] cannot connect: E_CAMERA, Could not claim the USB device (-53)',
       '[Tether] watching a folder with 120 photos (on the network)',
+      '[Update] 3.0.1 is available: lightkiln_v3.0.1_Windows_Setup.exe, 45.2 MB, downloaded already',
+      '[Update] download done in 12.3 s (connect 140 ms, receive from 1.6 MB 11980 ms, verify 160 ms)',
+      '[Update] failed to install 3.0.1, log of the setup program:\n*** Setup exit code: 5',
     ]) {
       expect(redact(line), line);
     }
