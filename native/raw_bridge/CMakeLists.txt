@@ -141,6 +141,40 @@ if(MSVC)
 endif()
 
 # ============================================================================
+# libjxl（JPEG XL，只要解码）：四个平台都从 third_party/libjxl 的源码编成静态库 jxl_dec
+# ============================================================================
+set(JXL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libjxl")
+foreach(_dep highway/CMakeLists.txt brotli/CMakeLists.txt skcms/skcms.h)
+    if(NOT EXISTS "${JXL_PATH}/third_party/${_dep}")
+        message(FATAL_ERROR
+            "\nlibjxl or one of its dependencies is missing: ${JXL_PATH}/third_party/${_dep}\n"
+            "Fix:\n"
+            "  git submodule update --init third_party/libjxl\n"
+            "  git -C third_party/libjxl submodule update --init --depth 1"
+            " third_party/highway third_party/brotli third_party/skcms\n"
+        )
+    endif()
+endforeach()
+# 在函数里设：别的工程也用的这几个变量不受影响
+function(e4pix_add_jxl)
+    set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+    set(BUILD_SHARED_LIBS OFF)
+    set(BUILD_TESTING OFF)
+    foreach(_part TOOLS DEVTOOLS DOXYGEN MANPAGES BENCHMARK EXAMPLES JNI SJPEG OPENEXR PLUGINS VIEWERS TCMALLOC FUZZERS
+                  TRANSCODE_JPEG BOXES COVERAGE)
+        set(JPEGXL_ENABLE_${_part} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    set(JPEGXL_BUNDLE_LIBPNG OFF CACHE BOOL "" FORCE)
+    set(JPEGXL_ENABLE_SKCMS ON CACHE BOOL "" FORCE)
+    # arm64 上只留一套 NEON 的代码
+    foreach(_target NEON_BF16 NEON_WITHOUT_AES SVE SVE2 SVE_256 SVE2_128)
+        set(JPEGXL_ENABLE_HWY_${_target} OFF CACHE BOOL "" FORCE)
+    endforeach()
+    add_subdirectory("${JXL_PATH}" libjxl EXCLUDE_FROM_ALL)
+endfunction()
+e4pix_add_jxl()
+
+# ============================================================================
 # 桥接动态库
 # ============================================================================
 add_library(e4pix_raw SHARED
@@ -167,7 +201,7 @@ if(NOT MSVC)
 endif()
 
 find_package(Threads REQUIRED)
-target_link_libraries(e4pix_raw PRIVATE ${LIBRAW_LIB} e4pix_deflate Threads::Threads)
+target_link_libraries(e4pix_raw PRIVATE ${LIBRAW_LIB} e4pix_deflate jxl_dec Threads::Threads)
 # libdeflate 的接口自带「可见」的标记：不让它们从这个动态库里露出去（别的库可能带着自己的一份）
 if(UNIX AND NOT APPLE)
     target_link_options(e4pix_raw PRIVATE "LINKER:--exclude-libs,libe4pix_deflate.a")

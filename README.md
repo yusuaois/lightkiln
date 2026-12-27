@@ -141,9 +141,11 @@ e4pix 是一款跨平台的 RAW 照片编辑与联机拍摄工具。它从联机
 ### 编译与运行
 
 ```bash
-# 克隆（LibRaw 为 submodule）
-git clone --recurse-submodules https://github.com/yusuaois/e4pix.git
+# 克隆（LibRaw、libjxl 为 submodule）
+git clone https://github.com/yusuaois/e4pix.git
 cd e4pix
+git submodule update --init
+git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
 
 # 安装依赖
 flutter pub get
@@ -284,13 +286,15 @@ Under the hood: **LibRaw** (C++ via FFI) for RAW decoding, a custom **GPU shader
 ### Build
 
 ```bash
-git clone --recurse-submodules https://github.com/yusuaois/e4pix.git
+git clone https://github.com/yusuaois/e4pix.git
 cd e4pix
+git submodule update --init
+git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
 flutter pub get
 flutter run -d windows   # or -d android
 ```
 
-**Requirements**: Flutter SDK 3.x+, Visual Studio 2022 (Windows) or Android Studio + NDK (Android). LibRaw builds automatically via CMake. EdgeSAM models bundled in `assets/models/`.
+**Requirements**: Flutter SDK 3.x+, Visual Studio 2022 (Windows) or Android Studio + NDK (Android). LibRaw and libjxl build automatically via CMake. EdgeSAM models bundled in `assets/models/`.
 
 **AI**: Add your API key under **Settings → AI Configuration**. Stored locally only.
 
