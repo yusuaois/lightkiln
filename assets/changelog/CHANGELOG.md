@@ -284,6 +284,8 @@
 * 安卓：修复未授予「所有文件访问」权限时，从文件夹导入没有反应的问题，现在会提示原因
 * 修复更新镜头库时离开该页面，更新成功却提示失败
 * 修复滑块为 0 时显示为「-0.0」
+* 修复 Linux 版 AppImage 无法启动
+* 修复 Linux 版主体蒙版和超分辨率无法使用
 
 ## ⚠️ 行为变化 (Behavior Changes)
 * 电脑联机拍摄收到的照片也会留在存储卡里（以前收一张就从相机里删一张；富士相机除外）
@@ -330,7 +332,7 @@
 > 📦 **下载提示**：
 > - **Windows**: Portable ZIP 免安装版
 > - **macOS**: DMG 安装包（未签名，首次打开需右键 > 打开）
-> - **Linux**: AppImage（推荐，多数发行版通用）或 Portable tar.gz 免安装包
+> - **Linux**: AppImage（推荐）或 Portable tar.gz 免安装包，需 Ubuntu 24.04、Debian 13、Fedora 39 或更高版本
 > - **Android**: 多数手机选 **arm64-v8a**；不确定就下 **universal**
 >
 > 此版本由 GitHub Actions 自动构建生成。

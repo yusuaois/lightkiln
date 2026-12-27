@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: ⬇️ Checkout Repository
         uses: actions/checkout@v4
@@ -20,7 +20,7 @@ jobs:
         run: git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
 
       - name: ☕ Setup Java
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@v4
         with:
           distribution: "zulu"
           java-version: "17"
@@ -138,7 +138,7 @@ jobs:
             e4pix_*_Portable.zip
 
   build-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # 26.04 上编的 Linux 包要更新的 glibc，24.04 装不上
     steps:
       - name: ⬇️ Checkout Repository
         uses: actions/checkout@v4
@@ -196,6 +196,11 @@ jobs:
           mkdir -p "$APPDIR"
           cp -R "$BUNDLE_DIR"/* "$APPDIR/"
 
+          # linuxdeploy 从 usr/bin 启动程序，Flutter 在程序旁边找 data/ 和 lib/
+          mkdir -p "$APPDIR/usr/bin"
+          ln -sfn ../../data "$APPDIR/usr/bin/data"
+          ln -sfn ../../lib "$APPDIR/usr/bin/lib"
+
           # Create .desktop entry
           mkdir -p "$APPDIR/usr/share/applications"
           cat > "$APPDIR/usr/share/applications/e4pix.desktop" << 'EOF'
@@ -218,14 +223,17 @@ jobs:
           export LDAI_OUTPUT="$OUTPUT"
           export DEPLOY_GTK_VERSION=3
 
+          # 这两个库是运行时按名字开的，linuxdeploy 看不出来；开它们的引擎挪到了 usr/lib，只在自己旁边找
+          LIBRARIES=(--library "$APPDIR/lib/libe4pix_raw.so" --library "$APPDIR/lib/libonnxruntime.so.1.22.0")
+
           # Run linuxdeploy (fallback to --appimage-extract-and-run if FUSE unavailable)
           "$LINUXDEPLOY" --appdir "$APPDIR" \
-            --executable "$APPDIR/e4pix" \
+            --executable "$APPDIR/e4pix" "${LIBRARIES[@]}" \
             --desktop-file "$APPDIR/usr/share/applications/e4pix.desktop" \
             --plugin gtk \
             --output appimage 2>&1 || {
               "$LINUXDEPLOY" --appimage-extract-and-run --appdir "$APPDIR" \
-                --executable "$APPDIR/e4pix" \
+                --executable "$APPDIR/e4pix" "${LIBRARIES[@]}" \
                 --desktop-file "$APPDIR/usr/share/applications/e4pix.desktop" \
                 --plugin gtk \
                 --output appimage
@@ -250,8 +258,8 @@ jobs:
         run: |
           RAW="${{ github.ref_name }}"
           VERSION="${RAW#v}"                           # strip leading 'v' if present
-          VERSION_CLEAN=$(echo "$VERSION" | sed 's/[^0-9.]//g')  # ensure digits only
-          [ -z "$VERSION_CLEAN" ] && VERSION_CLEAN="0.0.0"
+          VERSION_CLEAN=$(echo "$VERSION" | sed 's/-/~/; s/[^0-9A-Za-z.~]//g')  # 3.0.0-rc.1 -> 3.0.0~rc.1
+          [[ "$VERSION_CLEAN" =~ ^[0-9] ]] || VERSION_CLEAN="0.0.0"
           BUNDLE="build/linux/x64/release/bundle"
           DEB_DIR="build/deb/e4pix_${VERSION}_amd64"
           DEB_FILE="e4pix_${VERSION}_Linux_amd64.deb"
@@ -293,11 +301,44 @@ jobs:
            It supports RAW decoding via LibRaw, GPU shader-based real-time preview,
            AI segmentation via EdgeSAM, and USB tethered shooting via gPhoto2.
           Homepage: https://github.com/yusuaois/e4pix
-          Depends: libgtk-3-0, libglib2.0-0, libnotify4
+          Depends: libc6 (>= 2.38), libgtk-3-0, libglib2.0-0, libnotify4
+          Recommends: gphoto2
           EOF
 
           dpkg-deb --build --root-owner-group "$DEB_DIR" "$DEB_FILE"
           ls -lh "$DEB_FILE"
+
+      - name: 🧪 Try the Linux Packages
+        run: |
+          sudo apt-get install -y xvfb libegl1 libgles2 libgl1-mesa-dri dbus
+          export LIBGL_ALWAYS_SOFTWARE=1
+          BUNDLE="build/linux/x64/release/bundle"
+          IMAGE="$PWD/e4pix_${{ github.ref_name }}_Linux_AppImage.AppImage"
+
+          # 用到时才按名字开的库，试跑时开不到，先看文件在不在（onnxruntime 换版本时这里一起改）
+          need() {
+            for f in "$@"; do
+              [ -e "$f" ] || { echo "::error::missing $f"; exit 1; }
+            done
+          }
+          need "$BUNDLE/lib/libe4pix_raw.so" "$BUNDLE/lib/libonnxruntime.so.1.22.0"
+          "$IMAGE" --appimage-extract > /dev/null
+          need squashfs-root/usr/lib/libe4pix_raw.so squashfs-root/usr/lib/libonnxruntime.so.1.22.0 \
+            squashfs-root/usr/bin/data/icudtl.dat squashfs-root/usr/bin/lib/libapp.so
+
+          # 起得来的会一直开着，到点由 timeout 结束（返回 124）；自己退出、或者引擎没有起来，都算坏
+          try_run() {
+            local name=$1 rc=0
+            shift
+            timeout 20 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" "$@" > "run-$name.log" 2>&1 || rc=$?
+            cat "run-$name.log"
+            if [ "$rc" != 124 ] || grep -q 'Failed to start Flutter engine' "run-$name.log"; then
+              echo "::error::$name does not start (exit $rc)"
+              exit 1
+            fi
+          }
+          try_run portable "$BUNDLE/e4pix"
+          try_run AppImage "$IMAGE" --appimage-extract-and-run
 
       - name: 📤 Upload Linux Artifacts
         uses: actions/upload-artifact@v4
@@ -402,7 +443,8 @@ jobs:
 
   create-release:
     needs: [build-android, build-windows, build-linux, build-macos]
-    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
     steps:
       - name: ⬇️ Checkout Repository
         uses: actions/checkout@v4
@@ -427,3 +469,5 @@ jobs:
           files: release-artifacts/*
           body_path: ./release_body.md
           generate_release_notes: false
+          # 带连字符的 tag（v3.0.0-rc.1）是彩排：应用里检查更新只看正式版
+          prerelease: ${{ contains(github.ref_name, '-') }}
