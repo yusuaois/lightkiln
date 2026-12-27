@@ -97,9 +97,29 @@ void main() {
     expectTranslated(kMergeFolderUnwritableKey, 1);
   });
 
-  test('other decode errors are shown as they are', () {
-    final e = RawDecodeException(-2, 'Unsupported file format or not RAW file');
-    expect(userErrorMessage(e, path: '/a/b.NEF'), DisplayName.literal(e.toString()));
+  test('a missing or damaged photo and one in an unknown format: the message has the file name', () {
+    const path = r'C:\照片\DSC_0003.JPG', message = DisplayName.key(kPhotoUnreadableKey, ['DSC_0003.JPG']);
+    for (final error in <Object>[
+      Exception('Invalid image data'),
+      Exception('Codec failed to produce an image, possibly due to invalid image data.'),
+      const FormatException('Invalid image data (TIFF)'),
+      const PathNotFoundException(path, OSError('gone', 2)),
+      RawDecodeException(-2, 'Unsupported file format or not RAW file'),
+      RawDecodeException(-100008, 'Data error or unsupported file format'),
+      RawDecodeException(-100009, 'Input/output error'),
+    ]) {
+      expect(userErrorMessage(error, path: path), message, reason: '$error');
+    }
+    expectTranslated(kPhotoUnreadableKey, 1);
+  });
+
+  test('errors that say nothing about the photo itself are shown as they are', () {
+    for (final error in <Object>[
+      RawDecodeException(-100007, 'Out of memory'),
+      const FileSystemException('denied', '/a/b_edited.jpg'),
+    ]) {
+      expect(userErrorMessage(error, path: '/a/b.NEF'), DisplayName.literal('$error'));
+    }
   });
 
   test('unknown errors are shown as they are', () {

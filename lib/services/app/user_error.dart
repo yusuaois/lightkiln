@@ -15,6 +15,9 @@ import '../sr/sr_service.dart';
 /// file name, name of the compression.
 const kRawUnsupportedCompressionKey = 'rawUnsupportedCompression';
 
+/// A photo cannot be read. Argument: file name.
+const kPhotoUnreadableKey = 'photoUnreadable';
+
 /// Not enough memory for super-resolution of the whole photo ([SrInsufficientMemoryException]).
 /// Arguments: needed and available memory in GB.
 const kSuperResNotEnoughMemoryKey = 'superResNotEnoughMemory';
@@ -68,8 +71,18 @@ DisplayName userErrorMessage(Object error, {String? path}) {
   if (mergeErrorMessage(error) case final message?) return message;
   if (error is ExportEditsUnreadableException) return const DisplayName.key(kExportEditsUnreadableKey);
   if (error is LutMissingException) return DisplayName.key(kExportLutMissingKey, [error.name]);
+  if (path != null && _unreadable(error, path)) return DisplayName.key(kPhotoUnreadableKey, [_fileName(path)]);
   return DisplayName.literal(error.toString());
 }
+
+/// Whether [error] means that the photo at [path] is missing, damaged or in an unknown format.
+bool _unreadable(Object error, String path) => switch (error) {
+  // LibRaw: unsupported file, data error, input/output error.
+  RawDecodeException(:final code) => const {-2, -100008, -100009}.contains(code),
+  FileSystemException() => error.path == path,
+  // The engine has no type of its own for damaged images.
+  _ => '$error'.contains(RegExp('invalid image data', caseSensitive: false)),
+};
 
 /// Why a [MergeJob] is impossible, null for unknown errors.
 DisplayName? mergeErrorMessage(Object error) {

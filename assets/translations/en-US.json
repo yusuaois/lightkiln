@@ -2,6 +2,7 @@
   "LUTFailed": "Failed to load LUT",
   "decodeFailed": "Decoding failed",
   "rawUnsupportedCompression": "{}: unsupported compression format ({})",
+  "photoUnreadable": "{}: can't be read. The file may be missing, damaged, or in an unsupported format.",
   "loadFailed": "Unable to load {}",
   "exportImage": "Export Photo",
   "format": "Format",

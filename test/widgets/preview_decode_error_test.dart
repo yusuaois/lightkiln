@@ -1,7 +1,7 @@
 // Decode error message in the preview area. For a RAW whose compression the decoder does not
 // support, it shows the file name and that the compression is not supported (translation key
 // rawUnsupportedCompression, with the file name and the name of the format as arguments), not the
-// toString of the exception. Other decode errors are shown as they are.
+// toString of the exception. A damaged photo has a message too. Other errors are shown as they are.
 //
 // The test loads no translations, so tr returns the key. It checks that the preview area uses
 // userErrorText and passes the path of the current file. The text and arguments of the key are
@@ -63,8 +63,14 @@ void main() {
     expect(find.text(error.toString()), findsNothing);
   });
 
+  testWidgets('damaged photo: shows an explanation', (tester) async {
+    await _pump(tester, Exception('Invalid image data'), path);
+    expect(find.text('decodeFailed'), findsOneWidget);
+    expect(find.text(kPhotoUnreadableKey), findsOneWidget);
+  });
+
   testWidgets('other decode errors: shown as they are', (tester) async {
-    final error = RawDecodeException(-2, 'Unsupported file format or not RAW file');
+    final error = RawDecodeException(-100007, 'Out of memory');
     await _pump(tester, error, path);
     expect(find.text('decodeFailed'), findsOneWidget);
     expect(find.text(error.toString()), findsOneWidget);

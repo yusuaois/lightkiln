@@ -212,6 +212,8 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
 
   @override
   Widget build(BuildContext context) {
+    // After a failure the provider keeps the previous photo as its value: show an empty histogram.
+    final failed = ref.watch(imageNotifierProvider.select((s) => s.hasError));
     return GestureDetector(
       onTap: () => setState(() {
         _mode = HistogramMode
@@ -230,7 +232,7 @@ class _LiveHistogramPanelState extends ConsumerState<LiveHistogramPanel> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: CustomPaint(painter: _HistogramPainter(_hist, _mode)),
+              child: CustomPaint(painter: _HistogramPainter(failed ? Histogram.empty : _hist, _mode)),
             ),
             // Mode label.
             Positioned(

@@ -2,6 +2,7 @@
   "LUTFailed": "LUT 加载失败",
   "decodeFailed": "解码失败",
   "rawUnsupportedCompression": "{}：不支持此压缩格式（{}）",
+  "photoUnreadable": "{}：无法读取，文件可能已移动、损坏或格式不受支持",
   "loadFailed": "无法加载 {}",
   "exportImage": "导出照片",
   "format": "格式",
