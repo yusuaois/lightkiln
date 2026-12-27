@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/document/document.dart';
@@ -145,20 +145,22 @@ class ExportQueueNotifier extends Notifier<List<ExportJob>> {
       for (final j in batch)
         if (j.status == status) j.displayName,
     ];
+    final done = names(ExportJobStatus.done);
     final failed = names(ExportJobStatus.failed);
     final lost = [
       for (final j in batch)
         if (j.selectionMissing) j.displayName,
     ];
-    ExportNotificationService.instance.notifyBatch(
-      done: names(ExportJobStatus.done),
-      failed: failed,
-      selectionMissing: lost,
-    );
-    if (failed.isNotEmpty) EditNotices.add(EditNoticeKind.exportFailed, count: failed.length);
-    if (lost.isNotEmpty) {
-      EditNotices.add(EditNoticeKind.exportSelectionMissing, count: lost.length, name: lost.length == 1 ? lost.single : null);
+    void notice(EditNoticeKind kind, List<String> photos) =>
+        EditNotices.add(kind, count: photos.length, name: photos.length == 1 ? photos.single : null);
+    // Not while the user is in the app: on a desktop the notification would cover the message there.
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      ExportNotificationService.instance.notifyBatch(done: done, failed: failed, selectionMissing: lost);
+    } else if (done.isNotEmpty && failed.isEmpty && lost.isEmpty) {
+      notice(EditNoticeKind.exportDone, done);
     }
+    if (failed.isNotEmpty) notice(EditNoticeKind.exportFailed, failed);
+    if (lost.isNotEmpty) notice(EditNoticeKind.exportSelectionMissing, lost);
   }
 
   /// Reads edits the app could not read before; the drive may be back. Only for this export, the

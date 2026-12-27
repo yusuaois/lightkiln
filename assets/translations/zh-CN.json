@@ -436,6 +436,7 @@
   "exportNotifyDoneTitle": "导出完成",
   "exportNotifyBatchDoneTitle": "批量导出完成",
   "exportNotifyBatchDoneBody": "已导出 {} 张",
+  "exportDoneOne": "已导出 {}",
   "exportNotifyFailedTitle": "导出失败",
   "exportSomeFailed": "{} 张照片未能导出",
   "exportSelectionMissingTitle": "部分选区未导出",

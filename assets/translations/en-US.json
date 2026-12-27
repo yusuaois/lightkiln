@@ -436,6 +436,7 @@
   "exportNotifyDoneTitle": "Export Complete",
   "exportNotifyBatchDoneTitle": "Batch Export Complete",
   "exportNotifyBatchDoneBody": "Exported {} photos",
+  "exportDoneOne": "Exported {}",
   "exportNotifyFailedTitle": "Export Failed",
   "exportSomeFailed": "{} failed to export",
   "exportSelectionMissingTitle": "Some selections were not exported",

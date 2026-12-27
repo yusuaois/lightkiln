@@ -492,19 +492,22 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     ref.listen(editNoticesProvider, (prev, next) {
       final notice = next.value;
       if (notice == null || !mounted) return;
-      // The two kinds about an export stay longer and have a View button that opens the queue.
+      // A problem with an export stays longer and has a View button that opens the queue.
       final export = notice.kind == EditNoticeKind.exportFailed || notice.kind == EditNoticeKind.exportSelectionMissing;
       _snack(
         switch (notice.kind) {
           EditNoticeKind.spotHealNoSource => tr('spotHealNoSource'),
           EditNoticeKind.spotHealFailed => tr('spotHealFailed'),
           EditNoticeKind.newShotHidden => tr('newShotHidden'),
+          EditNoticeKind.exportDone when notice.name != null => tr('exportDoneOne', args: [notice.name!]),
+          EditNoticeKind.exportDone => tr('exportNotifyBatchDoneBody', args: ['${notice.count}']),
           EditNoticeKind.exportFailed => tr('exportSomeFailed', args: ['${notice.count}']),
           EditNoticeKind.exportSelectionMissing => ExportNotificationService.selectionMissingText(
             notice.count,
             notice.name,
           ),
         },
+        floating: notice.kind == EditNoticeKind.exportDone,
         seconds: export ? 10 : 4,
         action: export ? SnackBarAction(label: tr('view'), onPressed: () => showExportQueue(context)) : null,
       );

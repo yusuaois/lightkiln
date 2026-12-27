@@ -5,6 +5,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -164,6 +165,38 @@ void main() {
         expect(shown, [('批量导出完成', '已导出 2 张'), ('导出失败', '2 张照片未能导出')], reason: '$workers at a time');
         expect(failures, [2]);
       }
+    });
+
+    test('while the user is in the app: no notification, the message comes in the app', () async {
+      final binding = TestWidgetsFlutterBinding.instance;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      addTearDown(binding.resetInternalState);
+      final shown = <String>[], notices = <(EditNoticeKind, int, String?)>[];
+      ExportNotificationService.debugShow = (title, _) => shown.add(title);
+      final heard = EditNotices.stream.listen((n) => notices.add((n.kind, n.count, n.name)));
+      addTearDown(heard.cancel);
+      final more = [photo('a.jpg'), photo('b.jpg')];
+      await c.read(shotsNotifierProvider.notifier).addFiles(more);
+
+      for (final (photos, notice) in [
+        ([good], (EditNoticeKind.exportDone, 1, 'good.jpg')),
+        (more, (EditNoticeKind.exportDone, 2, null)),
+        ([good, broken], (EditNoticeKind.exportFailed, 1, 'broken.jpg')),
+      ]) {
+        notices.clear();
+        select(photos);
+        await run();
+        expect(notices, [notice]);
+      }
+      expect(shown, isEmpty);
+
+      // The window is visible but another one has the focus.
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      notices.clear();
+      select([good]);
+      await run();
+      expect(shown, ['导出完成']);
+      expect(notices, isEmpty);
     });
 
     test('two batches queued together report separately', () async {

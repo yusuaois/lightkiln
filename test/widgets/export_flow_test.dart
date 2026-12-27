@@ -178,6 +178,18 @@ void main() {
     await h.finish();
   });
 
+  testWidgets('exported: names the photo or gives the number', (tester) async {
+    final h = await DevelopHarness.pump(tester);
+    for (final (count, name, text) in [(1, 'a.jpg', '已导出 a.jpg'), (3, null, '已导出 3 张')]) {
+      EditNotices.add(EditNoticeKind.exportDone, count: count, name: name);
+      await h.settle();
+      expect(find.widgetWithText(SnackBar, text), findsOneWidget);
+      ScaffoldMessenger.of(tester.element(find.byType(SnackBar))).removeCurrentSnackBar();
+      await h.settle();
+    }
+    await h.finish();
+  });
+
   /// It comes only after the previous message (added to the queue) closes.
   Future<void> failed(WidgetTester tester) async {
     for (var i = 0; i < 60 && find.text('1 张照片未能导出').evaluate().isEmpty; i++) {

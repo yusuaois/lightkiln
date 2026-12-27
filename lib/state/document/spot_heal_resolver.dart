@@ -23,6 +23,10 @@ enum EditNoticeKind {
   /// A new tethered photo does not match the filter. It is in the filmstrip but not shown.
   newShotHidden,
 
+  /// A batch was exported without a problem while the user was in the app: [EditNotice.count]
+  /// photos. [EditNotice.name] is the file name if it is only one.
+  exportDone,
+
   /// A batch ended with some photos not exported ([EditNotice.count]).
   exportFailed,
 
