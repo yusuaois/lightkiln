@@ -1,5 +1,5 @@
 // 自动蒙版（带颜色门的画笔组件）在文档层面：走产品路径，用 `DocGraphBuilder.debugAutoMask` 打开。设备套件的 mask 组。
-// ① tile ≡ 整图，② 带缓存 ≡ 冷渲染（改容差、改画过的一笔、改规范层），③ 导出 ≡ 预览；④ 门只会把蒙版变小、覆盖率为空的组件；
+// ① tile ≡ 整图，② 带缓存 ≡ 冷渲染（改容差、改画过的一笔、改规范层），③ 导出 ≡ 预览，一次导出只读一次参照色取的那一层；④ 门只会把蒙版变小、覆盖率为空的组件；
 // ⑤ 修饰改了规范层：蒙版只在规范层变了的像素、参照色变了的那几段上变；⑥ 改容差只重算这个组件；
 // ⑦ 不同 LOD：差 ≥ 0.1 的像素只在粗的那一层上跨着颜色边的那一列；⑧ 都开得了实时会话；
 // ⑨ 参照色取的那一层只读回一次；⑩ 关着（产品的默认）时带 refine 的文档 ≡ 去掉 refine 的；
@@ -23,6 +23,7 @@ import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/graph/v2/passes.dart';
+import 'package:e4pix/render/raster/stroke_gate.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 
@@ -305,6 +306,53 @@ void main() {
       }
     }
   }, timeout: const Timeout(Duration(minutes: 20)));
+
+  test('③ 导出自己解码一次源图：键与预览的不同，参照色取的那一层不管分几块都只读一次，结果与预览相同', () async {
+    const w = 1400, h = 1050;
+    final big = sourceOf(w, h);
+    final shown = await photoLikeSource(w, h);
+    final decoded = await sourcePixelsOf(shown);
+    addTearDown(() {
+      shown.dispose();
+      decoded.release();
+    });
+    final preview = CanonicalSource(shown, big), exported = CanonicalSource.fromPixels(decoded, big);
+    final level = DocRenderExecutor.levelFrame(big, autoMaskRefLevel(w, h));
+    expect(level.width, lessThan(w), reason: '降噪在全尺寸上算、再缩小');
+    expect(
+      DocRenderExecutor.sourceKeyFor(exported, level.width, level.height),
+      isNot(DocRenderExecutor.sourceKeyFor(preview, level.width, level.height)),
+    );
+    final d = docOf(
+      [brush()],
+      retouch: cloneOnBrush,
+      develop: const DevelopParams(exposure: 0.2, denoiseLuma: 40, sharpenAmount: 40),
+      others: [second()],
+    ).copyWith(source: big);
+    final points = [for (final l in d.locals) ...l.components].whereType<BrushComponent>().expand((b) => b.strokes);
+    final (want, stride) = await whole(d, DocPurpose.viewport, 0, from: preview);
+    final ex = DocRenderExecutor(shaders);
+    var blocks = 0;
+    await ex.renderRegions(
+      DocRenderRequest(document: d, purpose: DocPurpose.export, source: exported),
+      [for (final b in TileLayer.output(d.chain.outputSize, 0).blocks(400)) [b]],
+      (rect, image) async {
+        blocks++;
+        final got = await _bytes(image);
+        for (var y = 0; y < rect.height; y++) {
+          final from = ((rect.top + y) * stride + rect.left) * 4, len = rect.width * 4;
+          expect(
+            Uint8List.sublistView(got, y * len, (y + 1) * len),
+            Uint8List.sublistView(want, from, from + len),
+            reason: '$rect 第 $y 行',
+          );
+        }
+      },
+    );
+    expect(blocks, greaterThan(4));
+    expect(ex.debugRefLevelReads, 1);
+    expect(ex.debugRefPoints, points.fold<int>(0, (n, s) => n + s.points.length));
+  }, timeout: const Timeout(Duration(minutes: 10)));
 
   test('④ 只有涂抹的组件：门只会把蒙版变小；只有擦除的组件（覆盖率为空）≡ 没有这个组件', () async {
     // 擦除的笔画也过门（擦得少），所以只拿涂抹的笔画比
