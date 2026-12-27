@@ -349,7 +349,7 @@ namespace e4pix
                 if (!k.model.empty())
                     unique += (unique.empty() ? "" : " ") + k.model;
                 if (unique.empty())
-                    unique = "e4pix";
+                    unique = "Lightkiln";
                 const uint8_t version[4] = {1, 4, 0, 0};
 
                 Ifd first, exif, image;

@@ -2,9 +2,9 @@
 
 Tethering brings a photo into the editor right after the shot. There are two ways:
 
-- **Folder watching.** e4pix watches a folder and opens each new photo in it. Any program or network drive can put the
+- **Folder watching.** Lightkiln watches a folder and opens each new photo in it. Any program or network drive can put the
   files there.
-- **Camera over USB.** e4pix downloads photos from the camera into a folder, and watches that folder.
+- **Camera over USB.** Lightkiln downloads photos from the camera into a folder, and watches that folder.
 
 Both ways end in the same place: a new file in a watched folder. The code that talks to a camera knows nothing about
 documents or previews.

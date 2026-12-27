@@ -5,8 +5,8 @@ By Pat David, Pavlov Dmitry and Michael Ezra. Licensed under the Creative
 Commons Attribution-ShareAlike 4.0 International license (CC BY-SA 4.0):
 https://creativecommons.org/licenses/by-sa/4.0/
 
-e4pix does not ship the profiles of this collection. The built-in presets named
-below were made by matching e4pix's own adjustments to them, so they are changed
+Lightkiln does not ship the profiles of this collection. The built-in presets named
+below were made by matching Lightkiln's own adjustments to them, so they are changed
 versions and are shared under the same license:
 
   Fuji Acros 100

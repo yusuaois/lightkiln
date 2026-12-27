@@ -6,7 +6,7 @@ three defines added to config.h for Android.
 
 Windows: e4pix_camera.exe, next to e4pix.exe, contains the core of the library and
 its driver ptp2. Its source, the two patches to the library and the build script
-are in native/camera in the source code of e4pix
+are in native/camera in the source code of Lightkiln
 (https://github.com/yusuaois/e4pix). You may change the library and put the
 program you built in the place of e4pix_camera.exe.
 
@@ -18,8 +18,8 @@ General Public License, version 2 or 2.1, or later. The driver pentax is under
 the GNU Lesser General Public License, version 3 or later. The drivers dimagev
 and topfield, and the image enhancement in jl2005c, are under the GNU General
 Public License, version 2 or later. The texts of the LGPL 2.1 and 3 are below;
-the GPL 3, which the LGPL 3 refers to and under which e4pix itself is released,
-is listed under e4pix.
+the GPL 3, which the LGPL 3 refers to and under which Lightkiln itself is released,
+is listed under Lightkiln.
 
 The drivers ax203 and jl2005c contain code from the Independent JPEG Group:
 this software is based in part on the work of the Independent JPEG Group.

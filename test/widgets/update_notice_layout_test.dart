@@ -55,7 +55,7 @@ void main() {
     loadTranslations('zh-CN');
     SharedPreferences.setMockInitialValues({});
     PackageInfo.setMockInitialValues(
-      appName: 'e4pix',
+      appName: 'Lightkiln',
       packageName: 'e4pix',
       version: '3.0.0',
       buildNumber: '1',

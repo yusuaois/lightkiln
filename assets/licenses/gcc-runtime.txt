@@ -4,8 +4,8 @@ e4pix_camera.exe, the program that connects cameras on Windows.
 Copyright (C) Free Software Foundation, Inc.
 
 Licensed under the GNU General Public License, version 3 or later, with the
-exception below. The GPL 3, under which e4pix itself is released, is listed under
-e4pix.
+exception below. The GPL 3, under which Lightkiln itself is released, is listed under
+Lightkiln.
 
 GCC RUNTIME LIBRARY EXCEPTION
 

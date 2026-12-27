@@ -8,7 +8,7 @@ import 'package:e4pix/services/feedback/feedback_report.dart';
 import 'package:e4pix/services/feedback/log_redactor.dart';
 
 void main() {
-  const info = 'e4pix 3.0.0 (98)\nWindows 11 24H2 (26100)';
+  const info = 'Lightkiln 3.0.0 (98)\nWindows 11 24H2 (26100)';
   FeedbackReport report(String what) => FeedbackReport(what: what, info: info);
   ({Uri uri, bool complete}) issue(String what, [TargetPlatform platform = TargetPlatform.android]) =>
       report(what).issue(pasteHint: 'paste here', platform: platform);

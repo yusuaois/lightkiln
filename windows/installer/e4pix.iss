@@ -25,9 +25,9 @@
 
 [Setup]
 AppId={#Id}
-AppName=e4pix
+AppName=Lightkiln
 AppVersion={#Version}
-AppVerName=e4pix {#Version}
+AppVerName=Lightkiln {#Version}
 AppPublisher=yusuaois
 AppPublisherURL={#Url}
 AppSupportURL={#Url}/issues
@@ -45,7 +45,7 @@ DirExistsWarning=no
 CloseApplications=no
 SetupMutex={#Id}.setup
 Uninstallable=not IsPortable
-UninstallDisplayName=e4pix
+UninstallDisplayName=Lightkiln
 UninstallDisplayIcon={app}\e4pix.exe
 SetupIconFile=..\runner\resources\app_icon.ico
 ShowLanguageDialog=no
@@ -65,16 +65,16 @@ zh.ConfirmUninstall=是否卸载 %1？%n%n设置、预设和照片的编辑文�
 [CustomMessages]
 en.DesktopIcon=Create a desktop shortcut
 zh.DesktopIcon=创建桌面快捷方式
-en.StillRunning=e4pix is running. Close it and try again.
-zh.StillRunning=e4pix 正在运行。请关闭后重试。
+en.StillRunning=Lightkiln is running. Close it and try again.
+zh.StillRunning=Lightkiln 正在运行。请关闭后重试。
 en.DiskFull=Not enough disk space. At least %1 MB is required.
 zh.DiskFull=磁盘空间不足，至少需要 %1 MB。
 en.CannotReplace=Unable to replace the file:%n%1%n%nInstallation canceled. No changes were made.
 zh.CannotReplace=无法替换文件：%n%1%n%n安装已取消，未进行任何更改。
 en.CannotRestore=The previous update did not finish and some files are in use. Restart your computer and run this installer again.
 zh.CannotRestore=上次更新未完成，且部分文件被占用。请重启电脑后重新运行安装程序。
-en.Unfinished=The e4pix update did not finish. Run the installer again to repair it. Settings, presets and photo edits are not affected.%nDownload: {#Url}/releases
-zh.Unfinished=e4pix 更新未完成。请重新运行安装程序进行修复，设置、预设和照片编辑不受影响。%n下载地址：{#Url}/releases
+en.Unfinished=The Lightkiln update did not finish. Run the installer again to repair it. Settings, presets and photo edits are not affected.%nDownload: {#Url}/releases
+zh.Unfinished=Lightkiln 更新未完成。请重新运行安装程序进行修复，设置、预设和照片编辑不受影响。%n下载地址：{#Url}/releases
 
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}\.update\new"; Excludes: "\e4pix-files.txt"; Flags: recursesubdirs ignoreversion uninsneveruninstall
@@ -86,7 +86,7 @@ Name: "{autoprograms}\e4pix"; Filename: "{app}\e4pix.exe"; Check: not IsUpdate
 Name: "{autodesktop}\e4pix"; Filename: "{app}\e4pix.exe"; Check: WantsDesktopIcon
 
 [Run]
-Filename: "{app}\e4pix.exe"; Description: "{cm:LaunchProgram,e4pix}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\e4pix.exe"; Description: "{cm:LaunchProgram,Lightkiln}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\e4pix.exe"; Flags: nowait; Check: WantsReopen
 
 [UninstallDelete]

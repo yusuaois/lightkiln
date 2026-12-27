@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/logo_horizontal.svg" alt="e4pix Logo" width="350"/>
+<img src="docs/logo_horizontal.svg" alt="Lightkiln Logo" width="350"/>
 
-# e4pix
+# Lightkiln
 
 **Open-source RAW photo editor and tethering app for Windows, Android, macOS, and Linux**
 
@@ -11,7 +11,7 @@
 
 [简体中文](README.zh-CN.md) | English
 
-<img src="docs/screenshot_main.png" alt="e4pix Screenshot" width="700"/>
+<img src="docs/screenshot_main.png" alt="Lightkiln Screenshot" width="700"/>
 
 </div>
 

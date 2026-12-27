@@ -43,7 +43,7 @@ void main() {
     expect(find.byType(WatermarkPreview), findsNothing);
   });
 
-  for (final (what, text) in [('one line', 'e4pix 50mm'), ('does not fit', '写得很长的一行字 ' * 60)]) {
+  for (final (what, text) in [('one line', 'Lightkiln 50mm'), ('does not fit', '写得很长的一行字 ' * 60)]) {
     testWidgets('text is laid out as in the export and does not follow the font size and theme of the UI: $what', (tester) async {
       final config = on.copyWith(customExifText: text);
       await open(tester, config);

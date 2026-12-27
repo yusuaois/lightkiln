@@ -91,7 +91,7 @@ class DevelopHarness {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false, ...prefs});
     // The update check at startup asks for the current version.
     PackageInfo.setMockInitialValues(
-      appName: 'e4pix',
+      appName: 'Lightkiln',
       packageName: 'e4pix',
       version: '3.0.0',
       buildNumber: '1',

@@ -43,7 +43,7 @@ class XmpImport {
 
   /// Parses XMP as a preset: missing fields are neutral. Also returns which corrections are set.
   ///
-  /// Files saved by e4pix count as setting all four, because it does not write zero values.
+  /// Files saved by Lightkiln count as setting all four, because it does not write zero values.
   static (AdjustmentParams, Set<PhotoCorrection>) parsePreset(String xmpContent) {
     final (params, _, written, _) = _parse(xmpContent, AdjustmentParams.neutral);
     return (params, written);

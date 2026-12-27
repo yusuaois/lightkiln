@@ -69,7 +69,7 @@ const _corrections = [
   {'LuminanceSmoothing': 'denoiseLuma', 'ColorNoiseReduction': 'denoiseColor'},
 ];
 
-/// Keys that keep the photo's values when [xmp], not saved by e4pix, is applied.
+/// Keys that keep the photo's values when [xmp], not saved by Lightkiln, is applied.
 Set<String> _keptBy(String xmp) => {
   for (final group in _corrections)
     if (!group.keys.any((field) => xmp.contains('crs:$field='))) ...group.values,
@@ -209,7 +209,7 @@ void main() {
     // Auto-save is off: only the change of the document matters here, no sidecar is written.
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     PackageInfo.setMockInitialValues(
-      appName: 'e4pix',
+      appName: 'Lightkiln',
       packageName: 'e4pix',
       version: 'test',
       buildNumber: '0',
@@ -409,7 +409,7 @@ void main() {
         '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n${xmp('crs:Contrast2012="+10.00"')}\n<?xpacket end="w"?>\n',
       ),
     ]) {
-      test('a preset saved by e4pix omits values of 0, and applying it sets them back to 0 ($name)', () async {
+      test('a preset saved by Lightkiln omits values of 0, and applying it sets them back to 0 ($name)', () async {
         final after = await applyXmp(content);
         expect(after.contrast, 10);
         expect(corrections(after), corrections(AdjustmentParams.neutral));

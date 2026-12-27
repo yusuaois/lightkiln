@@ -127,7 +127,7 @@ void main() {
   /// Starts the app once as [version] and returns the preset notifier, with the list read.
   Future<(PresetNotifier, ProviderContainer)> launch(String version, {_ShownDocument? shown}) async {
     PackageInfo.setMockInitialValues(
-      appName: 'e4pix',
+      appName: 'Lightkiln',
       packageName: 'e4pix',
       version: version,
       buildNumber: '0',
@@ -264,7 +264,7 @@ void main() {
     test('a deleted name does not come back in another case either', () async {
       final target = Directory(p.join(docs.path, 'released'))..createSync();
       PackageInfo.setMockInitialValues(
-        appName: 'e4pix',
+        appName: 'Lightkiln',
         packageName: 'e4pix',
         version: 'A',
         buildNumber: '1',
@@ -317,7 +317,7 @@ void main() {
 
       Future<void> release({Set<String> deleted = const {}}) async {
         PackageInfo.setMockInitialValues(
-          appName: 'e4pix',
+          appName: 'Lightkiln',
           packageName: 'e4pix',
           version: 'B',
           buildNumber: '1',
@@ -526,7 +526,7 @@ void main() {
     final lens = p.join(docs.path, 'lensfun');
     Future<ReleaseResult> release(String version) {
       PackageInfo.setMockInitialValues(
-        appName: 'e4pix',
+        appName: 'Lightkiln',
         packageName: 'e4pix',
         version: version,
         buildNumber: '0',

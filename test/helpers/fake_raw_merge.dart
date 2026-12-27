@@ -64,7 +64,7 @@ class FakeRawMergeNative implements RawMergeNative {
     height: height,
     flip: 0,
     pattern: 7,
-    make: 'E4pix',
+    make: 'Lightkiln',
     model: model,
     iso: iso,
     shutter: shutter,

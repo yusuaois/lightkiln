@@ -290,7 +290,7 @@ class _LicensesTile extends StatelessWidget {
       leading: const Icon(Icons.description_outlined, size: 20),
       title: Text(tr('licenses'), style: AppTypography.title),
       trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-      onTap: () => showLicensePage(context: context, applicationName: 'e4pix', applicationVersion: version),
+      onTap: () => showLicensePage(context: context, applicationName: 'Lightkiln', applicationVersion: version),
     );
   }
 }

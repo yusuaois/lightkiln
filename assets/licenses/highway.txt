@@ -1,6 +1,6 @@
 Highway (https://github.com/google/highway), used by libjxl, built from the unmodified
 source in third_party/libjxl/third_party/highway. It is offered under the Apache License 2.0
-or the BSD 3-Clause license; e4pix uses it under the latter.
+or the BSD 3-Clause license; Lightkiln uses it under the latter.
 
 Copyright (c) The Highway Project Authors. All rights reserved.
 

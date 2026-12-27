@@ -33,7 +33,7 @@ class TetherNotificationService {
       defaultActionName: 'Open notification',
     );
     const windowsSettings = WindowsInitializationSettings(
-      appName: 'e4pix',
+      appName: 'Lightkiln',
       appUserModelId: 'com.yusuaois.e4pix',
       guid: '889f074a-463d-4c3e-8c85-618d360fbc35',
     );
@@ -118,7 +118,7 @@ class TetherNotificationService {
       android: AndroidNotificationDetails(
         channelId,
         channelName,
-        channelDescription: 'e4pix active tethering session status',
+        channelDescription: 'Lightkiln active tethering session status',
         importance: Importance.low,
         priority: Priority.low,
         ongoing: true,

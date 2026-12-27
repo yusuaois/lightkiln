@@ -87,7 +87,7 @@ void main() {
     loadTranslations('zh-CN');
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false});
     PackageInfo.setMockInitialValues(
-      appName: 'e4pix',
+      appName: 'Lightkiln',
       packageName: 'e4pix',
       version: '0',
       buildNumber: '0',

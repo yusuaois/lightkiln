@@ -79,7 +79,7 @@ class E4pixApp extends ConsumerWidget {
             : customColorScheme(seed);
 
         return MaterialApp(
-          title: 'e4pix',
+          title: 'Lightkiln',
           debugShowCheckedModeBanner: false,
           theme: appTheme(scheme),
           localizationsDelegates: context.localizationDelegates,

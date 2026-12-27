@@ -397,7 +397,7 @@ void main() {
       }
     });
 
-    test('the helper is looked up next to e4pix', () async {
+    test('the helper is looked up next to Lightkiln', () async {
       await controller(bundled: true).detectCameras();
       expect(ran.single, [p.join(p.dirname(Platform.resolvedExecutable), 'e4pix_camera.exe'), '--auto-detect']);
     });

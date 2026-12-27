@@ -393,7 +393,7 @@ namespace
         main.u16(0x0106, {shot.kind == Kind::scanner ? 2 : plain ? 34892 : 32803});
         // LibRaw reports "three channels, no mosaic, not a DNG" only for TIFF files of film
         // scanners, which it recognizes by these two names.
-        main.text(0x010f, shot.kind == Kind::scanner ? "Nikon" : "E4pix");
+        main.text(0x010f, shot.kind == Kind::scanner ? "Nikon" : "Lightkiln");
         main.text(0x0110, shot.model);
         main.u32(0x0111, 0);
         main.u16(0x0112, {shot.orientation});
@@ -408,7 +408,7 @@ namespace
         {
             main.u8(0xc612, {1, 4, 0, 0});
             main.u8(0xc613, {1, 1, 0, 0});
-            main.text(0xc614, "E4pix " + shot.model);
+            main.text(0xc614, "Lightkiln " + shot.model);
             if (samples == 3)
             {
                 main.u16(0xc61a, {kBlack, kBlack, kBlack});
@@ -975,7 +975,7 @@ namespace
             CHECK_OP(std::fabs(info.shutter - 0.01), <, 1e-6);
             CHECK_OP(std::fabs(info.aperture - 5.6), <, 1e-4);
             CHECK(info.iso == 200);
-            CHECK(std::string(info.make) == "E4pix" && std::string(info.model) == "Synthetic");
+            CHECK(std::string(info.make) == "Lightkiln" && std::string(info.model) == "Synthetic");
             CHECK((info.pattern != 0) == (kind == Kind::bayer || kind == Kind::six));
 
             CHECK(e4pix_merge_plan(g.frames.data(), 3, &g.plan) == 0);
@@ -1041,7 +1041,7 @@ namespace
             CHECK_OP(std::fabs(tags.aperture - 5.6), <, 1e-4);
             CHECK(tags.iso == 200 && tags.focal == 35);
             CHECK(tags.timestamp == source.timestamp);
-            CHECK(tags.make == "E4pix" && tags.model == "Synthetic");
+            CHECK(tags.make == "Lightkiln" && tags.model == "Synthetic");
 
             const Error look = against_reference(g, scene, shots[1], image, tags);
             std::printf("   first look: worst %.0f levels, mean %.4f levels over %zu samples\n", look.worst, look.mean,

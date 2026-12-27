@@ -154,7 +154,7 @@ namespace
         meta.make = "Testmake";
         meta.model = "Model 1";
         meta.lens = "50mm F1.8";
-        meta.software = "e4pix";
+        meta.software = "Lightkiln";
         meta.date_time = "2026:12:25 10:11:12";
         meta.exposure_time = 0.004f;
         meta.f_number = 5.6f;

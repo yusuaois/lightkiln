@@ -1,6 +1,6 @@
 # Development
 
-This page explains how to build e4pix, the conventions for code and texts, and what to run before you send a change.
+This page explains how to build Lightkiln, the conventions for code and texts, and what to run before you send a change.
 Read [architecture.md](architecture.md) first to find your way in the source.
 
 ## Install the tools

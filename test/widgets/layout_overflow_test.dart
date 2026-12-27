@@ -85,7 +85,7 @@ class _Bench {
   static Future<void> run(WidgetTester t, String lang, Future<void> Function(_Bench b) body) async {
     if (!await loadPlainFonts(t)) return;
     PackageInfo.setMockInitialValues(
-      appName: 'e4pix',
+      appName: 'Lightkiln',
       packageName: 'e4pix',
       version: '3.0.0',
       buildNumber: '1',

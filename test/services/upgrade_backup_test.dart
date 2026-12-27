@@ -28,7 +28,7 @@ void main() {
 
   Future<void> start(String version) {
     PackageInfo.setMockInitialValues(
-      appName: 'e4pix',
+      appName: 'Lightkiln',
       packageName: 'e4pix',
       version: version,
       buildNumber: '1',

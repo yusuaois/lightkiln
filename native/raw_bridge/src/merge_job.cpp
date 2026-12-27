@@ -1021,7 +1021,7 @@ namespace
         meta.make = ref.info.make;
         meta.model = ref.info.model;
         meta.lens = ref.info.lens;
-        meta.software = "e4pix";
+        meta.software = "Lightkiln";
         meta.date_time = date_text(ref.info.timestamp);
         meta.exposure_time = ref.info.shutter > 0 ? ref.info.shutter : 0;
         meta.f_number = ref.info.aperture > 0 ? ref.info.aperture : 0;

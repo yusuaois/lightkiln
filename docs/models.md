@@ -1,6 +1,6 @@
 # Machine-learning models
 
-e4pix uses two models that run on the device, and one feature that asks an online service:
+Lightkiln uses two models that run on the device, and one feature that asks an online service:
 
 | Feature | Where it runs | Code |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Documentation
 
-The first two pages are for people who use e4pix. All other pages explain how it works inside, for people who want to
+The first two pages are for people who use Lightkiln. All other pages explain how it works inside, for people who want to
 build, understand, or change it.
 
 ## Using the app

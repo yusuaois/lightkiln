@@ -1,6 +1,6 @@
 # Architecture
 
-e4pix is a Flutter app for developing RAW photos. The decoder and a few other parts are native code. Everything that
+Lightkiln is a Flutter app for developing RAW photos. The decoder and a few other parts are native code. Everything that
 changes the look of a photo runs in fragment shaders, through the interface that Flutter offers on every platform.
 
 Three ideas hold the code together:

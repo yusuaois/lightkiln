@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/logo_horizontal.svg" alt="e4pix Logo" width="350"/>
+<img src="docs/logo_horizontal.svg" alt="Lightkiln Logo" width="350"/>
 
-# e4pix
+# Lightkiln
 
 **开源的 RAW 照片编辑与联机拍摄软件，支持 Windows、Android、macOS 和 Linux**
 
@@ -11,7 +11,7 @@
 
 简体中文 | [English](README.md)
 
-<img src="docs/screenshot_main.zh-CN.png" alt="e4pix Screenshot" width="700"/>
+<img src="docs/screenshot_main.zh-CN.png" alt="Lightkiln Screenshot" width="700"/>
 
 </div>
 

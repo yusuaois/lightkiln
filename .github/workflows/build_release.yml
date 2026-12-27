@@ -304,7 +304,7 @@ jobs:
           mkdir -p "$APPDIR/usr/share/applications"
           cat > "$APPDIR/usr/share/applications/e4pix.desktop" << 'EOF'
           [Desktop Entry]
-          Name=e4pix
+          Name=Lightkiln
           Comment=RAW Photo Editor
           Exec=e4pix
           Icon=e4pix
@@ -373,7 +373,7 @@ jobs:
           # .desktop entry
           cat > "$DEB_DIR/usr/share/applications/e4pix.desktop" << 'EOF'
           [Desktop Entry]
-          Name=e4pix
+          Name=Lightkiln
           Comment=RAW Photo Editor
           Exec=/opt/e4pix/e4pix
           Icon=e4pix
@@ -395,7 +395,7 @@ jobs:
           Architecture: amd64
           Maintainer: yusuaois
           Description: RAW photo editor with AI-powered color grading and tethered shooting.
-           e4pix is a cross-platform RAW photo adjustment and camera tethering tool.
+           Lightkiln is a cross-platform RAW photo adjustment and camera tethering tool.
            It supports RAW decoding via LibRaw, GPU shader-based real-time preview,
            AI segmentation via EdgeSAM, and USB tethered shooting via gPhoto2.
           Homepage: https://github.com/yusuaois/e4pix
@@ -590,7 +590,7 @@ jobs:
           mkdir -p build/dmg
           ditto build/macos/Build/Products/Release/e4pix.app build/dmg/e4pix.app
           ln -sfn /Applications build/dmg/Applications
-          hdiutil create -volname "e4pix" -srcfolder build/dmg -ov -format UDZO "$DMG"
+          hdiutil create -volname "Lightkiln" -srcfolder build/dmg -ov -format UDZO "$DMG"
 
       - name: 📤 Upload macOS Artifacts
         uses: actions/upload-artifact@v4

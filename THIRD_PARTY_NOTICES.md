@@ -1,6 +1,6 @@
 # Third-party notices
 
-e4pix is released under the [GPL v3](LICENSE). The components below keep their own licenses. The models, the lens
+Lightkiln is released under the [GPL v3](LICENSE). The components below keep their own licenses. The models, the lens
 database, and the film presets are separate files.
 
 The full license texts are in [assets/licenses](assets/licenses), and in the app under **Settings → About → Open-Source

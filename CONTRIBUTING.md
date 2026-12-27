@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping with e4pix.
+Thank you for helping with Lightkiln.
 
 ## Report a problem
 

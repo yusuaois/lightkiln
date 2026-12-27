@@ -77,7 +77,7 @@ final class SidecarV2 {
 }
 
 /// The `writer` entry of a file.
-RawJson sidecarWriter({String app = 'e4pix', DateTime? at}) => RawJson({
+RawJson sidecarWriter({String app = 'Lightkiln', DateTime? at}) => RawJson({
   'app': app,
   'at': (at ?? DateTime.now()).toUtc().toIso8601String(),
 });

@@ -274,7 +274,7 @@ channel_open (const char *port)
 	if (SUCCEEDED (hr))
 		hr = CoCreateInstance (clsid_device, nullptr, CLSCTX_INPROC_SERVER, iid_device, (void **) device.GetAddressOf ());
 	if (SUCCEEDED (hr)) {
-		values->SetStringValue (client_name, L"e4pix");
+		values->SetStringValue (client_name, L"Lightkiln");
 		values->SetUnsignedIntegerValue (client_major, 1);
 		values->SetUnsignedIntegerValue (client_minor, 0);
 		values->SetUnsignedIntegerValue (client_revision, 0);

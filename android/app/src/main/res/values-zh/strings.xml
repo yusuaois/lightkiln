@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="update_channel">应用更新</string>
-    <string name="update_done">e4pix 已更新至 %1$s</string>
+    <string name="update_done">Lightkiln 已更新至 %1$s</string>
     <string name="update_open">点按打开</string>
 </resources>

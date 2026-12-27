@@ -29,7 +29,7 @@ class ExportNotificationService {
       defaultActionName: 'Open notification',
     );
     const windowsSettings = WindowsInitializationSettings(
-      appName: 'e4pix',
+      appName: 'Lightkiln',
       appUserModelId: 'com.yusuaois.e4pix',
       guid: '889f074a-463d-4c3e-8c85-618d360fbc35',
     );
@@ -99,7 +99,7 @@ class ExportNotificationService {
     android: AndroidNotificationDetails(
       'e4pix_export',
       'Export',
-      channelDescription: 'e4pix export results',
+      channelDescription: 'Lightkiln export results',
       importance: Importance.defaultImportance,
       priority: Priority.defaultPriority,
       icon: '@drawable/ic_launcher_foreground',

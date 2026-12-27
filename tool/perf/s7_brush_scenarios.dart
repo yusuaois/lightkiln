@@ -3155,7 +3155,7 @@ Future<void> _setProfiler(bool on) async {
   }
 }
 
-/// CPU profile of the main isolate (UI thread) in [t0, t1]: total busy time, top functions of e4pix
+/// CPU profile of the main isolate (UI thread) in [t0, t1]: total busy time, top functions of Lightkiln
 /// by inclusive time, and top functions overall by self time.
 Future<Map<String, Object?>> _cpuProfile(int t0, int t1) async {
   if (!_profiling) return {'off': true, if (_vmError != null) 'error': _vmError};

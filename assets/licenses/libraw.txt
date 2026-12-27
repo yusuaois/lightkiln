@@ -1,5 +1,5 @@
 LibRaw 0.23 snapshot (https://www.libraw.org), built from the unmodified source in
-third_party/libraw. e4pix uses it under the GNU Lesser General Public
+third_party/libraw. Lightkiln uses it under the GNU Lesser General Public
 License, version 2.1; the full text is below.
 
  ** LibRaw: Raw images processing library **

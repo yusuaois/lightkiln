@@ -102,7 +102,7 @@ void main() {
     });
     mock(
       const MethodChannel('dev.fluttercommunity.plus/package_info'),
-      (_) => {'appName': 'e4pix', 'packageName': 'e4pix', 'version': '3.0.0', 'buildNumber': '99'},
+      (_) => {'appName': 'Lightkiln', 'packageName': 'e4pix', 'version': '3.0.0', 'buildNumber': '99'},
     );
 
     final before = FilePickerPlatform.instance;
@@ -180,13 +180,13 @@ void main() {
 
   testWidgets('open GitHub: the title is the first line, the body is the text of both fields, and a copy goes to the clipboard', (tester) async {
     await open(tester);
-    expect(textIn(tester, infoField), startsWith('e4pix 3.0.0 (99)\n'));
+    expect(textIn(tester, infoField), startsWith('Lightkiln 3.0.0 (99)\n'));
     await tester.enterText(whatField, '导出以后是黑的\n选了 TIFF');
-    await tester.enterText(infoField, 'e4pix 3.0.0');
+    await tester.enterText(infoField, 'Lightkiln 3.0.0');
     await press(tester, '打开');
 
     expect(issue().path, '/yusuaois/e4pix/issues/new');
-    expect(issue().queryParameters, {'title': '导出以后是黑的', 'body': '导出以后是黑的\n选了 TIFF\n\ne4pix 3.0.0'});
+    expect(issue().queryParameters, {'title': '导出以后是黑的', 'body': '导出以后是黑的\n选了 TIFF\n\nLightkiln 3.0.0'});
     expect(clipboard, issue().queryParameters['body']);
     expect(find.text('内容已复制，如页面为空请粘贴'), findsOneWidget);
   }, variant: windows);
@@ -207,7 +207,7 @@ void main() {
     await tester.enterText(whatField, long);
     await press(tester, '打开');
     expect(issue().queryParameters['body'], '内容已复制到剪贴板，请粘贴到此处');
-    expect(clipboard, startsWith('$long\n\ne4pix 3.0.0'));
+    expect(clipboard, startsWith('$long\n\nLightkiln 3.0.0'));
     expect(find.text('内容过长，已复制到剪贴板，请粘贴到正文框'), findsOneWidget);
   }, variant: windows);
 
@@ -301,10 +301,10 @@ void main() {
   testWidgets('save the log: goes to the downloads folder, exactly as shown; saving again does not overwrite the previous one', (tester) async {
     await open(tester);
     await tester.enterText(whatField, '闪退');
-    await tester.enterText(infoField, 'e4pix 3.0.0');
+    await tester.enterText(infoField, 'Lightkiln 3.0.0');
     await press(tester, '查看日志内容');
     final seen = tester.widget<FeedbackLogScreen>(find.byType(FeedbackLogScreen)).text;
-    expect(seen, startsWith('闪退\n\ne4pix 3.0.0\n\n['));
+    expect(seen, startsWith('闪退\n\nLightkiln 3.0.0\n\n['));
     expect(seen, contains('[ImageLoader] decoded <file 1>.arw'));
     expect(seen, isNot(contains('Bob')));
     expect(find.textContaining('decoded <file 1>.arw'), findsOneWidget);

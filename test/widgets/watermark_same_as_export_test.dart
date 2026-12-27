@@ -214,7 +214,7 @@ void main() {
       backgroundType: BackgroundType.solidColor,
       showExif: true,
       exifMode: ExifMode.custom,
-      customExifText: 'e4pix 50mm f/1.8',
+      customExifText: 'Lightkiln 50mm f/1.8',
       logoSize: 1,
     );
     testWidgets('scaled down many times', (tester) => expectSame(tester, config.copyWith(logoBrand: 'leica')));

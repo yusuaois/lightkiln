@@ -1,6 +1,6 @@
 # Files
 
-e4pix never writes to a photo. Edits go to a file next to it, and everything else that the app keeps goes to its own
+Lightkiln never writes to a photo. Edits go to a file next to it, and everything else that the app keeps goes to its own
 folders. This page describes those files and the rules for reading and writing them.
 
 | What | Where |

@@ -100,7 +100,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     final system = await SystemInfo.collect();
     if (!mounted || _info.text.isNotEmpty) return;
     _info.text = [
-      'e4pix ${system.app}',
+      'Lightkiln ${system.app}',
       system.os,
       ?system.model,
       ?system.gpu,

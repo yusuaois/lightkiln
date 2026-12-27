@@ -16,7 +16,7 @@ void writeExifToImage(img_pkg.Image image, RawMetadata m) {
     ifd0[0x0110] = img_pkg.IfdValueAscii(m.cameraModel.trim());
   }
   ifd0[0x0112] = img_pkg.IfdValueShort(1);
-  ifd0[0x0131] = img_pkg.IfdValueAscii('e4pix');
+  ifd0[0x0131] = img_pkg.IfdValueAscii('Lightkiln');
 
   // ---- Exif IFD ----
   // Exported pixels are always sRGB.
