@@ -337,9 +337,11 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     }
 
     final watermark = ref.read(watermarkConfigProvider);
+    final opened = ref.read(imageNotifierProvider).value;
     final result = await showExportDialog(
       context,
       tasks: tasks,
+      metadata: opened?.path == tasks.first.path ? opened?.metadata : null,
       withWatermark: watermark.enabled,
       initialFormat: ref.read(exportFormatProvider),
       initialQuality: ref.read(exportQualityProvider),

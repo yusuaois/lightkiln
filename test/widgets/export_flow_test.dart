@@ -8,6 +8,7 @@ import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/models/export_config.dart';
 import 'package:e4pix/core/models/export_job.dart';
 import 'package:e4pix/core/models/watermark_config.dart';
+import 'package:e4pix/native/raw_bridge.dart';
 import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/services/notifications/export_notification_service.dart';
 import 'package:e4pix/services/sr/sr_service.dart';
@@ -101,6 +102,39 @@ void main() {
     await export(tester, h);
     expect(picker.asked, [null, out.path, null]);
     expect(h.c.read(exportQueueProvider).map((j) => j.config.format), everyElement(ExportFormat.jpeg));
+    await h.finish();
+  });
+
+  testWidgets('the file name in the preview has the date, camera and ISO of the photo, unless another one comes first', (tester) async {
+    final h = await DevelopHarness.pump(
+      tester,
+      metadata: RawMetadata(
+        iso: 640,
+        shutter: 0.01,
+        aperture: 4,
+        focalLength: 50,
+        cameraMake: 'Panasonic',
+        cameraModel: 'DC-S5',
+        lensModel: '',
+        timestamp: DateTime(2026, 4, 18, 9, 30),
+        cameraWhiteBalance: const [2, 1, 1.5, 1],
+      ),
+    );
+    h.c.read(exportTemplateProvider.notifier).set('{date}_{camera}_{iso}_{name}');
+    Future<void> shows(String name) async {
+      await tester.tap(find.byIcon(Icons.ios_share_rounded).first);
+      await h.settle();
+      expect(find.text('预览：$name'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await h.settle();
+    }
+
+    await shows('2026-04-18_DC-S5_640_a.png');
+    h.c.read(exportSelectionNotifierProvider.notifier)
+      ..toggleMode()
+      ..toggleShot(h.b);
+    await h.settle();
+    await shows('_b.png');
     await h.finish();
   });
 

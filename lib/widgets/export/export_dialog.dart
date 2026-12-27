@@ -7,6 +7,7 @@ import '../../core/document/document.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/neutral_slider.dart';
+import '../../native/raw_bridge.dart';
 import '../../render/export/export_template.dart';
 import '../../render/export/exporter.dart';
 import '../../services/sr/sr_service.dart';
@@ -29,10 +30,11 @@ class ExportDialogResult {
 }
 
 /// Shows the export dialog. Returns null when cancelled. [tasks] decides whether it is a batch, and
-/// the first photo gives the name in the preview.
+/// the first photo, whose [metadata] is null when unknown, gives the name in the preview.
 Future<ExportDialogResult?> showExportDialog(
   BuildContext context, {
   required List<ExportTask> tasks,
+  RawMetadata? metadata,
   required ExportFormat initialFormat,
   required int initialQuality,
   required String initialTemplate,
@@ -112,7 +114,7 @@ Future<ExportDialogResult?> showExportDialog(
             const SizedBox(height: 4),
             Text(
               tr('exportFilenamePreview', args: [
-                '${ExportTemplate.apply(template: template.isEmpty ? ExportTemplate.defaultTemplate : template, originalName: firstName, seq: 1)}.${format.extension}',
+                '${ExportTemplate.apply(template: template.isEmpty ? ExportTemplate.defaultTemplate : template, originalName: firstName, seq: 1, metadata: metadata)}.${format.extension}',
               ]),
               style: AppTypography.caption.copyWith(
                 fontFeatures: const [FontFeature.tabularFigures()],

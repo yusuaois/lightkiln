@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/theme/app_theme.dart';
+import 'package:e4pix/native/raw_bridge.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/thumbnail_renderer.dart';
 import 'package:e4pix/screens/develop_screen.dart';
@@ -74,14 +75,15 @@ class DevelopHarness {
 
   /// Pumps the develop page.
   ///
-  /// [size] is the logical window size, [source] the size of the photo, [viewport] the stand-in for
-  /// the main preview and [overrides] the additional provider overrides.
+  /// [size] is the logical window size, [source] the size of the photo, [metadata] its camera data,
+  /// [viewport] the stand-in for the main preview and [overrides] the additional provider overrides.
   static Future<DevelopHarness> pump(
     WidgetTester tester, {
     Size size = const Size(1400, 900),
     // Multiplier of the system font size. Pass the real one when using real fonts.
     double textScale = 0.5,
     SourceInfo source = const SourceInfo(6000, 4000),
+    RawMetadata? metadata,
     Map<String, Object> prefs = const {},
     ViewportRenderNotifier Function() viewport = _NoRender.new,
     List<Override> overrides = const [],
@@ -131,6 +133,7 @@ class DevelopHarness {
               width: source.width,
               height: source.height,
               bitsPerChannel: 8,
+              metadata: metadata,
               decodeTime: Duration.zero,
               convertTime: Duration.zero,
             ),
