@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:e4pix/services/app/preferences_file.dart';
 import 'package:e4pix/services/app/third_party_licenses.dart';
+import 'package:e4pix/services/app/upgrade_backup.dart';
 import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/hdr/raw_merge_job.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
@@ -28,6 +29,7 @@ void main() async {
   await DebugLogService.instance.ensureLoaded();
   await NotificationManager.instance.init();
 
+  await UpgradeBackup.run();
   final container = ProviderContainer();
   await loadSettings(container);
 
