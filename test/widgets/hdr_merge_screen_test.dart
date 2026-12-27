@@ -13,16 +13,7 @@ import '../helpers/develop_harness.dart';
 import '../helpers/hdr_scenes.dart';
 
 void main() {
-  /// 真的读写文件、解码在真的时钟里走，画面在假时钟里动：轮流来，到 [done]
-  Future<void> until(WidgetTester tester, bool Function() done) async {
-    for (var i = 0; i < 300 && !done(); i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-    expect(done(), isTrue);
-  }
-
-  /// 选中 [paths] 点「HDR 融合」，等到提示 [notice] 出来；null 是没有提示，对话框收起就算完。[answer]：中间会问要不要
+  /// 选中 [paths] 点「合成 HDR」，等到提示 [notice] 出来；null 是没有提示，对话框收起就算完。[answer]：中间会问要不要
   /// 继续，点写着它的那个按钮。[probe]：不解码就知道的尺寸
   Future<void> merge(
     WidgetTester tester,
@@ -42,10 +33,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.hdr_on));
     await tester.pump();
     if (answer != null) {
-      await until(tester, () => find.text('hdrMergeUnaligned').evaluate().isNotEmpty);
+      await h.until(() => find.text('hdrMergeUnaligned').evaluate().isNotEmpty);
       await tester.tap(find.text(answer));
     }
-    if (notice != null) await until(tester, () => find.widgetWithText(SnackBar, notice).evaluate().isNotEmpty);
+    if (notice != null) await h.until(() => find.widgetWithText(SnackBar, notice).evaluate().isNotEmpty);
     await h.settle();
     expect(find.byType(AlertDialog), findsNothing);
   }
@@ -73,7 +64,7 @@ void main() {
       });
       final stopped = answer == 'cancel';
       await merge(tester, h, paths, stopped ? null : 'hdrMergeComplete', answer: answer);
-      if (!stopped) await until(tester, () => listed(h).contains('${name}_HDR.png'));
+      if (!stopped) await h.until(() => listed(h).contains('${name}_HDR.png'));
       h.c.read(exportSelectionNotifierProvider.notifier).toggleMode();
       await tester.pump(const Duration(seconds: 5));
       await h.settle();
@@ -100,7 +91,7 @@ void main() {
     });
     expect(listed(h), {'a.jpg', 'b.jpg', 'x.png', 'x2.png'}, reason: '导入的照旧筛');
     await merge(tester, h, paths, 'hdrMergeComplete');
-    await until(tester, () => listed(h).contains('x_HDR.png'));
+    await h.until(() => listed(h).contains('x_HDR.png'));
     await tester.pump(const Duration(seconds: 5));
     await h.finish();
   });
@@ -109,7 +100,7 @@ void main() {
     final h = await DevelopHarness.pump(tester);
     for (final (bSize, notice) in [
       (const SourceInfo(40, 60), 'hdrMergeSizeMismatch'),
-      (const SourceInfo(60, 40), 'hdrMergeFailed'),
+      (const SourceInfo(60, 40), 'hdrMergeDecodeFailed'),
     ]) {
       await merge(tester, h, [h.a, h.b], notice, probe: (path) => path == h.a ? const SourceInfo(60, 40) : bSize);
       expect(listed(h), {'a.jpg', 'b.jpg'});

@@ -1,16 +1,14 @@
-import 'dart:io';
-
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
-import '../../core/theme/app_typography.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../services/hdr/hdr_merge_job.dart';
 import '../app/blocking_dialog.dart';
 
-/// 跑一次 HDR 合成，期间开着进度对话框，有照片没能对齐时在里面问要不要继续。回存下来的文件，取消了回 null；失败时
-/// 对话框也收起，错误照抛
-Future<File?> runHdrMerge(BuildContext context, HdrMergeJob job) async {
+/// 跑一次合成，期间开着进度对话框，要问的（有照片没能对齐之类）在里面问要不要继续。回 [MergeJob.run] 的结果，取消了
+/// 回 null；失败时对话框也收起，错误照抛
+Future<T?> runHdrMerge<T>(BuildContext context, MergeJob<T> job) async {
   final close = showBlockingDialog(context, (_) => _HdrMergeDialog(job));
   try {
     return await job.run();
@@ -21,25 +19,27 @@ Future<File?> runHdrMerge(BuildContext context, HdrMergeJob job) async {
 
 class _HdrMergeDialog extends StatelessWidget {
   const _HdrMergeDialog(this.job);
-  final HdrMergeJob job;
+  final MergeJob<Object?> job;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: job.progress,
     builder: (context, progress, _) => AlertDialog(
-      backgroundColor: AppColors.elevatedBg,
       content: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!progress.asks) ...[
             LinearProgressIndicator(
               value: progress.value,
               minHeight: 4,
-              borderRadius: BorderRadius.circular(2),
+              color: AppColors.instrumentFill,
+              backgroundColor: AppColors.hairline,
+              borderRadius: BorderRadius.circular(AppRadii.small),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppSpacing.lg),
           ],
-          Text(progress.text, style: AppTypography.bodyLarge),
+          Text(progress.text),
         ],
       ),
       actions: [

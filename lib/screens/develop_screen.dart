@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/constants/raw_formats.dart';
 import '../core/document/document.dart';
 import '../core/models/adjustment_params.dart';
 import '../core/models/v1_document_interop.dart';
@@ -17,9 +18,9 @@ import '../core/models/sync_options.dart';
 import '../core/models/tethered_shot.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
-import '../native/raw_bridge.dart';
 import '../render/graph/shader_registry.dart';
 import '../services/hdr/hdr_merge_job.dart';
+import '../services/hdr/raw_merge_auto.dart';
 import '../services/export/sidecar_service.dart';
 import '../services/ai/ai_color_service.dart';
 import '../services/ai/ai_input_renderer.dart';
@@ -37,6 +38,7 @@ import '../widgets/tether/camera_picker_dialog.dart';
 import '../widgets/develop/develop_misc_widgets.dart';
 import '../widgets/develop/develop_top_bar.dart';
 import '../widgets/develop/hdr_merge_dialog.dart';
+import '../widgets/develop/raw_merge_dialog.dart';
 import '../widgets/export/export_dialog.dart';
 import '../widgets/export/export_queue_panel.dart';
 import '../widgets/preview/preview_area.dart';
@@ -1086,26 +1088,52 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
+  /// 选的全是 RAW：先问存成什么，能再调的 DNG 走 [RawMergeJob]。其余的（普通图片、混着选、要存成 PNG 的）走
+  /// [HdrMergeJob]
   Future<void> _hdrMergeSelected() async {
     final paths = ref.read(exportSelectionNotifierProvider).selectedPaths.toList();
     if (paths.length < 2) return;
+    // 合到一半这一页没了，合好的照样加进去
     final shots = ref.read(shotsNotifierProvider.notifier);
-    try {
-      final file = await runHdrMerge(context, HdrMergeJob(paths));
+    final raws = paths.where(RawFormats.isRaw).length;
+    RawMergeOptions? options;
+    if (raws == paths.length) {
+      options = await showRawMergeDialog(context, count: raws);
+      if (options == null || !mounted) return;
+    }
+    if (options != null && options.dng) {
+      final output = await _runMerge(ref.read(rawMergeJobProvider)(paths, deghost: options.deghost));
+      if (output == null) return;
+      final (:file, :result) = output;
+      _addMerged(
+        shots,
+        file,
+        ['hdrMergeComplete', if (result.deghostDropped) 'rawMergeNotDeghosted'],
+        develop: options.auto
+            ? rawMergeAuto(result.histogram, baselineExposure: result.baselineExposure)
+            : null,
+      );
+    } else {
+      final file = await _runMerge(HdrMergeJob(paths));
       if (file == null) return;
-      shots.addFiles([file.path], anyMode: true);
-      _snack(tr('hdrMergeComplete'), floating: true);
+      _addMerged(shots, file, ['hdrMergeComplete', if (raws > 0 && raws < paths.length) 'hdrMergeRawOnlyHint']);
+    }
+  }
+
+  /// 跑 [job]。做不了时说明原因；取消了、没做成都回 null
+  Future<T?> _runMerge<T>(MergeJob<T> job) async {
+    try {
+      return await runHdrMerge(context, job);
     } catch (e, st) {
       debugPrint('[HDR] Merge failed: $e\n$st');
-      _snack(switch (e) {
-        HdrSizeMismatchException() || HdrNotEnoughMemoryException() => userErrorText(e),
-        // 用的是不支持的压缩格式：说明是哪一张、什么格式
-        HdrDecodeException(:final path, cause: final RawUnsupportedCompressionException cause) => userErrorText(
-          cause,
-          path: path,
-        ),
-        _ => tr('hdrMergeFailed'),
-      });
+      _snack(mergeErrorText(e) ?? tr('hdrMergeFailed'));
+      return null;
     }
+  }
+
+  /// 合好的 [file] 加进列表、打开，说 [notes] 这几句。[develop]：一开始就调好的
+  void _addMerged(ShotsNotifier shots, File file, List<String> notes, {DevelopParams? develop}) {
+    shots.addFiles([file.path], anyMode: true, develop: develop);
+    _snack(notes.map((key) => tr(key)).join('\n'), floating: true);
   }
 }

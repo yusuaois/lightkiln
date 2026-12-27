@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -62,7 +63,7 @@ class DevelopHarness {
   /// 列表里的两张照片；开着的是 [a]
   final String a, b;
 
-  /// 摆出开发页。[size] 是窗口的逻辑尺寸，[source] 是照片的尺寸，[viewport] 是主预览的替身
+  /// 摆出开发页。[size] 是窗口的逻辑尺寸，[source] 是照片的尺寸，[viewport] 是主预览的替身，[overrides] 是另外要换掉的
   static Future<DevelopHarness> pump(
     WidgetTester tester, {
     Size size = const Size(1400, 900),
@@ -71,6 +72,7 @@ class DevelopHarness {
     SourceInfo source = const SourceInfo(6000, 4000),
     Map<String, Object> prefs = const {},
     ViewportRenderNotifier Function() viewport = _NoRender.new,
+    List<Override> overrides = const [],
   }) async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false, ...prefs});
     // 打开镜头那一页就去读镜头库，要问放在哪里：主机上没有人答。一直不答，它就停在那里
@@ -117,6 +119,7 @@ class DevelopHarness {
         cameraNotifierProvider.overrideWith(_NoCamera.new),
         thumbnailRendererProvider.overrideWith(_Thumbnails.new),
         shaderRegistryProvider.overrideWith((ref) async => ShaderRegistry.of(const {})),
+        ...overrides,
       ],
     );
     addTearDown(c.dispose);
@@ -154,6 +157,15 @@ class DevelopHarness {
     }
     sleep(const Duration(milliseconds: 60));
     await tester.pump(const Duration(milliseconds: 60));
+  }
+
+  /// 真的读写文件、解码在真的时钟里走，画面在假时钟里动：轮流来，到 [done]
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 300 && !done(); i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(done(), isTrue);
   }
 
   /// 画过的测试最后调用：主预览不渲染，松手后留着的笔迹要到期限才去掉

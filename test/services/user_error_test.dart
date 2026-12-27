@@ -8,7 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:e4pix/core/registry/display_names.dart';
 import 'package:e4pix/native/raw_bridge.dart';
+import 'package:e4pix/native/raw_merge.dart';
 import 'package:e4pix/services/app/user_error.dart';
+import 'package:e4pix/services/hdr/hdr_merge_job.dart';
+import 'package:e4pix/services/hdr/raw_merge_job.dart';
 import 'package:e4pix/services/sr/sr_service.dart';
 
 Map<String, Object?> _translations(String locale) =>
@@ -50,6 +53,46 @@ void main() {
     expect(filled('en-US'), 'DSC_0001.NEF: this compression format is not supported (Nikon High Efficiency (HE / HE*))');
     // 不知道是哪个文件时不拼半句话，原样显示异常自己的说明
     expect(userErrorMessage(e), const DisplayName.literal('Unsupported RAW compression: Nikon High Efficiency (HE / HE*)'));
+  });
+
+  test('几张合不成一张：每一种原因一句话，是哪一张的带文件名；认不出的不说', () {
+    const gb = 1 << 30;
+    const path = r'C:\照片\DSC_0002.NEF', name = 'DSC_0002.NEF';
+    for (final (error, key, args) in <(Exception, String, List<String>)>[
+      (const HdrSizeMismatchException(), kHdrSizeMismatchKey, []),
+      (
+        const HdrNotEnoughMemoryException(requiredBytes: 3 * gb, availableBytes: 2 * gb, reserveBytes: gb),
+        kHdrNotEnoughMemoryKey,
+        ['4.0', '2.0'],
+      ),
+      (HdrDecodeException(path, RawDecodeException(-2, 'broken')), kHdrDecodeFailedKey, [name]),
+      (HdrDecodeException(path, RawUnsupportedCompressionException('HE')), kRawUnsupportedCompressionKey, [name, 'HE']),
+      (const RawMergeMismatchException(), kRawMergeMismatchKey, []),
+      (const RawMergeUnsupportedException(RawMergeKind.downsized, '', path: path), kRawMergeUnsupportedKey, [name]),
+      (const RawMergeUnsupportedException(RawMergeKind.float, '', path: path), kRawMergeAlreadyHdrKey, [name]),
+      (
+        const RawMergeNotEnoughDiskException(dir: '/data/cache', requiredBytes: gb * 3 ~/ 2, availableBytes: gb ~/ 2),
+        kRawMergeDiskFullKey,
+        ['1.5 GB', '512 MB'],
+      ),
+      (
+        const RawMergeNotEnoughDiskException(dir: r'd:\Temp', requiredBytes: gb * 3 ~/ 2, availableBytes: gb ~/ 2),
+        kRawMergeDriveFullKey,
+        ['D', '1.5 GB', '512 MB'],
+      ),
+    ]) {
+      expect(mergeErrorMessage(error), DisplayName.key(key, args), reason: '$error');
+      expect(userErrorMessage(error), DisplayName.key(key, args), reason: '$error');
+      expectTranslated(key, args.length);
+    }
+    expect(mergeErrorMessage(StateError('boom')), isNull);
+    expect(mergeErrorText(StateError('boom')), isNull);
+  });
+
+  test('合成的结果写不进去：有这一句，参数是文件夹', () {
+    // 没有加载翻译时 tr 返回键本身
+    expect(mergeErrorText(const FileSystemException('denied', '/a/b/x.dng')), kMergeFolderUnwritableKey);
+    expectTranslated(kMergeFolderUnwritableKey, 1);
   });
 
   test('别的解码错误原样显示', () {

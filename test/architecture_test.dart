@@ -148,6 +148,10 @@ const _uniformDivisionAllowed = <String, Map<String, String>>{
   },
 };
 
+/// 等动画停下来再跑的任务。Riverpod 总留着一个等下一帧的回调，在 Flutter 看来动画一直没停：优先级低于动画的任务
+/// 永远轮不到，应用闲着也不停地去问
+final _idleTask = RegExp(r'\bscheduleTask\(');
+
 /// 读系统时间
 final _wallClock = RegExp(r'\bDateTime\.(now|timestamp)\(\)');
 
@@ -767,6 +771,10 @@ void main() {
     );
   });
 
+  test('lib/ 里不用 scheduleTask', () {
+    expect(_scan(_idleTask, everywhere: true), isEmpty);
+  });
+
   test('lib/ 里的 DateTime.now() 只当时间戳用，逐处在白名单里；量间隔用 monotonicNow()', () {
     final hits = _scan(_wallClock, withLine: true, everywhere: true);
     final bad = <String>[];
@@ -805,6 +813,7 @@ void main() {
     expect(_wallClock.hasMatch('final t = DateTime.timestamp();'), isTrue);
     expect(_wallClock.hasMatch('final t = monotonicNow();'), isFalse);
     expect(_wallClock.hasMatch('DateTime.fromMillisecondsSinceEpoch(0)'), isFalse);
+    expect(_idleTask.hasMatch('SchedulerBinding.instance.scheduleTask(f, Priority.idle);'), isTrue);
     expect(_highFilter.hasMatch('..filterQuality = ui.FilterQuality.high'), isTrue);
     expect(_slowCompositing.hasMatch('canvas.saveLayer(rect, paint);'), isTrue);
     expect(_slowCompositing.hasMatch('..blendMode = ui.BlendMode.lighten'), isTrue);

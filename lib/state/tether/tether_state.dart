@@ -391,8 +391,9 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
   }
 
   /// 导入。已经在列表里的、正在读的不重复加。没有新的要读时，选中给的里面第一张在列表里的；
-  /// 一张都没有就什么都不选，前一次读完会自己选中它的第一张。[anyMode]：不按导入模式筛（自己合成出来的）
-  Future<void> addFiles(List<String> paths, {bool anyMode = false}) async {
+  /// 一张都没有就什么都不选，前一次读完会自己选中它的第一张。[anyMode]：不按导入模式筛（自己合成出来的）。
+  /// [develop]：新加的、旁边没有编辑文件的，从这一套调色开始，并马上存下
+  Future<void> addFiles(List<String> paths, {bool anyMode = false, DevelopParams? develop}) async {
     if (!anyMode) paths = filterByImportMode(paths, ref.read(importModeProvider));
     if (paths.isEmpty) return;
 
@@ -407,15 +408,26 @@ class ShotsNotifier extends Notifier<List<TetheredShot>> {
 
     try {
       final newShots = <TetheredShot>[];
+      final developed = <String>[];
       for (final path in fresh) {
-        newShots.add(await _read(path));
+        var shot = await _read(path);
         if (_isDisposed) return;
+        if (develop != null && shot.document == null && ref.read(sidecarSyncProvider.notifier).acceptsEdits(path)) {
+          final source = await SourceProbe.of(path);
+          if (_isDisposed) return;
+          if (source != null) {
+            shot = shot.copyWith(document: EditDocument(source: source, develop: develop));
+            developed.add(path);
+          }
+        }
+        newShots.add(shot);
       }
       _setState([
         ...state,
         for (final shot in newShots)
           if (!_byPath.containsKey(shot.path)) shot,
       ]);
+      developed.forEach(ref.read(sidecarSyncProvider.notifier).saveNow);
       _selectImported(fresh);
     } finally {
       _reading.removeAll(fresh);

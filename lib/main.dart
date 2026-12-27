@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:e4pix/services/debug/debug_log_service.dart';
+import 'package:e4pix/services/hdr/raw_merge_job.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
 import 'package:e4pix/widgets/app/app_exit_guard.dart';
 import 'package:e4pix/widgets/app/stylus_mode_guard.dart';
@@ -36,6 +39,8 @@ void main() async {
       ),
     ),
   );
+  // 上次合成时应用被杀掉留下的文件：画面出来了再收拾
+  unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => RawMergeJob.clearLeftovers()));
 }
 
 class E4pixApp extends ConsumerWidget {

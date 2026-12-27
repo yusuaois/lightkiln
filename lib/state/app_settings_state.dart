@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../render/export/export_template.dart';
 import '../render/export/exporter.dart';
 import 'image/image_cache_state.dart';
+import 'raw_merge_state.dart';
 import 'render/quality_state.dart';
 import 'stored_setting.dart';
 import 'tether/tether_state.dart';
@@ -56,6 +57,9 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     exportFormatProvider,
     exportFolderProvider,
     exportTemplateProvider,
+    rawMergeDngProvider,
+    rawMergeDeghostProvider,
+    rawMergeAutoProvider,
     skipExitConfirmProvider,
     preserveHistoryProvider,
     importModeProvider,

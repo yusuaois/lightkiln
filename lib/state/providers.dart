@@ -52,6 +52,7 @@ export 'watermark/watermark_state.dart';
 // 基础
 export 'ai_auto_state.dart';
 export 'app_settings_state.dart';
+export 'raw_merge_state.dart';
 export 'interaction_state.dart';
 export 'filter_state.dart';
 export 'theme_state.dart';
