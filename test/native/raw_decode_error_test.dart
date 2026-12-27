@@ -60,6 +60,32 @@ void main() {
     expect(RawDecodeException.of(-1003, 'JPEG XL mosaic DNG'), isA<RawUnsupportedCompressionException>());
   });
 
+  test('照片里写坏的数：快门、光圈、焦距不是有限的数、拍摄时间在 9999 年以后，都当作没有写', () {
+    RawMetadata read({double value = 0, int timestamp = 0}) {
+      final ptr = calloc<E4pixDecodeResult>();
+      addTearDown(() => calloc.free(ptr));
+      ptr.ref
+        ..shutter = value
+        ..aperture = value
+        ..focalLength = value
+        ..minFocal = value
+        ..maxFocal = value
+        ..timestamp = timestamp;
+      return RawBridge.debugConvertResult(ptr.ref).metadata;
+    }
+
+    for (final value in [double.nan, double.infinity, double.negativeInfinity, -1.0]) {
+      final m = read(value: value);
+      expect((m.shutter, m.aperture, m.focalLength, m.minFocal, m.maxFocal), (0, 0, 0, 0, 0), reason: '$value');
+      expect(m.shutterDisplay, '—', reason: '$value');
+    }
+    expect(read(value: 1 / 250).shutterDisplay, '1/250');
+    for (final timestamp in [-1, 0, 253402300800, 9000000000000, 0x7FFFFFFFFFFFFFFF]) {
+      expect(read(timestamp: timestamp).timestamp, isNull, reason: '$timestamp');
+    }
+    expect(read(timestamp: 1700000000).timestamp, DateTime.utc(2023, 11, 14, 22, 13, 20));
+  });
+
   test('取消：错误码与原生源码相同；8 位的入口在每一步之后查取消，并且把 LibRaw 登记到令牌上', () {
     final header = File('native/raw_bridge/include/e4pix_raw.h').readAsStringSync();
     final m = RegExp(r'#define\s+E4PIX_ERR_CANCELLED\s+\((-?\d+)\)').firstMatch(header);

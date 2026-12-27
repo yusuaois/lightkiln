@@ -162,11 +162,7 @@ class ImageLoader {
 
   /// 第四项：长边超过 [maxEdge]、缩小了的，原来的宽高
   static (Uint8List, int, int, (int, int)?) _tiffToRgba(Uint8List bytes, int? targetWidth, int? maxEdge) {
-    final decoded = img_pkg.decodeTiff(bytes, frame: 0);
-    if (decoded == null) {
-      throw const FormatException('Invalid image data (TIFF)');
-    }
-    var image = decoded.convert(format: img_pkg.Format.uint8, numChannels: 4);
+    var image = _decodeFirstPage(bytes).convert(format: img_pkg.Format.uint8, numChannels: 4);
     (int, int)? shrunkFrom;
     if (maxEdge != null && math.max(image.width, image.height) > maxEdge) {
       final (w, h) = GpuLimits.fit(image.width, image.height, maxEdge);
@@ -184,14 +180,73 @@ class ImageLoader {
     return (rgba, image.width, image.height, shrunkFrom);
   }
 
+  /// 只读第一张目录：目录一张指着下一张，坏文件能让它们连成圈，`decodeTiff` 会一直读下去
+  static img_pkg.Image _decodeFirstPage(Uint8List bytes) {
+    final data = ByteData.sublistView(bytes);
+    final endian = bytes[0] == 0x4D ? Endian.big : Endian.little;
+    if (data.getUint16(2, endian) != 42) throw const FormatException('Invalid image data (TIFF)');
+    final input = img_pkg.InputBuffer(bytes, bigEndian: endian == Endian.big);
+    final page = img_pkg.TiffImage(img_pkg.InputBuffer.from(input)..offset = data.getUint32(4, endian));
+    // 一条的行数可以写得比图高（整张图是一条），解码照它分配、循环
+    if (!page.tiled) page.tileHeight = math.min(page.tileHeight, page.height);
+    final pixels = math.max(1.0 * page.width * page.height, 1.0 * page.tileWidth * page.tileHeight);
+    final size = pixels * page.samplesPerPixel * page.bitsPerSample / 8;
+    if (page.width < 1 ||
+        page.height < 1 ||
+        pixels > _maxTiffPixels ||
+        page.bitsPerSample > 1 && size > bytes.length * _maxTiffRatio) {
+      throw FormatException('Invalid image data (TIFF ${page.width} × ${page.height}, ${bytes.length} B)');
+    }
+    return page.decode(input);
+  }
+
+  /// RGBA 是 2 GB，Skia 一张图的上限。最大的真照片（像素位移拼出来的）约 4 亿像素
+  static const _maxTiffPixels = 1 << 29;
+
+  /// 像素比文件大这么多倍的，是写坏的尺寸：一片纯色 LZW 最多压到 1/1340，deflate 1/1032。
+  /// 1 位的图不算：传真的压法一行白的只占 1 位，没有边
+  static const _maxTiffRatio = 2000;
+
+  /// JPEG 里 EXIF 那一段的拷贝，从 TIFF 头开始；图像数据之前没有它时为 null
+  static Uint8List? _exifBlock(Uint8List jpeg) {
+    if (jpeg.length < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8) return null;
+    var at = 2;
+    while (true) {
+      // 标记是 0xFF（可以重复）后面跟一个不是 0 的字节
+      while (at < jpeg.length && jpeg[at] != 0xFF) {
+        at++;
+      }
+      while (at < jpeg.length && jpeg[at] == 0xFF) {
+        at++;
+      }
+      if (at + 2 >= jpeg.length) return null;
+      final marker = jpeg[at++];
+      if (marker == 0) continue;
+      if (marker == 0xD9 || marker == 0xDA) return null;
+      final length = math.max(2, jpeg[at] << 8 | jpeg[at + 1]);
+      final end = math.min(at + length, jpeg.length);
+      if (marker == 0xE1 && end > at + 8 && String.fromCharCodes(jpeg, at + 2, at + 8) == 'Exif\u0000\u0000') {
+        return jpeg.sublist(at + 8, end);
+      }
+      at = end;
+    }
+  }
+
   /// 从 JPG 的 EXIF 读 metadata（失败/无 EXIF 返回 null）。
   ///
-  /// 用 `decodeJpgExif` 只读 EXIF 段：`decodeJpg` 会完整解码一遍像素，并且把方向烘焙进像素、
+  /// 只读 EXIF 段：`decodeJpg` 会完整解码一遍像素，并且把方向烘焙进像素、
   /// 清掉 `Orientation`，读出来永远是 1（spike S4 的 B2 / B3）
   static RawMetadata? readExif(Uint8List bytes) {
     try {
-      final exif = img_pkg.decodeJpgExif(bytes);
-      if (exif == null) return null;
+      final block = _exifBlock(bytes);
+      if (block == null) return null;
+      // 同 [_decodeFirstPage]：第一张目录末尾指向下一张的那一格写成 0
+      final data = ByteData.sublistView(block);
+      final endian = block[0] == 0x4D ? Endian.big : Endian.little;
+      final first = data.getUint32(4, endian);
+      final next = first + 2 + 12 * data.getUint16(first, endian);
+      if (next + 4 <= block.length) data.setUint32(next, 0, endian);
+      final exif = img_pkg.ExifData.fromInputBuffer(img_pkg.InputBuffer(block));
 
       final ifd0 = exif.imageIfd;
       final exifIfd = exif.exifIfd;
@@ -219,12 +274,9 @@ class ImageLoader {
           break;
         }
       }
-      final expVal = exifIfd[0x829A]; // ExposureTime
-      if (expVal != null) shutter = expVal.toDouble();
-      final fnumVal = exifIfd[0x829D]; // FNumber
-      if (fnumVal != null) aperture = fnumVal.toDouble();
-      final focalVal = exifIfd[0x920A]; // FocalLength
-      if (focalVal != null) focal = focalVal.toDouble();
+      shutter = RawMetadata.known(exifIfd[0x829A]?.toDouble()); // ExposureTime
+      aperture = RawMetadata.known(exifIfd[0x829D]?.toDouble()); // FNumber
+      focal = RawMetadata.known(exifIfd[0x920A]?.toDouble()); // FocalLength
       lens = exifIfd[0xA434]?.toString().trim() ?? ''; // LensModel
       final dtVal = exifIfd[0x9003]?.toString(); // DateTimeOriginal
       if (dtVal != null) ts = _parseExifDate(dtVal);

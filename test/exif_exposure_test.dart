@@ -117,5 +117,23 @@ void main() {
     });
   });
 
+  test('快门、光圈、焦距是 NaN、无穷、负数：当作没有写，照样能显示、能导出', () {
+    for (final value in [double.nan, double.infinity, double.negativeInfinity, -1.0]) {
+      final read = ImageLoader.readExif(
+        _jpeg(
+          _shot(iso: 200),
+          edit: (exif) {
+            for (final tag in [0x829A, 0x829D, 0x920A]) {
+              exif[tag] = img.IfdValueDouble(value);
+            }
+          },
+        ),
+      )!;
+      expect((read.shutter, read.aperture, read.focalLength), (0, 0, 0), reason: '$value');
+      expect(read.summary, 'ISO 200', reason: '$value');
+      expect(ImageLoader.readExif(_jpeg(read))!.iso, 200, reason: '$value');
+    }
+  });
+
   test('写明是 sRGB', () => expect(_raw(_jpeg(_shot(iso: 100)), 0xA001), 1));
 }

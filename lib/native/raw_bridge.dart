@@ -123,6 +123,9 @@ class RawMetadata {
     this.wide = false,
   });
 
+  /// 照片里写的快门、光圈、焦距：没有的、负的、不是有限的数都是不知道，记作 0
+  static double known(double? value) => value != null && value > 0 && value.isFinite ? value : 0;
+
   RawMetadata withS0(int width, int height) => RawMetadata(
     librawFlip: librawFlip,
     exifOrientation: exifOrientation,
@@ -579,13 +582,14 @@ class RawBridge {
       s0Width: r.s0Width > 0 ? r.s0Width : null,
       s0Height: r.s0Height > 0 ? r.s0Height : null,
       iso: r.iso,
-      shutter: r.shutter,
-      aperture: r.aperture,
-      focalLength: r.focalLength,
+      shutter: RawMetadata.known(r.shutter),
+      aperture: RawMetadata.known(r.aperture),
+      focalLength: RawMetadata.known(r.focalLength),
       cameraMake: _readFixedCString(r.cameraMakeBytes, 64),
       cameraModel: _readFixedCString(r.cameraModelBytes, 64),
       lensModel: _readFixedCString(r.lensModelBytes, 128),
-      timestamp: r.timestamp > 0
+      // 年份是四位数：9999 年以后的是写坏的，DateTime 也放不下
+      timestamp: r.timestamp > 0 && r.timestamp < 253402300800
           ? DateTime.fromMillisecondsSinceEpoch(r.timestamp * 1000, isUtc: true)
           : null,
       cameraWhiteBalance: List.generate(4, (i) => r.camMul[i]),
@@ -595,11 +599,11 @@ class RawBridge {
       lensFormat: _readFixedCString(r.lensFormatBytes, 16),
       cameraMount: _readFixedCString(r.cameraMountBytes, 32),
       focalType: _readFixedCString(r.focalTypeBytes, 16),
-      minFocal: r.minFocal,
-      maxFocal: r.maxFocal,
-      minFocusDistance: r.minFocusDistance,
-      maxAperture: r.maxAperture,
-      minAperture: r.minAperture,
+      minFocal: RawMetadata.known(r.minFocal),
+      maxFocal: RawMetadata.known(r.maxFocal),
+      minFocusDistance: RawMetadata.known(r.minFocusDistance),
+      maxAperture: RawMetadata.known(r.maxAperture),
+      minAperture: RawMetadata.known(r.minAperture),
       lensMake: _readFixedCString(r.lensMakeBytes, 128),
       wide: r.wide != 0,
     );
