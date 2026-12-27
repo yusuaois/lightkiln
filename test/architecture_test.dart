@@ -408,10 +408,18 @@ void main() {
     for (final id in ShaderId.wide.where((id) => id.wideAsset != id.asset)) {
       expect(
         _codeLines(File(id.wideAsset).readAsStringSync()).map((line) => line.trim()).where((line) => line.isNotEmpty),
-        ['#define WIDE', '#include "${id.asset.split('/').last}"'],
+        ['#define WIDE', '#include "${id.asset.substring(id.wideAsset.lastIndexOf('/') + 1)}"'],
         reason: id.wideAsset,
       );
     }
+  });
+
+  test('shader 的 #include 里没有 ..（Windows 的着色器编译器不认）', () {
+    final bad = [
+      for (final file in Directory('assets/shaders').listSync(recursive: true).whereType<File>())
+        if (RegExp(r'#include\s*"[^"]*\.\.').hasMatch(file.readAsStringSync())) file.path,
+    ];
+    expect(bad, isEmpty);
   });
 
   test('每个 shader 声明的 float uniform 个数与 .frag 一致', () {

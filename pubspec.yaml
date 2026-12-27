@@ -122,6 +122,6 @@ flutter:
     - assets/shaders/core/geometry_warp_wide.frag
     - assets/shaders/core/local_apply_wide.frag
     - assets/shaders/core/history_apply_wide.frag
-    - assets/shaders/retouch/clone_wide.frag
-    - assets/shaders/retouch/heal_wide.frag
+    - assets/shaders/clone_wide.frag
+    - assets/shaders/heal_wide.frag
     - assets/shaders/probe/shader_capability_probe.frag

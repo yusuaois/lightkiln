@@ -80,8 +80,11 @@ extension type const ShaderId(String asset) {
     retouchHeal,
   };
 
-  /// 宽版：同一份源码，像素按宽图读写（`core/wide.frag`）
-  String get wideAsset => this == narrow || this == wideMix ? asset : asset.replaceFirst('.frag', '_wide.frag');
+  /// 宽版：同一份源码，像素按宽图读写（`core/wide.frag`）。`retouch/` 里的宽版放在上一层：`#include` 从宽版自己的
+  /// 文件夹找起，路径里不能有 `..`（Windows 的着色器编译器不认）
+  String get wideAsset => this == narrow || this == wideMix
+      ? asset
+      : asset.replaceFirst('/retouch/', '/').replaceFirst('.frag', '_wide.frag');
 }
 
 const _floatCounts = <String, int>{

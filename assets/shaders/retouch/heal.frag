@@ -79,7 +79,7 @@ uniform sampler2D uSourceMembrane;
 out vec4 fragColor;
 
 #ifdef WIDE
-#include "../core/wide.frag"
+#include "core/wide.frag"
 #define MEMBRANE(tex) TEXEL(tex, fc - 0.5 - uCovFrame.xy, frameSize)
 #else
 const float TOP = 1.0;

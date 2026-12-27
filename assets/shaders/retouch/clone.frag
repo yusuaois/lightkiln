@@ -42,7 +42,7 @@ uniform sampler2D uCoverage;
 out vec4 fragColor;
 
 #ifdef WIDE
-#include "../core/wide.frag"
+#include "core/wide.frag"
 #else
 const float TOP = 1.0;
 #define TEXEL(tex, t, tsz) texture(tex, ((t) + 0.5) / (tsz)).rgb
