@@ -37,6 +37,7 @@ import 'package:lightkiln/services/tether/tether_watcher.dart';
 import 'package:lightkiln/state/providers.dart';
 import 'package:lightkiln/widgets/ai/ai_settings_dialog.dart';
 import 'package:lightkiln/widgets/ai/ai_suggestion_dialog.dart';
+import 'package:lightkiln/widgets/app/window_frame.dart';
 import 'package:lightkiln/widgets/develop/horizontal_adjustment_panel.dart';
 import 'package:lightkiln/widgets/develop/sections/history_panel_sheet.dart';
 import 'package:lightkiln/widgets/develop/sections/preset/preset_section.dart';
@@ -52,10 +53,11 @@ import '../helpers/develop_harness.dart';
 import '../helpers/doc_v2_samples.dart';
 import '../helpers/fake_camera.dart';
 import '../helpers/fake_permissions.dart';
+import '../helpers/fake_window.dart';
 import '../helpers/plain_text.dart';
 import '../helpers/translations.dart';
 
-const _phone = Size(360, 780), _phoneFlat = Size(780, 360), _desktop = Size(1280, 720), _smallWindow = Size(400, 520);
+const _phone = Size(360, 780), _phoneFlat = Size(780, 360), _desktop = Size(1280, 720), _smallWindow = Size(400, 550);
 const _sizes = [
   _phone,
   _phoneFlat,
@@ -100,6 +102,8 @@ class _Bench {
     addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(storage, null));
     loadTranslations(lang);
     final h = await DevelopHarness.pump(t);
+    // For the title bar, which [page] turns on in windows.
+    FakeWindow(t);
     // Treat the super-resolution speed as measured.
     h.c.read(srPaceProvider.notifier).set(100);
     final b = _Bench(t, h.c).._fill();
@@ -195,7 +199,8 @@ class _Bench {
         // A new one each time. With the old one, whatever was open last time would still be there.
         navigatorKey: nav = GlobalKey(),
         theme: plainFontTheme(),
-        builder: (_, child) => plainFontText(child!),
+        navigatorObservers: [WindowFrame.observer],
+        builder: (_, child) => plainFontText(WindowFrame(child: child!)),
         home: home,
       ),
     ),
@@ -234,6 +239,7 @@ class _Bench {
       ),
     ]) {
       debugDefaultTargetPlatformOverride = platform;
+      c.read(windowFrameProvider.notifier).state = WindowFrameState(isCustom: platform == TargetPlatform.windows);
       try {
         var mounted = false;
         for (final size in group) {
@@ -527,9 +533,10 @@ void main() {
             for (final button in ['tourStart', for (final _ in tourSteps) 'tourNext']) {
               await b.settle();
               final tour = find.byType(TourSpotlight), next = find.text(tr(button));
-              final area = t.widget<TourSpotlight>(tour).area ?? Rect.zero;
+              final whole = t.getRect(tour);
+              final area = (t.widget<TourSpotlight>(tour).area ?? Rect.zero).shift(whole.topLeft);
               final card = t.getRect(find.descendant(of: tour, matching: find.byType(Material)).first);
-              if (card.expandToInclude(t.getRect(tour)) != t.getRect(tour)) b.found.add('${b.where}: the card is cut');
+              if (card.expandToInclude(whole) != whole) b.found.add('${b.where}: the card is cut');
               if (card.overlaps(area)) b.found.add('${b.where}: the card covers the button');
               if (next.evaluate().isEmpty) break;
               await t.tap(next);

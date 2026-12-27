@@ -56,7 +56,7 @@ Future<List<ui.Image>> _shoot(Directory temp) async {
   // ignore: invalid_use_of_visible_for_testing_member
   SharedPreferences.setMockInitialValues({'locale': _lang});
   await EasyLocalization.ensureInitialized();
-  final container = ProviderContainer();
+  final container = ProviderContainer(overrides: [windowFrameProvider.overrideWith(_WindowFrame.new)]);
   await loadSettings(container);
   await container.read(updateCheckOnStartProvider.notifier).set(false);
   await container.read(tourSeenProvider.notifier).set(true);
@@ -99,9 +99,24 @@ Future<List<ui.Image>> _shoot(Directory temp) async {
   final shots = <ui.Image>[];
   for (final size in _windows) {
     window.value = size;
+    (container.read(windowFrameProvider.notifier) as _WindowFrame).show(size == _windows.first);
     shots.add(await _settled(boundary));
   }
   return shots;
+}
+
+/// Draws the title bar of the app in the picture of the computer, whichever system this runs on.
+class _WindowFrame extends WindowFrameNotifier {
+  void show(bool isShown) => state = WindowFrameState(isCustom: isShown);
+
+  @override
+  WindowFrameState build() => const WindowFrameState();
+
+  @override
+  void attach() {}
+
+  @override
+  void setAreas(Rect buttons, List<Rect> drag) {}
 }
 
 /// Takes the picture once the screen has not changed for 3 seconds.

@@ -22,6 +22,7 @@ import 'package:lightkiln/render/thumbnail_renderer.dart';
 import 'package:lightkiln/screens/develop_screen.dart';
 import 'package:lightkiln/services/image/source_probe.dart';
 import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/app/window_frame.dart';
 import 'package:lightkiln/widgets/preview/crop_overlay.dart';
 import 'package:lightkiln/widgets/preview/preview_area.dart';
 
@@ -73,7 +74,7 @@ class DevelopHarness {
   /// The two photos in the list. [a] is the open one.
   final String a, b;
 
-  /// Pumps the develop page.
+  /// Pumps the develop page. The app draws the title bar when a `FakeWindow` is set up before.
   ///
   /// [size] is the logical window size, [source] the size of the photo, [metadata] its camera data,
   /// [viewport] the stand-in for the main preview, [overrides] the additional provider overrides, and [home] the page
@@ -150,6 +151,7 @@ class DevelopHarness {
     );
     addTearDown(c.dispose);
     c.listen(documentProvider, (_, _) {});
+    await tester.runAsync(() => c.read(windowFrameProvider.notifier).loaded);
     await tester.runAsync(() async {
       File(a).writeAsBytesSync([0, 1, 2, 3]);
       File(b).writeAsBytesSync([0, 1, 2, 3]);
@@ -161,12 +163,14 @@ class DevelopHarness {
       UncontrolledProviderScope(
         container: c,
         child: MaterialApp(
+          debugShowCheckedModeBanner: false,
           theme: appTheme(customColorScheme(0xFF888888)),
+          navigatorObservers: [WindowFrame.observer],
           // Every glyph of the test font is a square, much wider than a real one. Shrink the text
           // so that the panels fit.
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
-            child: child!,
+            child: WindowFrame(child: child!),
           ),
           home: home,
         ),

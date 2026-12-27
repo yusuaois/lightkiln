@@ -58,4 +58,5 @@ export 'filter_state.dart';
 export 'theme_state.dart';
 export 'icon_style_state.dart';
 export 'update_state.dart';
+export 'window_frame_state.dart';
 export '../core/keybindings/keybinding_service.dart';

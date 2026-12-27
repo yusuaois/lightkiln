@@ -1720,6 +1720,8 @@ Future<void> main() async {
     overrides: [
       sidecarEnabledProvider.overrideWithBuild((_, _) => true),
       tourSeenProvider.overrideWithBuild((_, _) => true),
+      // Always the title bar of the system, so that the photo has the same size on every platform.
+      windowFrameProvider.overrideWithBuild((_, _) => const WindowFrameState()),
     ],
   );
   // The local brush has a fixed size of 0.03 (`"brushRadius"` changes it). Scenario 3 and the brush

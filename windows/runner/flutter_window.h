@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "win32_window.h"
+#include "window_frame.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -36,6 +37,9 @@ class FlutterWindow : public Win32Window {
 
   // Changes the icon of the app.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> icon_;
+
+  // Lets Dart draw the title bar.
+  std::unique_ptr<WindowFrame> frame_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -52,6 +52,9 @@ bool FlutterWindow::OnCreate() {
     }
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  frame_ = std::make_unique<WindowFrame>(
+      GetHandle(), flutter_controller_->view()->GetNativeWindow(),
+      flutter_controller_->engine()->messenger());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -68,6 +71,7 @@ bool FlutterWindow::OnCreate() {
 void FlutterWindow::OnDestroy() {
   devices_ = nullptr;
   icon_ = nullptr;
+  frame_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -107,6 +111,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         devices_->InvokeMethod("changed", nullptr);
       }
       break;
+  }
+
+  if (frame_) {
+    std::optional<LRESULT> result =
+        frame_->HandleMessage(message, wparam, lparam);
+    if (result) {
+      return *result;
+    }
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

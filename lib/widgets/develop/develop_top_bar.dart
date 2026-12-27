@@ -13,11 +13,12 @@ import '../../core/theme/app_typography.dart';
 import '../../screens/settings_screen.dart';
 import '../../state/providers.dart';
 import '../app/file_name_text.dart';
+import '../app/window_frame.dart';
 import '../export/export_queue_panel.dart';
 import '../tether/camera_shutter_button.dart';
 
-/// Top bar of the landscape layout, with the file name in the free space on the right. Portrait
-/// uses [PortraitTopBar].
+/// Top bar of the landscape layout, with the file name in the free space on the right. In a
+/// [TitleBar] that space also drags the window. Portrait uses [PortraitTopBar].
 class DevelopTopBar extends ConsumerWidget {
   final VoidCallback onExport;
   final VoidCallback onSync;
@@ -48,7 +49,8 @@ class DevelopTopBar extends ConsumerWidget {
     final shaders = ref.watch(shaderRegistryProvider).value;
 
     final hasImage = image != null && shaders != null;
-    final isVertical = MediaQuery.of(context).size.shortestSide < 600;
+    final inTitleBar = TitleBar.isInPage(context);
+    final isVertical = !inTitleBar && MediaQuery.of(context).size.shortestSide < 600;
     final primary = Theme.of(context).colorScheme.primary;
     final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;
 
@@ -57,10 +59,12 @@ class DevelopTopBar extends ConsumerWidget {
     // A layer of its own, so that repaints of the preview do not repaint the bar.
     return RepaintBoundary(
       child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: isVertical ? 8 : 16,
-          vertical: isVertical ? 3 : 8,
-        ),
+        padding: inTitleBar
+            ? EdgeInsets.zero
+            : EdgeInsets.symmetric(
+                horizontal: isVertical ? 8 : 16,
+                vertical: isVertical ? 3 : 8,
+              ),
         decoration: const BoxDecoration(color: Colors.transparent),
         child: Row(
           children: [
@@ -78,6 +82,7 @@ class DevelopTopBar extends ConsumerWidget {
                   actions,
                   constraints.maxWidth,
                   isVertical,
+                  inTitleBar,
                   path == null ? null : p.basename(path),
                 ),
               ),
@@ -301,7 +306,11 @@ class DevelopTopBar extends ConsumerWidget {
                 ),
         ),
       if (hasImage && !isVertical)
-        const VerticalDivider(width: 1, indent: 8, endIndent: 8),
+        VerticalDivider(
+          width: 1,
+          indent: TitleBar.isInPage(context) ? 12 : 8,
+          endIndent: TitleBar.isInPage(context) ? 12 : 8,
+        ),
       if (cameraState.isActive) ...[
         _iconBtn(
           Icons.photo_camera,
@@ -410,16 +419,19 @@ class DevelopTopBar extends ConsumerWidget {
     List<_BarAction> actions,
     double maxWidth,
     bool isVertical,
+    bool inTitleBar,
     String? fileName,
   ) {
     final btnW = isVertical ? 34.0 : 48.0;
     const menuW = 44.0;
+    // Some room is always left to drag the window.
+    const dragW = 48.0;
 
     final always = actions.where((a) => a.alwaysVisible).toList();
     final rest = actions.where((a) => !a.alwaysVisible).toList()
       ..sort((a, b) => b.priority.compareTo(a.priority));
 
-    final budget = maxWidth - always.length * btnW - menuW;
+    final budget = maxWidth - always.length * btnW - menuW - (inTitleBar ? dragW : 0);
     final canShow = rest.isEmpty
         ? 0
         : (budget / btnW).floor().clamp(0, rest.length);
@@ -480,8 +492,18 @@ class DevelopTopBar extends ConsumerWidget {
                 a.onPressed?.call();
               },
             ),
+          ),
+        if (inTitleBar)
+          Expanded(
+            child: WindowDragArea(
+              child: overflow.isNotEmpty || free < 96
+                  ? const SizedBox.expand()
+                  : fileName == null
+                  ? const WindowTitle('Lightkiln', color: AppColors.text2)
+                  : WindowTitle(fileName, color: AppColors.text),
+            ),
           )
-        else if (fileName != null && free >= 96)
+        else if (overflow.isEmpty && fileName != null && free >= 96)
           Expanded(
             child: Padding(
               padding: nameMargin,

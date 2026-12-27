@@ -31,6 +31,7 @@ class AppColors {
   static const error = Color(0xFFF47067); // 6.6 / 5.8 / 5.4 / 5.0
   static const warning = Color(0xFFFFCA28);
   static const success = Color(0xFF66BB6A);
+  static const windowClose = Color(0xFFC42B1C); // Close button of the window under the mouse, as in Windows
 
   // ---- Backgrounds ----
   static const pureBlack = Color(0xFF000000); // Preview area and fullscreen

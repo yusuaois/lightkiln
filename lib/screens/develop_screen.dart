@@ -53,6 +53,7 @@ import '../widgets/app/image_info_bar.dart';
 import '../widgets/app/import_photos.dart';
 import '../widgets/app/text_dialog.dart';
 import '../widgets/app/update_notice.dart';
+import '../widgets/app/window_frame.dart';
 import '../widgets/develop/vertical_adjustment_panel.dart';
 import '../widgets/develop/sections/preset/preset_section.dart';
 import '../widgets/tether/tether_widgets.dart';
@@ -394,8 +395,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   double? _aboveStartNotice() {
     final box = startPageUpdateNotice.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return null;
-    final height = MediaQuery.sizeOf(context).height;
-    final above = height - box.localToGlobal(Offset.zero).dy;
+    final page = context.findRenderObject()! as RenderBox;
+    final height = page.size.height;
+    final above = height - box.localToGlobal(Offset.zero, ancestor: page).dy;
     return above > 0 && above <= height / 3 ? above : null;
   }
 
@@ -451,12 +453,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   // Build
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
     final landscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
-    // Below 600 the horizontal layout leaves the photo less than 100 px. Tall windows (foldables)
-    // need more width before it beats the vertical layout.
-    final isVertical = width < (landscape ? 600 : 720);
+    final isVertical = isNarrowWindow(context);
     _syncImmersiveMode(landscape);
     final isFullscreen = ref.watch(fullscreenPreviewProvider);
     final keys = ref.watch(keybindingServiceProvider);
@@ -647,6 +646,7 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         child: Scaffold(
           body: SafeArea(
             left: isVertical,
+            top: !TitleBar.isInPage(context),
             child: isVertical
                 ? _buildVerticalLayout()
                 : _buildHorizontalLayout(),
@@ -951,73 +951,87 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   Widget _buildHorizontalLayout() {
     final d = _buildLayoutData();
     final showHistogram = !ref.watch(histogramCollapsedProvider);
+    final bar = DevelopTopBar(
+      onExport: _showExportDialog,
+      onSync: _syncToSelected,
+      onHdrMerge: _hdrMergeSelected,
+      onTetherFolder: _startFolderTether,
+      onTetherCamera: _startCameraTether,
+      onStopTether: _stopAllTether,
+      onAI: _showAISuggestion,
+      onAILongPress: _showAISettings,
+    );
+    final hasRoom = !keyboardLeavesLittle(context);
+    final content = [
+      if (hasRoom) ...[
+        if (d.session != null) ...[
+          _buildFloatingCard(
+            child: _buildTetherStatusBar(
+              d.session!,
+              d.shotCount,
+              d.preserve,
+              d.cameraState,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        const AIBanner(),
+      ],
+      Expanded(
+        child: Row(
+          children: [
+            if (d.shotCount > 0 && !d.cropEditMode)
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: _buildFloatingCard(
+                  child: RepaintBoundary(
+                    child: _buildThumbStrip(
+                      d.activeShot,
+                      d.selection.multiSelectMode,
+                      axis: Axis.vertical,
+                    ),
+                  ),
+                ),
+              ),
+            Expanded(child: _buildFloatingCard(child: const PreviewArea())),
+            if (d.image != null) ...[
+              const SizedBox(width: 12),
+              _buildFloatingCard(
+                width: 340,
+                child: _buildParamsPanel(
+                  d.shaders == null || !showHistogram
+                      ? null
+                      : HistogramInfoCombo(
+                          shaders: d.shaders!,
+                          sourceImage: d.image!.uiImage,
+                          onImport: () => importPhotos(context),
+                        ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ];
 
+    if (TitleBar.isInPage(context)) {
+      return TitleBar(
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: Column(children: content),
+        ),
+        child: bar,
+      );
+    }
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Column(
         children: [
-          if (!keyboardLeavesLittle(context)) ...[
-            _buildFloatingCard(
-              child: DevelopTopBar(
-                onExport: _showExportDialog,
-                onSync: _syncToSelected,
-                onHdrMerge: _hdrMergeSelected,
-                onTetherFolder: _startFolderTether,
-                onTetherCamera: _startCameraTether,
-                onStopTether: _stopAllTether,
-                onAI: _showAISuggestion,
-                onAILongPress: _showAISettings,
-              ),
-            ),
+          if (hasRoom) ...[
+            _buildFloatingCard(child: bar),
             const SizedBox(height: 12),
-            if (d.session != null) ...[
-              _buildFloatingCard(
-                child: _buildTetherStatusBar(
-                  d.session!,
-                  d.shotCount,
-                  d.preserve,
-                  d.cameraState,
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            const AIBanner(),
           ],
-          Expanded(
-            child: Row(
-              children: [
-                if (d.shotCount > 0 && !d.cropEditMode)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: _buildFloatingCard(
-                      child: RepaintBoundary(
-                        child: _buildThumbStrip(
-                          d.activeShot,
-                          d.selection.multiSelectMode,
-                          axis: Axis.vertical,
-                        ),
-                      ),
-                    ),
-                  ),
-                Expanded(child: _buildFloatingCard(child: const PreviewArea())),
-                if (d.image != null) ...[
-                  const SizedBox(width: 12),
-                  _buildFloatingCard(
-                    width: 340,
-                    child: _buildParamsPanel(
-                      d.shaders == null || !showHistogram
-                          ? null
-                          : HistogramInfoCombo(
-                              shaders: d.shaders!,
-                              sourceImage: d.image!.uiImage,
-                              onImport: () => importPhotos(context),
-                            ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
+          ...content,
         ],
       ),
     );

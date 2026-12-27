@@ -123,6 +123,8 @@ it again.
 - The accent color is for selected things, switches that are on, main actions, and keyboard focus.
 - Sliders use `TrackedSlider` or `DevelopSliderTile`, which end a drag correctly. See
   [architecture.md](architecture.md#edits-and-transactions).
+- Give a page a `PageBar`, not an `AppBar`. On Windows, the app draws the title bar of the window
+  ([window_frame.dart](../lib/widgets/app/window_frame.dart)), and the `PageBar` is part of it.
 - Test a new control in both layouts: the sidebar on a computer and the tabs on a phone.
 
 ### Texts and translations
