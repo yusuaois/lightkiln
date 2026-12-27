@@ -4,6 +4,7 @@ import '../core/document/document.dart';
 import '../core/registry/retouch_tools.dart';
 import '../render/graph/shader_registry.dart';
 import '../render/graph/v2/named_uniforms.dart';
+import '../render/tiles/region_assembler.dart';
 import '../render/tiles/tile_id.dart';
 import 'retouch_runtime.dart';
 
@@ -38,6 +39,10 @@ final class HistoryToolRuntime extends RetouchToolRuntime {
     ctx.keepAlive.add(img);
     final snap = await ctx.snapshot(id, TileRect.enclosing(rect));
     if (snap == null) return;
+    if (ctx.wide) {
+      final over = await cropRegion(snap.image, snap.rect, TileRect.enclosing(rect), deferred: ctx.deferred);
+      return ctx.blendWide(over, img, rect);
+    }
     final u = NamedUniforms.of(ctx.shaders, ShaderId.retouchHistory);
     u.vec4('uCovFrame', rect.left, rect.top, rect.width, rect.height);
     final r = snap.rect;
@@ -46,7 +51,6 @@ final class HistoryToolRuntime extends RetouchToolRuntime {
     u.sampler('uSnapshot', snap.image);
     u.sampler('uCoverage', img);
     u.debugExpectAll(shaderUniformNames[ShaderId.retouchHistory]!);
-    ctx.canvas.drawRect(rect, ui.Paint()..shader = u.shader);
-    u.dispose();
+    await ctx.draw(u, img, rect);
   }
 }

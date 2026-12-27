@@ -111,6 +111,7 @@ import '../render/v2/tile_seam_test.dart' as seam;
 import '../render/v2/tone_render_test.dart' as tone;
 import '../render/v2/vignette_linear_test.dart' as vignette;
 import '../render/v2/warp_reference_test.dart' as warp_reference;
+import '../render/v2/wide_source_test.dart' as wide_source;
 import '../retouch/spot_heal_search_test.dart' as spot_search;
 import '../render/v2/spot_heal_region_search_test.dart' as spot_region;
 import '../spot_heal_resolve_test.dart' as spot_resolve;
@@ -145,6 +146,8 @@ const _groups = <String, void Function()>{
   'dither': dither.main,
   'live': _live,
   'sr': _sr,
+  // 宽照片：横向放大 2 倍的画布、两个半边拼起来的纹素、整套修饰和实时会话
+  'wide': wide_source.main,
 };
 
 void _live() {

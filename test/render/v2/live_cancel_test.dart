@@ -117,9 +117,8 @@ void main() {
       SourcePixels? px;
       var shown = image;
       if (restore) {
-        final full = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-        px = SourcePixels.copyOf(full!.buffer.asUint8List(), w, h);
-        shown = await pyramidDown(shaders, image);
+        px = await sourcePixelsOf(image);
+        shown = await pyramidDown(shaders, image, layer: const TileRect(0, 0, w, h));
         SourcePixels.attach(shown, px);
       }
       final source = CanonicalSource(shown, sourceOf(w, h));

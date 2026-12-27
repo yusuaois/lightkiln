@@ -7,6 +7,7 @@ import '../core/geometry/vec.dart';
 import '../core/registry/retouch_tools.dart';
 import '../render/graph/shader_registry.dart';
 import '../render/graph/v2/named_uniforms.dart';
+import '../render/graph/v2/passes.dart';
 import '../render/raster/stroke_fold.dart';
 import '../render/raster/stroke_rasterizer.dart';
 import '../render/tiles/tile_id.dart';
@@ -152,8 +153,14 @@ final class RetouchPaintContext {
   /// 涂抹中的一笔已经定下来的那些块折好的结果（`StrokeRasterizer.rasterize` 的 `fold`；不归这里）：只有实时会话画这一笔时给
   final StrokeFold? fold;
 
+  /// 宽照片：这一笔之前的内容在层里 [rect] 上的那一块。宽图不能靠画布的 srcOver 混（`core/wide_mix.frag`）。普通照片为
+  /// null
+  final Future<ui.Image> Function(TileRect rect)? under;
+
+  bool get wide => under != null;
+
   /// 录制进画布的 draw 引用的图：段栅格化之后由执行器释放
-  final List<ui.Image> keepAlive = [];
+  final List<ui.Image> keepAlive;
 
   RetouchPaintContext({
     required this.shaders,
@@ -168,7 +175,27 @@ final class RetouchPaintContext {
     this.membranes,
     this.deferred = false,
     this.fold,
-  });
+    this.under,
+    List<ui.Image>? keepAlive,
+  }) : keepAlive = keepAlive ?? [];
+
+  /// 把这一笔画进画布：[u] 的 shader 画满 [coverage] 的矩形 [rect]，画完释放它
+  Future<void> draw(NamedUniforms u, ui.Image coverage, ui.Rect rect) async {
+    if (wide) return blendWide(await passToRect(u, TileRect.enclosing(rect), deferred: deferred), coverage, rect);
+    canvas.drawRect(rect, ui.Paint()..shader = u.shader);
+    u.dispose();
+  }
+
+  /// 宽照片：[over]（[rect] 那么大，归这里释放）按 [coverage] 混在这一笔之前的内容上，画进画布
+  Future<void> blendWide(ui.Image over, ui.Image coverage, ui.Rect rect) async {
+    keepAlive.add(over);
+    final at = TileRect.enclosing(rect);
+    final below = await under!(at);
+    keepAlive.add(below);
+    final out = await mixWide(shaders, below, over, coverage, deferred: deferred);
+    keepAlive.add(out);
+    drawPixels(canvas, out, at);
+  }
 
   /// C 像素 → 画布像素的比例（frame 各向同性时两者相等）
   double get scaleX => frame.width / frame.extent.width;

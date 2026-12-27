@@ -43,7 +43,7 @@ final class CloneToolRuntime extends RetouchToolRuntime {
     final (img, rect) = cov;
     ctx.keepAlive.add(img);
     final o = ctx.offsetToPixels((s.data as OffsetToolData).offset);
-    final u = NamedUniforms.of(ctx.shaders, ShaderId.retouchClone);
+    final u = NamedUniforms.of(ctx.shaders, ShaderId.retouchClone, wide: ctx.wide);
     u.vec4('uOffset', o.x, o.y, 1, 0);
     u.vec4('uCovFrame', rect.left, rect.top, rect.width, rect.height);
     final lim = ctx.sourcePixels;
@@ -52,7 +52,6 @@ final class CloneToolRuntime extends RetouchToolRuntime {
     ctx.bindInput(u);
     u.sampler('uCoverage', img);
     u.debugExpectAll(shaderUniformNames[ShaderId.retouchClone]!);
-    ctx.canvas.drawRect(rect, ui.Paint()..shader = u.shader);
-    u.dispose();
+    await ctx.draw(u, img, rect);
   }
 }

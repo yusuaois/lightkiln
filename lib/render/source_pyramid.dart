@@ -50,10 +50,10 @@ Future<ui.Image> pyramidDown(
   TileRect? outRect,
   bool? linear,
 }) {
-  final inR = inRect ?? TileRect(0, 0, input.width, input.height);
+  final inR = inRect ?? layer ?? TileRect(0, 0, input.width, input.height);
   final prev = layer ?? inR;
   assert(prev.left == 0 && prev.top == 0, '层的原点是 (0, 0)');
-  assert(input.width == inR.width && input.height == inR.height);
+  assert(input.height == inR.height);
   final next = TileRect(0, 0, (prev.width + 1) ~/ 2, (prev.height + 1) ~/ 2);
   final out = outRect ?? next;
   assert(next.contains(out), '$out 不在下一层 $next 之内');
@@ -61,7 +61,7 @@ Future<ui.Image> pyramidDown(
     inR.contains(TileRect(out.left * 2, out.top * 2, out.right * 2, out.bottom * 2).intersect(prev)),
     '输入 $inR 没有包住 $out 要读的纹素',
   );
-  final u = NamedUniforms.of(shaders, ShaderId.pyramidDown);
+  final u = NamedUniforms.of(shaders, ShaderId.pyramidDown, wide: isWide(input, inR.width));
   u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
   u.vec4('uValidRect', 0, 0, prev.width.toDouble(), prev.height.toDouble());
   u.float('uLinear', (linear ?? pyramidLinearNow) ? 1.0 : 0.0);
@@ -106,10 +106,10 @@ Future<ui.Image> scaleLevel(
   TileRect? out,
 }) {
   final inR = inRect ?? layer, rect = out ?? size;
-  assert(input.width == inR.width && input.height == inR.height);
+  assert(input.height == inR.height);
   assert(size.contains(rect), '$rect 不在 $size 之内');
   assert(inR.contains(scaleLevelReads(rect, layer: layer, size: size)), '输入 $inR 没有包住 $rect 要读的像素');
-  final u = NamedUniforms.of(shaders, ShaderId.scaleLevel);
+  final u = NamedUniforms.of(shaders, ShaderId.scaleLevel, wide: isWide(input, inR.width));
   u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
   u.vec4('uSizes', layer.width.toDouble(), layer.height.toDouble(), size.width.toDouble(), size.height.toDouble());
   u.sampler('uImage', input);
@@ -166,6 +166,7 @@ Future<ui.Image> pyramidLevelFromPixels(
   final size = pyramidLevelSize(px.width, px.height, m);
   final out = region ?? TileRect(0, 0, size.width, size.height);
   assert(TileRect(0, 0, size.width, size.height).contains(out), '$out 不在第 $m 层之内');
+  if (px.wide) await shaders.loadWide();
   if (m <= 0 &&
       (!blockLevel0 || !(debugBlockLevel0 ?? detachIsFree) || (out.width <= block && out.height <= block))) {
     return px.upload(out);

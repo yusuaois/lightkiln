@@ -52,8 +52,21 @@ part 'live_session.dart';
 @immutable
 final class CanonicalSource {
   /// 源图的一张图：全尺寸的（标准图），或者金字塔的某一层（RAW：全尺寸的像素在 [pixels] 里）。
-  /// 只有 [pixels] 时为 null（导出）
-  final ui.Image? image;
+  /// 只有 [pixels] 时为 null（导出）。[wide] 时是 [SourcePixels.level]
+  ui.Image? get image => wide ? pixels?.level : _image;
+  final ui.Image? _image;
+
+  /// [image] 画的像素（宽图的纹理是它的两倍宽）
+  TileRect? get imageRect {
+    final img = image;
+    return img == null ? null : TileRect(0, 0, wide ? img.width ~/ 2 : img.width, img.height);
+  }
+
+  /// 照普通照片渲染宽照片：给的是它收成 8 位的那张图，只用这一张（缩略图、AI 的输入）
+  final bool flat;
+
+  /// 从头到收成 8 位之前都是宽图（[isWide]）
+  bool get wide => info.wide && !flat;
 
   /// 网格尺寸、方向约定、解码器（含去马赛克质量）
   final SourceInfo info;
@@ -66,19 +79,21 @@ final class CanonicalSource {
   /// [pixels] 已经定下来了（[pinned]）：就是 [_pixels]，不再去问 [image] 上现在挂着什么
   final bool _pinned;
 
-  const CanonicalSource(ui.Image this.image, this.info, {ui.Image? identityOf, SourcePixels? pixels})
-    : _identityOf = identityOf,
+  const CanonicalSource(ui.Image image, this.info, {ui.Image? identityOf, SourcePixels? pixels, this.flat = false})
+    : _image = image,
+      _identityOf = identityOf,
       _pixels = pixels,
-      _pinned = false;
+      _pinned = flat;
 
   /// 只有全尺寸的像素（内存里），没有现成的缩小图：各个层级都从它算
   const CanonicalSource.fromPixels(SourcePixels pixels, this.info)
-    : image = null,
+    : _image = null,
       _identityOf = null,
       _pixels = pixels,
-      _pinned = false;
+      _pinned = false,
+      flat = false;
 
-  const CanonicalSource._pin(this.image, this.info, this._identityOf, this._pixels) : _pinned = true;
+  const CanonicalSource._pin(this._image, this.info, this._identityOf, this._pixels) : _pinned = true, flat = false;
 
   /// 同一份源图，「有没有全尺寸的像素」定在这一刻（源图身份不变）。
   ///
@@ -87,13 +102,13 @@ final class CanonicalSource {
   /// 完成）时键和像素就不是同一个时刻的——按没有像素算出来的层级（把缩小图放大）存到了「有像素」的键下面，之后
   /// 有像素的渲染一直命中它。所以执行器在一次请求的开头定一次（`DocRenderExecutor._prepare`），这次请求里
   /// 从头到尾、连同它的子请求都用这一份
-  CanonicalSource pinned() => _pinned ? this : CanonicalSource._pin(image, info, _identityOf, pixels);
+  CanonicalSource pinned() => _pinned ? this : CanonicalSource._pin(_image, info, _identityOf, pixels);
 
   /// 全尺寸的像素（在内存里，阶段 6 子步骤 g「源图分块」）：显式给的，或者挂在 [image] 上的
   /// （[SourcePixels.attach]）。有它时规范层比 [image] 细的渲染从它取：全尺寸只上传要的那一块，整层的全尺寸纹理
   /// 不存在（可以超过最大纹理边长）。已经释放的不算
   SourcePixels? get pixels {
-    final img = _identityOf ?? image;
+    final img = _identityOf ?? _image;
     final p = _pixels ?? (_pinned || img == null ? null : SourcePixels.of(img));
     return p == null || p.isFreed ? null : p;
   }
@@ -112,7 +127,7 @@ final class CanonicalSource {
   /// 有没有像素（从全尺寸缩小 / 只能把 [image] 放大），那里的键另加这一项（[DocRenderExecutor.sourceKeyFor]）。
   /// 只有像素、没有图的源图（导出）靠像素本身区分
   int get identity {
-    final img = _identityOf ?? image;
+    final img = _identityOf ?? _image;
     final px = img == null ? pixels : null;
     return contentKey([
       'source',
@@ -561,7 +576,7 @@ class DocRenderExecutor {
   /// 「有没有全尺寸的像素」（有：从全尺寸缩小；没有：把那张图放大，像素不同）。键都从它推出，所以全尺寸的像素
   /// 到来只让比那张图细的层级重算
   static int sourceKeyFor(CanonicalSource source, int width, int height) {
-    final img = source.image;
+    final img = source.imageRect;
     if (img == null || (width <= img.width && height <= img.height)) return source.identity;
     return contentKey(['finer', source.identity, source.pixels != null]);
   }
@@ -571,7 +586,7 @@ class DocRenderExecutor {
   /// 历史画面引用的快照的（连同那些快照的子文档里再用到的）。从解码缓存取回来的 RAW 没有像素，
   /// 这样的渲染出现时不等空闲、马上把它解码出来（`ImageNotifier.requestFullSource`）
   static bool benefitsFromFullSource(DocRenderRequest req) {
-    final img = req.source.image;
+    final img = req.source.imageRect;
     final k = req.outputLod;
     if (img == null || k == null || req.transient) return false;
     final doc = req.purpose.spec.document(req.document);
@@ -617,7 +632,7 @@ class DocRenderExecutor {
   Future<bool> prewarmFinerLevel(CanonicalSource source, {bool Function()? isCancelled}) async {
     final cache = this.cache;
     final px = source.pixels;
-    final image = source.image;
+    final image = source.imageRect;
     if (cache == null || px == null || image == null) return false;
     var m = 0;
     while (m < 16) {
@@ -631,7 +646,7 @@ class DocRenderExecutor {
     final key = _levelKey(source, size.width, size.height);
     if (cache.contains(CacheKind.sourceLevel, key)) return false;
     // 放不下（手机上的大图：这一层超过单个条目的上限）：不白算，用到时按区域取（_Run._sourceOn）
-    if (!cache.canHold(size.width, size.height)) return false;
+    if (!cache.canHold(source.wide ? size.width * 2 : size.width, size.height)) return false;
     px.retain();
     try {
       final level = await pyramidLevelFromPixels(
@@ -1393,6 +1408,8 @@ class DocRenderExecutor {
     // 「有没有全尺寸的像素」在这里读一次，这次请求从头到尾用这一个答案（[CanonicalSource.pinned]）：下面有 await，
     // 渲染本身更久，像素在这期间挂上 / 取下时，键和像素仍然出自同一个时刻
     final source = req.source.pinned();
+    // 宽照片的图和像素是一起放手的：这中间换了照片
+    if (source.wide && source.pixels == null) throw const DocRenderCancelled();
     // 全尺寸的像素从这里起就留住：调用方在这期间换了源图也不会抽走内存
     // （[_Run] 建好之后由它自己留着，到 disposeAll）
     final early = source.pixels?..retain();
@@ -1419,6 +1436,7 @@ class DocRenderExecutor {
     }
     var syncUs = trace ? Timeline.now - t0 : 0;
     try {
+      if (source.wide) await shaders.loadWide();
       // 调色用的纹理先装好：LUT 的装载序号要进键（快照的子文档各有各的调色）
       final develop = p.nodes.whereType<DocDevelopNode>().firstOrNull;
       if (develop != null) await p.run._developAssets(develop.params);
@@ -1708,6 +1726,11 @@ class DocRenderExecutor {
         }
         renderMs = sw.elapsedMilliseconds;
         sourceMs = run.debugSourceUs ~/ 1000;
+        if (run.wide) {
+          final narrow = await narrowImage(shaders, img);
+          img.dispose();
+          img = narrow;
+        }
         final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
         rgba = bd!.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
       } finally {
@@ -2416,9 +2439,12 @@ class _Run {
   /// 源图的全尺寸在手里：内存里的像素，或者 [CanonicalSource.image] 本来就是全尺寸
   bool get _hasFullSource {
     if (pixels != null) return true;
-    final img = source.image;
+    final img = source.imageRect;
     return img != null && img.width == doc.source.width && img.height == doc.source.height;
   }
+
+  /// 规范层、warp、调色、局部调整的图都是宽图（[isWide]）；收成 8 位之后（[_RectRun.narrow]）与普通照片一样
+  bool get wide => source.wide;
 
   /// 降噪的做法（进底图的键，[TileKeyer.baseKeyOf]）：
   /// - 1：规范层比全尺寸粗时，在**全尺寸**上降噪、再逐级 2×2 缩小到这一层（[_denoisedFromFull]）。预览、
@@ -2899,8 +2925,8 @@ class _Run {
       }
       final fold = await _foldItems(mask, rect, input, developed, covO);
       try {
-        final u = NamedUniforms.of(shaders, ShaderId.historyApply);
-        u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
+        final u = NamedUniforms.of(shaders, ShaderId.historyApply, wide: wide);
+        u.vec2('uSize', rect.width.toDouble(), rect.height.toDouble());
         bindMaskFold(
           u,
           items: fold.items,
@@ -2915,7 +2941,7 @@ class _Run {
         u.sampler('uInput', input);
         u.sampler('uSnapshot', snap);
         u.debugExpectAll(shaderUniformNames[ShaderId.historyApply]!);
-        return await passToImage(u, input.width, input.height, deferred: deferPasses);
+        return await passToImage(u, rect.width, rect.height, deferred: deferPasses);
       } finally {
         for (final img in fold.owned) {
           img.dispose();
@@ -3038,6 +3064,13 @@ class _Run {
         store(CacheKind.retouched, key, reused.clone());
         return;
       }
+    }
+    if (wide && nodes.take(prefix).any((n) => n is RetouchSegmentNode)) {
+      // 宽图不能在整层的画布上一笔接一笔地混：和按区域渲染一样，一笔一个补丁
+      final whole = await _canonRegionOf(doc, nodes.take(prefix).toList(), _canonLayer);
+      _setCanon(whole.image);
+      if (key != null) store(CacheKind.retouched, key, whole.image.clone());
+      return;
     }
     for (var i = 0; i < prefix; i++) {
       await step();
@@ -3283,9 +3316,11 @@ class _Run {
           _setCanon(null);
         }
       }
+      // 快照的画面还要画进最外层的宽图里
+      if (maskTap == null && _outer == null) await rr.narrow();
       final out = rr.take(tap);
       // 有 halo 就一定有锐化，它是最后一个节点、只画了 tile
-      assert(out.width == tile.width && out.height == tile.height, '$tap 的结果不是 $tile 那么大');
+      assert(isWide(out, tile.width) == (wide && _outer != null) && out.height == tile.height, '$tap 的结果不是 $tile 那么大');
       return out;
     } finally {
       rr.dispose();
@@ -3487,8 +3522,8 @@ class _Run {
   /// 还贵。换源图时缓存清空，它们随之放掉
   Future<ui.Image> _sourceLevel() async {
     final tw = canonFrame.width, th = canonFrame.height;
-    final whole = source.image;
-    if (whole != null && whole.width == tw && whole.height == th) return whole.clone();
+    final whole = source.imageRect;
+    if (whole != null && whole.width == tw && whole.height == th) return source.image!.clone();
     if (batched) {
       // 分批画：这次请求里只缩小一次（同样不另存，理由同上）
       return (_levelMemo ??= await _makeSourceLevel()).clone();
@@ -3506,31 +3541,28 @@ class _Run {
       final hit = fetch(CacheKind.sourceLevel, key);
       if (hit != null) return hit;
     }
-    final whole = source.image;
+    var layer = source.imageRect;
     final px = pixels;
-    if (px != null && (whole == null || whole.width < tw || whole.height < th)) {
+    if (px != null && (layer == null || layer.width < tw || layer.height < th)) {
       // 要的层比手里的图细：从全尺寸的像素算
       final level = await _levelFromPixels(px, tw, th);
       if (checkpoints) store(CacheKind.sourceLevel, key, level.clone(), priority: CachePriority.normal);
       return level;
     }
-    if (whole == null) throw StateError('源图既没有图也没有像素');
-    var img = whole;
+    if (layer == null) throw StateError('源图既没有图也没有像素');
+    var img = source.image!;
     var owned = false;
-    for (var i = pyramidLevelAbove(whole.width, whole.height, tw, th); i > 0; i--) {
+    for (var i = pyramidLevelAbove(layer.width, layer.height, tw, th); i > 0; i--) {
       // 逐级减半：2×2 平均，按下标取纹素（与从全尺寸的像素分块算出来的同一层逐位相同）
-      final next = await pyramidDown(shaders, img);
+      final next = await pyramidDown(shaders, img, layer: layer);
       if (owned) img.dispose();
       img = next;
       owned = true;
+      layer = TileRect(0, 0, (layer!.width + 1) ~/ 2, (layer.height + 1) ~/ 2);
     }
-    if (img.width != tw || img.height != th) {
-      final next = await scaleLevel(
-        shaders,
-        img,
-        layer: TileRect(0, 0, img.width, img.height),
-        size: TileRect(0, 0, tw, th),
-      );
+    final size = TileRect(0, 0, tw, th);
+    if (layer != size) {
+      final next = await scaleLevel(shaders, img, layer: layer!, size: size);
       if (owned) img.dispose();
       img = next;
       owned = true;
@@ -3547,22 +3579,24 @@ class _Run {
   /// 界面线程和 GPU），全尺寸那一层也分块上传（见 [pyramidLevelFromPixels] 的 `blockLevel0`）。别的渲染照原来的样子：
   /// 视口、局部画笔的会话在块之间多停几次、源图区域多拼一次，量到「松手 → 下一笔能备好」和连画的帧时间都变差了
   Future<ui.Image> _levelFromPixels(SourcePixels px, int tw, int th) async {
+    final m = pyramidLevelAbove(px.width, px.height, tw, th);
+    final from = pyramidLevelSize(px.width, px.height, m);
     final level = await pyramidLevelFromPixels(
       shaders,
       px,
-      pyramidLevelAbove(px.width, px.height, tw, th),
+      m,
       block: yieldingBlock ?? DocRenderExecutor.sourceBlock,
       checkCancelled: checkCancelled,
       checkpoint: yieldingBlock == null ? null : step,
       blockLevel0: yieldingBlock != null,
     );
-    if (level.width == tw && level.height == th) return level;
+    if (from.width == tw && from.height == th) return level;
     try {
       if (yieldingBlock != null) await step();
       return await scaleLevel(
         shaders,
         level,
-        layer: TileRect(0, 0, level.width, level.height),
+        layer: TileRect(0, 0, from.width, from.height),
         size: TileRect(0, 0, tw, th),
       );
     } finally {
@@ -3597,7 +3631,7 @@ class _Run {
   Future<({ui.Image image, TileRect rect})> _sourceOnTimed(TileRect need) async {
     final layer = TileRect(0, 0, canonFrame.width, canonFrame.height);
     final px = pixels;
-    final whole = source.image;
+    final whole = source.imageRect;
     if (px == null ||
         need == layer ||
         (whole != null && whole.width >= layer.width && whole.height >= layer.height)) {
@@ -3886,7 +3920,7 @@ class _Run {
         : TileRect(0, 0, canonFrame.width, canonFrame.height);
     final inR = inRect ?? layer;
     final out = outRect ?? layer;
-    assert(input.width == inR.width && input.height == inR.height);
+    assert(isWide(input, inR.width) == wide && input.height == inR.height);
     // 规范层的缩放：1 个规范像素 = 几个 C 的 L0 像素（空间核、值域 σ、颜色的低分辨率因子按它定，§3.5.10）
     final plan = DenoisePlan.of(n, fullSize ? 1.0 : denoiseLodScale);
     assert(inR.contains(out.inflate(plan.halo).intersect(layer)), '降噪的输入 $inR 没有包住 $out ⊕ ${plan.halo}');
@@ -3910,7 +3944,7 @@ class _Run {
         ).intersect(low);
         if (f > 1) {
           final downRect = chromaRect.inflate(plan.chromaTaps).intersect(low);
-          final a = NamedUniforms.of(shaders, ShaderId.denoiseChromaDown);
+          final a = NamedUniforms.of(shaders, ShaderId.denoiseChromaDown, wide: wide);
           a.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
           a.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
           a.float('uFactor', f.toDouble());
@@ -3920,6 +3954,7 @@ class _Run {
           final down = await passToRect(
             a,
             TileRect(2 * downRect.left, downRect.top, 2 * downRect.right, downRect.bottom),
+            wide: false,
           );
           try {
             chroma = await _denoiseChroma(plan, down, downRect, chromaRect, low, direct: false);
@@ -3930,7 +3965,7 @@ class _Run {
           chroma = await _denoiseChroma(plan, input, inR, chromaRect, low, direct: true);
         }
       }
-      final u = NamedUniforms.of(shaders, ShaderId.denoise);
+      final u = NamedUniforms.of(shaders, ShaderId.denoise, wide: wide);
       u.vec4('uInRect', inR.left.toDouble(), inR.top.toDouble(), inR.width.toDouble(), inR.height.toDouble());
       u.vec4('uValidRect', 0, 0, layer.width.toDouble(), layer.height.toDouble());
       u.vec4Array('uLumaKernel', plan.lumaKernel);
@@ -3970,7 +4005,7 @@ class _Run {
     TileRect low, {
     required bool direct,
   }) {
-    final u = NamedUniforms.of(shaders, ShaderId.denoiseChroma);
+    final u = NamedUniforms.of(shaders, ShaderId.denoiseChroma, wide: wide);
     u.vec4('uInRect', inRect.left.toDouble(), inRect.top.toDouble(), inRect.width.toDouble(), inRect.height.toDouble());
     u.vec4('uValidRect', 0, 0, low.width.toDouble(), low.height.toDouble());
     u.vec4Array('uKernel', plan.chromaKernel);
@@ -3979,7 +4014,7 @@ class _Run {
     u.float('uDirect', direct ? 1.0 : 0.0);
     u.sampler('uImage', input);
     u.debugExpectAll(shaderUniformNames[ShaderId.denoiseChroma]!);
-    return passToRect(u, rect);
+    return passToRect(u, rect, wide: false);
   }
 
   /// 降噪的 uLodScale：1 个规范像素 = 几个 C 的 L0 像素
@@ -4384,28 +4419,101 @@ class _Run {
     Map<int, ui.Image> patches,
     ui.Image base,
     TileRect baseRect,
-  ) => drawToImage(
-    rect.width,
-    rect.height,
-    (c) => _drawUnder(c, rect, deps, units, patches, base, baseRect),
-  );
+  ) => drawToRect(rect, (c) => _drawUnder(c, deps, units, patches, base, baseRect), wide: wide);
 
-  /// 把画布平移到 [rect]，画底图和 [deps] 的补丁（逐字节复制：整数位置、最近邻、src）
+  /// 在层的坐标上画底图和 [deps] 的补丁（逐字节复制：整数位置、最近邻、src）
   static void _drawUnder(
     ui.Canvas c,
-    TileRect rect,
     List<int> deps,
     List<RetouchUnit> units,
     Map<int, ui.Image> patches,
     ui.Image base,
     TileRect baseRect,
   ) {
-    final copy = ui.Paint()..blendMode = ui.BlendMode.src;
-    c.translate(-rect.left.toDouble(), -rect.top.toDouble());
-    c.drawImage(base, ui.Offset(baseRect.left.toDouble(), baseRect.top.toDouble()), copy);
+    drawPixels(c, base, baseRect);
     for (final d in deps) {
-      final r = units[d].rect;
-      c.drawImage(patches[d]!, ui.Offset(r.left.toDouble(), r.top.toDouble()), copy);
+      drawPixels(c, patches[d]!, units[d].rect);
+    }
+  }
+
+  /// 层里 [rect] 上先画 [under]（这一笔之前的内容），再画 [s] 这一笔（裁到 [clip]）；别的参数见 [RetouchPaintContext]
+  Future<ui.Image> _paintStroke(
+    TileRect rect,
+    RetouchStroke s, {
+    required void Function(ui.Canvas c) under,
+    required ui.Image input,
+    required TileRect inputRect,
+    required TileRect? clip,
+    required Future<RetouchSnapshotImage?> Function(NodeId id, TileRect rect) snapshot,
+    required Future<List<ui.Image>> Function(RetouchStroke s, Future<List<ui.Image>> Function() compute)? membranes,
+    bool deferred = false,
+    StrokeFold? fold,
+  }) async {
+    final kept = <ui.Image>[];
+    try {
+      return await drawToRect(rect, wide: wide, deferred: deferred, (canvas) async {
+        under(canvas);
+        final ctx = RetouchPaintContext(
+          shaders: shaders,
+          rasterizer: ex._raster,
+          canvas: canvas,
+          input: input,
+          inputRect: inputRect,
+          frame: canonFrame,
+          sourcePixels: _sourcePixels,
+          clip: clip,
+          snapshot: snapshot,
+          membranes: membranes,
+          deferred: deferred,
+          fold: fold,
+          under: wide ? (r) => drawToRect(r, under, wide: true, deferred: deferred) : null,
+          keepAlive: kept,
+        );
+        await retouchRuntimeFor(s.toolId)!.paint(ctx, s);
+      });
+    } finally {
+      for (final img in kept) {
+        img.dispose();
+      }
+    }
+  }
+
+  /// 层里 [rect] 上：[under] 之上按 [opacity] 混进 [over]（[rect] 那么大）。给了 [on]、[around] 时结果是 [on] 那么大，
+  /// [rect] 之外是 [around]
+  Future<ui.Image> _mixOver(
+    TileRect rect,
+    void Function(ui.Canvas c) under,
+    ui.Image over,
+    double opacity, {
+    TileRect? on,
+    void Function(ui.Canvas c)? around,
+    bool deferred = false,
+  }) async {
+    if (!wide) {
+      return drawToRect(on ?? rect, deferred: deferred, (c) {
+        around?.call(c);
+        c.clipRect(rect.toRect(), doAntiAlias: false);
+        under(c);
+        drawPixels(c, over, rect, blend: ui.BlendMode.srcOver, opacity: opacity);
+      });
+    }
+    final below = await drawToRect(rect, under, wide: true, deferred: deferred);
+    final all = await drawToImage(1, 1, (c) => c.drawColor(const ui.Color(0xFFFFFFFF), ui.BlendMode.src));
+    final ui.Image mixed;
+    try {
+      mixed = await mixWide(shaders, below, over, all, opacity: opacity, deferred: deferred);
+    } finally {
+      below.dispose();
+      all.dispose();
+    }
+    if (on == null) return mixed;
+    try {
+      return await drawToRect(on, wide: true, deferred: deferred, (c) {
+        around?.call(c);
+        drawPixels(c, mixed, rect);
+      });
+    } finally {
+      mixed.dispose();
     }
   }
 
@@ -4426,33 +4534,18 @@ class _Run {
     if (read != null && (u.src.isNotEmpty || !baseRect.contains(read))) {
       srcImage = await _composite(read, u.src, plan.units, patches, base, baseRect);
     }
-    final recorder = ui.PictureRecorder();
-    final canvas = ui.Canvas(recorder);
-    _drawUnder(canvas, u.rect, u.dst, plan.units, patches, base, baseRect);
-    final ctx = RetouchPaintContext(
-      shaders: shaders,
-      rasterizer: ex._raster,
-      canvas: canvas,
-      input: srcImage ?? base,
-      inputRect: srcImage != null ? read! : baseRect,
-      frame: canonFrame,
-      sourcePixels: _sourcePixels,
-      clip: u.piece ? u.rect : null,
-      snapshot: (id, rect) => _snapshotRegion(doc, id, rect),
-      membranes: (_, compute) => _membranesFor(u.membraneKey, compute),
-    );
     try {
-      await retouchRuntimeFor(s.toolId)!.paint(ctx, s);
-      final pic = recorder.endRecording();
-      try {
-        return await rasterizePass(pic, u.rect.width, u.rect.height);
-      } finally {
-        pic.dispose();
-      }
+      return await _paintStroke(
+        u.rect,
+        s,
+        under: (c) => _drawUnder(c, u.dst, plan.units, patches, base, baseRect),
+        input: srcImage ?? base,
+        inputRect: srcImage != null ? read! : baseRect,
+        clip: u.piece ? u.rect : null,
+        snapshot: (id, rect) => _snapshotRegion(doc, id, rect),
+        membranes: (_, compute) => _membranesFor(u.membraneKey, compute),
+      );
     } finally {
-      for (final img in ctx.keepAlive) {
-        img.dispose();
-      }
       srcImage?.dispose();
     }
   }
@@ -4467,14 +4560,12 @@ class _Run {
   ) async {
     final after = await _composite(u.rect, u.src, units, patches, base, baseRect);
     try {
-      return await drawToImage(u.rect.width, u.rect.height, (c) {
-        _drawUnder(c, u.rect, u.dst, units, patches, base, baseRect);
-        c.drawImage(
-          after,
-          ui.Offset(u.rect.left.toDouble(), u.rect.top.toDouble()),
-          ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, u.mixOpacity!),
-        );
-      });
+      return await _mixOver(
+        u.rect,
+        (c) => _drawUnder(c, u.dst, units, patches, base, baseRect),
+        after,
+        u.mixOpacity!,
+      );
     } finally {
       after.dispose();
     }
@@ -4524,10 +4615,7 @@ class _Run {
       _canonUsed.add((CacheKind.denoised, found.key));
       return _CanonImage(found.image, found.rect, (CacheKind.denoised, found.key));
     }
-    final whole = source.image;
-    if (whole != null && whole.width == layer.width && whole.height == layer.height) {
-      return _CanonImage(whole.clone(), layer, null);
-    }
+    if (source.imageRect == layer) return _CanonImage(source.image!.clone(), layer, null);
     final levelKey = DocRenderExecutor._levelKey(source, layer.width, layer.height);
     final level = fetch(CacheKind.sourceLevel, levelKey);
     if (level != null) return _CanonImage(level, layer, (CacheKind.sourceLevel, levelKey));
@@ -4662,8 +4750,6 @@ class _Run {
     }
     final w = cov?.intersect(q);
     final mixed = lr.opacity < 1;
-    final copy = ui.Paint()..blendMode = ui.BlendMode.src;
-    ui.Offset at(TileRect r) => ui.Offset(r.left.toDouble(), r.top.toDouble());
     // 这一笔之外的地方：落笔前的文档的内容
     final ownFinal = mixed && lr.hasMixUnits ? await brun._canonRegionOf(brun.doc, brun._prefixNodes, q) : null;
     if (ownFinal != null) ex.debugLiveComposes++;
@@ -4691,40 +4777,19 @@ class _Run {
         }
       }
       // 层里 [r] 上：这一笔之前的内容，再画这一笔（裁到 [r]）
-      Future<ui.Image> strokeOn(TileRect r) async {
-        final recorder = ui.PictureRecorder();
-        final canvas = ui.Canvas(recorder);
-        canvas.translate(-r.left.toDouble(), -r.top.toDouble());
-        canvas.drawImage(before.image, at(before.rect), copy);
-        final snap = lr.snap;
-        final ctx = RetouchPaintContext(
-          shaders: shaders,
-          rasterizer: ex._raster,
-          canvas: canvas,
-          input: input,
-          inputRect: inputRect,
-          frame: canonFrame,
-          sourcePixels: _sourcePixels,
-          clip: r,
-          snapshot: (id, rect) async => snap == null ? null : (image: snap.image, rect: snap.rect),
-          membranes: membranes,
-          deferred: deferred,
-          fold: fold,
-        );
-        try {
-          await rt.paint(ctx, rs);
-          final pic = recorder.endRecording();
-          try {
-            return await rasterizePass(pic, r.width, r.height, deferred: deferred);
-          } finally {
-            pic.dispose();
-          }
-        } finally {
-          for (final img in ctx.keepAlive) {
-            img.dispose();
-          }
-        }
-      }
+      final snap = lr.snap;
+      Future<ui.Image> strokeOn(TileRect r) => _paintStroke(
+        r,
+        rs,
+        under: (c) => drawPixels(c, before.image, before.rect),
+        input: input,
+        inputRect: inputRect,
+        clip: r,
+        snapshot: (_, _) async => snap == null ? null : (image: snap.image, rect: snap.rect),
+        membranes: membranes,
+        deferred: deferred,
+        fold: fold,
+      );
 
       if (!mixed) return await strokeOn(q);
       // 层的不透明度：mix(层输入, 层结果, opacity)，只在这一笔的覆盖率矩形里（与 [_mixPatch] 同一种画法）
@@ -4736,15 +4801,15 @@ class _Run {
         }
         final inImage = ownIn?.image ?? before.image;
         final inRect = ownIn?.rect ?? before.rect;
-        return await drawToImage(q.width, q.height, deferred: deferred, (c) {
-          c.translate(-q.left.toDouble(), -q.top.toDouble());
-          c.drawImage(finalImage, at(finalRect), copy);
-          c.save();
-          c.clipRect(w.toRect(), doAntiAlias: false);
-          c.drawImage(inImage, at(inRect), copy);
-          c.drawImage(result, at(w), ui.Paint()..color = ui.Color.fromRGBO(0, 0, 0, lr.opacity.clamp(0.0, 1.0)));
-          c.restore();
-        });
+        return await _mixOver(
+          w,
+          (c) => drawPixels(c, inImage, inRect),
+          result,
+          lr.opacity.clamp(0.0, 1.0),
+          on: q,
+          around: (c) => drawPixels(c, finalImage, finalRect),
+          deferred: deferred,
+        );
       } finally {
         result.dispose();
       }
@@ -4814,11 +4879,9 @@ class _Run {
     final finalRect = ownFinal?.rect ?? before.rect;
     try {
       if (patch == null || !patch.rect.overlaps(q)) return await cropRegion(finalImage, finalRect, q, deferred: deferred);
-      final copy = ui.Paint()..blendMode = ui.BlendMode.src;
-      return await drawToImage(q.width, q.height, deferred: deferred, (c) {
-        c.translate(-q.left.toDouble(), -q.top.toDouble());
-        c.drawImage(finalImage, ui.Offset(finalRect.left.toDouble(), finalRect.top.toDouble()), copy);
-        c.drawImage(patch.image, ui.Offset(patch.rect.left.toDouble(), patch.rect.top.toDouble()), copy);
+      return await drawToRect(q, wide: wide, deferred: deferred, (c) {
+        drawPixels(c, finalImage, finalRect);
+        drawPixels(c, patch.image, patch.rect);
       });
     } finally {
       ownFinal?.image.dispose();
@@ -4843,7 +4906,7 @@ class _Run {
       if (need != null) {
         cropped = await cropRegion(
           canon,
-          inRect ?? TileRect(0, 0, canon.width, canon.height),
+          inRect ?? TileRect(0, 0, canonFrame.width, canonFrame.height),
           need,
           deferred: deferPasses,
         );
@@ -4901,10 +4964,10 @@ class _Run {
 
   Future<ui.Image> _develop(DocDevelopNode n, ui.Image input, TileRect rect, {bool dither = true}) async {
     final assets = await _developAssets(n.params);
-    final u = NamedUniforms.of(shaders, ShaderId.develop);
+    final u = NamedUniforms.of(shaders, ShaderId.develop, wide: wide);
     applyDocDevelopUniforms(
       u: u,
-      renderSize: ui.Size(input.width.toDouble(), input.height.toDouble()),
+      renderSize: ui.Size(rect.width.toDouble(), rect.height.toDouble()),
       params: n.params,
       // 颗粒在输出 L0 全局坐标上：这个矩形左上角的 L0 位置
       placement: GrainPlacement(
@@ -4923,7 +4986,7 @@ class _Run {
       lutSizeB: assets.lutSizeB,
       curveTexture: assets.curve,
     );
-    return passToImage(u, input.width, input.height, deferred: deferPasses);
+    return passToImage(u, rect.width, rect.height, deferred: deferPasses);
   }
 
   /// C 里的覆盖率（画笔组件：光栅化；栅格组件：资产图）经 geometry_warp 的覆盖率模式到 [rect]
@@ -5086,6 +5149,10 @@ class _Run {
     try {
       final g = await _guideOn(plan.guide);
       guide = g.image;
+      if (wide) {
+        guide = await narrowImage(shaders, g.image);
+        g.image.dispose();
+      }
       await step();
       ex._ran(DocNodeKind.edgeRefine);
       final out = await runEdgeRefine(
@@ -5095,7 +5162,7 @@ class _Run {
         params: EdgeRefineParams.of(n.refine),
         layerWidth: canonFrame.width,
         layerHeight: canonFrame.height,
-        guide: g.image,
+        guide: guide,
         guideRect: g.rect,
         coverage: cov.image,
         coverageRect: cov.rect,
@@ -5479,8 +5546,8 @@ class _Run {
   }) async {
     final fold = await _foldItems(mask, rect, input, developed, covO);
     try {
-      final u = NamedUniforms.of(shaders, ShaderId.localApply);
-      u.vec2('uSize', input.width.toDouble(), input.height.toDouble());
+      final u = NamedUniforms.of(shaders, ShaderId.localApply, wide: wide);
+      u.vec2('uSize', rect.width.toDouble(), rect.height.toDouble());
       double param(String key) {
         final d = localParamDefByKey[key]!;
         return d.clamp(n.effect.params.valueOf(d.key, neutral: d.neutral));
@@ -5500,6 +5567,7 @@ class _Run {
           shadows: param('shadows'),
           whites: param('whites'),
           blacks: param('blacks'),
+          wide: u.wide,
         ),
       );
       bindMaskFold(
@@ -5515,7 +5583,7 @@ class _Run {
       bindDither(u, DitherSalt.local(index), originX: rect.left, originY: rect.top, enabled: dither);
       u.sampler('uInput', input);
       u.debugExpectAll(shaderUniformNames[ShaderId.localApply]!);
-      return await passToImage(u, input.width, input.height, deferred: deferPasses);
+      return await passToImage(u, rect.width, rect.height, deferred: deferPasses);
     } finally {
       for (final img in fold.owned) {
         img.dispose();
@@ -5658,7 +5726,7 @@ class _RectRun {
         }
         if (needDeveloped) {
           developed?.dispose();
-          developed = image!.clone();
+          developed = _wide ? await _narrowed() : image!.clone();
         }
       case CoverageRasterNode() || EdgeRefineNode():
         break; // 在它的 CoverageWarp 里按这个矩形需要的区域光栅化、精修（_Run._brushCoverage）
@@ -5708,10 +5776,23 @@ class _RectRun {
           ),
         );
       case DocSharpenNode():
+        await narrow();
         // 读 [rect]（带 halo），只画 [outRect]
         run.ex._ran(n.kind);
         _setImage(await run._sharpen(n, image!, rect, outRect));
     }
+  }
+
+  /// [image] 是宽图
+  late bool _wide = run.wide;
+
+  Future<ui.Image> _narrowed() => narrowImage(run.shaders, image!, deferred: run.deferPasses);
+
+  /// [image] 还是宽图时收成 8 位：锐化之前，没有锐化时在交出去之前
+  Future<void> narrow() async {
+    if (!_wide) return;
+    _setImage(await _narrowed());
+    _wide = false;
   }
 
   /// 截断点的结果（交给调用方）

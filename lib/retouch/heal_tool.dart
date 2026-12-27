@@ -93,14 +93,18 @@ final class HealToolRuntime extends RetouchToolRuntime {
     final o = ctx.offsetToPixels(off);
     final w = rect.width.round(), h = rect.height.round();
 
+    // 金字塔的一层有几个像素宽
+    int widthOf(ui.Image level) => ctx.wide ? level.width ~/ 2 : level.width;
+
     NamedUniforms base(double mode, ui.Image membrane, ui.Image sourceMembrane, double auxX, double auxY) {
-      final u = NamedUniforms.of(ctx.shaders, ShaderId.retouchHeal);
+      final u = NamedUniforms.of(ctx.shaders, ShaderId.retouchHeal, wide: ctx.wide);
       u.vec4('uOffset', o.x, o.y, 1, mode);
       u.vec4('uCovFrame', rect.left, rect.top, rect.width, rect.height);
       final lim = ctx.sourcePixels;
-      if (mode == 3) {
-        // 推：uSrcLimit.xy = 上一层尺寸（membrane 就是上一层）
-        u.vec4('uSrcLimit', membrane.width.toDouble(), membrane.height.toDouble(), 0, 0);
+      if (mode == 3 || mode == 5) {
+        // 推、宽版的拉：uSrcLimit.xy = 上一层尺寸
+        final from = mode == 3 ? membrane : sourceMembrane;
+        u.vec4('uSrcLimit', widthOf(from).toDouble(), from.height.toDouble(), 0, 0);
       } else {
         u.vec4('uSrcLimit', lim.left, lim.top, lim.right, lim.bottom);
       }
@@ -131,9 +135,9 @@ final class HealToolRuntime extends RetouchToolRuntime {
       temps.add(levels.first);
       // ② 推：逐级 2×2 盒式缩小并把权重饱和到 min(1, 4w)（一个 pass），到 ≤ 2×2，或者到块已经
       //    比笔画宽（[topLevel]：那一层每个块都含有笔画外的像素，饱和后处处已知，更粗的层不影响结果）
-      while ((levels.last.width > 2 || levels.last.height > 2) && levels.length <= topLevel) {
+      while ((widthOf(levels.last) > 2 || levels.last.height > 2) && levels.length <= topLevel) {
         final l = levels.last;
-        final nw = math.max(1, (l.width + 1) ~/ 2), nh = math.max(1, (l.height + 1) ~/ 2);
+        final nw = math.max(1, (widthOf(l) + 1) ~/ 2), nh = math.max(1, (l.height + 1) ~/ 2);
         final next = await passToImage(
           base(3, l, covImg, nw.toDouble(), nh.toDouble()),
           nw,
@@ -146,8 +150,8 @@ final class HealToolRuntime extends RetouchToolRuntime {
       // ③ 最粗一层归一化成不透明
       final top = levels.last;
       var filled = await passToImage(
-        base(1, top, covImg, top.width.toDouble(), top.height.toDouble()),
-        top.width,
+        base(1, top, covImg, widthOf(top).toDouble(), top.height.toDouble()),
+        widthOf(top),
         top.height,
         deferred: deferred,
       );
@@ -156,6 +160,12 @@ final class HealToolRuntime extends RetouchToolRuntime {
       for (var i = levels.length - 2; i >= 0; i--) {
         final l = levels[i];
         final coarse = filled;
+        if (ctx.wide) {
+          final lw = widthOf(l), lh = l.height;
+          filled = await passToImage(base(5, l, coarse, lw.toDouble(), lh.toDouble()), lw, lh, deferred: deferred);
+          coarse.dispose();
+          continue;
+        }
         filled = await drawToImage(l.width, l.height, deferred: deferred, (c) {
           c.drawImageRect(
             coarse,
@@ -186,9 +196,7 @@ final class HealToolRuntime extends RetouchToolRuntime {
       ctx.keepAlive.addAll(pair);
       final mt = pair[0], ms = pair[1];
       // ⑤ 应用：画到段画布上
-      final a = base(2, mt, ms, kHealChromaLimit, 0);
-      ctx.canvas.drawRect(rect, ui.Paint()..shader = a.shader);
-      a.dispose();
+      await ctx.draw(base(2, mt, ms, kHealChromaLimit, 0), covImg, rect);
     } finally {
       for (final t in temps) {
         t.dispose();

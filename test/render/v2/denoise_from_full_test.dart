@@ -38,6 +38,10 @@ Future<Uint8List> _bytes(ui.Image image) async {
   return bd!.buffer.asUint8List();
 }
 
+/// 一层有多大
+TileRect _level(int w, int h, int m) =>
+    TileRect(0, 0, (w + (1 << m) - 1) >> m, (h + (1 << m) - 1) >> m);
+
 void main() {
   late ShaderRegistry shaders;
   late ui.Image full;
@@ -47,7 +51,7 @@ void main() {
   setUpAll(() async {
     shaders = await loadShaderRegistry();
     full = await photoLikeSource(kW, kH, sensorNoise: 0.04);
-    pixels = SourcePixels.copyOf(await _bytes(full), kW, kH);
+    pixels = await sourcePixelsOf(full);
   });
   tearDownAll(() {
     full.dispose();
@@ -100,7 +104,7 @@ void main() {
     // 参照：全尺寸的规范层（在全尺寸上降噪），手工逐级减半
     var ref = await canon(DocRenderExecutor(shaders), d, whole(), 0);
     for (var m = 1; m <= 3; m++) {
-      final next = await pyramidDown(shaders, ref);
+      final next = await pyramidDown(shaders, ref, layer: _level(kW, kH, m - 1));
       ref.dispose();
       ref = next;
       final want = await _bytes(ref);
@@ -405,7 +409,7 @@ void main() {
     CanonicalSource whole() => CanonicalSource(src, evenInfo);
     var ref = (await DocRenderExecutor(shaders).render(view(d, whole(), 0))).image;
     for (final lod in [1, 2]) {
-      final next = await pyramidDown(shaders, ref);
+      final next = await pyramidDown(shaders, ref, layer: _level(w, h, lod - 1));
       ref.dispose();
       ref = next;
       final want = await _bytes(ref);

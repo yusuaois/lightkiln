@@ -7,9 +7,9 @@ import '../../../core/geometry/raster_frame.dart';
 import '../../../core/models/lens_correction_params.dart';
 import '../../dither.dart';
 import '../../tiles/tile_id.dart';
-import '../intermediate_format.dart';
 import '../shader_registry.dart';
 import 'named_uniforms.dart';
+import 'passes.dart';
 
 /// geometry_warp.frag 的模式
 enum WarpMode {
@@ -133,11 +133,11 @@ Future<ui.Image> runGeometryWarp({
   final g = chain.warpGeometry(outputLod: outputLod);
   final tex = inputRect ?? TileRect(0, 0, inputLayer.width, inputLayer.height);
   assert(
-    input.width == tex.width && input.height == tex.height,
+    (input.width == tex.width || input.width == tex.width * 2) && input.height == tex.height,
     'warp 的输入图 ${input.width}×${input.height} 与它在层里的矩形 $tex 不符',
   );
   final out = outputRect ?? TileRect(0, 0, g.outputSize.width, g.outputSize.height);
-  final u = NamedUniforms.of(shaders, ShaderId.geometryWarp);
+  final u = NamedUniforms.of(shaders, ShaderId.geometryWarp, wide: isWide(input, tex.width));
   final m = g.toLensCorrected;
   u.vec4('uRowX', m[0], m[1], m[2], 0);
   u.vec4('uRowY', m[3], m[4], m[5], 0);
@@ -190,17 +190,5 @@ Future<ui.Image> runGeometryWarp({
   u.sampler('uInput', input);
   u.debugExpectAll(shaderUniformNames[ShaderId.geometryWarp]!);
 
-  final recorder = ui.PictureRecorder();
-  // 画布平移到 out 的左上角（整数）；shader 里的坐标仍是输出层的像素
-  ui.Canvas(recorder)
-    ..translate(-out.left.toDouble(), -out.top.toDouble())
-    ..drawRect(out.toRect(), ui.Paint()..shader = u.shader);
-  final pic = recorder.endRecording();
-  u.dispose();
-  try {
-    // [deferred]：不等提交（实时会话每帧的 pass，见 `drawToImage`）
-    return await rasterizePass(pic, out.width, out.height, deferred: deferred);
-  } finally {
-    pic.dispose();
-  }
+  return passToRect(u, out, deferred: deferred);
 }

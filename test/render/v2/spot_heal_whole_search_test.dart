@@ -107,7 +107,7 @@ void main() {
   setUpAll(() async {
     shaders = await loadShaderRegistry();
     image = await photoLikeSource(_w, _h, seed: 21, sensorNoise: 3);
-    pixels = SourcePixels.copyOf(await _bytes(image), _w, _h);
+    pixels = await sourcePixelsOf(image);
     // 像 RAW 那样：手里的图是金字塔的第 1 层，全尺寸的像素挂在它上面
     level = await pyramidLevelFromPixels(shaders, pixels, 1);
     SourcePixels.attach(level, pixels);

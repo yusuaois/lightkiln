@@ -25,6 +25,12 @@ import 'tiles/tile_id.dart';
 final class SourcePixels implements Finalizable {
   final int width;
   final int height;
+
+  /// 是宽图（[isWide]）：一个像素占左右两个纹素，每行的字节数是两倍；[width] 仍是像素数
+  final bool wide;
+
+  /// 宽图：长边不超过 `kPreviewMaxEdge` 的那一层，也是宽图。归这块像素，一起释放
+  ui.Image? level;
   final Pointer<Uint8> _ptr;
   final Pointer<NativeFinalizerFunction> _free;
   int _refs = 1;
@@ -40,33 +46,34 @@ final class SourcePixels implements Finalizable {
   @visibleForTesting
   static int debugUploadedPixels = 0;
 
-  SourcePixels._(this._ptr, this.width, this.height, this._free) {
+  SourcePixels._(this._ptr, this.width, this.height, this._free, this.wide) {
     final f = _finalizers[_free.address] ??= NativeFinalizer(_free);
     f.attach(this, _ptr.cast(), detach: this, externalSize: lengthInBytes);
     debugLiveCount++;
   }
 
-  /// 接管一块已经分配好的内存（[address] 起 `width·height·4` 字节），用 [free] 释放（分配它的那个库的
+  /// 接管一块已经分配好的内存（[address] 起 `width·height·4` 字节，[wide] 时两倍），用 [free] 释放（分配它的那个库的
   /// 释放函数：原生解码的结果要用原生库自己的 `free`）
   factory SourcePixels.adopt(
     int address,
     int width,
     int height, {
     required Pointer<NativeFinalizerFunction> free,
+    bool wide = false,
   }) {
     if (width <= 0 || height <= 0 || address == 0) throw ArgumentError('无效的源图像素：$width×$height @ $address');
-    return SourcePixels._(Pointer<Uint8>.fromAddress(address), width, height, free);
+    return SourcePixels._(Pointer<Uint8>.fromAddress(address), width, height, free, wide);
   }
 
   /// 把 [rgba]（[width]×[height]）拷进一块新分配的内存（测试、标准图）
-  factory SourcePixels.copyOf(Uint8List rgba, int width, int height) {
-    if (rgba.length != width * height * 4) {
+  factory SourcePixels.copyOf(Uint8List rgba, int width, int height, {bool wide = false}) {
+    if (rgba.length != width * height * (wide ? 8 : 4)) {
       throw ArgumentError('像素数 ${rgba.length} 与 $width×$height 不符');
     }
     final ptr = malloc<Uint8>(rgba.length);
     if (ptr == nullptr) throw const OutOfMemoryError();
     ptr.asTypedList(rgba.length).setAll(0, rgba);
-    return SourcePixels._(ptr, width, height, malloc.nativeFree);
+    return SourcePixels._(ptr, width, height, malloc.nativeFree, wide);
   }
 
   static final _attached = Expando<SourcePixels>('sourcePixels');
@@ -85,7 +92,9 @@ final class SourcePixels implements Finalizable {
   /// 内存的地址：可以发给另一个 isolate 只读（持有者保证这期间不释放）
   int get address => _ptr.address;
 
-  int get lengthInBytes => width * height * 4;
+  int get lengthInBytes => width * height * _pixelBytes;
+
+  int get _pixelBytes => wide ? 8 : 4;
 
   bool get isFreed => _freed;
 
@@ -108,22 +117,24 @@ final class SourcePixels implements Finalizable {
     _freed = true;
     _finalizers[_free.address]!.detach(this);
     _free.cast<NativeFunction<Void Function(Pointer<Void>)>>().asFunction<void Function(Pointer<Void>)>()(_ptr.cast());
+    level?.dispose();
     debugLiveCount--;
   }
 
   /// [upload] 一次拷这么多字节就让出一次界面线程
   static const int kUploadSliceBytes = 8 << 20;
 
-  /// 把 [rect]（源图的像素矩形）那一块上传成一张图（调用方释放）。超过最大纹理边长时抛 [TextureTooLarge]
+  /// 把 [rect]（源图的像素矩形）那一块上传成一张图（调用方释放；[wide] 时是宽图）。超过最大纹理边长时抛 [TextureTooLarge]
   Future<ui.Image> upload(TileRect rect) async {
     if (rect.isEmpty || rect.left < 0 || rect.top < 0 || rect.right > width || rect.bottom > height) {
       throw ArgumentError('$rect 不在 $width×$height 之内');
     }
-    await GpuLimits.ensureFits(rect.width, rect.height);
+    final rowBytes = rect.width * _pixelBytes;
+    final texels = rowBytes ~/ 4;
+    await GpuLimits.ensureFits(texels, rect.height);
     debugUploadedPixels += rect.width * rect.height;
     final trace = debugPassTrace;
     final t0 = trace == null ? 0 : Timeline.now;
-    final rowBytes = rect.width * 4;
     // 引擎建图时会把这份像素拷走；整行整行地拷（一块 2048² 是 16 MB）。大块分几次拷，中间让出界面线程：
     // 修饰笔画多的文档一次要上传 1500–2000 万像素（60–80 MB），一口气拷完界面线程要卡 100–200 ms
     // （帧的 build / raster 时间里看不出来，但这期间一帧也开始不了）
@@ -137,16 +148,16 @@ final class SourcePixels implements Finalizable {
       final src = bytes;
       final y1 = math.min(rect.height, y0 + rowsPerSlice);
       for (var y = y0; y < y1; y++) {
-        final s = ((rect.top + y) * width + rect.left) * 4;
+        final s = ((rect.top + y) * width + rect.left) * _pixelBytes;
         block.setRange(y * rowBytes, (y + 1) * rowBytes, src, s);
       }
     }
     final done = Completer<ui.Image>();
-    ui.decodeImageFromPixels(block, rect.width, rect.height, ui.PixelFormat.rgba8888, done.complete);
-    final image = checkDecodedSize(await done.future, rect.width, rect.height);
-    trace?.call('upload', t0, Timeline.now, rect.width, rect.height);
+    ui.decodeImageFromPixels(block, texels, rect.height, ui.PixelFormat.rgba8888, done.complete);
+    final image = checkDecodedSize(await done.future, texels, rect.height);
+    trace?.call('upload', t0, Timeline.now, texels, rect.height);
     // 按帧限量：上传也占一点 GPU 的队列
-    GpuPacer.submitted(image, GpuPacer.uploadCost(rect.width, rect.height));
+    GpuPacer.submitted(image, GpuPacer.uploadCost(texels, rect.height));
     return image;
   }
 }

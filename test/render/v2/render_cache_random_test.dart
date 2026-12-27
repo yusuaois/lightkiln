@@ -585,7 +585,7 @@ void main() {
 
     test('② 先在没有全尺寸像素时渲染，再把像素挂到同一张图上：≡ 一开始就有像素的冷渲染', () async {
       // RAW 的样子：界面上拿着的是金字塔的第 1 层，全尺寸的像素在内存里（这里先不挂）
-      final px = SourcePixels.copyOf(await _pixels(image), _w, _h);
+      final px = await sourcePixelsOf(image);
       final level = await pyramidLevelFromPixels(shaders, px, 1);
       SourcePixels.attach(level, null);
       addTearDown(() {
@@ -702,7 +702,7 @@ void main() {
       addTearDown(() => LiveSession.debugWaitForCoverage = false);
 
       // ⓐ 像素在涂抹中途才挂上（RAW：界面上拿着金字塔的第 1 层）
-      final px = SourcePixels.copyOf(await _pixels(image), _w, _h);
+      final px = await sourcePixelsOf(image);
       final level = await pyramidLevelFromPixels(shaders, px, 1);
       addTearDown(() {
         SourcePixels.attach(level, null);
@@ -740,7 +740,7 @@ void main() {
       // 「有没有像素」在一次请求里只读一次：键（规范层、源图的层级、历史快照的子渲染）和像素出自同一个时刻。
       // 途中再去问源图的话，这一次按没有像素算出来的层级（把缩小图放大）会存在「有像素」的键下面，之后有像素的
       // 渲染命中它，画面一直是放大的那一张
-      final px = SourcePixels.copyOf(await _pixels(image), _w, _h);
+      final px = await sourcePixelsOf(image);
       final level = await pyramidLevelFromPixels(shaders, px, 1);
       SourcePixels.attach(level, null);
       addTearDown(() {

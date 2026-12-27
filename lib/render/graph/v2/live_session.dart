@@ -1757,6 +1757,7 @@ final class LiveSession {
         }
         await rr.exec(n);
       }
+      if (maskTap == null) await rr.narrow();
       final out = rr.take(tap);
       // 测试让这个 pass 真的栅格化失败时，得到的图的标称尺寸不是 pass 的尺寸（`debugFailDeferredPass`）
       assert((out.width == p.width && out.height == p.height) || debugFailingDeferredPasses);
@@ -2700,7 +2701,6 @@ final class LiveSession {
     if (mine.length != 1 || mine.single.piece || mine.single.rect != hp.rect) return;
     final u = mine.single;
     final cache = crun.cache!;
-    final copy = ui.Paint()..blendMode = ui.BlendMode.src;
     final mk = u.membraneKey;
     if (mk != null && hp.membranes.length == 2) {
       final keys = [contentKey(['membrane', mk, 0]), contentKey(['membrane', mk, 1])];
@@ -2735,10 +2735,9 @@ final class LiveSession {
       if (cache.contains(CacheKind.retouched, key)) continue;
       await crun.step();
       final whole = await detachImage(
-        await drawToImage(region.width, region.height, (c) {
-          c.translate(-region.left.toDouble(), -region.top.toDouble());
-          c.drawImage(from.image, ui.Offset(from.rect.left.toDouble(), from.rect.top.toDouble()), copy);
-          c.drawImage(hp.image, ui.Offset(hp.rect.left.toDouble(), hp.rect.top.toDouble()), copy);
+        await drawToRect(region, wide: crun.wide, (c) {
+          drawPixels(c, from.image, from.rect);
+          drawPixels(c, hp.image, hp.rect);
         }),
       );
       crun.store(CacheKind.retouched, key, whole);

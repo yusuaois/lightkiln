@@ -140,8 +140,8 @@ void main() {
     SourcePixels? px;
     ui.Image? level;
     if (raw) {
-      px = SourcePixels.copyOf(await pixelsOf(image), _w, _h);
-      level = await pyramidLevelFromPixels(warm.shaders, px, 1);
+      final own = px = await sourcePixelsOf(image);
+      level = await pyramidLevelFromPixels(warm.shaders, own, 1);
       SourcePixels.attach(level, null);
       addTearDown(() {
         SourcePixels.attach(level!, null);

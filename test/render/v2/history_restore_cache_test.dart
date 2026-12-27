@@ -35,7 +35,6 @@ import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
-import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/source_pyramid.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
@@ -467,10 +466,9 @@ void main() {
     // 宽图，源图按区域上传（缩小图 + 全尺寸的像素）；快照带降噪：子图要的源图范围比当前文档的大
     const w = 1536, h = 512;
     final full = await photoLikeSource(w, h, sensorNoise: 4);
-    final bd = await full.toByteData(format: ui.ImageByteFormat.rawRgba);
-    final px = SourcePixels.copyOf(bd!.buffer.asUint8List(), w, h);
-    final l1 = await pyramidDown(shaders, full);
-    final l2 = await pyramidDown(shaders, l1);
+    final px = await sourcePixelsOf(full);
+    final l1 = await pyramidDown(shaders, full, layer: const TileRect(0, 0, w, h));
+    final l2 = await pyramidDown(shaders, l1, layer: const TileRect(0, 0, w ~/ 2, h ~/ 2));
     l1.dispose();
     full.dispose();
     addTearDown(() {

@@ -1,5 +1,6 @@
 // 新管线（阶段 5b）测试共用：合成源图和 v2 文档。每种节点至少出现在一份文档里
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -15,6 +16,14 @@ import 'package:e4pix/core/models/lens_correction_params.dart';
 import 'package:e4pix/core/models/perspective_params.dart';
 import 'package:e4pix/core/registry/registry.dart';
 import 'package:e4pix/persistence/asset_store.dart';
+import 'package:e4pix/render/source_pixels.dart';
+
+import 'render_helpers.dart';
+import 'wide_samples.dart';
+
+/// 环境变量 `E4PIX_WIDE`：这里造的源图和样例文档都换成宽照片，编码值乘上它（大于 1 时有比白更亮的内容）；同一套测试在
+/// 宽照片上再跑一遍
+final double? kWideGain = double.tryParse(Platform.environment['E4PIX_WIDE'] ?? '');
 
 /// 「像照片的」合成源图：平滑的颜色渐变 + 带限的值噪声（格子 6–24 px，没有亚像素的细线）+ 几个软边色块。
 /// 跨 LOD 的一致性（§3.1.6 ③）要在这种统计上量：1 px 的细线、棋盘格在任何重采样下都会混叠。
@@ -76,12 +85,23 @@ Future<ui.Image> photoLikeSource(int w, int h, {int seed = 3, double sensorNoise
       px[o + 3] = 255;
     }
   }
+  if (kWideGain case final gain?) return _wideShown(widened(px, w, h, gain: gain), w, h);
   final done = Completer<ui.Image>();
   ui.decodeImageFromPixels(px, w, h, ui.PixelFormat.rgba8888, done.complete);
   return done.future;
 }
 
-SourceInfo sourceOf(int w, int h) => SourceInfo(
+/// [image]（[photoLikeSource] 造的）的全尺寸像素，拷一份
+Future<SourcePixels> sourcePixelsOf(ui.Image image) async {
+  final own = SourcePixels.of(image);
+  if (own != null) return SourcePixels.copyOf(own.bytes, own.width, own.height, wide: own.wide);
+  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  return SourcePixels.copyOf(data!.buffer.asUint8List(), image.width, image.height);
+}
+
+Future<ui.Image> _wideShown(Uint8List bytes, int w, int h) async => wideShown(await loadShaderRegistry(), bytes, w, h);
+
+SourceInfo sourceOf(int w, int h) => kWideGain != null ? wideSourceOf(w, h) : SourceInfo(
   w,
   h,
   orientation: const SourceOrientation.libraw(0),
