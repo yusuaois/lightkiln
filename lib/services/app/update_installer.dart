@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -28,6 +30,7 @@ abstract interface class UpdateInstaller {
 UpdateInstaller? platformInstaller() => switch (currentInstallKind()) {
   InstallKind.windows => WindowsInstaller(p.dirname(Platform.resolvedExecutable)),
   InstallKind.appImage => AppImageInstaller(Platform.environment['APPIMAGE']!),
+  InstallKind.android => const AndroidInstaller(),
   _ => null,
 };
 
@@ -136,6 +139,36 @@ class AppImageInstaller implements UpdateInstaller {
       );
     }
     return true;
+  }
+}
+
+/// 交给系统的安装服务（UpdateInstaller.kt）。装的时候系统会结束应用，装好以后发一条通知
+class AndroidInstaller implements UpdateInstaller {
+  const AndroidInstaller();
+
+  static const _channel = MethodChannel('e4pix/update');
+
+  @override
+  InstallKind get kind => InstallKind.android;
+
+  @override
+  Future<String?> abi() async => (await DeviceInfoPlugin().androidInfo).supportedAbis.firstOrNull;
+
+  @override
+  bool get installsOnExit => false;
+
+  @override
+  Future<bool> canInstall() async => true;
+
+  /// 用户没有允许「安装未知应用」、在系统的确认框里点了取消时返回 false，什么都没有变
+  @override
+  Future<bool> install(File package, UpdateAsset asset, {required bool reopen, required String language}) async {
+    try {
+      await _channel.invokeMethod<void>('install', {'path': package.path});
+    } on PlatformException catch (e) {
+      throw UpdateException(UpdateProblem.install, e);
+    }
+    return false;
   }
 }
 

@@ -1,0 +1,49 @@
+package com.yusuaois.e4pix.update
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import com.yusuaois.e4pix.R
+
+/** 应用里点的更新装好了：系统不让自己从后台打开（安卓 10 起），发一条通知，点它打开 */
+class UpdatedReceiver : BroadcastReceiver() {
+
+    companion object {
+        private const val CHANNEL = "update"
+
+        /** 从别处装的（应用商店、文件管理）不发通知，所以装之前记一下 */
+        fun expect(context: Context, updating: Boolean) {
+            preferences(context).edit().putBoolean("updating", updating).commit()
+        }
+
+        private fun preferences(context: Context) = context.getSharedPreferences("e4pix_update", Context.MODE_PRIVATE)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED || !preferences(context).getBoolean("updating", false)) return
+        expect(context, false)
+        val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            context.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val name = context.getString(R.string.update_channel)
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_HIGH))
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        val notification = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(context.getString(R.string.update_done, version))
+            .setContentText(context.getString(R.string.update_open))
+            .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
+            .setAutoCancel(true)
+            .build()
+        manager.notify(CHANNEL, 0, notification)
+    }
+}
