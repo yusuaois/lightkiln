@@ -557,9 +557,8 @@ class _DropdownTile<T> extends StatelessWidget {
                   isExpanded: true,
                   isDense: true,
                   dropdownColor: AppColors.surface,
-                  style: AppTypography.label.copyWith(
-                    color: AppColors.text,
-                  ),
+                  // A dropdown does not inherit the font around it.
+                  style: DefaultTextStyle.of(context).style.merge(AppTypography.label),
                   items: items,
                   onChanged: onChanged,
                 ),
@@ -805,7 +804,8 @@ class _FontFamilyTile extends StatelessWidget {
           isExpanded: true,
           isDense: true,
           dropdownColor: AppColors.surface,
-          style: AppTypography.label.copyWith(color: AppColors.text),
+          // A dropdown does not inherit the font around it.
+          style: DefaultTextStyle.of(context).style.merge(AppTypography.label),
           items: fonts.map((f) {
             return DropdownMenuItem<String?>(
               value: f,

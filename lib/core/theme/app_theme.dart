@@ -18,6 +18,9 @@ ThemeData appTheme(ColorScheme seedScheme) {
   WidgetStateProperty<BorderSide?> sideOr(BorderSide? Function(Set<WidgetState> s) rest) =>
       WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.focused) ? focusSide : rest(s));
   final focusOnly = ButtonStyle(side: sideOr((_) => null));
+  // The text styles of component themes do not get the font of the text theme.
+  final font = Typography.material2021(platform: defaultTargetPlatform).white.bodyMedium!;
+  TextStyle text(TextStyle style, [Color color = AppColors.text]) => font.merge(style).copyWith(color: color);
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
@@ -34,14 +37,14 @@ ThemeData appTheme(ColorScheme seedScheme) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
-      titleTextStyle: AppTypography.headline.copyWith(color: AppColors.text),
+      titleTextStyle: text(AppTypography.headline),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: AppColors.raised,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.sheet)),
-      titleTextStyle: AppTypography.headline.copyWith(color: AppColors.text),
-      contentTextStyle: AppTypography.body.copyWith(color: AppColors.text2),
+      titleTextStyle: text(AppTypography.headline),
+      contentTextStyle: text(AppTypography.body, AppColors.text2),
       // Small vertical insets: a phone in landscape with the keyboard open has little height left.
       insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 8),
     ),
@@ -55,12 +58,12 @@ ThemeData appTheme(ColorScheme seedScheme) {
       color: AppColors.raised,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.control)),
-      textStyle: AppTypography.body.copyWith(color: AppColors.text),
+      textStyle: text(AppTypography.body),
     ),
     dividerTheme: const DividerThemeData(color: AppColors.hairline),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: AppColors.raised,
-      contentTextStyle: AppTypography.body.copyWith(color: AppColors.text),
+      contentTextStyle: text(AppTypography.body),
       actionTextColor: scheme.primary,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadii.control)),
@@ -113,7 +116,7 @@ ThemeData appTheme(ColorScheme seedScheme) {
       overlayShape: const HitOverlayShape(hit: 24, paintRadius: 12),
       tickMarkShape: SliderTickMarkShape.noTickMark,
       valueIndicatorColor: AppColors.raised,
-      valueIndicatorTextStyle: AppTypography.value.copyWith(color: AppColors.text),
+      valueIndicatorTextStyle: text(AppTypography.value),
     ),
   );
 }
