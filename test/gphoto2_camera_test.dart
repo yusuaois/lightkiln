@@ -541,7 +541,7 @@ void main() {
       }
     });
 
-    test('停：请它自己收尾；两秒不听就强行结束；停两次只做一次', () async {
+    test('停：请它自己收尾；四秒不听就强行结束；停两次只做一次', () async {
       for (final (bundled, asked) in [(true, const <ProcessSignal>[]), (false, const [ProcessSignal.sigint])]) {
         process = _FakeProcess()..obeys = true;
         started.clear();

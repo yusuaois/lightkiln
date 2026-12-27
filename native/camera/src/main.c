@@ -4,7 +4,7 @@
  *   e4pix_camera --port <端口> --capture-tethered [--filename %f.%C] [--debug-logfile <文件>]
  *
  * 照片存进当前文件夹，写完之前叫 tmpfile…。卡里的那一份不动；只在相机内存里的，存好了就放掉。
- * 标准输入来一行 capture 拍一张；来 quit 或者关上，就收尾退出。
+ * 标准输入来一行 capture 拍一张；来 quit 或者关上，就收尾退出：正在收的那张在卡里的不等它，只在相机内存里的先收完。
  * 相机断开了会等它回来，接着收；断开时拍的补上，卡里联机以前就有的不收。 */
 #include "config.h"
 
@@ -41,9 +41,11 @@ enum { EXIT_USAGE = 2, EXIT_NO_CHANNEL = 3, EXIT_NO_CAMERA = 4 };
 #define MAX_FAILURES	5	/* 连着这么多次不答，就断开重连 */
 #define BUSY_MS		3000	/* 相机在忙时，按快门的重试多久 */
 #define EXIT_MS		1500	/* 收尾超过这么久就不等了 */
+#define MEMORY_MS	3500	/* 手上那张只在相机内存里时，先等它存好，最多这么久 */
 #define NAME_SIZE	128
 
 static volatile int quitting;
+static volatile int keeps_on; /* 驱动在取照片，或者在存只在相机内存里的那一张：要退出也先做完，不然它就没了 */
 static volatile long captures; /* 要拍、还没有拍的张数 */
 static uint32_t chunk_size; /* 0：看牌子 */
 
@@ -66,6 +68,8 @@ say (FILE *stream, const char *format, ...)
 static void
 sleep_and_exit (void)
 {
+	for (int waited = 0; keeps_on && waited < MEMORY_MS; waited += 50)
+		usleep (50 * 1000);
 	usleep (EXIT_MS * 1000);
 	_exit (0);
 }
@@ -323,15 +327,22 @@ list_all (PTPParams *params, PTPObjectHandles *handles)
 	return result;
 }
 
+/* 富士联机时列出来的都在内存里，卡是看不到的；只有联机时才报内存还能放几张 */
+static int
+fuji_in_memory (PTPParams *params)
+{
+	return params->deviceinfo.VendorExtensionID == PTP_VENDOR_FUJI &&
+	       ptp_property_issupported (params, PTP_DPC_FUJI_FreeSDRAMImages);
+}
+
 static void
 find_missed (Camera *camera)
 {
 	PTPParams *params = &camera->pl->params;
 	PTPObjectHandles now = {0};
 	uint32_t gone = 0;
-	/* 富士联机时列出来的都在内存里，电脑上还没有：没有「已经有的」 */
-	int all_new = params->deviceinfo.VendorExtensionID == PTP_VENDOR_FUJI &&
-		      ptp_property_issupported (params, PTP_DPC_FUJI_FreeSDRAMImages);
+	/* 电脑上还没有：没有「已经有的」 */
+	int all_new = fuji_in_memory (params);
 
 	/* 索尼在联机模式下不能列，照片留在它的内存里，连上之后会自己来 */
 	if (params->deviceinfo.VendorExtensionID == PTP_VENDOR_SONY || LOG_ON_PTP_E (list_all (params, &now)) != PTP_RC_OK)
@@ -407,8 +418,7 @@ release_memory (Camera *camera, uint32_t handle)
 		return in_memory && ptp_operation_issupported (params, PTP_OC_NIKON_DelImageSDRAM) &&
 		       LOG_ON_PTP_E (ptp_nikon_delete_sdram_image (params, in_memory)) == PTP_RC_OK;
 	case PTP_VENDOR_FUJI:
-		/* 联机时列出来的都在内存里，卡是看不到的；只有联机时才报内存还能放几张 */
-		if (!handle || !ptp_property_issupported (params, PTP_DPC_FUJI_FreeSDRAMImages))
+		if (!handle || !fuji_in_memory (params))
 			return 0;
 		transport_allow_delete (handle);
 		return LOG_ON_PTP_E (ptp_deleteobject (params, handle, 0)) == PTP_RC_OK;
@@ -511,7 +521,7 @@ read_object (Camera *camera, GPContext *context, uint32_t handle, uint64_t size,
 		unsigned char *data = NULL;
 		uint16_t ret;
 
-		if (quitting)
+		if (quitting && !keeps_on)
 			return PTP_ERROR_CANCEL;
 		if (captures)
 			capture (camera, context);
@@ -540,6 +550,9 @@ receive (Camera *camera, GPContext *context, const CameraFilePath *path)
 
 	snprintf (photo.name, sizeof (photo.name), "%s", path->name);
 	if (object) {
+		/* 卡里有的：要退出时不等它 */
+		if (!camera->pl->in_memory && !fuji_in_memory (params))
+			keeps_on = 0;
 		handle = photo.handle = object->oid;
 		photo.storage = object->oi.StorageID;
 		photo.size = object->oi.ObjectSize;
@@ -615,7 +628,9 @@ tether (Camera *camera, GPContext *context)
 		/* 事件丢过，里面可能有新照片 */
 		if (missed == NONE_MISSED && channel_dropped ())
 			missed = MISSED;
+		keeps_on = 1;
 		result = gp_camera_wait_for_event (camera, 0, &type, &data, context);
+		keeps_on = result == GP_OK && type == GP_EVENT_FILE_ADDED;
 		if (result != GP_OK) {
 			if (quitting || channel_lost ())
 				break;
@@ -647,6 +662,7 @@ tether (Camera *camera, GPContext *context)
 			if (result != GP_OK && missed == NONE_MISSED)
 				missed = MISSED;
 			camera->pl->in_memory = 0;
+			keeps_on = 0;
 			forget_photos (camera);
 		} else if (type == GP_EVENT_TIMEOUT && missed == MISSED) {
 			/* 没有问到的、没有取完的：手上的都收完了，回头找一遍 */

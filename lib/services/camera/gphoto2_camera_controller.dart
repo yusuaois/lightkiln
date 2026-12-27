@@ -304,7 +304,7 @@ class Gphoto2CameraController implements CameraController {
     }());
   }
 
-  /// 先请它自己收尾（合上和相机的会话），不听再强行结束
+  /// 先请它自己收尾（手上那张只在相机内存里的要收完，再合上和相机的会话），不听再强行结束
   Future<void> _end(Process process) async {
     if (_bundled) {
       process.stdin.close().ignore();
@@ -312,7 +312,7 @@ class Gphoto2CameraController implements CameraController {
       process.kill(ProcessSignal.sigint);
     }
     try {
-      await process.exitCode.timeout(const Duration(seconds: 2));
+      await process.exitCode.timeout(const Duration(seconds: 4));
     } on TimeoutException {
       process.kill(ProcessSignal.sigkill);
     }

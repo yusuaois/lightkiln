@@ -83,7 +83,7 @@ class Camera:
     def released(self):
         return [line.split()[1] for line in self.commands() if self.in_memory and line.startswith(RELEASE[self.brand])]
 
-    def quit(self, close=False, errors=0, refused=()):
+    def quit(self, close=False, errors=0, refused=(), within=2):
         start = time.time()
         if close:
             self.process.stdin.close()
@@ -91,7 +91,7 @@ class Camera:
             self.send("quit")
         code = self.process.wait(5)
         assert code == 0, f"退出码 {code}\n{self.text()}"
-        assert time.time() - start < 2, "退得太慢"
+        assert time.time() - start < within, "退得太慢"
         assert self.text().count("*** Error") == errors, self.text()
         for command in self.commands():
             if self.in_memory and command.startswith("1008") and command.endswith("refused"):
@@ -288,13 +288,23 @@ def test_cannot_save(brand):
 
 
 def test_quit_while_receiving(brand):
-    """正在收的时候关掉标准输入：很快退出，不留半张"""
-    camera = Camera(brand, files="RAW", size=60_000_000, speed=4000).connected().hand("press")
+    """正在收卡里的一张时关掉标准输入：很快退出，不留半张"""
+    camera = Camera(brand, files="RAW", memory=0, size=60_000_000, speed=4000).connected().hand("press")
     time.sleep(0.7)
     camera.quit(close=True)
     assert not [name for name in camera.received() if name != "tmpfile"]
     if brand in ("panasonic", "canon", "nikon"):
         assert not camera.received()
+
+
+def test_quit_while_receiving_memory(brand):
+    """正在收的那张只在相机内存里：收完、放掉再退出，不然它就没了"""
+    camera = Camera(brand, files="RAW", memory=1, size=12_000_000, speed=4000).connected().hand("press")
+    time.sleep(0.7)
+    camera.quit(close=True, within=4)
+    assert sorted(camera.received().values()) == sorted(camera.on_card().values())
+    if brand in RELEASE:
+        assert len(camera.released()) == 1
 
 
 def test_idle(brand):
@@ -353,6 +363,8 @@ wanted = sys.argv[2] if len(sys.argv) > 2 else ""
 SKIPPED = ["test_movie[sony]", "test_format[fuji]", "test_list_refused[fuji]", "test_list_refused_once[fuji]"]
 SKIPPED += [f"test_memory[{brand}]" for brand in BRANDS if brand not in RELEASE]
 SKIPPED += [f"test_memory_before_connect[{brand}]" for brand in BRANDS if brand != "fuji"]  # 别的牌子列不出内存里的
+# 松下的都存在卡里，索尼联机时的都在内存里
+SKIPPED += ["test_quit_while_receiving_memory[panasonic]", "test_quit_while_receiving[sony]"]
 cases = [(test, brand) for name, test in list(globals().items()) if name.startswith("test_") for brand in BRANDS
          if wanted in f"{name}[{brand}]" and f"{name}[{brand}]" not in SKIPPED]
 with ThreadPoolExecutor(12) as pool:
