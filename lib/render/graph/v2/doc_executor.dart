@@ -4975,6 +4975,15 @@ class _Run {
 
   ui.Rect _strokeQueryRect(TileRect abs) => _queryRectOn(canonFrame, abs);
 
+  /// 一笔碰不碰得到规范层像素网格上的矩形 [abs]
+  bool Function(Stroke) _touching(TileRect abs) {
+    final q = _strokeQueryRect(abs);
+    return (s) {
+      final b = s.bounds;
+      return b != null && b.left <= q.right && b.right >= q.left && b.top <= q.bottom && b.bottom >= q.top;
+    };
+  }
+
   static ui.Rect _queryRectOn(RasterFrame frame, TileRect abs) {
     const pad = kStrokeAaPx + 1;
     final lo = frame.fromPixel(Vec2(abs.left - pad, abs.top - pad));
@@ -5206,18 +5215,12 @@ class _Run {
     }
     bool same(Stroke a, Stroke b) => identical(a, b) || a.fp == b.fp;
 
-    // 可用的块：缓存的区域与 need 相交的那一块 sub，它画过的笔画里与 sub 相交的那些是「现在与 sub 相交的
-    // 笔画」的前缀。firstMissing = 它缺的第一笔在 now 里的下标；last = 它有的最后一笔在 now 里的下标
-    final pieces = <({CoverageRegion e, TileRect sub, int firstMissing, int last})>[];
+    // 可用的块（下标都是 now 里的）
+    final pieces = <_CoveragePiece>[];
     for (final e in cache!.coverageRegions(frameKey, who.lineage)) {
       final sub = e.rect.intersect(need);
       if (sub.isEmpty) continue;
-      final q = _strokeQueryRect(sub);
-      bool touches(Stroke s) {
-        final b = s.bounds;
-        return b != null && b.left <= q.right && b.right >= q.left && b.top <= q.bottom && b.bottom >= q.top;
-      }
-
+      final touches = _touching(sub);
       final nowSub = [for (final s in now) if (touches(s)) s];
       var matched = 0;
       var ok = true;
@@ -5247,32 +5250,42 @@ class _Run {
       }
     }
 
-    // 选哪些块：缺得少的先选（面积大的优先）。选定的各块共同的前缀是 now[0, cut)，cut = 它们各自缺的第一笔
-    // 里最靠前的那个；已经画了 cut 之后的笔画的块不能当底（那几笔会被再画一遍），所以会把 cut 拉到已选的块
-    // 画过的笔画之前的候选不要——它那一块留给下面从头画
-    pieces.sort((x, y) {
-      final c = y.firstMissing.compareTo(x.firstMissing);
-      return c != 0 ? c : y.sub.area.compareTo(x.sub.area);
-    });
-    var remainder = [need];
-    var cut = now.length;
-    var maxLast = -1;
-    final chosen = <({CoverageRegion e, TileRect sub, int firstMissing, int last})>[];
-    for (final pc in pieces) {
-      if (!remainder.any((r) => r.overlaps(pc.sub))) continue;
-      final newCut = pc.firstMissing < cut ? pc.firstMissing : cut;
-      if (maxLast >= newCut || pc.last >= newCut) continue;
-      chosen.add(pc);
-      cut = newCut;
-      if (pc.last > maxLast) maxLast = pc.last;
-      remainder = [for (final r in remainder) ..._subtract(r, pc.sub)];
-      if (remainder.isEmpty) break;
+    /// 照 [pieces] 现在的次序选块。选定的各块共同的前缀是 now[0, cut)，cut = 它们各自缺的第一笔里最靠前的那个；
+    /// 已经画了 cut 之后的笔画的块不能当底（那几笔会被再画一遍），所以会把 cut 拉到已选的块画过的笔画之前的候选
+    /// 不要。没盖住的条带 [strips] 从头画，它们超过一半时返回 null。[drawn]：一共要画几笔
+    ({List<_CoveragePiece> chosen, int cut, List<(TileRect, List<Stroke>)> strips, int drawn})? choose() {
+      var remainder = [need];
+      var cut = now.length;
+      var maxLast = -1;
+      final chosen = <_CoveragePiece>[];
+      for (final pc in pieces) {
+        if (!remainder.any((r) => r.overlaps(pc.sub))) continue;
+        final newCut = pc.firstMissing < cut ? pc.firstMissing : cut;
+        if (maxLast >= newCut || pc.last >= newCut) continue;
+        chosen.add(pc);
+        cut = newCut;
+        if (pc.last > maxLast) maxLast = pc.last;
+        remainder = [for (final r in remainder) ..._subtract(r, pc.sub)];
+        if (remainder.isEmpty) break;
+      }
+      if (remainder.fold<int>(0, (a, r) => a + r.area) * 2 > need.area) return null;
+      final strips = [for (final r in remainder) (r, now.take(cut).where(_touching(r)).toList())];
+      final drawn = strips.fold(now.length - cut, (a, s) => a + s.$2.length);
+      return (chosen: chosen, cut: cut, strips: strips, drawn: drawn);
     }
-    if (chosen.isEmpty) return null;
-    final uncovered = remainder.fold<int>(0, (a, r) => a + r.area);
-    if (uncovered * 2 > need.area) return null;
 
-    final prefix = now.sublist(0, cut);
+    // 两种次序，用画得少的那一种：先选缺得少的；先选面积大的——又新又小的一块会把盖得住整块的旧版本挡在外面
+    // （它画过旧版本缺的笔画），剩下的都要从头画
+    int less(_CoveragePiece x, _CoveragePiece y) => y.firstMissing.compareTo(x.firstMissing);
+    int larger(_CoveragePiece x, _CoveragePiece y) => y.sub.area.compareTo(x.sub.area);
+    pieces.sort((x, y) => less(x, y) != 0 ? less(x, y) : larger(x, y));
+    final byMissing = choose();
+    pieces.sort((x, y) => larger(x, y) != 0 ? larger(x, y) : less(x, y));
+    final byArea = choose();
+    final pick = byMissing != null && (byArea == null || byMissing.drawn <= byArea.drawn) ? byMissing : byArea;
+    if (pick == null) return null;
+    final (:chosen, :cut, :strips, drawn: _) = pick;
+
     final parts = <(ui.Image, TileRect)>[];
     try {
       for (final pc in chosen) {
@@ -5280,13 +5293,7 @@ class _Run {
         if (img == null) return null; // 刚被淘汰：从头画
         parts.add((img, pc.e.rect));
       }
-      for (final r in remainder) {
-        final q = _strokeQueryRect(r);
-        final strokes = [
-          for (final s in prefix)
-            if (s.bounds case final b? when b.left <= q.right && b.right >= q.left && b.top <= q.bottom && b.bottom >= q.top)
-              s,
-        ];
+      for (final (r, strokes) in strips) {
         parts.add((await _drawCoverage(strokes, r), r));
       }
       // 先画的在下面：没盖住的条带先画，缓存的块按面积从小到大盖上去（重叠的地方内容相同）。只有一块、它的矩形
@@ -5541,6 +5548,10 @@ class _Run {
     }
   }
 }
+
+/// 缓存里能用的一块画笔覆盖率：缓存的区域 [e] 与要的矩形相交的那一块 [sub]，画过的是现在与 [sub] 相交的笔画的前缀。
+/// [firstMissing]：它缺的第一笔的下标；[last]：它有的最后一笔的下标
+typedef _CoveragePiece = ({CoverageRegion e, TileRect sub, int firstMissing, int last});
 
 /// 输出空间的一个矩形上的执行状态：整层（整图渲染），或一个 tile（带锐化时外扩了 halo）。
 /// 图像的所有权：每个字段持有自己那张图，换掉时释放旧的

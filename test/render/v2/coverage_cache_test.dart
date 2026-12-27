@@ -11,6 +11,7 @@
 // ⑦ 在缓存的同一块上补画一笔之后存回去的那一块：键和像素与从头画的相同；
 // ⑧ 恢复历史画面：快照里有与当前文档里正在画的组件同 id、笔画数不同的组件，渲染时正在画的还是当前的那个，快照
 //    子图里那个组件的覆盖率记在带快照 id 的那一份下；
+// ⑨ 缓存里既有整幅的旧版本、又有一块比它新的小块：从哪一块接着画的笔画少就用哪一块；
 // 每一步的结果都与不带缓存的执行器逐字节相同。
 // 设备上（Impeller）同样的判据在 test/device/render_v2_device_suite.dart 的 cache 组
 import 'dart:math' as math;
@@ -322,6 +323,57 @@ void main() {
       expect(e.value.$2, await _pixels(scratch), reason: '≡ 从头光栅化');
       scratch.dispose();
     }
+  });
+
+  /// 缓存里先有整幅画了 [old] 的一版，再有左上角 [edge] 见方的一块多画了 [inTile]；然后整幅画到 [after] 为止。
+  /// 返回最后这一次画了几笔，结果与不带缓存的执行器比
+  Future<int> wholeAfterTile(int edge, List<Stroke> old, List<Stroke> inTile, Stroke after) async {
+    TileLayer.debugTileEdge = edge;
+    TileLayer.debugSingleTileMaxEdge = edge;
+    addTearDown(() {
+      TileLayer.debugTileEdge = null;
+      TileLayer.debugSingleTileMaxEdge = null;
+    });
+    final ex = DocRenderExecutor(shaders, cache: TileCache());
+    addTearDown(ex.cache!.clear);
+    (await ex.render(req(docWith(old)))).dispose();
+    var before = ex.debugStrokesDrawn;
+    await ex.renderTiles(
+      req(docWith([...old, ...inTile])),
+      [const TileId(TileSpace.output, 0, 0, 0)],
+      (_, img) => img.dispose(),
+    );
+    expect(ex.debugStrokesDrawn - before, inTile.length, reason: '新的几笔只画在那一块上');
+    expect(ex.cache!.countOf(CacheKind.coverage), greaterThan(1), reason: '整幅的旧版本和新的小块都在');
+
+    final doc = docWith([...old, ...inTile, after]);
+    before = ex.debugStrokesDrawn;
+    final a = await ex.render(req(doc));
+    final drawn = ex.debugStrokesDrawn - before;
+    final b = await DocRenderExecutor(shaders).render(req(doc));
+    expect(await _pixels(a.image), await _pixels(b.image));
+    a.dispose();
+    b.dispose();
+    return drawn;
+  }
+
+  Stroke dot(String id, double x, double y) => strokeOf(id, [Vec2(x, y), Vec2(x + 20, y + 16)], radius: 6);
+
+  // 小块盖住要的一小半：剩下的太大；一大半：拼得起来，但剩下的条带里笔画多
+  for (final edge in const [64, 256]) {
+    test('⑨ 整幅的旧版本 + 比它新的一块（tile 边长 $edge）：从整幅的接着画，不被小块挡住', () async {
+      expect(await wholeAfterTile(edge, randomStrokes(40), [dot('a', 20, 20)], dot('b', 300, 200)), 2);
+    });
+  }
+
+  test('⑨ 整幅的旧版本缺得多、小块之外笔画少：从小块接着画', () async {
+    final drawn = await wholeAfterTile(
+      256,
+      [for (var i = 0; i < 12; i++) dot('l$i', 10.0 + 15 * i, 40), dot('r0', 320, 60), dot('r1', 330, 160)],
+      [for (var i = 0; i < 10; i++) dot('n$i', 10.0 + 15 * i, 120)],
+      dot('last', 60, 200),
+    );
+    expect(drawn, 3, reason: '条带里的两笔和新的一笔');
   });
 
   test('⑤ 缓存转了几轮之后：正在画的组件的覆盖率还在（再画一笔只补画一笔），没在画的先淘汰', () async {
