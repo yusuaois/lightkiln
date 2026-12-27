@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../persistence/atomic_file.dart';
 import '../../utils/documents_folder.dart';
+import '../../utils/monotonic.dart';
 import '../app/system_info.dart';
 
 class LogEntry {
@@ -95,9 +96,7 @@ class DebugLogService {
     }
     final lower = message.toLowerCase();
     String level = 'info';
-    if (lower.contains('failed') ||
-        lower.contains('error') ||
-        lower.contains('exception')) {
+    if (_errorWords.any(lower.contains)) {
       level = 'error';
     } else if (lower.contains('skip') ||
         lower.contains('skipping') ||
@@ -107,6 +106,8 @@ class DebugLogService {
     }
     return (tag, level);
   }
+
+  static const _errorWords = ['failed', 'error', 'exception', 'cannot', 'could not', 'damaged'];
 
   /// Changes when there are new entries.
   final ValueNotifier<int> logCount = ValueNotifier(0);
@@ -220,7 +221,33 @@ class DebugLogService {
   /// Adds an entry. While logging is off it stays in memory, so that a problem report has the log
   /// of this run.
   void add(String message) {
-    message = message.trimRight();
+    final text = message.trimRight();
+    if (monotonicNow() - _countedFrom >= _countFor) _sumUp();
+    final count = _counts.update(text.split('\n').first, (count) => count + 1, ifAbsent: () => 1);
+    if (count <= _repeats) _add(text);
+  }
+
+  /// How often each message came since [_countedFrom], by its first line. Only the first [_repeats]
+  /// are kept: a failure that comes with every frame would push out everything that led to it.
+  final _counts = <String, int>{};
+  Duration _countedFrom = monotonicNow();
+  static const _countFor = Duration(seconds: 10), _repeats = 5;
+
+  /// Tells how many repeats were left out, and starts counting again. While a message goes on, only
+  /// its number is logged.
+  void _sumUp() {
+    final left = {
+      for (final MapEntry(:key, :value) in _counts.entries)
+        if (value > _repeats) key: value - _repeats,
+    };
+    _counts
+      ..clear()
+      ..addAll({for (final message in left.keys) message: _repeats});
+    _countedFrom = monotonicNow();
+    left.forEach((message, count) => _add('[Log] left out $count repeats of: $message'));
+  }
+
+  void _add(String message) {
     final (tag, level) = parseTagAndLevel(message);
     final entry = LogEntry(DateTime.now(), message, tag: tag, level: level);
     _entries.add(entry);
@@ -318,6 +345,7 @@ class DebugLogService {
   Future<void> clear() async {
     _cleared++;
     _entries.clear();
+    _counts.clear();
     _own.clear();
     _lastSyncedOffset = 0;
     logCount.value = 0;
@@ -334,6 +362,7 @@ class DebugLogService {
 
   /// Entries for a problem report: the last two days, at most [_recentMax].
   Future<List<LogEntry>> recent({DateTime? now}) async {
+    _sumUp();
     await syncNewEntriesFromDisk();
     final from = (now ?? DateTime.now()).subtract(const Duration(days: 2));
     final lines = [for (final e in _entries) if (e.time.isAfter(from)) e];

@@ -96,12 +96,8 @@ Color _tagColor(String tag) {
 }
 
 Color? _semanticColor(String message) {
+  if (_isError(message)) return AppColors.error;
   final lower = message.toLowerCase();
-  if (lower.contains('failed') ||
-      lower.contains('error') ||
-      lower.contains('exception')) {
-    return AppColors.error;
-  }
   if (lower.contains('skip') ||
       lower.contains('skipping') ||
       lower.contains('give up') ||
@@ -119,12 +115,7 @@ Color? _semanticColor(String message) {
   return null;
 }
 
-bool _isError(String message) {
-  final lower = message.toLowerCase();
-  return lower.contains('failed') ||
-      lower.contains('error') ||
-      lower.contains('exception');
-}
+bool _isError(String message) => DebugLogService.parseTagAndLevel(message).$2 == 'error';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Log entry row widget

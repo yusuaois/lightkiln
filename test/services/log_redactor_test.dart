@@ -162,6 +162,8 @@ void main() {
         '[Tether] Starting session: ${path.substring(0, path.length - 4)}': 'Starting session',
         '[Tether] Stopping session: ${path.substring(0, path.length - 4)}': 'Stopping session',
         '[LensfunDB] Skipped $path: XmlParserException: bad': 'bad',
+        '[FlutterError] Exception: Invalid image data (resolving an image codec)\nPath: $path\n#0      _futurize (dart:ui/painting.dart:9223)':
+            'Invalid image data (resolving an image codec)',
         '[RawMerge] Could not clear leftover files: ${os(path)}': 'errno = 2',
         '[Uncaught] ${os(path)}\n#0      _Load.run (package:lightkiln/services/load.dart:12:3)': 'package:lightkiln/services/load.dart:12:3',
       };

@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lightkiln/screens/debug_log_screen.dart';
 import 'package:lightkiln/services/debug/debug_log_service.dart';
+import 'package:lightkiln/utils/monotonic.dart';
 
 import 'helpers/temp_dir.dart';
 
@@ -334,6 +335,60 @@ void main() {
     expect(service.length, DebugLogService.maxEntries);
     expect(messages(service).toSet(), hasLength(DebugLogService.maxEntries));
     expect(messages(service).last, 'main ${2 * DebugLogService.maxEntries + 99}');
+  });
+
+  test('of a message that comes again and again only five are kept, then its number; what was logged before stays', () async {
+    var now = Duration.zero;
+    debugMonotonicNow = () => now;
+    addTearDown(() => debugMonotonicNow = null);
+    final service = await start();
+    service.add('[Photo] opened');
+    // The first line counts: the edits below it change while a slider moves.
+    String failure(int i) => '[Preview] failed: lost device\nedits: exposure $i\n#0      render';
+    void frames(int count) {
+      for (var i = 0; i < count; i++) {
+        now += const Duration(milliseconds: 16);
+        service.add(failure(i));
+      }
+    }
+
+    frames(600);
+    expect(messages(service), ['[Photo] opened', for (var i = 0; i < 5; i++) failure(i)]);
+    // It goes on: every ten seconds only the number.
+    frames(1300);
+    expect(messages(service).skip(6), [
+      '[Log] left out 619 repeats of: [Preview] failed: lost device',
+      '[Log] left out 625 repeats of: [Preview] failed: lost device',
+      '[Log] left out 625 repeats of: [Preview] failed: lost device',
+    ]);
+
+    // A report counts the ones since then too.
+    await service.recent();
+    expect(messages(service).last, '[Log] left out 26 repeats of: [Preview] failed: lost device');
+    // After a pause it counts as new.
+    now += const Duration(seconds: 11);
+    service.add('[Photo] opened');
+    now += const Duration(seconds: 11);
+    service.add(failure(0));
+    expect(messages(service).last, failure(0));
+    // After the log was cleared too.
+    frames(5);
+    await service.clear();
+    service.add(failure(1));
+    expect(messages(service), [failure(1)]);
+  });
+
+  test('messages about failures count as errors, others do not', () {
+    for (final (message, level) in [
+      ('[Export] failed: disk full', 'error'),
+      ('[Sidecar] cannot write a.jpg: Access denied', 'error'),
+      ('[RawMerge] Could not delete a.dng', 'error'),
+      ('[RawBridge] decoded a.nef: damaged data (3)', 'error'),
+      ('[AI] skip: activeFile changed', 'warning'),
+      ('[Photo] open a.nef', 'info'),
+    ]) {
+      expect(DebugLogService.parseTagAndLevel(message).$2, level, reason: message);
+    }
   });
 
   test('two exports in the same minute give two files', () async {
