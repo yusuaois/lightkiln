@@ -1,6 +1,14 @@
 libgphoto2 2.5.33 and libgphoto2_port (https://github.com/gphoto/libgphoto2),
-used for tethered shooting on Android. Built by scripts/build_android_libs.sh
-from the upstream release, with three defines added to config.h for Android.
+used for tethered shooting on Android and Windows.
+
+Android: built by scripts/build_android_libs.sh from the upstream release, with
+three defines added to config.h for Android.
+
+Windows: e4pix_camera.exe, next to e4pix.exe, contains the core of the library and
+its driver ptp2. Its source, the two patches to the library and the build script
+are in native/camera in the source code of e4pix
+(https://github.com/yusuaois/e4pix). You may change the library and put the
+program you built in the place of e4pix_camera.exe.
 
 Copyright (C) the gPhoto developers; they are listed in the AUTHORS file of the
 source.

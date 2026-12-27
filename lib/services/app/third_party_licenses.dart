@@ -12,6 +12,8 @@ const thirdPartyLicenses = <String, List<String>>{
   'libltdl.txt': ['libltdl'],
   'lgpl-2.1.txt': ['LibRaw', 'libgphoto2', 'libusb', 'libltdl'],
   'lgpl-3.0.txt': ['libgphoto2'],
+  'mingw-w64.txt': ['MinGW-w64 runtime'],
+  'gcc-runtime.txt': ['GCC runtime libraries'],
   'libdeflate.txt': ['libdeflate'],
   'libjxl.txt': ['libjxl'],
   'highway.txt': ['Highway'],

@@ -175,7 +175,8 @@ flutter run -d android   # Android
 | [LibRaw](https://www.libraw.org) | LGPL-2.1 |
 | [libdeflate](https://github.com/ebiggers/libdeflate) | MIT |
 | [libjxl](https://github.com/libjxl/libjxl)、[Highway](https://github.com/google/highway) | BSD-3-Clause |
-| [libgphoto2](https://github.com/gphoto/libgphoto2)、[libusb](https://libusb.info)、[libltdl](https://www.gnu.org/software/libtool/)（用于安卓联机） | LGPL-2.1，个别相机驱动为 GPL-2.0 或 LGPL-3.0 |
+| [libgphoto2](https://github.com/gphoto/libgphoto2)、[libusb](https://libusb.info)、[libltdl](https://www.gnu.org/software/libtool/)（用于安卓和 Windows 联机） | LGPL-2.1，个别相机驱动为 GPL-2.0 或 LGPL-3.0 |
+| [MinGW-w64](https://www.mingw-w64.org) 和 [GCC](https://gcc.gnu.org) 的运行库（用于 Windows 联机） | ZPL-2.1；GPL-3.0，附运行库例外 |
 | [ONNX Runtime](https://onnxruntime.ai) | MIT |
 | [Lensfun](https://lensfun.github.io) 镜头库 | CC BY-SA 3.0 |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) 模型 | BSD-3-Clause |
@@ -323,7 +324,8 @@ The models, the lens database and some of the film presets are separate files un
 | [LibRaw](https://www.libraw.org) | LGPL-2.1 |
 | [libdeflate](https://github.com/ebiggers/libdeflate) | MIT |
 | [libjxl](https://github.com/libjxl/libjxl), [Highway](https://github.com/google/highway) | BSD-3-Clause |
-| [libgphoto2](https://github.com/gphoto/libgphoto2), [libusb](https://libusb.info), [libltdl](https://www.gnu.org/software/libtool/) (camera connection on Android) | LGPL-2.1; a few camera drivers are GPL-2.0 or LGPL-3.0 |
+| [libgphoto2](https://github.com/gphoto/libgphoto2), [libusb](https://libusb.info), [libltdl](https://www.gnu.org/software/libtool/) (camera connection on Android and Windows) | LGPL-2.1; a few camera drivers are GPL-2.0 or LGPL-3.0 |
+| Runtime libraries of [MinGW-w64](https://www.mingw-w64.org) and [GCC](https://gcc.gnu.org) (camera connection on Windows) | ZPL-2.1; GPL-3.0 with the GCC Runtime Library Exception |
 | [ONNX Runtime](https://onnxruntime.ai) | MIT |
 | [Lensfun](https://lensfun.github.io) lens database | CC BY-SA 3.0 |
 | [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) model | BSD-3-Clause |

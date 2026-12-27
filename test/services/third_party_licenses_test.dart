@@ -38,6 +38,7 @@ void main() {
       expect(texts[name], contains(lgpl21), reason: name);
     }
     expect(texts['libgphoto2'], contains('GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3'));
+    expect(texts['GCC runtime libraries'], contains('GCC RUNTIME LIBRARY EXCEPTION'));
     expect(texts['libjxl'], contains('Additional IP Rights Grant (Patents)'));
     expect(texts['EdgeSAM'], allOf(contains('S-Lab License 1.0'), contains('non-commercial')));
   });
