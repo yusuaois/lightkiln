@@ -1,4 +1,5 @@
 // 许可页：原生库、模型、镜头库、胶片预设的许可都在；assets/licenses/ 里没有漏登记的
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:e4pix/services/app/third_party_licenses.dart';
@@ -41,6 +42,21 @@ void main() {
     expect(texts['GCC runtime libraries'], contains('GCC RUNTIME LIBRARY EXCEPTION'));
     expect(texts['libjxl'], contains('Additional IP Rights Grant (Patents)'));
     expect(texts['EdgeSAM'], allOf(contains('S-Lab License 1.0'), contains('non-commercial')));
+  });
+
+  test('文件的换行是 CRLF 时，读出来和 LF 的一样', () async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMessageHandler('flutter/assets', null));
+    Future<Map<String, String>> readWith(String lineBreak) {
+      messenger.setMockMessageHandler('flutter/assets', (message) async {
+        final file = File(Uri.decodeFull(utf8.decode(Uint8List.sublistView(message!))));
+        final text = file.readAsStringSync().replaceAll('\r\n', '\n').replaceAll('\n', lineBreak);
+        return ByteData.sublistView(utf8.encode(text));
+      });
+      return registered();
+    }
+
+    expect(await readWith('\r\n'), await readWith('\n'));
   });
 
   test('胶片预设的名单，就是文件里写着照 RawTherapee 做的那些', () async {

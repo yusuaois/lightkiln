@@ -24,9 +24,10 @@ const thirdPartyLicenses = <String, List<String>>{
   'film-presets.txt': ['Film presets'],
 };
 
-/// 登记一次；原文在打开许可页时才读
+/// 登记一次；原文在打开许可页时才读。Windows 上检出的是 CRLF，`LicenseEntryWithLineBreaks` 只认 LF
 void registerThirdPartyLicenses() => LicenseRegistry.addLicense(() async* {
   for (final MapEntry(key: file, value: names) in thirdPartyLicenses.entries) {
-    yield LicenseEntryWithLineBreaks(names, await rootBundle.loadString('$thirdPartyLicensesDir$file', cache: false));
+    final text = await rootBundle.loadString('$thirdPartyLicensesDir$file', cache: false);
+    yield LicenseEntryWithLineBreaks(names, text.replaceAll('\r\n', '\n'));
   }
 });
