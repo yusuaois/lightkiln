@@ -1,12 +1,12 @@
-/* WPD 的接口和常数，只有用到的。出自 Windows SDK 的 PortableDevice.h、PortableDeviceApi.h、WpdMtpExtensions.h，
- * MinGW 没有这几个头文件。 */
+/* The interfaces and constants of WPD that are used here, from PortableDevice.h,
+ * PortableDeviceApi.h and WpdMtpExtensions.h of the Windows SDK. MinGW does not have them. */
 #ifndef E4PIX_WPD_H
 #define E4PIX_WPD_H
 
 #include <windows.h>
 #include <portabledevicetypes.h>
 
-/* 接口 */
+/* ---- Interfaces ---- */
 
 struct IPortableDeviceEventCallback : IUnknown {
 	virtual HRESULT STDMETHODCALLTYPE OnEvent (IPortableDeviceValues *parameters) = 0;
@@ -43,7 +43,7 @@ inline const GUID clsid_manager = { 0x0af10cec, 0x2ecd, 0x4b92, { 0x95, 0x81, 0x
 inline const GUID clsid_params = { 0x08a99e2f, 0x6d6d, 0x4b80, { 0xaf, 0x5a, 0xba, 0xf2, 0xbc, 0xbe, 0x4c, 0xb9 } };
 inline const GUID clsid_values = { 0x0c15d503, 0xd017, 0x47ce, { 0x90, 0x16, 0x7b, 0x3f, 0x97, 0x87, 0x21, 0xcc } };
 
-/* 属性和命令 */
+/* ---- Properties and commands ---- */
 
 inline const PROPERTYKEY command_category = { { 0xf0422a9c, 0x5dc8, 0x4440, { 0xb5, 0xbd, 0x5d, 0xf2, 0x88, 0x35, 0x65, 0x8a } }, 1001 };
 inline const PROPERTYKEY command_id = { command_category.fmtid, 1002 };

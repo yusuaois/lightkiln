@@ -3,7 +3,8 @@
 
 #include <stdint.h>
 
-/* 删除的命令平时一条都不发。这一张只在相机的内存里、电脑上已经存好了，放它过去一次 */
+/* Delete commands are normally never sent. Lets one through for this photo, which exists only in the
+ * memory of the camera and is saved on the computer. */
 void transport_allow_delete (uint32_t handle);
 
 #endif

@@ -42,7 +42,7 @@ class UsbCameraManager(private val context: Context) {
         }
     }
 
-    /** 列出所有当前连接的 PTP/相机类 USB 设备 */
+    /** All connected USB devices that look like PTP cameras. */
     fun listCameras(): List<UsbDevice> {
         val all = usbManager.deviceList.values
         Log.i(TAG, "USB scan: ${all.size} devices total")
@@ -51,7 +51,7 @@ class UsbCameraManager(private val context: Context) {
         }
     }
 
-    /** 按 port 字符串（"usb:001,002"）查找设备 */
+    /** Finds a device by its port string ("usb:001,002"). */
     fun findByPort(port: String): UsbDevice? {
         return usbManager.deviceList.values.firstOrNull {
             parsePort(it.deviceName) == port

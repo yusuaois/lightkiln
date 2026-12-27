@@ -15,7 +15,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
 
     private companion object {
-        /** 还没有销毁的页面有几个：旧的还在销毁时又打开了，会有两个 */
+        /** Number of activities not destroyed yet. Two when the app is reopened while the old one is closing. */
         var alive = 0
     }
 
@@ -66,8 +66,9 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * 退出之后把进程也结束。后台 isolate 会比引擎活得久，它结束时要放掉的图还指着已经拆掉的显卡设备：
-     * 进程留着，再打开就可能闪退。相机还在收尾的等它收完，这时又打开了的不结束
+     * Ends the process when the app is left. Background isolates outlive the engine and later release
+     * images that point to a destroyed graphics device, which can crash the next start in the same
+     * process. Waits for the camera to close, and does nothing if the app was opened again meanwhile.
      */
     override fun onDestroy() {
         super.onDestroy()

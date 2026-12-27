@@ -10,13 +10,16 @@ import android.content.Intent
 import android.os.Build
 import com.yusuaois.e4pix.R
 
-/** 应用里点的更新装好了：系统不让自己从后台打开（安卓 10 起），发一条通知，点它打开 */
+/**
+ * Posts a notification after an update started from the app is installed. From Android 10 on an app
+ * cannot open itself from the background, so tapping the notification does it.
+ */
 class UpdatedReceiver : BroadcastReceiver() {
 
     companion object {
         private const val CHANNEL = "update"
 
-        /** 从别处装的（应用商店、文件管理）不发通知，所以装之前记一下 */
+        /** Remembers that the app started the update: updates from a store or a file manager get no notification. */
         fun expect(context: Context, updating: Boolean) {
             preferences(context).edit().putBoolean("updating", updating).commit()
         }

@@ -1,4 +1,4 @@
-// 压缩库：压了再解，逐字节相同；坏的输入报错
+// libdeflate: data survives a round trip byte for byte, and bad input is an error.
 #include "check.h"
 
 #include <libdeflate.h>
@@ -15,7 +15,7 @@ int main()
     for (size_t i = 0; i < src.size(); i++)
     {
         s = s * 1664525u + 1013904223u;
-        // 一半平滑、一半乱：两种都要原样回来
+        // One half is smooth and the other random: both must come back unchanged.
         src[i] = i < src.size() / 2 ? static_cast<uint8_t>(i / 4096) : static_cast<uint8_t>(s >> 24);
     }
     for (int level : {1, 6, 9})
@@ -35,7 +35,7 @@ int main()
         CHECK(std::memcmp(back.data(), src.data(), src.size()) == 0);
 
         SECTION("damaged input is refused");
-        // 截断的、输出放不下的、校验和不对的
+        // Truncated input, output that does not fit, wrong checksum.
         CHECK(libdeflate_zlib_decompress(d, packed.data(), n / 2, back.data(), back.size(), &got) != LIBDEFLATE_SUCCESS);
         CHECK(libdeflate_zlib_decompress(d, packed.data(), n, back.data(), back.size() / 2, &got) ==
               LIBDEFLATE_INSUFFICIENT_SPACE);

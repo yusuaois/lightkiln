@@ -23,10 +23,11 @@ object GPhoto2Native {
     }
 
     /**
-     * 将 assets 中的插件部署到应用私有目录，并返回绝对路径。
+     * Copies the gphoto2 plugins from the assets into the app's private folder and returns their
+     * absolute paths.
      *
-     * 装过新的安装包就全部重放一遍，`installed` 里记着放的是哪一次装的：只补缺的话，升级之后用的还是旧驱动，拷到一半的也
-     * 会一直用下去。
+     * Everything is copied again after each install; `installed` records which install the files came
+     * from. Adding only missing files would keep old drivers after an update, and half-copied ones forever.
      */
     fun prepareAssets(context: Context): Pair<String, String> {
         val root = File(context.filesDir, "gphoto2")
@@ -37,7 +38,8 @@ object GPhoto2Native {
         val installed = context.packageManager
             .getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
         if (!marker.exists() || marker.readText() != installed) {
-            // libgphoto2 把 camlibs、iolibs 里的每个文件都当驱动加载，写到一半的不能放在里面
+            // libgphoto2 loads every file in camlibs and iolibs as a driver, so partial files must
+            // not be there.
             val staging = File(root, "staging")
             deployFolder(context, "gphoto2/camlibs", camlibsDir, staging)
             deployFolder(context, "gphoto2/iolibs", iolibsDir, staging)
@@ -58,7 +60,7 @@ object GPhoto2Native {
             context.assets.open("$assetPath/$name").use { input ->
                 part.outputStream().use { output -> input.copyTo(output) }
             }
-            // 换上去要用改名：原地盖掉已经加载的 .so 会崩
+            // Replace by renaming: overwriting a loaded .so in place crashes.
             if (!part.renameTo(File(destDir, name))) throw IOException("cannot replace $name")
         }
         destDir.listFiles()?.filter { it.name !in names }?.forEach { it.delete() }

@@ -31,7 +31,7 @@ namespace
     using e4pix::internal::CancelScope;
     using e4pix::internal::Raw;
 
-    // ---------- 内存与错误工具 ----------
+    // ---- Memory and errors ----
     E4pixDecodeResult *alloc_result()
     {
         auto *r = static_cast<E4pixDecodeResult *>(std::calloc(1, sizeof(E4pixDecodeResult)));
@@ -48,7 +48,8 @@ namespace
         }
     }
 
-    // 文件本身打不开（不存在、没有权限、存储暂时不可用）：报告系统给的原因
+    // The file cannot be opened (missing, no permission, storage unavailable): report the reason
+    // given by the system.
     void set_open_error(E4pixDecodeResult *r, int err)
     {
         char msg[sizeof(r->error_message)];
@@ -58,8 +59,9 @@ namespace
     }
 
 #ifndef _WIN32
-    // 不用 LibRaw 自己的 open_file：它打不开文件时只说 IO 错误。这里建同一种流，打不开时记下 errno，
-    // 大小用 fstat 取「已经打开的这个文件」的，交给 open_datastream
+    // Used instead of open_file of LibRaw, which reports only an IO error when a file cannot be
+    // opened. Creates the same kind of stream, keeps errno, takes the size of the opened file from
+    // fstat, and goes to open_datastream.
     class FileStream : public LibRaw_bigfile_datastream
     {
     public:
@@ -68,7 +70,7 @@ namespace
             _fsize = 0;
             if (!f)
             {
-                open_errno = errno != 0 ? errno : ENOENT; // fopen 失败时设置了 errno
+                open_errno = errno != 0 ? errno : ENOENT; // set by fopen on failure
                 return;
             }
             struct stat st;
@@ -86,11 +88,13 @@ namespace
     };
 #endif
 
-    // LibRaw 用的输入流。非 Windows 上由调用方持有（[open_file]），必须在 LibRaw 对象**之前**
-    // 声明：LibRaw 析构时（recycle）不会释放调用方的流，流要比它活得久
+    // Input stream for LibRaw. Outside Windows the caller owns it ([open_file]) and must declare it
+    // **before** the LibRaw object: LibRaw does not free it in its destructor (recycle), so the
+    // stream has to live longer.
     using RawStream = std::unique_ptr<LibRaw_abstract_datastream>;
 
-    // 解码器对象有几百 KB，放在堆上：调用它的线程，栈可能比它还小。失败时把原因写进 [result]，返回空
+    // The decoder object takes several hundred KB, more than the stack of a calling thread may
+    // have, so it goes on the heap. Returns null on failure, with the reason in [result].
     std::unique_ptr<Raw> new_raw(E4pixDecodeResult *result)
     {
         try
@@ -104,12 +108,13 @@ namespace
         }
     }
 
-    // 照片最多这么多像素：拼接的软件写到 5.12 亿为止
+    // Most pixels a photo can have. Stitching software writes up to 512 million.
     constexpr int64_t kMaxPixels = int64_t(1) << 29;
-    // 一个字节最多压得下这么多像素：压得最紧的 deflate 约 1000 比 1
+    // Most pixels a byte can hold: deflate compresses at most about 1000 to 1.
     constexpr int64_t kMaxPixelsPerByte = 1000;
 
-    // 声明的尺寸有没有可能是真的。解码时每个像素要 16 字节，所以在这之前看
+    // Checks whether the declared size is plausible. Must run before decoding, which needs 16 bytes
+    // per pixel.
     int check_size(LibRaw &raw)
     {
         const int64_t pixels = static_cast<int64_t>(raw.imgdata.sizes.raw_width) * raw.imgdata.sizes.raw_height;
@@ -120,7 +125,7 @@ namespace
         return LIBRAW_SUCCESS;
     }
 
-    // 打开 RAW 文件交给 [raw]。失败时把原因写进 [result]，返回 false
+    // Opens a RAW file for [raw]. Returns false on failure, with the reason in [result].
     bool open_file(Raw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
     {
         if (!path || !*path)
@@ -141,7 +146,8 @@ namespace
             std::wstring wpath(wlen - 1, L'\0');
             MultiByteToWideChar(CP_UTF8, 0, path, -1, &wpath[0], wlen);
             err = raw.open_file(wpath.c_str());
-            // LibRaw 打不开文件时只报「Input/output error」：补上系统给的原因
+            // LibRaw reports only "Input/output error" when it cannot open a file: add the reason
+            // given by the system.
             struct _stati64 st;
             if (err == LIBRAW_IO_ERROR && _wstati64(wpath.c_str(), &st) != 0)
             {
@@ -150,7 +156,7 @@ namespace
             }
         }
 #else
-        // 原生 UTF-8
+        // Paths are UTF-8 here.
         std::unique_ptr<FileStream> file;
         try
         {
@@ -181,14 +187,18 @@ namespace
         return true;
     }
 
-    // LibRaw 认得这个文件（open 成功，相机在支持列表里），但没有它用的压缩格式的解码器：load_raw 是一个只会抛
-    // LIBRAW_EXCEPTION_UNSUPPORTED_FORMAT 的占位函数，unpack() 因此返回 LIBRAW_FILE_UNSUPPORTED，说明是
-    // 「Unsupported file format or not RAW file」，和「根本不是 RAW」是同一句话。get_decoder_info 在 unpack 之前
-    // 就能看出来（decoder_flags 带 LIBRAW_DECODER_UNSUPPORTED_FORMAT）。有两种：
-    //   jxl_dng_load_raw_placeholder  JPEG XL 压缩的 DNG（要 Adobe DNG SDK，我们没有编进来）。三通道、解过马赛克的
-    //                                 自己解，走到这里的是别的
-    //   vc5_dng_load_raw_placeholder  GoPro 的 VC-5 DNG（要 GPR SDK，同上）
-    // 返回压缩格式的名字（给用户看的，英文）；解码器支持这个文件时返回 nullptr。open_file 之后调用
+    // Returns the name of the compression in English when LibRaw recognizes the file but has no
+    // decoder for it, otherwise nullptr. Call it after open_file.
+    //
+    // For such files load_raw is a placeholder that throws LIBRAW_EXCEPTION_UNSUPPORTED_FORMAT, and
+    // unpack() returns LIBRAW_FILE_UNSUPPORTED with the same text as for a file that is no RAW at
+    // all. get_decoder_info shows it before unpack (LIBRAW_DECODER_UNSUPPORTED_FORMAT in
+    // decoder_flags). There are two:
+    //
+    //   jxl_dng_load_raw_placeholder  DNG with JPEG XL, which needs the Adobe DNG SDK (not
+    //                                 included). Demosaiced ones with three channels are decoded by
+    //                                 this library and do not get here.
+    //   vc5_dng_load_raw_placeholder  GoPro VC-5 DNG, which needs the GPR SDK (not included)
     const char *unsupported_compression(LibRaw &raw)
     {
         libraw_decoder_info_t info;
@@ -202,12 +212,12 @@ namespace
             return raw.imgdata.idata.filters ? "JPEG XL mosaic DNG" : "JPEG XL DNG";
         if (std::strstr(name, "vc5_dng"))
             return "GoPro VC-5 DNG";
-        // 以后 LibRaw 新加的占位解码器：报它的名字（静态字符串）
+        // Placeholders added by a later LibRaw: return their name, a static string.
         return name[0] ? name : "unknown";
     }
 
-    // 文件用的是不支持的压缩格式时把它写进 [result]（E4PIX_ERR_UNSUPPORTED_COMPRESSION，说明是格式的名字），
-    // 返回 true：调用方不必再 unpack
+    // Returns true when the compression of the file is not supported, and writes that to [result]
+    // (E4PIX_ERR_UNSUPPORTED_COMPRESSION with its name). The caller then need not unpack.
     bool reject_unsupported_compression(LibRaw &raw, E4pixDecodeResult *result)
     {
         const char *compression = unsupported_compression(raw);
@@ -217,7 +227,7 @@ namespace
         return true;
     }
 
-    // 宽范围的线性 DNG（见 E4pixDecodeResult::wide）
+    // Whether the file is a wide-range linear DNG (see E4pixDecodeResult::wide).
     bool is_wide(LibRaw &raw)
     {
         const auto &d = raw.imgdata.idata;
@@ -228,7 +238,7 @@ namespace
     {
         const auto &d = raw.imgdata;
 
-        // LibRaw flip 位域（0/3/5/6），不是 EXIF 1-8
+        // Flip bit field of LibRaw (0, 3, 5, 6), not EXIF 1-8.
         r->orientation = d.sizes.flip;
         r->iso = static_cast<int32_t>(d.other.iso_speed);
         r->shutter = d.other.shutter;
@@ -243,25 +253,24 @@ namespace
             std::strncpy(r->lens_model, d.lens.Lens, sizeof(r->lens_model) - 1);
         }
 
-        // 相机记录的 as-shot 白平衡乘数
+        // White balance multipliers as shot.
         for (int i = 0; i < 4; ++i)
         {
             r->cam_mul[i] = d.color.cam_mul[i];
         }
 
-        // CA 校正系数（由 e4pix_set_ca_correction 在解码前设定，
-        // 作为 params.aber[] 而非图像元数据存储）
+        // Correction of lateral chromatic aberration. It is set by e4pix_set_ca_correction as
+        // params.aber[] and is not part of the metadata.
         r->ca_red = 0.0f;
         r->ca_blue = 0.0f;
 
-        // ── 镜头元数据（makernotes）──
-        // 卡口名称映射（LibRaw 内部枚举 → 可读字符串）
+        // ---- Lens metadata (makernotes) ----
         const auto &mn = d.lens.makernotes;
         if (mn.Lens[0])
         {
             std::strncpy(r->lens_make, mn.Lens, sizeof(r->lens_make) - 1);
         }
-        // LensFormat / CameraFormat — 直接存为数字或者用宏名
+        // LensFormat and CameraFormat are stored as numbers.
         std::snprintf(r->lens_format, sizeof(r->lens_format), "%u", mn.LensFormat);
         std::snprintf(r->camera_mount, sizeof(r->camera_mount), "%u", mn.CameraMount);
         r->min_focal = mn.MinFocal;
@@ -271,46 +280,48 @@ namespace
         r->min_aperture = mn.MinAp4MaxFocal;
         std::snprintf(r->focal_type, sizeof(r->focal_type), "%hd", mn.FocalType);
 
-        // 也尝试从 d.lens 获取焦距范围
+        // Fall back to the focal range in d.lens.
         if (r->min_focal <= 0.0f && d.lens.MinFocal > 0.0f)
             r->min_focal = d.lens.MinFocal;
         if (r->max_focal <= 0.0f && d.lens.MaxFocal > 0.0f)
             r->max_focal = d.lens.MaxFocal;
 
-        // LensMount — 使用数字 ID
+        // LensMount is stored as a number.
         std::snprintf(r->lens_mount, sizeof(r->lens_mount), "%u", mn.LensMount);
 
         r->wide = is_wide(raw);
     }
 
-    // ── CA 校正全局状态（被 e4pix_set_ca_correction 和 decode_internal 共享）──
+    // ---- Correction of lateral chromatic aberration, shared by e4pix_set_ca_correction and decode_internal ----
     static float s_ca_red = 0.0f;
     static float s_ca_blue = 0.0f;
     static bool s_ca_enabled = false;
 
-    // ---------- 预设处理参数 ----------
-    // 输出 LINEAR 光，gamma=1
+    // ---- Processing parameters ----
+    //
+    // The output is linear light, gamma = 1.
     void configure_for_develop(LibRaw &raw, bool half_size, int output_bps, int quality)
     {
         auto &p = raw.imgdata.params;
 
         p.half_size = half_size ? 1 : 0; // half size
-        p.use_camera_wb = 1;             // 相机白平衡
+        p.use_camera_wb = 1;             // white balance of the camera
         p.use_auto_wb = 0;
         p.output_bps = output_bps;
-        p.output_color = 1;                   // sRGB 色彩矩阵
-        p.no_auto_bright = 1;                 // 不自动拉伸亮度
+        p.output_color = 1;                   // sRGB color matrix
+        p.no_auto_bright = 1;                 // no automatic brightening
         p.gamm[0] = 1.0;                      // gamma_power = 1
         p.gamm[1] = 1.0;                      // gamma_slope
         p.user_qual = (quality == 1) ? 3 : 2; // 3=AHD, 2=PPG
         p.no_interpolation = 0;
     }
 
-    // S0（规范空间 C 的网格）：非 half-size 解码、按 flip 摆正后的输出尺寸。open_file 之后、
-    // unpack 之前调用；参数与 e4pix_decode_preview / e4pix_decode_full 相同（S4：11 个真实样本
-    // 包括竖拍、像素非方形的 D1X、Fuji SuperCCD 全部与解码输出一致）。不设置 aber：S4 测得
-    // 开不开 CA 尺寸都一样，但 aber 必须在 open_file 之后设置（否则 open_datastream 会把宽高
-    // 截成偶数），这里保持与解码相同的顺序
+    // Fills the size of S0, the grid of canonical space: the output of a full-size decode, upright
+    // by flip. Call it after open_file and before unpack.
+    //
+    // Uses the parameters of e4pix_decode_preview and e4pix_decode_full, so the size matches their
+    // output. Does not set aber, which does not change the size. Set aber only after open_file, or
+    // open_datastream truncates width and height to even numbers.
     void fill_s0(LibRaw &raw, E4pixDecodeResult *r)
     {
         configure_for_develop(raw, /*half_size=*/false, /*output_bps=*/16, /*quality=*/0);
@@ -320,14 +331,14 @@ namespace
         r->s0_height = h;
     }
 
-    // 解码
+    // ---- Decode ----
     E4pixDecodeResult *decode_internal(const char *path, bool half_size, int output_bps, int quality)
     {
         auto *result = alloc_result();
         if (!result)
             return nullptr;
 
-        RawStream stream; // 在 raw 之前声明，见 open_file
+        RawStream stream; // declared before raw, see open_file
         const std::unique_ptr<Raw> holder = new_raw(result);
         if (!holder)
             return result;
@@ -345,7 +356,7 @@ namespace
         fill_s0(raw, result);
         configure_for_develop(raw, half_size, output_bps, quality);
 
-        // 应用 CA 校正参数（aber[0]=red, aber[2]=blue）
+        // Correction of lateral chromatic aberration (aber[0] = red, aber[2] = blue).
         if (s_ca_enabled)
         {
             raw.imgdata.params.aber[0] = s_ca_red;
@@ -386,7 +397,7 @@ namespace
             return result;
         }
 
-        // 拷贝像素数据
+        // Copy the pixels.
         result->width = img->width;
         result->height = img->height;
         result->channels = img->colors;
@@ -411,7 +422,7 @@ namespace
         return result;
     }
 
-    // 像素自己读，颜色和方向是 LibRaw 从同一个文件里认的
+    // Reads the pixels itself. Color and orientation come from LibRaw for the same file.
     void decode_wide(const char *path, LibRaw &raw, E4pixCancel *cancel, E4pixDecodeResult *result)
     {
         using namespace e4pix::wide;
@@ -425,7 +436,7 @@ namespace
         const float *wb = d.color.cam_mul;
         const float least = std::min(wb[0], std::min(wb[1], wb[2]));
         const float ev = d.color.dng_levels.baseline_exposure;
-        const float exposure = ev > -100 ? std::exp2(ev) : 1; // 文件里没有时 LibRaw 给 −999
+        const float exposure = ev > -100 ? std::exp2(ev) : 1; // LibRaw returns −999 when the file has none
         for (int c = 0; c < 3; c++)
         {
             look.gain[c] = exposure * (least > 0 ? wb[c] / least : 1);
@@ -471,8 +482,9 @@ namespace
         result->pixels_size = bytes;
     }
 
-    // 预览里从 (x, y) 起的 n 个 RGB 写到转正以后的位置：flip 的 1、2、4 位依次是左右翻、上下翻、行列对调，
-    // 按这个次序做。width、height 是转正以前的
+    // Writes n RGB pixels of a preview, starting at (x, y), to their upright positions. Bits 1, 2
+    // and 4 of flip mirror horizontally, mirror vertically and transpose, in this order. width and
+    // height are those before flipping.
     template <typename T>
     void put_upright(uint8_t *out, size_t width, size_t height, int flip, size_t x, size_t y, size_t n, const T *rgb)
     {
@@ -486,7 +498,7 @@ namespace
         }
     }
 
-    // JPEG XL 的内嵌预览解成 8 位 RGB，转正
+    // Decodes an embedded JPEG XL preview into upright 8-bit RGB.
     void decode_jxl_thumb(LibRaw &raw, E4pixDecodeResult *result)
     {
         using namespace e4pix::wide;
@@ -512,15 +524,18 @@ namespace
         copy_metadata(raw, result);
     }
 
-    // 解码成 8 位 sRGB 的 RGBA（阶段 6 子步骤 g）。
+    // Decodes 8-bit sRGB RGBA.
     //
-    // 像素与 decode_internal 的 16 位结果经 lut 查表之后逐字节相同：16 位的值由同一个 LibRaw::copy_mem_image
-    // 给出（dcraw_make_mem_image 内部调用的就是它），lut 是调用方的同一张表。
+    // Byte-identical to the 16-bit result of decode_internal after the lut: the 16-bit values come
+    // from the same LibRaw::copy_mem_image, which dcraw_make_mem_image calls.
     //
-    // 峰值内存（每像素字节）：decode_internal 是 LibRaw 的工作缓冲 8 + 原始数据 2 + dcraw_make_mem_image 的 6 +
-    // 再 memcpy 一份的 6 = 22；这里是 8 + 2 + 自己的 6 = 16，LibRaw 释放之后原地转成 4。结果留在这块内存里，
-    // 调用方只拿地址（不再拷进调用方的堆、不再整份发给另一个线程）
-    // 取消：见 e4pix_raw.h 的 E4pixCancel。每一步之前查一次；LibRaw 自己在检查点返回 LIBRAW_CANCELLED_BY_CALLBACK
+    // Peak memory in bytes per pixel: 8 for the working buffer of LibRaw + 2 for the raw data + 6
+    // for the buffer here = 16, converted in place to 4 after LibRaw has freed its memory.
+    // decode_internal needs 22, because it has two copies of 6. The caller gets only the address,
+    // without another copy.
+    //
+    // For cancellation see E4pixCancel in e4pix_raw.h. It is checked before every step, and LibRaw
+    // returns LIBRAW_CANCELLED_BY_CALLBACK at its own checkpoints.
     E4pixDecodeResult *decode_rgba8_internal(const char *path, int quality, const uint8_t *lut, E4pixCancel *cancel)
     {
         auto *result = alloc_result();
@@ -532,13 +547,14 @@ namespace
             return result;
         }
 
-        RawStream stream; // 在 raw 之前声明，见 open_file
+        RawStream stream; // declared before raw, see open_file
         const std::unique_ptr<Raw> holder = new_raw(result);
         if (!holder)
             return result;
         Raw &raw = *holder;
-        CancelScope scope(cancel, raw); // 在 raw 之后声明：先于它析构
-        // 被取消：统一报 E4PIX_ERR_CANCELLED（LibRaw 报的是 LIBRAW_CANCELLED_BY_CALLBACK）
+        CancelScope scope(cancel, raw); // declared after raw, so that it is destroyed first
+        // Report every cancellation as E4PIX_ERR_CANCELLED, also LIBRAW_CANCELLED_BY_CALLBACK from
+        // LibRaw.
         auto cancelled = [&](int err) {
             if (err != LIBRAW_CANCELLED_BY_CALLBACK && !scope.requested())
                 return false;
@@ -549,7 +565,7 @@ namespace
             return result;
         if (!open_file(raw, path, stream, result))
         {
-            cancelled(LIBRAW_SUCCESS); // 打开途中被取消的也报 E4PIX_ERR_CANCELLED
+            cancelled(LIBRAW_SUCCESS); // also when cancelled while opening
             return result;
         }
 
@@ -592,7 +608,7 @@ namespace
             return result;
         }
 
-        // 与 dcraw_make_mem_image 相同的格式和步长
+        // Same format and stride as dcraw_make_mem_image.
         int w = 0, h = 0, colors = 0, bps = 0;
         raw.get_mem_image_format(&w, &h, &colors, &bps);
         if (w <= 0 || h <= 0 || bps != 16 || (colors != 3 && colors != 1))
@@ -602,8 +618,9 @@ namespace
             return result;
         }
         const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
-        const size_t in_px = static_cast<size_t>(colors) * 2; // 一个像素的 16 位数据字节数
-        // 灰度（1 个分量，2 字节）转成 RGBA（4 字节）不能原地做：按 4 字节分配，数据放在后半段
+        const size_t in_px = static_cast<size_t>(colors) * 2; // bytes of 16-bit data per pixel
+        // Gray (one component, 2 bytes) cannot become RGBA (4 bytes) in place: allocate 4 bytes per
+        // pixel and put the data into the second half.
         const size_t alloc = n * (in_px > 4 ? in_px : 4);
         auto *buf = static_cast<uint8_t *>(std::malloc(alloc));
         if (!buf)
@@ -624,13 +641,16 @@ namespace
         }
 
         copy_metadata(raw, result);
-        // 工作缓冲先放掉，再转换
+        // Free the working buffer before the conversion.
         raw.recycle();
 
-        // 原地 16 位 → 8 位 RGBA：第 i 个像素读 src + in_px·i 起的 in_px 字节，写 buf + 4i 起的 4 字节。
-        // RGB（in_px = 6，src = buf）：写的位置 4i + 3 < 6i + 6，不会盖住还没读的像素；
-        // 灰度（in_px = 2，src = buf + 2n）：写的位置 4i + 3 < 2n + 2i + 2 ⇔ i < n − 0.5，同样不会。
-        // 每 100 万像素查一次取消
+        // Convert 16-bit to 8-bit RGBA in place. Pixel i reads in_px bytes at src + in_px · i and
+        // writes 4 bytes at buf + 4i.
+        //
+        // Unread pixels are never overwritten: for RGB (in_px = 6, src = buf) 4i + 3 < 6i + 6, and
+        // for gray (in_px = 2, src = buf + 2n) 4i + 3 < 2n + 2i + 2 ⇔ i < n − 0.5.
+        //
+        // Cancellation is checked once per million pixels.
         const size_t chunk = static_cast<size_t>(1) << 20;
         for (size_t begin = 0; begin < n; begin += chunk)
         {
@@ -669,7 +689,7 @@ namespace
                 }
             }
         }
-        // 缩到 4 字节 / 像素（缩小失败时原来的块仍然有效）
+        // Shrink to 4 bytes per pixel. When that fails, the old block stays valid.
         if (alloc > n * 4)
         {
             if (auto *small = static_cast<uint8_t *>(std::realloc(buf, n * 4)))
@@ -703,7 +723,7 @@ void e4pix::internal::Raw::use_jxl(const char *path)
     load_raw = static_cast<void (LibRaw::*)()>(&Raw::load_jxl);
 }
 
-// LibRaw 已经备好 image：可见区那么宽，每个像素 4 个数，全是 0
+// LibRaw has already allocated image: as wide as the visible area, 4 values per pixel, all 0.
 void e4pix::internal::Raw::load_jxl()
 {
     using namespace e4pix::wide;
@@ -716,7 +736,8 @@ void e4pix::internal::Raw::load_jxl()
         status = Status::unsupported;
     if (status == Status::ok)
     {
-        // 换回存的那种数：黑白电平还由 LibRaw 去减、去除
+        // Convert back to stored values, because LibRaw still subtracts the black level and divides
+        // by the white level.
         float unit[3];
         for (int c = 0; c < 3; c++)
             unit[c] = layout.white[c] - layout.black[c];
@@ -760,14 +781,14 @@ const char *e4pix::internal::missing_decoder(LibRaw &raw)
     return unsupported_compression(raw);
 }
 
-// [jxl]：挑最大的一张时，JPEG XL 的也算在里面
+// [jxl]: also consider JPEG XL when choosing the largest thumbnail.
 static E4pixDecodeResult *extract_thumb(const char *path, bool jxl)
 {
     auto *result = alloc_result();
     if (!result)
         return nullptr;
 
-    RawStream stream; // 在 raw 之前声明，见 open_file
+    RawStream stream; // declared before raw, see open_file
     const std::unique_ptr<Raw> holder = new_raw(result);
     if (!holder)
         return result;
@@ -804,7 +825,7 @@ static E4pixDecodeResult *extract_thumb(const char *path, bool jxl)
         return result;
     }
 
-    // JPEG 自己带着方向；没有压缩的 RGB 不带，在这里转正
+    // A JPEG carries its orientation. Uncompressed RGB does not and is made upright here.
     const size_t width = thumb->width, height = thumb->height;
     const bool rgb = thumb->type == LIBRAW_IMAGE_BITMAP && thumb->colors == 3 && thumb->data_size == width * height * 3;
     const int flip = rgb ? raw.imgdata.sizes.flip : 0;
@@ -842,7 +863,7 @@ extern "C" E4pixDecodeResult *e4pix_extract_thumb(const char *path)
     auto *result = extract_thumb(path, /*jxl=*/true);
     if (!result || result->error_code != LIBRAW_UNSUPPORTED_THUMBNAIL)
         return result;
-    // 最大的那张解不了：不要 JPEG XL 的，再挑一张
+    // The largest one cannot be decoded: choose again without JPEG XL.
     e4pix_free_result(result);
     return extract_thumb(path, /*jxl=*/false);
 }
@@ -903,7 +924,7 @@ extern "C" E4pixDecodeResult *e4pix_read_metadata(const char *path)
     if (!result)
         return nullptr;
 
-    RawStream stream; // 在 raw 之前声明，见 open_file
+    RawStream stream; // declared before raw, see open_file
     const std::unique_ptr<Raw> holder = new_raw(result);
     if (!holder)
         return result;
@@ -911,11 +932,11 @@ extern "C" E4pixDecodeResult *e4pix_read_metadata(const char *path)
     if (!open_file(raw, path, stream, result))
         return result;
 
-    // width / height 维持原意（传感器可见区）；S0 在 s0_width / s0_height
+    // width and height are the visible sensor area. S0 is in s0_width and s0_height.
     result->width = raw.imgdata.sizes.width;
     result->height = raw.imgdata.sizes.height;
     result->channels = 3;
-    result->bits_per_channel = 0; // 未解码
+    result->bits_per_channel = 0; // not decoded
     fill_s0(raw, result);
     copy_metadata(raw, result);
     raw.recycle();
@@ -936,9 +957,7 @@ extern "C" void e4pix_free_result(E4pixDecodeResult *result)
     std::free(result);
 }
 
-// ──────────────────────────────────────────────────────────────────────
-// CA 校正设置（修改全局 aber[]，影响后续所有 decode 调用）
-// ──────────────────────────────────────────────────────────────────────
+// ---- Correction of lateral chromatic aberration (global aber[], used by all later decodes) ----
 extern "C" void e4pix_set_ca_correction(int enabled, float ca_red, float ca_blue)
 {
     s_ca_enabled = (enabled != 0);
@@ -946,16 +965,14 @@ extern "C" void e4pix_set_ca_correction(int enabled, float ca_red, float ca_blue
     s_ca_blue = ca_blue;
 }
 
-// ──────────────────────────────────────────────────────────────────────
-// 镜头元数据读取（不解码像素，仅返回镜头信息）
-// ──────────────────────────────────────────────────────────────────────
+// ---- Lens metadata, without decoding pixels ----
 extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
 {
     auto *result = alloc_result();
     if (!result)
         return nullptr;
 
-    RawStream stream; // 在 raw 之前声明，见 open_file
+    RawStream stream; // declared before raw, see open_file
     const std::unique_ptr<Raw> holder = new_raw(result);
     if (!holder)
         return result;
@@ -971,7 +988,7 @@ extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
     }
 
     fill_s0(raw, result);
-    // 仅 unpack（不解码），读取元数据后即可获取 lens 信息
+    // The lens data is available after unpack, without further processing.
     err = raw.unpack();
     if (err != LIBRAW_SUCCESS)
     {
@@ -983,7 +1000,7 @@ extern "C" E4pixDecodeResult *e4pix_read_lens_metadata(const char *path)
     result->width = raw.imgdata.sizes.width;
     result->height = raw.imgdata.sizes.height;
     result->channels = 3;
-    result->bits_per_channel = 0; // 未解码
+    result->bits_per_channel = 0; // not decoded
     copy_metadata(raw, result);
     raw.recycle();
 

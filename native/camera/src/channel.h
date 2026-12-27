@@ -1,7 +1,8 @@
-/* 和相机之间的收发：一次只开一台，一次只发一条命令，都在同一个线程上叫。
+/* Communication with the camera. One camera is open at a time, one command runs at a time, and all
+ * calls come from the same thread. Only channel_wake may be called from another one.
  *
- * channel_wpd.cpp 走 Windows 自带的相机通道，test/fake_camera.c 是照协议回答的假相机。
- * 只有 channel_wake 可以从别的线程叫。返回值是 GP_OK 或者 GP_ERROR_…。 */
+ * channel_wpd.cpp uses the camera channel of Windows, test/fake_camera.c is a fake camera that
+ * answers according to the protocol. Return values are GP_OK or GP_ERROR_… */
 #ifndef E4PIX_CHANNEL_H
 #define E4PIX_CHANNEL_H
 
@@ -13,14 +14,14 @@ extern "C" {
 #endif
 
 struct channel_camera {
-	char port[32];  /* usb:04da,2382；同一个型号接了几台时，第二台起是 usb:04da,2382,1 */
-	char name[128]; /* 系统里显示的名字，UTF-8 */
+	char port[32];  /* usb:04da,2382. With several cameras of a model the second is usb:04da,2382,1 */
+	char name[128]; /* name shown by the system, UTF-8 */
 	int vendor, product;
 };
 
 enum channel_direction { CHANNEL_NO_DATA, CHANNEL_READ, CHANNEL_WRITE };
 
-/* 命令、回应、事件是同一个样子 */
+/* Commands, responses and events have the same form. */
 struct channel_message {
 	uint16_t code;
 	int count;
@@ -29,30 +30,33 @@ struct channel_message {
 
 typedef void (*channel_sink) (void *context, const uint8_t *data, size_t size);
 
-/* 装进 cameras，返回一共有几台；系统没有相机通道时是 GP_ERROR_LIBRARY */
+/* Fills cameras and returns how many there are. GP_ERROR_LIBRARY when the system has no camera
+ * channel. */
 int channel_list (struct channel_camera *cameras, int max);
 
 int  channel_open (const char *port);
 void channel_close (void);
 
-/* 相机已经不在了（拔线、关机） */
+/* Whether the camera is gone (unplugged or switched off). */
 int channel_lost (void);
 
-/* 发一条命令，等到回应。CHANNEL_READ 的数据一块一块交给 sink，CHANNEL_WRITE 的从 data 拿。
- * 相机答了「不行」也是 GP_OK，回应码在 reply 里 */
+/* Sends a command and waits for the response. CHANNEL_READ passes data to sink in chunks,
+ * CHANNEL_WRITE takes it from data. Also GP_OK when the camera refuses: the response code is in
+ * reply. */
 int channel_run (const struct channel_message *command, enum channel_direction direction,
 		 const uint8_t *data, size_t size,
 		 channel_sink sink, void *context,
 		 struct channel_message *reply);
 
-/* 拿走最早的一个事件，没有时返回 0 */
+/* Takes the oldest event. Returns 0 when there is none. */
 int channel_event (struct channel_message *event);
 
-/* 事件放不下、丢过最早的：问一次清一次。上一次丢了之后没有人拿过事件的，不算 */
+/* Returns whether the queue was full and dropped its oldest events, and resets that. A drop does not
+ * count when nobody has taken an event since the previous one. */
 int channel_dropped (void);
 
-/* 等到来了新的事件、相机不在了、有人叫 channel_wake，或者过了这么久。
- * 上一次等过之后已经有过的也算；一直没有人拿走的事件不算 */
+/* Waits for a new event, for the camera to go away, for channel_wake or for the timeout. Counts
+ * what happened since the last wait, but not older events that nobody took. */
 void channel_wait (int milliseconds);
 void channel_wake (void);
 

@@ -1,4 +1,4 @@
-// 合成核心的测试：场景是造出来的，真值知道
+// Tests of the merge core with synthetic scenes, whose true values are known.
 #include "check.h"
 #include "hdr_merge.h"
 
@@ -15,13 +15,13 @@ using namespace e4pix::merge;
 
 namespace
 {
-    // 饱和时的像素值、满阱和读出噪声（电子）
+    // Pixel value at saturation, full well and read noise (in electrons).
     constexpr double kWhite = 60000, kFullWell = 50000, kReadNoise = 3;
     constexpr double kPi = 3.14159265358979323846;
-    // 相机空间里的灰不是三个通道相等的
+    // In camera color, gray does not have three equal channels.
     const float kWb[3] = {1.9f, 1.0f, 1.45f};
 
-    // 各个平台上数列都一样的随机数
+    // Random numbers with the same sequence on every platform.
     struct Rng
     {
         uint64_t s;
@@ -51,7 +51,7 @@ namespace
         }
     };
 
-    // 场景：参考张的满量程 = 1 的线性亮度
+    // Scene: linear brightness, where the full scale of the reference is 1.
     using Scene = std::function<void(double x, double y, double *rgb)>;
 
     struct Matrix
@@ -91,9 +91,10 @@ namespace
     {
         const std::vector<uint16_t> *px = nullptr;
         int w = 0, h = 0;
-        // 读了几次、有几次要的范围出了界（几个线程同时调，不在这里断言）
+        // Number of reads and of reads out of bounds. Not asserted here, because several threads
+        // call it.
         std::atomic<int> reads{0}, outside{0};
-        // 第几次读开始失败（−1：不失败）
+        // Read from which on it fails (−1: never).
         int fail_from = -1;
         bool read(int x, int y, int rw, int rh, uint16_t *dst) override
         {
@@ -112,7 +113,7 @@ namespace
         }
     };
 
-    // 一张照片：像素、两张小图
+    // A frame: pixels and both small images.
     struct Shot
     {
         std::vector<uint16_t> px, thumb, peak;
@@ -127,7 +128,8 @@ namespace
         int w = 0, h = 0, reference = 0;
         std::deque<Shot> shots;
 
-        // 拍一张：这一张上的点 p 看到的是场景里的 matrix · p；told 是告诉合成的曝光（默认就是真的）
+        // Takes a photo whose point p shows matrix · p of the scene. told is the exposure given to
+        // the merge, by default the real one.
         Shot &add(const Scene &scene, double t, const Matrix &matrix = Matrix(), Rng *noise = nullptr,
                   const float *sat = nullptr, double told = 0)
         {
@@ -208,7 +210,7 @@ namespace
         }
     };
 
-    // 收结果：记下次序对不对、还有几块没还
+    // Collects the result and checks the order and that every strip is given back.
     struct Collect : StripSink
     {
         int w = 0;
@@ -216,7 +218,7 @@ namespace
         int next_row = 0, commits = 0;
         std::atomic<int> live{0};
         bool ordered = true;
-        // 交了这么多条之后要求取消 / 开始写失败（−1：不）
+        // Number of strips after which it requests cancellation or starts to fail (−1: never).
         int cancel_after = -1, fail_after = -1;
         std::atomic<int> *cancel = nullptr;
 
@@ -284,7 +286,7 @@ namespace
         {
             CHECK_OP(sink.next_row, ==, stack.h);
             CHECK_OP(rows.load(), ==, stack.h);
-            // 没有 NaN、无穷、负数
+            // No NaN, infinity or negative value.
             size_t bad = 0;
             for (float v : sink.rgb)
                 bad += !(v >= 0 && std::isfinite(v));
@@ -297,7 +299,7 @@ namespace
 
     const float kTint[3] = {0.55f, 1.0f, 0.75f};
 
-    // 斜着的对数渐变：从 low 到 high
+    // Diagonal logarithmic gradient from low to high.
     Scene gradient(int w, int h, double low, double high, double degrees)
     {
         const double a = degrees * kPi / 180, dx = std::cos(a), dy = std::sin(a);
@@ -316,7 +318,7 @@ namespace
         return std::sin(2 * kPi * x / 4.7 + 0.3) * std::sin(2 * kPi * y / 5.3 + 1.1);
     }
 
-    // 渐变上叠细纹理
+    // Gradient with fine texture.
     Scene texture(int w, int h, double low, double high)
     {
         const Scene base = gradient(w, h, low / 1.45, high / 1.45, 20);
@@ -328,7 +330,7 @@ namespace
         };
     }
 
-    // 太阳：一个哪一张都削顶的圆，外面一圈渐暗的光
+    // A sun: a disc that is clipped in every frame, with a fading glow around it.
     constexpr double kSunRadius = 36;
     Scene sun(int w, int h, double sky)
     {
@@ -343,7 +345,7 @@ namespace
         };
     }
 
-    // 一排纯色块
+    // A row of flat patches.
     constexpr int kPatch = 192;
     Scene patches(const std::vector<double> &levels)
     {
@@ -362,7 +364,7 @@ namespace
         return t;
     }
 
-    // 每个像素四周 radius 以内最大的值
+    // Largest value within radius around every pixel.
     std::vector<float> grow_max(const std::vector<float> &in, int w, int h, int radius)
     {
         std::vector<float> rows(in.size()), out(in.size());
@@ -385,7 +387,7 @@ namespace
         return out;
     }
 
-    // 一张里每个像素「到饱和线的多少」（三个通道里最大的）
+    // Share of the saturation level at every pixel of a frame (largest of the three channels).
     std::vector<float> fullness(const Shot &s)
     {
         std::vector<float> out(s.px.size() / 3);
@@ -399,15 +401,17 @@ namespace
         return out;
     }
 
-    // 削顶的格外扩加羽化最远够得着多少个像素
+    // Farthest reach in pixels of a clipped cell with its margin and feather.
     constexpr int kReach = 4 * (2 + 6 + 2);
 
-    // 没有噪声：和真值的差 ≤ 千分之一，另加取整成 16 位带来的。回检查了多少个像素
+    // Without noise the difference to the true value is at most 1/1000 plus the rounding to 16
+    // bits. Returns how many pixels were checked.
     size_t check_truth(Stack &stack, const Scene &scene, const Output &out)
     {
         const int w = stack.w, h = stack.h;
         const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
-        // 每个像素：肯定满权重的那些张的曝光之和、可能有权重的张数
+        // For every pixel: sum of the exposures of frames that certainly have full weight, and
+        // number of frames that may have weight.
         std::vector<double> sure(n, 0.0);
         std::vector<int> possible(n, 0);
         for (const Shot &s : stack.shots)
@@ -483,7 +487,8 @@ namespace
         }
     }
 
-    // 纯色块加噪声：没有整体的偏差；暗处的噪声比参考张小，倍数和算出来的一致
+    // Flat patches with noise: no overall bias, and less noise in the shadows than the reference,
+    // by the computed factor.
     void test_noise()
     {
         for (int count : {3, 5})
@@ -523,9 +528,10 @@ namespace
                         }
                     const double mean = sum / n, sigma = std::sqrt(std::max(sum2 / n - mean * mean, 0.0));
                     const double ref_mean = ref_sum / n, ref_sigma = std::sqrt(std::max(ref_sum2 / n - ref_mean * ref_mean, 0.0));
-                    // 平均值：统计上允许的（4 个标准误）加千分之一
+                    // Average: within the statistical limit (4 standard errors) plus 1/1000.
                     CHECK_OP(std::fabs(mean - truth), <=, 4 * sigma / std::sqrt(n) + 1e-3 * truth);
-                    // 每一张都满权重的暗块：方差 = Σ(tᵢ·L·F + r²) / F² / (Σtᵢ)²
+                    // Dark patches where every frame has full weight: variance = Σ(tᵢ·L·F + r²) /
+                    // F² / (Σtᵢ)².
                     const double brightest = levels[p] * t.back();
                     if (brightest < 0.8)
                     {
@@ -548,11 +554,12 @@ namespace
         }
     }
 
-    // 削顶的边上不变色；哪一张都削顶的地方是白的，接得上
+    // No color shift at clipped edges. Areas clipped in every frame are white and continue
+    // smoothly.
     void test_clip_edges()
     {
         SECTION("clip edges");
-        // 三个通道的饱和线不一样高
+        // The three channels saturate at different levels.
         const float sat[3] = {0.8f, 1.0f, 0.9f};
         const int w = 1024, h = 96;
         const std::vector<double> t = bracket(3, 4);
@@ -577,7 +584,7 @@ namespace
                 scene(x, y, rgb);
                 if (shortest[i] < 0.9f)
                 {
-                    // 最短的一张还没到饱和线：颜色的比例和真值一样
+                    // The shortest frame is below saturation: the color ratios match the true ones.
                     colored++;
                     for (int c = 0; c < 3; c += 2)
                     {
@@ -589,12 +596,12 @@ namespace
                 const uint16_t *p = stack.shots[0].px.data() + i * 3;
                 if (p[0] >= std::floor(sat[0] * kWhite) && p[1] >= std::floor(sat[1] * kWhite) && p[2] >= std::floor(sat[2] * kWhite))
                 {
-                    // 三个通道都到顶了：乘上白平衡是白的
+                    // All channels are at the top: white after white balance.
                     whites++;
                     const float a = o[0] * kWb[0], b = o[1] * kWb[1], c = o[2] * kWb[2];
                     not_white += std::fabs(a / b - 1) > 1e-4f || std::fabs(c / b - 1) > 1e-4f;
                 }
-                // 沿着渐变，乘上白平衡之后最亮的通道不往下掉
+                // Along the gradient, the brightest channel after white balance never decreases.
                 if (x > 0)
                 {
                     const float *l = o - 3;
@@ -611,7 +618,8 @@ namespace
         std::printf("   worst colour ratio error %.5f %%\n", 100 * worst);
     }
 
-    // 曝光比故意错 2 %：渐变上没有台阶（结果 ÷ 真值在相邻像素之间变得很慢）
+    // With the exposure ratio wrong by 2% there is no step in a gradient: result ÷ true value
+    // changes slowly between neighbors.
     void test_ratio_error()
     {
         struct Case
@@ -645,7 +653,8 @@ namespace
                     const size_t i = static_cast<size_t>(y) * static_cast<size_t>(c.w) + static_cast<size_t>(x);
                     double rgb[3];
                     c.scene(x, y, rgb);
-                    // 暗处取整的误差比要看的大：只看够亮的；最短的一张自己削顶的地方不看
+                    // Look only at pixels bright enough, since rounding errors are larger than the
+                    // effect in the shadows, and not where the shortest frame is clipped.
                     if (rgb[1] > 0.02 && shortest[i] < 0.9f)
                         ratio[i] = static_cast<float>(out.rgb[i * 3 + 1] / rgb[1]);
                 }
@@ -667,16 +676,17 @@ namespace
                         100 * steepest);
             CHECK_OP(pairs, >, static_cast<size_t>(c.w) * static_cast<size_t>(c.h) / 4);
             CHECK_OP(farthest, <=, 0.021);
-            // 一下子换过去会是 1.5 % 的一步
+            // An abrupt change would be a step of 1.5%.
             CHECK_OP(steepest, <=, 0.003);
         }
     }
 
-    // 错开 0.3、0.5 个像素、转 1°：亮部（只剩最短的一张）和暗部（主要是最长的一张）一样清楚
+    // Frames shifted by 0.3 and 0.5 pixels and rotated by 1°: highlights (only the shortest frame)
+    // and shadows (mostly the longest) are equally sharp.
     void test_shifted_sharpness()
     {
         const int w = 640, h = 320;
-        // 左半边暗、右半边亮，都叠着细纹理
+        // The left half is dark and the right one bright, both with fine texture.
         const Scene scene = [=](double x, double y, double *rgb) {
             const double level = x < w / 2 ? 0.04 : 2.2;
             for (int c = 0; c < 3; c++)
@@ -705,7 +715,7 @@ namespace
             const Output out = run(stack, options_for(stack, Deghost::medium));
             CHECK(out.status == Status::ok);
             CHECK_OP(out.result.moved_share, <, 0.01);
-            // 纹理留下了多少：(结果 ÷ 底色 − 1) 投到纹理上
+            // How much of the texture is left: (result ÷ base − 1) projected onto the texture.
             double kept[2];
             for (int side = 0; side < 2; side++)
             {
@@ -728,7 +738,8 @@ namespace
         }
     }
 
-    // 太阳边上没有黑环：从太阳的边往外一圈一圈地看，哪一圈都不比真值里再往外一个像素的那一圈暗
+    // No dark ring around the sun: going outwards from its edge, no ring is darker than the true
+    // value one pixel further out.
     void test_sun_ring()
     {
         const int w = 512, h = 384;
@@ -758,7 +769,8 @@ namespace
             stack.add(scene, 4, c.b, &rng);
             const Output out = run(stack, options_for(stack, Deghost::medium));
             CHECK(out.status == Status::ok);
-            // 第 k 圈：离太阳的边 first + k 个像素（再往里最短的一张也削顶）
+            // Ring k is first + k pixels from the edge of the sun. Closer in, the shortest frame is
+            // clipped too.
             const int rings = 90, first = 3;
             std::vector<double> got(rings, 0.0), truth(rings, 0.0), count(rings, 0.0);
             for (int y = 0; y < h; y++)
@@ -784,7 +796,7 @@ namespace
                 const double mean = got[k] / count[k];
                 dark += mean < 0.99 * truth[k + 1] / count[k + 1];
                 bright += mean > 1.01 * truth[k - 1] / count[k - 1];
-                // 离开陡的边之后就是真值
+                // Away from the steep edge it is the true value.
                 off += k >= 5 && std::fabs(mean / (truth[k] / count[k]) - 1) > 0.005;
             }
             CHECK_OP(dark, ==, 0);
@@ -793,7 +805,7 @@ namespace
         }
     }
 
-    // 去重影：没动的不误判；动了的地方只剩参考张的内容
+    // Ghost removal: still areas are not detected, and moved areas contain only the reference.
     void test_deghost()
     {
         const int w = 640, h = 384;
@@ -818,7 +830,7 @@ namespace
             }
         }
 
-        // 一个亮块在每一张里的位置都不一样
+        // A bright patch at a different position in every frame.
         const int size = 56;
         const int where[3][2] = {{90, 60}, {300, 200}, {470, 110}};
         auto with_object = [&](int k) {
@@ -846,7 +858,8 @@ namespace
                 CHECK(!out.result.deghost_dropped);
                 CHECK_OP(out.result.moved_share, >, 0);
                 CHECK_OP(out.result.moved_share, <, 0.2);
-                // 三个位置上：参考张有像素可用的地方，结果是参考张看到的东西（别的张里和它一样的可以算进来）
+                // At all three positions, where the reference has usable pixels, the result is what
+                // the reference shows. Other frames may contribute where they show the same.
                 const Scene seen = with_object(1);
                 const Shot &ref = stack.shots[1];
                 const std::vector<float> around = grow_max(fullness(ref), w, h, kReach);
@@ -864,7 +877,8 @@ namespace
                             seen(x, y, rgb);
                             for (size_t c = 0; c < 3; c++)
                             {
-                                // 没有噪声：千分之一加取整；有噪声：参考张自己的 6 个标准差以内
+                                // Without noise 1/1000 plus rounding, with noise within 6 standard
+                                // deviations of the reference.
                                 const double sigma = std::sqrt(rgb[c] * kFullWell + kReadNoise * kReadNoise) / kFullWell;
                                 const double allowed = noisy ? 6 * sigma : 1e-3 * rgb[c] + 1 / kWhite;
                                 other += std::fabs(out.rgb[i * 3 + c] - rgb[c]) > allowed;
@@ -873,12 +887,13 @@ namespace
                         }
                 CHECK_OP(other, ==, 0);
                 CHECK_OP(checked, >, static_cast<size_t>(size) * static_cast<size_t>(size) * 2);
-                // 别的张里的亮块是 2.5 倍亮：漏进来一点平均就偏了
+                // The patch is 2.5 times as bright in the other frames, so a small leak already
+                // shifts the average.
                 CHECK_OP(std::fabs(sum / (3.0 * static_cast<double>(checked)) - 1), <, 0.002);
             }
 
-        // 小的、淡的：12 个像素见方、亮 1.5 倍。位置贴着去重影的块的边、跨在四个块中间、随便放，
-        // 三处都只剩参考张看到的
+        // Small and faint: 12 × 12 pixels, 1.5 times as bright. Placed at the edge of a ghost
+        // block, across four blocks, and anywhere. Only the reference remains in all three.
         const Scene dim = texture(w, h, 1.0 / 64, 0.5);
         const int spots[3][3][2] = {
             {{96, 64}, {304, 200}, {472, 112}}, {{98, 66}, {306, 202}, {474, 114}}, {{93, 61}, {301, 203}, {471, 113}}};
@@ -923,7 +938,7 @@ namespace
                 }
             }
 
-        // 全都对不上（没对齐）：不照做
+        // Nothing matches (no alignment): the detection is ignored.
         {
             SECTION("deghost, everything differs");
             Stack stack;
@@ -966,7 +981,7 @@ namespace
         return stack;
     }
 
-    // 条带高 1、7、256、整张，线程 1、2、4：逐位相同
+    // Strip heights of 1, 7, 256 and the whole image with 1, 2 and 4 threads: bit-identical.
     void test_strips_and_threads()
     {
         SECTION("strip heights and thread counts");
@@ -999,7 +1014,7 @@ namespace
             }
     }
 
-    // 只有一张、没对齐过：照抄，逐位相同
+    // A single frame without alignment is copied bit for bit.
     void test_single_frame()
     {
         SECTION("single frame");
@@ -1018,7 +1033,7 @@ namespace
         CHECK_OP(differ, ==, 0);
     }
 
-    // 中途取消、读写出错：停下来，交出去的都收回来
+    // Cancellation and read or write errors stop the merge, and every strip is given back.
     void test_stops()
     {
         SECTION("cancel and failures");
@@ -1070,7 +1085,7 @@ namespace
                 stack.shots[3].source.fail_from = -1;
             }
         }
-        // 参数不对
+        // Invalid argument.
         Collect sink;
         sink.w = w;
         Options o = options_for(stack);
@@ -1083,7 +1098,7 @@ namespace
         CHECK(merge(frames.data(), 5, o, sink, nullptr, nullptr, nullptr) == Status::bad_argument);
     }
 
-    // 曝光比
+    // Exposure ratio.
     void test_exposure_ratio()
     {
         SECTION("exposure ratio");
@@ -1107,7 +1122,7 @@ namespace
                 const Ratio back = exposure_ratio(frames[1], frames[0], w, h);
                 CHECK_OP(std::fabs(back.ratio * true_ratio - 1), <, 0.003);
             }
-        // 对齐过的一张
+        // An aligned frame.
         {
             Stack stack;
             stack.w = w;
@@ -1118,7 +1133,7 @@ namespace
             const Ratio r = exposure_ratio(frames[0], frames[1], w, h);
             CHECK_OP(std::fabs(r.ratio / 4.13 - 1), <, 0.003);
         }
-        // 没有能比的：一张全黑
+        // Nothing to compare: a black frame.
         {
             Stack stack;
             stack.w = 64;
@@ -1130,13 +1145,13 @@ namespace
         }
     }
 
-    // 饱和的堆积
+    // Saturation pile-up.
     void test_pile_up()
     {
         SECTION("pile-up");
         const int nominal = 16383 - 512;
         Rng rng(13);
-        // 标称满量程以下 3 % 的地方堆着
+        // Pile-up 3% below the nominal full scale.
         std::vector<uint32_t> piled(static_cast<size_t>(nominal) + 1, 0), smooth(piled.size(), 0);
         const int real = static_cast<int>(nominal * 0.97);
         for (int i = 0; i < 2000000; i++)
@@ -1150,9 +1165,9 @@ namespace
         std::printf("   pile-up at %d, found %d (nominal %d)\n", real, found, nominal);
         CHECK_OP(found, >, real - 60);
         CHECK_OP(found, <=, real);
-        // 没有削顶的：没有堆积
+        // Nothing clipped: no pile-up.
         CHECK_OP(pile_up(smooth.data(), static_cast<int>(smooth.size()), nominal), ==, -1);
-        // 到标称满量程才堆的：就在那里
+        // Pile-up at the nominal full scale.
         std::vector<uint32_t> full(piled.size(), 0);
         for (int i = 0; i < 1000000; i++)
             full[static_cast<size_t>(std::min(std::exp2(-10 * rng.uniform()) * 3 * nominal, static_cast<double>(nominal)))]++;

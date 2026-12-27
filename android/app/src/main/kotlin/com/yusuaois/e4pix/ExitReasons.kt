@@ -6,7 +6,10 @@ import android.os.Build
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
-/** 系统记着的、应用前几次是怎么结束的，问题反馈的日志里用。安卓 11 才有，再旧的回空的 */
+/**
+ * How the last runs of the app ended, as recorded by the system. Used in the log of a problem report.
+ * Empty before Android 11.
+ */
 object ExitReasons {
     private const val MAX = 3
 
@@ -16,7 +19,7 @@ object ExitReasons {
         }
     }
 
-    /** 新的在前。只取时间、原因和系统写的那一句说明 */
+    /** Newest first. Only the time, the reason and the system's own description. */
     private fun recent(context: Context): List<Map<String, Any?>> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
         return try {

@@ -1,8 +1,11 @@
-// 包围曝光的几张 RAW → 一个宽范围的线性 DNG：从文件取线性值、量饱和线和曝光比、调合成核心、写文件。
+// Bracketed RAW files → a wide-range linear DNG: gets linear values from the files, measures
+// saturation levels and exposure ratios, calls the core of the merge and writes the file.
 //
-// 一张的线性值 = 解马赛克之后的 16 位值 ÷ (65535 × 白平衡系数)：相机的颜色空间、没有乘白平衡，
-// 满量程（解码库减黑之后的 maximum）= 1。全尺寸的放在调用的人给的临时文件里（每个像素 3 个 uint16），
-// 内存里只留小图。照片的种类只在取线性值的时候分；后面的合成和写文件是同一条路
+// Linear value of a frame = 16-bit value after demosaicing ÷ (65535 × white balance multiplier).
+// That is camera color without white balance, where the full scale (maximum of LibRaw after black
+// subtraction) is 1. Full-size data goes to a temporary file given by the caller (3 uint16 per
+// pixel), and only small images stay in memory. The kind of photo matters only when the linear
+// values are made. Merging and writing are the same for all kinds.
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -58,13 +61,16 @@ namespace
     constexpr int kGrayLevels = 2;
     constexpr int kGrayEdge[kGrayLevels] = {2400, 600};
     constexpr int kPreviewEdge = 1024;
-    // 各种马赛克的周期（2、6、8、16）的公倍数
+    // Common multiple of the mosaic periods (2, 6, 8, 16).
     constexpr int kPattern = 48;
-    // 削顶的地方向外多算几个像素：解马赛克用到多远（2 × 2 的排列、更大的排列、不用解的）
+    // Extra pixels around clipped areas, for the reach of the demosaic: 2 × 2 patterns, larger
+    // patterns, no demosaic.
     constexpr int kReachMosaic = 3, kReachWide = 8, kReachPlain = 3;
 
-    // ---------- 进度 ----------
-    // 结构在调用的人的内存里，别的线程只读；对齐的 int32 当原子量写
+    // ---- Progress ----
+    //
+    // The struct is in memory of the caller and other threads only read it. An aligned int32 is
+    // written as an atomic.
     static_assert(sizeof(std::atomic<int32_t>) == sizeof(int32_t), "progress slots are plain int32");
     std::atomic<int32_t> &slot(int32_t &value) { return *reinterpret_cast<std::atomic<int32_t> *>(&value); }
 
@@ -94,7 +100,7 @@ namespace
         return out->error_code;
     }
 
-    // ---------- 线性 → sRGB 的 8 位 ----------
+    // ---- Linear → 8-bit sRGB ----
     constexpr int kCurveSteps = 16384;
     const uint8_t *curve()
     {
@@ -117,9 +123,11 @@ namespace
         return curve()[static_cast<size_t>(std::lround(v * kCurveSteps))];
     }
 
-    // ---------- 面积平均缩小 ----------
-    // 源的一行一行喂进来（每行 源宽 × channels 个 float），目的的行按次序交给 emit(y, row)。
-    // 目的的 (i, j) 盖着源的 [i × 源宽 ÷ 目的宽, (i + 1) × 源宽 ÷ 目的宽) × …；只缩不放
+    // ---- Reduction by area averaging ----
+    //
+    // Takes the source row by row (source width × channels floats) and passes the rows of the
+    // target to emit(y, row) in order. Target pixel (i, j) covers [i × source width ÷ target width,
+    // (i + 1) × source width ÷ target width) of the source, and rows likewise. Only reduces.
     class Shrink
     {
       public:
@@ -190,7 +198,7 @@ namespace
         int y_ = 0, at_ = 0;
     };
 
-    // 长边不超过 edge 的尺寸
+    // Size with a long edge of at most edge.
     void fit(int w, int h, int edge, int &out_w, int &out_h)
     {
         const int longer = std::max(w, h);
@@ -205,17 +213,18 @@ namespace
         out_h = std::max(1, static_cast<int>(std::lround(h * f)));
     }
 
-    // ---------- 解码 ----------
-    // 减完黑、还没乘白平衡的原始数据上量的东西
+    // ---- Decode ----
+    //
+    // Measurements on raw data after black subtraction and before white balance.
     struct Measured
     {
         bool done = false, failed = false;
         int width = 0, height = 0;
-        // 满量程、数据里最大的值（都是减黑之后的）
+        // Full scale and largest value in the data, both after black subtraction.
         unsigned maximum = 0, data_maximum = 0;
-        // 每个通道的直方图（3 × 65536）
+        // Histogram per channel (3 × 65536).
         std::vector<uint32_t> histogram;
-        // 每一格、每个通道的最大值
+        // Largest value per cell and channel.
         std::vector<uint16_t> cell_max;
     };
 
@@ -258,7 +267,7 @@ namespace
                         uint16_t *cell = cells + static_cast<size_t>(x / merge::kCell) * 3;
                         if (mosaic)
                         {
-                            // 第二个绿在第 4 个通道里
+                            // The second green is in channel 4.
                             const int at = COLOR(y, x) & 3;
                             const size_t c = at == 3 ? 1 : static_cast<size_t>(at);
                             const uint16_t v = row[x][at];
@@ -284,8 +293,12 @@ namespace
             }
         }
 
-        // 马赛克里削顶的样本抬到上下左右四个的中位数（都乘过白平衡；也削顶的算作最亮的白），全削顶的地方就是白的。
-        // 留给解马赛克的话，绿先削顶，亮处和暗的细节挨在一起时插出来的颜色会偏品红；一律抬到最亮，灯的边上会有一圈青
+        // Raises clipped mosaic samples to the median of their four direct neighbors after white
+        // balance, where clipped neighbors count as the brightest white. Areas that are clipped
+        // completely become white.
+        //
+        // Left to the demosaic, clipped green next to dark detail would give a magenta tint.
+        // Raising everything to the maximum would give a cyan ring around lamps.
         void lift_clipped()
         {
             const Measured &m = measured;
@@ -299,12 +312,12 @@ namespace
                                                 static_cast<int>(m.maximum));
                 line[c] = (pile > 0 ? pile : m.maximum) * 65535.0 / m.maximum * imgdata.color.pre_mul[c];
                 white = std::max(white, line[c]);
-                line[c] -= 1; // 乘白平衡时取整会少一点
+                line[c] -= 1; // rounding in the white balance can lose a little
             }
             const auto own = [&](int y, int x) -> ushort & {
                 return imgdata.image[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)][COLOR(y, x)];
             };
-            // 抬过的仍然在线上：就地改，不会接着往外传
+            // Raised samples stay above the line, so working in place does not spread them.
             const auto seen = [&](int y, int x) -> double {
                 const ushort v = own(y, x);
                 return v < line[COLOR(y, x)] ? v : white;
@@ -355,7 +368,7 @@ namespace
         }
     }
 
-    // 马赛克排列的指纹
+    // Fingerprint of the mosaic pattern.
     uint32_t pattern_of(const LibRaw &raw)
     {
         const auto &id = raw.imgdata.idata;
@@ -384,7 +397,8 @@ namespace
         set_message(info->lens, d.lens.Lens[0] ? d.lens.Lens : d.lens.makernotes.Lens);
     }
 
-    // 打开、看是哪一种。不收的写进 info，回 false
+    // Opens the file and determines its kind. Returns false when it is not supported, with the
+    // reason in info.
     bool open_and_check(e4pix::internal::Raw &raw, const char *path, RawStream &stream, E4pixMergeInfo *info)
     {
         E4pixDecodeResult opened;
@@ -445,27 +459,30 @@ struct E4pixMergeFrame
     E4pixMergeInfo info;
     int width = 0, height = 0;
     int kind = 0;
-    // 马赛克的排列比 2 × 2 大
+    // Whether the mosaic pattern is larger than 2 × 2.
     bool large_pattern = false;
-    // 临时文件里的值 × scale = 线性值
+    // Value in the temporary file × scale = linear value.
     float scale[3] = {1, 1, 1};
-    // 白平衡系数，最大的 = 1
+    // White balance multipliers, the largest is 1.
     float wb[3] = {1, 1, 1};
     double rgb_cam[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    // 满量程、数据里最大的值、文件给的各通道饱和线：原始数据的数，减黑之后
+    // Full scale, largest value in the data and saturation level per channel from the file, in raw
+    // units after black subtraction.
     double maximum = 1, data_maximum = 0;
     double file_line[3] = {1, 1, 1};
-    // 解码器自己定死了满量程：不照数据收紧
+    // The decoder has fixed the full scale: do not tighten it to the data.
     bool fixed_maximum = false;
-    // 马赛克的每个像素拍到的是哪个通道，kPattern × kPattern 是一个周期；空着 = 每个像素三个通道都是拍到的
+    // Channel recorded by each pixel of the mosaic, for one period of kPattern × kPattern. Empty
+    // when every pixel has all three channels.
     std::vector<uint8_t> pattern;
-    // 拍摄信息算的曝光（快门 × ISO ÷ 光圈²）；没有快门是 0
+    // Exposure from the capture data (shutter × ISO ÷ aperture²), 0 without a shutter speed.
     double shot_exposure = 0;
-    // 小图上绿通道的平均（线性值）
+    // Average of green in the small image (linear value).
     double mean = 0;
     std::vector<uint32_t> histogram;
     std::vector<uint16_t> cell_max, thumb;
-    // 对齐用的灰度：白平衡之后的线性亮度 × 65535，中性色的满量程 = 65535
+    // Gray images for the alignment: linear luminance after white balance × 65535, where neutral
+    // full scale is 65535.
     std::vector<uint16_t> gray[kGrayLevels];
     int gray_w[kGrayLevels] = {0, 0}, gray_h[kGrayLevels] = {0, 0};
     std::string temp_path;
@@ -475,7 +492,8 @@ struct E4pixMergeFrame
 
 namespace
 {
-    // 解完之后把 LibRaw 的图过一遍：写临时文件、做 1/4 的小图和灰度小图
+    // Goes through the decoded image of LibRaw: writes the temporary file and makes the small image
+    // at 1/4 size and the gray images.
     int32_t store(MergeRaw &raw, E4pixMergeFrame &f, const E4pixCancel *cancel, E4pixMergeProgress *progress)
     {
         const int w = f.width, h = f.height;
@@ -492,7 +510,7 @@ namespace
             fit(w, h, kGrayEdge[level], f.gray_w[level], f.gray_h[level]);
             f.gray[level].assign(static_cast<size_t>(f.gray_w[level]) * static_cast<size_t>(f.gray_h[level]), 0);
         }
-        // 灰度：白平衡（最小的系数 = 1）之后的 (R + 2G + B) / 4
+        // Gray is (R + 2G + B) / 4 after white balance (smallest multiplier = 1).
         const float to_gray = 0.25f / std::min(f.wb[0], std::min(f.wb[1], f.wb[2]));
         const auto put = [](std::vector<uint16_t> &dst, int width, int y, const float *row) {
             uint16_t *d = dst.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
@@ -562,7 +580,8 @@ namespace
     {
         E4pixMergeInfo *info = &f.info;
         RawStream stream;
-        // 解码器对象有几百 KB，放在堆上：调用它的线程，栈可能比它还小
+        // The decoder object takes several hundred KB, more than the stack of a calling thread may
+        // have, so it goes on the heap.
         const std::unique_ptr<MergeRaw> holder(new MergeRaw);
         MergeRaw &raw = *holder;
         CancelScope scope(cancel, raw);
@@ -586,7 +605,8 @@ namespace
             for (float &m : p.user_mul)
                 m = 1;
 
-        // 文件给的饱和线带着黑电平；黑电平 = 打开时的 maximum − 减黑之后的 maximum
+        // The saturation level in the file includes the black level, which is the maximum after
+        // opening − the maximum after black subtraction.
         const double open_maximum = raw.imgdata.color.maximum;
         double file_line[3];
         for (int c = 0; c < 3; c++)
@@ -607,7 +627,8 @@ namespace
         Measured &m = raw.measured;
         if (m.failed)
             return fail(info, kOutOfMemory, "Out of memory");
-        // 白电平不高于黑电平的坏文件：减出来是 0，或者绕到很大
+        // Corrupt file whose white level is not above the black level: the difference is 0 or wraps
+        // to a large number.
         if (!m.done || !raw.imgdata.image || m.maximum == 0 || m.maximum > 65535 ||
             m.width != raw.imgdata.sizes.iwidth || m.height != raw.imgdata.sizes.iheight)
             return fail(info, LIBRAW_UNSPECIFIED_ERROR, "Unexpected decoder state");
@@ -622,7 +643,7 @@ namespace
             for (int y = 0; y < kPattern; y++)
                 for (int x = 0; x < kPattern; x++)
                 {
-                    // 第二个绿算绿
+                    // The second green counts as green.
                     const int at = raw.COLOR(y, x) & 3;
                     f.pattern[static_cast<size_t>(y * kPattern + x)] = static_cast<uint8_t>(at == 3 ? 1 : at);
                 }
@@ -662,7 +683,7 @@ namespace
         return 0;
     }
 
-    // ---------- 参考张、曝光比、饱和线 ----------
+    // ---- Reference, exposure ratios, saturation level ----
     struct Plan
     {
         int reference = 0;
@@ -698,7 +719,8 @@ namespace
                 return fail(out, E4PIX_ERR_MERGE_MISMATCH, "The photos differ in camera, size or sensor layout");
         }
 
-        // 按曝光排：都有快门时照拍摄信息，不然照小图的平均亮度
+        // Sort by exposure from the capture data when every frame has a shutter speed, otherwise by
+        // average brightness of the small image.
         bool shot = true;
         for (int i = 0; i < count; i++)
             shot = shot && frames[i]->shot_exposure > 0;
@@ -710,7 +732,8 @@ namespace
         const int middle = (count - 1) / 2;
         plan.reference = order[middle];
 
-        // 饱和线：文件给的，和最长的那张上量到的堆积，取小的
+        // Saturation level: the lower one of the level in the file and the pile-up measured on the
+        // longest frame.
         const E4pixMergeFrame &longest = *frames[order[count - 1]];
         double pile[3];
         for (int c = 0; c < 3; c++)
@@ -738,7 +761,8 @@ namespace
             }
         }
 
-        // 相邻的两张用像素量，再连乘；量不出来的那一对用拍摄信息（没有就用平均亮度）
+        // Measure neighboring frames from their pixels and multiply. A pair that cannot be measured
+        // uses the capture data, or else the average brightness.
         double step[merge::kMaxFrames] = {};
         plan.measured[order[0]] = 1;
         for (int k = 0; k + 1 < count; k++)
@@ -763,7 +787,7 @@ namespace
         return 0;
     }
 
-    // ---------- 写进文件的东西 ----------
+    // ---- Values written to the file ----
     bool invert(const double *m, double *out)
     {
         const double a = m[4] * m[8] - m[5] * m[7], b = m[5] * m[6] - m[3] * m[8], c = m[3] * m[7] - m[4] * m[6];
@@ -782,7 +806,8 @@ namespace
         return true;
     }
 
-    // ColorMatrix1（XYZ → 相机）= (相机 → sRGB)⁻¹ × (sRGB → XYZ)⁻¹：解码库照它算回来的正是参考张的 rgb_cam
+    // ColorMatrix1 (XYZ → camera) = (camera → sRGB)⁻¹ × (sRGB → XYZ)⁻¹, from which LibRaw computes
+    // exactly the rgb_cam of the reference again.
     void color_matrix(const double *rgb_cam, double *out)
     {
         static const double kXyz[9] = {0.4124564, 0.3575761, 0.1804375, 0.2126729, 0.7151522,
@@ -797,7 +822,8 @@ namespace
                 out[i * 3 + j] = cam[i * 3] * rgb[j] + cam[i * 3 + 1] * rgb[3 + j] + cam[i * 3 + 2] * rgb[6 + j];
     }
 
-    // 平时那条路把满量程收紧到数据里最大的值（只在它落在满量程的 0.75–1 倍之间时）：画面亮了这么多倍
+    // A normal decode lowers the full scale to the largest value in the data when that is 0.75–1 of
+    // it. Returns by how much this brightens the picture.
     double tighten(const E4pixMergeFrame &f)
     {
         if (f.fixed_maximum || !(f.data_maximum > 0.75 * f.maximum) || !(f.data_maximum < f.maximum))
@@ -805,9 +831,12 @@ namespace
         return f.maximum / f.data_maximum;
     }
 
-    // 参考张第一眼的样子：线性值 × gain × 白平衡（最小的系数 = 1）削到 1，缩小，转到 sRGB。
-    // 削顶在缩小之前、也在插值之前：马赛克的每个像素只拿拍到的那个通道。反过来做的话，削顶的亮处和暗的细节
-    // 挨在一起时红、蓝被削而绿没有，会偏品红
+    // Look of the reference at first view: linear value × gain × white balance (smallest multiplier
+    // = 1), clipped to 1, reduced and converted to sRGB.
+    //
+    // Clips before reducing and before interpolating: a mosaic pixel gives only the channel it
+    // recorded. In the other order, highlights next to dark detail would turn magenta, with red and
+    // blue clipped but green not.
     int32_t preview(const E4pixMergeFrame &f, double gain, const E4pixCancel *cancel, std::vector<uint8_t> &out,
                     int &out_w, int &out_h)
     {
@@ -816,7 +845,8 @@ namespace
         const int cw = merge::cells(w), ch = merge::cells(h);
         fit(cw, ch, kPreviewEdge, out_w, out_h);
         out.assign(static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 3, 0);
-        // 临时文件里的值已经乘过白平衡：三个通道乘的数一样，削顶的线也一样
+        // Values in the temporary file already include white balance, so all channels have the same
+        // factor and clipping level.
         const float least = std::min(f.wb[0], std::min(f.wb[1], f.wb[2]));
         const double mul = gain / (65535.0 * least);
         const uint32_t top = static_cast<uint32_t>(std::min(65535.0, std::floor(1 / mul)));
@@ -825,9 +855,10 @@ namespace
             cam[i] = static_cast<float>(f.rgb_cam[i]);
         const uint8_t *pattern = f.pattern.empty() ? nullptr : f.pattern.data();
 
-        // 每一格里每个通道拍到的值（削过顶）的和、个数
+        // Sum (after clipping) and count of the recorded values per cell and channel.
         std::vector<uint32_t> sums(static_cast<size_t>(cw) * 3), counts(static_cast<size_t>(cw) * 3);
-        // 交给缩小的一行：每格三个通道的和（已经是 0–1 的线性值 × 个数）、三个个数
+        // Row for the reduction, per cell: sums of the three channels (linear 0–1 × count) and the
+        // three counts.
         std::vector<float> row(static_cast<size_t>(cw) * 6);
         Shrink shrink(cw, ch, out_w, out_h, 6);
         const auto emit = [&](int y, const float *line) {
@@ -835,7 +866,7 @@ namespace
             for (size_t x = 0; x < static_cast<size_t>(out_w); x++)
             {
                 const float *p = line + x * 6;
-                // 图边上不满的格里可能有通道一个都没拍到：拿别的通道的平均顶上
+                // An incomplete cell at the edge may lack a channel: use the average of the others.
                 float v[3], known = 0;
                 int n = 0;
                 for (size_t c = 0; c < 3; c++)
@@ -940,7 +971,7 @@ namespace
             return fail(result, E4PIX_ERR_MERGE_ARGUMENT, "Bad argument");
         const E4pixMergeFrame &ref = *frames[plan.reference];
 
-        // 存之前除以 2ⁿ：最短的那张的满量程落在 1 以内
+        // Divide by 2ⁿ before storing, so that the full scale of the shortest frame is within 1.
         double least = 1;
         for (int i = 0; i < count; i++)
             least = std::min(least, plan.exposure[i]);

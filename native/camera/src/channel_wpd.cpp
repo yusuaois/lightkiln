@@ -1,4 +1,5 @@
-/* Windows 自带的相机通道（WPD，系统的 MTP 驱动）。不装驱动，不要管理员。 */
+/* Camera channel of Windows (WPD with the MTP driver of the system). Needs neither another driver
+ * nor administrator rights. */
 #include "wpd.h"
 
 #include <wrl/client.h>
@@ -17,7 +18,7 @@
 
 using Microsoft::WRL::ComPtr;
 
-/* 事件：系统在自己的线程上报，只放进队列 */
+/* Events: the system reports them on its own thread, which only puts them into the queue. */
 
 static const size_t max_events = 1024;
 static const uint16_t ptp_object_added = 0x4002;
@@ -25,8 +26,8 @@ static const uint16_t ptp_object_added = 0x4002;
 static SRWLOCK lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
 static std::deque<channel_message> events;
-static bool lost, news;     /* news：上一次 channel_wait 之后有过动静 */
-static bool taken, dropped; /* taken：上一次丢了之后有人拿过事件；dropped：放不下，丢过 */
+static bool lost, news;     /* news: something happened since the last channel_wait. */
+static bool taken, dropped; /* taken: an event was taken since the last drop. dropped: the queue was full. */
 
 static void
 change (void (*what) (const channel_message *), const channel_message *message = nullptr)
@@ -41,7 +42,7 @@ change (void (*what) (const channel_message *), const channel_message *message =
 static void
 push (const channel_message *message)
 {
-	/* 不断去问的牌子不看这个队列，丢了不算 */
+	/* Does not count for brands that are polled, which never read this queue. */
 	if (events.size () == max_events) {
 		events.pop_front ();
 		dropped |= taken;
@@ -79,7 +80,7 @@ class Callback : public IPortableDeviceEventCallback {
 		*object = this;
 		return S_OK;
 	}
-	/* 只有静态的一个 */
+	/* a single static object */
 	ULONG STDMETHODCALLTYPE AddRef () override { return 2; }
 	ULONG STDMETHODCALLTYPE Release () override { return 1; }
 
@@ -92,12 +93,13 @@ class Callback : public IPortableDeviceEventCallback {
 		vendor = id;
 		vendor.Data1 = 0;
 		if (vendor == event_vendor) {
-			/* 事件码在高 16 位 */
+			/* The event code is in the upper 16 bits. */
 			message.code = id.Data1 >> 16;
 			read_params (values, event_params, message);
 			change (push, &message);
 		} else if (id == event_object_added) {
-			/* 标准的「新增了文件」系统自己收走，改成了这个；名字是 o 加十六进制的句柄 */
+			/* The system consumes the standard "object added" event and sends this one instead. The name is an o
+ * followed by the handle in hex. */
 			LPWSTR object = nullptr;
 			if (SUCCEEDED (values->GetStringValue (object_id, &object)) && object && object[0] == L'o') {
 				message = { ptp_object_added, 1, { wcstoul (object + 1, nullptr, 16) } };
@@ -152,7 +154,7 @@ channel_wait (int milliseconds)
 void channel_wake (void) { change ([] (const channel_message *) {}); }
 int channel_lost (void) { return lost; }
 
-/* 列相机 */
+/* ---- List of cameras ---- */
 
 static ComPtr<IPortableDeviceManager> manager;
 
@@ -204,7 +206,7 @@ list_devices (std::vector<Device> &devices)
 			device.camera.name[0] = 0;
 		devices.push_back (device);
 	}
-	/* 同一个型号接了几台时，次序不随系统报的次序变 */
+	/* Keeps the order of several cameras of a model independent of the order of the system. */
 	std::sort (devices.begin (), devices.end (), [] (const Device &a, const Device &b) { return a.id < b.id; });
 	for (auto &device : devices) {
 		int before = 0;
@@ -234,7 +236,7 @@ channel_list (struct channel_camera *cameras, int max)
 	return devices.size ();
 }
 
-/* 开、关 */
+/* ---- Open and close ---- */
 
 static ComPtr<IPortableDevice> device;
 static std::string device_port;
@@ -290,7 +292,7 @@ channel_open (const char *port)
 	return hr == HRESULT_FROM_WIN32 (ERROR_SHARING_VIOLATION) || hr == E_ACCESSDENIED ? GP_ERROR_IO_USB_CLAIM : GP_ERROR_IO_INIT;
 }
 
-/* 收发 */
+/* ---- Commands ---- */
 
 static ComPtr<IPortableDeviceValues>
 new_request (DWORD id)
@@ -306,7 +308,7 @@ new_request (DWORD id)
 static HRESULT
 send (const ComPtr<IPortableDeviceValues> &request, ComPtr<IPortableDeviceValues> &answer)
 {
-	/* 系统自己也会和相机说话，那时回「正忙」 */
+	/* The system talks to the camera too and then answers "busy". */
 	for (int tries = 0;; tries++) {
 		HRESULT hr = device->SendCommand (0, request.Get (), answer.ReleaseAndGetAddressOf ()), inner = S_OK;
 		if (SUCCEEDED (hr) && SUCCEEDED (answer->GetErrorValue (command_result, &inner)) && FAILED (inner))
@@ -396,7 +398,7 @@ run (const struct channel_message *command, enum channel_direction direction, co
 				block = 1 << 18;
 			hr = read_data (context, total, block, sink, sink_context);
 		}
-		/* 中间出了错也要说一声结束，不然后面的命令都发不出去 */
+		/* End the transfer also after an error, or no later command can be sent. */
 		request = new_request (MTP_END_TRANSFER);
 		request->SetStringValue (transfer_context, context);
 		CoTaskMemFree (context);
@@ -437,7 +439,7 @@ channel_run (const struct channel_message *command, enum channel_direction direc
 	if (SUCCEEDED (hr))
 		return GP_OK;
 	GP_LOG_E ("%04x: %08lx", command->code, hr);
-	/* 拔线时命令先出错，系统过一会儿才说相机不在了 */
+	/* After unplugging, commands fail first. The system reports the loss a little later. */
 	for (int i = 0; i < 10 && !lost; i++) {
 		if (!is_connected ())
 			change ([] (const channel_message *) { lost = true; });

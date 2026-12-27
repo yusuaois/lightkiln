@@ -8,7 +8,8 @@
 
 namespace e4pix
 {
-    // count 个线程（调用的这一个算在内）各跑一遍 work(第几个线程)，都跑完才回来。开不出来的就少几个
+    // Runs work(thread index) on count threads including the calling one, and returns when all are
+    // done. Uses fewer when threads cannot be started.
     template <class Work>
     void run_threads(size_t count, const Work &work)
     {

@@ -6,9 +6,10 @@
 
 namespace
 {
-    // sRGB 编码函数的直线段到这里为止
+    // End of the linear segment of the sRGB encoding function.
     constexpr float kLinearEnd = 0.0031308f;
-    // 幂函数那一段查表：每一档 256 格，格内按直线插
+    // The power segment uses a table with 256 cells per stop and linear interpolation inside a
+    // cell.
     constexpr int kFirstExponent = -9;
     constexpr int kLastExponent = 4;
     constexpr int kStepBits = 8;
@@ -38,7 +39,7 @@ namespace
 
         uint16_t of(float linear) const
         {
-            // 负数、NaN 走第一句
+            // Negative values and NaN return here.
             if (!(linear > 0))
                 return 0;
             if (linear >= e4pix::wide::kTop)
@@ -75,7 +76,8 @@ namespace e4pix
                 return Status::bad_argument;
             const Table &curve = table();
             const ptrdiff_t out_w = look.flip & 4 ? look.height : look.width;
-            // 主图上向右、向下一个像素，在 out 里各走多少字节；first 是可见区左上角那个像素
+            // Bytes in out for one pixel to the right and one down in the main image. first is the
+            // upper left pixel of the visible area.
             const ptrdiff_t along = 8 * (look.flip & 4 ? out_w : 1) * (look.flip & 1 ? -1 : 1);
             const ptrdiff_t down = 8 * (look.flip & 4 ? 1 : out_w) * (look.flip & 2 ? -1 : 1);
             uint8_t *const first =

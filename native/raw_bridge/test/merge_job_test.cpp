@@ -1,10 +1,16 @@
-// 从 RAW 到宽范围 DNG 走一遍：自己写马赛克（2 × 2、6 × 6）、单通道、三通道线性的整数 DNG 当输入（真值知道），
-// 过解码库、合成、写文件，再读回来对真值、对参考张平时解出来的样子。
-// 用法：merge_job_test            跑全部检查
-//       merge_job_test time <宽> <高> <张数> [线程数]   造一组大的，量每一步的时间
-//       merge_job_test write <文件夹>                  往文件夹里写一组三张、互相挪了几个像素的（给 Dart 那边
-//                                                      从头到尾的测试用）
-//       merge_job_test verify <合成出来的文件>         那一组合出来的结果对不对得上真值
+// Complete run from RAW files to a wide-range DNG. The input is written here, so the true values
+// are known: integer DNGs with a mosaic (2 × 2, 6 × 6), one channel, or three linear channels. They
+// go through LibRaw, the merge and the writer. The file is then read back and compared with the
+// true values and with a normal decode of the reference.
+//
+//   merge_job_test             run all checks
+//   merge_job_test time <width> <height> <frames> [threads]
+//                              make a large set and time every step
+//   merge_job_test write <folder>
+//                              write three frames shifted by a few pixels, for the end-to-end
+//                              test in Dart
+//   merge_job_test verify <merged file>
+//                              compare the merge of those three with the true values
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -45,9 +51,9 @@ namespace
 
     constexpr double kPi = 3.14159265358979323846;
     constexpr int kBlack = 512, kWhite = 16383;
-    // 相机看中性灰时三个通道的比
+    // Ratio of the three channels when the camera sees neutral gray.
     const double kNeutral[3] = {0.48, 1.0, 0.66};
-    // XYZ → 相机
+    // XYZ → camera.
     const double kCamera[9] = {0.6347, -0.0479, -0.0972, -0.8297, 1.5954, 0.2480, -0.1968, 0.2131, 0.7649};
     const int kSixBySix[6][6] = {{1, 2, 1, 1, 0, 1}, {0, 1, 0, 2, 1, 2}, {1, 2, 1, 1, 0, 1},
                                  {1, 0, 1, 1, 2, 1}, {2, 1, 2, 0, 1, 0}, {1, 0, 1, 1, 2, 1}};
@@ -58,7 +64,7 @@ namespace
         six,
         mono,
         linear,
-        // 下面几种是该被挡住的
+        // The following kinds must be refused.
         four,
         tall,
         scanner
@@ -74,14 +80,15 @@ namespace
         return std::string(dir ? dir : "/tmp") + "/e4pix-merge-" + name;
     }
 
-    // 不打开文件：解好的一张的临时文件、正在写的结果，在 Windows 上别人打不开
+    // Checks without opening the file: on Windows nobody else can open the temporary file of a
+    // decoded frame or a result being written.
     bool exists(const std::string &path)
     {
         std::error_code ignored;
         return std::filesystem::exists(std::filesystem::u8path(path), ignored);
     }
 
-    // ---------- 写 TIFF ----------
+    // ---- Writing TIFF ----
     struct Entry
     {
         uint16_t tag, type;
@@ -125,7 +132,7 @@ namespace
             d.push_back(0);
             bytes(tag, 2, static_cast<uint32_t>(d.size()), d);
         }
-        // 分数：分母 100 万
+        // Fractions with a denominator of 1 million.
         void real(uint16_t tag, const double *v, int n, bool is_signed)
         {
             std::vector<uint8_t> d;
@@ -195,26 +202,28 @@ namespace
         std::vector<Entry> entries_;
     };
 
-    // ---------- 场景 ----------
+    // ---- Scene ----
     struct Scene
     {
         int width = 0, height = 0;
-        // 太阳那一块最亮到参考张满量程的几倍（0 = 没有太阳）
+        // Peak of the sun as a multiple of the full scale of the reference (0 = no sun).
         double sun = 0;
-        // 最亮的平常的地方（白平衡之后）到满量程的多少
+        // Brightest normal area after white balance, as a share of the full scale.
         double level = 0.5;
         bool gray = false;
-        // 用不重复的纹理
+        // Use a texture that does not repeat.
         bool spots = false;
-        // 画面整体挪了多少
+        // Shift of the whole picture.
         double dx = 0, dy = 0;
-        // 一条竖带里是亮到满量程这么多倍的底，上面每 16 个像素有 8 个像素宽的暗竖线（亮天空前面的树枝）；0 = 没有。
-        // 线的边落在缩小时的一格中间
+        // A vertical band with a background this many times the full scale, and dark vertical lines
+        // on it (8 of every 16 pixels), like branches in front of a bright sky. 0 = none. The edges
+        // of the lines fall into the middle of a cell of the reduction.
         double fence = 0;
-        // 一盏亮到满量程这么多倍的圆灯，边上几个像素里暗下来；0 = 没有
+        // A round lamp this many times the full scale, which gets dark within a few pixels at its
+        // edge. 0 = none.
         double lamp = 0;
 
-        // 白平衡之后的线性值，参考张的满量程 = 1
+        // Linear value after white balance, where the full scale of the reference is 1.
         double balanced(int c, double px, double py) const
         {
             const double x = px + dx, y = py + dy;
@@ -235,7 +244,8 @@ namespace
             return s;
         }
         bool in_fence(double x) const { return fence > 0 && x > 0.15 * width && x < 0.45 * width; }
-        // 不重复的纹理：一格一个位置、大小、深浅都不一样的圆斑（对齐要靠它；周期性的纹理会配到隔一个周期的地方去）
+        // Texture that does not repeat: a round spot per cell with varying position, size and
+        // brightness. The alignment needs it, since a periodic texture would match one period away.
         static double spotted(double x, double y)
         {
             constexpr double kGrid = 48;
@@ -259,7 +269,7 @@ namespace
             return s;
         }
 
-        // 相机里的线性值
+        // Linear value in the camera.
         double camera(int c, double x, double y) const
         {
             return balanced(gray ? 0 : c, x, y) * (gray ? 1.0 : kNeutral[c]);
@@ -269,16 +279,16 @@ namespace
     struct Shot
     {
         Kind kind = Kind::bayer;
-        // 真的曝光（参考张 = 1）和写进拍摄信息的快门
+        // Real exposure (reference = 1), and the shutter speed written to the capture data.
         double exposure = 1, shutter = 0.01;
         int orientation = 1;
-        // 传感器在满量程的多少处削顶
+        // Share of the full scale where the sensor clips.
         double clip = 1;
-        // 写进文件的白电平
+        // White level written to the file.
         int white = kWhite;
-        // 写进文件的宽和高（0 = 和数据一样）
+        // Width and height written to the file (0 = same as the data).
         int claimed = 0;
-        // 数据用无损 JPEG 压着（只有一个通道的）
+        // Compresses the data as lossless JPEG, for a single channel only.
         bool packed = false;
         std::string model = "Synthetic";
     };
@@ -292,7 +302,9 @@ namespace
         return (y & 1) ? ((x & 1) ? 2 : 1) : ((x & 1) ? 1 : 0);
     }
 
-    // 一个分量的无损 JPEG：预测值是左边的样本，每行头一个是上面的，第一个是 32768；差的位数一律用 5 位的码
+    // Encodes a lossless JPEG with one component. The predictor is the sample to the left, for the
+    // first of a row the one above, and for the very first 32768. All difference lengths use 5-bit
+    // codes.
     std::vector<uint8_t> lossless_jpeg(const std::vector<uint8_t> &pixels, int w, int h)
     {
         std::vector<uint8_t> out = {0xff, 0xd8, 0xff, 0xc3, 0, 11, 16};
@@ -368,7 +380,8 @@ namespace
             main.u16(0x0102, {16});
         main.u16(0x0103, {shot.packed ? 7 : 1});
         main.u16(0x0106, {shot.kind == Kind::scanner ? 2 : plain ? 34892 : 32803});
-        // 解码库只在胶片扫描仪存的 TIFF 上给出「三通道、没有马赛克、不是 DNG」，靠这两个名字认
+        // LibRaw reports "three channels, no mosaic, not a DNG" only for TIFF files of film
+        // scanners, which it recognizes by these two names.
         main.text(0x010f, shot.kind == Kind::scanner ? "Nikon" : "E4pix");
         main.text(0x0110, shot.model);
         main.u32(0x0111, 0);
@@ -448,7 +461,7 @@ namespace
         return f.open(path.c_str(), e4pix::File::Mode::create) && f.write_at(0, out.data(), out.size());
     }
 
-    // ---------- 读回来 ----------
+    // ---- Read back ----
     struct Wide
     {
         int width = 0, height = 0;
@@ -481,7 +494,7 @@ namespace
                }) == wide::Status::ok;
     }
 
-    // 解码库从文件头里认出来的颜色和拍摄信息
+    // Color and capture data that LibRaw reads from the header.
     struct Tags
     {
         bool ok = false;
@@ -497,7 +510,7 @@ namespace
     Tags read_tags(const std::string &path)
     {
         Tags t;
-        // LibRaw 很大：不放在栈上（库里解码时栈上已经有一个）
+        // LibRaw is large, so keep it off the stack: a decode in the library already has one there.
         const std::unique_ptr<LibRaw> holder(new LibRaw);
         LibRaw &raw = *holder;
         if (raw.open_file(path.c_str()) != LIBRAW_SUCCESS)
@@ -541,8 +554,8 @@ namespace
         return table.data();
     }
 
-    // 宽范围文件照平时的算法转成 8 位：× 2^BaselineExposure、乘白平衡（最小的系数 = 1）、削到满量程、
-    // 相机 → sRGB、查表。没有转过
+    // Wide-range file → 8 bits by the usual algorithm: × 2^BaselineExposure, white balance
+    // (smallest multiplier = 1), clip to full scale, camera → sRGB, table. Without rotation.
     std::vector<uint8_t> first_look(const Wide &image, const Tags &tags)
     {
         std::vector<uint8_t> out(image.rgb.size());
@@ -564,7 +577,7 @@ namespace
         return out;
     }
 
-    // 转过的图上的 (行, 列) 在没转过的图上是哪个像素
+    // Pixel of the unrotated image for (row, col) of the rotated one.
     void unrotate(int flip, int w, int h, int row, int col, int &x, int &y)
     {
         if (flip & 4)
@@ -577,7 +590,7 @@ namespace
         y = row;
     }
 
-    // ---------- 一组照片走一遍 ----------
+    // ---- Process a set of photos ----
     struct Group
     {
         std::vector<std::string> inputs, temps;
@@ -602,7 +615,7 @@ namespace
         }
     };
 
-    // 写文件、解码。回解出来几张
+    // Writes the files and decodes them. Returns how many were decoded.
     int prepare(Group &g, const std::string &name, const Scene &scene, const std::vector<Shot> &shots)
     {
         g.output = temp_path(name + "-out.dng");
@@ -655,8 +668,9 @@ namespace
         size_t count = 0;
     };
 
-    // 读回来的值（乘回 2ⁿ）和真值的相对差；离边 margin 个像素以内的不算。
-    // full：解码库当成满量程的数 ÷ 造数据时用的满量程
+    // Relative error of the values read back (multiplied by 2ⁿ again) against the true ones.
+    // Ignores pixels within margin of the edge. full: full scale used by LibRaw ÷ full scale used
+    // to make the data.
     Error against_truth(const Wide &image, const Scene &scene, int halvings, int margin, double full = 1)
     {
         Error e;
@@ -675,7 +689,8 @@ namespace
         return e;
     }
 
-    // 合成的文件第一眼的样子，和参考张平时解出来的 8 位图比。只比参考张没有削顶的地方（离削顶 12 个像素以外）
+    // Compares the first view of the merged file with the usual 8-bit decode of the reference. Only
+    // where the reference is not clipped (at least 12 pixels away from clipping).
     Error against_reference(const Group &g, const Scene &scene, const Shot &reference, const Wide &image,
                             const Tags &tags)
     {
@@ -690,7 +705,7 @@ namespace
         const int flip = decoded->orientation;
         CHECK(decoded->width == ((flip & 4) ? h : w));
         CHECK(decoded->height == ((flip & 4) ? w : h));
-        // 削顶的格
+        // Clipped cells.
         const int cw = (w + 15) / 16, ch = (h + 15) / 16;
         std::vector<uint8_t> clipped(static_cast<size_t>(cw) * static_cast<size_t>(ch), 0);
         const double least = *std::min_element(kNeutral, kNeutral + 3);
@@ -771,8 +786,10 @@ namespace
         }
     }
 
-    // 合成结果里的预览和参考张平时解出来的图比：那张图在线性域里按面积缩到同样大小。尺寸不是 tw × th 时 count = 0。
-    // tint、lines：暗线那一带里的像素离灰色最远多少级、有多少个
+    // Compares the preview in the merged file with the usual decode of the reference, reduced to
+    // the same size by area averaging in linear light. count = 0 when the size is not tw × th. tint
+    // and lines: largest distance from gray in levels, and number of pixels, in the band with dark
+    // lines.
     Error preview_against_usual(const Group &g, const Scene &scene, int tw, int th, double *tint = nullptr,
                                 size_t *lines = nullptr)
     {
@@ -840,7 +857,8 @@ namespace
         return e;
     }
 
-    // 渲染用的宽图：和文件里的值照同一套算法算出来的一样（摆正之后）
+    // The wide image for rendering equals the values in the file after the same computation,
+    // upright.
     void check_wide_image(const Group &g, const Wide &image, const Tags &tags)
     {
         const auto free_result = [](E4pixDecodeResult *r) { e4pix_free_result(r); };
@@ -897,7 +915,7 @@ namespace
         CHECK(gone && gone->error_code != 0 && !gone->pixels);
     }
 
-    // ---------- 检查 ----------
+    // ---- Checks ----
     void test_layout()
     {
         SECTION("struct sizes");
@@ -915,7 +933,9 @@ namespace
         CHECK(sizeof(E4pixMergeResult) == 1944);
     }
 
-    // 四种输入：相机空间的值对得上真值；曝光比量得准；第一眼和参考张一样；颜色读回来一样；预览是参考张缩小
+    // Four kinds of input: camera values match the true ones, exposure ratios are exact, the first
+    // view and the colors read back equal those of the reference, and the preview is the reduced
+    // reference.
     void test_kinds()
     {
         for (Kind kind : {Kind::bayer, Kind::six, Kind::mono, Kind::linear})
@@ -926,7 +946,8 @@ namespace
             scene.height = 558;
             scene.sun = 3.0;
             scene.gray = kind == Kind::mono;
-            // 拍摄信息里的快门故意不准（差 6 %）：曝光比要以像素为准
+            // The shutter speed in the capture data is wrong by 6% on purpose: exposure ratios must
+            // come from the pixels.
             std::vector<Shot> shots = bracket(kind, {4.13, 1.0, 0.2437});
             shots[0].shutter = 0.04;
             shots[2].shutter = 0.0025;
@@ -953,8 +974,9 @@ namespace
             CHECK(g.plan.exposure[1] == 1);
             CHECK(g.plan.measured[0] == 1 && g.plan.measured[1] == 1 && g.plan.measured[2] == 1);
 
-            // 三通道的 DNG 每个通道各写一个黑电平，解码库不从满量程里减它（平时那条路也一样）：
-            // 满量程是 kWhite，数据到 kWhite − kBlack 为止，平时那条路会照数据把它收紧
+            // DNGs with three channels have a black level per channel, which LibRaw does not
+            // subtract from the full scale, also in a normal decode. The full scale is kWhite while
+            // the data ends at kWhite − kBlack, and a normal decode tightens it to the data.
             const double full = kind == Kind::linear ? static_cast<double>(kWhite) / (kWhite - kBlack) : 1.0;
             const double baseline = 3 + std::log2(full);
             CHECK(merge(g, 2, 3) == 0);
@@ -1033,7 +1055,7 @@ namespace
         }
     }
 
-    // 取出来的预览是转正了的；文件里存的没有转
+    // The extracted preview is upright, while the one stored in the file is not rotated.
     void check_upright_thumb(const Group &g, int flip)
     {
         const std::unique_ptr<LibRaw> raw(new LibRaw);
@@ -1060,7 +1082,8 @@ namespace
         e4pix_free_result(thumb);
     }
 
-    // 方向标记 0、3、5、6；参考张的数据没到满量程时平时那条路会把它拉亮，BaselineExposure 要跟上
+    // Orientation flags 0, 3, 5 and 6. When the data of the reference does not reach full scale, a
+    // normal decode brightens it, and BaselineExposure must follow.
     void test_orientation()
     {
         const int orientations[4] = {1, 3, 8, 6}, flips[4] = {0, 3, 5, 6};
@@ -1081,7 +1104,7 @@ namespace
             CHECK(merge(g, 0, 2) == 0);
             CHECK(g.result.reference == 0);
             CHECK(g.halvings == 2);
-            // 参考张最亮的地方在满量程的 0.75–1 倍之间
+            // The brightest part of the reference is at 0.75–1 of the full scale.
             CHECK_OP(g.result.baseline_exposure, >, 2.01);
             CHECK_OP(g.result.baseline_exposure, <, 2.4);
             Wide image;
@@ -1103,7 +1126,8 @@ namespace
         }
     }
 
-    // 传感器在标称的满量程以下就削顶：要从最长的那张上量出来，不然高光是错的
+    // The sensor clips below the nominal full scale: this must be measured on the longest frame, or
+    // highlights are wrong.
     void test_saturation()
     {
         SECTION("saturation line below the nominal white");
@@ -1132,7 +1156,7 @@ namespace
         CHECK_OP(truth.mean, <, 0.001);
     }
 
-    // 差得太远、没有两张都能用的像素：那一对用拍摄信息
+    // Too far apart, without pixels usable in both: this pair uses the capture data.
     void test_far_apart()
     {
         SECTION("exposures too far apart to measure");
@@ -1151,7 +1175,8 @@ namespace
         CHECK_OP(std::fabs(g.plan.exposure[1] / 30.0 - 1), <, 1e-5);
     }
 
-    // 长条的图：预览和对齐用的小图都要缩；解码库拿得到 IFD0 的预览
+    // Long narrow image: preview and alignment images must both be reduced, and LibRaw finds the
+    // preview in IFD0.
     void test_small_images()
     {
         SECTION("preview and alignment images");
@@ -1166,7 +1191,8 @@ namespace
             return;
         CHECK(merge(g, 2, 4) == 0);
 
-        // 灰度小图：按曝光拉平之后三张一样（没有削顶的地方），位置对得上真值
+        // Gray images: equal in all three frames after dividing by the exposure (where not
+        // clipped), and at the true positions.
         for (int level = 0; level < 2; level++)
         {
             int32_t gw = 0, gh = 0;
@@ -1191,7 +1217,7 @@ namespace
                     double lum = 0;
                     for (int c = 0; c < 3; c++)
                         lum += (c == 1 ? 0.5 : 0.25) * scene.balanced(c, fx, fy);
-                    // 最长的那张削顶的地方不比
+                    // Skip areas clipped in the longest frame.
                     if (lum * 4.0 > 0.6)
                         continue;
                     const size_t at = static_cast<size_t>(y) * static_cast<size_t>(gw) + static_cast<size_t>(x);
@@ -1209,7 +1235,8 @@ namespace
         }
         CHECK(e4pix_merge_gray_size(g.frames[0], 2, nullptr, nullptr) != 0);
 
-        // 预览：解码库从 IFD0 拿得到，尺寸对，内容是参考张第一眼的样子缩小
+        // LibRaw finds the preview in IFD0. It has the right size and shows the reduced first view
+        // of the reference.
         const Error e = preview_against_usual(g, scene, 1024, 81);
         std::printf("   preview against the usual decode: worst %.1f levels, mean %.2f levels\n", e.worst, e.mean);
         CHECK(e.count > 200000);
@@ -1217,7 +1244,8 @@ namespace
         CHECK_OP(e.worst, <, 5);
     }
 
-    // 削顶的亮处前面有细的暗线：预览里这些地方不偏色，和平时解出来的图缩小之后一样
+    // Thin dark lines in front of clipped highlights: no color shift in the preview, which matches
+    // the reduced normal decode.
     void test_preview_fine_detail()
     {
         SECTION("preview: dark lines against a blown sky");
@@ -1238,13 +1266,15 @@ namespace
                     e.worst, e.mean, lines, tint);
         CHECK(e.count > 90000);
         CHECK_OP(e.mean, <, 1.0);
-        // 线的边上，平时那条路的插值会把亮的和暗的混一点
+        // At the edges of the lines, the interpolation of a normal decode mixes bright and dark a
+        // little.
         CHECK_OP(e.worst, <, 40);
         CHECK(lines > 5000);
         CHECK_OP(tint, <=, 2);
     }
 
-    // 最短的那张也削顶的亮处前面有细的暗线：合出来的整片不偏色
+    // Thin dark lines in front of highlights that are clipped even in the shortest frame: no color
+    // shift anywhere in the merge.
     void test_blown_fine_detail()
     {
         SECTION("dark lines against a sky blown in every shot");
@@ -1270,7 +1300,7 @@ namespace
         CHECK_OP(std::fabs(sum[2] / sum[1] - 1), <, 0.01);
     }
 
-    // 最短的那张也削顶的灯：边上没有一圈彩色的点
+    // A lamp clipped even in the shortest frame: no ring of colored dots at its edge.
     void test_blown_lamp()
     {
         SECTION("the rim of a lamp blown in every shot");
@@ -1314,7 +1344,8 @@ namespace
     }
 #endif
 
-    // 在栈只有 kSmallStack 的线程上把 body 跑完。回线程起没起得来
+    // Runs body on a thread with a stack of only kSmallStack. Returns whether the thread could be
+    // started.
     bool on_small_stack(const std::function<void()> &body)
     {
         void *arg = const_cast<void *>(static_cast<const void *>(&body));
@@ -1341,7 +1372,8 @@ namespace
 #endif
     }
 
-    // 解码库的每个入口都要能在很小的栈上跑完：32 位安卓上调用它的线程只有这么大。栈不够时是整个进程崩掉
+    // Every function of the library must run on a very small stack: on 32-bit Android the calling
+    // threads have no more. A stack overflow would crash the whole process.
     void test_small_stack()
     {
         for (Kind kind : {Kind::bayer, Kind::six})
@@ -1362,7 +1394,7 @@ namespace
                 const char *path = g.inputs[0].c_str();
                 E4pixMergeInfo info;
                 opened += e4pix_merge_probe(path, &info) == 0 ? 1 : 0;
-                // 测试用的文件里没有缩略图：取缩略图只要回得来
+                // The test files have no thumbnail: extracting one only has to return.
                 e4pix_free_result(e4pix_extract_thumb(path));
                 for (E4pixDecodeResult *r :
                      {e4pix_read_metadata(path), e4pix_read_lens_metadata(path), e4pix_decode_preview_fast(path),
@@ -1379,7 +1411,8 @@ namespace
         }
     }
 
-    // 对齐的矩阵用得上：一张的画面整体挪了几个像素，给了矩阵之后结果还是对得上真值
+    // Alignment matrices take effect: with one frame shifted by a few pixels and its matrix given,
+    // the result still matches the true values.
     void test_matrices()
     {
         SECTION("alignment matrices");
@@ -1394,7 +1427,7 @@ namespace
         for (size_t i = 0; i < 3; i++)
         {
             const std::string path = temp_path("shift-" + std::to_string(i) + ".dng");
-            // 这一张的像素 (x, y) 看到的是场景的 (x + dx, y + dy)
+            // Pixel (x, y) of this frame shows (x + dx, y + dy) of the scene.
             Scene moved = scene;
             moved.dx = shift[i][0];
             moved.dy = shift[i][1];
@@ -1430,7 +1463,7 @@ namespace
         CHECK_OP(truth.mean, <, 0.001);
     }
 
-    // 不收的几种、放不到一起的几张
+    // Kinds that are refused, and files that cannot be merged together.
     void test_refusals()
     {
         SECTION("refused kinds");
@@ -1519,7 +1552,7 @@ namespace
             CHECK(e4pix_merge_probe(nullptr, nullptr) == E4PIX_ERR_MERGE_ARGUMENT);
         }
         {
-            // 种类不一样、尺寸不一样、机身不一样
+            // Another kind, another size, another camera.
             Scene other = scene;
             other.width = 606;
             Shot bayer, six, renamed;
@@ -1563,7 +1596,7 @@ namespace
         }
     }
 
-    // 取消、写不了：不留文件
+    // Cancelled or not writable: no file is left.
     void test_cancel()
     {
         SECTION("cancel and failures");
@@ -1598,13 +1631,13 @@ namespace
         CHECK(e4pix_merge_run(g.frames.data(), 2, nullptr, 2, 2, nullptr, nullptr, nullptr, &result) ==
               E4PIX_ERR_MERGE_ARGUMENT);
         CHECK(!exists(g.output));
-        // 一张也能走完
+        // A single frame works too.
         CHECK(e4pix_merge_run(g.frames.data(), 1, nullptr, 2, 2, g.output.c_str(), nullptr, nullptr, &result) == 0);
         CHECK(result.reference == 0 && result.baseline_exposure >= 0);
         CHECK(exists(g.output));
     }
 
-    // ---------- 写一组样张，核对它们合出来的结果 ----------
+    // ---- Write a set of samples and check their merge ----
     Scene sample_scene()
     {
         Scene scene;
@@ -1615,7 +1648,8 @@ namespace
         return scene;
     }
 
-    // 两张同时解，各自解出来的和单独解的一样。用按位读的压缩：解码库读位的状态要是每个解码器自己的
+    // Two photos decoded at the same time each match a separate decode. Uses a compression that is
+    // read bit by bit, because the state of the bit reader must belong to each decoder.
     void test_two_at_once()
     {
         SECTION("two photos decoded at once");
@@ -1651,7 +1685,8 @@ namespace
         e4pix::File::remove(packed.c_str());
     }
 
-    // 曲线表后面没有写到的格子照最后一个值；整张都写到了的、没有表的不动
+    // Entries after the filled part of the curve get its last value. A completely filled curve and
+    // a missing one stay unchanged.
     void test_curve()
     {
         SECTION("curve table");
@@ -1675,7 +1710,8 @@ namespace
         }
     }
 
-    // 三张：第 1 张（曝光居中）是参考，另外两张的画面各挪了几个像素，像手持拍的
+    // Three frames: the first (middle exposure) is the reference, and the other two are shifted by
+    // a few pixels, as if hand-held.
     int write_samples(const std::string &dir)
     {
         const std::vector<Shot> shots = bracket(Kind::bayer, {4.0, 1.0, 0.25});
@@ -1709,7 +1745,7 @@ namespace
                    : 1;
     }
 
-    // ---------- 量时间 ----------
+    // ---- Timing ----
     double seconds()
     {
         using clock = std::chrono::steady_clock;
@@ -1717,7 +1753,7 @@ namespace
         return std::chrono::duration<double>(clock::now() - start).count();
     }
 
-    // 从上一次问到现在，这个进程占过的内存最多到多少 MB（只在 Linux 上量得出来，别处回 0）
+    // Peak memory of this process in MB since the last call. Only available on Linux, 0 elsewhere.
     double peak_mb()
     {
         double mb = 0;

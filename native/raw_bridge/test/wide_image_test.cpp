@@ -1,4 +1,5 @@
-// 宽图的测试：编码、摆正、裁边、颜色，和线程数无关
+// Tests of the wide image: encoding, orientation, cropping, color, and independence from the number
+// of threads.
 #include "check.h"
 #include "wide_image.h"
 
@@ -60,7 +61,7 @@ namespace
 
     constexpr int kWidth = 600, kHeight = 300;
 
-    // 半精度存得准的数
+    // Numbers that a half float stores exactly.
     float value(int x, int y, int c) { return static_cast<float>((7 * x + 13 * y + 101 * c) % 1024) / 128; }
 
     bool write(const std::string &path)

@@ -17,33 +17,38 @@ namespace e4pix
     {
         namespace
         {
-            // 原始数据到了饱和线的这么多就算削顶
+            // Raw data above this share of the saturation level counts as clipped.
             constexpr float kClipLine = 0.95f;
-            // 到饱和线之前的最后这么多里，权重用 smoothstep 降到 0
+            // Over this last part below saturation the weight falls to 0 by smoothstep.
             constexpr float kFadeSpan = 0.1f;
-            // 削顶的格（连同外扩的）之外，有效度在这么多格里从 0 升到 1
+            // Outside the clipped cells (including their margin) the validity rises from 0 to 1
+            // over this many cells.
             constexpr int kFeatherCells = 6;
-            // 量曝光比：两张都在饱和线的这个范围里的样本才用
+            // Exposure ratios use only samples that are within this range of the saturation level
+            // in both frames.
             constexpr float kRatioLow = 0.05f, kRatioHigh = 0.8f;
-            // 去重影的一块 = 这么多格见方
+            // A block for ghost removal is this many cells wide and high.
             constexpr int kGhostCells = 2;
-            // 一块里要有这么多的样本能比，才下判断
+            // A block is judged only when at least this share of its samples can be compared.
             constexpr float kGhostDecided = 0.25f;
-            // 块内平均超过门槛就算动了：关、低、中、高
+            // Blocks whose average exceeds the threshold count as moved: off, low, medium, high.
             constexpr float kGhostThreshold[4] = {0, 2.6f, 1.9f, 1.4f};
-            // 每个样本的差 ÷ 预期的起伏，截到这么多
+            // Limit for the difference of a sample ÷ the expected variation.
             constexpr float kGhostClamp = 4;
-            // 预期的起伏里：曝光比的误差（占亮度的多少）、没对准的容差（占小图梯度的多少）
+            // Parts of the expected variation: error of the exposure ratio (as a share of the
+            // brightness) and tolerance for misalignment (as a share of the gradient of the small
+            // image).
             constexpr float kGhostRatioError = 0.03f, kGhostShift = 0.25f;
-            // 小图的一格里各通道大约有几个独立的样本（R、G、B）
+            // Approximate number of independent samples per channel (R, G, B) in a cell of the
+            // small image.
             constexpr float kThumbSamples[3] = {4, 8, 4};
-            // 能比的像素里参加比较的上限：到饱和线的这么多
+            // Pixels above this share of the saturation level are not compared.
             constexpr float kGhostHigh = 0.9f;
-            // 判成动了的块超过这么多：不照做
+            // When more than this share of the blocks counts as moved, the detection is ignored.
             constexpr double kMovedTooMuch = 0.5;
-            // 条带里一次处理的行数、重新取样时一次处理的列数
+            // Rows processed at once in a strip, and columns processed at once when resampling.
             constexpr int kBandRows = 32, kTileCols = 512;
-            // 取样的位置出了源图不到这么多的，照边上的取
+            // Sampling positions outside the source by less than this use its edge.
             constexpr double kEdgeSlack = 1e-3;
 
             inline float smoothstep(float u) { return u <= 0 ? 0.0f : u >= 1 ? 1.0f : u * u * (3 - 2 * u); }
@@ -67,7 +72,7 @@ namespace e4pix
                 return true;
             }
 
-            // 参考张上的点 → 这一张上的点
+            // Maps a point of the reference to a point of this frame.
             struct Warp
             {
                 bool identity = true;
@@ -78,7 +83,7 @@ namespace e4pix
                     identity = is_identity(f);
                     return identity || invert3(f.matrix, m);
                 }
-                // 落不到有限的位置上时回 false
+                // Returns false when the position is not finite.
                 bool map(double x, double y, double &sx, double &sy) const
                 {
                     const double w = m[6] * x + m[7] * y + m[8];
@@ -90,11 +95,12 @@ namespace e4pix
                 }
             };
 
-            // 有效度（0–255）：削顶的格和它外面 grow 格以内是 0，再往外 kFeatherCells 格里升到 255
+            // Validity (0–255): 0 in clipped cells and within grow cells around them, then rising
+            // to 255 over kFeatherCells cells.
             std::vector<uint8_t> validity(const Frame &f, int cw, int ch, int grow)
             {
                 const size_t n = static_cast<size_t>(cw) * static_cast<size_t>(ch);
-                // 3-4 的 chamfer 距离，单位是三分之一格
+                // 3-4 chamfer distance, in thirds of a cell.
                 constexpr uint16_t kFar = 60000;
                 std::vector<uint16_t> dist(n, kFar);
                 float line[3];
@@ -133,7 +139,8 @@ namespace e4pix
                         relax(at, x, y, 0, 1, 3);
                         relax(at, x, y, -1, 1, 4);
                     }
-                // 斜着 grow 格的距离是 4·grow：这以内都是 0
+                // The distance of grow cells along a diagonal is 4 · grow: everything within it is
+                // 0.
                 const int zero = 4 * grow;
                 std::vector<uint8_t> out(n);
                 for (size_t i = 0; i < n; i++)
@@ -144,7 +151,8 @@ namespace e4pix
                 return out;
             }
 
-            // 一张的小图，按参考张的格取：没对齐过的直接拿，对齐过的双线性
+            // Small image of a frame, read on the cells of the reference: directly without
+            // alignment, otherwise bilinear.
             struct ThumbView
             {
                 const Frame *frame = nullptr;
@@ -152,8 +160,9 @@ namespace e4pix
                 const uint8_t *valid = nullptr;
                 int cw = 0, ch = 0;
 
-                // 参考张第 cy 行的格：rgb 是线性值（cw × 3），ok 是这一格能不能用
-                // （在画面里、四周的有效度都不低于 least、三个通道都不到饱和线的 high）
+                // Cells in row cy of the reference. rgb gets the linear values (cw × 3), and ok
+                // whether a cell is usable: inside the picture, with a validity of at least least
+                // around it, and with all channels below high of the saturation level.
                 void row(int cy, int least, float high, float *rgb, uint8_t *ok) const
                 {
                     const Frame &f = *frame;
@@ -201,7 +210,7 @@ namespace e4pix
                 }
             };
 
-            // 去重影：frame 和 other 比，动了的块在 flags 里记 1
+            // Ghost removal: compares frame with other and sets flags to 1 for moved blocks.
             void compare_blocks(const ThumbView &frame, const ThumbView &other, const Options &opt, float threshold,
                                 std::vector<uint8_t> &flags)
             {
@@ -211,7 +220,7 @@ namespace e4pix
                 const float ta = static_cast<float>(frame.frame->exposure), tb = static_cast<float>(other.frame->exposure);
                 const float well = static_cast<float>(opt.full_well);
                 const float read = static_cast<float>(opt.read_noise / opt.full_well);
-                // other 的三行（上、中、下）用来算梯度
+                // Three rows of other (above, current, below), for the gradient.
                 std::vector<float> a(row * 3), b[3];
                 std::vector<uint8_t> a_ok(row), b_ok[3];
                 for (int k = 0; k < 3; k++)
@@ -247,7 +256,8 @@ namespace e4pix
                         {
                             const float va = a[at + c], vb = b[1][at + c];
                             const float la = va / ta, lb = vb / tb;
-                            // 梯度：两边都有就取中心差分，只有一边取单边的
+                            // Gradient: central difference with both neighbors, one-sided with a
+                            // single one.
                             float gx = 0, gy = 0;
                             if (left && right)
                                 gx = (b[1][at + 3 + c] - b[1][at - 3 + c]) / 2;
@@ -292,16 +302,16 @@ namespace e4pix
                 }
             }
 
-            // 合成时每一张要的东西
+            // What the merge needs for a frame.
             struct Prepared
             {
                 const Frame *frame = nullptr;
                 Warp warp;
                 std::vector<uint8_t> valid;
-                // 动了的块（0 / 255，向外扩过一块）；没有就是空的
+                // Moved blocks (0 or 255), extended by one block. Empty when there are none.
                 std::vector<uint8_t> moved;
                 float t = 1;
-                // 像素 × 这个 = 到饱和线的多少
+                // Pixel × to_sat = share of the saturation level.
                 float to_sat[3] = {1, 1, 1};
             };
 
@@ -311,14 +321,17 @@ namespace e4pix
                 int count = 0;
                 int cw = 0, ch = 0, gw = 0, gh = 0;
                 std::vector<Prepared> frames;
-                // 处理的次序：参考张，比它短的由近到远，比它长的由近到远；side 是 0、−1、+1
+                // Order of processing: reference, shorter frames from near to far, longer frames
+                // from near to far. side is 0, −1 or +1.
                 std::vector<int> order, side;
-                // 每一列在有效度的格、去重影的块里的位置：左边那一格和右边占的份
+                // Position of every column in the validity cells and in the ghost blocks: the cell
+                // on the left and the weight of the one on the right.
                 std::vector<int> cell_x0, ghost_x0;
                 std::vector<float> cell_fx, ghost_fx;
             };
 
-            // 格子坐标 at（共 n 格）落在哪两格之间：左边那一格 i0 和右边占的份 f；出了头的照边上的取
+            // Finds the cells around the position at among n cells: i0 on the left and the weight f
+            // of the one on the right. Positions beyond the ends use the edge.
             void grid_position(double at, int n, int &i0, float &f)
             {
                 const double u = std::min(std::max(at, 0.0), static_cast<double>(n - 1));
@@ -326,17 +339,20 @@ namespace e4pix
                 f = n > 1 ? static_cast<float>(u - i0) : 0.0f;
             }
 
-            // 一个线程自己的缓冲
+            // Buffers of a thread.
             struct Scratch
             {
                 std::vector<uint16_t> raw;
-                // 一条里每个像素：这一张的线性值、fade、有效度 × fade（没有像素是 −1）
+                // For every pixel of a strip: linear value of the current frame, fade, and validity
+                // × fade (−1 without a pixel).
                 std::vector<float> value, fade, weight;
-                // 分母、参考张和同一侧已经处理过的里面最大的「有效度 × fade」
+                // Denominator, and the largest validity × fade in the reference and in the frames
+                // already processed on the same side.
                 std::vector<float> den, avail_ref, avail;
-                // 这个像素上最短的一张：值、fade、平常的权重、去重影之后剩下的份、曝光
+                // Shortest frame at every pixel: value, fade, normal weight, share left after ghost
+                // removal, exposure.
                 std::vector<float> last, last_fade, last_weight, last_stay, last_t;
-                // 这一行的有效度、动了多少（竖着已经插好）
+                // Validity and moved share for the current row, already interpolated vertically.
                 std::vector<float> row_valid, row_moved;
                 uint64_t histogram[kHistBins] = {};
             };
@@ -347,7 +363,7 @@ namespace e4pix
                 return smoothstep((1 - r) / kFadeSpan);
             }
 
-            // 没对齐过的一张：照抄
+            // Loads a frame without alignment: a plain copy.
             bool load_plain(const Shared &s, const Prepared &p, Scratch &t, int y0, int y1)
             {
                 const int w = s.opt.width, rows = y1 - y0;
@@ -357,7 +373,7 @@ namespace e4pix
                 const float s0 = f.scale[0], s1 = f.scale[1], s2 = f.scale[2];
                 for (int y = y0; y < y1; y++)
                 {
-                    // 这一行的有效度：先竖着插
+                    // Validity of this row: interpolate vertically first.
                     int cy0;
                     float fy;
                     grid_position((y - (kCell - 1) / 2.0) / kCell, s.ch, cy0, fy);
@@ -400,7 +416,8 @@ namespace e4pix
                 w[3] = 0.5f * f3 - 0.5f * f2;
             }
 
-            // 对齐过的一张：Catmull-Rom 取样，再钳到最近 2×2 个样本的最小、最大之间（亮边旁边不出暗环）；有效度双线性
+            // Loads an aligned frame with Catmull-Rom sampling, clamped to the range of the nearest
+            // 2×2 samples to avoid dark halos around bright edges. The validity is bilinear.
             bool load_warped(const Shared &s, const Prepared &p, Scratch &t, int y0, int y1)
             {
                 const int w = s.opt.width, h = s.opt.height;
@@ -409,7 +426,7 @@ namespace e4pix
                 for (int tx0 = 0; tx0 < w; tx0 += kTileCols)
                 {
                     const int tx1 = std::min(w, tx0 + kTileCols);
-                    // 这一块落在源图的哪里：看四个角
+                    // Bounds of this tile in the source, from its four corners.
                     double lo_x = 1e300, lo_y = 1e300, hi_x = -1e300, hi_y = -1e300;
                     bool finite = true;
                     const int xs[2] = {tx0, tx1 - 1}, ys[2] = {y0, y1 - 1};
@@ -465,7 +482,8 @@ namespace e4pix
                             float wx[4], wy[4];
                             catmull_rom(static_cast<float>(sx - ix), wx);
                             catmull_rom(static_cast<float>(sy - iy), wy);
-                            // 四行四列的位置：出了读进来的那一块就取边上的
+                            // Positions of the four rows and columns. Outside the loaded area use
+                            // its edge.
                             size_t col[4], line[4];
                             for (int k = 0; k < 4; k++)
                             {
@@ -494,7 +512,7 @@ namespace e4pix
                                 v[c] = std::min(std::max(sum, lo), hi) * f.scale[c];
                                 value[c] = v[c];
                             }
-                            // 有效度
+                            // Validity.
                             int cx0, cy0;
                             float fx, fy;
                             grid_position((sx - half) / kCell, s.cw, cx0, fx);
@@ -513,9 +531,12 @@ namespace e4pix
                 return true;
             }
 
-            // [y0, y1) 行：结果写进 out（每行 width × 3）。
-            // 每个像素上最短的一张不看有效度、不看 fade，总是算数：它自己到了饱和线的那一份换成白的
-            // （白平衡之后最亮的那个通道有多亮，三个通道就都那么亮）。别的张照「有效度 × fade」加权
+            // Merges rows [y0, y1) into out (width × 3 per row).
+            //
+            // The shortest frame at a pixel always counts, whatever its validity and fade. Where it
+            // reaches saturation itself, that share becomes white: all channels get the level of
+            // the brightest one after white balance. The other frames are weighted by validity ×
+            // fade.
             bool merge_band(const Shared &s, Scratch &t, int y0, int y1, float *out)
             {
                 const int w = s.opt.width, rows = y1 - y0;
@@ -531,7 +552,7 @@ namespace e4pix
                     const int side = s.side[k];
                     if (!(p.warp.identity ? load_plain(s, p, t, y0, y1) : load_warped(s, p, t, y0, y1)))
                         return false;
-                    // 换到另一侧：从参考张的重新算起
+                    // The other side starts again from the reference.
                     if (k > 0 && side != s.side[k - 1])
                         std::copy(t.avail_ref.begin(), t.avail_ref.begin() + static_cast<std::ptrdiff_t>(n), t.avail.begin());
                     const bool ghosts = side != 0 && !p.moved.empty();
@@ -576,7 +597,8 @@ namespace e4pix
                                     const float fx = s.ghost_fx[static_cast<size_t>(x)];
                                     const size_t gx1 = std::min(gx + 1, static_cast<size_t>(s.gw - 1));
                                     const float moved = t.row_moved[gx] * (1 - fx) + t.row_moved[gx1] * fx;
-                                    // 动了的地方：离参考张更近的那些有多可用，这一张就让出多少
+                                    // Where something moved, this frame gives way by as much as the
+                                    // frames nearer to the reference are available.
                                     stay = 1 - moved * avail[x];
                                 }
                                 avail[x] = std::max(avail[x], q0);
@@ -584,7 +606,8 @@ namespace e4pix
                             const float q = q0 * stay;
                             if (exposure < last_t[x])
                             {
-                                // 到这里最短的是这一张：先记着；原来记着的那一张照平常的权重加进去
+                                // This frame is the shortest so far: keep it aside and add the
+                                // previous one with its normal weight.
                                 if (last_t[x] != kNone)
                                 {
                                     const float lq = last_weight[x];
@@ -610,7 +633,7 @@ namespace e4pix
                     }
                 }
 
-                // 收尾：加上最短的那一张，除以权重
+                // Finally add the shortest frame and divide by the weights.
                 const float *wb = s.opt.wb, *luma = s.opt.luma;
                 for (int y = y0; y < y1; y++)
                 {
@@ -628,7 +651,7 @@ namespace e4pix
                         {
                             const float mixed = own * last[c] + (1 - own) * (top / wb[c]);
                             const float v = total > 0 ? (o[c] + stay * mixed) / total : mixed / lt;
-                            // 不是有限的正数就写 0
+                            // Write 0 for anything that is not a finite positive number.
                             o[c] = v > 0 && v <= std::numeric_limits<float>::max() ? v : 0.0f;
                         }
                         if (((x | y) & 1) == 0)
@@ -671,7 +694,8 @@ namespace e4pix
                 return is_identity(frames[opt.reference]) && frames[opt.reference].exposure == 1;
             }
 
-            // 去重影的块：每一张和「它到参考张之间的每一张」比。回判成动了的块占多少
+            // Finds the blocks for ghost removal by comparing every frame with all frames between
+            // it and the reference. Returns the share of moved blocks.
             double find_ghosts(Shared &s, float threshold)
             {
                 const size_t blocks = static_cast<size_t>(s.gw) * static_cast<size_t>(s.gh);
@@ -686,7 +710,8 @@ namespace e4pix
                     v.ch = s.ch;
                 }
                 std::vector<uint8_t> any(blocks, 0);
-                // order 里同一侧的排在一起、由近到远：第 k 个和前面同一侧的、还有参考张比
+                // Frames of one side are together in order, from near to far: compare frame k with
+                // the reference and with the earlier ones of its side.
                 for (size_t k = 1; k < s.order.size(); k++)
                 {
                     std::vector<uint8_t> flags(blocks, 0);
@@ -694,7 +719,7 @@ namespace e4pix
                         if (j == 0 || s.side[j] == s.side[k])
                             compare_blocks(views[static_cast<size_t>(s.order[k])], views[static_cast<size_t>(s.order[j])],
                                            s.opt, threshold, flags);
-                    // 向外扩一块
+                    // Extend by one block.
                     std::vector<uint8_t> &moved = s.frames[static_cast<size_t>(s.order[k])].moved;
                     moved.assign(blocks, 0);
                     bool some = false;
@@ -723,7 +748,7 @@ namespace e4pix
                 return static_cast<double>(flagged) / static_cast<double>(blocks);
             }
 
-            // 几个线程分着做条带，结果按次序交出去
+            // Several threads process strips, and the results are passed on in order.
             struct Run
             {
                 const Shared *shared = nullptr;
@@ -875,7 +900,8 @@ namespace e4pix
                         return Status::cancelled;
                 }
 
-                // 次序：参考张；比它短的，由近到远；比它长的，由近到远。曝光一样的按下标
+                // Order: reference, shorter frames from near to far, longer frames from near to
+                // far. Equal exposures by index.
                 std::vector<int> shorter, longer;
                 const int ref = options.reference;
                 for (int i = 0; i < count; i++)
@@ -933,7 +959,7 @@ namespace e4pix
                 run.rows_done = rows_done;
                 run.strips = (h + options.strip_rows - 1) / options.strip_rows;
                 const int threads = std::min(options.threads, run.strips);
-                // 线程开不出来：就用已经开了的接着做
+                // When a thread cannot be started, continue with those already running.
                 std::vector<std::thread> pool;
                 pool.reserve(static_cast<size_t>(threads));
                 for (int i = 1; i < threads; i++)
@@ -985,7 +1011,8 @@ namespace e4pix
                 const size_t row = static_cast<size_t>(cw);
                 std::vector<float> ra(row * 3), rb(row * 3);
                 std::vector<uint8_t> oa(row), ob(row);
-                // 先在 log2 比值的直方图上找中位数（每档 64 格，±12 档），再只用离它不到四分之一档的样本
+                // Find the median in a histogram of the log2 ratios (64 bins per stop, ±12 stops),
+                // then use only samples within a quarter of a stop of it.
                 constexpr int kPerStop = 64, kStops = 12, kBins = 2 * kStops * kPerStop;
                 std::vector<uint64_t> histogram(static_cast<size_t>(kBins), 0);
                 double center = 0, sum_a = 0, sum_b = 0;
@@ -1061,7 +1088,8 @@ namespace e4pix
                 total += histogram[i];
             if (total == 0)
                 return -1;
-            // 最上面：从顶上数下来，攒够十万分之一的地方（零星的坏点不算）
+            // Top: counted down from the highest value until 1/100000 of the samples is reached,
+            // which skips single hot pixels.
             const uint64_t stray = std::max<uint64_t>(1, total / 100000);
             int top = size - 1;
             for (uint64_t seen = 0; top > 0; top--)
@@ -1080,7 +1108,8 @@ namespace e4pix
                 lower += histogram[i];
             if (upper * 10000 <= total || upper <= 2 * lower)
                 return -1;
-            // 下沿：这一段里从下往上，数过百分之一的样本的地方
+            // Lower end: the point in this range where the count from below exceeds 1% of its
+            // samples.
             uint64_t seen = 0;
             for (int i = top - span + 1; i <= top; i++)
             {

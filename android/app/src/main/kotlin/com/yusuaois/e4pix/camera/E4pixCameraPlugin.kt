@@ -20,12 +20,13 @@ class E4pixCameraPlugin(
         private const val TAG = "e4pix-plugin"
 
         /**
-         * 相机对象全进程只有一个：一次联机从打开到收尾都拿着它，不管是哪个插件对象开的（页面重建之后，上一个的可能还在
-         * 收尾）。只等「上一次」不够：那一次可能自己也没有等到，真正在用的是更早的
+         * There is one camera object per process. A tethering session holds this lock from opening to
+         * closing, whichever plugin object started it. Waiting for the previous session alone is not
+         * enough: it may itself have given up waiting for an earlier one that still uses the camera.
          */
         private val cameraInUse = Mutex()
 
-        /** 没有哪一次联机还在收尾了就跑 [block]，在主线程上；不会在这次调用里就跑 */
+        /** Runs [block] on the main thread once no session is closing. Never runs it within this call. */
         fun whenCameraClosed(block: () -> Unit) {
             CoroutineScope(Dispatchers.Main).launch { cameraInUse.withLock { block() } }
         }
@@ -36,7 +37,7 @@ class E4pixCameraPlugin(
     private val usb           = UsbCameraManager(activity)
     private val scope         = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    /** 这个对象开的那一次 */
+    /** The session started by this object. */
     private var session: Job? = null
     private var eventSink: EventChannel.EventSink? = null
 
@@ -45,7 +46,7 @@ class E4pixCameraPlugin(
         eventChannel.setStreamHandler(this)
     }
 
-    /** 页面销毁时调。不等联机收完尾（主线程停不得），下一次开始时会等 */
+    /** Call when the activity is destroyed. Does not wait for the session to close; the next one does. */
     fun dispose() {
         methodChannel.setMethodCallHandler(null)
         eventChannel.setStreamHandler(null)
@@ -53,9 +54,7 @@ class E4pixCameraPlugin(
         session?.cancel()
     }
 
-    // ============================================================================
-    // EventChannel: Dart 端订阅时被调用
-    // ============================================================================
+    // Called when Dart subscribes to the EventChannel.
     override fun onListen(arguments: Any?, sink: EventChannel.EventSink?) {
         Log.i(TAG, "EventChannel onListen")
         eventSink = sink
@@ -66,7 +65,7 @@ class E4pixCameraPlugin(
         eventSink = null
     }
 
-    /** [id] 是哪一次联机的：停得慢的上一次，它的事件会在下一次开始之后才到 */
+    /** [id] is the session of the event. Events of a slow previous session can arrive after the next starts. */
     private fun emit(id: Int, payload: Map<String, Any?>) {
         scope.launch(Dispatchers.Main) {
             eventSink?.success(payload + ("session" to id))
@@ -105,7 +104,7 @@ class E4pixCameraPlugin(
             }
 
             "stopTether" -> {
-                // 现在就取：等到协程轮到跑，可能已经开了下一次
+                // Read it now: by the time the coroutine runs, the next session may have started.
                 val stopping = session
                 scope.launch {
                     stopping?.cancelAndJoin()
@@ -126,7 +125,7 @@ class E4pixCameraPlugin(
         }
     }
 
-    /** 只回第一次：[MethodChannel.Result] 回第二次会抛 */
+    /** Answers only once: a second reply on [MethodChannel.Result] throws. */
     private inner class Reply(private var result: MethodChannel.Result?) {
         fun success() = once { it.success(null) }
         fun error(code: String, message: String) = once { it.error(code, message, null) }
@@ -142,15 +141,14 @@ class E4pixCameraPlugin(
 
     private class TetherException(val code: String, message: String) : Exception(message)
 
-    // ============================================================================
-    // 一次联机：打开、等事件、收尾，都在这一个 Job 里
-    // ============================================================================
+    // One tethering session: opening, waiting for events and closing all happen in this job.
     private fun startTether(id: Int, port: String, saveFolder: String, reply: Reply) {
         val job = scope.launch(Dispatchers.IO) {
-            // 看这个标记，不看 withTimeoutOrNull 回什么：刚拿到就到时间的，它回 null
+            // Check this flag, not the result of withTimeoutOrNull, which is null when the timeout
+            // hits right after the lock was taken.
             var held = false
             try {
-                // 上一次还在用相机对象，nativeInit 会把它放掉
+                // nativeInit would free the camera object while the previous session still uses it.
                 withTimeoutOrNull(5000) {
                     cameraInUse.lock()
                     held = true
@@ -161,7 +159,7 @@ class E4pixCameraPlugin(
                 if (held) cameraInUse.unlock()
             }
         }
-        // 还没有打开就停了的（包括还没有轮到跑的）也要回一次
+        // A session stopped before it opened, or before it ran at all, also needs a reply.
         job.invokeOnCompletion { reply.error("E_STOPPED", "已停止") }
         session = job
     }
@@ -183,7 +181,8 @@ class E4pixCameraPlugin(
             if (connected) emit(id, mapOf("type" to "error", "message" to message))
             else reply.error((e as? TetherException)?.code ?: "E_EXC", message)
         } finally {
-            // 直接调，不挂起：已经取消的协程里，挂起的那一步会直接抛，后面的就不做了
+            // Must not suspend: in a cancelled coroutine a suspending call throws and the rest
+            // would be skipped.
             GPhoto2Native.nativeCloseCamera()
             usb.close()
             Log.i(TAG, "Session closed")
@@ -191,7 +190,7 @@ class E4pixCameraPlugin(
         }
     }
 
-    /** 打开相机，回型号 */
+    /** Opens the camera and returns its model. */
     private suspend fun open(port: String, saveFolder: String): String {
         File(saveFolder).mkdirs()
 
@@ -217,7 +216,7 @@ class E4pixCameraPlugin(
         return GPhoto2Native.nativeGetCameraSummary() ?: device.productName ?: "Unknown"
     }
 
-    /** 相机断开时返回 */
+    /** Returns when the camera is disconnected. */
     private suspend fun captureLoop(id: Int, saveFolder: String) {
         var failures = 0
         while (true) {
@@ -228,7 +227,9 @@ class E4pixCameraPlugin(
             if (type == "error") {
                 val code = ev?.get("code")
                 Log.e(TAG, "Native Error in event loop: $code")
-                // -52：USB 设备不在了；-1：一般错误，拔线、相机休眠时也会是它。别的可能只是一时的，连着三次才算断开
+                // -52: the USB device is gone. -1: a general error, also seen after unplugging or
+                // when the camera sleeps. Other errors may be temporary and count as a disconnect
+                // only three times in a row.
                 if (code == "-52" || code == "-1" || ++failures == 3) return
                 delay(200)
                 continue
@@ -236,7 +237,7 @@ class E4pixCameraPlugin(
             failures = 0
 
             when (type) {
-                "timeout" -> { /* 正常超时，继续下一次等待 */ }
+                "timeout" -> { /* A timeout is normal: wait again. */ }
 
                 "fileAdded" -> {
                     val folder = ev?.get("folder") ?: continue

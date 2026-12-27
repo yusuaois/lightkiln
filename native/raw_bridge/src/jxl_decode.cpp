@@ -15,20 +15,20 @@ namespace
     using e4pix::wide::JxlRow;
     using e4pix::wide::Status;
 
-    // 解码器能用的内存：固定的一份加每个像素的一份
+    // Memory available to the decoder: a fixed part plus a part per pixel.
     constexpr uint64_t kBaseBytes = uint64_t(64) << 20, kBytesPerPixel = 96;
 
-    // 交给解码器的内存，数着用；用完了就给空
+    // Counts the memory given to the decoder and returns null when it is used up.
     class Memory
     {
       public:
         explicit Memory(uint64_t limit) : left_(static_cast<int64_t>(limit)) {}
         JxlMemoryManager manager() { return {this, alloc, free}; }
-        // 系统给不出内存（不是用过了上限）
+        // Whether the system had no memory left, as opposed to reaching the limit.
         bool starved() const { return starved_.load(); }
 
       private:
-        // 每一份的前面记着它多大；和 malloc 一样按 16 字节对齐
+        // The size is stored in front of every block. Aligned to 16 bytes like malloc.
         static constexpr size_t kHead = 16;
 
         static void *alloc(void *self, size_t size)
@@ -62,7 +62,8 @@ namespace
         std::atomic<bool> starved_{false};
     };
 
-    // 解码器把一批活交过来，在这里分给几个线程；每一件之前查一次取消
+    // Distributes the work of the decoder over several threads. Checks for cancellation before
+    // every item.
     struct Runner
     {
         size_t threads;
@@ -107,7 +108,7 @@ namespace e4pix
             const JxlMemoryManager manager = memory.manager();
             const std::unique_ptr<JxlDecoder, decltype(&JxlDecoderDestroy)> holder(JxlDecoderCreate(&manager), &JxlDecoderDestroy);
             JxlDecoder *const dec = holder.get();
-            // 不合并图层：第一层就得是整张、而且只有它
+            // Do not coalesce layers: the first one must be the whole image and the only one.
             if (!dec || JxlDecoderSetParallelRunner(dec, Runner::run, &runner) != JXL_DEC_SUCCESS ||
                 JxlDecoderSubscribeEvents(dec, JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING | JXL_DEC_FRAME | JXL_DEC_FULL_IMAGE) !=
                     JXL_DEC_SUCCESS ||
@@ -132,7 +133,8 @@ namespace e4pix
                     break;
                 case JXL_DEC_COLOR_ENCODING:
                 {
-                    // 有损的在码流里是另一种颜色空间，要说好解成标着的那一种；无损的存什么给什么
+                    // Lossy streams store another color space, so request the tagged one. Lossless
+                    // streams return what is stored.
                     JxlColorEncoding color;
                     if (info.uses_original_profile)
                         ok = true;

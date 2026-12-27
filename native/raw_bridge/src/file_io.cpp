@@ -24,7 +24,7 @@ namespace e4pix
 #ifdef _WIN32
     namespace
     {
-        // 一次读写最多这么多字节
+        // Most bytes read or written at once.
         constexpr size_t kChunk = size_t(1) << 30;
 
         bool widen(const char *utf8, std::wstring &out)

@@ -1,4 +1,5 @@
-// 原生测试用的断言：不依赖测试框架。失败的记下来接着跑，main 末尾 `return check_summary();`
+// Assertions for native tests, without a test framework. A failure is recorded and the test goes
+// on. End main with `return check_summary();`.
 #ifndef E4PIX_TEST_CHECK_H
 #define E4PIX_TEST_CHECK_H
 
@@ -32,7 +33,7 @@ namespace e4pix_test
             e4pix_test::fail(__FILE__, __LINE__, #cond);    \
     } while (0)
 
-// 失败时把两个数也打出来
+// Also prints both numbers on failure.
 #define CHECK_OP(a, op, b)                                                                      \
     do                                                                                          \
     {                                                                                           \

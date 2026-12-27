@@ -1,4 +1,5 @@
-/* libgphoto2 用 libltdl 在运行时装驱动。这里只有一个驱动、一种端口，都编在程序里，按名字取就行。 */
+/* libgphoto2 loads drivers at run time with libltdl. Here the single driver and port type are
+ * linked in, so looking them up by name is enough. */
 #ifndef E4PIX_LTDL_H
 #define E4PIX_LTDL_H
 

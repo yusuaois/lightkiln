@@ -1,7 +1,11 @@
-// JPEG XL 压缩的 DNG 的测试：块都是这里用 libjxl 的编码器造的。带参数时当小工具用：
-//   jxl_test write <文件夹>             把造的几种文件写进去
-//   jxl_test fuzz <路径> <次数> [种子]   把文件随机改坏、截断，再走一遍所有的入口
-//   jxl_test dump <路径> <输出>          把主图按 float32（小端，行优先，RGB）倒出来
+// Tests of DNGs compressed with JPEG XL. The blocks are made here with the encoder of libjxl. With
+// arguments it is a tool:
+//
+//   jxl_test write <folder>             write the kinds of files made here
+//   jxl_test fuzz <path> <runs> [seed]  damage or truncate the file at random and run every
+//                                       function on it
+//   jxl_test dump <path> <output>       write the main image as float32 (little-endian, row-major,
+//                                       RGB)
 #include "check.h"
 #include "e4pix_raw.h"
 #include "jxl_decode.h"
@@ -80,8 +84,9 @@ namespace
         }
     };
 
-    // ---------- 编码 ----------
-    // 存的数：整数的是它自己，浮点的是半精度的位
+    // ---- Encode ----
+    //
+    // Stored numbers: integers as they are, floating point as the bits of half floats.
     struct Picture
     {
         int width = 0, height = 0;
@@ -92,7 +97,7 @@ namespace
         {
             return rgb[(static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 3 + static_cast<size_t>(c)];
         }
-        // 画面之外的重复最边上的
+        // Beyond the image, repeats its edge.
         Picture crop(int x0, int y0, int w, int h) const
         {
             Picture out;
@@ -108,7 +113,7 @@ namespace
         }
     };
 
-    // 平缓的底加上杂点；浮点的到 4 为止，再放几个特别的数
+    // Smooth base with noise. Floating-point pictures go up to 4 and have a few special values.
     Picture picture(int width, int height, bool floating, int bits, uint64_t seed = 1)
     {
         Picture p;
@@ -129,23 +134,23 @@ namespace
         p.at(3, 2, 0) = ends[0];
         p.at(4, 2, 1) = ends[1];
         if (floating)
-            p.at(5, 2, 2) = 0x0001; // 最小的正数
+            p.at(5, 2, 2) = 0x0001; // smallest positive number
         return p;
     }
 
     struct Encoding
     {
-        // 0：无损
+        // 0: lossless.
         float distance = 0;
         bool container = false;
-        // 码流里的方向标记
+        // Orientation in the codestream.
         JxlOrientation orientation = JXL_ORIENT_IDENTITY;
-        // 1 是灰度，4 多一个透明通道
+        // 1 is gray, 4 has an alpha channel.
         int channels = 3;
         int frames = 1;
     };
 
-    // 线性，原色比 sRGB 宽
+    // Linear, with primaries wider than sRGB.
     JxlColorEncoding wide_gamut(bool gray)
     {
         JxlColorEncoding color;
@@ -235,7 +240,7 @@ namespace
         return out;
     }
 
-    // 直接用 libjxl 解，不经过自己的那一层
+    // Decodes with libjxl directly, without the code under test.
     std::vector<float> reference(const Buffer &data, bool original)
     {
         std::vector<float> out;
@@ -272,7 +277,7 @@ namespace
             }
     }
 
-    // ---------- 解一段 ----------
+    // ---- Decode a stream ----
     template <class T>
     Status decode(const Buffer &data, const Picture &p, std::vector<T> &out, int threads = 1,
                   const std::function<bool()> &cancelled = nullptr)
@@ -313,7 +318,7 @@ namespace
             CHECK(decode(encode(whole), whole, got, 2) == Status::ok);
             CHECK(got == whole.rgb);
         }
-        // 方向只记在文件头里：码流里标了的也不转
+        // The orientation is only in the file header: one in the codestream is not applied.
         Encoding turned;
         turned.orientation = JXL_ORIENT_ROTATE_90_CW;
         std::vector<float> got;
@@ -334,7 +339,7 @@ namespace
         CHECK(decode(data, half, four, 4) == Status::ok);
         CHECK(one == direct);
         CHECK(four == direct);
-        // 和原来的差不多，和转成 sRGB 的差得远
+        // Close to the original and far from a version converted to sRGB.
         double near = 0, far = 0;
         for (size_t i = 0; i < source.size(); i++)
         {
@@ -363,12 +368,12 @@ namespace
         std::vector<float> reals;
         const Buffer good = encode(whole);
         CHECK(decode(good, whole, ints) == Status::ok);
-        // 大小不对、整数当浮点、浮点当整数
+        // Wrong size, integer as floating point, floating point as integer.
         CHECK(decode(encode(whole.crop(0, 0, 91, 70)), whole, ints) == Status::corrupt);
         CHECK(decode(encode(whole.crop(0, 0, 90, 69)), whole, ints) == Status::corrupt);
         CHECK(decode(encode(half), whole, ints) == Status::corrupt);
         CHECK(decode(good, half, reals) == Status::corrupt);
-        // 灰度、带透明、几帧
+        // Gray, alpha, several frames.
         for (int channels : {1, 4})
         {
             Encoding how;
@@ -378,7 +383,7 @@ namespace
         Encoding moving;
         moving.frames = 2;
         CHECK(decode(encode(whole, moving), whole, ints) == Status::corrupt);
-        // 不完整、不是 JPEG XL
+        // Incomplete, or not JPEG XL.
         bool refused = true;
         for (size_t n = 0; n < good.size(); n += 1 + good.size() / 60)
             refused = refused && decode(Buffer(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(n)), whole, ints) == Status::corrupt;
@@ -408,7 +413,7 @@ namespace
             d.push_back(static_cast<uint8_t>(v >> (8 * (big ? bytes - 1 - i : i))));
     }
 
-    // 一个 IFD。数都用 LONG 存，有理数用 SRATIONAL
+    // An IFD. Numbers are stored as LONG, fractions as SRATIONAL.
     class Ifd
     {
       public:
@@ -438,7 +443,7 @@ namespace
             }
             raw(tag, 10, static_cast<uint32_t>(v.size()), d);
         }
-        // 接在 out 后面写；放不下的数在它的后面
+        // Appends to out. Values that do not fit follow it.
         void write(Buffer &out)
         {
             std::sort(entries_.begin(), entries_.end(), [](const Entry &a, const Entry &b) { return a.tag < b.tag; });
@@ -477,7 +482,7 @@ namespace
         std::vector<Entry> entries_;
     };
 
-    // 整张图上的一个 MapPolynomial
+    // A MapPolynomial for the whole image.
     struct Polynomial
     {
         uint32_t plane, planes;
@@ -485,12 +490,12 @@ namespace
         uint32_t row_pitch = 1;
     };
 
-    // OpcodeList2：先放一条别的，再放这些多项式
+    // OpcodeList2: another opcode first, then these polynomials.
     Buffer opcodes(const std::vector<Polynomial> &list, uint32_t width, uint32_t height)
     {
         Buffer d;
         put(d, list.size() + 1, 4, true);
-        for (uint32_t v : {9u, 0x01030000u, 1u, 12u, 0u, 0u, 0u}) // GainMap，内容不看
+        for (uint32_t v : {9u, 0x01030000u, 1u, 12u, 0u, 0u, 0u}) // GainMap, whose content is not read
             put(d, v, 4, true);
         for (const Polynomial &p : list)
         {
@@ -507,7 +512,7 @@ namespace
         return d;
     }
 
-    // 16 × 12 的小预览
+    // Small preview with 16 × 12 pixels.
     Buffer small_rgb()
     {
         Buffer rgb(16 * 12 * 3);
@@ -521,17 +526,17 @@ namespace
         bool jxl = true;
         Encoding encoding;
         bool big = false;
-        // 0：条带，每条 tile_height 行
+        // 0: strips with tile_height rows each.
         int tile_width = 128, tile_height = 96;
         std::vector<uint16_t> black, white, table;
         std::vector<Polynomial> curves;
         bool mosaic = false;
-        // JPEG XL 的 8 位预览；另外一张小的不压缩的（small_rgb）
+        // 8-bit preview in JPEG XL, besides a small uncompressed one (small_rgb).
         Buffer preview;
         int preview_width = 0, preview_height = 0;
         bool small_preview = false;
         uint16_t orientation = 1;
-        // 上下左右各裁掉多少
+        // Pixels cropped on every side.
         int margin = 0;
         double exposure = 0;
     };
@@ -658,7 +663,7 @@ namespace
         return out;
     }
 
-    // ---------- 读 ----------
+    // ---- Read ----
     Status read_all(const Bytes &file, std::vector<float> &rgb, Layout &layout, int threads = 1,
                     const std::function<bool()> &cancelled = nullptr)
     {
@@ -680,7 +685,7 @@ namespace
         return read_all(file, rgb, layout, threads);
     }
 
-    // 存的数 → 线性值，照定义再写一遍
+    // Stored numbers → linear values, written a second time from the definition.
     std::vector<float> expected(const Picture &p, const Dng &how)
     {
         std::vector<float> out;
@@ -726,9 +731,9 @@ namespace
             table.push_back(static_cast<uint16_t>(i * i / 8));
         std::vector<Dng> cases(7);
         cases[1].big = true;
-        cases[2].tile_width = 0; // 条带，最后一条矮一些
+        cases[2].tile_width = 0; // strips, the last one shorter
         cases[3].tile_width = 512;
-        cases[3].tile_height = 256; // 只有一块，比画面大
+        cases[3].tile_height = 256; // a single block, larger than the image
         cases[4].black = {100, 200, 300};
         cases[4].white = {1000, 900, 800};
         cases[5].curves = cubic;
@@ -751,7 +756,7 @@ namespace
                 }
             }
 
-        // 有损的：一块一块分开解出来的，和直接解一样
+        // Lossy: block by block gives the same as decoding directly.
         Dng lossy;
         lossy.encoding.distance = 1;
         lossy.tile_width = 300;
@@ -763,7 +768,7 @@ namespace
             v = std::max(v, 0.0f);
         CHECK(got == direct);
 
-        // 浮点的里面有负数、无穷
+        // Floating point with negative values and infinity.
         Picture odd = half;
         odd.at(7, 7, 0) = 0xc000;
         odd.at(8, 7, 0) = 0x7c00;
@@ -776,7 +781,7 @@ namespace
         SECTION("bad dng");
         const Picture whole = picture(300, 200, false, 16);
         std::vector<float> got;
-        // 多项式：次数太高、只管隔行的
+        // Polynomials with a degree too high, or for every second row only.
         Dng how;
         how.curves = {{0, 3, std::vector<double>(10, 0.1)}};
         CHECK(read_dng(whole, how, got) == Status::corrupt);
@@ -786,7 +791,7 @@ namespace
         CHECK(read_dng(whole, how, got) == Status::corrupt);
         how.curves = {{3, 1, {0, 1}}};
         CHECK(read_dng(whole, how, got) == Status::corrupt);
-        // 不是 JPEG XL 的整数、还有马赛克的，不归这里管
+        // Integers without JPEG XL and files with a mosaic do not belong here.
         how = Dng();
         how.jxl = false;
         CHECK(read_dng(whole, how, got) == Status::not_wide);
@@ -794,7 +799,7 @@ namespace
         how.mosaic = true;
         CHECK(read_dng(whole, how, got) == Status::not_wide);
 
-        // 一块坏了、少了一截
+        // A damaged block and a truncated file.
         Memory file;
         file.data = make_dng(whole, Dng());
         Layout layout;
@@ -810,13 +815,13 @@ namespace
         layout.offsets[0] = file.data.size();
         CHECK(scan(file, layout, 3, nullptr, ignore) == Status::corrupt);
 
-        // 中途取消
+        // Cancelled halfway.
         file.data = make_dng(whole, Dng());
         std::atomic<int> asked{0};
         CHECK(read_all(file, got, layout, 2, [&] { return asked.fetch_add(1) > 4; }) == Status::cancelled);
     }
 
-    // ---------- 导出的接口 ----------
+    // ---- Exported functions ----
     struct Result
     {
         int error = 0;
@@ -846,7 +851,7 @@ namespace
         return out;
     }
 
-    // 8 位里只留最高的几位就够比对了：照平方根压
+    // The highest of the 8 bits are enough to compare: a square root curve.
     const Buffer &lut()
     {
         static const Buffer table = [] {
@@ -860,7 +865,7 @@ namespace
 
     Result rgba8(const std::string &path, E4pixCancel *cancel = nullptr) { return take(e4pix_decode_rgba8(path.c_str(), 0, lut().data(), cancel)); }
 
-    // 压成无损的 JPEG XL 和不压缩的，解出来一模一样
+    // Lossless JPEG XL and uncompressed data decode to the same.
     void test_same_as_plain()
     {
         SECTION("same as plain");
@@ -889,7 +894,8 @@ namespace
                 CHECK(packed == plain);
             }
 
-        // 不到 16 位的：和用 16 位存同样的数、写明最大是多少的一样
+        // Fewer than 16 bits: the same as storing these numbers with 16 bits and stating the
+        // maximum.
         for (const int bits : {8, 12})
         {
             Picture p = picture(300, 200, false, bits);
@@ -904,7 +910,7 @@ namespace
             CHECK(narrow == rgba8(path));
         }
 
-        // 多项式：过了它的，和先算好再存的差不到一级
+        // Polynomials: applying them differs by less than one level from storing computed values.
         const Picture source = picture(300, 200, false, 16);
         Picture shaped = source;
         Dng how;
@@ -925,7 +931,7 @@ namespace
         std::remove(path.c_str());
     }
 
-    // 几张合成一张时用的线性值也一样
+    // The linear values used for merging are the same too.
     void test_merge_decode()
     {
         SECTION("merge decode");
@@ -959,7 +965,7 @@ namespace
         {
             const Picture p = picture(300, 200, floating, 16);
             Buffer good = make_dng(p, Dng());
-            // 坏了一块；下一次解别的照片不受影响
+            // A damaged block does not affect the next decode of another photo.
             Memory file;
             file.data = good;
             Layout layout;
@@ -973,13 +979,13 @@ namespace
             CHECK(save(path, good));
             CHECK_OP(rgba8(path).error, ==, 0);
 
-            // 取消过的令牌
+            // A cancelled token.
             E4pixCancel *cancel = e4pix_cancel_new();
             e4pix_cancel_request(cancel);
             CHECK_OP(rgba8(path, cancel).error, ==, E4PIX_ERR_CANCELLED);
             e4pix_cancel_free(cancel);
         }
-        // 还有马赛克的：说清楚是什么不支持；尺寸照样读得出
+        // With a mosaic: the error names what is not supported, and the size is still available.
         Dng how;
         how.mosaic = true;
         CHECK(save(path, make_dng(picture(300, 200, false, 16), how)));
@@ -1006,7 +1012,7 @@ namespace
             CHECK(save(path, make_dng(p, how)));
             return take(e4pix_extract_thumb(path.c_str()));
         };
-        // 只有 JPEG XL 的；另外还有一张小的时取大的
+        // JPEG XL only, and with a second small one, where the larger is taken.
         for (const bool another : {false, true})
         {
             how.small_preview = another;
@@ -1019,7 +1025,7 @@ namespace
             CHECK(got.pixels == bytes);
         }
         how.small_preview = true;
-        // 坏了：取另外那张；没有就报错
+        // Damaged: use the other one, or report an error without one.
         std::fill(how.preview.begin() + 20, how.preview.end(), uint8_t(0x5a));
         const Result other = thumb();
         CHECK_OP(other.error, ==, 0);
@@ -1030,7 +1036,8 @@ namespace
         std::remove(path.c_str());
     }
 
-    // 照片的方向是 exif 的 1…8，普通的图和宽图，两种预览：都转正了给
+    // Exif orientations 1 to 8 for normal and wide images with both kinds of preview: always
+    // returned upright.
     void test_thumb_orientation()
     {
         SECTION("thumb orientation");
@@ -1056,7 +1063,7 @@ namespace
                     CHECK_OP(got.format, ==, 0);
                     CHECK_OP(got.width, ==, turn > 4 ? h : w);
                     CHECK_OP(got.height, ==, turn > 4 ? w : h);
-                    // (x, y) 是转正以后的位置
+                    // (x, y) is the upright position.
                     bool same = got.pixels.size() == stored.size();
                     for (int y = 0; same && y < got.height; y++)
                         for (int x = 0; same && x < got.width; x++)
@@ -1072,7 +1079,7 @@ namespace
         std::remove(path.c_str());
     }
 
-    // ---------- 小工具 ----------
+    // ---- Tools ----
     int write_samples(const std::string &folder)
     {
         bool ok = true;
@@ -1105,7 +1112,8 @@ namespace
         return save(to, bytes) ? 0 : 1;
     }
 
-    // 改坏的有四种：几个字节、一段抹成一样的、截断、只改文件头附近
+    // Four kinds of damage: a few bytes, a range set to one value, truncation, and changes only
+    // near the header.
     int fuzz(const std::string &from, int runs, uint64_t seed)
     {
         Buffer source;

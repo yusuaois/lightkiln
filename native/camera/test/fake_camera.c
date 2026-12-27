@@ -1,19 +1,22 @@
-/* 假相机：照协议回答，用来在没有相机的电脑上试收发以外的全部。
+/* Fake camera that answers according to the protocol, to test everything except the transport
+ * without a camera.
  *
- *   FAKE_BRAND   panasonic、canon、nikon、sony、fuji
- *   FAKE_DIR     相机「卡里」的文件写在 card/<卡槽>/，收到的命令记在 commands，
- *                从 control 这个文件接手里的动作，一行一个：
- *                press 按机身快门、unplug 拔线、plug 插回去、format 格式化、noise 一下子来 100 个别的事件
- *   FAKE_PRODUCT 换一个 USB 产品号
- *   FAKE_FILES   按一次快门存哪几个，如 RW2,JPG
- *   FAKE_OLD     一开始卡里就有几张
- *   FAKE_SLOTS   两张卡存一样的时写 2
- *   FAKE_MEMORY  写 1：照片只在相机的内存里，没有存进卡（card/ 里照样写一份，用来比内容）。富士联机时就是这样
- *   FAKE_ROOM    内存里放得下几个文件，满了按快门没有反应
- *   FAKE_REFUSE  每张照片第一次来要时答「不行」：写 1 是要信息时，写 2 是要内容时。
- *                写 3、4：头一次、头两次来列全部照片时答「不行」
- *   FAKE_SIZE    一个文件多大（字节）
- *   FAKE_SPEED   一毫秒传多少字节，不写就不等 */
+ *   FAKE_BRAND   panasonic, canon, nikon, sony, fuji
+ *   FAKE_DIR     files on the card are in card/<slot>/, received commands are written to commands,
+ *                and control gives the manual actions, one per line:
+ *                press (shutter button), unplug, plug (connect again), format,
+ *                noise (100 other events at once)
+ *   FAKE_PRODUCT another USB product number
+ *   FAKE_FILES   files stored per release, such as RW2,JPG
+ *   FAKE_OLD     number of photos on the card at the start
+ *   FAKE_SLOTS   2: two cards that store the same
+ *   FAKE_MEMORY  1: photos are only in the memory of the camera and not on the card, like Fujifilm
+ *                when tethered (card/ still gets a copy to compare with)
+ *   FAKE_ROOM    number of files that fit into memory; when full, the shutter does nothing
+ *   FAKE_REFUSE  refuse the first request for every photo: 1 for its info, 2 for its content;
+ *                3 and 4: refuse the first one or two requests to list all photos
+ *   FAKE_SIZE    size of a file in bytes
+ *   FAKE_SPEED   bytes per millisecond, without a delay when not set */
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +43,7 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 
 static int setting (const char *name, int otherwise) { const char *text = getenv (name); return text ? atoi (text) : otherwise; }
 
-/* 打包 */
+/* ---- Packing ---- */
 
 struct buffer {
 	uint8_t data[1 << 16];
@@ -76,13 +79,13 @@ put_list (struct buffer *b, const uint16_t *list)
 		put16 (b, list[i]);
 }
 
-/* 牌子 */
+/* ---- Brands ---- */
 
 struct brand {
 	const char *name, *model, *extension;
 	int vendor, product, vendor_extension;
 	uint16_t operations[48], properties[16];
-	uint16_t hidden[8]; /* 认得、但是没有报出来的 */
+	uint16_t hidden[8]; /* accepted but not reported */
 };
 #define COMMON 0x1001, 0x1002, 0x1003, 0x1004, 0x1005, 0x1006, 0x1007, 0x1008, 0x1009, 0x100b, 0x1014, 0x1015, 0x1016, 0x101b
 
@@ -107,7 +110,7 @@ is_listed (const uint16_t *list, uint16_t code)
 	return 0;
 }
 
-/* 卡里的东西 */
+/* ---- Content of the card ---- */
 
 enum { FOLDER = 0x3001, JPEG = 0x3801, RAW = 0x3800, MOVIE = 0x300d, CR3 = 0xb108 };
 
@@ -119,13 +122,13 @@ struct object {
 	int fetched, refused;
 };
 static struct object objects[1024];
-static int object_count, kept_objects; /* kept_objects：文件夹，格式化之后还在 */
-static int photos; /* 编到第几号 */
+static int object_count, kept_objects; /* kept_objects: folders, which stay after formatting */
+static int photos; /* last number used in a file name */
 static int presses;
 static int lists_refused;
 
 static int in_memory (void) { return setting ("FAKE_MEMORY", brand->vendor_extension == 0x0e); }
-static int only_memory (void) { return in_memory () && brand->vendor_extension == 0x0e; } /* 卡都看不到 */
+static int only_memory (void) { return in_memory () && brand->vendor_extension == 0x0e; } /* the card is not visible either */
 
 static struct object *
 add_object (int slot, uint32_t parent, uint16_t format, const char *name, uint32_t size)
@@ -157,7 +160,7 @@ add_photo (int is_old, void (*added) (const struct object *))
 
 			snprintf (name, sizeof (name), "P%07d.%s", photos, kind);
 			object = add_object (slot, slot * 0x1000000 + 0x902, !strcmp (kind, "JPG") ? JPEG : !strcmp (kind, "MOV") ? MOVIE : RAW, name, size + photos * 7 + *kind);
-			/* 一次快门存的几个文件是同一个时间 */
+			/* All files of one shot have the same time. */
 			if (!*date)
 				memcpy (date, object->date, sizeof (date));
 			memcpy (object->date, date, sizeof (date));
@@ -172,7 +175,7 @@ add_photo (int is_old, void (*added) (const struct object *))
 			file = fopen (path, "wb");
 			fwrite (object->data, 1, object->size, file);
 			fclose (file);
-			object->fetched = is_old || slot > 1; /* 索尼的内存里只有一份 */
+			object->fetched = is_old || slot > 1; /* Sony keeps only one copy in memory */
 			if (added)
 				added (object);
 		}
@@ -201,7 +204,7 @@ free_memory (uint32_t handle)
 	return OK;
 }
 
-/* 索尼：没有取走的第一张 */
+/* Sony: the first photo not fetched yet. */
 static struct object *
 memory_object (int *count)
 {
@@ -214,12 +217,12 @@ memory_object (int *count)
 	return first;
 }
 
-/* 事件 */
+/* ---- Events ---- */
 
 static int plugged = 1, opened, news;
 static struct channel_message events[1024];
 static int event_first, event_last, events_taken, events_dropped;
-static struct buffer pending; /* 佳能、尼康：等着来问的 */
+static struct buffer pending; /* Canon, Nikon: waiting to be polled */
 static int pending_count;
 static int control_mode, remote_mode, event_mode, half_pressed;
 
@@ -303,7 +306,7 @@ press (void)
 		push_event (0xc107, 0x12000020);
 }
 
-/* 命令。回答的数据放进 out，返回回应码 */
+/* Runs a command. Puts response data into out and returns the response code. */
 
 static uint16_t
 answer (const struct channel_message *command, const uint8_t *in, size_t in_size, struct buffer *out,
@@ -342,7 +345,7 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 			put32 (out, MEMORY_STORAGE);
 			return OK;
 		}
-		/* 松下答的是空的 */
+		/* Panasonic returns an empty list. */
 		count = brand->vendor_extension == 0x1c ? 0 : setting ("FAKE_SLOTS", 1);
 		put32 (out, count);
 		for (int i = 0; i < count; i++)
@@ -403,14 +406,14 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 		object->fetched |= p[0] == MEMORY_OBJECT;
 		return OK;
 
-	/* 松下 */
+	/* ---- Panasonic ---- */
 	case 0x9404:
 		if (p[0] != 0x3000011)
 			return 0x201d;
 		press ();
 		return OK;
 
-	/* 佳能 */
+	/* ---- Canon ---- */
 	case 0x9114:
 		remote_mode = p[0];
 		return OK;
@@ -459,7 +462,7 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 	case 0x9117:
 		return free_memory (p[0]);
 
-	/* 尼康 */
+	/* ---- Nikon ---- */
 	case 0x9202:
 		if (brand->vendor_extension == 0x0a)
 			return OK;
@@ -478,7 +481,7 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 	case 0x90c3:
 		return free_memory (p[0]);
 
-	/* 富士：没有事件，自己去列 */
+	/* Fujifilm: no events, the computer lists the files itself. */
 	case 0x100e:
 		return OK;
 	case 0x100b:
@@ -532,7 +535,7 @@ answer (const struct channel_message *command, const uint8_t *in, size_t in_size
 	return NOT_SUPPORTED;
 }
 
-/* 手里的动作 */
+/* Runs the manual actions. */
 
 static void *
 control (void *unused)

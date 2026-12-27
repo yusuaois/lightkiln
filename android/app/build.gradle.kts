@@ -39,8 +39,9 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // 由版本号算出，每段占两位，末四位留给分架构的包（Flutter 会加 1000、2000）：3.0.1 → 300010000。
-        // 新版本的任何一种包都能盖过旧版本的任何一种
+        // Derived from the version, two digits per part. The last four digits are left for the
+        // per-ABI packages (Flutter adds 1000 or 2000): 3.0.1 → 300010000. Any package of a newer
+        // version then replaces any package of an older one.
         versionCode = flutter.versionName.substringBefore('-').split('.')
             .fold(0) { code, part -> code * 100 + part.toInt() } * 10000
         versionName = flutter.versionName
@@ -70,7 +71,8 @@ android {
 
     buildTypes {
         release {
-            // key.properties 不存在时回退 debug 签名，确保本地开发不受影响
+            // Falls back to debug signing when key.properties is missing, so local builds work
+            // without it.
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
@@ -78,7 +80,6 @@ android {
             }
         }
         debug {
-            // 给 debug 包的包名自动加上 .debug 后缀
             applicationIdSuffix = ".debug"
         }
     }

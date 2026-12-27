@@ -1,5 +1,5 @@
-/* 假的 WPD：把 fake_camera.c 装成系统的相机通道，用来试 src/channel_wpd.cpp。
- * 编 fake_camera.c 和这个文件时，channel_xxx 都改名成 fake_xxx。 */
+/* Fake WPD: presents fake_camera.c as the camera channel of the system, to test src/channel_wpd.cpp.
+ * When compiling fake_camera.c and this file, channel_xxx is renamed to fake_xxx. */
 #include "../src/wpd.h"
 
 #include <pthread.h>
@@ -43,7 +43,7 @@ copy (const std::wstring &text)
 	return out;
 }
 
-/* 一组数 */
+/* A list of numbers. */
 
 class Collection : public Object<IPortableDevicePropVariantCollection> {
 	std::vector<ULONG> values;
@@ -78,7 +78,8 @@ new_collection (const channel_message &message)
 	return collection;
 }
 
-/* 一组「名字 = 值」。取的类型和存的不一样时，和真的一样回错误 */
+/* A set of named values. Like the real one, returns an error when a value is read as another type than
+ * it was stored. */
 
 struct Less {
 	bool operator() (const PROPERTYKEY &a, const PROPERTYKEY &b) const { return memcmp (&a, &b, sizeof (a)) < 0; }
@@ -156,7 +157,7 @@ public:
 	UNUSED (Clear ())
 };
 
-/* 相机 */
+/* ---- Camera ---- */
 
 static const HRESULT gone = HRESULT_FROM_WIN32 (ERROR_DEVICE_NOT_CONNECTED);
 static const std::wstring context_name = L"transfer";
@@ -166,7 +167,7 @@ class Device : public Object<IPortableDevice> {
 	pthread_t thread;
 	volatile bool stopped = false;
 
-	/* 正在传的那一条 */
+	/* the transfer in progress */
 	bool transferring = false;
 	enum channel_direction direction;
 	channel_message command, reply;
@@ -345,7 +346,7 @@ public:
 	UNUSED (GetPnPDeviceID (LPWSTR *))
 };
 
-/* 相机的单子：前面放一个不是 USB 的 */
+/* List of cameras, starting with one that is not on USB. */
 
 class Manager : public Object<IPortableDeviceManager> {
 public:
@@ -379,7 +380,7 @@ public:
 	UNUSED (GetPrivateDevices (LPWSTR *, DWORD *))
 };
 
-/* 在这个进程里登记成系统的那几个类 */
+/* Registers itself in this process as the classes of the system. */
 
 template <class Class>
 class Factory : public Object<IClassFactory> {

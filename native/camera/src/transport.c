@@ -1,7 +1,9 @@
-/* ptp2 驱动的收发层，代替 libgphoto2 的 camlibs/ptp2/usb.c：同样的函数，底下换成 channel.h。
+/* Transport of the ptp2 driver, replacing camlibs/ptp2/usb.c of libgphoto2: the same functions on
+ * top of channel.h.
  *
- * ptp2 先发命令，再取数据、发数据或者等回应；系统的通道要一次说清命令和数据的方向。
- * 所以 ptp_usb_sendreq 只记下命令，下一步叫的是哪个函数，就在那里发出去。 */
+ * ptp2 sends the command first and then reads data, writes data or waits for the response. The
+ * channel of the system needs the command and the direction of the data in one call, so
+ * ptp_usb_sendreq only stores the command, and the function called next sends it. */
 #include "config.h"
 
 #include <stdlib.h>
@@ -15,7 +17,7 @@
 
 #include <ltdl.h>
 
-#undef ARRAYSIZE /* windows.h 里也有一个 */
+#undef ARRAYSIZE /* windows.h defines one too */
 #include "ptp.h"
 #include "ptp-private.h"
 
@@ -28,7 +30,8 @@ static uint32_t deletable;
 
 void transport_allow_delete (uint32_t handle) { deletable = handle; }
 
-/* 会删照片、改卡里的内容、格式化、关机、重置、升级固件的，一条都不发 */
+/* Commands that are never sent: those that delete photos, change the card, format, power off, reset
+ * or update the firmware. */
 static int
 is_forbidden (const PTPParams *params, const PTPContainer *req)
 {
@@ -52,7 +55,7 @@ is_forbidden (const PTPParams *params, const PTPContainer *req)
 	if (params->deviceinfo.VendorExtensionID != PTP_VENDOR_PANASONIC)
 		return 0;
 	switch (req->Code) {
-	case PTP_OC_PANASONIC_9406: /* 格式化、清洁传感器、升级固件 */
+	case PTP_OC_PANASONIC_9406: /* format, clean the sensor, update the firmware */
 	case PTP_OC_PANASONIC_PowerControl:
 	case PTP_OC_PANASONIC_SendDataInfo:
 	case PTP_OC_PANASONIC_StartSendData:
@@ -89,7 +92,7 @@ ptp_usb_sendreq (PTPParams *params, PTPContainer *req, int dataphase)
 		req->Code, req->Nparam, { req->Param1, req->Param2, req->Param3, req->Param4, req->Param5 },
 	};
 	replied = 0;
-	/* 会话是系统的驱动开着的 */
+	/* The driver of the system keeps the session open. */
 	if (req->Code == PTP_OC_OpenSession || req->Code == PTP_OC_CloseSession) {
 		reply = (struct channel_message) { .code = PTP_RC_OK };
 		replied = 1;
@@ -203,13 +206,13 @@ ptp_usb_event_check_queue (PTPParams *params, PTPContainer *event)
 	return next_event (params, event, 0);
 }
 
-/* USB 的控制请求，系统的通道不给用 */
+/* USB control requests, which the channel of the system does not offer. */
 uint16_t ptp_usb_control_get_extended_event_data (PTPParams *params, char *buffer, int *size) { return PTP_ERROR_IO; }
 uint16_t ptp_usb_control_get_device_status (PTPParams *params, char *buffer, int *size) { return PTP_ERROR_IO; }
 uint16_t ptp_usb_control_device_reset_request (PTPParams *params) { return PTP_RC_OK; }
 uint16_t ptp_usb_control_cancel_request (PTPParams *params, uint32_t transaction) { return PTP_RC_OK; }
 
-/* 端口：路径就是 channel_open 要的那个 */
+/* Port: its path is the one for channel_open. */
 static int
 port_open (GPPort *port)
 {
@@ -235,7 +238,7 @@ static int port_find (GPPort *port, int vendor, int product) { return GP_OK; }
 static GPPortOperations *
 port_operations (void)
 {
-	/* 端口关上时会 free 掉它 */
+	/* freed when the port is closed */
 	GPPortOperations *operations = calloc (1, sizeof (*operations));
 
 	if (operations)

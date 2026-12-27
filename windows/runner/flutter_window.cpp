@@ -57,7 +57,8 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  // 单独按放一次 Alt 会进系统菜单，吃掉下一个键。Alt + 空格的 lparam 是那个字符，照旧打开菜单
+  // Pressing and releasing Alt alone would open the system menu and swallow the next key. For Alt +
+  // Space lparam is that character, which still opens the menu.
   if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_KEYMENU &&
       lparam == 0) {
     return 0;
@@ -77,7 +78,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
-    // 插拔设备。不分是什么设备，相机换 USB 模式也算；Dart 那边等它停下来再看（CameraArrivals）
+    // A device was connected or removed. Comes for any device, also when a camera changes its USB
+    // mode. The Dart side waits until it settles (CameraArrivals).
     case WM_DEVICECHANGE:
       if (devices_) {
         devices_->InvokeMethod("changed", nullptr);

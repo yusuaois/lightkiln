@@ -1,11 +1,14 @@
-/* 相机接上 USB 就能联机。命令行和输出照 gphoto2 的样子：
+/* Tethers a camera over USB. Command line and output follow gphoto2:
  *
  *   e4pix_camera --auto-detect
- *   e4pix_camera --port <端口> --capture-tethered [--filename %f.%C] [--debug-logfile <文件>]
+ *   e4pix_camera --port <port> --capture-tethered [--filename %f.%C] [--debug-logfile <file>]
  *
- * 照片存进当前文件夹，写完之前叫 tmpfile…。卡里的那一份不动；只在相机内存里的，存好了就放掉。
- * 标准输入来一行 capture 拍一张；来 quit 或者关上，就收尾退出：正在收的那张在卡里的不等它，只在相机内存里的先收完。
- * 相机断开了会等它回来，接着收；断开时拍的补上，卡里联机以前就有的不收。 */
+ * Saves photos in the current directory, named tmpfile… until complete. The copy on the card is not
+ * touched. Photos that exist only in the memory of the camera are released there once saved.
+ * A line "capture" on standard input takes a photo; "quit" or end of input shuts down. A photo that
+ * is being received is then abandoned if it is on the card, and finished if it is only in memory.
+ * When the camera disconnects, it waits for it to return and also fetches what was shot meanwhile,
+ * but not photos from before the start. */
 #include "config.h"
 
 #include <errno.h>
@@ -27,7 +30,7 @@
 #include <gphoto2/gphoto2-setting.h>
 #include "gphoto2-port-info.h"
 
-#undef ARRAYSIZE /* windows.h 里也有一个 */
+#undef ARRAYSIZE /* windows.h defines one too */
 #include "ptp.h"
 #include "ptp-private.h"
 
@@ -36,18 +39,18 @@
 
 enum { EXIT_USAGE = 2, EXIT_NO_CHANNEL = 3, EXIT_NO_CAMERA = 4 };
 
-#define IDLE_MS		200	/* 没有事做时，隔多久问一次相机（不发事件的牌子靠这个） */
+#define IDLE_MS		200	/* how often to poll an idle camera, for brands without events */
 #define RECONNECT_MS	500
-#define MAX_FAILURES	5	/* 连着这么多次不答，就断开重连 */
-#define BUSY_MS		3000	/* 相机在忙时，按快门的重试多久 */
-#define EXIT_MS		1500	/* 收尾超过这么久就不等了 */
-#define MEMORY_MS	3500	/* 手上那张只在相机内存里时，先等它存好，最多这么久 */
+#define MAX_FAILURES	5	/* disconnect and connect again after this many failures in a row */
+#define BUSY_MS		3000	/* how long to retry the shutter while the camera is busy */
+#define EXIT_MS		1500	/* longest time for shutting down */
+#define MEMORY_MS	3500	/* longest time for finishing a photo that is only in camera memory */
 #define NAME_SIZE	128
 
 static volatile int quitting;
-static volatile int keeps_on; /* 驱动在取照片，或者在存只在相机内存里的那一张：要退出也先做完，不然它就没了 */
-static volatile long captures; /* 要拍、还没有拍的张数 */
-static uint32_t chunk_size; /* 0：看牌子 */
+static volatile int keeps_on; /* the driver may be fetching a photo that is only in camera memory: finish it before quitting */
+static volatile long captures; /* photos requested but not taken yet */
+static uint32_t chunk_size; /* 0: depends on the brand */
 
 static void
 say (FILE *stream, const char *format, ...)
@@ -63,7 +66,7 @@ say (FILE *stream, const char *format, ...)
 	GP_LOG_D ("%s", line);
 }
 
-/* 标准输入 */
+/* ---- Standard input ---- */
 
 static void
 sleep_and_exit (void)
@@ -100,7 +103,8 @@ static void *command_thread (void *unused) { read_commands (); return NULL; }
 static void start_command_thread (void) { pthread_t thread; pthread_create (&thread, NULL, command_thread, NULL); }
 #endif
 
-/* 出错时驱动给的说明。它有时出了错自己又补救好了，所以先记着，真的失败了才说 */
+/* Error text of the driver. It sometimes recovers by itself, so keep the text and show it only when
+ * the operation really fails. */
 
 static char reason[256];
 
@@ -124,7 +128,8 @@ fail (const char *what, int result)
 	reason[0] = 0;
 }
 
-/* 驱动的设置：照片存在卡里（不只存在电脑上），电脑按快门时照常对焦 */
+/* Settings of the driver: store photos on the card and not only on the computer, and focus as usual
+ * when the computer releases the shutter. */
 static int
 get_setting (char *id, char *key, char *value, void *data)
 {
@@ -140,10 +145,11 @@ set_setting (char *id, char *key, char *value, void *data)
 	return GP_OK;
 }
 
-/* 相机的型号 */
+/* ---- Camera model ---- */
 
-/* 照驱动的型号表认。表里没有的新机型，照同一个牌子最后一个能遥控拍摄的认：
- * 驱动真正看的是相机自己报的型号和命令 */
+/* Looks the camera up in the model table of the driver. A new model that is not in it gets the entry
+ * of the last model of the same brand with remote capture: the driver goes by the model and the
+ * commands that the camera itself reports. */
 static int
 find_abilities (const struct channel_camera *camera, CameraAbilities *abilities)
 {
@@ -186,7 +192,7 @@ auto_detect (void)
 	return 0;
 }
 
-/* 连上、断开 */
+/* ---- Connect and disconnect ---- */
 
 static int
 find_camera (const char *port, struct channel_camera *camera, CameraAbilities *abilities)
@@ -203,10 +209,11 @@ find_camera (const char *port, struct channel_camera *camera, CameraAbilities *a
 	return count < 0 ? count : GP_ERROR_IO_USB_FIND;
 }
 
-/* 代替驱动的文件夹函数。它列一个文件夹要把里面每个文件的信息都问一遍，卡里照片多时很慢；
- * 这里只要新照片的路径找得到，给已经问过的那些卡和文件夹就够了，每一层都给全部的名字。
- * 有哪几张卡也从照片的信息里拿：直接问的话，松下答的是空的。
- * 没有写文件、删文件的函数，相机里的文件就动不了。 */
+/* Replaces the folder function of the driver, which queries every file in a folder and is slow with
+ * many photos on the card. Only paths of new photos must be found, so the cards and folders already
+ * seen are enough, and every level returns all names.
+ * The cards also come from the info of the photos, because Panasonic returns an empty list.
+ * There are no functions to write or delete files, so files on the camera cannot be changed. */
 static int
 list_folders (CameraFilesystem *fs, const char *folder, CameraList *list, void *data, GPContext *context)
 {
@@ -275,10 +282,11 @@ open_camera (const char *port, const CameraAbilities *abilities, GPContext *cont
 	return result;
 }
 
-/* 断开时拍的：认得出来的只有句柄。第一次列出来的是已经有的，以后多出来的就是 */
+/* Photos shot while disconnected are known only by handle: the first listing gives those already
+ * present, and handles added in a later one are new. */
 
 static PTPObjectHandles known;
-static int has_list; /* 列成过 */
+static int has_list; /* a listing has succeeded */
 
 static int
 has_handle (const PTPObjectHandles *handles, uint32_t handle)
@@ -310,7 +318,8 @@ le32 (const unsigned char *bytes)
 	return bytes[0] | bytes[1] << 8 | bytes[2] << 16 | (uint32_t) bytes[3] << 24;
 }
 
-/* 列出相机里全部的。库里的那个在相机不答应时当成一张也没有，这里要分得出来 */
+/* Lists all objects in the camera. Unlike the library function, it reports a refusal instead of
+ * returning an empty list. */
 static uint16_t
 list_all (PTPParams *params, PTPObjectHandles *handles)
 {
@@ -319,7 +328,7 @@ list_all (PTPParams *params, PTPObjectHandles *handles)
 	unsigned int size = 0;
 	uint16_t result = ptp_transaction (params, &ptp, PTP_DP_GETDATA, 0, &data, &size);
 
-	/* 先是个数，后面一个句柄 4 个字节 */
+	/* A count, followed by 4 bytes per handle. */
 	if (result == PTP_RC_OK && size >= 4)
 		for (uint32_t i = 0; i < le32 (data) && i < (size - 4) / 4; i++)
 			array_push_back (handles, le32 (data + 4 + 4 * i));
@@ -327,7 +336,8 @@ list_all (PTPParams *params, PTPObjectHandles *handles)
 	return result;
 }
 
-/* 富士联机时列出来的都在内存里，卡是看不到的；只有联机时才报内存还能放几张 */
+/* Whether the listed photos are all in camera memory. A tethered Fujifilm hides its card, and only
+ * when tethered does it report the free memory. */
 static int
 fuji_in_memory (PTPParams *params)
 {
@@ -341,16 +351,17 @@ find_missed (Camera *camera)
 	PTPParams *params = &camera->pl->params;
 	PTPObjectHandles now = {0};
 	uint32_t gone = 0;
-	/* 电脑上还没有：没有「已经有的」 */
+	/* Not on the computer yet, so none of them count as already present. */
 	int all_new = fuji_in_memory (params);
 
-	/* 索尼在联机模式下不能列，照片留在它的内存里，连上之后会自己来 */
+	/* Sony cannot list while tethered. The photos stay in its memory and arrive after connecting. */
 	if (params->deviceinfo.VendorExtensionID == PTP_VENDOR_SONY || LOG_ON_PTP_E (list_all (params, &now)) != PTP_RC_OK)
 		return;
 	for_each (uint32_t *, handle, known)
 		gone += !has_handle (&now, *handle);
 	if (!all_new && (!has_list || gone * 2 > known.len)) {
-		/* 原来的大半都不在了：换了卡，或者相机重新编了号，分不出哪些是新的 */
+		/* Most of the old ones are gone: another card, or the camera has numbered its files again. The new
+ * ones cannot be told apart. */
 		free_array (&known);
 		known = now;
 	} else {
@@ -360,7 +371,7 @@ find_missed (Camera *camera)
 		free_array (&now);
 	}
 	has_list = 1;
-	/* 富士不报新照片，驱动把缓存里没有的当成新的 */
+	/* Fujifilm does not report new photos. The driver treats those missing in its cache as new. */
 	if (params->deviceinfo.VendorExtensionID == PTP_VENDOR_FUJI)
 		for_each (uint32_t *, handle, known) {
 			PTPObject *object;
@@ -376,9 +387,10 @@ remember_handle (uint32_t handle)
 	return GP_OK;
 }
 
-/* 收照片 */
+/* ---- Receive photos ---- */
 
-/* 收过的。同一张会来两次：两张卡存一样的，或者系统和相机各报一次 */
+/* Photos already received. One can arrive twice: with two cards that store the same, or when both the
+ * system and the camera report it. */
 typedef struct {
 	uint32_t handle, storage;
 	char name[NAME_SIZE];
@@ -404,7 +416,8 @@ add_received (const Photo *photo)
 	return GP_OK;
 }
 
-/* 只在相机内存里、没有存进卡的，不放掉的话内存会满。返回有没有放掉 */
+/* Releases a photo that is only in the memory of the camera and not on a card, or the memory fills
+ * up. Returns whether it was released. */
 static int
 release_memory (Camera *camera, uint32_t handle)
 {
@@ -426,7 +439,7 @@ release_memory (Camera *camera, uint32_t handle)
 	return 0;
 }
 
-/* 电脑上已经存好了 */
+/* The photo is saved on the computer. */
 static int
 finish_photo (Camera *camera, uint32_t handle)
 {
@@ -435,14 +448,14 @@ finish_photo (Camera *camera, uint32_t handle)
 
 static const char *temporary = "tmpfile";
 
-/* 写完了，改成正式的名字；已经有的不盖掉 */
+/* Renames the complete file to its final name. Does not overwrite an existing one. */
 static int
 finish_file (const char *camera_name)
 {
 	char name[NAME_SIZE], target[NAME_SIZE + 16];
 	const char *extension;
 
-	/* 索尼的内存里的照片，驱动在前面加了 capt_ */
+	/* The driver puts capt_ in front of the names of photos in the memory of Sony cameras. */
 	snprintf (name, sizeof (name), "%.*s", NAME_SIZE - 1, strncmp (camera_name, "capt_", 5) ? camera_name : camera_name + 5);
 	for (char *c = name; *c; c++)
 		if ((unsigned char) *c < ' ' || strchr ("<>:\"/\\|?*", *c))
@@ -476,7 +489,8 @@ capture (Camera *camera, GPContext *context)
 		fail ("capture failed", result);
 }
 
-/* 事件只给了路径；驱动刚读过它的信息，在缓存里找得到 */
+/* The event has only the path. The driver has just read the info of the photo, so it is in the
+ * cache. */
 static PTPObject *
 find_object (PTPParams *params, const CameraFilePath *path)
 {
@@ -504,13 +518,14 @@ write_data (PTPParams *params, void *file, unsigned long size, unsigned char *da
 	return fwrite (data, 1, size, file) == size ? PTP_RC_OK : PTP_RC_GeneralError;
 }
 
-/* 一块一块取，两块之间可以按快门；富士不认取一块的命令 */
+/* Reads in chunks, so that the shutter can be released in between. Fujifilm does not know the
+ * command for a part of a file. */
 static uint16_t
 read_object (Camera *camera, GPContext *context, uint32_t handle, uint64_t size, FILE *file)
 {
 	PTPParams *params = &camera->pl->params;
 	PTPDataHandler handler = { .putfunc = write_data, .priv = file };
-	/* 大一些快，但是按快门要等的也久；佳能的 EOS R 只受得了 1 MB */
+	/* Larger chunks are faster but delay the shutter. The Canon EOS R accepts at most 1 MB. */
 	uint32_t chunk = chunk_size ? chunk_size : params->deviceinfo.VendorExtensionID == PTP_VENDOR_PANASONIC ? 4 << 20 : 1 << 20;
 
 	if (!ptp_operation_issupported (params, PTP_OC_GetPartialObject) ||
@@ -550,7 +565,7 @@ receive (Camera *camera, GPContext *context, const CameraFilePath *path)
 
 	snprintf (photo.name, sizeof (photo.name), "%s", path->name);
 	if (object) {
-		/* 卡里有的：要退出时不等它 */
+		/* It is on the card: do not finish it when quitting. */
 		if (!camera->pl->in_memory && !fuji_in_memory (params))
 			keeps_on = 0;
 		handle = photo.handle = object->oid;
@@ -574,7 +589,7 @@ receive (Camera *camera, GPContext *context, const CameraFilePath *path)
 		if (result == GP_OK && ftell (file) < photo.size)
 			result = GP_ERROR_CORRUPTED_DATA;
 	} else {
-		/* 没有存在卡里的，驱动已经取到内存里了 */
+		/* Photos not on the card: the driver has already fetched them into memory. */
 		const char *data;
 		unsigned long size;
 
@@ -600,7 +615,8 @@ receive (Camera *camera, GPContext *context, const CameraFilePath *path)
 	return finish_photo (camera, handle);
 }
 
-/* 收过一张之后，路径的树和照片的信息都不留：格式化以后，句柄和名字会从头再来 */
+/* After every photo drop the path tree and the photo info: formatting the card starts handles and
+ * names from the beginning. */
 static void
 forget_photos (Camera *camera)
 {
@@ -610,11 +626,11 @@ forget_photos (Camera *camera)
 			object->flags = 0;
 }
 
-/* 联机，直到相机不在了或者要退出 */
+/* Tethers until the camera is gone or the program should quit. */
 static void
 tether (Camera *camera, GPContext *context)
 {
-	/* 连上时没有列成的，空下来再列一次 */
+	/* If the listing failed on connecting, lists again when idle. */
 	enum { NONE_MISSED, MISSED, LOOKED_AGAIN } missed = has_list ? NONE_MISSED : MISSED;
 	int failures = 0;
 
@@ -625,7 +641,7 @@ tether (Camera *camera, GPContext *context)
 
 		if (captures)
 			capture (camera, context);
-		/* 事件丢过，里面可能有新照片 */
+		/* Events were dropped, and new photos may be among them. */
 		if (missed == NONE_MISSED && channel_dropped ())
 			missed = MISSED;
 		keeps_on = 1;
@@ -654,7 +670,7 @@ tether (Camera *camera, GPContext *context)
 					fail (path.name, result);
 				if (result != GP_ERROR_IO_WRITE)
 					break;
-				/* 硬盘满了：过一会儿再存，相机里的那一份还在 */
+				/* The disk is full: try again later, the camera still has its copy. */
 				channel_wait (RECONNECT_MS);
 				if (captures)
 					capture (camera, context);
@@ -665,7 +681,7 @@ tether (Camera *camera, GPContext *context)
 			keeps_on = 0;
 			forget_photos (camera);
 		} else if (type == GP_EVENT_TIMEOUT && missed == MISSED) {
-			/* 没有问到的、没有取完的：手上的都收完了，回头找一遍 */
+			/* Everything at hand is received: look again for photos that were missed or incomplete. */
 			find_missed (camera);
 			missed = LOOKED_AGAIN;
 		} else if (type == GP_EVENT_TIMEOUT) {
@@ -712,7 +728,7 @@ capture_tethered (const char *port, GPContext *context)
 	return 0;
 }
 
-/* 日志 */
+/* ---- Log ---- */
 
 static struct timeval log_start;
 
@@ -778,6 +794,6 @@ main (int argc, char **argv)
 	if (detect)
 		return auto_detect ();
 	if (tethered && port)
-		_exit (capture_tethered (port, context)); /* 读标准输入的线程还占着它，exit 会等下去 */
+		_exit (capture_tethered (port, context)); /* The thread that reads standard input still holds it, and exit would wait. */
 	return usage ();
 }

@@ -22,10 +22,12 @@ import java.util.UUID
 import kotlin.concurrent.thread
 
 /**
- * 把下载好的 APK 交给系统安装（lib/services/app/update_installer.dart）。装的是自己的新版本：安卓 12 起系统可以不再
- * 问用户，它要问时把确认窗口打开。装的时候系统会结束应用，之后由 [UpdatedReceiver] 发通知。
+ * Hands a downloaded APK to the system installer (lib/services/app/update_installer.dart). From
+ * Android 12 on the system may update the app without asking; when it wants to ask, this opens its
+ * confirmation. Installing ends the app, and [UpdatedReceiver] then posts a notification.
  *
- * `install` 正常返回：没有装，也没有出错（用户没有允许、点了取消）；系统拒绝时返回错误
+ * `install` returns normally when nothing was installed and nothing failed (permission not granted, or
+ * cancelled). It returns an error when the system refuses.
  */
 class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger) : MethodChannel.MethodCallHandler {
 
@@ -40,14 +42,15 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
     private val tokenKey = "${activity.packageName}.UPDATE_TOKEN"
     private val installer get() = activity.packageManager.packageInstaller
 
-    /** 正在装的这一次；为 null 时没有在装 */
+    /** The pending reply of the running install, null when there is none. */
     private var result: MethodChannel.Result? = null
     private var apk: File? = null
     private var sessionId = -1
 
     /**
-     * 这一次的口令，只有自己和系统知道。安卓 13 以前别的应用也能给 [status] 发广播，系统的回话里带着它才认：
-     * 回话是系统往 [statusIntent] 里添结果发回来的，原来放进去的东西都还在
+     * One-time token, known only to this app and the system. Before Android 13 other apps can send
+     * broadcasts to [status], so a reply counts only when it carries the token. The system replies by
+     * adding its result to [statusIntent] and keeps what the intent already held.
      */
     private var token: String? = null
 
@@ -74,7 +77,7 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val path = call.argument<String>("path")
         if (call.method != "install" || path == null) return result.notImplemented()
-        finish() // 上一次的确认窗口还没有答复，又点了一次：重来
+        finish() // Tapped again while the last confirmation is unanswered: start over.
         this.result = result
         apk = File(path)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
@@ -89,7 +92,7 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
         }
     }
 
-    /** 从「安装未知应用」回来：允许了就接着装 */
+    /** Back from "Install unknown apps": continues if it was allowed. */
     fun onActivityResult(requestCode: Int) {
         if (requestCode != PERMISSION_REQUEST || result == null) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity.packageManager.canRequestPackageInstalls()) {
@@ -133,7 +136,7 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
         }
     }
 
-    /** 系统要往里面填结果，所以是可变的；指明了只发给自己 */
+    /** Mutable because the system fills in the result; addressed to this app only. */
     private fun statusIntent(token: String): PendingIntent {
         val mutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
         val intent = Intent(action).setPackage(activity.packageName).putExtra(tokenKey, token)
@@ -170,7 +173,7 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
         result?.error("install", message, null)
     }
 
-    /** 没有装上，收拾这一次的 */
+    /** Cleans up an install that did not finish. */
     private fun finish() {
         val result = result
         this.result = null
@@ -180,7 +183,7 @@ class UpdateInstaller(private val activity: Activity, messenger: BinaryMessenger
             try {
                 installer.abandonSession(sessionId)
             } catch (e: SecurityException) {
-                // 已经结束的会话
+                // The session has already ended.
             }
             sessionId = -1
             UpdatedReceiver.expect(activity, false)

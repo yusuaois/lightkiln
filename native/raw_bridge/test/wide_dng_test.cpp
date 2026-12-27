@@ -1,7 +1,13 @@
-// 宽范围 DNG 的测试。带参数时当小工具用（和别的程序对照、拿真文件试坏文件）：
-//   wide_dng_test write <路径> [宽 高]      写一个内容固定的文件：值 = ((7x + 13y + 101c) mod 4096) / 512，存之前 × 1/4
-//   wide_dng_test dump <路径> <输出>        把主图按 float32（小端，行优先，RGB）倒出来
-//   wide_dng_test fuzz <路径> <次数> [种子]  把文件随机改坏、截断，再读
+// Tests of wide-range DNGs. With arguments it is a tool, to compare with other programs and to test
+// damaged versions of real files:
+//
+//   wide_dng_test write <path> [width height]
+//                                 write a file with fixed content:
+//                                 value = ((7x + 13y + 101c) mod 4096) / 512, stored × 1/4
+//   wide_dng_test dump <path> <output>
+//                                 write the main image as float32 (little-endian, row-major, RGB)
+//   wide_dng_test fuzz <path> <runs> [seed]
+//                                 damage or truncate the file at random and read it
 #include "check.h"
 #include "libdeflate.h"
 #include "wide_dng.h"
@@ -23,7 +29,7 @@
 
 using namespace e4pix::wide;
 
-// 数一数这个程序自己要了多少内存：每块前面记下它多大
+// Counts the memory allocated by this program: every block has its size stored in front.
 namespace
 {
     std::atomic<size_t> g_live{0}, g_peak{0};
@@ -117,7 +123,7 @@ namespace
         return x;
     }
 
-    // 读整张
+    // Reads the whole image.
     Status read_all(const Bytes &file, Layout &layout, std::vector<float> &rgb)
     {
         const Status probed = probe(file, layout);
@@ -160,7 +166,7 @@ namespace
         return meta;
     }
 
-    // 写一个文件：几个线程压、按次序交。order_reversed：压的次序倒过来
+    // Writes a file: several threads compress, and the tiles are committed in order.
     Status write_file(const std::string &path, const Meta &meta, const std::vector<float> &rgb, int threads = 3)
     {
         Writer writer;
@@ -203,13 +209,12 @@ namespace
         return writer.finish();
     }
 
-    // ---------------------------------------------------------------------------------------------------------
-    // 半精度
-    // ---------------------------------------------------------------------------------------------------------
+    // ---- Half floats ----
     void test_half()
     {
         SECTION("half floats");
-        // 每个不小于 0 的有限半精度：换成 float 再换回来是它自己，而且一个比一个大
+        // Every finite half float ≥ 0 survives a round trip through float, and they are in
+        // ascending order.
         size_t wrong = 0, unordered = 0;
         for (uint32_t h = 0; h < 0x7C00; h++)
         {
@@ -220,7 +225,7 @@ namespace
         CHECK_OP(wrong, ==, 0);
         CHECK_OP(unordered, ==, 0);
         CHECK(from_half(0x3C00) == 1.0f && from_half(0x0001) == std::ldexp(1.0f, -24) && from_half(0x7BFF) == 65504.0f);
-        // 两个相邻的之间：正中间取偶，偏一点取近的
+        // Between two neighbors: ties to even, otherwise to the nearer one.
         size_t ties = 0, nearest = 0;
         for (uint32_t h = 0; h + 1 < 0x7C00; h++)
         {
@@ -232,7 +237,7 @@ namespace
         }
         CHECK_OP(ties, ==, 0);
         CHECK_OP(nearest, ==, 0);
-        // 出了范围的
+        // Out of range.
         CHECK_OP(to_half(-1.0f), ==, 0);
         CHECK_OP(to_half(-0.0f), ==, 0);
         CHECK_OP(to_half(std::numeric_limits<float>::quiet_NaN()), ==, 0);
@@ -244,15 +249,13 @@ namespace
         CHECK_OP(to_half(std::numeric_limits<float>::denorm_min()), ==, 0);
     }
 
-    // ---------------------------------------------------------------------------------------------------------
-    // 写出再读回
-    // ---------------------------------------------------------------------------------------------------------
+    // ---- Write and read back ----
     std::vector<float> random_image(int width, int height, Rng &rng)
     {
         std::vector<float> rgb(static_cast<size_t>(width) * static_cast<size_t>(height) * 3);
         for (size_t i = 0; i < rgb.size(); i++)
         {
-            // 大多是平滑的，夹着各种大小的数和几个不该有的
+            // Mostly smooth, mixed with numbers of all sizes and a few that should not occur.
             const uint32_t kind = rng.below(100);
             const double smooth = 0.5 + 0.4 * std::sin(static_cast<double>(i) / 97.0);
             if (kind < 70)
@@ -282,10 +285,10 @@ namespace
             const std::vector<float> rgb = random_image(width, height, rng);
             const std::vector<uint8_t> preview(static_cast<size_t>(48) * 32 * 3, 128);
             const Meta meta = meta_for(width, height, preview, 48, 32);
-            // 路径里有不是 ASCII 的字
+            // A path with non-ASCII characters.
             const std::string path = temp_path("e4pix-宽-test.dng");
             CHECK(write_file(path, meta, rgb) == Status::ok);
-            // 读的那一头先关上再删：Windows 上开着的文件删不掉
+            // Close the reader before deleting: Windows cannot delete an open file.
             {
                 FileBytes file;
                 CHECK(file.open(path.c_str()));
@@ -308,7 +311,8 @@ namespace
         }
     }
 
-    // 不打开文件：正在写的文件在 Windows 上别人打不开
+    // Checks without opening the file: on Windows nobody else can open a file that is being
+    // written.
     bool exists(const std::string &path)
     {
         std::error_code ignored;
@@ -325,7 +329,7 @@ namespace
         const Meta meta = meta_for(width, height, preview, 16, 16);
         const std::string path = temp_path("e4pix-wide-refuse.dng");
         {
-            // 没有写完就放手：文件不留下
+            // Destroyed before it is complete: no file is left.
             Writer writer;
             CHECK(writer.open(path.c_str(), meta) == Status::ok);
             CHECK(exists(path));
@@ -337,12 +341,12 @@ namespace
         {
             Writer writer;
             CHECK(writer.open(path.c_str(), meta) == Status::ok);
-            // 行不在块的边上、出了画面
+            // Rows that do not start at a tile or lie outside the image.
             CHECK(writer.encode(1, kTile, rgb.data()) == nullptr);
             CHECK(writer.encode(0, 100, rgb.data()) == nullptr);
             CHECK(writer.encode(768, 1024, rgb.data()) == nullptr);
             CHECK(writer.encode(0, kTile, nullptr) == nullptr);
-            // 次序不对
+            // Wrong order.
             void *second = writer.encode(kTile, 2 * kTile, rgb.data());
             CHECK(second != nullptr);
             CHECK(!writer.commit(kTile, 2 * kTile, second));
@@ -350,7 +354,7 @@ namespace
         }
         CHECK(!exists(path));
         {
-            // 少写了一行块
+            // A row of tiles is missing.
             Writer writer;
             CHECK(writer.open(path.c_str(), meta) == Status::ok);
             void *first = writer.encode(0, kTile, rgb.data());
@@ -378,18 +382,16 @@ namespace
         CHECK(!exists(path));
     }
 
-    // ---------------------------------------------------------------------------------------------------------
-    // 别的存法：测试自己写一个最简单的 TIFF
-    // ---------------------------------------------------------------------------------------------------------
+    // ---- Other layouts: the test writes a minimal TIFF itself ----
     struct Variant
     {
         int width = 0, height = 0;
         int bits = 16, compression = 1, predictor = 1;
         bool tiled = false, big = false;
-        // 块的宽高（条带时只用高）
+        // Size of a block (only the height for strips).
         int block_width = 0, block_height = 0;
         bool levels = false;
-        // 故意写错的地方
+        // Deliberate errors.
         int photometric = 34892, format = 3, subfile = 0, samples = 3;
         bool loop = false;
         uint32_t magic = 42;
@@ -435,7 +437,7 @@ namespace
         }
     };
 
-    // 一个样本：存的位、读出来该是多少（不经过被测的代码）
+    // A sample: the stored bits and the value they should give, without the code under test.
     struct Sample
     {
         uint32_t bits;
@@ -465,7 +467,7 @@ namespace
         return s;
     }
 
-    // 造一个文件；expected 是读出来该有的值
+    // Makes a file. expected gets the values that reading it should give.
     std::vector<uint8_t> make_tiff(const Variant &v, Rng &rng, std::vector<float> &expected)
     {
         const int bytes_per = v.bits / 8;
@@ -476,7 +478,7 @@ namespace
         const float black[3] = {0.125f, 0.25f, 0.0625f}, white = 4;
         expected.assign(static_cast<size_t>(v.width) * static_cast<size_t>(v.height) * 3, 0.0f);
 
-        // 各块的字节
+        // Bytes of every block.
         std::vector<std::vector<uint8_t>> data(blocks);
         libdeflate_compressor *compressor = libdeflate_alloc_compressor(6);
         for (size_t i = 0; i < blocks; i++)
@@ -502,7 +504,7 @@ namespace
                     }
                     for (int b = 0; b < bytes_per; b++)
                     {
-                        // b = 0 是最高的字节
+                        // b = 0 is the highest byte.
                         const uint8_t byte = static_cast<uint8_t>(sample.bits >> (8 * (bytes_per - 1 - b)));
                         if (v.predictor != 1)
                             row[static_cast<size_t>(b) * samples + s] = byte;
@@ -527,7 +529,7 @@ namespace
         }
         libdeflate_free_compressor(compressor);
 
-        // 目录：条目按标签从小到大
+        // Directory with entries sorted by tag.
         struct Tag
         {
             uint32_t tag, type, count;
@@ -561,7 +563,7 @@ namespace
         tags.push_back({339, 3, 3, {format, format, format}});
         if (v.levels)
         {
-            // 分数：1/8、1/4、1/16 和 4/1
+            // Fractions: 1/8, 1/4, 1/16 and 4/1.
             tags.push_back({50714, 5, 3, {1, 8, 1, 4, 1, 16}});
             tags.push_back({50717, 4, 1, {static_cast<uint32_t>(white)}});
         }
@@ -577,7 +579,7 @@ namespace
                 extra += unit(tags[k].type) * tags[k].count;
                 extra += extra & 1;
             }
-        // 块接在后面
+        // The blocks follow.
         std::vector<uint32_t> offsets(blocks), counts(blocks);
         for (size_t i = 0; i < blocks; i++)
         {
@@ -696,7 +698,7 @@ namespace
         base.predictor = 3;
         Memory file;
 
-        // 不是浮点的线性 DNG
+        // Not a floating-point linear DNG.
         Variant v = base;
         v.photometric = 2;
         file.data = make_tiff(v, rng, expected);
@@ -720,12 +722,13 @@ namespace
         file.data.assign(1000, 'x');
         CHECK(probe(file, layout) == Status::not_wide);
 
-        // 是，但读不了：别的压缩方式（说得出是哪一种）、不是三个通道
+        // A wide-range DNG that cannot be read: another compression (which is reported), or not
+        // three channels.
         v = base;
         v.compression = 1;
         file.data = make_tiff(v, rng, expected);
         {
-            // 把压缩方式改成有损 JPEG 的编号
+            // Change the compression to the number of lossy JPEG.
             Memory changed = file;
             bool done = false;
             for (size_t at = 10; at + 12 <= changed.data.size() && !done; at += 12)
@@ -745,31 +748,31 @@ namespace
         file.data = make_tiff(v, rng, expected);
         CHECK(probe(file, layout) == Status::unsupported);
 
-        // 坏的：目录绕回自己
+        // Corrupt: the directory points back to itself.
         v = base;
         v.loop = true;
         file.data = make_tiff(v, rng, expected);
         CHECK(probe(file, layout) == Status::corrupt);
-        // 截断：块出了文件
+        // Truncated: a block extends beyond the file.
         file.data = make_tiff(base, rng, expected);
         const std::vector<uint8_t> good = file.data;
         file.data.resize(good.size() - 40);
         CHECK(probe(file, layout) == Status::corrupt);
         file.data.resize(60);
         CHECK(probe(file, layout) == Status::corrupt);
-        // 压缩的数据坏了：到解那一块时才知道
+        // Damaged compressed data shows only when that block is decoded.
         file.data = good;
         CHECK(probe(file, layout) == Status::ok);
         for (size_t i = 0; i < 16; i++)
             file.data[static_cast<size_t>(layout.offsets[1]) + 4 + i] ^= 0x5A;
         CHECK(read_all(file, layout, got) == Status::corrupt);
-        // on_block 说停
+        // on_block asks to stop.
         file.data = good;
         CHECK(probe(file, layout) == Status::ok);
         int seen = 0;
         CHECK(read(file, layout, [&](int, int, int, int, const float *) { return ++seen < 2; }) == Status::cancelled);
         CHECK_OP(seen, ==, 2);
-        // 别人给的 Layout 不对
+        // A wrong Layout from the caller.
         Reader reader;
         int x, y, w, h;
         const float *rgb;
@@ -777,7 +780,8 @@ namespace
         Layout wrong = layout;
         wrong.offsets[0] = good.size();
         CHECK(reader.block(file, wrong, 0, x, y, w, h, rgb) == Status::corrupt);
-        // 一块写着比上限还长，文件也有这么大：不照着要内存
+        // A block declared longer than the limit in a file that is really that large: must not
+        // allocate as much.
         struct Huge : Bytes
         {
             uint64_t size() const override { return uint64_t(3) << 30; }
@@ -790,7 +794,8 @@ namespace
         wrong.bits = 12;
         CHECK(reader.block(file, wrong, 0, x, y, w, h, rgb) == Status::bad_argument);
 
-        // 不该有的值：负数、NaN 读成 0，无穷读成最大的有限数
+        // Values that should not occur: negative ones and NaN are read as 0, infinity as the
+        // largest finite number.
         v = base;
         v.bits = 32;
         v.compression = 1;
@@ -806,9 +811,7 @@ namespace
         CHECK(got[0] == 0 && got[1] == 0 && got[2] == std::numeric_limits<float>::max() && got[3] == 0);
     }
 
-    // ---------------------------------------------------------------------------------------------------------
-    // 坏文件：随机改字节、截断
-    // ---------------------------------------------------------------------------------------------------------
+    // ---- Damaged files: random bytes and truncation ----
     struct FuzzTotals
     {
         size_t runs = 0, ok = 0, peak = 0;
@@ -820,7 +823,7 @@ namespace
         Rng rng(seed);
         Memory file;
         const uint32_t size = static_cast<uint32_t>(good.size());
-        // 文件头（目录）大多在最前面：一半的改动落在那里
+        // The header is mostly at the start, so half of the changes go there.
         const uint32_t front = std::min<uint32_t>(size, 2048);
         for (size_t i = 0; i < iterations; i++)
         {
@@ -844,7 +847,7 @@ namespace
                     else if (how == 2)
                         file.data[at] = rng.below(2) ? 0xFF : 0x00;
                     else
-                        // 一个 32 位的数整个换掉
+                        // Replace a whole 32-bit number.
                         for (uint32_t b = 0; b < 4 && at + b < size; b++)
                             file.data[at + b] = static_cast<uint8_t>(rng.below(4) == 0 ? rng.below(256) : (rng.below(2) ? 0xFF : 0));
                 }
@@ -870,7 +873,7 @@ namespace
         Rng rng(5);
         std::vector<std::vector<uint8_t>> files;
         std::vector<float> expected;
-        // 我们自己写的
+        // Files made by the writer.
         {
             const int width = 300, height = 280;
             const std::vector<float> rgb = random_image(width, height, rng);
@@ -881,7 +884,7 @@ namespace
             CHECK(load(path, files.back()));
             e4pix::File::remove(path.c_str());
         }
-        // 别的存法
+        // Other layouts.
         for (int k = 0; k < 6; k++)
         {
             Variant v;
@@ -907,14 +910,12 @@ namespace
         std::printf("   %zu broken files (%zu still readable), most memory for one %.1f MB, slowest %.1f ms\n", totals.runs, totals.ok,
                     static_cast<double>(totals.peak) / 1048576, 1000 * totals.slowest);
         CHECK_OP(totals.runs, >=, 40000);
-        // 没有哪一个要的内存超过「文件有多大就最多解出多少」的上限，也没有哪一个慢
+        // No file needs more memory than its size can decode to, and none is slow.
         CHECK_OP(totals.peak, <, std::max<size_t>(size_t(64) << 20, largest * 1100));
         CHECK_OP(totals.slowest, <, 2.0);
     }
 
-    // ---------------------------------------------------------------------------------------------------------
-    // 小工具
-    // ---------------------------------------------------------------------------------------------------------
+    // ---- Tools ----
     int tool_write(const char *path, int width, int height)
     {
         std::vector<float> rgb(static_cast<size_t>(width) * static_cast<size_t>(height) * 3);

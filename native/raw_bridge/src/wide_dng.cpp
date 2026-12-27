@@ -18,30 +18,28 @@ namespace e4pix
     {
         namespace
         {
-            // 半精度的尾数留几位（10 = 全留）
+            // Mantissa bits kept in half floats (10 = all).
             constexpr int kMantissaBits = 10;
             constexpr int kDeflateLevel = 6;
-            // 写：边长、预览边长的上限
+            // Writer: largest side of the image and of the preview.
             constexpr int kMaxSide = 1 << 20, kMaxPreviewSide = 8192;
 
-            // 读：查到超过这些就当文件坏了
+            // Reader: files that exceed these limits count as corrupt.
             constexpr size_t kMaxIfds = 64, kMaxEntries = 4096, kMaxSubIfds = 16, kMaxBlocks = size_t(1) << 20;
-            // 一块解出来最多这么多字节
+            // Largest decoded size of a block in bytes.
             constexpr uint64_t kMaxBlockBytes = uint64_t(1) << 30;
-            // deflate 最多能把这么多字节压成 1 个字节
+            // Largest number of bytes that deflate can compress into one.
             constexpr uint64_t kMaxDeflateRatio = 1032;
-            // JPEG XL 没有这样的比例：整张解出来最多这么多字节
+            // JPEG XL has no such ratio: limit for the whole decoded image in bytes.
             constexpr uint64_t kMaxJxlBytes = uint64_t(1) << 31;
-            // OpcodeList2 里最多看几条、收几个多项式
+            // Limits for OpcodeList2: entries read, polynomials accepted and their degree.
             constexpr uint32_t kMaxOpcodes = 1024, kMaxCurves = 16, kMaxDegree = 8;
 
             constexpr int kCompressionNone = 1, kCompressionDeflate = 8, kCompressionDeflateOld = 32946, kCompressionJxl = 52546;
             constexpr int kPredictorNone = 1, kPredictorFloat = 3, kPredictorFloatX2 = 34894, kPredictorFloatX4 = 34895;
             constexpr int kLinearRaw = 34892, kFormatFloat = 3;
 
-            // ---------------------------------------------------------------------------------------------
-            // 半精度
-            // ---------------------------------------------------------------------------------------------
+            // ---- Half floats ----
             inline uint32_t bits_of(float f)
             {
                 uint32_t x;
@@ -61,7 +59,7 @@ namespace e4pix
                     return 0;
                 const uint32_t x = bits_of(f);
                 uint32_t h;
-                // 四舍五入之后会到无穷的，都是最大的有限数
+                // Everything that would round to infinity becomes the largest finite number.
                 if (x >= 0x477FF000u)
                     h = 0x7BFF;
                 else if (x >= 0x38800000u)
@@ -73,7 +71,7 @@ namespace e4pix
                 }
                 else if (x >= 0x33000000u)
                 {
-                    // 比最小的规格化数还小：值 = h × 2⁻²⁴
+                    // Below the smallest normal number: value = h × 2⁻²⁴.
                     const uint32_t mantissa = (x & 0x7FFFFF) | 0x800000;
                     const uint32_t shift = 126 - (x >> 23);
                     const uint32_t rest = mantissa & ((1u << shift) - 1), middle = 1u << (shift - 1);
@@ -83,7 +81,7 @@ namespace e4pix
                 }
                 else
                     h = 0;
-                // 尾数不全留时：舍入到留下的那几位
+                // With fewer mantissa bits, round to those kept.
                 constexpr uint32_t kStep = 1u << (10 - kMantissaBits), kMask = ~(kStep - 1);
                 if (kStep > 1)
                     h = std::min((h + kStep / 2) & kMask, 0x7BFFu & kMask);
@@ -111,7 +109,7 @@ namespace e4pix
                 return sign | ((exponent + 112) << 23) | (mantissa << 13);
             }
 
-            // 65536 个半精度各是多少
+            // Values of all 65536 half floats.
             const float *half_table()
             {
                 static const std::vector<float> table = [] {
@@ -123,7 +121,7 @@ namespace e4pix
                 return table.data();
             }
 
-            // 24 位的浮点：1 位符号、7 位指数（偏 63）、16 位尾数
+            // 24-bit float: 1 sign bit, 7 exponent bits (bias 63), 16 mantissa bits.
             inline float float24(uint32_t v)
             {
                 const uint32_t sign = (v & 0x800000u) << 8;
@@ -145,9 +143,7 @@ namespace e4pix
                 return float_of(sign | ((exponent + 64) << 23) | (mantissa << 7));
             }
 
-            // ---------------------------------------------------------------------------------------------
-            // 写 TIFF 的目录（小端）
-            // ---------------------------------------------------------------------------------------------
+            // ---- Writing TIFF directories (little-endian) ----
             inline void put16(std::vector<uint8_t> &out, uint32_t v)
             {
                 out.push_back(static_cast<uint8_t>(v & 0xFF));
@@ -170,7 +166,8 @@ namespace e4pix
                 return a ? a : 1;
             }
 
-            // 小数 → 分数。digits > 0：先舍入到这么多位有效数字，是 1/n 的写成 1/n（拍摄信息）；0：尽量准
+            // Decimal number → fraction. digits > 0 first rounds to that many significant digits
+            // and writes 1/n as such, for capture data. 0 is as exact as possible.
             void rational(double v, bool is_signed, int digits, uint32_t &numerator, uint32_t &denominator)
             {
                 if (!std::isfinite(v) || (!is_signed && v < 0))
@@ -194,7 +191,7 @@ namespace e4pix
                 }
                 else
                 {
-                    // 十进制的分母：够准了就停
+                    // Decimal denominators: stop when exact enough.
                     for (;;)
                     {
                         n = std::round(a * d);
@@ -252,7 +249,8 @@ namespace e4pix
                     add(tag, is_signed ? 10 : 5, static_cast<uint32_t>(count), std::move(data));
                 }
 
-                // 目录加上放不进条目的值，一共多少字节（偶数）
+                // Size in bytes (even) of the directory including values that do not fit into its
+                // entries.
                 size_t size() const
                 {
                     size_t n = 2 + 12 * entries_.size() + 4;
@@ -262,7 +260,7 @@ namespace e4pix
                     return n;
                 }
 
-                // 接在 out 的末尾写
+                // Appends to out.
                 void write(std::vector<uint8_t> &out) const
                 {
                     std::vector<const Entry *> sorted;
@@ -307,10 +305,10 @@ namespace e4pix
                 std::vector<Entry> entries_;
             };
 
-            // 一行块压好的样子
+            // A compressed row of tiles.
             struct Encoded
             {
-                // 各块接在一起，每块补到偶数个字节
+                // All tiles one after another, each padded to an even number of bytes.
                 std::vector<uint8_t> data;
                 std::vector<uint32_t> sizes;
             };
@@ -319,25 +317,24 @@ namespace e4pix
         uint16_t to_half(float value) { return half_of(value); }
         float from_half(uint16_t half) { return half_table()[half]; }
 
-        // -------------------------------------------------------------------------------------------------
-        // 写
-        // -------------------------------------------------------------------------------------------------
+        // ---- Writer ----
         struct Writer::Impl
         {
             File file;
             std::string path;
             Meta meta;
             int across = 0, down = 0;
-            // 文件头（目录）多大、预览放在哪里
+            // Size of the header (directories) and position of the preview.
             size_t head_size = 0;
             uint32_t preview_at = 0;
-            // 下一块写在哪里、下一行块从第几行起
+            // Position of the next tile, and first image row of the next row of tiles.
             uint64_t at = 0;
             int next_row = 0;
             bool failed = false;
             std::vector<uint32_t> offsets, counts;
 
-            // 文件头：8 个字节，IFD0（预览和整份文件的标签）、Exif 的目录、主图的目录
+            // Header: 8 bytes, IFD0 (preview and tags for the whole file), Exif directory,
+            // directory of the main image.
             std::vector<uint8_t> head() const
             {
                 const Meta &k = meta;
@@ -398,7 +395,8 @@ namespace e4pix
                     exif.shorts(34855, {static_cast<uint16_t>(std::min<uint32_t>(k.iso, 65535))});
                     if (k.iso > 65535)
                     {
-                        // 超过 16 位的：SensitivityType = 3（ISO speed），数写在 ISOSpeed 里
+                        // Beyond 16 bits: SensitivityType = 3 (ISO speed), with the number in
+                        // ISOSpeed.
                         exif.shorts(34864, {3});
                         exif.one_long(34867, k.iso);
                     }
@@ -517,7 +515,8 @@ namespace e4pix
                 compressor = libdeflate_alloc_compressor(kDeflateLevel);
                 if (!compressor)
                     throw std::bad_alloc();
-                // 一行：先是每个样本的高字节，再是低字节；然后每个字节减去它前面第 3 个
+                // A row has the high bytes of all samples first and then the low bytes. The third
+                // byte before is then subtracted from each byte.
                 const size_t samples = static_cast<size_t>(kTile) * 3, row_bytes = samples * 2, plain_size = row_bytes * kTile;
                 std::vector<uint8_t> plain(plain_size), packed(libdeflate_zlib_compress_bound(compressor, plain_size));
                 const float scale = m.meta.scale;
@@ -525,7 +524,7 @@ namespace e4pix
                 {
                     for (int r = 0; r < kTile; r++)
                     {
-                        // 出了画面的照边上的填
+                        // Fill beyond the image with the values at its edge.
                         const int y = std::min(y0 + r, y1 - 1);
                         const float *row = rgb + static_cast<size_t>(y - y0) * static_cast<size_t>(width) * 3;
                         uint8_t *high = plain.data() + static_cast<size_t>(r) * row_bytes, *low = high + samples;
@@ -567,7 +566,7 @@ namespace e4pix
             Impl &m = *impl_;
             const bool expected = e && !m.failed && m.file.is_open() && y0 == m.next_row &&
                                   y1 == std::min(y0 + kTile, m.meta.height) && e->sizes.size() == static_cast<size_t>(m.across);
-            // 位置是 32 位的：文件不能超过 4 GB
+            // Positions have 32 bits, so the file is limited to 4 GB.
             if (!expected || m.at + e->data.size() > 0xFFFFFFFFull || !m.file.write_at(m.at, e->data.data(), e->data.size()))
             {
                 m.failed = true;
@@ -619,9 +618,7 @@ namespace e4pix
             File::remove(m.path.c_str());
         }
 
-        // -------------------------------------------------------------------------------------------------
-        // 读
-        // -------------------------------------------------------------------------------------------------
+        // ---- Reader ----
         bool FileBytes::open(const char *utf8_path)
         {
             if (!file_.open(utf8_path, File::Mode::read))
@@ -632,13 +629,13 @@ namespace e4pix
 
         namespace
         {
-            // 一个文件里的数：按它的字节序读，出了文件就失败
+            // Reads numbers from a file in its byte order. Fails beyond the end of the file.
             struct Tiff
             {
                 const Bytes &file;
                 uint64_t size = 0;
                 bool big = false;
-                // 读得到的范围以内却读不出来
+                // A read inside the file has failed.
                 mutable bool io_failed = false;
 
                 bool get(uint64_t at, void *dst, size_t count) const
@@ -665,7 +662,7 @@ namespace e4pix
                 uint8_t value[4] = {};
             };
 
-            // 一个条目里的数（哪种数字类型都行），最多 limit 个
+            // Numbers of an entry in any numeric type, at most limit.
             bool numbers(const Tiff &t, const Entry &e, size_t limit, std::vector<double> &out)
             {
                 static const uint8_t kSize[14] = {0, 1, 0, 2, 4, 8, 1, 0, 2, 4, 8, 4, 8, 4};
@@ -728,20 +725,20 @@ namespace e4pix
                 return true;
             }
 
-            // 一个目录里我们要看的标签
+            // The tags of a directory that matter here.
             struct Image
             {
                 double subfile = 0, width = 0, height = 0, compression = 1, photometric = -1, samples = 1, planar = 1,
                        predictor = 1, rows_per_strip = -1, tile_width = 0, tile_height = 0;
                 std::vector<double> bits, format, strip_offsets, strip_counts, tile_offsets, tile_counts, table, black, white, children;
-                // OpcodeList2 的位置和字节数
+                // Position and size in bytes of OpcodeList2.
                 uint64_t opcodes = 0, opcode_bytes = 0;
 
                 bool is_float() const
                 {
                     return !format.empty() && std::all_of(format.begin(), format.end(), [](double f) { return f == kFormatFloat; });
                 }
-                // 整数的只要 JPEG XL 的
+                // Integer images are accepted only with JPEG XL.
                 bool is_main() const
                 {
                     return photometric == kLinearRaw && subfile == 0 && (is_float() || compression == kCompressionJxl);
@@ -750,7 +747,7 @@ namespace e4pix
 
             inline bool whole(double v, double low, double high) { return v >= low && v <= high && v == std::floor(v); }
 
-            // 读一个目录。next 是下一个目录的位置
+            // Reads a directory. next gets the position of the following one.
             bool read_ifd(const Tiff &t, uint64_t at, Image &image, uint32_t &next)
             {
                 uint8_t count_bytes[2];
@@ -868,11 +865,13 @@ namespace e4pix
                 return true;
             }
 
-            // OpcodeList2：大端；先是条数，每一条是 编号、版本、标志、参数的字节数、参数。只收 MapPolynomial，别的跳过
+            // Reads OpcodeList2, which is big-endian: a count, then for every entry its id,
+            // version, flags, size of the parameters and parameters. Accepts MapPolynomial and
+            // skips others.
             Status read_curves(const Tiff &t, const Image &image, std::vector<Curve> &curves)
             {
                 constexpr uint32_t kMapPolynomial = 8;
-                // 只有条数的，是空的
+                // Has only a count, so it is empty.
                 if (image.opcode_bytes <= 4)
                     return Status::ok;
                 if (image.opcode_bytes > t.size || image.opcodes > t.size - image.opcode_bytes)
@@ -903,7 +902,8 @@ namespace e4pix
                         left -= bytes;
                         continue;
                     }
-                    // 上、左、下、右、第一个通道、几个通道、行距、列距、次数，然后是系数
+                    // Top, left, bottom, right, first channel, number of channels, row pitch,
+                    // column pitch, degree, then the coefficients.
                     uint8_t area[36], factors[8 * (kMaxDegree + 1)];
                     if (!take(area, sizeof area))
                         return broken();
@@ -911,7 +911,7 @@ namespace e4pix
                     if (degree > kMaxDegree || bytes != sizeof area + 8 * (degree + 1) || first > 2 || planes < 1 ||
                         curves.size() >= kMaxCurves || !take(factors, 8 * (degree + 1)))
                         return broken();
-                    // 只收整张图上的
+                    // Accept only those for the whole image.
                     if (list.u32(area) != 0 || list.u32(area + 4) != 0 || list.u32(area + 8) < image.height ||
                         list.u32(area + 12) < image.width || list.u32(area + 24) != 1 || list.u32(area + 28) != 1)
                         return Status::unsupported;
@@ -932,7 +932,7 @@ namespace e4pix
                 return Status::ok;
             }
 
-            // 目录里的数 → Layout。每个数都在这里查
+            // Numbers of a directory → Layout. Checks every one of them.
             Status to_layout(const Tiff &t, const Image &image, Layout &layout)
             {
                 layout = Layout();
@@ -1005,7 +1005,7 @@ namespace e4pix
                     const uint64_t o = static_cast<uint64_t>(offset), n = static_cast<uint64_t>(count);
                     if (n > t.size || o > t.size - n)
                         return Status::corrupt;
-                    // 这一块该有多少字节：条带的最后一条可以矮一些
+                    // Expected bytes in this block. The last strip may be shorter.
                     uint64_t rows = static_cast<uint64_t>(layout.block_height);
                     if (!layout.tiled)
                         rows = std::min(rows, static_cast<uint64_t>(layout.height) - i * rows);
@@ -1021,7 +1021,7 @@ namespace e4pix
                         return Status::corrupt;
                     layout.table.push_back(static_cast<uint16_t>(v));
                 }
-                // 黑白电平：一个数就三个通道都用它
+                // Black and white level: a single number is used for all three channels.
                 if (!layout.floating)
                     std::fill(layout.white, layout.white + 3, static_cast<float>((1 << layout.bits) - 1));
                 if (!image.black.empty())
@@ -1036,7 +1036,8 @@ namespace e4pix
                 return read_curves(t, image, layout.curves);
             }
 
-            // 线性值过一遍第 c 个通道的多项式；负数、NaN 是 0，无穷是最大的有限数
+            // Applies the polynomials for channel c to a linear value. Negative values and NaN
+            // become 0, infinity the largest finite number.
             float shaped(const Layout &layout, int c, float linear)
             {
                 constexpr float kMost = std::numeric_limits<float>::max();
@@ -1052,7 +1053,7 @@ namespace e4pix
                 return linear;
             }
 
-            // 第 index 块在画面的哪里
+            // Position of block index in the image.
             bool place(const Layout &layout, size_t index, int &x, int &y, int &w, int &h)
             {
                 const size_t across = layout.tiled ? (static_cast<size_t>(layout.width) + static_cast<size_t>(layout.block_width) - 1) /
@@ -1069,12 +1070,12 @@ namespace e4pix
                 return true;
             }
 
-            // JPEG XL 的块
+            // Blocks compressed with JPEG XL.
             struct JxlBlocks
             {
                 const Layout &layout;
                 float scale[3];
-                // 整数的：三个通道各 2^bits 个数的线性值
+                // Integer data: linear value for each of the 2^bits numbers of the three channels.
                 std::vector<float> levels;
 
                 explicit JxlBlocks(const Layout &l) : layout(l)
@@ -1147,7 +1148,8 @@ namespace e4pix
                 t.big = head[0] == 'M';
                 if (t.u16(head + 2) != 42)
                     return Status::not_wide;
-                // 目录一个个看过去：链上的下一个、各自的子目录。看过的再出现就是绕回来了
+                // Visit every directory: the next in the chain and the subdirectories of each. One
+                // seen before means a loop.
                 std::vector<uint32_t> todo(1, t.u32(head + 4)), seen;
                 Image best;
                 bool found = false;
@@ -1182,7 +1184,8 @@ namespace e4pix
                 const Status status = to_layout(t, best, layout);
                 if (status != Status::ok)
                 {
-                    // 读不了的：留着压缩方式给上面说明原因，别的清掉
+                    // Not readable: keep the compression, so that the caller can explain it, and
+                    // clear the rest.
                     const int compression = layout.compression;
                     layout = Layout();
                     layout.compression = compression;
@@ -1275,12 +1278,13 @@ namespace e4pix
                 uint8_t *p = bytes_.data() + static_cast<size_t>(r) * row_bytes;
                 float *out = rgb_.data() + static_cast<size_t>(r) * used;
                 if (planes)
-                    // 浮点预测器：先加回前面第 stride 个字节；之后一行里先是所有样本的最高字节，再是次高的……
+                    // Floating-point predictor: first add the byte stride before. A row then has
+                    // the highest bytes of all samples, then the second highest, and so on.
                     for (size_t i = stride; i < row_bytes; i++)
                         p[i] = static_cast<uint8_t>(p[i] + p[i - stride]);
                 for (size_t s = 0; s < used; s++)
                 {
-                    // 从高到低的字节
+                    // From high to low bytes.
                     uint32_t v = 0;
                     for (int b = 0; b < bytes_per; b++)
                     {
@@ -1291,7 +1295,7 @@ namespace e4pix
                     }
                     const float f = bytes_per == 2 ? halves[v] : bytes_per == 3 ? float24(v) : float_of(v);
                     const float linear = (f - black[s % 3]) * scale[s % 3];
-                    // 负数、NaN 是 0，无穷是最大的有限数
+                    // Negative values and NaN become 0, infinity the largest finite number.
                     out[s] = !(linear > 0) ? 0.0f : std::min(linear, std::numeric_limits<float>::max());
                 }
             }
@@ -1322,7 +1326,8 @@ namespace e4pix
             if (layout.blocks() == 0)
                 return Status::bad_argument;
             const bool jxl = layout.compression == kCompressionJxl;
-            // 一个线程一块；块比线程少时，多出来的线程分给块里面（只有 JPEG XL 的能分）
+            // One thread per block. With fewer blocks than threads, the others work inside the
+            // blocks (JPEG XL only).
             const size_t all = static_cast<size_t>(std::min(std::max(threads, 1), 64));
             const size_t outer = std::min(all, layout.blocks()), inner = all / outer;
             std::atomic<size_t> next{0};
