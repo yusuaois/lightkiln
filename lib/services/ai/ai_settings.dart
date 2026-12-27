@@ -82,6 +82,20 @@ class AISettings {
     }
   }
 
+  /// 存着的全部密钥，和自己填的服务地址：不能出现在带出去的日志里
+  static Future<({List<String> keys, List<String> endpoints})> secrets() async {
+    final p = await SharedPreferences.getInstance();
+    final defaults = {for (final preset in AIProviderPreset.all) preset.defaultEndpoint};
+    List<String> all(String prefix) => [
+      for (final k in p.getKeys())
+        if (k.startsWith(prefix) && p.get(k) is String) p.getString(k)!,
+    ];
+    return (
+      keys: all(_keyOfId('')),
+      endpoints: [for (final e in all(_endpointOfId(''))) if (!defaults.contains(e)) e],
+    );
+  }
+
   // Max edge
 
   static Future<int> getMaxEdge() async {

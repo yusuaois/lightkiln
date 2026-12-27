@@ -72,7 +72,7 @@ class LutLibrary {
 
     // 复制文件
     await File(sourcePath).copy(dest);
-    debugPrint('[LutLibrary] Imported: $filename -> ${p.basename(dest)}');
+    debugPrint('[LutLibrary] Imported: "$filename" -> "${p.basename(dest)}"');
 
     final e = p.extension(dest);
     return LutEntry(
