@@ -18,39 +18,44 @@ class SrSection extends ConsumerStatefulWidget {
   final AdjustmentParams params;
   final ValueChanged<AdjustmentParams> onChanged;
 
-  const SrSection({super.key, required this.params, required this.onChanged});
+  /// 不给就用 [SrService.instance]
+  final SrService? service;
+
+  const SrSection({super.key, required this.params, required this.onChanged, this.service});
 
   @override
   ConsumerState<SrSection> createState() => _SrSectionState();
 }
 
 class _SrSectionState extends ConsumerState<SrSection> {
-  bool _modelLoaded = false;
-  bool _modelLoading = false;
+  SrService get _sr => widget.service ?? SrService.instance;
+  bool _loading = false, _failed = false;
 
   @override
   void initState() {
     super.initState();
-    if (SrService.instance.available) {
-      _modelLoaded = true;
-    }
+    if (widget.params.srEnabled) _loadModel();
   }
 
+  @override
+  void didUpdateWidget(SrSection old) {
+    super.didUpdateWidget(old);
+    if (widget.params.srEnabled && !old.params.srEnabled) _loadModel();
+  }
+
+  /// 开着超分就加载模型，不管是刚打开的，还是照片本来就开着
   Future<void> _loadModel() async {
-    if (_modelLoading || _modelLoaded) return;
-    setState(() => _modelLoading = true);
-    try {
-      final ok = await SrService.instance.ensureLoaded();
-      if (mounted) {
-        setState(() {
-          _modelLoading = false;
-          _modelLoaded = ok;
-        });
-      }
-    } catch (e) {
-      debugPrint('[SrSection] Model load failed: $e');
-      if (mounted) setState(() => _modelLoading = false);
-    }
+    if (_loading || _sr.available) return;
+    _loading = true;
+    _failed = false;
+    // 加载时界面会停一下，先把「正在加载」画出来
+    await WidgetsBinding.instance.endOfFrame;
+    final ok = await _sr.ensureLoaded(retry: true);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _failed = !ok;
+    });
   }
 
   @override
@@ -67,10 +72,7 @@ class _SrSectionState extends ConsumerState<SrSection> {
           SwitchTile.tile(
             label: tr('superResEnable'),
             value: p.srEnabled,
-            onChanged: (v) {
-              widget.onChanged(p.copyWith(srEnabled: v));
-              if (v && !_modelLoaded) _loadModel();
-            },
+            onChanged: (v) => widget.onChanged(p.copyWith(srEnabled: v)),
           ),
           _buildHint(),
           if (p.srEnabled) _buildEnabledContent(previewEnabled),
@@ -144,39 +146,32 @@ class _SrSectionState extends ConsumerState<SrSection> {
   }
 
   Widget _buildModelStatusRow() {
-    IconData icon;
-    Color iconColor;
-    String label;
-    Color labelColor;
-    if (_modelLoaded) {
-      icon = Icons.check_circle_outline;
-      iconColor = AppColors.success;
-      label = tr('superResModelLoaded');
-      labelColor = AppColors.text2;
-    } else if (_modelLoading) {
-      icon = Icons.hourglass_top;
-      iconColor = AppColors.text2;
-      label = tr('superResModelLoading');
-      labelColor = AppColors.text3;
-    } else {
-      icon = Icons.cloud_download_outlined;
-      iconColor = AppColors.text3;
-      label = tr('superResModelNotLoaded');
-      labelColor = AppColors.text3;
-    }
+    final (icon, color, label) = _failed
+        ? (Icons.error_outline, AppColors.warning, tr('superResModelFailed'))
+        : _sr.available
+        ? (Icons.check_circle_outline, AppColors.success, tr('superResModelLoaded'))
+        : (Icons.hourglass_top, AppColors.text2, tr('superResModelLoading'));
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Row(
-        children: [
-          Icon(icon, size: 16, color: iconColor),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              style: AppTypography.caption.copyWith(color: labelColor),
+      padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 32),
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(label, style: AppTypography.caption.copyWith(color: AppColors.text2)),
             ),
-          ),
-        ],
+            if (_failed)
+              SectionTextAction(
+                label: tr('updateRetry'),
+                onPressed: () {
+                  _loadModel();
+                  setState(() {});
+                },
+              ),
+          ],
+        ),
       ),
     );
   }

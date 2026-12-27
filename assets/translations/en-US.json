@@ -542,7 +542,7 @@
   "superResolution": "Super Resolution",
   "superResScale": "Scale",
   "superResModelLoaded": "Model loaded",
-  "superResModelNotLoaded": "Model not loaded",
+  "superResModelFailed": "Failed to load model",
   "superResModelLoading": "Loading model…",
   "superResEnable": "Enable Super Resolution",
   "superResExperimentalHint": "Experimental. Runs on the CPU, so exporting is slow. May crash on some Android devices.",

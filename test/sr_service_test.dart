@@ -302,6 +302,26 @@ void main() {
     expect(finished, ['cancelled', 'slow', 'after']);
   });
 
+  test('加载模型：同时要几次只加载一次；没加载成时不再试，要求重试才试', () async {
+    final loads = <Completer<bool>>[];
+    final sr = SrService.forTesting(_fakeEntry, load: () => (loads..add(Completer())).last.future);
+    final both = [sr.ensureLoaded(), sr.ensureLoaded(retry: true)];
+    await pumpEventQueue();
+    loads.single.complete(false);
+    expect(await Future.wait(both), [false, false]);
+    expect(await sr.ensureLoaded(), isFalse);
+    expect(sr.available, isFalse);
+    expect(loads, hasLength(1));
+
+    final again = [sr.ensureLoaded(retry: true), sr.ensureLoaded()];
+    await pumpEventQueue();
+    loads.last.complete(true);
+    expect(await Future.wait(again), [true, true], reason: '正在重试时来要的等这一次');
+    expect(sr.available, isTrue);
+    expect(await sr.ensureLoaded(retry: true), isTrue);
+    expect(loads, hasLength(2));
+  });
+
   group('内存保护', () {
     const gb = 1 << 30;
 

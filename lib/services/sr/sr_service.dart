@@ -63,19 +63,23 @@ class SrService {
   static final instance = SrService._(_isolateUpscale);
   SrService._(this._entry)
     : _forTesting = false,
+      _fakeLoad = null,
       _exitGrace = const Duration(seconds: 10),
       _availableMemory = SystemMemory.availableBytes,
       _memoryReserve = Platform.isAndroid ? kSrMemoryReserveAndroid : kSrMemoryReserveDesktop;
 
   /// 测试用：全图超分的 isolate 跑 [entry]，不加载 ONNX 模型。[availableMemory] 代替读系统的可用内存
-  /// （不给 = 读不到，不做内存检查），[memoryReserve] 是要留着的量，[exitGrace] 是取消之后等 isolate 自己退出的时间
+  /// （不给 = 读不到，不做内存检查），[memoryReserve] 是要留着的量，[exitGrace] 是取消之后等 isolate 自己退出的时间，
+  /// [load] 代替加载模型
   @visibleForTesting
   SrService.forTesting(
     this._entry, {
     int? Function()? availableMemory,
     int memoryReserve = 0,
     Duration exitGrace = const Duration(milliseconds: 300),
+    Future<bool> Function()? load,
   }) : _forTesting = true,
+      _fakeLoad = load,
       _exitGrace = exitGrace,
       _availableMemory = availableMemory ?? _unknownMemory,
       _memoryReserve = memoryReserve;
@@ -113,6 +117,7 @@ class SrService {
 
   final SrIsolateEntry _entry;
   final bool _forTesting;
+  final Future<bool> Function()? _fakeLoad;
   final int? Function() _availableMemory;
   final int _memoryReserve;
 
@@ -120,8 +125,11 @@ class SrService {
   final Duration _exitGrace;
   OrtSession? _session;
   String? _inputName;
-  bool _initTried = false;
   Uint8List? _modelBytes;
+
+  /// 模型能用了；上次没加载成；正在加载的那一次
+  bool _loaded = false, _failed = false;
+  Future<bool>? _loading;
 
   /// 最后一个全图超分请求（包括排队中的）结束时完成。新请求排在它后面
   Future<void> _queueTail = Future.value();
@@ -129,13 +137,22 @@ class SrService {
   /// 推理一个像素要几微秒：最近一次全图超分（半路取消的也算）量到的
   final pace = ValueNotifier<double?>(null);
 
-  bool get available => _session != null;
+  bool get available => _loaded;
 
-  /// 加载模型，appendDefaultProviders() 自动选择最佳硬件
-  Future<bool> ensureLoaded() async {
-    if (_initTried) return available;
-    _initTried = true;
+  /// 加载模型，同时要几次只加载一次。上次没加载成时直接返回 false，[retry] 时才再试：预览每动一下都会来要
+  Future<bool> ensureLoaded({bool retry = false}) async {
+    if (_loaded) return true;
+    if (_failed && _loading == null && !retry) return false;
+    return _loading ??= (_fakeLoad ?? _load)().then((ok) {
+      _loading = null;
+      _failed = !ok;
+      return _loaded = ok;
+    });
+  }
 
+  /// appendDefaultProviders() 自动选择最佳硬件
+  Future<bool> _load() async {
+    OrtSessionOptions? options;
     try {
       OrtEnv.instance.init();
 
@@ -149,7 +166,7 @@ class SrService {
         '[SrService] Model: ${(_modelBytes!.length / 1024 / 1024).toStringAsFixed(1)}MB',
       );
 
-      final options = OrtSessionOptions();
+      options = OrtSessionOptions();
 
       // ② 自动选择最佳 provider
       options.appendDefaultProviders();
@@ -165,13 +182,13 @@ class SrService {
       // 注意：此处跳过 test inference，因为部分 Android 设备上
       // onnxruntime CPU 内核使用了不支持的 ARM 指令集（SIGILL）
       // 实际推理在 upscaleRegion/upscaleFull 中执行，出错会被 try-catch 捕获
-
-      options.release();
       return true;
     } catch (e) {
       debugPrint('[SrService] Load failed: $e');
       _session = null;
       return false;
+    } finally {
+      options?.release();
     }
   }
 

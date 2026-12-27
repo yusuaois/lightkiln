@@ -542,7 +542,7 @@
   "superResolution": "超分辨率",
   "superResScale": "放大倍数",
   "superResModelLoaded": "模型已加载",
-  "superResModelNotLoaded": "模型未加载",
+  "superResModelFailed": "模型加载失败",
   "superResModelLoading": "正在加载模型…",
   "superResEnable": "启用超分辨率",
   "superResExperimentalHint": "实验性功能。仅支持 CPU，导出较慢，部分 Android 设备可能闪退。",
