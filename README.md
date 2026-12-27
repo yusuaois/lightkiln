@@ -4,330 +4,63 @@
 
 # e4pix
 
-<img src="docs/screenshot_android_horizontal.png" alt="e4pix Screenshot" width="700"/>
+**Open-source RAW photo editor and tethering app for Windows, Android, macOS, and Linux**
 
-**RAW 格式照片调色与联机拍摄软件** — 像 Lightroom 一样调色，像 Capture One 一样联机
+[![Release](https://img.shields.io/github/v/release/yusuaois/e4pix)](https://github.com/yusuaois/e4pix/releases/latest)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
-[简体中文](#简体中文) | [English](#english)
+[简体中文](README.zh-CN.md) | English
+
+<img src="docs/screenshot_main.png" alt="e4pix Screenshot" width="700"/>
 
 </div>
 
----
+## Download
 
-## 简体中文
+Get the latest version from [Releases](https://github.com/yusuaois/e4pix/releases/latest):
 
-e4pix 是一款跨平台的 RAW 照片编辑与联机拍摄工具。它从联机拍摄起步——相机按下快门，设备上立刻出图调色——逐步加入了常规图片格式支持，现在 RAW、JPEG、PNG 都能处理。
+| Platform | Requirements | Package | Status |
+|----------|--------------|---------|--------|
+| Windows | Windows 10 / 11 | `Setup.exe`, `Portable.zip` (no installation) | ✅ Primary target |
+| Android | Android 7.0+ | `arm64-v8a`, `armeabi-v7a`, `universal` | ✅ Supported |
+| Linux | Ubuntu 24.04 / Debian 13 / Fedora 39+ | `AppImage`, `deb`, `tar.gz` | ✅ Built, lightly tested |
+| macOS | macOS 14+ | `dmg` | ✅ Built, untested |
+| iOS | — | — | 🚧 Planned |
 
-底层使用 **LibRaw**（通过 FFI 调用 C++ 原生库）解码 RAW 文件，搭配 **GPU 着色器渲染管线**，所有调色参数在 GPU 上实时计算，保证即时预览的流畅体验。状态管理基于 **Riverpod**，渲染引擎使用 Flutter **FragmentProgram** 自定义着色器。
+- Linux requires `xdg-desktop-portal` for file dialogs
+- Linux and macOS require `gphoto2` for USB tethering
 
-### 核心功能
+## Features
 
-#### 调色引擎
-- **基础调光**：曝光、对比度、高光、阴影、白色、黑色
-- **白平衡与色彩**：色温、色调、饱和度、自然饱和度
-- **HSL 分频调色**：8 波段（红/橙/黄/绿/青/蓝/紫/品红）× 3 通道（色相/饱和/明度）
-- **RGB 曲线**：主曲线 + 红/绿/蓝/亮度四个独立通道，控制点拖拽编辑
-- **LUT 色彩查找表**：支持 `.cube` / `.vlt` 格式，A、B 双槽串联，每张图独立记忆
+- **Color**: Exposure, white balance, HSL, RGB curves, LUTs, denoise, sharpening, film grain
+- **Local adjustments**: Brush, gradients, luminance range, color range, auto mask, AI subject selection
+- **Retouching**: Clone stamp, healing brush, spot heal, dodge & burn, sponge, history brush
+- **Geometry**: Lens correction, perspective correction, crop, straighten, rotate, flip
+- **HDR merge**: RAW to editable DNG, exposure fusion for other formats
+- **Tethered shooting**: USB connection, watched folders
+- **Export**: Batch export, background queue, filename templates, 2× super resolution, watermark borders
+- **Presets**: 22 built-in presets, Lightroom `.xmp` import and export
+- **AI suggestions**: Claude / GPT / DeepSeek and more, with your own API key; a downscaled copy of the photo is sent to the selected provider
+- **Non-destructive editing**: Originals stay unchanged, edits saved in `.e4pix.json` files, 100 undo steps
 
-#### 降噪、锐化与颗粒
+See the [full feature list](docs/features.md).
 
-- **降噪**：明度 / 颜色两路独立控制。预览用 GPU 实时降噪，导出可选 CPU 多线程并行（双边滤波）或 GPU
-- **锐化**：USM（Unsharp Mask），可控数量、半径、蒙版阈值
-- **超分辨率**：基于 ONNX Runtime 的 AI 放大，支持 2× 倍率
-- **胶片颗粒**：可控数量、大小、阴影/高光阈值与强度、R/B 通道比、相关性、色彩保护
+## Supported Formats & Cameras
 
-#### 镜头与几何校正
+- **RAW**: ARW, CR2, CR3, NEF, RAF, DNG, ORF, RW2, and more
+- **Common images**: JPEG, PNG, TIFF, WebP, BMP
+- **Tethering**: Panasonic, <ins>Canon, Nikon, Sony, Fujifilm</ins> (underlined: untested)
 
-- **镜头校正**：畸变（K1-K5）、倍率色差（R/B 通道）、暗角补偿，基于 LensFun 镜头数据库（`assets/lensfun/`）
-- **透视校正**：四点透视变换，自由拖拽四角
+See [supported formats and cameras](docs/supported-cameras.md) for models and format limits.
 
-#### 像素画笔（6 工具）
+## Development & Feedback
 
-- **仿制图章**：Alt+取样 → 涂抹克隆，源点随目标同步移动
-- **修复画笔**：图章 + 频域混合，保留目标纹理与亮度上下文
-- **污点修复**：涂抹选区 → 16 向射线搜索边界 → IDW 反距离加权填充，无需手动取样
-- **加深减淡**：Screen / Multiply 混合模式 + 三色调范围遮罩（Shadows / Midtones / Highlights），对标 PS 行为
-- **海绵工具**：HSL 饱和度 ±，saturate / desaturate 双模式，per-mark 参数冻结
-- **历史记录画笔**：从 History 面板选中快照恢复像素到当前画面
-- **时间排序渲染**：跨画笔按笔画创建顺序自动合成，交替绘制按实际顺序叠加
-- 所有画笔接入 Compose 图层系统，预览 / 导出 / 水印 / 分割对比全通路自动生效
+- **Build**: [docs/development.md](docs/development.md)
+- **Architecture**: [docs/architecture.md](docs/architecture.md)
+- **All developer docs**: [docs/](docs/README.md)
+- **Contributing**: [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Report a problem**: [Issues](https://github.com/yusuaois/e4pix/issues), or **Settings → About → Report a Problem** in the app
 
-#### 局部调整
-- **三种蒙版**：线性渐变、径向渐变、画笔
-- **画笔参数**：流量、硬度、加色/擦除模式
-- **自动蒙版**：基于色差智能识别边缘，涂抹时自动贴合物体轮廓
-- **导向滤波**：收边优化，消除锯齿
-- **智能选区**：SAM（Segment Anything Model）主体分割，正负点细化；相近色连通区域自动扩选
-- 最多 4 个局部调整层
+## License
 
-#### 裁剪与变换
-- 旋转、翻转、拉直
-- 自由裁剪 + 固定比例约束
-- EXIF 方向自动矫正
-
-#### 取色器
-- 悬停/点击读取任意像素的 RGB 和 HEX 值
-
-#### 水印边框
-- **背景**：纯色 / 原图模糊 / 自定义图片
-- **Logo**：13 个内置品牌（深色/浅色双版本），支持自定义 Logo 图片
-- **EXIF 信息**：自动提取相机型号、焦距、参数，或手动输入文本
-- **布局**：信息层可选图片上方/下方/四角叠加；画布比例可选原生/1:1/4:5/16:9 等
-- **质感**：圆角、阴影强度、边框宽度、文字字体与粗细
-- **预览与导出一致**：统一的几何布局模型，预览所见即导出所得
-
-#### 联机拍摄
-- **USB 直连**：通过 gPhoto2 控制相机，快门触发即传
-- **文件夹监控**：Dropbox / Syncthing 等同步文件夹自动识别新文件
-- RAW+JPEG 同时传输时可仅保留 RAW
-- 批量同步参数到多张照片
-- 参数随图持久化（`.e4pix.json` / `.xmp` 边车文件），跨设备迁移
-
-#### 导出
-- **后台队列**：导出不阻塞编辑，排队慢慢跑
-- **批量导出**：多选照片一次导出
-- **文件名模板**：支持 `{name}` `{seq}` `{date}` `{camera}` `{iso}` 等占位符
-- **随时取消**：各阶段均有取消检查点
-- **水印合成**：导出时自动合成水印边框
-
-#### 其他
-- **预设**：保存/应用自定义调色预设
-- **历史记录**：无限撤销/重做，300ms 防抖推送
-- **星标旗标筛选**：标星/标旗/标色，快速筛选
-- **直方图**：实时 RGB 直方图，可拖拽位置
-- **前后对比**：垂直分屏或并排对比修改前后效果
-- **解码缓存**：已浏览图片秒开，LRU 缓存
-- **AI 调色建议**：支持 Claude / GPT / DeepSeek，自动分析图片并推荐参数
-- **Material You 主题**：跟随系统壁纸或自选种子色
-- **应用内更新**：检查 GitHub Release 自动更新
-- **自定义键位**：几乎所有操作都能重新绑定快捷键
-- **中英文**：完整国际化支持
-
-### 性能优化
-
-- 12 个自定义 Fragment Shader，GPU 实时渲染全管线
-- Shader 预编译（warmup），消除首帧卡顿
-- Develop Pass LRU 缓存，撤销/重做秒切
-- 画笔增量渲染缓存（IncrementalRenderCache），matching marks 零 GPU pass
-- 自动蒙版引导图回读带宽减少 ~90%，大面积涂抹不掉帧
-- 水印导出模糊背景 GPU 轮次优化
-- 手机 TabBarView 懒加载，首次打开面板速度提升 50-70%
-- 局部调整蒙版缓存限制，防止长时间使用内存增长
-
-### 技术架构
-
-| 层 | 技术 |
-|---|------|
-| UI 框架 | Flutter 3.x，响应式布局（桌面侧栏 / 手机底部 Tab） |
-| 状态管理 | Riverpod（Notifier + Provider） |
-| RAW 引擎 | LibRaw（C++），通过 `dart:ffi` 在后台 Isolate 中解码 |
-| 渲染管线 | Flutter FragmentProgram（12 个自定义着色器），链式 GPU 管线：降噪→镜头校正→调色→画笔链式合成→透视→裁剪→蒙版→锐化 |
-| AI 分割 | EdgeSAM（ONNX Runtime），智能区域（颜色连通 + 导向滤波） |
-| 持久化 | `.e4pix.json` 边车文件 + `.xmp` 兼容格式 |
-| 联机 | gPhoto2（USB 控制）+ 热文件夹监控 |
-| 主题 | Material 3 / Material You（Dynamic Color） |
-| 国际化 | EasyLocalization（en / zh-CN） |
-
-### 平台
-
-| 平台 | 状态 |
-|------|------|
-| Windows | ✅ 主力开发平台 |
-| Android | ✅ 已适配（arm64-v8a / universal） |
-| macOS | ✅ 构建，未测试 |
-| Linux | ✅ 构建，未测试 |
-| iOS | 🚧 计划中 |
-
-### 编译与运行
-
-```bash
-# 克隆（LibRaw、libjxl 为 submodule）
-git clone https://github.com/yusuaois/e4pix.git
-cd e4pix
-git submodule update --init
-git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
-
-# 安装依赖
-flutter pub get
-
-# 运行
-flutter run -d windows   # Windows
-flutter run -d android   # Android
-```
-
-**环境要求**：
-- Flutter SDK 3.x+
-- Windows：Visual Studio 2022 +「使用 C++ 的桌面开发」
-- Android：Android Studio + NDK
-- LibRaw 在 `flutter run` 时自动通过 CMake 编译
-- EdgeSAM 模型已打包在 `assets/models/`
-
-**AI 功能**：在「设置 → AI 配置」中填入 API Key，仅存储在本地。
-
-### 许可证
-
-[GPL v3](LICENSE)
-
-模型、镜头库和部分胶片预设为独立文件，按各自的许可证发布。使用的第三方组件（许可证原文见应用内「设置 → 关于 → 开源许可」和 [`assets/licenses/`](assets/licenses)）：
-
-| 组件 | 许可证 |
-| --- | --- |
-| [LibRaw](https://www.libraw.org) | LGPL-2.1 |
-| [libdeflate](https://github.com/ebiggers/libdeflate) | MIT |
-| [libjxl](https://github.com/libjxl/libjxl)、[Highway](https://github.com/google/highway) | BSD-3-Clause |
-| [libgphoto2](https://github.com/gphoto/libgphoto2)、[libusb](https://libusb.info)、[libltdl](https://www.gnu.org/software/libtool/)（用于安卓和 Windows 联机） | LGPL-2.1，个别相机驱动为 GPL-2.0 或 LGPL-3.0 |
-| [MinGW-w64](https://www.mingw-w64.org) 和 [GCC](https://gcc.gnu.org) 的运行库（用于 Windows 联机） | ZPL-2.1；GPL-3.0，附运行库例外 |
-| [ONNX Runtime](https://onnxruntime.ai) | MIT |
-| [Lensfun](https://lensfun.github.io) 镜头库 | CC BY-SA 3.0 |
-| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) 模型 | BSD-3-Clause |
-| [EdgeSAM](https://github.com/chongzhou96/EdgeSAM) 模型 | S-Lab License 1.0，非商用 |
-| 12 个胶片预设，基于 [RawTherapee Film Simulation Collection](https://rawpedia.rawtherapee.com/Film_Simulation) 制作 | CC BY-SA 4.0 |
-
----
-
-## English
-
-e4pix is a cross-platform RAW photo editor and tethering tool. It began as a tether-only app — shoot on camera, edit instantly on device — and grew to support common image formats. Today it handles RAW, JPEG, and PNG with equal capability.
-
-Under the hood: **LibRaw** (C++ via FFI) for RAW decoding, a custom **GPU shader pipeline** for real-time color grading, and **Riverpod** for state management.
-
-### Features
-
-#### Color Engine
-- **Basic adjustments**: Exposure, contrast, highlights, shadows, whites, blacks
-- **White balance & color**: Temperature, tint, saturation, vibrance
-- **HSL bands**: 8 color bands × 3 channels (hue, saturation, luminance)
-- **RGB curves**: Master curve + independent R/G/B/luminance channels with draggable control points
-- **LUTs**: `.cube` / `.vlt` format, dual slots (A/B) in series, remembered per image
-
-#### Denoise, Sharpen & Grain
-
-- **Denoise**: Luma and color channels independently controlled. GPU for preview; CPU multi-isolate parallel (bilateral filter) or GPU for export
-- **Sharpen**: Unsharp Mask with amount, radius, and masking threshold
-- **Super Resolution**: ONNX Runtime AI upscaling at 2× scale
-- **Film grain**: Amount, size, shadow/highlight thresholds & strengths, R/B channel ratios, correlation, color preservation
-
-#### Lens & Geometry
-
-- **Lens correction**: Distortion (K1-K5), lateral CA (R/B channels), vignetting; powered by LensFun database (`assets/lensfun/`)
-- **Perspective correction**: Four-point perspective warp with free-drag corners
-
-#### Pixel Brushes (6 tools)
-
-- **Clone Stamp**: Alt+sample → paint to clone, source tracking in sync with target
-- **Healing Brush**: Clone stamp + frequency-domain blending, preserving target texture and luminance context
-- **Spot Heal**: Paint a stroke → 16-ray boundary search → IDW fill; no manual sampling needed
-- **Dodge & Burn**: Screen/Multiply blend + 3-tone range mask (Shadows/Midtones/Highlights), PS-calibrated
-- **Sponge**: HSL saturation ±, saturate/desaturate modes, per-mark parameter freeze
-- **History Brush**: Restore pixels from a frozen history snapshot to the current image
-- **Time-sorted rendering**: Automatic cross-brush compositing by creation order; alternating strokes stack in actual paint sequence
-- All brushes plug into the Compose layer system — preview, export, watermark, and split comparison all work automatically
-
-#### Local Adjustments
-- **Three mask types**: Linear gradient, radial gradient, brush
-- **Brush controls**: Flow, hardness, add/erase mode
-- **Auto-mask**: Edge-aware painting that snaps to object boundaries
-- **Guided filter**: Edge refinement for clean mask edges
-- **Smart selections**: SAM (Segment Anything Model) subject segmentation with point refinement; connected-color region growing
-- Up to 4 local adjustment layers
-
-#### Crop & Transform
-- Rotate, flip, straighten
-- Free crop + fixed aspect ratio constraints
-- Auto EXIF orientation correction
-
-#### Color Picker
-- Hover/click any pixel for RGB and HEX values
-
-#### Watermark & Border
-- **Background**: Solid color / blurred original / custom image
-- **Logo**: 13 built-in brand logos (light/dark variants), custom logo support
-- **EXIF overlay**: Auto-extract camera, lens, settings, or enter custom text
-- **Layout**: Info placed above/below/overlaid at four corners; canvas aspect ratio presets (native, 1:1, 4:5, 16:9, etc.)
-- **Aesthetics**: Rounded corners, drop shadows, border width, font family & weight
-- **WYSIWYG**: Shared geometry model ensures preview matches export exactly
-
-#### Tethered Shooting
-- **USB**: gPhoto2 camera control, instant transfer on shutter
-- **Hot folder**: Monitors Dropbox/Syncthing folders for new files
-- RAW+JPEG with RAW-only option
-- Batch sync edits across shots
-- Sidecar persistence (`.e4pix.json` / `.xmp`), portable across machines
-
-#### Export
-- **Background queue**: Non-blocking, queue up exports and keep editing
-- **Batch**: Multi-select and export in one go
-- **Filename templates**: `{name}` `{seq}` `{date}` `{camera}` `{iso}` and more
-- **Cancellable**: Checkpoints between every stage
-- **Watermark compositing**: Automatic watermark/border application on export
-
-#### More
-- **Presets**: Save and apply custom grading presets
-- **Undo/redo**: Infinite history with 300ms debounce
-- **Star/flag filtering**: Rate, flag, color-label, filter
-- **Histogram**: Live RGB, draggable
-- **Before/after**: Vertical split or side-by-side comparison
-- **Decode cache**: LRU cache, instant re-open of browsed images
-- **AI suggestions**: Claude / GPT / DeepSeek analyze and recommend edits
-- **Material You**: Dynamic color from wallpaper or custom seed
-- **In-app updates**: GitHub Release auto-update
-- **Custom keybindings**: Nearly every action rebindable
-- **i18n**: English and Simplified Chinese
-
-### Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| UI | Flutter 3.x, responsive (desktop sidebar / mobile bottom tabs) |
-| State | Riverpod (Notifier + Provider) |
-| RAW engine | LibRaw (C++) via `dart:ffi`, background isolates |
-| Render pipeline | Flutter FragmentProgram (12 custom shaders), chained GPU pipeline: denoise→lens correction→develop→brush chain→perspective→crop→mask→sharpen |
-| AI segmentation | EdgeSAM (ONNX Runtime), smart region (color connectivity + guided filter) |
-| Persistence | `.e4pix.json` sidecar + `.xmp` compatible |
-| Tethering | gPhoto2 (USB) + hot folder watcher |
-| Theming | Material 3 / Material You (Dynamic Color) |
-| i18n | EasyLocalization (en / zh-CN) |
-
-### Platforms
-
-| Platform | Status |
-|----------|--------|
-| Windows | ✅ Primary target |
-| Android | ✅ Supported (arm64-v8a / universal) |
-| macOS | ✅ Built, untested |
-| Linux | ✅ Built, untested |
-| iOS | 🚧 Planned |
-
-### Build
-
-```bash
-git clone https://github.com/yusuaois/e4pix.git
-cd e4pix
-git submodule update --init
-git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
-flutter pub get
-flutter run -d windows   # or -d android
-```
-
-**Requirements**: Flutter SDK 3.x+, Visual Studio 2022 (Windows) or Android Studio + NDK (Android). LibRaw and libjxl build automatically via CMake. EdgeSAM models bundled in `assets/models/`.
-
-**AI**: Add your API key under **Settings → AI Configuration**. Stored locally only.
-
-### License
-
-[GPL v3](LICENSE)
-
-The models, the lens database and some of the film presets are separate files under their own licenses. Third-party components (full texts under **Settings → About → Open-Source Licenses** and in [`assets/licenses/`](assets/licenses)):
-
-| Component | License |
-| --- | --- |
-| [LibRaw](https://www.libraw.org) | LGPL-2.1 |
-| [libdeflate](https://github.com/ebiggers/libdeflate) | MIT |
-| [libjxl](https://github.com/libjxl/libjxl), [Highway](https://github.com/google/highway) | BSD-3-Clause |
-| [libgphoto2](https://github.com/gphoto/libgphoto2), [libusb](https://libusb.info), [libltdl](https://www.gnu.org/software/libtool/) (camera connection on Android and Windows) | LGPL-2.1; a few camera drivers are GPL-2.0 or LGPL-3.0 |
-| Runtime libraries of [MinGW-w64](https://www.mingw-w64.org) and [GCC](https://gcc.gnu.org) (camera connection on Windows) | ZPL-2.1; GPL-3.0 with the GCC Runtime Library Exception |
-| [ONNX Runtime](https://onnxruntime.ai) | MIT |
-| [Lensfun](https://lensfun.github.io) lens database | CC BY-SA 3.0 |
-| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) model | BSD-3-Clause |
-| [EdgeSAM](https://github.com/chongzhou96/EdgeSAM) model | S-Lab License 1.0, non-commercial use only |
-| 12 film presets based on the [RawTherapee Film Simulation Collection](https://rawpedia.rawtherapee.com/Film_Simulation) | CC BY-SA 4.0 |
+[GPL v3](LICENSE). Third-party components, models, the lens database, and film presets have their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The EdgeSAM model is for non-commercial use only.
