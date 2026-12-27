@@ -4,14 +4,13 @@ import 'dart:typed_data';
 /// 16-bit 线性光 → 8-bit sRGB 编码查找表
 final Uint8List srgbLut16To8 = _build();
 
+/// 线性光 → sRGB 编码值（都是 0–1）
+double srgbEncode(double l) => l <= 0.0031308 ? l * 12.92 : 1.055 * math.pow(l, 1.0 / 2.4) - 0.055;
+
 Uint8List _build() {
   final lut = Uint8List(65536);
   for (int i = 0; i < 65536; i++) {
-    final l = i / 65535.0;
-    final s = l <= 0.0031308
-        ? l * 12.92
-        : 1.055 * math.pow(l, 1.0 / 2.4) - 0.055;
-    lut[i] = (s.clamp(0.0, 1.0) * 255.0).round();
+    lut[i] = (srgbEncode(i / 65535.0).clamp(0.0, 1.0) * 255.0).round();
   }
   return lut;
 }
