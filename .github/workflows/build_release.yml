@@ -67,7 +67,28 @@ jobs:
             e4pix_*_Android_*.apk
             # e4pix_*_Android.aab
 
+  # Windows 联机用的小程序。它的驱动要用 GCC 编，所以在这里编好，交给 build-windows
+  build-camera-helper:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: ⬇️ Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: 🔧 Install MinGW
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64=13.2.0-6ubuntu1+26.1
+
+      - name: 🏗️ Test & Build
+        run: bash native/camera/build.sh
+
+      - name: 📤 Hand Over to build-windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: camera-helper
+          path: build/camera/e4pix_camera.exe
+          if-no-files-found: error
+
   build-windows:
+    needs: build-camera-helper
     runs-on: windows-latest
     steps:
       - name: ⬇️ Checkout Repository
@@ -78,6 +99,12 @@ jobs:
       # 只要解码用得到的三样，它的测试图片不拉
       - name: 📥 Fetch libjxl Dependencies
         run: git -C third_party/libjxl submodule update --init --depth 1 third_party/highway third_party/brotli third_party/skcms
+
+      - name: 📥 Download Camera Helper
+        uses: actions/download-artifact@v4
+        with:
+          name: camera-helper
+          path: build/camera
 
       - name: 🐦 Setup Flutter
         uses: subosito/flutter-action@v2
@@ -384,6 +411,7 @@ jobs:
       - name: 📥 Download All Artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: "*-release"
           path: release-artifacts
           merge-multiple: true
 

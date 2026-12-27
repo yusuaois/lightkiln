@@ -116,6 +116,21 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
+# 联机用的小程序，由 native/camera/build.sh 编出来。没有它时别的都能用，只是连不了相机；发布时不能少
+set(E4PIX_CAMERA_EXE "${CMAKE_SOURCE_DIR}/../build/camera/e4pix_camera.exe")
+if(NOT EXISTS "${E4PIX_CAMERA_EXE}")
+  if(DEFINED ENV{CI})
+    set(E4PIX_CAMERA_MISSING FATAL_ERROR)
+  else()
+    set(E4PIX_CAMERA_MISSING WARNING)
+  endif()
+  message(${E4PIX_CAMERA_MISSING}
+    "build/camera/e4pix_camera.exe is missing, so cameras cannot be connected. "
+    "Run native/camera/build.sh on Ubuntu or in WSL, then build again.")
+endif()
+install(FILES "${E4PIX_CAMERA_EXE}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime OPTIONAL)
+
 if(PLUGIN_BUNDLED_LIBRARIES)
   install(FILES "${PLUGIN_BUNDLED_LIBRARIES}"
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
