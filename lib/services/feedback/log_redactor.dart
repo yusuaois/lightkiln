@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../../core/constants/lut_formats.dart';
 import '../../core/constants/raw_formats.dart';
 import '../ai/ai_settings.dart';
 
@@ -114,20 +115,24 @@ class LogRedactor {
     'pc',
   };
 
+  /// 应用打得开的照片和 LUT
+  static final _opened = [
+    for (final e in [...RawFormats.extensions, ...RawFormats.standardExtensions, ...LutFormats.extensions])
+      e.substring(1),
+  ];
+
   static final _extensions = {
-    for (final e in [...RawFormats.extensions, ...RawFormats.standardExtensions]) e.substring(1),
+    ..._opened,
     ...['heic', 'heif', 'avif', 'jxl', 'gif', 'mp4', 'mov'],
-    ...['cube', '3dl', 'xmp', 'json', 'e4pix', 'xml', 'txt', 'log', 'zip', 'bak', 'tmp', 'db'],
+    ...['3dl', 'xmp', 'json', 'e4pix', 'xml', 'txt', 'log', 'zip', 'bak', 'tmp', 'db'],
     ...['dart', 'dll', 'so', 'exe', 'onnx', 'frag'],
   };
   static final _anyExtension = '(?:${_extensions.join('|')})(?![A-Za-z0-9])';
 
   /// 不带路径时也去掉的：照片、LUT、预设和编辑文件
   static final _userExtension =
-      '(?:${[
-        for (final e in [...RawFormats.extensions, ...RawFormats.standardExtensions]) e.substring(1),
-      ].join('|')}'
-      '|heic|heif|avif|jxl|cube|3dl|xmp|e4pix)(?:\\.[A-Za-z0-9]+)*(?![A-Za-z0-9])';
+      '(?:${_opened.join('|')}'
+      '|heic|heif|avif|jxl|3dl|xmp|e4pix)(?:\\.[A-Za-z0-9]+)*(?![A-Za-z0-9])';
 
   /// 路径里的一个字。引号在后面跟着空白、括号、标点时是结束的那个引号；冒号后面跟着空白时是句子里的；
   /// 盘符是下一个路径的开头

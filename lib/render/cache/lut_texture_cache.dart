@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import '../../core/lut/cube_lut.dart';
 import '../../services/lut/lut_library.dart';
 
@@ -62,7 +63,7 @@ class LutTextureCache {
       _put(name, entry2);
       return entry2;
     } catch (e) {
-      debugPrint('[LutTextureCache] Failed to load LUT "$name": $e');
+      debugPrint('[LutTextureCache] Failed to load LUT "${p.basename(entry.filePath)}": $e');
       return null;
     }
   }

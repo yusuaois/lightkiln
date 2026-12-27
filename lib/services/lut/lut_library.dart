@@ -86,7 +86,7 @@ class LutLibrary {
     final file = File(entry.filePath);
     if (await file.exists()) {
       await file.delete();
-      debugPrint('[LutLibrary] Deleted: ${entry.name}');
+      debugPrint('[LutLibrary] Deleted: "${p.basename(entry.filePath)}"');
     }
   }
 }

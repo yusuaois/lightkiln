@@ -1,0 +1,61 @@
+// LUT 的名字是用户起的。日志里写到它的几行都带着扩展名，反馈带出去的日志才认得出、去得掉
+import 'dart:io';
+
+import 'package:e4pix/render/cache/lut_texture_cache.dart';
+import 'package:e4pix/services/feedback/log_redactor.dart';
+import 'package:e4pix/services/lut/lut_library.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+  late List<String> lines;
+  late DebugPrintCallback print;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('e4pix_lut_log_');
+    lines = [];
+    print = debugPrint;
+    debugPrint = (message, {wrapWidth}) => lines.add(message ?? '');
+  });
+
+  tearDown(() async {
+    debugPrint = print;
+    await dir.delete(recursive: true);
+  });
+
+  void expectNoName() {
+    expect(lines, hasLength(1));
+    expect(lines.single, contains('Client Wang'));
+    expect(LogRedactor().apply(lines.single), isNot(contains('Wang')));
+  }
+
+  for (final ext in ['cube', 'vlt']) {
+    test('删掉一个 .$ext', () async {
+      final file = File(p.join(dir.path, 'Client Wang warm.$ext'))..writeAsStringSync('x');
+      await LutLibrary.delete(LutEntry(filePath: file.path, name: 'Client Wang warm', ext: ext));
+      expectNoName();
+    });
+
+    test('读不出的 .$ext', () async {
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async => dir.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      File(p.join(dir.path, 'luts', 'Client Wang warm.$ext'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('not a LUT');
+
+      expect(await LutTextureCache.instance.load('Client Wang warm'), isNull);
+      expectNoName();
+    });
+  }
+
+  test('导入的那一行，.vlt 的名字也去得掉', () {
+    final out = LogRedactor().apply('[LutLibrary] Imported: "Client Wang warm.vlt" -> "Client Wang warm_1.vlt"');
+    expect(out, '[LutLibrary] Imported: "<file 1>.vlt" -> "<file 2>.vlt"');
+  });
+}
