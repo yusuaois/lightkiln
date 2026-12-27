@@ -126,9 +126,8 @@ jobs:
 
       - name: 🗜️ Compress Portable Build (Zip)
         run: |
-          Get-ChildItem build\windows\x64\runner\Release\ |
-            Where-Object { $_.Extension -ne '.msix' } |
-            Compress-Archive -DestinationPath e4pix_${{ github.ref_name }}_Windows_Portable.zip
+          scripts\package_windows_portable.ps1 -Release build\windows\x64\runner\Release `
+            -Out e4pix_${{ github.ref_name }}_Windows_Portable.zip -Stage build\windows\portable
 
       - name: 📤 Upload Windows Artifacts
         uses: actions/upload-artifact@v4
