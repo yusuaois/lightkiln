@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/develop_harness.dart';
+import '../helpers/roboto.dart';
 import '../helpers/translations.dart';
 
 void main() {
@@ -47,4 +48,22 @@ void main() {
       await h.finish();
     });
   }
+
+  testWidgets('320×568，三个按钮自己一行：那一行 40 高，整行都点得到', (tester) async {
+    if (!await loadRoboto(tester)) return;
+    final h = await DevelopHarness.pump(tester, size: const Size(320, 568), textScale: 1);
+    await tester.tap(find.byTooltip('裁剪'));
+    await h.settle();
+    await tester.tap(find.text('1:1'));
+    await tester.pump();
+    final reset = tester.getRect(find.text('重置'));
+    expect(reset.top, greaterThan(tester.getRect(find.text('1:1')).bottom));
+    await tester.tapAt(reset.center - const Offset(0, 18));
+    await tester.pump();
+    expect(h.c.read(cropAspectProvider), CropAspect.free);
+    await tester.tapAt(tester.getCenter(find.text('取消')) + const Offset(0, 18));
+    await tester.pump();
+    expect(h.c.read(cropEditModeProvider), isFalse);
+    await h.finish();
+  });
 }

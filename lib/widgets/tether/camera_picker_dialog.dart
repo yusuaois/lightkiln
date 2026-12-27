@@ -182,8 +182,9 @@ class _CameraPickerDialogState extends ConsumerState<CameraPickerDialog> {
                     final isSel = c == _selected;
                     return InkWell(
                       onTap: () => setState(() => _selected = c),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
+                      // 一行至少 44 高，手指点得准
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
                         child: Row(
                           children: [
                             Icon(

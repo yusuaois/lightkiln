@@ -65,7 +65,8 @@ class _CropPanelState extends ConsumerState<CropPanel> {
             children: [
               if (splitActions) ...[
                 chips,
-                _buildActions(0),
+                // 自己一行时 40 高，整行都点得到
+                _buildActions(40),
               ] else
                 Row(
                   children: [

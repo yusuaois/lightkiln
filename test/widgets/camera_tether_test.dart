@@ -194,6 +194,19 @@ void main() {
             .icon ==
         Icons.radio_button_checked;
 
+    testWidgets('每台相机那一行有 44 高，点在字的上面也选得中', (tester) async {
+      camera.found = const [_s5, _r10];
+      await open(tester);
+      for (final model in ['DC-S5', 'Canon EOS R10']) {
+        expect(tester.getSize(find.widgetWithText(InkWell, model)).height, greaterThanOrEqualTo(44));
+      }
+      await tester.tapAt(tester.getCenter(find.text('Canon EOS R10')) - const Offset(0, 18));
+      await tester.pump();
+      expect((picked(tester, 'DC-S5'), picked(tester, 'Canon EOS R10')), (false, true));
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('插上就出现，选着的那台不变；关了就不再看', (tester) async {
       await open(tester);
       expect(find.textContaining('未找到相机，请检查连接线和相机的 USB 模式'), findsOneWidget);

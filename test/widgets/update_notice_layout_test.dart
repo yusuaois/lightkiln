@@ -13,6 +13,7 @@ import 'package:e4pix/screens/develop_screen.dart';
 import 'package:e4pix/services/app/update_service.dart';
 import 'package:e4pix/services/camera/camera_controller.dart';
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/app/changelog_dialog.dart';
 import 'package:e4pix/widgets/app/update_notice.dart';
 import 'package:e4pix/widgets/preview/preview_area.dart';
 
@@ -140,6 +141,30 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     });
   }
+
+  testWidgets('「更新内容」：标题和它那一行点哪里都打开，旁边空的地方不算', (tester) async {
+    final update = await open(tester, const Size(412, 915), 1);
+    update.show(_states['发现新版本']!);
+    await tester.pump();
+    final title = tester.getRect(find.textContaining('发现新版本').first);
+    final line = tester.getRect(find.textContaining('更新内容').first);
+    final dialog = find.byType(ChangelogDialog);
+    // 首页上还等着看是不是双击：过了那一会儿才算点了一下
+    Future<void> tap(Offset at) async {
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await tap(Offset(tester.getRect(card).right - 20, title.center.dy));
+    expect(dialog, findsNothing);
+    for (final at in [title.center, line.centerLeft + const Offset(4, 0), line.centerRight - const Offset(4, 0)]) {
+      await tap(at);
+      expect(dialog, findsOneWidget);
+      await tap(Offset.zero);
+      expect(dialog, findsNothing);
+    }
+  });
 
   testWidgets('放得下：出现、收起时导入按钮不动', (tester) async {
     final update = await open(tester, const Size(1100, 700), 1);

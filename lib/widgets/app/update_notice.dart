@@ -28,11 +28,12 @@ class UpdateNotice extends ConsumerWidget {
     Widget openPage(UpdateInfo info, {bool primary = false}) =>
         _action('updateOpenPage', () => _open(info.releaseUrl), primary: primary);
 
-    final (title, detail, progress, actions) = switch (ref.watch(updateProvider)) {
-      UpdateNone() => (null, null, null, const <Widget>[]),
+    final (title, detail, notes, progress, actions) = switch (ref.watch(updateProvider)) {
+      UpdateNone() => (null, null, null, null, const <Widget>[]),
       UpdateFound(:final info, :final asset, :final installs) => (
         tr('updateAvailable', args: [info.latestVersion]),
-        _whatsNew(context, info.latestVersion, notes: info.body, size: asset?.size),
+        asset == null ? null : '${_megabytes(asset.size)} · ',
+        ChangelogDialog(version: info.latestVersion, notes: info.body),
         null,
         [
           _action('updateIgnore', notifier.skip),
@@ -46,13 +47,15 @@ class UpdateNotice extends ConsumerWidget {
       ),
       UpdateDownloading(:final info, :final asset, :final received) => (
         tr('updateDownloading', args: [info.latestVersion]),
-        _hint('${received ~/ _mb} / ${_megabytes(asset.size)}'),
+        '${received ~/ _mb} / ${_megabytes(asset.size)}',
+        null,
         received / asset.size,
         [_action('cancel', notifier.cancel)],
       ),
       UpdateReady(:final info, :final installsOnExit) => (
         tr('updateReady', args: [info.latestVersion]),
-        installsOnExit ? _hint(tr('updateReadyHint')) : _whatsNew(context, info.latestVersion, notes: info.body),
+        installsOnExit ? tr('updateReadyHint') : null,
+        installsOnExit ? null : ChangelogDialog(version: info.latestVersion, notes: info.body),
         null,
         [_action('updateRestart', () => AppExitGuard.restartToUpdate(context, ref), primary: true)],
       ),
@@ -65,11 +68,13 @@ class UpdateNotice extends ConsumerWidget {
         }),
         null,
         null,
+        null,
         [openPage(info), _action('updateRetry', notifier.download, primary: true)],
       ),
       UpdateDone(:final version) => (
         tr('updateDone', args: [version]),
-        _whatsNew(context, version),
+        null,
+        ChangelogDialog(version: version),
         null,
         [_action('close', notifier.later)],
       ),
@@ -83,12 +88,39 @@ class UpdateNotice extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: AppTypography.title.copyWith(color: AppColors.text)),
-          if (detail != null)
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.xs),
-              child: detail,
+          // 有更新内容时，标题和下面一行点哪里都打开它
+          InkWell(
+            onTap: notes == null ? null : () => showDialog<void>(context: context, builder: (_) => notes),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: AppTypography.title.copyWith(color: AppColors.text)),
+                if (detail != null || notes != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.xs),
+                    child: Text.rich(
+                      TextSpan(
+                        text: detail,
+                        style: AppTypography.label.copyWith(
+                          color: AppColors.text2,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                        children: [
+                          if (notes != null)
+                            TextSpan(
+                              text: tr('updateWhatsNew'),
+                              style: const TextStyle(
+                                decoration: TextDecoration.underline,
+                                decorationColor: AppColors.outline,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
             ),
+          ),
           if (progress != null)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.md, right: AppSpacing.sm),
@@ -103,31 +135,6 @@ class UpdateNotice extends ConsumerWidget {
       ),
     );
   }
-
-  Widget _hint(String text) => Text(
-    text,
-    style: AppTypography.label.copyWith(color: AppColors.text2, fontFeatures: const [FontFeature.tabularFigures()]),
-  );
-
-  Widget _whatsNew(BuildContext context, String version, {String? notes, int? size}) => Wrap(
-    children: [
-      if (size != null) _hint('${_megabytes(size)} · '),
-      InkWell(
-        onTap: () => showDialog<void>(
-          context: context,
-          builder: (_) => ChangelogDialog(version: version, notes: notes),
-        ),
-        child: Text(
-          tr('updateWhatsNew'),
-          style: AppTypography.label.copyWith(
-            color: AppColors.text2,
-            decoration: TextDecoration.underline,
-            decorationColor: AppColors.outline,
-          ),
-        ),
-      ),
-    ],
-  );
 
   Widget _action(String key, VoidCallback onPressed, {bool primary = false}) => TextButton(
     onPressed: onPressed,
