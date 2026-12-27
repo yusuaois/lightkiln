@@ -40,6 +40,9 @@ final exportTemplateProvider = NotifierProvider<StoredSetting<String>, String>(
   ),
 );
 
+/// 反馈问题写到一半的字
+final feedbackDraftProvider = NotifierProvider<StoredSetting<String>, String>(() => StoredSetting('feedback_draft', ''));
+
 /// 退出时不再询问
 final skipExitConfirmProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('skip_exit_confirm', false),
@@ -70,6 +73,7 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     rawMergeDngProvider,
     rawMergeDeghostProvider,
     rawMergeAutoProvider,
+    feedbackDraftProvider,
     skipExitConfirmProvider,
     updateCheckOnStartProvider,
     preserveHistoryProvider,

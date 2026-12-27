@@ -202,6 +202,9 @@ const _wallClockAllowed = <String, Map<String, String>>{
   'lib/services/app/upgrade_backup.dart': {
     'final time = DateTime.now().toIso8601String()': '备份文件夹的名字',
   },
+  'lib/services/feedback/feedback_log.dart': {
+    'final now = DateTime.now();': '反馈日志的文件名',
+  },
   'lib/services/hdr/raw_merge_job.dart': {
     r'$pid-${DateTime.now().microsecondsSinceEpoch}-': '合成 RAW 时临时文件名里的时间：只为不和别的一次重名',
   },

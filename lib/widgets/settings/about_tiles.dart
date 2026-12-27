@@ -8,6 +8,7 @@ import '../../core/constants/app_info.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
+import '../../screens/feedback_screen.dart';
 import '../../services/lens/lensfun_database.dart';
 import '../../services/lens/lensfun_update_service.dart';
 import '../../state/providers.dart';
@@ -34,6 +35,7 @@ class AboutTiles extends StatelessWidget {
             const LensfunDatabaseTile(),
             const _LensfunAutoUpdateTile(),
             _LicensesTile(version: ver),
+            const _FeedbackTile(),
             ListTile(
               shape: tileBorderRadius != null
                   ? RoundedRectangleBorder(borderRadius: tileBorderRadius!)
@@ -56,6 +58,18 @@ class AboutTiles extends StatelessWidget {
       },
     );
   }
+}
+
+class _FeedbackTile extends StatelessWidget {
+  const _FeedbackTile();
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    leading: const Icon(Icons.feedback_outlined, size: 20),
+    title: Text(tr('feedback'), style: AppTypography.title),
+    trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FeedbackScreen())),
+  );
 }
 
 // ── Version 行（单击检查更新 / 长按变更日志）────────────────────────
