@@ -112,19 +112,16 @@ void main() {
     expect(messages(service), ['old', 'early']);
   });
 
-  test('a report includes the last two days, at most 1000 entries, background ones too', () async {
-    log.writeAsStringSync('[2026-03-04 05:06:07] old\n[2026-03-06 05:06:07] yesterday\n');
+  test('a report includes the last week, background entries too, and the whole log is exported', () async {
+    log.writeAsStringSync('[2026-02-27 05:06:07] old\n[2026-03-01 05:06:07] on Sunday\n');
     final service = await start();
     Future<List<String>> recent() async =>
         [for (final e in await service.recent(now: DateTime(2026, 3, 7))) e.message];
-    expect(await recent(), ['yesterday']);
+    expect(await recent(), ['on Sunday']);
     await background(service, 'worker');
-    expect(await recent(), ['yesterday', 'worker']);
-    for (var i = 0; i < 1100; i++) {
-      service.add('main $i');
-    }
-    expect(await recent(), hasLength(1000));
-    expect((await recent()).last, 'main 1099');
+    expect(await recent(), ['on Sunday', 'worker']);
+    await background(service, 'worker again');
+    expect([for (final e in await service.complete()) e.message], ['old', 'on Sunday', 'worker', 'worker again']);
   });
 
   test('the main isolate and a background one take turns: every line is in the file at once, and none overwrites another', () async {

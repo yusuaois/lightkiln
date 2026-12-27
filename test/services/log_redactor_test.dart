@@ -191,6 +191,8 @@ void main() {
         '[RawMerge] $name: Nikon Z 6_2, mosaic, 6064x4040, 0.0333 s, ISO 100, f/5.6':
             'Nikon Z 6_2, mosaic, 6064x4040, 0.0333 s, ISO 100, f/5.6',
         '[SourceProbe] $path: ${os(path)}': 'errno = 2',
+        '[App] open: $name, 6064x4040, edits: exposure 0.50, curves; 3 photos in the list':
+            '6064x4040, edits: exposure 0.50, curves; 3 photos in the list',
         '[AI] rendering $name for a request': 'for a request',
         '[AI] skip $name: only its RAW file gets a suggestion': 'only its RAW file gets a suggestion',
         '[AI] give up $name: not decoded after 8 s': 'not decoded after 8 s',

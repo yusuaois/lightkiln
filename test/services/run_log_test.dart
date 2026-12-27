@@ -80,6 +80,17 @@ void main() {
     expect(settings, '[App] settings: unknown: Bad state: damaged');
   });
 
+  test('once the interface runs, the open photo is part of it', () async {
+    SharedPreferences.setMockInitialValues({});
+    RunLog.openPhoto = () => 'open: "a.nef", 6064x4040, edits: exposure 0.50; 3 photos in the list';
+    addTearDown(() => RunLog.openPhoto = null);
+    expect((await RunLog.describe()).last, '[App] open: "a.nef", 6064x4040, edits: exposure 0.50; 3 photos in the list');
+    RunLog.openPhoto = () => null;
+    expect(await RunLog.describe(), hasLength(2));
+    RunLog.openPhoto = () => throw StateError('no list');
+    expect((await RunLog.describe()).last, '[App] open photo unknown: Bad state: no list');
+  });
+
   test('the size of the window is logged once it stays the same, with the system bars', () async {
     const phone = Size(1080, 2340);
     expect(

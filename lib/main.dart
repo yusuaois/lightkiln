@@ -19,6 +19,7 @@ import 'package:flutter/services.dart';
 import './core/theme/app_theme.dart';
 import 'screens/develop_screen.dart';
 import '../../state/providers.dart';
+import 'state/open_photo_line.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dynamic_color/dynamic_color.dart';
@@ -47,6 +48,7 @@ void main() async {
 
   await UpgradeBackup.run();
   final container = ProviderContainer();
+  RunLog.openPhoto = () => describeOpenPhoto(container);
   // The first frame also needs to know who draws the title bar.
   await Future.wait([loadSettings(container), container.read(windowFrameProvider.notifier).loaded]);
 

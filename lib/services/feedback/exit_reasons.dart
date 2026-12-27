@@ -86,11 +86,11 @@ const _reasons = [
 /// From the application log, which every user may read. `wevtutil` is part of Windows.
 Future<List<LogEntry>> _fromWindows() async {
   const providers = "Provider[@Name='Application Error' or @Name='Application Hang']";
-  const twoDays = 'TimeCreated[timediff(@SystemTime) <= 172800000]';
+  const lastWeek = 'TimeCreated[timediff(@SystemTime) <= 604800000]';
   final result = await Process.run('wevtutil', [
     'qe',
     'Application',
-    '/q:*[System[$providers and $twoDays]]',
+    '/q:*[System[$providers and $lastWeek]]',
     '/f:xml',
     '/rd:true',
     '/c:50',

@@ -55,13 +55,27 @@ class RunLog with WidgetsBindingObserver {
 
   static Future<void> _describe() async => (await describe()).forEach(debugPrint);
 
-  /// What a log comes from: the app and the device, and the settings that the user has changed.
+  /// Tells which photo is open, if any. Not set until the interface starts.
+  static String? Function()? openPhoto;
+
+  /// What a log comes from: the app and the device, the settings that the user has changed, and the open photo.
+  ///
+  /// What cannot be read is reported as unknown, so that a report can always be written.
   static Future<List<String>> describe() async {
     final info = (await SystemInfo.collect()).toMap();
     return [
       '[App] ${[for (final MapEntry(:key, :value) in info.entries) '$key: $value'].join(', ')}, ${memoryNow()}',
       '[App] settings: ${await _settings()}',
+      if (_openPhoto() case final photo?) '[App] $photo',
     ];
+  }
+
+  static String? _openPhoto() {
+    try {
+      return openPhoto?.call();
+    } catch (e) {
+      return 'open photo unknown: $e';
+    }
   }
 
   /// Leaves out all text that the user entered, such as folders and keys.

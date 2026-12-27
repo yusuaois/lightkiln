@@ -7,13 +7,11 @@ import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../persistence/atomic_file.dart';
 import '../../utils/documents_folder.dart';
 import '../../utils/monotonic.dart';
-import '../app/system_info.dart';
 
 class LogEntry {
   final DateTime time;
@@ -24,10 +22,12 @@ class LogEntry {
   LogEntry(this.time, this.message, {this.tag, this.level = 'info'});
 
   /// `[YYYY-MM-DD HH:MM:SS.mmm] message`. The other lines of a longer message follow without a time.
-  String toLine() {
+  String toLine() => '[$timestamp] $message';
+
+  String get timestamp {
     String pad(int v, [int width = 2]) => '$v'.padLeft(width, '0');
-    return '[${pad(time.year, 4)}-${pad(time.month)}-${pad(time.day)} '
-        '${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}.${pad(time.millisecond, 3)}] $message';
+    return '${pad(time.year, 4)}-${pad(time.month)}-${pad(time.day)} '
+        '${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}.${pad(time.millisecond, 3)}';
   }
 }
 
@@ -368,66 +368,16 @@ class DebugLogService {
 
   int get length => _entries.length;
 
-  /// Entries for a problem report: the last two days, at most [_recentMax].
-  Future<List<LogEntry>> recent({DateTime? now}) async {
+  /// All entries, with those of other isolates and the number of repeats that were left out up to now.
+  Future<List<LogEntry>> complete() async {
     _sumUp();
     await syncNewEntriesFromDisk();
-    final from = (now ?? DateTime.now()).subtract(const Duration(days: 2));
-    final lines = [for (final e in _entries) if (e.time.isAfter(from)) e];
-    return lines.sublist(max(0, lines.length - _recentMax));
+    return entries;
   }
 
-  static const _recentMax = 1000;
-
-  Future<File> exportToFile() async {
-    final dir = await getTemporaryDirectory();
-    final now = DateTime.now();
-    final ts =
-        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}'
-        '_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
-    final file = File(p.join(dir.path, 'lightkiln_log_$ts.txt'));
-
-    final buf = StringBuffer();
-    (await SystemInfo.collect()).toMap().forEach((name, value) => buf.writeln('$name: $value'));
-    buf.writeln();
-    for (final e in _entries) {
-      buf.writeln(e.toLine());
-    }
-    return file.writeAsString(buf.toString());
-  }
-
-  /// Exports the log as JSON to a temporary file.
-  Future<File> exportToJson() async {
-    final dir = await getTemporaryDirectory();
-    final now = DateTime.now();
-    final ts =
-        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}'
-        '_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
-    final file = File(p.join(dir.path, 'lightkiln_log_$ts.json'));
-
-    final entriesList = _entries.map((e) {
-      final t = e.time;
-      final h = t.hour.toString().padLeft(2, '0');
-      final m = t.minute.toString().padLeft(2, '0');
-      final s = t.second.toString().padLeft(2, '0');
-      return {
-        'time':
-            '${t.year}-${t.month.toString().padLeft(2, '0')}-'
-            '${t.day.toString().padLeft(2, '0')} $h:$m:$s',
-        if (e.tag != null) 'tag': e.tag,
-        'message': e.message,
-        'level': e.level,
-      };
-    }).toList();
-
-    final jsonMap = {
-      'platform': (await SystemInfo.collect()).toMap(),
-      'exportedAt': now.toIso8601String(),
-      'entries': entriesList,
-    };
-
-    return file.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(jsonMap),
-    );
+  /// Entries for a problem report: those of the last week.
+  Future<List<LogEntry>> recent({DateTime? now}) async {
+    final from = (now ?? DateTime.now()).subtract(const Duration(days: 7));
+    return [for (final e in await complete()) if (e.time.isAfter(from)) e];
   }
 }

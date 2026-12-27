@@ -10,6 +10,7 @@ import '../core/theme/app_colors.dart';
 import '../core/theme/app_typography.dart';
 import '../persistence/new_file.dart';
 import '../services/debug/debug_log_service.dart';
+import '../services/feedback/feedback_log.dart';
 import '../widgets/app/page_bar.dart';
 import '../widgets/app/text_dialog.dart';
 
@@ -971,9 +972,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
 
   Future<void> _export(String format) async {
     try {
-      final tempFile = format == 'json'
-          ? await _service.exportToJson()
-          : await _service.exportToFile();
+      final tempFile = await exportLog(json: format == 'json');
       final dir = await FilePicker.getDirectoryPath(
         dialogTitle: tr('debugExport'),
       );
@@ -989,6 +988,7 @@ class _DebugLogScreenState extends State<DebugLogScreen> {
         );
       }
     } catch (e) {
+      debugPrint('[DebugLog] cannot export the log: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(tr('debugExportFailed', args: ['$e']))),

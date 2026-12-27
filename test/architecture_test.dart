@@ -189,9 +189,8 @@ const _wallClockAllowed = <String, Map<String, String>>{
         'log of the last 1 or 5 minutes: compared with the timestamps of the entries, which use the same clock; decides only which entries the debug page shows',
   },
   'lib/services/debug/debug_log_service.dart': {
-    'final now = DateTime.now();': 'timestamps of log lines (a child isolate writes the file directly) and the name of the exported log',
-    'LogEntry(DateTime.now(), message': 'timestamp of a log entry',
-    'final from = (now ?? DateTime.now()).subtract(': 'a problem report includes the log of the last two days: compared with the timestamps of the entries, which use the same clock',
+    'LogEntry(DateTime.now(), message': 'timestamp of a log entry (a child isolate writes the file directly)',
+    'final from = (now ?? DateTime.now()).subtract(': 'a problem report includes the log of the last week: compared with the timestamps of the entries, which use the same clock',
   },
   'lib/screens/develop_screen.dart': {
     'final baseId = DateTime.now().microsecondsSinceEpoch;': 'id of an export job',
@@ -209,7 +208,7 @@ const _wallClockAllowed = <String, Map<String, String>>{
     'final time = DateTime.now().toIso8601String()': 'name of the backup folder',
   },
   'lib/services/feedback/feedback_log.dart': {
-    'final now = DateTime.now();': 'file name of the feedback log',
+    'final now = DateTime.now();': 'file name of a saved or exported log',
   },
   'lib/services/hdr/raw_merge_job.dart': {
     r'$pid-${DateTime.now().microsecondsSinceEpoch}-': 'time in the names of temporary files of a RAW merge, only to avoid clashes with another run',
