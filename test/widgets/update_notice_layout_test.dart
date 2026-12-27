@@ -11,10 +11,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:e4pix/core/theme/app_theme.dart';
 import 'package:e4pix/screens/develop_screen.dart';
 import 'package:e4pix/services/app/update_service.dart';
+import 'package:e4pix/services/camera/camera_controller.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/app/update_notice.dart';
 import 'package:e4pix/widgets/preview/preview_area.dart';
 
+import '../helpers/fake_camera.dart';
 import '../helpers/translations.dart';
 
 const _asset = UpdateAsset(name: 'setup.exe', url: 'https://example.com/setup.exe', size: 115000000, sha256: '');
@@ -58,7 +60,7 @@ void main() {
     );
   });
 
-  Future<_Update> open(WidgetTester tester, Size size, double textScale) async {
+  Future<_Update> open(WidgetTester tester, Size size, double textScale, {FakeCamera? camera}) async {
     const paths = MethodChannel('plugins.flutter.io/path_provider');
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(paths, (_) => Completer<Object?>().future);
@@ -70,7 +72,11 @@ void main() {
     final update = _Update();
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [updateProvider.overrideWith(() => update), imageNotifierProvider.overrideWith(_NoImage.new)],
+        overrides: [
+          updateProvider.overrideWith(() => update),
+          imageNotifierProvider.overrideWith(_NoImage.new),
+          if (camera != null) newCameraControllerProvider.overrideWithValue(() => camera),
+        ],
         child: MaterialApp(theme: appTheme(customColorScheme(0xFF888888)), home: const DevelopScreen()),
       ),
     );
@@ -107,6 +113,31 @@ void main() {
         await tester.pump();
       }
       expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final size in const [Size(1440, 900), Size(1100, 700), Size(412, 915)]) {
+    testWidgets('$size：这时插上相机，提示条在更新提示上面，不盖住它的按钮', (tester) async {
+      final camera = FakeCamera()..found = const [DetectedCamera(model: 'DC-S5', port: 'usb:04da,2382')];
+      final update = await open(tester, size, 1, camera: camera);
+      update.show(_states['发现新版本']!);
+      await tester.pump();
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'e4pix/devices',
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('changed')),
+        null,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final bar = find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first;
+      expect(tester.getRect(bar).overlaps(tester.getRect(card)), isFalse);
+      expect(tester.getRect(bar).overlaps(tester.getRect(button)), isFalse);
+      for (final action in actions.evaluate()) {
+        expect(find.byWidget(action.widget).hitTestable(), findsOneWidget);
+      }
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump(const Duration(seconds: 1));
     });
   }
 

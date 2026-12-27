@@ -109,10 +109,11 @@ class PreviewArea extends ConsumerWidget {
           constraints: BoxConstraints(minHeight: box.maxHeight),
           child: CenterAboveBottom(
             center: content,
-            bottom: const SizedBox(
+            bottom: SizedBox(
               width: 360 + 2 * AppSpacing.lg,
               child: UpdateNotice(
-                margin: EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.sm, AppSpacing.lg, AppSpacing.lg),
+                key: startPageUpdateNotice,
+                margin: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.sm, AppSpacing.lg, AppSpacing.lg),
               ),
             ),
           ),

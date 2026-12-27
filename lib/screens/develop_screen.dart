@@ -49,6 +49,7 @@ import '../widgets/develop/histogram_panel.dart';
 import '../widgets/develop/histogram_info_combo.dart';
 import '../widgets/app/image_info_bar.dart';
 import '../widgets/app/import_photos.dart';
+import '../widgets/app/update_notice.dart';
 import '../widgets/develop/vertical_adjustment_panel.dart';
 import '../widgets/develop/sections/preset/preset_section.dart';
 import '../widgets/tether/tether_widgets.dart';
@@ -377,6 +378,15 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     );
   }
 
+  /// 首页下方的更新提示的顶离窗口底多远；没有它，或者它高过窗口下面三分之一（矮的窗口）时是 null
+  double? _aboveStartNotice() {
+    final box = startPageUpdateNotice.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return null;
+    final height = MediaQuery.sizeOf(context).height;
+    final above = height - box.localToGlobal(Offset.zero).dy;
+    return above > 0 && above <= height / 3 ? above : null;
+  }
+
   /// [extraAction]：SnackBar 只能放一个 action，第二个按钮放在文字下方
   void _snack(
     String msg, {
@@ -388,6 +398,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     final theme = Theme.of(context);
+    // 首页有更新提示：浮到它上面，不盖住它的按钮
+    final lift = _aboveStartNotice();
     messenger.showSnackBar(
       SnackBar(
         content: extraAction == null
@@ -414,7 +426,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                   ),
                 ],
               ),
-        behavior: floating ? SnackBarBehavior.floating : SnackBarBehavior.fixed,
+        behavior: floating || lift != null ? SnackBarBehavior.floating : SnackBarBehavior.fixed,
+        margin: lift == null ? null : EdgeInsets.fromLTRB(15, 5, 15, lift),
         duration: Duration(seconds: seconds),
         // 带按钮的默认一直留着，后面的提示就都排在它后面
         persist: false,

@@ -12,6 +12,9 @@ import '../../state/update_state.dart';
 import 'app_exit_guard.dart';
 import 'changelog_dialog.dart';
 
+/// 首页下方的那一个：贴底的提示条要知道它在哪里，好让到它上面
+final startPageUpdateNotice = GlobalKey();
+
 /// 更新走到哪一步、能做什么：首页和「关于」里同一块
 class UpdateNotice extends ConsumerWidget {
   const UpdateNotice({super.key, this.margin = EdgeInsets.zero});
