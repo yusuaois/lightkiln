@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -9,7 +11,6 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../services/watermark/watermark_asset_manager.dart';
 import '../../../../state/providers.dart';
 import 'package:flex_color_picker/flex_color_picker.dart';
-import '../../tracked_slider.dart';
 import '../shared.dart';
 
 class WatermarkSection extends ConsumerWidget {
@@ -183,10 +184,14 @@ class WatermarkSection extends ConsumerWidget {
           suffix: ' px',
           onChanged: (v) => set(cfg.copyWith(cornerRadius: v)),
         ),
-        _ShadowIntensityTile(
+        DevelopSliderTile(
           label: tr('watermarkShadowIntensity'),
-          value: cfg.shadowIntensity,
-          onChanged: (v) => set(cfg.copyWith(shadowIntensity: v)),
+          value: cfg.shadowIntensity * 100,
+          min: 0,
+          max: 100,
+          suffix: '%',
+          resetValue: 35,
+          onChanged: (v) => set(cfg.copyWith(shadowIntensity: v / 100)),
         ),
       ],
     );
@@ -296,19 +301,19 @@ class WatermarkSection extends ConsumerWidget {
                 cfg.customLogoPath != null)) ...[
           DevelopSliderTile(
             label: tr('watermarkLogoSize'),
-            value: cfg.logoSize,
-            min: 0.1,
-            max: 1.0,
-            fractionDigits: 2,
-            onChanged: (v) => set(cfg.copyWith(logoSize: v)),
+            value: cfg.logoSize * 100,
+            min: 10,
+            max: 100,
+            suffix: '%',
+            onChanged: (v) => set(cfg.copyWith(logoSize: v / 100)),
           ),
           DevelopSliderTile(
             label: tr('watermarkLogoOpacity'),
-            value: cfg.logoOpacity,
-            min: 0.0,
-            max: 1.0,
-            fractionDigits: 2,
-            onChanged: (v) => set(cfg.copyWith(logoOpacity: v)),
+            value: cfg.logoOpacity * 100,
+            min: 0,
+            max: 100,
+            suffix: '%',
+            onChanged: (v) => set(cfg.copyWith(logoOpacity: v / 100)),
           ),
         ],
       ],
@@ -443,11 +448,11 @@ class WatermarkSection extends ConsumerWidget {
           ),
           DevelopSliderTile(
             label: tr('watermarkTextOpacity'),
-            value: cfg.textOpacity,
-            min: 0.0,
-            max: 1.0,
-            fractionDigits: 2,
-            onChanged: (v) => set(cfg.copyWith(textOpacity: v)),
+            value: cfg.textOpacity * 100,
+            min: 0,
+            max: 100,
+            suffix: '%',
+            onChanged: (v) => set(cfg.copyWith(textOpacity: v / 100)),
           ),
           DevelopSliderTile(
             label: tr('watermarkTextPadding'),
@@ -479,6 +484,42 @@ class WatermarkSection extends ConsumerWidget {
 
 // ── 内部通用组件 ──
 
+/// 下拉框、分段按钮的高：连上下边距在触屏上一行 48，鼠标指针 40。字放大时跟着长高
+double _controlHeight(BuildContext context) => math.max(AppSpacing.hitPointer, AppSpacing.hitFor(Theme.of(context).platform) - 8);
+
+/// 一行左边的标签：和滑块的标签一个样子；放不下时折成两行
+class _RowLabel extends StatelessWidget {
+  final String text;
+  const _RowLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(right: AppSpacing.sm),
+    child: Text(
+      text,
+      style: AppTypography.label.copyWith(color: AppColors.text2),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    ),
+  );
+}
+
+/// 分段按钮里居中的字
+class _SegText extends StatelessWidget {
+  final String text;
+  final TextStyle style;
+  const _SegText(this.text, {required this.style});
+
+  @override
+  Widget build(BuildContext context) => Center(
+    heightFactor: 1,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: SegmentLabel(text, style: style),
+    ),
+  );
+}
+
 /// 下拉选择 Tile
 class _DropdownTile<T> extends StatelessWidget {
   final String label;
@@ -498,18 +539,11 @@ class _DropdownTile<T> extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
         children: [
-          SizedBox(
-            width: 110,
-            child: Text(
-              label,
-              style: AppTypography.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          Expanded(flex: 4, child: _RowLabel(label)),
           Expanded(
+            flex: 7,
             child: Container(
-              height: 34,
+              constraints: BoxConstraints(minHeight: _controlHeight(context)),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(4),
                 border: Border.all(color: AppColors.outline),
@@ -543,7 +577,7 @@ class _DropLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(text, style: AppTypography.label);
+    return Text(text, style: AppTypography.label, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
 }
 
@@ -564,18 +598,17 @@ class _ColorTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
         children: [
-          SizedBox(
-            width: 110,
-            child: Text(
-              label,
-              style: AppTypography.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          Expanded(flex: 4, child: _RowLabel(label)),
+          Expanded(
+            flex: 7,
+            child: Row(
+              children: [
+                _buildColorPicker(context),
+                const SizedBox(width: 10),
+                Flexible(child: _buildHexLabel()),
+              ],
             ),
           ),
-          _buildColorPicker(context),
-          const SizedBox(width: 10),
-          _buildHexLabel(),
         ],
       ),
     );
@@ -626,7 +659,8 @@ class _ColorTile extends StatelessWidget {
 
   Widget _buildHexLabel() {
     return Text(
-      '#${color.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}',
+      // 选不了透明度：只写 RGB
+      '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
       style: AppTypography.caption.copyWith(
         fontFeatures: const [FontFeature.tabularFigures()],
         color: AppColors.text3,
@@ -654,16 +688,9 @@ class _SegmentedTile<T> extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
         children: [
-          SizedBox(
-            width: 110,
-            child: Text(
-              label,
-              style: AppTypography.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          Expanded(flex: 4, child: _RowLabel(label)),
           Expanded(
+            flex: 7,
             child: Row(
               children: items
                   .map(
@@ -711,66 +738,14 @@ class _SegButton<T> extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: SizedBox(
-            height: 32,
-            child: Center(
-              child: Text(
-                item.label,
-                style: AppTypography.label.copyWith(color: selected ? primary : AppColors.text2),
-              ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: _controlHeight(context)),
+            child: _SegText(
+              item.label,
+              style: AppTypography.label.copyWith(color: selected ? primary : AppColors.text2),
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// 阴影强度 Tile（带实时预览小样）
-class _ShadowIntensityTile extends StatelessWidget {
-  final String label;
-  final double value;
-  final ValueChanged<double> onChanged;
-  const _ShadowIntensityTile({
-    required this.label,
-    required this.value,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scaled = (value * 100).round();
-    final isNeutral = value == 0.0;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(child: Text(label, style: AppTypography.label)),
-              GestureDetector(
-                onDoubleTap: () => onChanged(0.35),
-                child: Text(
-                  '$scaled%',
-                  style: AppTypography.label.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    color: isNeutral
-                        ? AppColors.text3
-                        : AppColors.text,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(trackHeight: 3),
-            child: TrackedSlider(
-              value: value.clamp(0.0, 1.0),
-              onChanged: onChanged,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -793,22 +768,14 @@ class _FontFamilyTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
         children: [
-          SizedBox(
-            width: 110,
-            child: Text(
-              label,
-              style: AppTypography.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          Expanded(child: _buildFontDropdown()),
+          Expanded(flex: 4, child: _RowLabel(label)),
+          Expanded(flex: 7, child: _buildFontDropdown(context)),
         ],
       ),
     );
   }
 
-  Widget _buildFontDropdown() {
+  Widget _buildFontDropdown(BuildContext context) {
     const fonts = [
       null,
       'Roboto',
@@ -824,7 +791,7 @@ class _FontFamilyTile extends StatelessWidget {
       'monospace',
     ];
     return Container(
-      height: 34,
+      constraints: BoxConstraints(minHeight: _controlHeight(context)),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(4),
         border: Border.all(color: AppColors.outline),
@@ -843,6 +810,8 @@ class _FontFamilyTile extends StatelessWidget {
               child: Text(
                 f ?? tr('watermarkFontSystem'),
                 style: AppTypography.label.copyWith(fontFamily: f),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             );
           }).toList(),
@@ -969,30 +938,23 @@ class _FontWeightTile extends StatelessWidget {
     final idx = value.clamp(0, weights.length - 1);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Row(
+      // 五档：标签在上，按钮占整行
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 4,
         children: [
-          SizedBox(
-            width: 110,
-            child: Text(
-              label,
-              style: AppTypography.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          Expanded(
-            child: Row(
-              children: List.generate(weights.length, (i) {
-                final selected = i == idx;
-                final (fw, name) = weights[i];
-                return _WeightButton(
-                  name: name,
-                  fontWeight: fw,
-                  selected: selected,
-                  onTap: () => onChanged(i),
-                );
-              }),
-            ),
+          _RowLabel(label),
+          Row(
+            children: List.generate(weights.length, (i) {
+              final selected = i == idx;
+              final (fw, name) = weights[i];
+              return _WeightButton(
+                name: name,
+                fontWeight: fw,
+                selected: selected,
+                onTap: () => onChanged(i),
+              );
+            }),
           ),
         ],
       ),
@@ -1025,13 +987,11 @@ class _WeightButton extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: SizedBox(
-            height: 32,
-            child: Center(
-              child: Text(
-                name,
-                style: AppTypography.caption.copyWith(fontWeight: fontWeight, color: selected ? primary : AppColors.text2),
-              ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: _controlHeight(context)),
+            child: _SegText(
+              name,
+              style: AppTypography.caption.copyWith(fontWeight: fontWeight, color: selected ? primary : AppColors.text2),
             ),
           ),
         ),
@@ -1059,16 +1019,9 @@ class _ImportTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Row(
         children: [
-          SizedBox(
-            width: 110,
-            child: Text(
-              label,
-              style: AppTypography.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          Expanded(flex: 4, child: _RowLabel(label)),
           Expanded(
+            flex: 7,
             child: currentFile != null
                 ? _buildFileInfo()
                 : _buildImportButton(),
@@ -1103,7 +1056,7 @@ class _ImportTile extends StatelessWidget {
           onTap: onClear,
           customBorder: const CircleBorder(),
           child: const Padding(
-            padding: EdgeInsets.all(2),
+            padding: EdgeInsets.all(9),
             child: Icon(Icons.close, size: 14, color: AppColors.text2),
           ),
         ),
