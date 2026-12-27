@@ -1,8 +1,8 @@
 name: Build & Release
 
 # 只由人点「Run workflow」开始，做什么看选的分支：
-#   main 和 hotfix/ 开头的：先核对版本号和更新内容，编译都通过后建一个草稿。由人公开，公开时才有 tag
-#   别的分支：只编译，安装包在运行页面的 Artifacts 里
+#   main 和 hotfix/ 开头的：先核对版本号和更新内容，编译和测试都通过后建一个草稿。由人公开，公开时才有 tag
+#   别的分支：只编译和测试，安装包在运行页面的 Artifacts 里
 on:
   workflow_dispatch:
 
@@ -27,6 +27,40 @@ jobs:
       - name: 🔍 Check Version & Changelog
         id: check
         run: bash scripts/check_release.sh
+
+  # 一台机器跑完整套太慢，按文件分成四份，每份用满四个核（默认只用一半）。
+  # 不用 --total-shards：它在每个文件里面分，每一份都要编译全部文件
+  test:
+    needs: check
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - name: ⬇️ Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          submodules: "true"
+
+      - name: 🐦 Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version-file: .fvmrc
+
+      - name: 📦 Get Dependencies
+        run: flutter pub get --enforce-lockfile
+
+      # 大的文件往往跑得久，先跑，免得最后只等它一个。
+      # 没过的最后再列一遍：日志很长，这样在运行页面上就看得到
+      - name: 🧪 Run Tests
+        run: |
+          set -o pipefail
+          find test -name '*_test.dart' -printf '%s %p\n' | sort -rn |
+            awk 'NR % 4 == ${{ matrix.part }} { print $2 }' |
+            xargs flutter test --concurrency 4 --reporter failures-only | tee test.log ||
+            { sed -n 's/^+[^:]*: \(.*\) \[E\]$/::error::\1/p' test.log; exit 1; }
 
   build-android:
     needs: check
@@ -533,7 +567,7 @@ jobs:
           if-no-files-found: error
 
   draft-release:
-    needs: [check, build-android, build-windows, build-linux, build-macos]
+    needs: [check, test, build-android, build-windows, build-linux, build-macos]
     if: needs.check.outputs.draft == 'true'
     runs-on: ubuntu-24.04
     permissions:
