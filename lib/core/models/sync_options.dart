@@ -11,7 +11,8 @@ enum SyncItem {
   presence, // saturation, vibrance
   hsl,
   curves,
-  lut, // lutIntensity, lutIntensityB
+  lut, // both LUTs and their intensities
+  detail, // denoise, sharpening, grain
   locals,
   crop,
   lens, // lens correction params
@@ -26,6 +27,7 @@ extension SyncItemLabel on SyncItem {
     SyncItem.hsl => 'syncHsl',
     SyncItem.curves => 'syncCurves',
     SyncItem.lut => 'syncLut',
+    SyncItem.detail => 'syncDetail',
     SyncItem.locals => 'syncLocals',
     SyncItem.crop => 'syncCrop',
     SyncItem.lens => 'syncLens',
@@ -84,8 +86,16 @@ AdjustmentParams mergeParams(
     vibrance: items.contains(SyncItem.presence) ? src.vibrance : null,
     hsl: items.contains(SyncItem.hsl) ? src.hsl : null,
     curves: items.contains(SyncItem.curves) ? src.curves : null,
+    lutNameA: items.contains(SyncItem.lut) ? src.lutNameA : null,
     lutIntensity: items.contains(SyncItem.lut) ? src.lutIntensity : null,
+    lutNameB: items.contains(SyncItem.lut) ? src.lutNameB : null,
     lutIntensityB: items.contains(SyncItem.lut) ? src.lutIntensityB : null,
+    denoiseLuma: items.contains(SyncItem.detail) ? src.denoiseLuma : null,
+    denoiseColor: items.contains(SyncItem.detail) ? src.denoiseColor : null,
+    sharpenAmount: items.contains(SyncItem.detail) ? src.sharpenAmount : null,
+    sharpenRadius: items.contains(SyncItem.detail) ? src.sharpenRadius : null,
+    sharpenMasking: items.contains(SyncItem.detail) ? src.sharpenMasking : null,
+    grain: items.contains(SyncItem.detail) ? src.grain : null,
     locals: items.contains(SyncItem.locals) ? src.locals : null,
     crop: items.contains(SyncItem.crop) ? src.crop : null,
     lensCorrection: items.contains(SyncItem.lens) ? src.lensCorrection : null,
