@@ -212,11 +212,11 @@ class _PreviewContentState extends ConsumerState<_PreviewContent> {
                 // Cropping shows the whole oriented image without the crop. The orientation part of
                 // the geometry chain gives the matrix.
                 final chain = GeometryChain.of(params.source, draft.geometry);
-                final margin = CropOverlay.marginIn(constraints.biggest);
+                final margin = CropOverlay.marginIn(constraints.biggest, MediaQuery.systemGestureInsetsOf(ctx));
                 final displaySize = applyBoxFit(
                   BoxFit.contain,
                   chain.sizeOf(GeoSpace.oriented),
-                  constraints.deflate(EdgeInsets.all(margin)).biggest,
+                  constraints.deflate(margin).biggest,
                 ).destination;
                 final view = ViewTransform(
                   outputSize: chain.sizeOf(GeoSpace.oriented),

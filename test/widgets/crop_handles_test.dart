@@ -12,6 +12,22 @@ import '../helpers/translations.dart';
 void main() {
   setUp(() => loadTranslations('zh-CN'));
 
+  testWidgets('the sides of the photo stay clear of the back gesture of the system', (tester) async {
+    const width = 412.0, back = 40.0;
+    tester.view.systemGestureInsets = FakeViewPadding(
+      left: back * tester.view.devicePixelRatio,
+      right: back * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetSystemGestureInsets);
+    final h = await DevelopHarness.pump(tester, source: const SourceInfo(6000, 4000), size: const Size(width, 915));
+    await tester.tap(find.byTooltip('裁剪'));
+    await h.settle();
+    final photo = tester.getRect(cropPhoto);
+    expect(photo.left, greaterThan(back + 8));
+    expect(photo.right, lessThan(width - back - 8));
+    await h.finish();
+  });
+
   for (final size in const [Size(1400, 900), Size(412, 915), Size(915, 412)]) {
     testWidgets('${size.width.round()}×${size.height.round()}: every side and corner reacts inside and outside the photo', (tester) async {
       final h = await DevelopHarness.pump(tester, source: const SourceInfo(6000, 4000), size: size);

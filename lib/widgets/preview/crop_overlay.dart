@@ -15,8 +15,15 @@ import '../../utils/signed_text.dart';
 /// [imageDisplaySize] in the middle, so that a handle on the edge of the photo can be grabbed from
 /// both sides.
 class CropOverlay extends ConsumerStatefulWidget {
-  /// Room to leave around the photo for the handles, less where the preview [area] is small.
-  static double marginIn(Size area) => ((area.shortestSide - 120) / 2).clamp(0.0, 16.0);
+  /// Room to leave around the photo for the handles, less where the preview [area] is small. At the sides also the room
+  /// of the back gesture of Android, given by [systemGestures].
+  static EdgeInsets marginIn(Size area, EdgeInsets systemGestures) {
+    final margin = ((area.shortestSide - 120) / 2).clamp(0.0, 16.0);
+    return EdgeInsets.symmetric(
+      horizontal: math.max(margin, math.max(systemGestures.left, systemGestures.right)),
+      vertical: margin,
+    );
+  }
 
   final Size imageDisplaySize;
 
