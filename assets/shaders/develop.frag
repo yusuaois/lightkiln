@@ -418,16 +418,6 @@ float grainNoise(vec2 p, float seed) {
     float d = grainGauss(i + vec2(1.0, 1.0), seed);
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
-// Ratio by tone: shadow ratio → 1.0 in the midtones → highlight ratio, with transitions 0.04 wide.
-float grainToneRatio(float l, float thrLo, float thrHi, float lo, float hi) {
-    const float tw = 0.04;
-    if (l < thrLo - tw) return lo;
-    if (l < thrLo + tw) return mix(lo, 1.0, smoothstep(0.0, 1.0, (l - thrLo + tw) / (2.0 * tw)));
-    if (l < thrHi - tw) return 1.0;
-    if (l < thrHi + tw) return mix(1.0, hi, smoothstep(0.0, 1.0, (l - thrHi + tw) / (2.0 * tw)));
-    return hi;
-}
-
 // Grain noise of the three channels at a point. p is in grain cells.
 vec3 grainAt(vec2 p) {
     const float SEED = 73.0;    // Fixed seed
@@ -440,6 +430,31 @@ vec3 grainAt(vec2 p) {
     return vec3(rN, gN, bN);
 }
 
+// Grain noise of the rendered pixel at center with cells of cellPx, both in L0 pixels.
+vec3 grainField(vec2 center, float cellPx) {
+    float s = max(uGrainLodScale, 1.0);
+    if (s <= 1.0) return grainAt(center / cellPx);
+    // LOD k: averages n×n points (n ≤ 4) of the 2^k × 2^k L0 footprint, close to a box average of
+    // the L0 noise. Points farther apart than a cell are nearly independent, so their mean has a
+    // standard deviation of 1/n. A true box average drops to about 1.346·cell/2^k, hence the
+    // correction factor.
+    int n = int(min(s, 4.0) + 0.5);
+    // 1 / n, selected instead of divided: GPU division of two uniform-only values may not round
+    // correctly.
+    float tapStep = n == 2 ? 0.5 : (n == 3 ? 1.0 / 3.0 : 0.25);
+    vec3 sum = vec3(0.0);
+    for (int a = 0; a < 4; a++) {
+        if (a >= n) break;
+        for (int b = 0; b < 4; b++) {
+            if (b >= n) break;
+            vec2 off = (vec2(float(a), float(b)) + 0.5) * tapStep - 0.5;
+            sum += grainAt((center + off * s) / cellPx);
+        }
+    }
+    float fn = float(n);
+    return sum / (fn * fn) * min(1.0, 1.346 * cellPx * fn / s);
+}
+
 // fragCoord: center of the rendered pixel. The noise is defined in output L0 coordinates and added
 // to sRGB-encoded values.
 vec3 applyGrain(vec3 c, vec2 fragCoord) {
@@ -447,50 +462,37 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
     const float REF  = 1000.0;  // Reference height, makes the size independent of the resolution
     const float CELL = 1.6;     // Cell size in pixels at grain size 1
     const float AMP  = 0.15;    // Overall amplitude
+    const float TW   = 0.04;    // Half the width of the transition between two tone zones
 
-    // Rec. 601 luma
+    // Position t between two tone zones, each with a (strength, size) ratio: from shadows to
+    // midtones, or from midtones to highlights. Tones are Rec. 601 luma.
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    float strRatio  = grainToneRatio(l, uGrainShadowThr, uGrainHighlightThr,
-                                     uGrainShadowStr,  uGrainHighlightStr);
-    float sizeRatio = grainToneRatio(l, uGrainShadowThr, uGrainHighlightThr,
-                                     uGrainShadowSize, uGrainHighlightSize);
+    bool dark = l < 0.5 * (uGrainShadowThr + uGrainHighlightThr);
+    vec2 from = dark ? vec2(uGrainShadowStr, uGrainShadowSize) : vec2(1.0);
+    vec2 to = dark ? vec2(1.0) : vec2(uGrainHighlightStr, uGrainHighlightSize);
+    float t = smoothstep(-TW, TW, l - (dark ? uGrainShadowThr : uGrainHighlightThr));
 
-    // Cell size in L0 pixels, scaled with the reference height.
-    float cellPx = max(uGrainSize * sizeRatio * CELL * (max(uGrainRefHeight, 1.0) / REF), 0.5);
-    float s = max(uGrainLodScale, 1.0);
-    vec2 center = fragCoord * s + vec2(uGrainOriginX, uGrainOriginY);
-
-    vec3 noise;
-    if (s <= 1.0) {
-        noise = grainAt(center / cellPx);
-    } else {
-        // LOD k: averages n×n points (n ≤ 4) of the 2^k × 2^k L0 footprint, close to a box average
-        // of the L0 noise. Points farther apart than a cell are nearly independent, so their mean
-        // has a standard deviation of 1/n. A true box average drops to about 1.346·cell/2^k, hence
-        // the correction factor.
-        int n = int(min(s, 4.0) + 0.5);
-        // 1 / n, selected instead of divided: GPU division of two uniform-only values may not round
-        // correctly.
-        float tapStep = n == 2 ? 0.5 : (n == 3 ? 1.0 / 3.0 : 0.25);
-        vec3 sum = vec3(0.0);
-        for (int a = 0; a < 4; a++) {
-            if (a >= n) break;
-            for (int b = 0; b < 4; b++) {
-                if (b >= n) break;
-                vec2 off = (vec2(float(a), float(b)) + 0.5) * tapStep - 0.5;
-                sum += grainAt((center + off * s) / cellPx);
-            }
-        }
-        float fn = float(n);
-        noise = sum / (fn * fn) * min(1.0, 1.346 * cellPx * fn / s);
-    }
+    // Cell sizes in L0 pixels, scaled with the reference height. A transition mixes the noise of
+    // both zones, scaled to keep its strength. A cell size that followed the tone would shift the
+    // noise from pixel to pixel and tear it into streaks.
+    vec2 center = fragCoord * max(uGrainLodScale, 1.0) + vec2(uGrainOriginX, uGrainOriginY);
+    float ref = max(uGrainRefHeight, 1.0) / REF;
+    float fromCell = max(uGrainSize * from.y * CELL * ref, 0.5);
+    float toCell = max(uGrainSize * to.y * CELL * ref, 0.5);
+    vec3 noise = vec3(0.0);
+    if (t < 1.0) noise += grainField(center, fromCell) * (1.0 - t);
+    if (t > 0.0) noise += grainField(center, toCell) * t;
+    // The noise of the zones is independent, except where their cells lie on top of each other:
+    // close to the origin, and everywhere if the sizes are equal.
+    vec2 same = max(1.0 - abs(center / fromCell - center / toCell), 0.0);
+    noise /= sqrt(1.0 - 2.0 * t * (1.0 - t) * (1.0 - same.x * same.y));
 
     // Negative saturation also reduces the color of the grain and keeps its luma. At −100 all
     // channels get the same noise, so black-and-white photos keep R = G = B.
     if (uSaturation < 0.0) noise = mix(vec3(luma(noise)), noise, 1.0 + uSaturation);
 
     // Strength = amount × tone ratio × AMP × color preservation.
-    float amp = uGrainAmount * strRatio * AMP * uGrainColorPreserve;
+    float amp = uGrainAmount * mix(from.x, to.x, t) * AMP * uGrainColorPreserve;
     return clamp(c + noise * amp, 0.0, TOP);
 }
 

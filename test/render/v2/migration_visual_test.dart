@@ -85,6 +85,13 @@ List<String> _detailChanges(EditDocument doc) {
   ];
 }
 
+/// Pixels of [plain], an image without grain, whose tone is between two zones of [grain].
+List<bool> _betweenGrainZones(Rgba8 plain, GrainParams grain) => [
+  for (var i = 0; i < plain.px.length; i += 4)
+    for (final l in [0.299 * plain.px[i] + 0.587 * plain.px[i + 1] + 0.114 * plain.px[i + 2]])
+      (l - grain.shadowThreshold).abs() < 11 || (l - grain.highlightThreshold).abs() < 11,
+];
+
 /// Puts a mask inside the window [rect] (x0, y0, x1, y1) back into the full image of [w]×[h], false
 /// outside the window.
 List<bool> _uncrop(List<bool> m, List<double> rect, int w, int h) {
@@ -512,15 +519,20 @@ void main() {
       if (v1.grain.amount > 0) {
         // Without a crop both sides generate the noise on the same L0 coordinates with the same
         // algorithm, so pixels can be compared. The v1 side is a whole image stored in
-        // m2_reference.
+        // m2_reference. Tones between two grain zones do not count: v1 changed the size of the noise
+        // from pixel to pixel there, and v2 mixes the noise of both zones.
         final uncropped1 = loadM2ReferenceImage(name, 'uncropped');
-        final uncropped2 = await renderV2(
-          doc.copyWith(
-            geometry: doc.geometry.copyWith(orient: OrientGeometry.none, crop: CropBox.full),
-          ),
+        final uncropped = doc.copyWith(
+          geometry: doc.geometry.copyWith(orient: OrientGeometry.none, crop: CropBox.full),
         );
+        final uncropped2 = await renderV2(uncropped);
         expect((uncropped2.w, uncropped2.h), (uncropped1.w, uncropped1.h), reason: 'output size without a crop');
-        final (_, deUncropped) = deltaEOutside(uncropped1, uncropped2, null);
+        final between = _betweenGrainZones(
+          await renderV2(uncropped.copyWith(develop: doc.develop.copyWith(grain: GrainParams.neutral))),
+          doc.develop.grain,
+        );
+        expect(between.where((b) => b).length, lessThan(between.length ~/ 2), reason: '$name: pixels between two grain zones');
+        final (_, deUncropped) = deltaEOutside(uncropped1, uncropped2, between);
         // With a crop the noise field is on output coordinates, so the pattern differs. The v1 crop
         // pass also softened the grain with FilterQuality.high (cubic). Only compare statistics.
         final ratio = highPassStd(mine) / highPassStd(golden);

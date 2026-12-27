@@ -14,11 +14,15 @@
 //
 // Each test prints a line `GRAINREF|{json}`.
 //
-// The second group: photos with saturation −100 have R = G = B with and without grain, and the
+// Between two tone zones, the grain keeps its clumps and its strength: pixels next to each other have
+// similar noise, also in a photo whose own noise moves the tone a little from pixel to pixel.
+//
+// The last group: photos with saturation −100 have R = G = B with and without grain, and the
 // grain is as strong as the luma of the grain without desaturation.
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -130,6 +134,62 @@ void main() {
       expect(clipped, lessThan(values ~/ 100));
       expect(apart, greaterThan(values ~/ 4), reason: 'the reference with one point should be clearly different, otherwise this cannot detect errors in the loop');
       expect(first, isNull, reason: 'LOD $k differs from the mean of the L0 footprint by more than ${(1 + _eps).toStringAsFixed(2)} levels: $first');
+    });
+  }
+
+  // Tones in the three zones, in the two transitions (85 and 170 are the middle), and at their ends.
+  const tones = [42, 78, 85, 92, 128, 163, 170, 177, 213];
+  for (final (name, sizes, tolerance) in [
+    ('sizes 1.5, 1 and 0.6', const GrainParams(shadowSize: 1.5, highlightSize: 0.6), 0.15),
+    ('one size', const GrainParams(shadowSize: 1, highlightSize: 1), 0.02),
+    ('nearly one size', const GrainParams(shadowSize: 1.02, highlightSize: 0.98), 0.1),
+  ]) {
+    test('$name: the clumps stay whole and equally strong at every tone, also between two tone zones', () async {
+      // Every other pixel is a level lighter. Cells are 10 × 1.6 × 512 / 1000 ≈ 8 pixels.
+      const w = 128, h = 512;
+      const info = SourceInfo(w, h);
+      final strength = <int, double>{}, rough = <int, double>{};
+      for (final tone in tones) {
+        final px = Uint8List(w * h * 4);
+        for (var i = 0; i < w * h; i++) {
+          px.fillRange(i * 4, i * 4 + 3, tone + (i + i ~/ w) % 2);
+          px[i * 4 + 3] = 255;
+        }
+        final photo = await _toImage(px, w, h);
+        final r = await DocRenderExecutor(shaders).render(
+          DocRenderRequest(
+            document: EditDocument(
+              source: info,
+              develop: DevelopParams(
+                grain: sizes.copyWith(amount: 50, size: 10, shadowStrength: 1, highlightStrength: 1),
+              ),
+            ),
+            purpose: DocPurpose.viewport,
+            source: CanonicalSource(photo, info),
+            outputLod: 0,
+          ),
+        );
+        final out = await _bytes(r.image);
+        r.dispose();
+        photo.dispose();
+        var sum = 0.0, change = 0.0;
+        double noise(int i) => (out[i * 4 + 1] - px[i * 4 + 1]).toDouble();
+        for (var y = 0; y < h; y++) {
+          for (var x = 1; x < w; x++) {
+            final i = y * w + x;
+            sum += noise(i) * noise(i);
+            change += (noise(i) - noise(i - 1)) * (noise(i) - noise(i - 1));
+          }
+        }
+        strength[tone] = math.sqrt(sum / ((w - 1) * h));
+        rough[tone] = math.sqrt(change / sum);
+      }
+      String show(Map<int, double> m) => m.entries.map((e) => '${e.key}: ${e.value.toStringAsFixed(3)}').join(', ');
+      // ignore: avoid_print
+      print('GRAINREF|${jsonEncode({'sizes': name, 'strength': show(strength), 'rough': show(rough)})}');
+      // Independent values would give √2.
+      expect(rough.values, everyElement(lessThan(0.6)), reason: show(rough));
+      expect(strength.values, everyElement(closeTo(strength[128]!, strength[128]! * tolerance)), reason: show(strength));
     });
   }
 

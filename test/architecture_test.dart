@@ -126,10 +126,10 @@ const _geometryInverseShaders = {
 /// reciprocal, so the backends would disagree.
 const _uniformDivisionAllowed = <String, Map<String, String>>{
   'assets/shaders/develop.frag': {
-    // Grain cell size, scaled with the output height (reference height / 1000). Neither way of
+    // Scales the grain cells with the output height (reference height / 1000). Neither way of
     // computing it in Dart matches both the phone and the Windows GPU, which divide by a constant
     // differently, so grain would change visibly on one of them.
-    'float cellPx = max(uGrainSize * sizeRatio * CELL * (max(uGrainRefHeight, 1.0) / REF), 0.5);':
+    'float ref = max(uGrainRefHeight, 1.0) / REF;':
         'neither way of computing it in Dart matches both the phone and the Windows GPU',
   },
   'assets/shaders/raster/dab_coverage.frag': {

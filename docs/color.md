@@ -144,7 +144,8 @@ ignored.
 ### Grain
 
 Grain is smoothed Gaussian noise added to the encoded values. Its strength and size differ for shadows, midtones, and
-highlights, and the red and blue channels can deviate from green.
+highlights, and the red and blue channels can deviate from green. Tones between two of these zones mix the noise of
+both. A size that followed the tone would shift the noise from pixel to pixel and tear it into streaks.
 
 The noise field is fixed to the full-size output, not to the screen. A preview at a coarser level averages the noise
 over the area that each pixel covers. Grain therefore sits in the same place in the preview and in the export, and gets
