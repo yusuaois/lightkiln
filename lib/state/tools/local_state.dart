@@ -283,13 +283,21 @@ class LocalAdjustmentActions {
     return sel is BrushComponent ? sel : l.components.whereType<BrushComponent>().lastOrNull;
   }
 
+  /// 自动蒙版是画笔组件的：往 [l] 里画的一笔要落的组件（[brushTarget]）里有笔画时，开关和容差就是它的，画一笔不改它。
+  /// 没有笔画、没有组件时为 null：第一笔把画笔现在的设置写进去
+  static BrushComponent? autoMaskTarget(LocalAdjustment l, NodeId? selected) {
+    final t = brushTarget(l, selected);
+    return t == null || t.strokes.isEmpty ? null : t;
+  }
+
   /// 现在往 [id] 里画的一笔擦除有没有可擦的：它要落的画笔组件里有笔画
   bool canErase(NodeId id) {
     final local = _read(documentProvider).doc?.localById(id);
     return local != null && (brushTarget(local, _read(selectedComponentIdProvider))?.strokes.isNotEmpty ?? false);
   }
 
-  /// 现在往 [id] 里画一笔会落在哪里（[addStroke] 的规则），作为一个放法
+  /// 现在往 [id] 里画一笔会落在哪里（[addStroke] 的规则），作为一个放法。[refine]：画笔现在的自动蒙版设置，
+  /// [autoMaskTarget] 为 null 时写进组件
   BrushStrokePlacement placementFor(NodeId id, {EdgeRefine? refine}) {
     final selected = _read(selectedComponentIdProvider);
     // 没有画笔组件时新建的那一个的 id：现在就取好（放法要是纯函数）
@@ -303,21 +311,8 @@ class LocalAdjustmentActions {
         if (t == null) {
           return l.addComponent(BrushComponent(id: fresh, strokes: [stroke], refine: refine));
         }
-        return l.updateComponent(t.id, (_) {
-          final next = t.copyWith(strokes: [...t.strokes, stroke]);
-          // 自动蒙版：打开时写进组件，关掉时不去掉已有的
-          return refine == null || t.refine == refine
-              ? next
-              : BrushComponent(
-                  id: t.id,
-                  op: t.op,
-                  enabled: t.enabled,
-                  opacity: t.opacity,
-                  strokes: next.strokes,
-                  refine: refine,
-                  extras: t.extras,
-                );
-        });
+        final next = t.copyWith(strokes: [...t.strokes, stroke]);
+        return l.updateComponent(t.id, (_) => t.strokes.isEmpty ? next.withRefine(refine) : next);
       }),
     );
   }
@@ -341,6 +336,17 @@ class LocalAdjustmentActions {
         }),
       ),
       labelKeys: const ['localStrokeEdit'],
+    );
+  }
+
+  /// 改 [local] 的画笔组件 [component] 的自动蒙版（null = 关掉），它的笔画一起变（拖着滑块时一次拖动是一步历史）
+  void setAutoMask(NodeId local, NodeId component, EdgeRefine? refine) {
+    _doc.edit(
+      (d) => d.updateLocal(
+        local,
+        (l) => l.updateComponent(component, (c) => c is BrushComponent ? c.withRefine(refine) : c),
+      ),
+      labelKeys: const ['localBrushAutoMask'],
     );
   }
 

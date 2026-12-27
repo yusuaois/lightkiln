@@ -1092,6 +1092,38 @@ void main() {
       await h.expectShowsCurrent('松手之后');
     });
 
+    test('拖自动蒙版的容差：来不及画的值跳过，不再读回、不再取参照色；松手后 ≡ 冷渲染', () async {
+      final h = await harness();
+      final d = sampleDocs(_w, _h)['locals']!;
+      h.setDoc(withAutoMask(d));
+      h.view(zoomFor(h, d, 0));
+      await h.quiet(what: '放大');
+      final ex = h.notifier.debugExecutor!;
+      final reads = ex.debugRefLevelReads, points = ex.debugRefPoints;
+      expect(reads, greaterThan(0));
+      final shown = <EditDocument>{};
+      final sub = h.container.listen(viewportRenderProvider, (_, s) {
+        if (s.shownDoc case final doc?) shown.add(doc);
+      });
+      addTearDown(sub.close);
+      addTearDown(() => DocRenderExecutor.debugStepDelay = null);
+      DocRenderExecutor.debugStepDelay = () => Future<void>.delayed(const Duration(milliseconds: 10));
+      h.setDragging(true);
+      const n = 12;
+      late EditDocument last;
+      for (var i = 1; i <= n; i++) {
+        h.setDoc(last = withAutoMask(d, tolerance: 0.2 + 0.02 * i));
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
+      h.setDragging(false);
+      DocRenderExecutor.debugStepDelay = null;
+      await h.quiet(what: '松手');
+      expect(identical(h.state.shownDoc, last), isTrue);
+      expect(shown.length, lessThan(n ~/ 2));
+      await h.expectShowsCurrent('松手之后');
+      expect((ex.debugRefLevelReads, ex.debugRefPoints), (reads, points));
+    });
+
     test('松手时粗一层的那一批还在画：不等它，直接按原来的层画；过时的不上屏', () async {
       final h = await harness();
       h.setDoc(doc);

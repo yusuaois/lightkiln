@@ -766,18 +766,56 @@ class BrushStrokeSettings extends ConsumerWidget {
           onChanged: ref.read(strokeSmoothingProvider.notifier).set,
         ),
         const PressureControls(),
-        if (showAutoMask) ...[
-          SwitchTile.tile(label: tr('localBrushAutoMask'), value: brush.autoMask, onChanged: n.setAutoMask),
-          if (brush.autoMask)
-            MiniSlider(
-              label: tr('localBrushAutoMaskTolerance'),
-              value: brush.tolerance,
-              min: 0.02,
-              max: 0.6,
-              formatter: (v) => (v * 100).round().toString(),
-              onChanged: n.setTolerance,
-            ),
-        ],
+        if (showAutoMask) const _AutoMaskControls(),
+      ],
+    );
+  }
+}
+
+/// 自动蒙版的开关和容差：现在要画进去的画笔组件里有笔画时改的是它（[LocalAdjustmentActions.autoMaskTarget]），画面跟着变；
+/// 没有时改画笔自己的，落笔时写进组件。画笔自己的跟着记最后用的值
+class _AutoMaskControls extends ConsumerWidget {
+  const _AutoMaskControls();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final brush = ref.watch(brushSettingsProvider.select((b) => (on: b.autoMask, tolerance: b.tolerance)));
+    final local = ref.watch(selectedLocalIdProvider), component = ref.watch(selectedComponentIdProvider);
+    final target = ref.watch(
+      documentProvider.select((s) {
+        final l = local == null ? null : s.doc?.localById(local);
+        final t = l == null ? null : LocalAdjustmentActions.autoMaskTarget(l, component);
+        return t == null ? null : (id: t.id, refine: t.refine);
+      }),
+    );
+    final on = target == null ? brush.on : target.refine != null;
+    final tolerance = target?.refine?.tolerance ?? brush.tolerance;
+    void set({required bool on, required double tolerance}) {
+      ref.read(brushSettingsProvider.notifier)
+        ..setAutoMask(on)
+        ..setTolerance(tolerance);
+      if (target == null) return;
+      LocalAdjustmentActions(ref).setAutoMask(local!, target.id, on ? EdgeRefine(tolerance: tolerance) : null);
+    }
+
+    return Column(
+      children: [
+        SwitchTile.tile(
+          label: tr('localBrushAutoMask'),
+          value: on,
+          onChanged: (v) => set(on: v, tolerance: tolerance),
+        ),
+        if (on)
+          MiniSlider(
+            // 换了组件就换一条滑块：拖到一半的那一条照常提交，不接着改新的
+            key: ValueKey(target?.id),
+            label: tr('localBrushAutoMaskTolerance'),
+            value: tolerance,
+            min: 0.02,
+            max: 0.6,
+            formatter: (v) => (v * 100).round().toString(),
+            onChanged: (v) => set(on: true, tolerance: (v * 100).round() / 100),
+          ),
       ],
     );
   }
