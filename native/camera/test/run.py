@@ -112,8 +112,8 @@ def same(got, want):
 
 
 def test_body_and_computer_shutter(brand):
-    """机身快门、电脑快门各一张，收到的和卡里的一样；以前的照片不收"""
-    camera = Camera(brand, old=3).connected()
+    """机身快门、电脑快门各一张，收到的和卡里的一样；卡里以前的照片不收"""
+    camera = Camera(brand, old=3, memory=0).connected()
     old = camera.on_card()
     time.sleep(0.5)
     assert not camera.received()
@@ -155,8 +155,8 @@ def test_shutter_while_receiving(brand):
 
 
 def test_replug(brand):
-    """断开时拍的，接回来补上；以前就有的不收"""
-    camera = Camera(brand, old=3).connected()
+    """断开时拍的，接回来补上；卡里以前就有的不收"""
+    camera = Camera(brand, old=3, memory=0).connected()
     old = camera.on_card()
     camera.hand("press").saved(2)
     camera.hand("unplug").until(lambda: "Disconnected" in camera.text())
@@ -222,6 +222,16 @@ def test_memory(brand):
     assert sorted(camera.received().values()) == sorted(camera.on_card().values())
     log = [line for line in (camera.dir / "log").read_text().splitlines() if "(say): Saving" in line or f"(camera): {RELEASE[brand]}(" in line]
     assert all("Saving" in line for line in log[::2]) and not any("Saving" in line for line in log[1::2]), "没有存好就放掉了"
+
+
+def test_memory_before_connect(brand):
+    """连上以前就在相机内存里的：照样收下来，存好以后放掉；断开时拍的也是"""
+    camera = Camera(brand, old=3).connected().saved(6)
+    camera.hand("unplug").until(lambda: "Disconnected" in camera.text())
+    camera.hand("press")
+    camera.hand("plug").connected(2).saved(8)
+    camera.until(lambda: len(camera.released()) == 8).quit()
+    same(camera.received(), camera.on_card())
 
 
 def test_info_refused(brand):
@@ -318,6 +328,7 @@ wanted = sys.argv[2] if len(sys.argv) > 2 else ""
 # 索尼的内存里不放视频；富士靠比较句柄找新照片，句柄一样时认不出来，没有列到的驱动当成新的
 SKIPPED = ["test_movie[sony]", "test_format[fuji]", "test_list_refused[fuji]"]
 SKIPPED += [f"test_memory[{brand}]" for brand in BRANDS if brand not in RELEASE]
+SKIPPED += [f"test_memory_before_connect[{brand}]" for brand in BRANDS if brand != "fuji"]  # 别的牌子列不出内存里的
 cases = [(test, brand) for name, test in list(globals().items()) if name.startswith("test_") for brand in BRANDS
          if wanted in f"{name}[{brand}]" and f"{name}[{brand}]" not in SKIPPED]
 with ThreadPoolExecutor(12) as pool:

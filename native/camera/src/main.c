@@ -5,7 +5,7 @@
  *
  * 照片存进当前文件夹，写完之前叫 tmpfile…。卡里的那一份不动；只在相机内存里的，存好了就放掉。
  * 标准输入来一行 capture 拍一张；来 quit 或者关上，就收尾退出。
- * 相机断开了会等它回来，接着收；断开时拍的补上，联机以前就有的不收。 */
+ * 相机断开了会等它回来，接着收；断开时拍的补上，卡里联机以前就有的不收。 */
 #include "config.h"
 
 #include <errno.h>
@@ -329,13 +329,16 @@ find_missed (Camera *camera)
 	PTPParams *params = &camera->pl->params;
 	PTPObjectHandles now = {0};
 	uint32_t gone = 0;
+	/* 富士联机时列出来的都在内存里，电脑上还没有：没有「已经有的」 */
+	int all_new = params->deviceinfo.VendorExtensionID == PTP_VENDOR_FUJI &&
+		      ptp_property_issupported (params, PTP_DPC_FUJI_FreeSDRAMImages);
 
 	/* 索尼在联机模式下不能列，照片留在它的内存里，连上之后会自己来 */
 	if (params->deviceinfo.VendorExtensionID == PTP_VENDOR_SONY || LOG_ON_PTP_E (list_all (params, &now)) != PTP_RC_OK)
 		return;
 	for_each (uint32_t *, handle, known)
 		gone += !has_handle (&now, *handle);
-	if (!has_list || gone * 2 > known.len) {
+	if (!all_new && (!has_list || gone * 2 > known.len)) {
 		/* 原来的大半都不在了：换了卡，或者相机重新编了号，分不出哪些是新的 */
 		free_array (&known);
 		known = now;
