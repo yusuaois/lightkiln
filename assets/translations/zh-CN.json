@@ -378,6 +378,7 @@
   "xmpImport": "导入 XMP",
   "xmpImported": "已导入 {} 项调整：{}",
   "xmpNoFields": "未识别到可导入的参数",
+  "xmpWhiteBalanceSkipped": "未导入白平衡：Lightroom 色温无法换算，请手动调整",
   "importBuiltinPresets": "导入内置预设库",
   "importedPresets": "已导入 {} 个预设",
   "noNewPresets": "没有新的预设可导入",

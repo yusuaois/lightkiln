@@ -36,26 +36,26 @@ class XmpImport {
 
   /// 解析 XMP 文本，把识别到的字段覆盖到 [base] 上（未识别字段保留 base 的值）
   ///
-  /// 返回 (新参数, 命中的字段名列表)，字段名列表可用于 UI 提示导入了哪些
+  /// 返回 (新参数, 命中的字段名列表, 有没有丢下的白平衡)，字段名列表可用于 UI 提示导入了哪些
   /// 解析失败抛 [FormatException]
   ///
   /// 应用预设时只替换这里映射的字段（Preset.applyTo），新增映射字段时要同步那边
-  static (AdjustmentParams, List<String>) parse(
+  static (AdjustmentParams, List<String>, bool) parse(
     String xmpContent,
     AdjustmentParams base,
   ) {
-    final (params, hit, _) = _parse(xmpContent, base);
-    return (params, hit);
+    final (params, hit, _, whiteBalanceSkipped) = _parse(xmpContent, base);
+    return (params, hit, whiteBalanceSkipped);
   }
 
   /// 把 XMP 当预设读：没写的字段是中性值，另外给出写了哪几组修正。
   /// e4pix 自己存的四组都算写了：值是 0 的字段它不写，存的时候是什么样，套上去就该是什么样
   static (AdjustmentParams, Set<PhotoCorrection>) parsePreset(String xmpContent) {
-    final (params, _, written) = _parse(xmpContent, AdjustmentParams.neutral);
+    final (params, _, written, _) = _parse(xmpContent, AdjustmentParams.neutral);
     return (params, written);
   }
 
-  static (AdjustmentParams, List<String>, Set<PhotoCorrection>) _parse(
+  static (AdjustmentParams, List<String>, Set<PhotoCorrection>, bool) _parse(
     String xmpContent,
     AdjustmentParams base,
   ) {
@@ -70,6 +70,14 @@ class XmpImport {
     final curveHit = _parseCurves(doc, base);
     if (values.isEmpty && curveHit == null) {
       throw FormatException(tr('xmpNoFields'));
+    }
+
+    // Lightroom 写的色温、色调是相机色彩下的绝对值（同时写着 WhiteBalance），和这里相对中性的不是一回事：不读
+    final whiteBalance = values['WhiteBalance'];
+    if (whiteBalance != null) {
+      values
+        ..remove('Temperature')
+        ..remove('Tint');
     }
 
     final hit = <String>[];
@@ -231,7 +239,7 @@ class XmpImport {
       hit.add(tr('grain'));
     }
 
-    return (p, hit, written);
+    return (p, hit, written, whiteBalance != null && whiteBalance != 'As Shot');
   }
 
   /// 提取所有 crs: 命名空间字段，返回 {字段名(去前缀): 字符串值}

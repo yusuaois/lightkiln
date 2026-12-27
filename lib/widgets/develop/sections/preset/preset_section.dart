@@ -591,9 +591,9 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
       return;
     }
     if (doc == null) return;
-    final (newParams, hit) = XmpImport.parse(content, doc.v1Global);
+    final (newParams, hit, whiteBalanceSkipped) = XmpImport.parse(content, doc.v1Global);
     if (hit.isEmpty) {
-      messenger.showSnackBar(SnackBar(content: Text(tr('xmpNoFields'))));
+      messenger.showSnackBar(SnackBar(content: Text(tr(whiteBalanceSkipped ? 'xmpWhiteBalanceSkipped' : 'xmpNoFields'))));
       return;
     }
     ref
@@ -602,10 +602,13 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          tr('xmpImported', args: ['${hit.length}', hit.join('、')]),
+          [
+            tr('xmpImported', args: ['${hit.length}', hit.join('、')]),
+            if (whiteBalanceSkipped) tr('xmpWhiteBalanceSkipped'),
+          ].join('\n'),
         ),
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
+        duration: Duration(seconds: whiteBalanceSkipped ? 6 : 3),
       ),
     );
   } catch (e) {

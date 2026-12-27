@@ -287,6 +287,34 @@ void main() {
     });
   }
 
+  for (final (fields, imported) in [('crs:Exposure2012="+0.50" ', true), ('', false)]) {
+    testWidgets('导入 XMP，丢下了白平衡：说一声${imported ? '' : '，别的一项都没有'}', (tester) async {
+      final file = File(p.join(p.dirname(a), 'lr.xmp'))
+        ..writeAsStringSync(
+          '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+          '<rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" $fields'
+          'crs:WhiteBalance="Custom" crs:Temperature="4500"/></rdf:RDF></x:xmpmeta>',
+        );
+      await show(
+        tester,
+        Consumer(
+          builder: (context, ref, _) =>
+              TextButton(onPressed: () => importXmpPreset(context, ref), child: const Text('go')),
+        ),
+      );
+      final before = both((d) => d.develop.temperature);
+      await tester.tap(find.text('go'));
+      final told = find.textContaining('未导入白平衡');
+      await drain(tester);
+      picked.complete(file.path);
+      await wait(tester, () => told.evaluate().isNotEmpty);
+      expect(told, findsOneWidget);
+      expect(find.textContaining('已导入 1 项'), imported ? findsOneWidget : findsNothing);
+      expect(both((d) => d.develop.exposure).$1, imported ? 0.5 : 0);
+      expect(both((d) => d.develop.temperature), before);
+    });
+  }
+
   testWidgets('镜头「自动」：文档已经是后一张、画面还是前一张时点的，两张都不写', (tester) async {
     await show(tester, const LensSection());
     switchPhoto();

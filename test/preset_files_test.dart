@@ -551,9 +551,32 @@ void main() {
         '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
         '<rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/">$body</rdf:Description>'
         '</rdf:RDF></x:xmpmeta>';
-    final (params, _) = XmpImport.parse(xmp(curve), AdjustmentParams.neutral);
+    final (params, _, _) = XmpImport.parse(xmp(curve), AdjustmentParams.neutral);
     expect(params.curves.master.points.first.y, closeTo(20 / 255, 1e-9));
     expect(() => XmpImport.parse(xmp(''), AdjustmentParams.neutral), throwsFormatException);
+  });
+
+  test('写着 WhiteBalance 的（Lightroom 存的）：不读色温、色调', () {
+    String xmp(String fields) =>
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" $fields/></rdf:RDF></x:xmpmeta>';
+    const values = 'crs:Temperature="4500" crs:Tint="+20" crs:Contrast2012="+10"';
+    final base = AdjustmentParams.neutral.copyWith(temperature: 7000, tint: 5);
+
+    for (final (name, skipped) in [('Custom', true), ('Daylight', true), ('As Shot', false)]) {
+      final content = xmp('crs:WhiteBalance="$name" $values');
+      final (params, hit, whiteBalanceSkipped) = XmpImport.parse(content, base);
+      expect((params.temperature, params.tint, params.contrast), (7000, 5, 10), reason: name);
+      expect(hit, hasLength(1), reason: name);
+      expect(whiteBalanceSkipped, skipped, reason: name);
+      expect(XmpImport.parsePreset(content).$2, isEmpty, reason: name);
+    }
+    // 我们自己写的没有它
+    final (params, hit, whiteBalanceSkipped) = XmpImport.parse(xmp(values), base);
+    expect((params.temperature, params.tint), (4500, 20));
+    expect(hit, hasLength(3));
+    expect(whiteBalanceSkipped, isFalse);
+    expect(XmpImport.parsePreset(xmp(values)).$2, {PhotoCorrection.whiteBalance});
   });
 
   test('导出预设：文件夹里已经有一份时加序号，原来的不变', () async {
