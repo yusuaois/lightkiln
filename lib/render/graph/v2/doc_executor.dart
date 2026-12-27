@@ -4226,7 +4226,7 @@ class _Run {
         r.area > kWarpInputMaxPixels || r.width > kWarpInputMaxEdge || r.height > kWarpInputMaxEdge;
     TileRect? r0;
     for (final out in outRects) {
-      final r = keys.canonInput(withHalo(nodes, out, outLayer));
+      final r = keys.canonReads(withHalo(nodes, out, outLayer));
       if (r == null) {
         r0 = layer;
         break;

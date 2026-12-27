@@ -164,8 +164,10 @@ final class TileKeyer {
 
   /// 画输出矩形 [rect] 时图像的 warp 读规范层的哪一块（层的像素）；null = 整层（矩形就是整层、有像素没有
   /// 原像、或者区域超过上限）
-  TileRect? canonInput(TileRect rect) {
-    if (rect == outputLayer) return null;
+  TileRect? canonInput(TileRect rect) => rect == outputLayer ? null : canonReads(rect);
+
+  /// 同 [canonInput]，矩形就是整层时也算：裁过的照片整层只读规范层的一片
+  TileRect? canonReads(TileRect rect) {
     final warp = _warp;
     if (warp == null) return null;
     if (_canonInput.containsKey(rect)) return _canonInput[rect];

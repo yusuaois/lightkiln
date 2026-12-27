@@ -5,7 +5,8 @@
 // ① 逐块 ≡ 整图（逐位）：`Exporter.renderPixels`（输出层分块、每块一批、读回拷进 CPU 缓冲）对
 //    `DocRenderExecutor.render`（整层一次渲染，测试里保留的整图入口）。块怎么分结果都一样。
 // ② 导出 ≡ 预览（同一 LOD，逐位）：对整图预览（render，viewport）和超清预览的 tile（renderTiles）。
-// ③ 分批不重复计算：每笔修饰只算一次补丁、每笔修复只算一次膜；画笔覆盖率每个组件每批最多光栅化一次。
+// ③ 分批不重复计算：每笔修饰只算一次补丁、每笔修复只算一次膜；画笔覆盖率每个组件每批最多光栅化一次。只有一块时
+//    也只上传它要读的那一片。
 // ④ 取消、失败：抛出对应的异常，CPU 缓冲和这次导出建的图都已释放；不写出文件。
 // ⑤ 输出超过最大纹理边长：整图渲染失败（TextureTooLarge），逐块导出成功、结果与不设上限时相同。
 // ⑥ 走真实的 `Exporter.exportDocument`：PNG 解码出来与整图渲染逐位相同；JPEG 与原来的编码方式逐字节相同。
@@ -32,6 +33,7 @@ import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
 import 'package:e4pix/render/graph/v2/doc_purposes.dart';
 import 'package:e4pix/render/raster/stroke_rasterizer.dart';
+import 'package:e4pix/render/source_pixels.dart';
 import 'package:e4pix/render/tiles/tile_cache.dart';
 import 'package:e4pix/render/tiles/tile_id.dart';
 import 'package:e4pix/services/image/image_loader.dart';
@@ -303,6 +305,33 @@ void main() {
       r0 = StrokeRasterizer.debugTotalRasterizations;
       await ex.renderRegions(req, rows.values, (_, _) async {});
       expect(StrokeRasterizer.debugTotalRasterizations - r0, inInclusiveRange(1, rows.length));
+    });
+
+    test('裁得很小、只有一块：只上传裁出来的那一片', () async {
+      final pixels = SourcePixels.copyOf(await _bytes(image), _w, _h);
+      Future<Uint8List> export(int edge) async {
+        Exporter.debugBlockEdge = edge;
+        final r = await Exporter.renderPixels(
+          shaders: shaders,
+          document: EditDocument(
+            source: sourceOf(_w, _h),
+            geometry: const DocumentGeometry(crop: CropBox(x: 0.1, y: 0.2, width: 0.3, height: 0.3)),
+          ),
+          source: CanonicalSource.fromPixels(pixels, sourceOf(_w, _h)),
+        );
+        final out = Uint8List.fromList(r.pixels.bytes);
+        r.pixels.dispose();
+        return out;
+      }
+
+      final want = await export(100);
+      expect(Exporter.debugLastBlocks, greaterThan(1));
+      final before = SourcePixels.debugUploadedPixels;
+      final got = await export(400);
+      expect(Exporter.debugLastBlocks, 1);
+      expect(SourcePixels.debugUploadedPixels - before, lessThan(_w * _h));
+      expect(_diff(got, want, (_w * 0.3).round()), isNull);
+      pixels.release();
     });
   });
 
