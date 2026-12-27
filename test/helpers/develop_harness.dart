@@ -66,6 +66,8 @@ class DevelopHarness {
   static Future<DevelopHarness> pump(
     WidgetTester tester, {
     Size size = const Size(1400, 900),
+    // 系统字号的倍数。用真的字体时给真的那个数
+    double textScale = 0.5,
     SourceInfo source = const SourceInfo(6000, 4000),
     Map<String, Object> prefs = const {},
     ViewportRenderNotifier Function() viewport = _NoRender.new,
@@ -133,7 +135,7 @@ class DevelopHarness {
           theme: appTheme(customColorScheme(0xFF888888)),
           // 测试字体的每个字都是方的，比真的宽得多：缩小，面板才摆得下
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(0.5)),
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
           home: const DevelopScreen(),

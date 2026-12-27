@@ -286,10 +286,3 @@ class PresetNotifier extends AsyncNotifier<List<Preset>> {
 
 final presetNotifierProvider =
     AsyncNotifierProvider<PresetNotifier, List<Preset>>(PresetNotifier.new);
-
-extension _FirstOrNull<E> on Iterable<E> {
-  E? get firstOrNull {
-    final it = iterator;
-    return it.moveNext() ? it.current : null;
-  }
-}

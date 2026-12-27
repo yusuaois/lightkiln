@@ -129,12 +129,12 @@ class CurveMicroBar extends ConsumerWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, AppSpacing.sm, 16, 10),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            tr('curveHint'),
-            style: AppTypography.caption.copyWith(
-              color: AppColors.text3,
+          // 放不下就换行，不把按钮挤出去
+          Expanded(
+            child: Text(
+              tr('curveHint'),
+              style: AppTypography.caption.copyWith(color: AppColors.text3),
             ),
           ),
           TextButton(

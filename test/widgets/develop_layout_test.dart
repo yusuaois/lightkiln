@@ -5,6 +5,7 @@ import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/app/format_label.dart';
 import 'package:e4pix/widgets/develop/histogram_panel.dart';
 import 'package:e4pix/widgets/develop/horizontal_adjustment_panel.dart';
+import 'package:e4pix/widgets/develop/sections/light/curve_micro_bar.dart';
 import 'package:e4pix/widgets/develop/sections/light/curve_section.dart';
 import 'package:e4pix/widgets/develop/vertical_adjustment_panel.dart';
 import 'package:e4pix/widgets/tether/tether_widgets.dart';
@@ -14,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/develop_harness.dart';
+import '../helpers/roboto.dart';
 import '../helpers/translations.dart';
 
 void main() {
@@ -121,6 +123,30 @@ void main() {
       expect(current, findsOneWidget, reason: '$size');
     }
   });
+
+  // 英文的提示比中文长。竖向布局的曲线是预览区上的浮层，按钮在底下那一条里
+  for (final (size, textScale) in [
+    (const Size(1280, 800), 1.0),
+    (const Size(800, 1280), 1.0),
+    (const Size(360, 780), 1.3),
+  ]) {
+    testWidgets('$size、字号 $textScale 倍：英文界面，曲线的「Reset」整个在面板里', (tester) async {
+      if (!await loadRoboto(tester)) return;
+      loadTranslations('en-US');
+      final h = await DevelopHarness.pump(tester, size: size, textScale: textScale);
+      final vertical = find.byType(VerticalAdjustmentPanel).evaluate().isNotEmpty;
+      if (vertical) {
+        h.c.read(activeOverlayProvider.notifier).open(const CurveActiveOverlay());
+      } else {
+        h.c.read(developToolProvider.notifier).set(DevelopTool.curve);
+      }
+      await h.settle();
+      final panel = tester.getRect(find.byType(vertical ? CurveMicroBar : CurveSection));
+      final reset = tester.getRect(find.widgetWithText(TextButton, 'Reset'));
+      expect(reset.left, greaterThan(panel.left));
+      expect(reset.right, lessThanOrEqualTo(panel.right));
+    });
+  }
 
   testWidgets('竖屏：面板拉高、窗口变矮，小直方图还在预览区里；拉回去回到原处', (tester) async {
     final h = await DevelopHarness.pump(tester, size: const Size(420, 700));

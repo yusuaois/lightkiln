@@ -183,12 +183,12 @@ class _CurveSectionState extends ConsumerState<CurveSection> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, AppSpacing.xs, 4, 10),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            tr("curveHint"),
-            style: AppTypography.caption.copyWith(
-              color: AppColors.text3,
+          // 放不下就换行，不把按钮挤出去
+          Expanded(
+            child: Text(
+              tr("curveHint"),
+              style: AppTypography.caption.copyWith(color: AppColors.text3),
             ),
           ),
           TextButton(

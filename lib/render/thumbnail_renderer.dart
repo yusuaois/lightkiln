@@ -129,8 +129,8 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
 
   // ── 公开 API ──
 
-  /// 带 LUT 纹理的缩略图（默认 60×40，串行队列）
-  void requestWithLut(LutEntry entry, {int w = 60, int h = 40}) {
+  /// 带 LUT 纹理的缩略图（串行队列）
+  void requestWithLut(LutEntry entry) {
     final key = 'lut:${entry.name}';
     if (_disposed ||
         state.thumbs.containsKey(key) ||
@@ -153,8 +153,6 @@ class ThumbnailRenderer extends Notifier<ThumbnailRenderState> {
         develop: ref.read(documentProvider).doc?.develop ?? DevelopParams.neutral,
         shaders: shaders,
         sourceKey: _sourceKey(image.uiImage),
-        w: w,
-        h: h,
       ),
     );
     if (!_lutRunning) _processLutQueue();
@@ -525,8 +523,6 @@ class _LutTask {
   final DevelopParams develop;
   final ShaderRegistry shaders;
   final int sourceKey;
-  final int w;
-  final int h;
   const _LutTask({
     required this.key,
     required this.entry,
@@ -534,8 +530,6 @@ class _LutTask {
     required this.develop,
     required this.shaders,
     required this.sourceKey,
-    required this.w,
-    required this.h,
   });
 }
 
