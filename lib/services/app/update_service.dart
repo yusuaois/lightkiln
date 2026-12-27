@@ -1,7 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
@@ -38,18 +36,6 @@ class UpdateInfo {
     required this.assets,
     required this.hasUpdate,
   });
-
-  /// 给这里的文件；没有合适的返回 null
-  Future<UpdateAsset?> assetForPlatform() async {
-    final kind = installKindOf(
-      os: Platform.operatingSystem,
-      executable: Platform.resolvedExecutable,
-      environment: Platform.environment,
-    );
-    if (kind == null) return null;
-    final abi = kind == InstallKind.android ? (await DeviceInfoPlugin().androidInfo).supportedAbis.firstOrNull : null;
-    return pickAsset(assets, kind, abi: abi);
-  }
 }
 
 /// 这一份应用是怎么装上的，决定更新时拿哪个文件、谁来装

@@ -29,7 +29,6 @@ import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
 import '../services/lens/lensfun_update_service.dart';
 import '../services/app/preferences_file.dart';
-import '../services/app/update_service.dart';
 import '../services/app/user_error.dart';
 import '../state/providers.dart';
 import '../widgets/app/app_exit_guard.dart';
@@ -52,7 +51,6 @@ import '../widgets/app/import_photos.dart';
 import '../widgets/develop/vertical_adjustment_panel.dart';
 import '../widgets/develop/sections/preset/preset_section.dart';
 import '../widgets/tether/tether_widgets.dart';
-import 'settings_screen.dart';
 
 class DevelopScreen extends ConsumerStatefulWidget {
   const DevelopScreen({super.key});
@@ -142,23 +140,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
   }
 
   Future<void> _silentUpdateCheck() async {
-    _silentAppUpdateCheck();
+    unawaited(ref.read(updateProvider.notifier).start());
     await ref.read(lensfunAutoUpdateProvider.notifier).loaded;
     if (mounted && ref.read(lensfunAutoUpdateProvider)) LensfunUpdateService.autoUpdate();
-  }
-
-  Future<void> _silentAppUpdateCheck() async {
-    try {
-      final info = await UpdateService.check();
-      if (info == null || !info.hasUpdate || !mounted) return;
-      final ignored = await UpdateService.ignoredVersion();
-      if (ignored == info.latestVersion) return;
-      if (!mounted) return;
-      showDialog(
-        context: context,
-        builder: (_) => UpdateDialog(info: info, showIgnore: true),
-      );
-    } catch (_) {}
   }
 
   Future<void> _startFolderTether() async {

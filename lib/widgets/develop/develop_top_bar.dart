@@ -198,6 +198,8 @@ class DevelopTopBar extends ConsumerWidget {
           context,
         ).push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
         priority: 20,
+        // 没开照片时首页上有那一块，不用再标
+        dot: hasImage && ref.watch(updateProvider.select((s) => s is UpdateFound || s is UpdateReady || s is UpdateFailed)),
       ),
     ];
   }
@@ -376,6 +378,7 @@ class DevelopTopBar extends ConsumerWidget {
     VoidCallback? onLongPressCancel,
     Color? color,
     int badgeCount = 0,
+    bool dot = false,
   }) {
     final box = _barBtnSize(isVertical);
     Widget iconWidget = Icon(
@@ -391,6 +394,8 @@ class DevelopTopBar extends ConsumerWidget {
         backgroundColor: AppColors.warning,
         child: iconWidget,
       );
+    } else if (dot) {
+      iconWidget = _dotted(iconWidget);
     }
 
     final btn = SizedBox(
@@ -471,13 +476,16 @@ class DevelopTopBar extends ConsumerWidget {
             onLongPress: a.onLongPress,
             color: a.color,
             badgeCount: a.badgeCount,
+            dot: a.dot,
           ),
         if (overflow.isNotEmpty)
           SizedBox(
             width: _barBtnSize(isVertical),
             height: _barBtnSize(isVertical),
             child: PopupMenuButton<String>(
-              icon: Icon(Icons.more_vert, size: _barIconSize(isVertical)),
+              icon: overflow.any((a) => a.dot)
+                  ? _dotted(Icon(Icons.more_vert, size: _barIconSize(isVertical)))
+                  : Icon(Icons.more_vert, size: _barIconSize(isVertical)),
               padding: EdgeInsets.zero,
               tooltip: '',
               itemBuilder: (_) => [
@@ -487,7 +495,9 @@ class DevelopTopBar extends ConsumerWidget {
                     enabled: a.onPressed != null,
                     child: Row(
                       children: [
-                        Icon(a.icon, size: 18, color: a.color),
+                        a.dot
+                            ? _dotted(Icon(a.icon, size: 18, color: a.color))
+                            : Icon(a.icon, size: 18, color: a.color),
                         const SizedBox(width: 12),
                         Text(a.tooltip),
                       ],
@@ -513,6 +523,9 @@ class DevelopTopBar extends ConsumerWidget {
       ],
     );
   }
+
+  /// 右上角一个小点：里面有要看的
+  Widget _dotted(Widget icon) => Badge(smallSize: 6, backgroundColor: AppColors.text, child: icon);
 
   double _barBtnSize(bool isVertical) => isVertical ? 30 : 40;
   double _barIconSize(bool isVertical) => isVertical ? 17 : 20;
@@ -587,6 +600,7 @@ class _BarAction {
   final int priority;
   final String menuKey;
   final int badgeCount;
+  final bool dot;
 
   const _BarAction({
     required this.icon,
@@ -598,6 +612,7 @@ class _BarAction {
     this.alwaysVisible = false,
     this.priority = 0,
     this.badgeCount = 0,
+    this.dot = false,
   });
 }
 

@@ -1,18 +1,18 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
 import '../../core/constants/app_info.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
-import '../../services/app/update_service.dart';
 import '../../services/lens/lensfun_database.dart';
 import '../../services/lens/lensfun_update_service.dart';
 import '../../state/providers.dart';
+import '../app/changelog_dialog.dart';
+import '../app/update_notice.dart';
 
 class AboutTiles extends StatelessWidget {
   final BorderRadius? tileBorderRadius;
@@ -29,6 +29,8 @@ class AboutTiles extends StatelessWidget {
         return Column(
           children: [
             _VersionTile(version: ver),
+            const UpdateNotice(margin: EdgeInsets.symmetric(horizontal: AppSpacing.lg)),
+            const _UpdateCheckTile(),
             const LensfunDatabaseTile(),
             const _LensfunAutoUpdateTile(),
             _LicensesTile(version: ver),
@@ -58,45 +60,28 @@ class AboutTiles extends StatelessWidget {
 
 // ── Version 行（单击检查更新 / 长按变更日志）────────────────────────
 
-class _VersionTile extends StatefulWidget {
+class _VersionTile extends ConsumerStatefulWidget {
   final String version;
   const _VersionTile({required this.version});
 
   @override
-  State<_VersionTile> createState() => _VersionTileState();
+  ConsumerState<_VersionTile> createState() => _VersionTileState();
 }
 
-class _VersionTileState extends State<_VersionTile> {
+class _VersionTileState extends ConsumerState<_VersionTile> {
   bool _busy = false;
 
   Future<void> _check() async {
     setState(() => _busy = true);
-    UpdateInfo? info;
-    try {
-      info = await UpdateService.check();
-    } catch (_) {
-      info = null;
-    }
+    final result = await ref.read(updateProvider.notifier).check();
     if (!mounted) return;
     setState(() => _busy = false);
-
-    if (info == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr("updateCheckFailed"))));
-      return;
-    }
-    if (!info.hasUpdate) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr("updateUpToDate"))));
-      return;
-    }
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      builder: (_) => UpdateDialog(info: info!),
-    );
+    final message = switch (result) {
+      UpdateCheck.failed => 'updateCheckFailed',
+      UpdateCheck.upToDate => 'updateUpToDate',
+      UpdateCheck.found => null, // 下面那一块就是
+    };
+    if (message != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr(message))));
   }
 
   @override
@@ -131,6 +116,25 @@ class _VersionTileState extends State<_VersionTile> {
           builder: (_) => ChangelogDialog(version: widget.version),
         );
       },
+    );
+  }
+}
+
+class _UpdateCheckTile extends ConsumerWidget {
+  const _UpdateCheckTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return SwitchListTile(
+      key: const ValueKey('settingsUpdateCheck'),
+      secondary: const Icon(Icons.update, size: 20),
+      title: Text(tr('settingsUpdateCheck'), style: AppTypography.title),
+      subtitle: Text(
+        tr('settingsUpdateCheckHint'),
+        style: AppTypography.label.copyWith(color: AppColors.text3),
+      ),
+      value: ref.watch(updateCheckOnStartProvider),
+      onChanged: (v) => ref.read(updateCheckOnStartProvider.notifier).set(v),
     );
   }
 }
@@ -275,213 +279,6 @@ class _LicensesTile extends StatelessWidget {
       title: Text(tr('licenses'), style: AppTypography.title),
       trailing: const Icon(Icons.arrow_forward_ios, size: 14),
       onTap: () => showLicensePage(context: context, applicationName: 'e4pix', applicationVersion: version),
-    );
-  }
-}
-
-// ── UpdateDialog ───────────────────────────────────────────────────
-
-class UpdateDialog extends StatelessWidget {
-  final UpdateInfo info;
-  final bool showIgnore;
-  const UpdateDialog({super.key, required this.info, this.showIgnore = false});
-
-  Future<void> _download(BuildContext context) async {
-    final asset = await info.assetForPlatform();
-    if (asset == null) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(tr("updateNoAsset"))));
-      }
-      url_launcher.launchUrl(
-        Uri.parse(info.releaseUrl),
-        mode: url_launcher.LaunchMode.externalApplication,
-      );
-      return;
-    }
-    url_launcher.launchUrl(
-      Uri.parse(asset.url),
-      mode: url_launcher.LaunchMode.externalApplication,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: AppColors.raised,
-      title: Text(
-        tr("updateAvailable", args: [info.latestVersion]),
-        style: AppTypography.headline,
-      ),
-      content: _buildContent(),
-      actions: _buildActions(context),
-    );
-  }
-
-  Widget _buildContent() {
-    return SizedBox(
-      width: 360,
-      child: SingleChildScrollView(
-        child: info.body.trim().isEmpty
-            ? Text(
-                tr("updateNoNotes"),
-                style: AppTypography.label.copyWith(height: 1.5),
-              )
-            : MarkdownBody(
-                data: info.body,
-                onTapLink: (text, href, title) {
-                  if (href != null) {
-                    url_launcher.launchUrl(
-                      Uri.parse(href),
-                      mode: url_launcher.LaunchMode.externalApplication,
-                    );
-                  }
-                },
-                styleSheet: _buildMarkdownStyleSheet(),
-              ),
-      ),
-    );
-  }
-
-  MarkdownStyleSheet _buildMarkdownStyleSheet() {
-    return MarkdownStyleSheet(
-      p: AppTypography.label.copyWith(height: 1.5),
-      h2: AppTypography.headline.copyWith(
-        fontWeight: FontWeight.bold,
-        height: 1.8,
-      ),
-      listBullet: AppTypography.label,
-      code: AppTypography.label.copyWith(
-        fontFamily: 'monospace',
-        color: AppColors.text,
-        backgroundColor: AppColors.hairline,
-      ),
-      blockquote: AppTypography.label.copyWith(
-        color: AppColors.text3,
-      ),
-      blockquoteDecoration: BoxDecoration(
-        color: AppColors.hairline,
-        borderRadius: BorderRadius.circular(4),
-      ),
-    );
-  }
-
-  List<Widget> _buildActions(BuildContext context) {
-    return [
-      if (showIgnore)
-        TextButton(
-          onPressed: () {
-            UpdateService.ignoreVersion(info.latestVersion);
-            Navigator.pop(context);
-          },
-          child: Text(tr("updateIgnore")),
-        ),
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(tr("updateLater")),
-      ),
-      TextButton(
-        onPressed: () {
-          url_launcher.launchUrl(
-            Uri.parse(info.releaseUrl),
-            mode: url_launcher.LaunchMode.externalApplication,
-          );
-        },
-        child: Text(tr("updateOpenPage")),
-      ),
-      FilledButton(
-        onPressed: () => _download(context),
-        child: Text(tr("updateDownload")),
-      ),
-    ];
-  }
-}
-
-// ── ChangelogDialog ────────────────────────────────────────────────
-
-class ChangelogDialog extends StatelessWidget {
-  final String version;
-  const ChangelogDialog({super.key, required this.version});
-
-  static final _mdStyleSheet = MarkdownStyleSheet(
-    p: AppTypography.label.copyWith(height: 1.5),
-    h2: AppTypography.headline.copyWith(
-      fontWeight: FontWeight.bold,
-      height: 1.8,
-    ),
-    listBullet: AppTypography.label,
-    code: AppTypography.label.copyWith(
-      fontFamily: 'monospace',
-      color: AppColors.text,
-      backgroundColor: AppColors.hairline,
-    ),
-    blockquote: AppTypography.label.copyWith(color: AppColors.text3),
-    blockquoteDecoration: BoxDecoration(
-      color: AppColors.hairline,
-      borderRadius: BorderRadius.circular(4),
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: AppColors.raised,
-      title: Text(
-        tr('changelogTitle', args: [version]),
-        style: AppTypography.headline,
-      ),
-      content: _buildChangelogContent(),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr('close')),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildChangelogContent() {
-    return SizedBox(
-      width: 360,
-      child: FutureBuilder<String>(
-        future: rootBundle.loadString('assets/changelog/CHANGELOG.md'),
-        builder: (ctx, snap) {
-          if (!snap.hasData) {
-            return const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            );
-          }
-          final raw = snap.data!.trim();
-          // Strip empty section headers (## heading with no content before next ## or ---)
-          final stripped = raw.replaceAll(
-            RegExp(r'^##[^\n]*\s+(?=##|\Z)', multiLine: true, dotAll: true),
-            '',
-          );
-          // Strip download notes / SHA section after ---
-          final cutIdx = stripped.indexOf('\n---');
-          final body =
-              (cutIdx >= 0 ? stripped.substring(0, cutIdx) : stripped).trim();
-          if (body.isEmpty) {
-            return Text(
-              tr('changelogUnavailable'),
-              style: AppTypography.label.copyWith(
-                color: AppColors.text3,
-              ),
-            );
-          }
-          return SingleChildScrollView(
-            child: MarkdownBody(data: body, styleSheet: _mdStyleSheet),
-          );
-        },
-      ),
     );
   }
 }

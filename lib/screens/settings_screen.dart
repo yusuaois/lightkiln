@@ -14,8 +14,6 @@ import '../widgets/settings/editing_tiles.dart';
 import '../widgets/settings/debug_tiles.dart';
 import '../widgets/settings/about_tiles.dart';
 
-export '../widgets/settings/about_tiles.dart' show UpdateDialog;
-
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 

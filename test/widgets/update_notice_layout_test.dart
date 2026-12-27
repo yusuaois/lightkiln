@@ -1,0 +1,127 @@
+// 首页下方的更新提示：矮的画面上不盖住导入按钮，放不下时能滚到；放得下时它出现、收起，导入按钮不动
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:e4pix/core/theme/app_theme.dart';
+import 'package:e4pix/screens/develop_screen.dart';
+import 'package:e4pix/services/app/update_service.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/app/update_notice.dart';
+import 'package:e4pix/widgets/preview/preview_area.dart';
+
+import '../helpers/translations.dart';
+
+const _asset = UpdateAsset(name: 'setup.exe', url: 'https://example.com/setup.exe', size: 115000000, sha256: '');
+const _info = UpdateInfo(
+  latestVersion: '3.0.1',
+  tagName: 'v3.0.1',
+  releaseUrl: '',
+  body: '',
+  assets: [_asset],
+  hasUpdate: true,
+);
+const _states = {
+  '发现新版本': UpdateFound(_info, _asset, installs: true),
+  '正在下载': UpdateDownloading(_info, _asset, 48000000),
+  '已下载': UpdateReady(_info, _asset, installsOnExit: true),
+};
+
+class _Update extends UpdateNotifier {
+  @override
+  UpdateState build() => const UpdateNone();
+  @override
+  Future<void> start() async {}
+  void show(UpdateState s) => state = s;
+}
+
+class _NoImage extends ImageNotifier {
+  @override
+  Future<DecodedImageState?> build() async => null;
+}
+
+void main() {
+  setUp(() {
+    loadTranslations('zh-CN');
+    SharedPreferences.setMockInitialValues({});
+    PackageInfo.setMockInitialValues(
+      appName: 'e4pix',
+      packageName: 'e4pix',
+      version: '3.0.0',
+      buildNumber: '1',
+      buildSignature: '',
+    );
+  });
+
+  Future<_Update> open(WidgetTester tester, Size size, double textScale) async {
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(paths, (_) => Completer<Object?>().future);
+    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+    tester.view.physicalSize = size * tester.view.devicePixelRatio;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final update = _Update();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [updateProvider.overrideWith(() => update), imageNotifierProvider.overrideWith(_NoImage.new)],
+        child: MaterialApp(theme: appTheme(customColorScheme(0xFF888888)), home: const DevelopScreen()),
+      ),
+    );
+    await tester.pump();
+    return update;
+  }
+
+  final button = find.descendant(
+    of: find.byType(PreviewArea),
+    matching: find.byWidgetPredicate((w) => w is FilledButton),
+  );
+  final card = find.descendant(of: find.byType(UpdateNotice), matching: find.byType(DecoratedBox)).first;
+  final actions = find.descendant(of: find.byType(UpdateNotice), matching: find.byType(TextButton));
+
+  for (final (name, size, textScale) in [
+    ('手机横屏', const Size(780, 360), 1.0),
+    ('手机横屏，字 2 倍', const Size(780, 360), 2.0),
+    ('分屏', const Size(360, 400), 1.0),
+    ('矮的分屏', const Size(390, 300), 1.0),
+    ('小窗口', const Size(400, 520), 1.0),
+    ('手机竖屏，字 2 倍', const Size(360, 720), 2.0),
+  ]) {
+    testWidgets('$name：不盖住导入按钮', (tester) async {
+      final update = await open(tester, size, textScale);
+      for (final MapEntry(key: state, :value) in _states.entries) {
+        update.show(value);
+        await tester.pump();
+        expect(tester.getRect(button).overlaps(tester.getRect(card)), isFalse, reason: state);
+        expect(button.hitTestable(), findsOneWidget, reason: state);
+        await tester.ensureVisible(actions.last);
+        await tester.pump();
+        expect(actions.last.hitTestable(), findsOneWidget, reason: state);
+        await tester.ensureVisible(button);
+        await tester.pump();
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('放得下：出现、收起时导入按钮不动', (tester) async {
+    final update = await open(tester, const Size(1100, 700), 1);
+    final at = tester.getRect(button);
+    expect(at.center.dy, closeTo(tester.getRect(find.byType(PreviewArea)).center.dy, 30));
+    for (final MapEntry(key: state, :value) in _states.entries) {
+      update.show(value);
+      await tester.pump();
+      expect(tester.getRect(button), at, reason: state);
+      expect(tester.getRect(card).top, greaterThan(at.bottom), reason: state);
+    }
+    update.show(const UpdateNone());
+    await tester.pump();
+    expect(tester.getRect(button), at);
+  });
+}

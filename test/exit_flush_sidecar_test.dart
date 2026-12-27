@@ -344,7 +344,7 @@ void main() {
     // 确认框不能单独调用（不带保存）
     final guard = File('lib/widgets/app/app_exit_guard.dart').readAsStringSync();
     expect(guard, contains('static Future<bool> _showExitConfirmDialog('));
-    // lib/ 里没有别的地方能绕过它直接退出
+    // lib/ 里没有别的地方能绕过它直接退出；「重启并更新」存好编辑才退出，见 update_flow_test.dart
     final direct = RegExp(r'SystemNavigator\.pop\(|exitApplication\(|\bexit\(\d');
     final hits = [
       for (final f in Directory('lib').listSync(recursive: true).whereType<File>())
@@ -353,7 +353,10 @@ void main() {
             if (direct.hasMatch(line) && !line.trimLeft().startsWith('//'))
               '${f.path.replaceAll(r'\', '/')}:${i + 1}',
     ];
-    expect(hits, hasLength(1), reason: '$hits');
-    expect(hits.single, startsWith('lib/screens/develop_screen.dart:'));
+    expect(hits, hasLength(2), reason: '$hits');
+    expect(hits, contains(startsWith('lib/screens/develop_screen.dart:')));
+    expect(hits, contains(startsWith('lib/widgets/app/app_exit_guard.dart:')));
+    expect('await quit();'.allMatches(guard), hasLength(1));
+    expect(guard.indexOf('await quit();'), greaterThan(guard.indexOf("return refuse('updateUnsaved')")));
   });
 }

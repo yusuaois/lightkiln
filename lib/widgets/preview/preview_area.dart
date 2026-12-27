@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/app_spacing.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,11 +20,13 @@ import '../../core/document/document.dart';
 import '../../core/models/geometry_adapter.dart';
 import '../../services/app/user_error.dart';
 import '../../state/providers.dart';
+import 'center_above_bottom.dart';
 import 'color_picker_overlay.dart';
 import 'crop_overlay.dart';
 import 'crop_panel.dart';
 import '../../render/graph/v2/doc_purposes.dart';
 import '../app/import_photos.dart';
+import '../app/update_notice.dart';
 import '../develop/develop_misc_widgets.dart';
 import '../develop/sections/local/local_mask_overlay.dart';
 import '../develop/sections/local/preset_brush_section.dart';
@@ -70,7 +73,7 @@ class PreviewArea extends ConsumerWidget {
   }
 
   Widget _buildEmpty(BuildContext context) {
-    return Center(
+    final content = Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -97,6 +100,22 @@ class PreviewArea extends ConsumerWidget {
             child: _FormatMarquee(text: RawFormats.displayList),
           ),
         ],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: CenterAboveBottom(
+            center: content,
+            bottom: const SizedBox(
+              width: 360 + 2 * AppSpacing.lg,
+              child: UpdateNotice(
+                margin: EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.sm, AppSpacing.lg, AppSpacing.lg),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -56,4 +56,5 @@ export 'raw_merge_state.dart';
 export 'interaction_state.dart';
 export 'filter_state.dart';
 export 'theme_state.dart';
+export 'update_state.dart';
 export '../core/keybindings/keybinding_service.dart';

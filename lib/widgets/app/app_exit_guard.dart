@@ -1,8 +1,9 @@
 import 'dart:async';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
@@ -66,7 +67,7 @@ class AppExitGuard extends ConsumerStatefulWidget {
   static Future<bool> _confirmExit(BuildContext context, WidgetRef ref, ProviderContainer container) async {
     if (!await _showExitConfirmDialog(context, ref)) return false;
     if (!context.mounted) return false;
-    var notice = _SavingNotice(context);
+    var notice = _Notice(context, 'exitSaving');
     try {
       final saved = await _commitAndFlush(
         container,
@@ -93,10 +94,58 @@ class AppExitGuard extends ConsumerStatefulWidget {
           ),
         );
         if (leave != true || !context.mounted) return false;
-        notice = _SavingNotice(context);
+        notice = _Notice(context, 'exitSaving');
       }
       await _stopTether(container);
+      notice.close();
+      if (saved == true && context.mounted) await _installOnExit(context, container);
       return true;
+    } finally {
+      notice.close();
+    }
+  }
+
+  /// 下载好了没有点「重启并更新」的，趁退出装上，不重新打开。装不上照样退出
+  static Future<void> _installOnExit(BuildContext context, ProviderContainer container) async {
+    final update = container.read(updateProvider);
+    if (update is! UpdateReady || !update.installsOnExit) return;
+    final notice = _Notice(context, 'updateInstalling');
+    try {
+      await container
+          .read(updateProvider.notifier)
+          .install(reopen: false, language: Localizations.localeOf(context).languageCode)
+          .timeout(exitWait);
+    } on TimeoutException {
+      debugPrint('[Update] 退出时没有装完');
+    } finally {
+      notice.close();
+    }
+  }
+
+  /// 不再问，直接退出。测试里换掉
+  @visibleForTesting
+  static Future<void> Function() quit = () => ServicesBinding.instance.exitApplication(AppExitType.required);
+
+  /// 「重启并更新」：先把编辑存好，再装下载好的新版本，装的时候盖住界面。还有事没做完、编辑没存上时不装，说出是哪一样
+  static Future<void> restartToUpdate(BuildContext context, WidgetRef ref) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    final language = Localizations.localeOf(context).languageCode;
+    void refuse(String key) => messenger.showSnackBar(SnackBar(content: Text(tr(key))));
+
+    if (container.read(exportQueueProvider).any((j) => !j.isFinished)) return refuse('updateBusyExport');
+    if (isTethering(container)) return refuse('updateBusyTether');
+    // 「自动保存编辑」关着：和平时退出一样，先问
+    if (!container.read(sidecarEnabledProvider) && container.read(shotsNotifierProvider).isNotEmpty) {
+      if (!await _showExitConfirmDialog(context, ref) || !context.mounted) return;
+    }
+    final notice = _Notice(context, 'updateInstalling', after: Duration.zero);
+    try {
+      if (!await _commitAndFlush(container, remind: true).timeout(exitWait, onTimeout: () => false)) {
+        return refuse('updateUnsaved');
+      }
+      if (!await container.read(updateProvider.notifier).install(reopen: true, language: language)) return;
+      await quit();
     } finally {
       notice.close();
     }
@@ -211,10 +260,10 @@ class AppExitGuard extends ConsumerStatefulWidget {
   }
 }
 
-/// 等得久了才盖上的「正在保存」；很快就好的不闪
-class _SavingNotice {
-  _SavingNotice(BuildContext context) {
-    _timer = Timer(AppExitGuard._noticeAfter, () {
+/// 等得久了才盖上的「正在保存」「正在安装」；很快就好的不闪
+class _Notice {
+  _Notice(BuildContext context, String key, {Duration after = AppExitGuard._noticeAfter}) {
+    _timer = Timer(after, () {
       if (!context.mounted) return;
       _close = showBlockingDialog(
         context,
@@ -226,7 +275,7 @@ class _SavingNotice {
               children: [
                 const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)),
                 const SizedBox(width: 16),
-                Flexible(child: Text(tr('exitSaving'))),
+                Flexible(child: Text(tr(key))),
               ],
             ),
           ),

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -75,6 +76,14 @@ class DevelopHarness {
     List<Override> overrides = const [],
   }) async {
     SharedPreferences.setMockInitialValues({'sidecar_enabled': false, ...prefs});
+    // 启动时查更新，先要问现在是哪个版本
+    PackageInfo.setMockInitialValues(
+      appName: 'e4pix',
+      packageName: 'e4pix',
+      version: '3.0.0',
+      buildNumber: '1',
+      buildSignature: '',
+    );
     // 打开镜头那一页就去读镜头库，要问放在哪里：主机上没有人答。一直不答，它就停在那里
     const paths = MethodChannel('plugins.flutter.io/path_provider');
     final messenger = tester.binding.defaultBinaryMessenger;

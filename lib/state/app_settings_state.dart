@@ -45,6 +45,11 @@ final skipExitConfirmProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('skip_exit_confirm', false),
 );
 
+/// 启动时查有没有新版本
+final updateCheckOnStartProvider = NotifierProvider<StoredSetting<bool>, bool>(
+  () => StoredSetting('update_check_on_start', true),
+);
+
 final preserveHistoryProvider = NotifierProvider<StoredSetting<bool>, bool>(
   () => StoredSetting('preserve_history', true),
 );
@@ -66,6 +71,7 @@ Future<void> loadSettings(ProviderContainer container) => Future.wait([
     rawMergeDeghostProvider,
     rawMergeAutoProvider,
     skipExitConfirmProvider,
+    updateCheckOnStartProvider,
     preserveHistoryProvider,
     lensfunAutoUpdateProvider,
     importModeProvider,
