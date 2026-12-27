@@ -26,7 +26,7 @@ Uint8List damaged(math.Random random, Uint8List bytes) {
   }
 }
 
-/// 文本：把一个数、一个引号里的词或者一个标点换成别的，再有一半的机会照 [damaged] 改一次
+/// 文本：把一个数、一个引号里的词（引号有时留着）或者一个标点换成别的，再有三分之一的机会照 [damaged] 改一次
 String damagedText(math.Random random, String text) {
   const odd = [
     'NaN', '-NaN', 'Infinity', '-Infinity', '1e999', '-1e999', '1e308', '-1', '0', '1e-320', '99999999999999999999', //
@@ -36,9 +36,11 @@ String damagedText(math.Random random, String text) {
   var out = text;
   if (parts.isNotEmpty) {
     final part = parts[random.nextInt(parts.length)];
-    out = text.replaceRange(part.start, part.end, odd[random.nextInt(odd.length)]);
+    var value = odd[random.nextInt(odd.length)];
+    if (part[0]!.startsWith('"') && !value.contains('"') && random.nextInt(3) > 0) value = '"$value"';
+    out = text.replaceRange(part.start, part.end, value);
   }
-  if (random.nextBool()) return out;
+  if (random.nextInt(3) > 0) return out;
   return String.fromCharCodes(damaged(random, Uint8List.fromList(out.codeUnits)));
 }
 

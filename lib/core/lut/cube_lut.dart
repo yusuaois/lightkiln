@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -18,12 +19,13 @@ class CubeLut {
 
   // ---------------- 解析 ----------------
   static Future<CubeLut> fromFile(String path) async {
-    final lines = await File(path).readAsLines();
+    // 标题和注释可能是别的编码写的，用不到它们
+    final text = utf8.decode(await File(path).readAsBytes(), allowMalformed: true);
     final isVlt = LutFormats.isVlt(path);
     int size = 0;
     final values = <double>[];
 
-    for (final raw in lines) {
+    for (final raw in const LineSplitter().convert(text)) {
       final line = raw.trim();
       if (line.isEmpty || line.startsWith('#')) continue;
 
@@ -62,6 +64,8 @@ class CubeLut {
     }
 
     if (size == 0) throw const FormatException('LUT_3D_SIZE 未找到');
+    // .cube 规范里的范围
+    if (size < 2 || size > 256) throw FormatException('LUT_3D_SIZE 不对：$size');
     final expected = size * size * size * 3;
     if (values.length != expected) {
       throw FormatException('预期 $expected 个值（size=$size），实际 ${values.length}');
