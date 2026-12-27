@@ -94,6 +94,10 @@ class ImageLoader {
     ui.ImageDescriptor? descriptor;
     try {
       final d = descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final pixels = d.width * d.height;
+      if (pixels > _anyRatio && pixels > bytes.length * _maxPixelsPerByte) {
+        throw FormatException('Invalid image data (${d.width} × ${d.height}, ${bytes.length} B)');
+      }
       final ui.Codec codec;
       if (targetWidth != null) {
         codec = await d.instantiateCodec(targetWidth: math.min(targetWidth, d.width));
@@ -112,6 +116,12 @@ class ImageLoader {
       buffer.dispose();
     }
   }
+
+  /// 引擎照文件里写的尺寸要内存。平均一个字节超过这么多像素的，是写坏的尺寸：JPEG 最多 512 个，8 位的 PNG 1032 个
+  static const _maxPixelsPerByte = 1100;
+
+  /// 不超过一亿像素的不看：内存要得不多，纯色的小图能压得更小
+  static const _anyRatio = 100000000;
 
   /// 文件头是 TIFF（`II*\0` / `MM\0*`，BigTIFF 为 `II+\0` / `MM\0+`）
   static bool isTiff(Uint8List b) =>

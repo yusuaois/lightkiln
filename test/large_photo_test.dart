@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
+import 'package:archive/archive.dart' show getCrc32;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +42,25 @@ Future<Rect> _square(ui.Image image) async {
     }
   }
   return Rect.fromLTRB(left.toDouble(), top.toDouble(), right.toDouble(), bottom.toDouble());
+}
+
+/// 一片黑的 PNG：1 位，压到最小
+Uint8List _blankPng(int width, int height) {
+  final out = BytesBuilder()..add(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  void chunk(String type, List<int> data) {
+    final body = [...type.codeUnits, ...data];
+    out.add((ByteData(4)..setUint32(0, data.length)).buffer.asUint8List());
+    out.add(body);
+    out.add((ByteData(4)..setUint32(0, getCrc32(body))).buffer.asUint8List());
+  }
+
+  final size = ByteData(8)
+    ..setUint32(0, width)
+    ..setUint32(4, height);
+  chunk('IHDR', [...size.buffer.asUint8List(), 1, 0, 0, 0, 0]);
+  chunk('IDAT', ZLibCodec(level: 9).encode(Uint8List(height * (1 + (width + 7) ~/ 8))));
+  chunk('IEND', const []);
+  return out.takeBytes();
 }
 
 void main() {
@@ -122,6 +141,24 @@ void main() {
       notUpscaled.dispose();
     }
     expect(told, isEmpty);
+  });
+
+  test('文件只有一点大、自称几十亿像素：不照它要内存，报错', () async {
+    final jpeg = base64Decode(orientationFixtures['onone.jpg']!);
+    final frame = List.generate(jpeg.length - 1, (i) => i).firstWhere((i) => jpeg[i] == 0xFF && jpeg[i + 1] == 0xC0);
+    ByteData.sublistView(jpeg)
+      ..setUint16(frame + 5, 65500)
+      ..setUint16(frame + 7, 65500);
+    await expectLater(ImageLoader.decodeBytes(jpeg), throwsFormatException);
+    await expectLater(ImageLoader.decodeBytes(jpeg, targetWidth: 40), throwsFormatException);
+  });
+
+  test('压得很小的纯色图照常打开', () async {
+    final blank = _blankPng(4000, 3000);
+    expect(4000 * 3000 / blank.length, greaterThan(5000));
+    final image = await ImageLoader.decodeBytes(blank);
+    addTearDown(image.dispose);
+    expect((image.width, image.height), (100, 75));
   });
 
   test('打开：状态里记着原来的宽高；切走再回来（从缓存取）不再带着', () async {

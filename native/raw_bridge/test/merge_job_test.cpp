@@ -35,6 +35,7 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace
@@ -274,6 +275,8 @@ namespace
         double clip = 1;
         // 写进文件的白电平
         int white = kWhite;
+        // 写进文件的宽和高（0 = 和数据一样）
+        int claimed = 0;
         std::string model = "Synthetic";
     };
 
@@ -308,8 +311,8 @@ namespace
 
         Ifd main, exif;
         main.u32(0x00fe, 0);
-        main.u32(0x0100, static_cast<uint32_t>(w));
-        main.u32(0x0101, static_cast<uint32_t>(h));
+        main.u32(0x0100, static_cast<uint32_t>(shot.claimed ? shot.claimed : w));
+        main.u32(0x0101, static_cast<uint32_t>(shot.claimed ? shot.claimed : h));
         if (samples == 3)
             main.u16(0x0102, {16, 16, 16});
         else
@@ -1421,6 +1424,28 @@ namespace
             CHECK(info.error_code != 0 && info.error_message[0] != 0);
             e4pix_merge_frame_free(frame);
             CHECK(!exists(temp));
+            e4pix::File::remove(path.c_str());
+        }
+
+        SECTION("refused: sizes no photo can have, or not one with so few bytes");
+        for (const auto &claim : {std::make_pair(30000, LIBRAW_TOO_BIG), std::make_pair(20000, LIBRAW_DATA_ERROR)})
+        {
+            Scene little;
+            little.width = 130;
+            little.height = 98;
+            Shot shot;
+            shot.claimed = claim.first;
+            const std::string path = temp_path("claim.dng");
+            CHECK(write_shot(path, little, shot));
+            for (E4pixDecodeResult *r :
+                 {e4pix_read_metadata(path.c_str()), e4pix_extract_thumb(path.c_str()),
+                  e4pix_decode_preview_fast(path.c_str()), e4pix_decode_rgba8(path.c_str(), 1, lut(), nullptr)})
+            {
+                CHECK(r && r->error_code == claim.second);
+                e4pix_free_result(r);
+            }
+            E4pixMergeInfo info;
+            CHECK(e4pix_merge_probe(path.c_str(), &info) == claim.second);
             e4pix::File::remove(path.c_str());
         }
 

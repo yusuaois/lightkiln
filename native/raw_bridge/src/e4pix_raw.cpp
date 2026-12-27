@@ -112,6 +112,22 @@ namespace
         }
     }
 
+    // 照片最多这么多像素：拼接的软件写到 5.12 亿为止
+    constexpr int64_t kMaxPixels = int64_t(1) << 29;
+    // 一个字节最多压得下这么多像素：压得最紧的 deflate 约 1000 比 1
+    constexpr int64_t kMaxPixelsPerByte = 1000;
+
+    // 声明的尺寸有没有可能是真的。解码时每个像素要 16 字节，所以在这之前看
+    int check_size(LibRaw &raw)
+    {
+        const int64_t pixels = static_cast<int64_t>(raw.imgdata.sizes.raw_width) * raw.imgdata.sizes.raw_height;
+        if (pixels > kMaxPixels)
+            return LIBRAW_TOO_BIG;
+        if (pixels / kMaxPixelsPerByte > raw.get_internal_data_pointer()->internal_data.input->size())
+            return LIBRAW_DATA_ERROR;
+        return LIBRAW_SUCCESS;
+    }
+
     // 打开 RAW 文件交给 [raw]。失败时把原因写进 [result]，返回 false
     bool open_file(Raw &raw, const char *path, RawStream &stream, E4pixDecodeResult *result)
     {
@@ -161,6 +177,8 @@ namespace
         stream = std::move(file);
         err = raw.open_datastream(stream.get());
 #endif
+        if (err == LIBRAW_SUCCESS)
+            err = check_size(raw);
         if (err != LIBRAW_SUCCESS)
         {
             set_error(result, err, libraw_strerror(err));
