@@ -3,8 +3,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:e4pix/core/models/hsl_bands.dart';
+import 'package:e4pix/widgets/develop/tool_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+
+import 'helpers/translations.dart';
 
 Set<String> _keys(String lang) =>
     (jsonDecode(File('assets/translations/$lang.json').readAsStringSync()) as Map<String, dynamic>).keys.toSet();
@@ -33,4 +37,16 @@ void main() {
     expect(found, greaterThan(300), reason: '扫到的太少：写法变了');
     expect(missing, isEmpty);
   });
+
+  // 这两处拿枚举的名字当键，上面那条扫不到
+  for (final lang in ['zh-CN', 'en-US']) {
+    test('工具和 HSL 各色的名字都有翻译：$lang', () {
+      loadTranslations(lang);
+      for (final t in kDevelopToolOrder) {
+        expect(developToolTitle(t), isNot(t.name));
+      }
+      final keys = _keys(lang);
+      expect([for (final b in HslBand.values) if (!keys.contains(b.name)) b.name], isEmpty);
+    });
+  }
 }
