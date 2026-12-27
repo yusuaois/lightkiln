@@ -58,6 +58,19 @@ jobs:
           cd "$TOP"
           mv build/app/outputs/bundle/release/app-release.aab e4pix_${{ github.ref_name }}_Android.aab
 
+      # 系统不让构建号小的包盖过大的，而分架构的那部分是 Flutter 加的，所以看编出来的包
+      - name: 🔍 Check the Version Codes
+        run: |
+          AAPT=$(printf '%s\n' "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          for apk in e4pix_*.apk; do
+            INFO=$("$AAPT" dump badging "$apk" | head -1)
+            echo "$apk: $INFO"
+            [[ "$INFO" =~ versionCode=\'([0-9]+)\'\ versionName=\'([0-9]+)\.([0-9]+)\.([0-9]+) ]]
+            CODE=${BASH_REMATCH[1]}
+            [ $((CODE / 10000)) = $((BASH_REMATCH[2] * 10000 + BASH_REMATCH[3] * 100 + BASH_REMATCH[4])) ] ||
+              { echo "::error::$apk 的构建号 $CODE 和版本号对不上"; exit 1; }
+          done
+
       - name: 📤 Upload Android Artifacts
         uses: actions/upload-artifact@v4
         with:

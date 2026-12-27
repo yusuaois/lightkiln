@@ -24,9 +24,7 @@ class AboutTiles extends StatelessWidget {
     return FutureBuilder<PackageInfo>(
       future: PackageInfo.fromPlatform(),
       builder: (ctx, snap) {
-        final ver = snap.hasData
-            ? '${snap.data!.version} (${snap.data!.buildNumber})'
-            : '...';
+        final ver = snap.data?.version ?? '...';
         return Column(
           children: [
             _VersionTile(version: ver),

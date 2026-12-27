@@ -39,7 +39,10 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
+        // 由版本号算出，每段占两位，末四位留给分架构的包（Flutter 会加 1000、2000）：3.0.1 → 300010000。
+        // 新版本的任何一种包都能盖过旧版本的任何一种
+        versionCode = flutter.versionName.substringBefore('-').split('.')
+            .fold(0) { code, part -> code * 100 + part.toInt() } * 10000
         versionName = flutter.versionName
 
         externalNativeBuild {
