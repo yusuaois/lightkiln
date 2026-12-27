@@ -111,6 +111,15 @@ final class LensfunLens {
     );
   }
 
+  /// 就叫 [pattern] 这个名字：一字不差，或者只多出厂名。[pattern] 只有数字时厂名也不能多
+  bool isNamed(List<String> pattern) {
+    final extra = _numbersOnly(pattern) ? const <String>{} : {for (final m in makers) ...lensWords(m)};
+    return words.any((w) {
+      final left = [...w];
+      return pattern.every(left.remove) && left.every(extra.contains);
+    });
+  }
+
   /// 拍摄焦距在这支镜头的范围里（±3 %）。焦距不知道时只有定焦算
   bool covers(double focal) {
     if (minFocal <= 0) return false;
@@ -203,6 +212,9 @@ List<String> lensWords(String name) {
 
 bool _startsWithDigit(String w) => w.codeUnitAt(0) >= 0x30 && w.codeUnitAt(0) <= 0x39;
 
+/// 只有数字：尼康单反只记「24.0-70.0 mm f/2.8」
+bool _numbersOnly(List<String> pattern) => pattern.every((w) => w == 'mm' || _startsWithDigit(w));
+
 /// [pattern] 的每个词都要在 [words] 里（次数也够），否则是 0；一字不差是 100
 int _similarity(List<String> pattern, List<String> words) {
   if (pattern.isEmpty) return 0;
@@ -246,9 +258,18 @@ LensfunCamera? findLensfunCamera(LensfunData data, String make, String model) {
 /// 照片的镜头在库里是哪一支。[names]：依次试的名字；[focal]：拍摄的焦距，不知道是 0
 LensfunLens? findLensfunLens(LensfunData data, LensfunCamera camera, List<String> names, double focal) {
   if (camera.hasFixedLens) return _fixedLens(data, camera, focal);
+  final mounts = {camera.mount.toLowerCase(), ...data._compatible(camera)};
+  final lenses = [
+    for (final l in data.lenses)
+      if (l.covers(focal) && l.mounts.any(mounts.contains)) l,
+  ];
   for (final name in names) {
     for (final n in lensSpellings(name)) {
-      final lens = _byName(data, camera, n, focal);
+      final pattern = lensWords(n);
+      // 库里有就叫这个名字的，只能是它：没有管得到这台机身的标定时，也不拿名字更长的另一支顶
+      final named = [...lenses.where((l) => l.isNamed(pattern))];
+      if (named.isNotEmpty) return _best(data, camera, n, named, exact: true);
+      final lens = _best(data, camera, n, lenses, exact: false);
       if (lens != null) return lens;
     }
   }
@@ -267,20 +288,23 @@ LensfunLens? _fixedLens(LensfunData data, LensfunCamera camera, double focal) {
   return best != null && best.covers(focal) ? best : null;
 }
 
-LensfunLens? _byName(LensfunData data, LensfunCamera camera, String name, double focal) {
+/// [lenses] 里最像 [name] 的一支。[exact]：它们就叫这个名字
+LensfunLens? _best(
+  LensfunData data,
+  LensfunCamera camera,
+  String name,
+  List<LensfunLens> lenses, {
+  required bool exact,
+}) {
   final pattern = lensWords(name);
-  if (pattern.isEmpty) return null;
   final numbers = lensNumbers(name);
-  // 没有同时写着焦距和光圈的名字（「24-70mm」）说不清是哪一支：要一字不差
-  final exactOnly = numbers.minFocal == 0 || numbers.aperture == 0;
+  // 没有同时写着焦距和光圈的名字（「24-70mm」）说不清是哪一支
+  if (!exact && (numbers.minFocal == 0 || numbers.aperture == 0)) return null;
   final compatible = data._compatible(camera);
-  final found = <({LensfunLens lens, int score, bool exact, int order})>[];
-  for (final (i, l) in data.lenses.indexed) {
-    if (!l.covers(focal)) continue;
-    final exact = l.words.any((w) => listEquals(w, pattern));
-    if (exactOnly && !exact) continue;
+  final found = <({LensfunLens lens, int score, int order})>[];
+  for (final (i, l) in lenses.indexed) {
     final score = _score(l, camera, compatible, pattern, numbers, exact);
-    if (score > 0) found.add((lens: l, score: score, exact: exact, order: i));
+    if (score > 0) found.add((lens: l, score: score, order: i));
   }
   if (found.isEmpty) return null;
   found.sort((a, b) {
@@ -288,9 +312,8 @@ LensfunLens? _byName(LensfunData data, LensfunCamera camera, String name, double
     final byName = a.lens.models.first.compareTo(b.lens.models.first);
     return byName != 0 ? byName : a.order - b.order;
   });
-  // 只有数字的名字（尼康单反只记「24.0-70.0 mm f/2.8」）：同厂常有两三代一样数字的，没有一字不差的时只剩一支才用
-  final numbersOnly = pattern.every((w) => w == 'mm' || _startsWithDigit(w));
-  if (numbersOnly && !found.first.exact && {for (final f in found) f.lens.models.first}.length > 1) return null;
+  // 只有数字的名字，同厂常有两三代一样数字的：只剩一支才用
+  if (!exact && _numbersOnly(pattern) && {for (final f in found) f.lens.models.first}.length > 1) return null;
   return found.first.lens;
 }
 
@@ -298,7 +321,7 @@ LensfunLens? _byName(LensfunData data, LensfunCamera camera, String name, double
 bool _fitsSensor(LensfunCamera camera, LensfunLens lens) => camera.crop >= lens.crop * 0.96;
 
 /// 照 Lensfun 的 MatchScore：裁切系数、写着的焦距两头和最大光圈、卡口、名字有多像，厂名不算。0 是不是这一支。
-/// 比它多一条：名字一字不差的排最前，也不再比写着的数（库里有几条的光圈写错了）
+/// 就叫这个名字的（[exact]）不比写着的数：库里有几条的光圈写错了
 int _score(
   LensfunLens lens,
   LensfunCamera camera,
@@ -344,7 +367,7 @@ int _score(
   }
   if (like == 0) return 0;
   final byName = like * 4 ~/ 10;
-  return score + (byName > 1 ? byName : 1) + (exact ? 100 : 0);
+  return score + (byName > 1 ? byName : 1);
 }
 
 /// 同一支镜头的几条里，有这一种标定（[has]）、传感器和机身最接近的那条：小传感器的那条往往缺色差或者暗角
