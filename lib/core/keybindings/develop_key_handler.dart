@@ -124,10 +124,11 @@ KeyEventResult? _handleZoomKey(WidgetRef ref, KeyEvent event) {
   return _zoom(ref, event, command);
 }
 
-/// Ctrl + Z 撤销、Ctrl + Shift + Z 重做；不是时返回 false。一笔正在画、正在拖滑块：算处理了、不做
+/// Ctrl + Z 撤销、Ctrl + Shift + Z 重做；不是时返回 false。一笔正在画、正在拖滑块、裁剪开着（顶栏的按钮也是灰的）：
+/// 算处理了、不做
 bool _handleUndoKey(WidgetRef ref, KeyEvent event) {
   if (event is! KeyDownEvent || !_ctrlPressed || event.logicalKey != LogicalKeyboardKey.keyZ) return false;
-  if (ref.read(renderSchedulerProvider).interacting) return true;
+  if (ref.read(renderSchedulerProvider).interacting || ref.read(cropEditModeProvider)) return true;
   final doc = ref.read(documentProvider.notifier);
   HardwareKeyboard.instance.isShiftPressed ? doc.redo() : doc.undo();
   return true;

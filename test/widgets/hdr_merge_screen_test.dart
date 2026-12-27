@@ -65,7 +65,11 @@ void main() {
       final stopped = answer == 'cancel';
       await merge(tester, h, paths, stopped ? null : 'hdrMergeComplete', answer: answer);
       if (!stopped) await h.until(() => listed(h).contains('${name}_HDR.png'));
-      h.c.read(exportSelectionNotifierProvider.notifier).toggleMode();
+      // 合好了自己退出多选；没合的还选着那几张
+      final selection = h.c.read(exportSelectionNotifierProvider);
+      expect(selection.multiSelectMode, stopped);
+      expect(selection.selectedPaths, stopped ? paths.toSet() : isEmpty);
+      if (stopped) h.c.read(exportSelectionNotifierProvider.notifier).toggleMode();
       await tester.pump(const Duration(seconds: 5));
       await h.settle();
     }

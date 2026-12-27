@@ -128,6 +128,9 @@ void main() {
       await h.until(() => h.c.read(activeShotPathProvider) == p.join(p.dirname(h.a), 'x_HDR.dng'));
       expect(listed(), {'a.jpg', 'b.jpg', 'x.NEF', 'y.NEF', 'z.NEF', 'x_HDR.dng'});
       expect(files(), {...before, 'x_HDR.dng'});
+      // 合好了就退出多选：画面上是合出来的那一张，导出、同步不该还冲着原来选的几张
+      expect(h.c.read(exportSelectionNotifierProvider).multiSelectMode, isFalse);
+      expect(h.c.read(exportSelectionNotifierProvider).selectedPaths, isEmpty);
       expect(tempFiles(), 0);
       await h.finish();
     });
@@ -162,6 +165,10 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
     expect(files(), before);
     expect(listed(), {'a.jpg', 'b.jpg', 'x.NEF', 'y.NEF'});
+    // 没合成：选着的还是那几张
+    final selection = h.c.read(exportSelectionNotifierProvider);
+    expect(selection.multiSelectMode, isTrue);
+    expect(selection.selectedPaths, paths.toSet());
     await h.finish();
   });
 

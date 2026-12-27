@@ -12,6 +12,7 @@ import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/preview/crop_overlay.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/develop_harness.dart';
@@ -213,6 +214,42 @@ void main() {
     h.c.read(documentProvider.notifier).undo();
     await h.settle();
     expect(saved(), before);
+    await h.finish();
+  });
+
+  testWidgets('裁剪开着时 Ctrl+Z、Ctrl+Shift+Z 不动文档，和顶栏灰着的按钮一样；退出裁剪以后照常', (tester) async {
+    const before = CropParams(x: 0.2, y: 0.1, width: 0.4, height: 0.6);
+    final h = await open(tester, crop: before);
+    await tester.tap(find.text('取消'));
+    await h.settle();
+    final document = h.c.read(documentProvider.notifier);
+    document.apply((d) => d.copyWith(develop: d.develop.copyWith(exposure: 1)), labelKeys: const ['exposure']);
+    document.undo();
+    DevelopParams develop() => h.c.read(documentProvider).doc!.develop;
+    Future<void> keys(bool shift) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+    }
+
+    expect((h.c.read(documentProvider).canUndo, h.c.read(documentProvider).canRedo), (true, true));
+    await tester.tap(find.byTooltip('裁剪'));
+    await h.settle();
+    final state = h.c.read(documentProvider);
+    await keys(false);
+    await keys(true);
+    expect(h.c.read(documentProvider), same(state));
+    expect(draft(h), before);
+
+    await tester.tap(find.text('取消'));
+    await h.settle();
+    await keys(true);
+    expect(develop().exposure, 1);
+    await keys(false);
+    expect(develop().exposure, 0);
     await h.finish();
   });
 

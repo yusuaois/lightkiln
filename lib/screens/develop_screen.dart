@@ -1174,9 +1174,13 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     }
   }
 
-  /// 合好的 [file] 加进列表、打开，说 [notes] 这几句。[develop]：一开始就调好的
+  /// 合好的 [file] 加进列表、打开，说 [notes] 这几句，退出多选（画面换成了合出来的那一张，导出、同步不该还冲着
+  /// 原来选的几张）。[develop]：一开始就调好的
   void _addMerged(ShotsNotifier shots, File file, List<String> notes, {DevelopParams? develop}) {
     shots.addFiles([file.path], anyMode: true, develop: develop);
+    if (!mounted) return;
+    final selection = ref.read(exportSelectionNotifierProvider.notifier);
+    if (ref.read(exportSelectionNotifierProvider).multiSelectMode) selection.toggleMode();
     _snack(notes.map((key) => tr(key)).join('\n'), floating: true);
   }
 }
