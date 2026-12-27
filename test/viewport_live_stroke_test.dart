@@ -2506,6 +2506,39 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
+  for (final fit in [false, true]) {
+    test('㉒′ 仿制画到带颜色门的画笔笔画上：之前每帧 ≡ 冷渲染，之后退回笔迹，松手后 ≡ 提交后的文档（fit=$fit）', () async {
+      final doc = docWith(gated: true);
+      final h = await harness();
+      h.setDoc(doc);
+      final zoom = fit ? 1.0 : zoomFor(h, doc, 0);
+      h.view(zoom, const Offset(0.9, 0.5));
+      await h.quiet(what: '打开');
+      final intent = LiveBrushIntent(placeClone(const Vec2(0, 40)));
+      h.notifier.liveArm(intent);
+      await h.quiet(what: '备会话');
+      expect(h.notifier.debugLiveArmed, isTrue);
+      final p = h.notifier.liveStart(intent);
+      // 从空的地方往左画进带门的笔画
+      final s = strokeOf('s_live', [for (var i = 0; i < 40; i++) Vec2(466 - 4.0 * i, 150)], radius: 8);
+      await paint(h, s, const [2, 4], p, on: doc, where: '碰到之前', trace: true);
+      await paint(h, s, const [20], p, trace: true);
+      expect(h.state.liveTiles, isEmpty);
+      expect(h.state.liveTraces, hasLength(1));
+      // 没有会话了：只交点、走一帧
+      feed(h, s);
+      await pumpFrame();
+      expect(h.state.liveTraces.single.points.length, 40);
+      final fin = strokeCommitted(s);
+      h.notifier.liveCommit(fin);
+      final committed = p.apply(doc, fin);
+      h.setDoc(committed);
+      await h.quiet(what: '提交');
+      expect(h.state.liveTraces, isEmpty);
+      await h.expectShowsCurrent('提交后');
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
+
   test('㉓ 画完一笔马上拖滑块（基层还没换上）：拖动途中的基层落地就放掉留着的那一张，画面跟着滑块走', () async {
     addTearDown(() {
       ViewportRenderNotifier.debugBeforePromote = null;

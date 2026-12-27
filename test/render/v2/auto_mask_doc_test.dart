@@ -1,7 +1,7 @@
 // 自动蒙版（带颜色门的画笔组件）在文档层面：走产品路径，用 `DocGraphBuilder.debugAutoMask` 打开。设备套件的 mask 组。
 // ① tile ≡ 整图，② 带缓存 ≡ 冷渲染（改容差、改画过的一笔、改规范层），③ 导出 ≡ 预览；④ 门只会把蒙版变小、覆盖率为空的组件；
 // ⑤ 修饰改了规范层：蒙版只在规范层变了的像素、参照色变了的那几段上变；⑥ 改容差只重算这个组件；
-// ⑦ 不同 LOD：差 ≥ 0.1 的像素只在粗的那一层上跨着颜色边的那一列；⑧ 哪些笔画开实时会话；
+// ⑦ 不同 LOD：差 ≥ 0.1 的像素只在粗的那一层上跨着颜色边的那一列；⑧ 都开得了实时会话；
 // ⑨ 参照色取的那一层只读回一次；⑩ 关着（产品的默认）时带 refine 的文档 ≡ 去掉 refine 的；
 // ⑪ 宽照片：导向图和参照色先收成 8 位，蒙版 ≡ 收成 8 位的那张照片的。
 // 每条打印一行 `AUTOMASKDOC|{json}`。
@@ -502,7 +502,7 @@ void main() {
     }
   });
 
-  test('⑧ 实时会话：画进带门的组件、画进别的组件照常开；文档里有带门的组件时，修饰笔画不开', () async {
+  test('⑧ 实时会话：画进带门的组件、画进别的组件、修饰笔画都照常开', () async {
     final ex = DocRenderExecutor(shaders, cache: TileCache());
     final both = docOf([brush(), plain], retouch: cloneOnBrush);
     final layer = DocRenderExecutor.outputLayer(both, DocPurpose.viewport, 0);
@@ -511,21 +511,8 @@ void main() {
     final intoPlain = placeInto(local, const NodeId('c_plain')).apply;
     final clone = placeClone(const Vec2(60, 40)).apply;
 
-    expect(DocRenderExecutor.liveUnsupported(both, intoGated), isNull);
-    expect(DocRenderExecutor.liveUnsupported(both, clone), isNotNull);
-    expect(DocRenderExecutor.liveUnsupported(both, intoPlain), isNull);
-    await expectLater(
-      ex.beginLive(req(both, DocPurpose.viewport, 0), apply: clone, targets: targets),
-      throwsUnsupportedError,
-    );
-    expect(DocRenderExecutor.debugLiveSessions, 0);
-
-    final none = docOf([brush(refine: null), plain], retouch: cloneOnBrush);
-    expect(DocRenderExecutor.liveUnsupported(none, clone), isNull);
-    expect(DocRenderExecutor.liveUnsupported(none, intoGated), isNull);
-
-    // 画进不带门的组件：带门的组件的覆盖率是落笔前备好的
-    for (final apply in [intoGated, intoPlain]) {
+    for (final apply in [intoGated, intoPlain, clone]) {
+      expect(DocRenderExecutor.liveUnsupported(both, apply), isNull);
       final session = await ex.beginLive(req(both, DocPurpose.viewport, 0), apply: apply, targets: targets);
       expect(session.affects, isTrue);
       session.cancel();

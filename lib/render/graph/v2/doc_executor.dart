@@ -852,7 +852,8 @@ class DocRenderExecutor {
   /// [apply] 把一笔放进 [document] 之后，这一笔开不了实时会话的原因；能开时为 null。这样的一笔涂抹中只出笔迹，
   /// 松手后照常渲染（[beginLive] 对它抛 [UnsupportedError]）：
   /// - 画进带边缘感知的画笔组件：新画的地方周围一圈的精修结果都要变，每帧的脏矩形不是这一笔的外包；
-  /// - 修饰笔画，而文档里有带边缘感知、带颜色门的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点
+  /// - 修饰笔画，而文档里有带边缘感知的画笔组件：涂抹中导向图在变，它们的覆盖率不能当落笔前备好的检查点。带颜色门的
+  ///   （自动蒙版）要看这一笔画到哪里，由会话逐帧判（[LiveGateTouched]）
   static String? liveUnsupported(EditDocument document, LiveStrokeApply apply) {
     const probeId = NodeId('s_live_probe');
     final probe = Stroke(id: probeId, radius: 1, points: StrokePoints.fromVecs(const [Vec2(0, 0)]));
@@ -866,12 +867,8 @@ class DocRenderExecutor {
       if (l.isPlaceholder) continue;
       for (final c in l.components) {
         if (c is! BrushComponent || c.strokes.isEmpty) continue;
-        final gated = DocGraphBuilder.gates(c);
-        if (!gated && !DocGraphBuilder.refines(c)) continue;
-        if (c.strokes.last.id == probeId) {
-          if (gated) return null;
-          return '画进带边缘感知的组件的一笔不走实时会话';
-        }
+        if (!DocGraphBuilder.refines(c)) continue;
+        if (c.strokes.last.id == probeId) return '画进带边缘感知的组件的一笔不走实时会话';
         if (c.enabled) refined = true;
       }
     }
@@ -879,7 +876,7 @@ class DocRenderExecutor {
     for (final l in probed.retouch.layers.reversed) {
       if (l.isPlaceholder || l.strokes.isEmpty) continue;
       final last = l.strokes.last;
-      if (last is RetouchStroke && last.id == probeId) return '文档里有带边缘感知、带颜色门的组件时修饰笔画不走实时会话';
+      if (last is RetouchStroke && last.id == probeId) return '文档里有带边缘感知的组件时修饰笔画不走实时会话';
     }
     return null;
   }

@@ -1310,6 +1310,137 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 10)));
   });
 
+  // 文档里有带颜色门的画笔组件时的修饰笔画：没有写到那些笔画附近的照常；写到了，会话抛 `LiveGateTouched`
+  group('文档里有带颜色门的画笔组件时的修饰笔画', () {
+    setUp(() => DocGraphBuilder.debugAutoMask = true);
+    // 样例的画笔笔画都在 x < 550 的地方
+    const free = ui.Rect.fromLTRB(590, 60, 735, 450);
+    EditDocument gated({bool snapshot = false}) =>
+        withAutoMask(docs['locals']!).copyWith(snapshots: snapshot ? docs['retouch']!.snapshots : null);
+
+    for (final (name, put, lod, whole) in [
+      ('仿制，L0，tile', _clone(const Vec2(-160, 40)), 0, false),
+      ('仿制，L1，只有基层', _clone(const Vec2(-160, 40)), 1, true),
+      ('修复，L1，tile', _heal(const Vec2(-120, 30)), 1, false),
+      ('历史画笔，L0，tile', _history(const NodeId('h_before'), null), 0, false),
+    ]) {
+      test('碰不到带门的笔画：途中 ≡ 前缀的冷渲染，照常晋升，下一笔不用备（$name）', () async {
+        await scenario(
+          name,
+          base: name.startsWith('历史') ? _clone(const Vec2(-200, 0))(gated(snapshot: true), strokeOf('s_c0', const [Vec2(660, 200), Vec2(680, 330)], radius: 25)) : gated(),
+          stroke: _walk(251, const Vec2(660, 220), points: 60, radius: 14, within: free),
+          apply: put,
+          lod: lod,
+          whole: whole,
+          retouch: true,
+        );
+      }, timeout: const Timeout(Duration(minutes: 20)));
+    }
+
+    Future<({LiveSession session, _Screen screen, List<TileRect> rects})> open(
+      DocRenderExecutor ex,
+      EditDocument base,
+      LiveStrokeApply put,
+    ) async {
+      final layer = DocRenderExecutor.outputLayer(base, DocPurpose.viewport, 0);
+      final tiles = await tilesOf(ex, base, 0, layer.tiles);
+      final screen = _Screen({for (final id in layer.tiles) layer.rectOf(id): tiles[id]!.image});
+      final session = await ex.beginLive(req(base, 0), apply: put, targets: [
+        for (final id in layer.tiles) LiveTarget(layer.rectOf(id), image: tiles[id]!.image, key: tiles[id]!.key),
+      ]);
+      return (session: session, screen: screen, rects: screen.targets.keys.toList());
+    }
+
+    test('画到一半碰到：碰到之前每帧 ≡ 冷渲染，碰到时抛 LiveGateTouched；没有东西进缓存', () async {
+      final base = gated();
+      // 从空的地方往左画进带门的笔画
+      final stroke = strokeOf('s_live', [for (var i = 0; i < 40; i++) Vec2(690 - 6.0 * i, 200)], radius: 12);
+      for (final put in [_clone(const Vec2(0, 60)), _heal(const Vec2(0, 60))]) {
+        final cache = newCache();
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        final v = await open(ex, base, put);
+        try {
+          var n = 0, shown = 0;
+          final entries = cache.length;
+          await expectLater(() async {
+            while (n < 40) {
+              n += 4;
+              v.screen.show(await v.session.update(_prefix(stroke, n)));
+              shown = n;
+              expectSame(await v.screen.pixels(), await cold(put(base, _prefix(stroke, n)), 0, v.rects), '前 $n 个点');
+            }
+          }(), throwsA(isA<LiveGateTouched>()));
+          expect(shown, inInclusiveRange(12, 28));
+          v.session.cancel();
+          expect(cache.length, entries);
+        } finally {
+          v.session.cancel();
+          v.screen.dispose();
+          cache.clear();
+        }
+        expect(DocRenderExecutor.debugLiveSessions, 0);
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('一落笔就碰到：盖住带门的笔画的一个点；写到图的边上，而带门的笔画在边外面', () async {
+      final outside = docs['develop']!.copyWith(
+        locals: [
+          localOf('l_brush', [
+            BrushComponent(id: _comp, strokes: [strokeOf('s_out', const [Vec2(kW + 60, 100), Vec2(kW + 60, 200)], radius: 30)]),
+          ], const {'exposure': 0.9}),
+        ],
+      );
+      for (final (name, base, at) in [
+        ('一个点', gated(), Vec2(cx + 120, cy - 40)),
+        ('边外面', withAutoMask(outside), const Vec2(kW - 6, 150)),
+      ]) {
+        final cache = newCache();
+        final v = await open(DocRenderExecutor(shaders, cache: cache), base, _clone(const Vec2(-60, 90)));
+        try {
+          await expectLater(
+            v.session.update(strokeOf('s_live', [at], radius: 8)),
+            throwsA(isA<LiveGateTouched>()),
+            reason: name,
+          );
+        } finally {
+          v.session.cancel();
+          v.screen.dispose();
+          cache.clear();
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('逐帧的判断漏掉时：参照色变了，松手不晋升，缓存里没有错的图', () async {
+      LiveSession.debugGateReach = -100000;
+      addTearDown(() => LiveSession.debugGateReach = null);
+      final base = gated();
+      final cache = newCache();
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final put = _clone(const Vec2(-60, 90));
+      final v = await open(ex, base, put);
+      final stroke = strokeOf('s_live', [Vec2(cx + 120, cy - 40)], radius: 8);
+      try {
+        (await v.session.update(stroke))?.dispose();
+        final promo = await v.session.commit(stroke);
+        expect(promo.promoted, isFalse);
+        await promo.coverageStored;
+        promo.dispose();
+        final after = put(base, stroke);
+        final tiles = await tilesOf(ex, after, 0, DocRenderExecutor.outputLayer(after, DocPurpose.viewport, 0).tiles);
+        final layer = DocRenderExecutor.outputLayer(after, DocPurpose.viewport, 0);
+        final got = {for (final e in tiles.entries) layer.rectOf(e.key): await _pixels(e.value.image)};
+        for (final t in tiles.values) {
+          t.image.dispose();
+        }
+        expectSame(got, await cold(after, 0, got.keys), '松手之后');
+      } finally {
+        v.session.cancel();
+        v.screen.dispose();
+        cache.clear();
+      }
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  });
+
   group('渲染图的结构因为这一笔而变', () {
     /// 局部调整已经调了效果、画笔组件还是空的：第一笔让它进渲染图（调色的抖动也跟着变）
     EditDocument emptyBrush({Map<String, double> params = const {'exposure': 0.7}}) => docs['develop']!.copyWith(

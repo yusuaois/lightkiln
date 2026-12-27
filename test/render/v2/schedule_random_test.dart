@@ -341,6 +341,8 @@ void main() {
       final display = rnd2.nextInt(6) != 0;
       if (display) withDisplay++;
       final unpromoted = LiveSession.debugUnpromoted;
+      // 碰到了带颜色门的画笔笔画（`LiveGateTouched`）：这一笔没有会话了，不等它
+      final gateTouches = LiveSession.debugGateTouches;
       // 有时提前备（选中了画笔、过了一会儿才落笔），有时落笔时现开
       if (rnd.nextBool()) {
         h.notifier.liveArm(intent);
@@ -371,7 +373,7 @@ void main() {
           h.setFullSource(true);
         }
         // 一帧；有时等它算完，有时下一个点接着就来
-        if (rnd.nextInt(3) == 0) {
+        if (rnd.nextInt(3) == 0 && LiveSession.debugGateTouches == gateTouches) {
           await h.liveFrame();
         } else {
           await pumpFrame();
@@ -744,13 +746,13 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 30)));
 
   for (final (seed, masks) in [(9, false), (13, true)]) {
-    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，画笔组件带颜色门${masks ? '，蒙版提示随机地开关' : ''}）：'
+    test('随机的编辑 / 缩放 / 平移，中途打断（种子 $seed，画笔组件带颜色门${masks ? '，蒙版提示随机地开关' : '，修饰笔画'}）：'
         '静止后的画面 ≡ 冷渲染，没有泄漏', () async {
       ViewportRenderNotifier.dragCoarserTiles = true;
       ViewportRenderNotifier.prefetchMaxTileMs = maxTileMsDefault;
       DocGraphBuilder.debugAutoMask = true;
       addTearDown(() => DocGraphBuilder.debugAutoMask = false);
-      await session(seed, maskSeed: masks, gateSeed: true);
+      await session(seed, maskSeed: masks, retouchSeed: !masks, gateSeed: true);
     }, timeout: const Timeout(Duration(minutes: 30)));
   }
 

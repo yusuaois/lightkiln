@@ -417,6 +417,14 @@ class _LiveRetouch {
   }
 }
 
+/// 涂抹中的一笔修饰写到了带颜色门的画笔笔画（自动蒙版）附近：那些笔画读的像素、参照色跟着变，落笔前备好的覆盖率不再
+/// 对。[LiveSession.update] 抛出它，这一笔余下的部分不出实时结果，松手之后照常渲染
+class LiveGateTouched implements Exception {
+  const LiveGateTouched();
+  @override
+  String toString() => 'LiveGateTouched';
+}
+
 /// 实时会话里画进**带颜色门的画笔组件**（自动蒙版）的一笔用的东西。
 ///
 /// 检查点有两样（只从缓存取，缺的由 `LiveSession.prepareAhead` 现算）；画笔的一笔不改规范层，整笔都用它们：
@@ -1229,6 +1237,10 @@ final class LiveSession {
       }
       if (_closed) return null;
     }
+    if (_touchesGated(stroke)) {
+      debugGateTouches++;
+      throw const LiveGateTouched();
+    }
     final fresh = [for (final t in _targets) if (t.underlay == null) t];
     // 这一帧规范层上要重画的那一块（整像素，规范层的像素网格）
     final ui.Rect? dirty;
@@ -1301,6 +1313,45 @@ final class LiveSession {
     _stageFrameInputs();
     _prepareFailed = false;
     return _overlay();
+  }
+
+  /// 文档里带颜色门的画笔组件，这一笔是修饰笔画时才要
+  late final List<BrushComponent> _gatedBrushes = [
+    if (_retouch != null)
+      for (final n in _base.nodes)
+        if (n is CoverageRasterNode && n.gate != null) n.component,
+  ];
+
+  /// [_touchesGated] 外扩几个参照层的纹素：那一层上一个修饰单元的矩形比笔画的外包大一两个像素的取整和抗锯齿边
+  static const int kGateReach = 4;
+
+  /// 测试：代替上面那个数（很小的负数 = 怎么画都算碰不到）
+  @visibleForTesting
+  static int? debugGateReach;
+
+  /// 进程里抛过几次 [LiveGateTouched]
+  @visibleForTesting
+  static int debugGateTouches = 0;
+
+  /// 修饰笔画 [stroke]（到目前为止的整笔）写到的地方碰不碰得到带颜色门的画笔笔画。碰不到的，它们读的规范层像素、各点
+  /// 落到的参照层纹素都没有被写到，落笔前备好的覆盖率照样对。按外包判，只会多判成碰到
+  bool _touchesGated(Stroke stroke) {
+    if (_gatedBrushes.isEmpty) return false;
+    final run = _base.run;
+    final layer = run._canonLayer;
+    final cov = retouchCoverageRect(stroke, run.canonFrame, halo: _retouch!.rt.coverageHalo(stroke));
+    if (cov == null) return false;
+    final r = cov.inflate((debugGateReach ?? kGateReach) * math.max(1, layer.width / run._refFrame.width).ceil());
+    if (r.isEmpty) return false;
+    // 层外的点、像素取边上的纹素：写到边上的，层外那一侧的也算碰到
+    const far = 1 << 20;
+    final reach = TileRect(
+      r.left <= 0 ? -far : r.left,
+      r.top <= 0 ? -far : r.top,
+      r.right >= layer.right ? far : r.right,
+      r.bottom >= layer.bottom ? far : r.bottom,
+    );
+    return _gatedBrushes.any((c) => run._strokesIn(c, reach).isNotEmpty);
   }
 
   /// 目标 [t] 整块画一次，当它的底图（[stroke] 为 null：还没有落笔，画的是空的一笔）
@@ -2663,7 +2714,12 @@ final class LiveSession {
       // 这个执行状态只用来算提交后的键，像素是会话开着的时候算的。请求里影响像素的属性在这期间变了（全尺寸的像素
       // 挂到了源图上：比那张图细的规范层、降噪的做法跟着变；调试开关变了）：键是「现在」的，像素是「那时」的，
       // 放进去就是键相同、像素不同。不晋升，提交后的文档照常渲染。快照的 LUT 换过（[_snapshotLutsChanged]）也一样
-      if (pc.run.pixelProps != _props || _snapshotLutsChanged) {
+      //
+      // 带颜色门的画笔笔画的参照色变了（这一笔修饰写到了它们的点上，[_touchesGated] 没有判出来）：同样不晋升
+      final refsMoved = _gatedBrushes.any(
+        (c) => c.strokes.any((s) => pc.run.keys.refKey(s) != _base.run.keys.refKey(s)),
+      );
+      if (pc.run.pixelProps != _props || _snapshotLutsChanged || refsMoved) {
         pc.run.disposeAll();
         debugUnpromoted++;
         return LivePromotion(const {}, Future.value(), promoted: false);
@@ -2726,6 +2782,14 @@ final class LiveSession {
                 if (crun.cache!.contains(CacheKind.snapshot, k)) crun._snapRead.add((CacheKind.snapshot, k));
               }
               crun.linkOutput(kind, key, pc.nodes, pc.tap, t.rect, _layer);
+            }
+          }
+          // 带颜色门的别的画笔组件：这一笔修饰没有碰到它们（[_touchesGated]），覆盖率没变，键随规范层变了
+          if (crun.checkpoints) {
+            for (final MapEntry(key: n, value: img) in t.covO.entries) {
+              final c = n.component;
+              if (c is! BrushComponent || !DocGraphBuilder.gates(c)) continue;
+              crun.store(CacheKind.mask, crun.keys.covOKey(c, t.rectH), img.clone(), at: t.rectH);
             }
           }
           if (wantsCov(t)) {
