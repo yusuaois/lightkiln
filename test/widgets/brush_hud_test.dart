@@ -169,17 +169,18 @@ void main() {
     await h.finish();
   });
 
-  testWidgets('修饰工具：单位照面板；右键拖动也出提示，跟着钉住的圈', (tester) async {
+  testWidgets('修饰工具：写法照面板；右键拖动也出提示，跟着钉住的圈', (tester) async {
     final h = await open(tester, DevelopTool.spotHeal);
     h.c.read(retouchToolProvider.notifier).setBrush(RetouchToolKind.spotHeal, const RetouchBrush());
     await tester.pump();
     await key(h, _larger);
-    expect(text(h), '大小 24‰');
+    expect(text(h), '大小 2.4');
     await key(h, _smaller, shift: true);
     expect(text(h), '硬度 90%');
+    String size() => '大小 ${formatBrushSize(h.c.read(retouchToolProvider).brushOf(RetouchToolKind.spotHeal).radius)}';
     await slide(h, '大小');
-    expect(text(h), startsWith('大小 '));
-    expect(text(h), endsWith('‰'));
+    expect(text(h), size());
+    expect(text(h), isNot('大小 2.4'));
     await tester.pump(_gone);
     await tester.pump(_gone);
     final p = h.rect.center;
@@ -191,8 +192,7 @@ void main() {
     expect(text(h), isNull, reason: '还没有改');
     await g.moveBy(const Offset(40, 0));
     await tester.pump();
-    final percent = (h.c.read(retouchToolProvider).brushOf(RetouchToolKind.spotHeal).radius * 1000).round();
-    expect(text(h), '大小 $percent‰');
+    expect(text(h), size());
     expect(rings(h), hasLength(1));
     expect(rings(h).single.center, offsetMoreOrLessEquals(p, epsilon: 0.01));
     expect(label(h).center.dx, closeTo(p.dx, 0.6));
@@ -362,7 +362,7 @@ void main() {
       await key(h, _larger);
       expect(rings(h), hasLength(1));
       expect(rings(h).single.center, offsetMoreOrLessEquals(p, epsilon: 0.01));
-      expect(text(h), '大小 24‰');
+      expect(text(h), '大小 2.4');
       h.c.read(retouchToolProvider.notifier).setSource(const Vec2(3000, 2000));
       await key(h, _larger);
       expect(rings(h), hasLength(1), reason: '取样之后是 overlay 自己的圈');

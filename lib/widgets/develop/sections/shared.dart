@@ -15,6 +15,7 @@ class DevelopSliderTile extends StatelessWidget {
   final ValueChanged<double> onChanged;
   final String suffix;
   final int fractionDigits;
+  final String? valueText; // 数值不按 [fractionDigits] 和 [suffix] 写时，写成什么
   final double? resetValue; // 双击数值回到此值，数值等于它时变灰。双向的不给是 0，单向的不给就没有
   final EdgeInsets? padding;
 
@@ -27,6 +28,7 @@ class DevelopSliderTile extends StatelessWidget {
     required this.onChanged,
     this.suffix = '',
     this.fractionDigits = 0,
+    this.valueText,
     this.resetValue,
     this.padding,
   });
@@ -94,7 +96,7 @@ class DevelopSliderTile extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.only(right: AppSpacing.inset),
                           child: Text(
-                            '${signedText(value, fractionDigits, plus: min < 0)}$suffix',
+                            valueText ?? '${signedText(value, fractionDigits, plus: min < 0)}$suffix',
                             textAlign: TextAlign.right,
                             style: AppTypography.value.copyWith(
                               color: isNeutral ? AppColors.text3 : AppColors.text,

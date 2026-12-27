@@ -88,13 +88,12 @@ class RetouchSection extends ConsumerWidget {
           const SizedBox(height: 4),
           DevelopSliderTile(
             label: tr(radiusKey),
-            value: brush.radius * 1000,
-            min: kRetouchRadiusMin * 1000,
-            max: kRetouchRadiusMax * 1000,
-            fractionDigits: 0,
-            suffix: '‰',
+            value: brush.radius,
+            min: kRetouchRadiusMin,
+            max: kRetouchRadiusMax,
+            valueText: formatBrushSize(brush.radius),
             onChanged: (v) {
-              n.setBrush(tool, brush.copyWith(radius: v / 1000));
+              n.setBrush(tool, brush.copyWith(radius: v));
               hud.size();
             },
           ),

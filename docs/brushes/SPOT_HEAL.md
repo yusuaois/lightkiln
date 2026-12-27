@@ -107,7 +107,7 @@
 ### 4.2 坐标系统
 
 - **SpotHealMark.target**：归一化 [0..1] 全图坐标
-- **radius**：归一化值，UI 显示值 = radius × 1000（单位 ‰），默认 20
+- **radius**：归一化值，UI 显示值 = radius × 100，默认 2.0
 - **hardness**：0..1，默认 1.0（硬边）。shader 中硬边 blend = 1.0
 
 ## 5. Compose 图层注册

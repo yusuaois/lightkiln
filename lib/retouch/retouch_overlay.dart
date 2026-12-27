@@ -275,7 +275,7 @@ class _RetouchOverlayState extends ConsumerState<RetouchOverlay> implements Acti
   @override
   void setHardness(double v) => _setBrush(_brush.copyWith(hardness: v));
   @override
-  String get sizeText => '${(radius * 1000).toStringAsFixed(0)}‰';
+  String get sizeText => formatBrushSize(radius);
   @override
   String get hardnessText => '${(hardness * 100).toStringAsFixed(0)}%';
 

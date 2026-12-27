@@ -75,7 +75,7 @@ void main() {
   BrushSettingsNotifier brushes(DevelopHarness h) => h.c.read(brushSettingsProvider.notifier);
   String size(DevelopHarness h) => formatBrushSize(brush(h).radius);
   RetouchBrush retouch(DevelopHarness h, RetouchToolKind k) => h.c.read(retouchToolProvider).brushOf(k);
-  String permille(DevelopHarness h, RetouchToolKind k) => (retouch(h, k).radius * 1000).toStringAsFixed(0);
+  String shown(DevelopHarness h, RetouchToolKind k) => formatBrushSize(retouch(h, k).radius);
 
   testWidgets('关掉下拉菜单、弹出菜单、改名的对话框之后，按键照常有反应；按着平移键打开时放开它', (tester) async {
     final h = await open(
@@ -185,21 +185,21 @@ void main() {
       await h.settle();
       expect(h.c.read(retouchToolProvider).source, isNull);
       final others = {for (final o in RetouchToolKind.values) if (o != k) o: retouch(h, o).radius};
-      final before = permille(h, k), hardness = retouch(h, k).hardness;
+      final before = shown(h, k), hardness = retouch(h, k).hardness;
       expect(await press(h, k == RetouchToolKind.clone ? _smaller : _larger), isTrue, reason: k.name);
-      expect(permille(h, k), isNot(before));
+      expect(shown(h, k), isNot(before));
       expect(retouch(h, k).hardness, hardness);
       expect(await press(h, _smaller, held: [_shift]), isTrue);
       expect(retouch(h, k).hardness, lessThan(hardness));
       expect({for (final o in others.keys) o: retouch(h, o).radius}, others);
-      want[k] = permille(h, k);
+      want[k] = shown(h, k);
     }
     for (final k in RetouchToolKind.values) {
       h.c.read(developToolProvider.notifier).set(k.tool);
       await h.settle();
-      expect(permille(h, k), want[k]);
+      expect(shown(h, k), want[k]);
     }
-    // 两端：与面板上的滑块一样是 2–100 ‰
+    // 两端：与面板上的滑块一样是 0.2–10
     const k = RetouchToolKind.history;
     await press(h, _larger, repeats: 40);
     expect(retouch(h, k).radius, 0.1);
@@ -245,8 +245,8 @@ void main() {
     await tester.pump();
     for (final (tool, ring, size, hardness) in [
       (DevelopTool.local, true, '1.5', '70'),
-      (DevelopTool.spotRemove, false, '20‰', '100%'),
-      (DevelopTool.spotHeal, true, '15‰', '60%'),
+      (DevelopTool.spotRemove, false, '2.0', '100%'),
+      (DevelopTool.spotHeal, true, '1.5', '60%'),
       (DevelopTool.sponge, true, '1.5', '70'),
     ]) {
       h.c.read(developToolProvider.notifier).set(tool);
