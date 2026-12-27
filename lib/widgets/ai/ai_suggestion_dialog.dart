@@ -202,12 +202,13 @@ class _AISuggestionDialogState extends State<AISuggestionDialog> {
           label: Text(tr("aiColorSuggestionRequest")),
         )
       else ...[
-        TextButton(
+        IconButton(
           onPressed: () => setState(() {
             _suggestion = null;
             _error = null;
           }),
-          child: Text(tr("aiColorSuggestionRegenerate")),
+          icon: const Icon(Icons.refresh, size: 18),
+          tooltip: tr("aiColorSuggestionRegenerate"),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, _suggestion),

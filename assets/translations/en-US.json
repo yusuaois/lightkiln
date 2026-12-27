@@ -78,7 +78,7 @@
   "aiColorSuggestionDescription": "AI will analyze the photo and suggest color adjustments",
   "aiColorSuggestionRequest": "Request Suggestion",
   "aiColorSuggestionRegenerate": "Regenerate",
-  "aiColorSuggestionApply": "Apply Suggestion",
+  "aiColorSuggestionApply": "Apply",
   "aiColorSuggestionNone": "AI suggests no changes",
   "aiColorSuggestionTetherAuto": "Auto Suggestions for Tethering",
   "aiColorSuggestionTetherAutoDescription": "Request suggestions for new tethered photos; nothing is applied until you confirm",

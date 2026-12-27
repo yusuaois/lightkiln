@@ -78,7 +78,7 @@
   "aiColorSuggestionDescription": "AI 将分析当前画面并给出调色建议",
   "aiColorSuggestionRequest": "请求建议",
   "aiColorSuggestionRegenerate": "重新生成",
-  "aiColorSuggestionApply": "应用建议",
+  "aiColorSuggestionApply": "应用",
   "aiColorSuggestionNone": "AI 认为无需调整",
   "aiColorSuggestionTetherAuto": "联机自动建议",
   "aiColorSuggestionTetherAutoDescription": "自动为联机拍摄的新照片请求建议，确认后应用",
