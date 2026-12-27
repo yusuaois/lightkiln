@@ -133,6 +133,25 @@ bool _handleUndoKey(WidgetRef ref, KeyEvent event) {
   return true;
 }
 
+final _deleteKeys = {LogicalKeyboardKey.delete, LogicalKeyboardKey.backspace};
+
+/// 最近一次按下时用来删笔画的键：它接着来的重复和松开也算处理了
+LogicalKeyboardKey? _deleteHeld;
+
+/// Delete、Backspace 删掉选中的一笔，先于绑着它们的动作；不是时返回 false。一笔正在画、正在拖滑块：算处理了、不做。
+/// 删完就没有选中的了，按住不放来的重复和松开也算处理了
+bool _handleDeleteKey(WidgetRef ref, KeyEvent event) {
+  if (event is! KeyDownEvent) return event.logicalKey == _deleteHeld;
+  if (!_deleteKeys.contains(event.logicalKey)) return false;
+  final stroke = ref.read(strokeSelectionProvider).stroke;
+  _deleteHeld = stroke == null ? null : event.logicalKey;
+  if (stroke == null) return false;
+  if (!ref.read(renderSchedulerProvider).interacting) {
+    LocalAdjustmentActions(ref).deleteStroke(stroke.local, stroke.component, stroke.id);
+  }
+  return true;
+}
+
 /// 只在按下时做；按住不放来的重复算处理了、不做事
 KeyEventResult _zoom(WidgetRef ref, KeyEvent event, PreviewZoomCommand command) {
   final target = ref.read(previewZoomTargetProvider);
@@ -173,13 +192,19 @@ KeyEventResult handleDevelopKeyEvent(
     }
   }
 
-  // Esc：收起在照片上取样
-  if (event is KeyDownEvent &&
-      event.logicalKey == LogicalKeyboardKey.escape &&
-      ref.read(componentSampleProvider) != null) {
-    ref.read(componentSampleProvider.notifier).close();
-    return KeyEventResult.handled;
+  // Esc：收起在照片上取样；没有取样时收起改画过的笔画
+  if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
+    if (ref.read(componentSampleProvider) != null) {
+      ref.read(componentSampleProvider.notifier).close();
+      return KeyEventResult.handled;
+    }
+    if (ref.read(strokeSelectionProvider).local != null) {
+      ref.read(strokeSelectionProvider.notifier).close();
+      return KeyEventResult.handled;
+    }
   }
+
+  if (_handleDeleteKey(ref, event)) return KeyEventResult.handled;
 
   // 自定义动作
   final action = _actionOf(event, keys);

@@ -685,6 +685,7 @@
   "keyActBrushLarger": "Larger Brush",
   "keyBrushHint": "Add Shift to change hardness. Hold Alt to erase.",
   "keyBrushDragHint": "Hold Alt and drag with the right button: sideways for size, up or down for hardness.",
+  "keyStrokeSelectHint": "Hold Ctrl and click a stroke to select it. Press Delete to remove it.",
   "brushHudSize": "Size {}",
   "brushHudHardness": "Hardness {}",
   "zoomFit": "Fit to Window",

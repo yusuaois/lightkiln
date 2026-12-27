@@ -418,8 +418,10 @@ void main() {
     await tester.pumpWidget(const ProviderScope(child: MaterialApp(home: KeybindingSettingsScreen())));
     await tester.pump();
     double top(String text) => tester.getTopLeft(find.text(text)).dy;
-    expect(top('画笔'), lessThan(top('加按 Shift 改硬度；按住 Alt 画是擦除')));
-    expect(top('加按 Shift 改硬度；按住 Alt 画是擦除'), lessThan(top('画笔变小')));
+    for (final hint in ['加按 Shift 改硬度；按住 Alt 画是擦除', '按住 Ctrl 点击笔画可选中，按 Delete 删除']) {
+      expect(top('画笔'), lessThan(top(hint)));
+      expect(top(hint), lessThan(top('画笔变小')));
+    }
     for (final (label, key) in [('画笔变小', '['), ('画笔变大', ']')]) {
       expect(find.descendant(of: find.widgetWithText(ListTile, label), matching: find.text(key)), findsOneWidget);
     }

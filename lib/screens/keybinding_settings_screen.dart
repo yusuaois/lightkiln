@@ -35,7 +35,7 @@ class KeybindingSettingsScreen extends ConsumerWidget {
 
   /// 标题下面的说明：不能改绑的那几样
   static Map<String, List<String>> get _hints => {
-    'brush': ['keyBrushHint', if (brushDragSupported) 'keyBrushDragHint'],
+    'brush': ['keyBrushHint', if (brushDragSupported) 'keyBrushDragHint', 'keyStrokeSelectHint'],
   };
 
   @override

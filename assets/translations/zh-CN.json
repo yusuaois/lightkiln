@@ -685,6 +685,7 @@
   "keyActBrushLarger": "画笔变大",
   "keyBrushHint": "加按 Shift 改硬度；按住 Alt 画是擦除",
   "keyBrushDragHint": "按住 Alt 用鼠标右键拖：左右改大小，上下改硬度",
+  "keyStrokeSelectHint": "按住 Ctrl 点击笔画可选中，按 Delete 删除",
   "brushHudSize": "大小 {}",
   "brushHudHardness": "硬度 {}",
   "zoomFit": "适应窗口",

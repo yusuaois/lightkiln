@@ -1,0 +1,266 @@
+// 改画过的笔画时的按键：Delete、Backspace 删掉选中的一笔，Esc 和安卓的返回键收起。真的开发页、真的焦点
+import 'dart:convert';
+
+import 'package:easy_localization/easy_localization.dart' hide TextDirection;
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:e4pix/core/document/document.dart';
+import 'package:e4pix/core/geometry/vec.dart';
+import 'package:e4pix/core/keybindings/app_action.dart';
+import 'package:e4pix/core/models/tethered_shot.dart';
+import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/sections/local/local_mask_overlay.dart';
+
+import '../helpers/develop_harness.dart';
+import '../helpers/fake_viewport.dart';
+import '../helpers/translations.dart';
+
+const _a = NodeId('l_a'), _brush = NodeId('c_brush'), _lum = NodeId('c_lum');
+const _s1 = NodeId('s_1'), _s2 = NodeId('s_2'), _s3 = NodeId('s_3');
+const _delete = LogicalKeyboardKey.delete, _backspace = LogicalKeyboardKey.backspace, _esc = LogicalKeyboardKey.escape;
+
+class _Viewport extends FakeViewport {
+  @override
+  void attachBase() {}
+
+  @override
+  void detachBase() {}
+}
+
+Stroke _stroke(NodeId id, double y) =>
+    Stroke(id: id, points: StrokePoints.fromVecs([Vec2(1000, y), Vec2(5000, y)]), radius: 100, hardness: 0.5);
+
+LocalAdjustment _local() => LocalAdjustment(
+  id: _a,
+  components: [
+    BrushComponent(id: _brush, strokes: [_stroke(_s1, 1000), _stroke(_s2, 2000), _stroke(_s3, 3000)]),
+    const LuminanceRangeComponent(id: _lum, op: MaskOp.intersect, curve: LumPresetCurve(LumPreset.midtones)),
+  ],
+  effect: ParamsEffect(LocalParamValues(const {'exposure': 1})),
+);
+
+void main() {
+  setUp(() => loadTranslations('zh-CN'));
+
+  /// 开发页开在局部调整页，选中 [selected] 那一笔。[bound]：Delete 绑给哪个动作
+  Future<DevelopHarness> open(
+    WidgetTester tester, {
+    NodeId? selected = _s2,
+    bool picking = false,
+    AppAction? bound,
+  }) async {
+    final h = await DevelopHarness.pump(
+      tester,
+      viewport: _Viewport.new,
+      prefs: {
+        if (bound != null) 'keybindings_v1': jsonEncode({bound.name: _delete.keyId}),
+      },
+    );
+    h.c.read(documentProvider.notifier).applyLoaded(EditDocument(source: h.source, locals: [_local()]));
+    h.c.read(developToolProvider.notifier).set(DevelopTool.local);
+    h.c.read(selectedLocalIdProvider.notifier).set(_a);
+    await h.settle();
+    final n = h.c.read(strokeSelectionProvider.notifier);
+    if (picking) n.togglePicking();
+    if (selected != null) n.select(_brush, selected);
+    await h.settle();
+    return h;
+  }
+
+  DocumentState st(DevelopHarness h) => h.c.read(documentProvider);
+  StrokeSelection sel(DevelopHarness h) => h.c.read(strokeSelectionProvider);
+  List<NodeId> strokes(DevelopHarness h) => [
+    for (final s in (st(h).doc!.localById(_a)!.componentById(_brush)! as BrushComponent).strokes) s.id,
+  ];
+  ShotFlag flag(DevelopHarness h) => h.c.read(activeShotProvider)!.flag;
+
+  /// 按一下 [k]（[repeats]：按住不放又来的次数）；每一个事件有没有处理
+  Future<List<bool>> press(DevelopHarness h, LogicalKeyboardKey k, {int repeats = 0}) async {
+    final handled = [await h.tester.sendKeyDownEvent(k)];
+    for (var i = 0; i < repeats; i++) {
+      handled.add(await h.tester.sendKeyRepeatEvent(k));
+      await h.tester.pump();
+    }
+    handled.add(await h.tester.sendKeyUpEvent(k));
+    await h.settle();
+    return handled;
+  }
+
+  group('删掉选中的一笔', () {
+    for (final k in [_delete, _backspace]) {
+      testWidgets('${k.keyLabel}：一条历史，撤销回来；「选择笔画」还开着', (tester) async {
+        final h = await open(tester, picking: true);
+        final before = st(h).history.length;
+        expect(await press(h, k), everyElement(isTrue));
+        expect(strokes(h), [_s1, _s3]);
+        expect(sel(h), const StrokeSelection(picking: _a));
+        expect(st(h).history, hasLength(before + 1));
+        h.c.read(documentProvider.notifier).undo();
+        await h.settle();
+        expect(strokes(h), [_s1, _s2, _s3]);
+        expect(sel(h).stroke, isNull);
+      });
+    }
+
+    testWidgets('按着 Ctrl 时也删（刚用 Ctrl 点选的）', (tester) async {
+      final h = await open(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      expect(await press(h, _delete), everyElement(isTrue));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(strokes(h), [_s1, _s3]);
+    });
+
+    testWidgets('没有选中的：交给绑着它的动作，不然不处理', (tester) async {
+      var h = await open(tester, selected: null, picking: true, bound: AppAction.flagReject);
+      await press(h, _delete);
+      expect(flag(h), ShotFlag.reject);
+      expect(await press(h, _backspace), everyElement(isFalse));
+      expect(strokes(h), hasLength(3));
+      await h.finish();
+      h = await open(tester, selected: null);
+      expect(await press(h, _delete, repeats: 1), everyElement(isFalse));
+      expect(strokes(h), hasLength(3));
+    });
+
+    testWidgets('绑着别的动作也先删；按住不放只删一笔，那个动作不做；松开再按就是它', (tester) async {
+      final h = await open(tester, bound: AppAction.brushLarger);
+      double radius() => h.c.read(brushSettingsProvider).radius;
+      final before = st(h).history.length, r = radius();
+      expect(await press(h, _delete, repeats: 5), everyElement(isTrue));
+      expect(strokes(h), [_s1, _s3]);
+      expect(st(h).history, hasLength(before + 1));
+      expect(radius(), r);
+      expect(await press(h, _delete, repeats: 1), [isTrue, isTrue, isFalse]);
+      expect(radius(), greaterThan(r));
+      expect(strokes(h), [_s1, _s3]);
+    });
+
+    testWidgets('按住不放时又选中了一笔：等松开再按才删', (tester) async {
+      final h = await open(tester);
+      await tester.sendKeyDownEvent(_delete);
+      h.c.read(strokeSelectionProvider.notifier).select(_brush, _s3);
+      expect(await tester.sendKeyRepeatEvent(_delete), isTrue);
+      expect(await tester.sendKeyUpEvent(_delete), isTrue);
+      expect(strokes(h), [_s1, _s3]);
+      await press(h, _delete);
+      expect(strokes(h), [_s1]);
+    });
+
+    testWidgets('改名的文字框里照旧删字', (tester) async {
+      final h = await open(tester);
+      await tester.ensureVisible(find.byIcon(Icons.edit_outlined).first);
+      await tester.tap(find.byIcon(Icons.edit_outlined).first);
+      await h.settle();
+      final field = find.byType(EditableText);
+      await tester.enterText(field, 'abc');
+      final text = tester.state<EditableTextState>(field).widget.controller;
+      await press(h, _backspace);
+      expect(text.text, 'ab');
+      expect(strokes(h), hasLength(3));
+      expect(sel(h).stroke?.id, _s2);
+    });
+
+    testWidgets('正在拖滑块、正在画：吞掉，不删；松手再按才删', (tester) async {
+      final h = await open(tester, bound: AppAction.flagReject);
+      final box = tester.renderObject<RenderBox>(find.byType(LocalMaskOverlay));
+      final drag = h.c.read(isUserDraggingSliderProvider.notifier);
+      drag.set(true);
+      expect(await press(h, _delete, repeats: 2), everyElement(isTrue));
+      expect(strokes(h), hasLength(3));
+      drag.set(false);
+      await h.settle();
+
+      final g = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await g.down(box.localToGlobal(box.size.center(Offset.zero)));
+      await tester.pump();
+      expect(sel(h).stroke?.id, _s2, reason: '还没认定是一笔');
+      expect(await press(h, _delete), everyElement(isTrue));
+      expect(strokes(h), hasLength(3));
+      await g.cancel();
+      await g.removePointer();
+      await h.settle();
+
+      expect(sel(h).stroke?.id, _s2);
+      expect(flag(h), ShotFlag.none);
+      await press(h, _delete);
+      expect(strokes(h), [_s1, _s3]);
+    });
+
+    testWidgets('焦点在滑块上时，Delete、Esc 照样有用', (tester) async {
+      final h = await open(tester);
+      final slider = find.byType(Slider).first;
+      await tester.ensureVisible(slider);
+      Element? inside() {
+        final at = FocusManager.instance.primaryFocus?.context;
+        return at?.findAncestorWidgetOfExactType<Slider>() == null ? null : at! as Element;
+      }
+
+      for (var i = 0; i < 80 && inside() == null; i++) {
+        await press(h, LogicalKeyboardKey.tab);
+      }
+      expect(inside(), isNotNull);
+      expect(await press(h, _delete), everyElement(isTrue));
+      expect(strokes(h), [_s1, _s3]);
+      h.c.read(strokeSelectionProvider.notifier).select(_brush, _s1);
+      await h.settle();
+      expect(await press(h, _esc), [isTrue, isFalse]);
+      expect(sel(h), const StrokeSelection());
+    });
+
+    testWidgets('全屏里不认', (tester) async {
+      final h = await open(tester);
+      h.c.read(fullscreenPreviewProvider.notifier).set(true);
+      await h.settle();
+      expect(await press(h, _delete), everyElement(isFalse));
+      expect(strokes(h), hasLength(3));
+    });
+  });
+
+  group('收起', () {
+    final ways = <String, Future<void> Function(DevelopHarness h)>{
+      'Esc': (h) => press(h, _esc),
+      '返回键': (h) async {
+        await h.tester.binding.handlePopRoute();
+        await h.settle();
+      },
+    };
+    for (final MapEntry(key: name, value: close) in ways.entries) {
+      testWidgets('$name：选中的一笔和「选择笔画」一起关；不动别的，不问退不退出', (tester) async {
+        for (final (selected, picking) in [(_s2, true), (_s2, false), (null, true)]) {
+          final h = await open(tester, selected: selected, picking: picking);
+          expect(sel(h).local, _a);
+          await close(h);
+          expect(sel(h), const StrokeSelection());
+          expect(h.c.read(selectedLocalIdProvider), _a);
+          expect(strokes(h), hasLength(3));
+          expect(find.text(tr('exitConfirmTitle')), findsNothing);
+          expect(find.byType(LocalMaskOverlay), findsOneWidget);
+          await h.finish();
+        }
+      });
+
+      testWidgets('$name：开着取样，先关取样，再按才是这里的', (tester) async {
+        final h = await open(tester);
+        h.c.read(componentSampleProvider.notifier).toggle(_a, _lum);
+        await h.settle();
+        await close(h);
+        expect(h.c.read(componentSampleProvider), isNull);
+        expect(sel(h).stroke?.id, _s2);
+        await close(h);
+        expect(sel(h), const StrokeSelection());
+      });
+    }
+
+    testWidgets('全屏里 Esc 是退出全屏，选中的还在', (tester) async {
+      final h = await open(tester, picking: true);
+      h.c.read(fullscreenPreviewProvider.notifier).set(true);
+      await h.settle();
+      await press(h, _esc);
+      expect(h.c.read(fullscreenPreviewProvider), isFalse);
+      expect((sel(h).stroke?.id, sel(h).picking), (_s2, _a));
+    });
+  });
+}

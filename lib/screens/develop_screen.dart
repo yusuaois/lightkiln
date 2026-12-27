@@ -535,6 +535,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
       ref.read(colorPickerModeProvider.notifier).set(false);
     } else if (ref.read(componentSampleProvider) != null) {
       ref.read(componentSampleProvider.notifier).close();
+    } else if (ref.read(strokeSelectionProvider).local != null) {
+      ref.read(strokeSelectionProvider.notifier).close();
     } else if (ref.read(compareViewModeProvider) == CompareViewMode.split) {
       ref.read(compareViewModeProvider.notifier).turnOff();
     } else if (ref.read(exportSelectionNotifierProvider).multiSelectMode) {
