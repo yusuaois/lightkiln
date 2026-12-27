@@ -65,13 +65,13 @@ class _CropPanelState extends ConsumerState<CropPanel> {
             children: [
               if (splitActions) ...[
                 chips,
-                _buildActions(),
+                _buildActions(0),
               ] else
                 Row(
                   children: [
                     Expanded(child: chips),
                     if (roomy) _buildDivider(22) else const SizedBox(width: AppSpacing.sm),
-                    _buildActions(),
+                    _buildActions(_chipsHeight),
                   ],
                 ),
               if (splitSlider) ...[
@@ -106,6 +106,8 @@ class _CropPanelState extends ConsumerState<CropPanel> {
   static const _minChips = 120.0;
   static const _minSlider = 110.0;
 
+  double get _chipsHeight => 22 + MediaQuery.textScalerOf(context).scale(8);
+
   Widget _buildDivider(double height) => Container(
     width: 1,
     height: height,
@@ -117,7 +119,7 @@ class _CropPanelState extends ConsumerState<CropPanel> {
     final aspect = ref.watch(cropAspectProvider);
     // 可横向滑动
     return SizedBox(
-      height: 22 + MediaQuery.textScalerOf(context).scale(8),
+      height: _chipsHeight,
       child: ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(
           dragDevices: {
@@ -165,29 +167,43 @@ class _CropPanelState extends ConsumerState<CropPanel> {
     );
   }
 
-  Widget _buildActions() {
+  /// 三个按钮看起来多大还是多大，点得到的地方不矮于 [tapHeight]
+  Widget _buildActions(double tapHeight) {
+    void reset() {
+      ref.read(cropDraftProvider.notifier).update(CropParams.identity);
+      ref.read(cropAspectProvider.notifier).set(CropAspect.free);
+    }
+
+    void cancel() => cancelCrop(ref);
+    void apply() => commitCrop(ref);
+    Widget area(VoidCallback onTap, Widget button) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: tapHeight),
+        child: Center(widthFactor: 1, heightFactor: 1, child: button),
+      ),
+    );
     return Wrap(
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 2,
       children: [
-        _buildActionButton(
-          tr("reset"),
-          () {
-            ref.read(cropDraftProvider.notifier).update(CropParams.identity);
-            ref.read(cropAspectProvider.notifier).set(CropAspect.free);
-          },
-        ),
-        _buildActionButton(tr("cancel"), () => cancelCrop(ref)),
-        FilledButton(
-          onPressed: () => commitCrop(ref),
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(54, 28),
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            visualDensity: VisualDensity.compact,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        area(reset, _buildActionButton(tr("reset"), reset)),
+        area(cancel, _buildActionButton(tr("cancel"), cancel)),
+        area(
+          apply,
+          FilledButton(
+            onPressed: apply,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(54, 28),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(tr("apply"), style: AppTypography.label),
           ),
-          child: Text(tr("apply"), style: AppTypography.label),
         ),
       ],
     );
