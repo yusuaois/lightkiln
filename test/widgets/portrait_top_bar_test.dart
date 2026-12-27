@@ -152,7 +152,9 @@ void main() {
     unmoved();
     await tester.tap(_button(Icons.crop));
     await h.settle();
-    unmoved();
+    expect(now(), before);
+    // 裁剪时下面的面板从 400 收到 160，预览区往下长这么多
+    expect(h.rect, Rect.fromLTRB(preview.left, preview.top, preview.right, preview.bottom + 240));
     h.c.read(cropEditModeProvider.notifier).set(false);
 
     await connect(tester, h, 'NIKON Z 6_2');

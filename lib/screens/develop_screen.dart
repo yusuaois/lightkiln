@@ -67,6 +67,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
 
   // 底部面板动态高度
   double _bottomPanelHeight = 400;
+  // 裁剪时面板的高：进裁剪时最矮，拉过才有数；退出裁剪就丢掉，上面那个不动
+  double? _cropPanelHeight;
   static const _bottomPanelMinHeight = 250.0; // 再矮就放不下缩略图条
   static const _bottomPanelMaxHeight = 520.0;
   static const _bottomPanelLowest = 160.0; // 手柄、信息栏和标签加起来
@@ -533,6 +535,9 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
         _snack(tr('cameraError', args: [next.lastError!]));
       }
     });
+    ref.listen(cropEditModeProvider, (_, cropping) {
+      if (!cropping) _cropPanelHeight = null;
+    });
     ref.listen(imageNotifierProvider, (prev, next) {
       final prevPath = prev?.value?.path;
       final nextPath = next.value?.path;
@@ -701,7 +706,11 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     final stripHeight = _bottomPanelMinHeight + tabGrowth;
     final lowest = (windowHeight * 0.4).clamp(_bottomPanelLowest + tabGrowth, stripHeight);
     final highest = math.max(lowest, math.min(_bottomPanelMaxHeight, windowHeight * 0.6));
-    double panelHeight() => _bottomPanelHeight.clamp(lowest, highest);
+    // 裁剪时面板收到只剩手柄、信息栏和标签行，地方让给照片；还能往上拉
+    final cropLowest = _bottomPanelLowest + tabGrowth;
+    double panelHeight() => d.cropEditMode
+        ? (_cropPanelHeight ?? cropLowest).clamp(cropLowest, highest)
+        : _bottomPanelHeight.clamp(lowest, highest);
     // 缩略图条：裁剪时不用；收起了、面板太矮、曲线浮层占着面板时没有地方放
     final usesStrip = hasImage && d.shotCount > 0 && !d.cropEditMode;
     final showsStrip =
@@ -801,7 +810,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                     );
                     if (microBar != null) return microBar;
                     return AnimatedContainer(
-                      duration: const Duration(milliseconds: 120),
+                      // 进裁剪时一步到位：裁剪面板摆在预览区里，预览区慢慢长高的那几帧它放不下
+                      duration: d.cropEditMode ? Duration.zero : const Duration(milliseconds: 120),
                       curve: Curves.easeOut,
                       height: panelHeight(),
                       child: LayoutBuilder(
@@ -821,7 +831,8 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
                                   if (_panelDragAccum.abs() < _panelDragThreshold) {
                                     return;
                                   }
-                                  setState(() => _bottomPanelHeight = panelHeight() - _panelDragAccum);
+                                  final height = panelHeight() - _panelDragAccum;
+                                  setState(() => d.cropEditMode ? _cropPanelHeight = height : _bottomPanelHeight = height);
                                   _panelDragAccum = 0;
                                 },
                                 onVerticalDragEnd: (_) => _panelDragAccum = 0,

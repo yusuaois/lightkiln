@@ -180,7 +180,6 @@ class _Bench {
     Future<void> Function()? act,
     List<Size> sizes = _sizes,
     bool keyboard = false,
-    Set<(Size, double)> except = const {},
   }) async {
     // 手机、平板用触屏的尺寸，窗口用鼠标的
     for (final (platform, group) in [
@@ -204,7 +203,6 @@ class _Bench {
         var mounted = false;
         for (final size in group) {
           for (final scale in _scales) {
-            if (except.contains((size, scale))) continue;
             for (final raised in [
               0.0,
               if (keyboard && size == _phone) 300.0,
@@ -449,8 +447,7 @@ void main() {
         c.read(exportSelectionNotifierProvider.notifier).toggleMode();
 
         c.read(cropEditModeProvider.notifier).set(true);
-        // 这么矮的窗口配两倍字号，顶栏和裁剪面板就占满了
-        await b.page('裁剪', develop, except: {(_smallWindow, 2.0)});
+        await b.page('裁剪', develop);
         c.read(cropEditModeProvider.notifier).set(false);
 
         final tether = c.read(tetherSessionNotifierProvider.notifier);
