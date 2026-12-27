@@ -91,6 +91,9 @@ stored = P(L) / P(16)
 `L` is linear sRGB, where 1 is the white of the first view. `P` is the sRGB encoding function, and its power curve
 continues above 1, so that everything up to `L = 16` fits.
 
+Where the photo is clipped, all three channels of the file have the same value, and white balance alone would turn that
+area magenta. [wide_image.cpp](../native/raw_bridge/src/wide_image.cpp) makes it white.
+
 `SourceDecoder.wide` marks such a source. The render pipeline has variants of its passes for it
 ([render-pipeline.md](render-pipeline.md#wide-range-photos)). Because a wide texture has twice the width, large photos
 reach the texture limit of the GPU earlier. The preview then uses a coarser whole picture, with tiles on top.

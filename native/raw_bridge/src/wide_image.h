@@ -20,7 +20,7 @@ namespace e4pix
             int left = 0, top = 0, width = 0, height = 0;
             // flip of LibRaw: 0, 3, 5 or 6
             int flip = 0;
-            // Multiplier per channel, applied first.
+            // Multiplier per channel, applied first. Then clipped channels are filled in.
             float gain[3] = {1, 1, 1};
             // Matrix applied next (camera → linear sRGB, row-major).
             float matrix[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};

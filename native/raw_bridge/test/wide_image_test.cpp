@@ -1,5 +1,5 @@
-// Tests of the wide image: encoding, orientation, cropping, color, and independence from the number
-// of threads.
+// Tests of the wide image: encoding, orientation, cropping, color, clipped areas, and independence
+// from the number of threads.
 #include "check.h"
 #include "wide_image.h"
 
@@ -64,7 +64,15 @@ namespace
     // Numbers that a half float stores exactly.
     float value(int x, int y, int c) { return static_cast<float>((7 * x + 13 * y + 101 * c) % 1024) / 128; }
 
-    bool write(const std::string &path)
+    // Rows of 64 pixels: a clipped area, a red light, only green clipped, nothing clipped, and gray
+    // that rises to clipped.
+    float clipped_value(int x, int y, int c)
+    {
+        constexpr float kColors[4][3] = {{8, 8, 8}, {8, 2, 1}, {6, 8, 6}, {7, 7, 7}};
+        return y < 256 ? kColors[y / 64][c] : 7 + static_cast<float>(std::min(x, 256)) / 256;
+    }
+
+    bool write(const std::string &path, float (*value)(int x, int y, int c))
     {
         Writer writer;
         Meta meta;
@@ -159,6 +167,36 @@ namespace
         layout.offsets.back() = file.size();
         CHECK(develop(file, layout, all, 2, nullptr, image.data()) != Status::ok);
     }
+
+    void test_clipped(const std::string &path)
+    {
+        SECTION("clipped channels");
+        FileBytes file;
+        Layout layout;
+        CHECK(file.open(path.c_str()));
+        CHECK(probe(file, layout) == Status::ok);
+        Look look;
+        look.width = kWidth;
+        look.height = kHeight;
+        look.gain[0] = 2;
+        look.gain[2] = 1.5f;
+        std::vector<uint8_t> image(static_cast<size_t>(kWidth * kHeight * 8));
+        CHECK(develop(file, layout, look, 3, nullptr, image.data()) == Status::ok);
+        const auto is = [&image](int y, float r, float g, float b) {
+            return at(image, kWidth, 5, y, 0) == encode(r) && at(image, kWidth, 5, y, 1) == encode(g) &&
+                   at(image, kWidth, 5, y, 2) == encode(b);
+        };
+        CHECK(is(10, 2, 2, 2));
+        CHECK(is(74, 2, 0.25f, 0.1875f));
+        CHECK(is(138, 1.5f, 1.3125f, 1.125f));
+        CHECK(is(202, 1.75f, 0.875f, 1.3125f));
+        bool rising = true;
+        for (int x = 1; x < kWidth; x++)
+            for (int c = 0; c < 3; c++)
+                rising = rising && at(image, kWidth, x, 266, c) >= at(image, kWidth, x - 1, 266, c);
+        CHECK(rising);
+        CHECK(at(image, kWidth, kWidth - 1, 266, 1) == encode(2));
+    }
 } // namespace
 
 int main()
@@ -166,8 +204,10 @@ int main()
     test_encode();
     const std::string path = temp_path("e4pix_wide_image_test.dng");
     e4pix::File::remove(path.c_str());
-    CHECK(write(path));
+    CHECK(write(path, value));
     test_develop(path);
+    CHECK(write(path, clipped_value));
+    test_clipped(path);
     e4pix::File::remove(path.c_str());
     return check_summary();
 }

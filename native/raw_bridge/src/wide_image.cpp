@@ -60,6 +60,31 @@ namespace
         static const Table t;
         return t;
     }
+
+    // Over this last part below the white level a channel counts more and more as clipped.
+    constexpr float kClipSpan = 0.1f;
+
+    // Fills in the clipped channels of a pixel. file has its values in the file, where clipped
+    // channels are all 1, and rgb the same after white balance, which would show them magenta.
+    //
+    // A clipped channel becomes at least the average of the other two. When all three are clipped,
+    // the pixel becomes white, as bright as its brightest channel.
+    void fill_clipped(const float *file, float *rgb)
+    {
+        float clipped[3];
+        for (int c = 0; c < 3; c++)
+        {
+            const float u = std::min(std::max((file[c] - 1) / kClipSpan + 1, 0.0f), 1.0f);
+            clipped[c] = u * u * (3 - 2 * u);
+        }
+        const float all = std::min(clipped[0], std::min(clipped[1], clipped[2]));
+        const float top = std::max(rgb[0], std::max(rgb[1], rgb[2])), sum = rgb[0] + rgb[1] + rgb[2];
+        for (int c = 0; c < 3; c++)
+        {
+            const float filled = rgb[c] + std::max((sum - rgb[c]) / 2 - rgb[c], 0.0f) * clipped[c];
+            rgb[c] = filled + (top - filled) * all;
+        }
+    }
 } // namespace
 
 namespace e4pix
@@ -91,11 +116,13 @@ namespace e4pix
                 uint8_t *o = first + down * (y - look.top) + along * (x0 - look.left);
                 for (int col = x0; col < x1; col++, in += 3, o += along)
                 {
-                    const float r = in[0] * look.gain[0], g = in[1] * look.gain[1], b = in[2] * look.gain[2];
+                    float cam[3] = {in[0] * look.gain[0], in[1] * look.gain[1], in[2] * look.gain[2]};
+                    if (std::max(in[0], std::max(in[1], in[2])) > 1 - kClipSpan)
+                        fill_clipped(in, cam);
                     for (int c = 0; c < 3; c++)
                     {
                         const float *m = look.matrix + c * 3;
-                        const uint16_t v = curve.of(m[0] * r + m[1] * g + m[2] * b);
+                        const uint16_t v = curve.of(m[0] * cam[0] + m[1] * cam[1] + m[2] * cam[2]);
                         o[c] = static_cast<uint8_t>(v >> 8);
                         o[4 + c] = static_cast<uint8_t>(v);
                     }
