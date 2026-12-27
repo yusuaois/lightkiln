@@ -75,11 +75,11 @@ class RawFormats {
     return (dot < 0 ? name : name.substring(0, dot)).toLowerCase();
   }
 
-  /// Importable formats, for the scrolling line on the start page.
+  /// Importable formats, for the start page. A line breaks only after a dot.
   ///
   /// RAW formats are listed by extension, the others by [nameOf].
   static String get displayList => {
     for (final ext in extensions) ext.substring(1).toUpperCase(),
     for (final ext in standardExtensions) nameOf(ext),
-  }.join(' · ');
+  }.join('\u00A0· ');
 }

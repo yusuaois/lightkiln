@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:e4pix/core/constants/raw_formats.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/preview/preview_area.dart';
 import 'package:flutter/material.dart';
@@ -106,21 +107,17 @@ void main() {
     return (c, at);
   }
 
-  testWidgets('start page: the picture stands still when the supported formats fit on one line, and scrolls when they do not', (tester) async {
+  testWidgets('start page: the supported formats take more lines on a narrow screen, and nothing moves', (tester) async {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    double height() => tester.getSize(find.text(RawFormats.displayList)).height;
     tester.view.physicalSize = const Size(1400, 900);
     await preview(tester);
+    final line = height();
     expect(tester.binding.hasScheduledFrame, isFalse);
     tester.view.physicalSize = const Size(420, 900);
     await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 1));
-    final line = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable));
-    expect(tester.state<ScrollableState>(line).position.pixels, closeTo(30, 1));
-    tester.view.physicalSize = const Size(1400, 900);
-    await tester.pump();
-    await tester.pump();
+    expect(height(), greaterThan(line));
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 

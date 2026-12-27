@@ -99,7 +99,11 @@ class PreviewArea extends ConsumerWidget {
           const SizedBox(height: 8),
           SizedBox(
             width: MediaQuery.of(context).size.width * 0.8,
-            child: _FormatMarquee(text: RawFormats.displayList),
+            child: Text(
+              RawFormats.displayList,
+              textAlign: TextAlign.center,
+              style: AppTypography.caption.copyWith(color: AppColors.text3, height: 1.5),
+            ),
           ),
         ],
       ),
@@ -609,99 +613,6 @@ class _DelayedProgress extends StatelessWidget {
       child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
     ),
   );
-}
-
-class _FormatMarquee extends StatefulWidget {
-  final String text;
-  const _FormatMarquee({required this.text});
-
-  @override
-  State<_FormatMarquee> createState() => _FormatMarqueeState();
-}
-
-class _FormatMarqueeState extends State<_FormatMarquee>
-    with SingleTickerProviderStateMixin {
-  final _scroll = ScrollController();
-  late final Ticker _ticker;
-  double _offset = 0;
-  Duration? _last;
-
-  static const _speed = 30.0;
-  static const _gap = ' · ';
-
-  static final _style = AppTypography.caption.copyWith(color: AppColors.text3);
-
-  @override
-  void initState() {
-    super.initState();
-    _ticker = createTicker(_onTick);
-  }
-
-  void _onTick(Duration elapsed) {
-    if (!_scroll.hasClients) return;
-    final max = _scroll.position.maxScrollExtent;
-    if (max <= 0) {
-      _last = null;
-      return;
-    }
-    final dt = _last == null ? 0.0 : (elapsed - _last!).inMicroseconds / 1e6;
-    _last = elapsed;
-    _offset += _speed * dt;
-    if (_offset > max) _offset -= max;
-    _scroll.jumpTo(_offset);
-  }
-
-  double _measure(String s, TextScaler scaler) {
-    final tp = TextPainter(
-      text: TextSpan(text: s, style: _style),
-      maxLines: 1,
-      textDirection: ui.TextDirection.ltr,
-      textScaler: scaler,
-    )..layout();
-    return tp.width;
-  }
-
-  @override
-  void dispose() {
-    _ticker.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(context);
-    return SizedBox(
-      height: 7 + scaler.scale(11),
-      child: LayoutBuilder(
-        builder: (ctx, constraints) {
-          final avail = constraints.maxWidth;
-          final textW = _measure(widget.text, scaler);
-          final overflow = textW > avail;
-
-          // Do not scroll when it fits, or the start page would repaint all the time.
-          if (overflow != _ticker.isActive) {
-            _last = null;
-            if (overflow) {
-              _ticker.start();
-            } else {
-              _ticker.stop();
-            }
-          }
-          if (!overflow) {
-            return Center(child: Text(widget.text, style: _style, maxLines: 1));
-          }
-          final doubled = '${widget.text}$_gap${widget.text}$_gap';
-          return ListView(
-            controller: _scroll,
-            scrollDirection: Axis.horizontal,
-            physics: const NeverScrollableScrollPhysics(),
-            children: [Text(doubled, style: _style, maxLines: 1)],
-          );
-        },
-      ),
-    );
-  }
 }
 
 class _CenterMessage extends StatelessWidget {

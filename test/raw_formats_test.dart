@@ -29,7 +29,7 @@ void main() {
   });
 
   test('list on the start page', () {
-    final names = RawFormats.displayList.split(' · ');
+    final names = RawFormats.displayList.split('\u00A0· ');
     expect(names.toSet(), {
       for (final ext in RawFormats.extensions) ext.substring(1).toUpperCase(),
       ...{'JPG', 'PNG', 'WebP', 'BMP', 'TIFF'},
