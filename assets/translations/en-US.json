@@ -168,6 +168,7 @@
   "writingFile": "Writing file…",
   "completed": "Completed",
   "origin": "Original",
+  "edited": "Edited",
   "cropAspectFree": "Free",
   "cropAspectOriginal": "Original",
   "cropAspectSwap": "Click again to switch orientation",

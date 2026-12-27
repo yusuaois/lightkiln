@@ -1,5 +1,5 @@
 // UI text: every key written as a literal in the code is in both translations, and both have the
-// same keys. The UI shows the key itself when it is missing.
+// same keys. The UI shows the key itself when it is missing. System file dialogs have a title.
 
 import 'dart:convert';
 import 'dart:io';
@@ -37,6 +37,17 @@ void main() {
     }
     expect(found, greaterThan(300), reason: 'too few found: the way of writing it has changed');
     expect(missing, isEmpty);
+  });
+
+  test('every system file dialog has a title of its own: the default one is in English', () {
+    final call = RegExp(r'FilePicker\.(pickFiles|getDirectoryPath)\(([^;]*);');
+    final calls = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>())
+        if (p.extension(f.path) == '.dart')
+          for (final m in call.allMatches(f.readAsStringSync())) (p.basename(f.path), m[2]!),
+    ];
+    expect(calls.length, greaterThan(9), reason: 'too few found: the way of writing it has changed');
+    expect([for (final (file, arguments) in calls) if (!arguments.contains('dialogTitle:')) file], isEmpty);
   });
 
   // These two use enum names as keys, which the case above cannot find.

@@ -112,7 +112,7 @@ class WatermarkSection extends ConsumerWidget {
             label: tr('watermarkImportImage'),
             currentFile: cfg.customBackgroundPath,
             onImport: () async {
-              final name = await WatermarkAssetManager.pickAndSaveCustomImage();
+              final name = await WatermarkAssetManager.pickAndSaveCustomImage(tr('watermarkImportImage'));
               if (name != null) {
                 set((cfg) => cfg.copyWith(customBackgroundPath: name));
               }
@@ -293,7 +293,7 @@ class WatermarkSection extends ConsumerWidget {
             label: tr('watermarkImportLogo'),
             currentFile: cfg.customLogoPath,
             onImport: () async {
-              final name = await WatermarkAssetManager.pickAndSaveCustomImage();
+              final name = await WatermarkAssetManager.pickAndSaveCustomImage(tr('watermarkImportLogo'));
               if (name != null) {
                 set((cfg) => cfg.copyWith(customLogoPath: name));
               }

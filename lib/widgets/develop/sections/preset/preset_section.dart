@@ -535,6 +535,7 @@ Future<void> importXmpPreset(BuildContext ctx, WidgetRef ref) async {
   final messenger = ScaffoldMessenger.of(ctx);
   final photo = ref.read(documentProvider).path;
   final result = await FilePicker.pickFiles(
+    dialogTitle: tr('xmpImport'),
     type: FileType.custom,
     allowedExtensions: ['xmp'],
   );

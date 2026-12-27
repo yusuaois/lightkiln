@@ -1,11 +1,13 @@
 // The compare button of the bar above the picture in the horizontal and vertical layouts. A long
 // press shows the original, and however it ends, the state from before the press comes back.
 import 'package:e4pix/state/providers.dart';
+import 'package:e4pix/widgets/develop/histogram_panel.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/develop_harness.dart';
+import '../helpers/translations.dart';
 
 void main() {
   void both(String name, Future<void> Function(WidgetTester tester, DevelopHarness h) body) {
@@ -49,6 +51,16 @@ void main() {
     await press.up();
     await h.settle();
     expect(mode(h), CompareViewMode.split);
+  });
+
+  both('side-by-side comparison: its labels are translated and clear of the histogram', (tester, h) async {
+    loadTranslations('zh-CN');
+    await tester.tap(find.byIcon(Icons.compare));
+    await h.settle();
+    final histogram = tester.getRect(find.byType(LiveHistogramPanel));
+    for (final label in ['原片', '编辑后']) {
+      expect(tester.getRect(find.text(label)).overlaps(histogram), isFalse, reason: label);
+    }
   });
 
   both('gesture canceled by the system: the same', (tester, h) async {

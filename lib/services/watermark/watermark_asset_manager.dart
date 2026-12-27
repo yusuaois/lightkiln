@@ -23,11 +23,12 @@ class WatermarkAssetManager {
 
   static const _allowedExtensions = ['png', 'webp', 'jpg', 'jpeg'];
 
-  /// Opens a file picker and copies the image to the folder. Returns the file name, null on
-  /// failure.
-  static Future<String?> pickAndSaveCustomImage() async {
+  /// Opens a file picker with the title [dialogTitle] and copies the image to the folder. Returns
+  /// the file name, null on failure.
+  static Future<String?> pickAndSaveCustomImage(String dialogTitle) async {
     try {
       final result = await FilePicker.pickFiles(
+        dialogTitle: dialogTitle,
         type: FileType.custom,
         allowedExtensions: _allowedExtensions,
       );

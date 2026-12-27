@@ -1,3 +1,4 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +13,7 @@ class LutLibraryNotifier extends AsyncNotifier<List<LutEntry>> {
   /// Lets the user pick .cube files and imports them. Returns the imported entries and the number
   /// of failures.
   Future<({List<LutEntry> imported, int failed})> importFromFiles() async {
-    final result = await FilePicker.pickFiles(type: FileType.any);
+    final result = await FilePicker.pickFiles(dialogTitle: tr('importCube'), type: FileType.any);
     return importAll([for (final file in result?.files ?? const <PlatformFile>[]) ?file.path]);
   }
 

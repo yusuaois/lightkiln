@@ -28,7 +28,7 @@ Future<void> importPhotos(BuildContext context) async {
   } else {
     final FilePickerResult? picked;
     try {
-      picked = await FilePicker.pickFiles();
+      picked = await FilePicker.pickFiles(dialogTitle: tr('imageChoose'));
     } catch (e) {
       // On Linux the dialog comes from a service that a small desktop may not have.
       if (!Platform.isLinux) rethrow;

@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -199,18 +200,18 @@ class _SplitCompareViewState extends ConsumerState<SplitCompareView> {
               children: [
                 Positioned(
                   left: 8 * labelScale,
-                  top: 8 * labelScale,
+                  bottom: 8 * labelScale,
                   child: _Label(
-                    text: 'Original',
+                    text: tr('origin'),
                     alpha: divider > 0.3 ? 0.7 : 0.2,
                     scale: labelScale,
                   ),
                 ),
                 Positioned(
                   right: 8 * labelScale,
-                  top: 8 * labelScale,
+                  bottom: 8 * labelScale,
                   child: _Label(
-                    text: 'Edited',
+                    text: tr('edited'),
                     alpha: divider < 0.7 ? 0.7 : 0.2,
                     scale: labelScale,
                   ),
