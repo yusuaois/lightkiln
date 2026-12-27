@@ -27,6 +27,7 @@ import '../services/ai/ai_input_renderer.dart';
 import '../services/ai/ai_settings.dart';
 import '../services/lens/lensfun_database.dart';
 import '../services/lens/lensfun_update_service.dart';
+import '../services/app/preferences_file.dart';
 import '../services/app/update_service.dart';
 import '../services/app/user_error.dart';
 import '../state/providers.dart';
@@ -88,7 +89,18 @@ class _DevelopScreenState extends ConsumerState<DevelopScreen> with WidgetsBindi
     super.initState();
     FocusManager.instance.addListener(_keepKeysFocused);
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _silentUpdateCheck());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _settingsRepairNotice();
+      _silentUpdateCheck();
+    });
+  }
+
+  /// 启动时设置文件是坏的：说换上了哪一份
+  void _settingsRepairNotice() {
+    final repair = PreferencesFile.repaired;
+    if (repair == null) return;
+    PreferencesFile.repaired = null;
+    _snack(tr(repair.restored ? 'settingsRestored' : 'settingsReset', args: [repair.damagedPath]), seconds: 10);
   }
 
   /// 文字框放掉焦点（点别处、按 Enter、被卸载）后焦点落在路由的作用域上，那在快捷键这一层的外面，按键到不了这里：

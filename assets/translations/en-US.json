@@ -204,6 +204,8 @@
   "settingsUsingDefaultFolder": "Using saved default folder",
   "settingsRememberAsDefault": "Remember as default (Use automatically next time)",
   "settingsRememberAsDefaultDesc": "Once set as default, tethering will start directly without asking for a folder next time.",
+  "settingsRestored": "The settings file was damaged. Settings restored from the last launch. Damaged file: {}",
+  "settingsReset": "The settings file was damaged. Settings reset to defaults. Enter your API key again. Damaged file: {}",
   "settingsAIConfiguration": "AI Service Configuration",
   "settingsAIConfigurationHint": "Provider · Key · Model · Auto AI",
   "fullscreenPreview": "Fullscreen Preview",

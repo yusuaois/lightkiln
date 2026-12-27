@@ -204,6 +204,8 @@
   "settingsUsingDefaultFolder": "使用已保存的默认文件夹",
   "settingsRememberAsDefault": "记住为默认（下次直接使用）",
   "settingsRememberAsDefaultDesc": "设为默认后，下次直接开始联机，无需再选。",
+  "settingsRestored": "设置文件已损坏，已恢复为上次启动时的设置。损坏的文件：{}",
+  "settingsReset": "设置文件已损坏，已恢复默认设置，请重新填写 API 密钥。损坏的文件：{}",
   "settingsAIConfiguration": "AI 服务配置",
   "settingsAIConfigurationHint": "提供商 · 密钥 · 模型 · 自动 AI",
   "fullscreenPreview": "全屏预览",

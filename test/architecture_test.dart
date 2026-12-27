@@ -174,6 +174,9 @@ const _wallClockAllowed = <String, Map<String, String>>{
     '_quarantine(path, DateTime.now())': 'v1：读不懂的 sidecar 改名保留时，文件名里的时间戳',
     'final now = DateTime.now();': 'v1：写进 sidecar 的 savedAt',
   },
+  'lib/services/app/preferences_file.dart': {
+    'quarantine(path, DateTime.now())': '坏了的设置文件改名保留时，文件名里的时间戳',
+  },
   'lib/screens/debug_log_screen.dart': {
     'final now = DateTime.now();': '显示日志的时间：是今天的只显示时分秒',
     '_timeFilterCutoff = DateTime.now().subtract(':

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:e4pix/services/app/preferences_file.dart';
 import 'package:e4pix/services/debug/debug_log_service.dart';
 import 'package:e4pix/services/hdr/raw_merge_job.dart';
 import 'package:e4pix/services/notifications/notification_manager.dart';
@@ -19,6 +20,8 @@ void main() async {
     DebugLogService.instance.add(message ?? '');
   };
 
+  // 界面语言也存在设置里：先于它
+  await PreferencesFile.repair();
   await EasyLocalization.ensureInitialized();
   await DebugLogService.instance.ensureLoaded();
   await NotificationManager.instance.init();
