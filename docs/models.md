@@ -101,8 +101,9 @@ button. The models of `AIProviderPreset` come first. Models that say they accept
 names that show another purpose, such as `tts`. Most providers list only names, so a model in the list may still not
 accept a photo. Nothing is saved until you pick a model and press **Save**.
 
-Providers switch old models off. When you replace one in the list, add its name to `replacedModels`, so that a saved
-choice moves to the default. Use only models that accept images.
+Providers switch old models off. When you take such a model out of the list, add its name to `replacedModels`, so that a
+saved choice moves to the default. Leave out the name of a model that still works, because the user may have chosen it.
+Use only models that accept images.
 
 The answer is a JSON object with values for the sliders and optional gradients. `AIColorSuggestion` ignores fields that
 aren't numbers and limits the others to the range of the slider. A gradient that lacks a field is left out, and the rest

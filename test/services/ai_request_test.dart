@@ -392,17 +392,21 @@ void main() {
     expect(error, isA<AIException>().having((e) => e.message, 'message', contains('api.anthropic.com. Check')));
   });
 
-  test('a saved model that a provider has switched off gives way to the default, but not at a custom address', () async {
-    SharedPreferences.setMockInitialValues({
-      'ai_model_openai': 'gpt-4o',
-      'ai_model_deepseek': 'deepseek-v4-pro',
-      'ai_model_custom_openai': 'gpt-4o',
-      'ai_model_anthropic': 'claude-next',
-    });
-    expect(await AISettings.getModel('openai'), AIProviderPreset.byId('openai').defaultModelId);
-    expect(await AISettings.getModel('deepseek'), AIProviderPreset.byId('deepseek').defaultModelId);
-    expect(await AISettings.getModel('custom_openai'), 'gpt-4o');
-    expect(await AISettings.getModel('anthropic'), 'claude-next');
+  test('a saved model that a provider has switched off gives way to the default, and any other choice stays', () async {
+    for (final (id, saved, kept) in [
+      ('openai', 'gpt-4o', false),
+      ('deepseek', 'deepseek-v4-pro', false),
+      ('openrouter', 'openai/gpt-4o', false),
+      ('anthropic', 'claude-sonnet-4-6', false),
+      ('anthropic', 'claude-opus-4-7', true),
+      ('anthropic', 'claude-haiku-4-5-20251001', true),
+      ('openrouter', 'google/gemini-2.5-pro', true),
+      ('anthropic', 'claude-next', true),
+      ('custom_openai', 'gpt-4o', true),
+    ]) {
+      SharedPreferences.setMockInitialValues({'ai_model_$id': saved});
+      expect(await AISettings.getModel(id), kept ? saved : AIProviderPreset.byId(id).defaultModelId, reason: saved);
+    }
   });
 
   test('the default model is not saved, so a later version can change it', () async {

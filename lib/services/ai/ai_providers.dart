@@ -23,7 +23,7 @@ class AIProviderPreset {
   final String defaultModelId;
 
   /// Models of earlier versions that are switched off or can't see the photo. A saved one gives
-  /// way to the default.
+  /// way to the default, and it can't be chosen again.
   final Set<String> replacedModels;
 
   /// Where the provider lists its models, and the format of that request. A custom one lists them beside the address of
@@ -66,7 +66,8 @@ class AIProviderPreset {
     protocol: AIProtocol.anthropic,
     defaultEndpoint: 'https://api.anthropic.com/v1/messages',
     defaultModelId: 'claude-sonnet-5-6',
-    replacedModels: {'claude-sonnet-4-6', 'claude-opus-4-7', 'claude-haiku-4-5-20251001'},
+    // Still works, but it was the default in 2.10.1, which saved the default as if it had been chosen.
+    replacedModels: {'claude-sonnet-4-6'},
     modelList: (url: 'https://api.anthropic.com/v1/models?limit=1000', protocol: AIProtocol.anthropic),
     apiKeyHint: 'sk-ant-api03-...',
     apiKeyOriginTrKey: 'getAnthropicKeyFromPlatform',
@@ -77,6 +78,7 @@ class AIProviderPreset {
     preconfiguredModels: [
       AIModelOption('claude-sonnet-5-6', 'Claude Sonnet 5.6'),
       AIModelOption('claude-opus-5-6', 'Claude Opus 5.6'),
+      AIModelOption('claude-fable-5-2', 'Claude Fable 5.2'),
       AIModelOption('claude-haiku-5-5', 'Claude Haiku 5.5'),
     ],
   );
@@ -97,6 +99,7 @@ class AIProviderPreset {
     preconfiguredModels: [
       AIModelOption('gpt-6.2-sol', 'GPT-6.2 Sol'),
       AIModelOption('gpt-6.3-astra', 'GPT-6.3 Astra'),
+      AIModelOption('gpt-6.1-terra', 'GPT-6.1 Terra'),
       AIModelOption('gpt-6-luna', 'GPT-6 Luna'),
     ],
   );
