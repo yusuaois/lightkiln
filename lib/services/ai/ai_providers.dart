@@ -32,9 +32,12 @@ class AIProviderPreset {
   final String? apiKeyHint;
   final String? apiKeyOriginTrKey;
 
-  /// Fields of every request besides the model and the message. The output limit includes the
-  /// thinking of the model.
-  final Map<String, Object> requestOptions;
+  /// Fields of every request besides the model and the message.
+  final Map<String, Object> requiredOptions;
+
+  /// More fields, which replace [requiredOptions] of the same name. The user can choose any model, so a request that is
+  /// rejected is sent again without them. The output limit includes the thinking of the model.
+  final Map<String, Object> preferredOptions;
 
   const AIProviderPreset({
     required this.id,
@@ -49,7 +52,8 @@ class AIProviderPreset {
     this.modelList,
     this.apiKeyHint,
     this.apiKeyOriginTrKey,
-    this.requestOptions = const {'max_tokens': 4096},
+    this.requiredOptions = const {},
+    this.preferredOptions = const {},
   });
 
   String get displayName => requiresEndpoint ? tr('aiCustomProvider', args: [name]) : name;
@@ -66,8 +70,8 @@ class AIProviderPreset {
     modelList: (url: 'https://api.anthropic.com/v1/models?limit=1000', protocol: AIProtocol.anthropic),
     apiKeyHint: 'sk-ant-api03-...',
     apiKeyOriginTrKey: 'getAnthropicKeyFromPlatform',
-    requestOptions: {
-      'max_tokens': 16000,
+    requiredOptions: {'max_tokens': 16000},
+    preferredOptions: {
       'output_config': {'effort': 'low'},
     },
     preconfiguredModels: [
@@ -88,7 +92,8 @@ class AIProviderPreset {
     apiKeyHint: 'sk-proj-... / sk-...',
     apiKeyOriginTrKey: 'getOpenaiKeyFromPlatform',
     // Models that think reject max_tokens.
-    requestOptions: {'max_completion_tokens': 16000, 'reasoning_effort': 'low'},
+    requiredOptions: {'max_completion_tokens': 16000},
+    preferredOptions: {'reasoning_effort': 'low'},
     preconfiguredModels: [
       AIModelOption('gpt-6.2-sol', 'GPT-6.2 Sol'),
       AIModelOption('gpt-6.3-astra', 'GPT-6.3 Astra'),
@@ -106,8 +111,8 @@ class AIProviderPreset {
     modelList: (url: 'https://api.deepseek.com/models', protocol: AIProtocol.openai),
     apiKeyHint: 'sk-...',
     apiKeyOriginTrKey: 'getDeepseekKeyFromPlatform',
-    requestOptions: {
-      'max_tokens': 4096,
+    requiredOptions: {'max_tokens': 4096},
+    preferredOptions: {
       'thinking': {'type': 'disabled'},
     },
     // DeepSeek V4 Pro takes no images.
@@ -127,8 +132,8 @@ class AIProviderPreset {
     ),
     apiKeyHint: 'sk-or-v1-...',
     apiKeyOriginTrKey: 'getOpenRouterKeyFromPlatform',
-    requestOptions: {
-      'max_tokens': 16000,
+    requiredOptions: {'max_tokens': 16000},
+    preferredOptions: {
       'reasoning': {'effort': 'low'},
     },
     // Each name stands for the newest model of its family.
@@ -147,6 +152,8 @@ class AIProviderPreset {
     defaultModelId: '',
     apiKeyHint: 'sk-...',
     apiKeyOriginTrKey: 'aiCustomGetKeyFrom',
+    // Models that think need this much. Without the field, the server decides.
+    preferredOptions: {'max_tokens': 16000},
   );
 
   static const _customAnthropic = AIProviderPreset(
@@ -157,6 +164,9 @@ class AIProviderPreset {
     defaultModelId: '',
     apiKeyHint: 'sk-...',
     apiKeyOriginTrKey: 'aiCustomGetKeyFrom',
+    requiredOptions: {'max_tokens': 4096},
+    // Models that think need this much.
+    preferredOptions: {'max_tokens': 16000},
   );
 
   // ============================================================

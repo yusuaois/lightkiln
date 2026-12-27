@@ -206,16 +206,27 @@ class AIColorService {
       final base64Image = base64Encode(imageBytes);
       final prompt = _buildPrompt(currentParams, userIntent, languageCode);
 
-      final text = await (preset.protocol == AIProtocol.anthropic ? _callAnthropic : _callOpenAI)(
-        requestAddress(saved, preset.protocol),
-        apiKey,
-        {'model': model, ...preset.requestOptions},
-        prompt,
-        base64Image,
-        mediaType,
-        abort,
-        log,
-      );
+      Future<String> ask(String stage, Map<String, Object> options) {
+        log.stage(stage);
+        return (preset.protocol == AIProtocol.anthropic ? _callAnthropic : _callOpenAI)(
+          requestAddress(saved, preset.protocol),
+          apiKey,
+          {'model': model, ...options},
+          prompt,
+          base64Image,
+          mediaType,
+          abort,
+          log,
+        );
+      }
+
+      String text;
+      try {
+        text = await ask('answer', {...preset.requiredOptions, ...preset.preferredOptions});
+      } on AIRequestRejected catch (e) {
+        debugPrint('[AI] asking again without ${preset.preferredOptions.keys.join(', ')}: ${e.cause}');
+        text = await ask('second answer', preset.requiredOptions);
+      }
 
       final suggestion = _parseResponse(text);
       final changes = suggestion.changedFields;
@@ -237,7 +248,6 @@ class AIColorService {
     Future<void>? abort,
     TaskLog log,
   ) async {
-    log.stage('answer');
     final http.Response res;
     try {
       final request = http.AbortableRequest('POST', endpoint, abortTrigger: abort)

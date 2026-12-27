@@ -91,8 +91,9 @@ It doesn't contain the file name, masks, or strokes. The request goes to the end
 address that you enter for a custom one. `requestAddress` ([ai_api.dart](../lib/services/ai/ai_api.dart)) completes a
 base URL such as `https://api.example.com/v1`. `AIProviderPreset`
 ([ai_providers.dart](../lib/services/ai/ai_providers.dart)) lists the providers, their models, and the fields that each
-provider needs in a request. You can also type the name of a model that isn't in the list. `AIProtocol` has the two
-supported request formats.
+provider needs in a request. You can also type the name of a model that isn't in the list. When a model rejects the
+request (HTTP 400 or 422), the app sends it again without `preferredOptions`. `AIProtocol` has the two supported request
+formats.
 
 **Get Model List** in the settings asks the provider for the models that it offers now. `AIModelList`
 ([ai_model_list.dart](../lib/services/ai/ai_model_list.dart)) sends only your API key, and only when you press the

@@ -16,6 +16,11 @@ class AIException implements Exception {
   String toString() => message;
 }
 
+/// The provider found a mistake in the request, such as a field that the model doesn't know.
+class AIRequestRejected extends AIException {
+  AIRequestRejected(super.message, [super.cause]);
+}
+
 /// The address of requests in the format [protocol], from the one that the user typed. That may be the base URL that
 /// providers name, such as `https://api.example.com/v1`. An address with any other path is complete.
 Uri requestAddress(Uri typed, AIProtocol protocol) {
@@ -48,5 +53,9 @@ Map<dynamic, dynamic> readAnswer(http.Response res) {
   };
   // Some servers repeat the whole request in the message.
   final cause = json == null ? 'the answer is no JSON' : msg.substring(0, min(msg.length, 300));
-  throw AIException(tr("aiColorSuggestionApiKeyError", args: [msg]), cause);
+  final message = tr("aiColorSuggestionApiKeyError", args: [msg]);
+  throw switch (res.statusCode) {
+    400 || 422 => AIRequestRejected(message, cause),
+    _ => AIException(message, cause),
+  };
 }

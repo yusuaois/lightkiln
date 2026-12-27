@@ -85,6 +85,70 @@ void main() {
     }
   });
 
+  /// Sends a request to provider [id], which gives the [answers] in turn. Returns the bodies that it got, without the
+  /// message, and the error if there was one.
+  Future<(List<Map<String, dynamic>>, Object?)> sent(String id, List<http.Response> answers) async {
+    SharedPreferences.setMockInitialValues({
+      'ai_provider': id,
+      'ai_key_$id': 'k',
+      'ai_model_$id': 'some-model',
+      'ai_endpoint_$id': 'https://a.com/v1',
+    });
+    final bodies = <Map<String, dynamic>>[];
+    Object? error;
+    await http.runWithClient(
+      () => AIColorService.suggest(
+        imageBytes: Uint8List(3),
+        currentParams: AdjustmentParams.neutral,
+      ).then<void>((_) {}, onError: (Object e) => error = e),
+      () => MockClient((request) async {
+        bodies.add((jsonDecode(request.body) as Map<String, dynamic>)..remove('messages'));
+        return answers[bodies.length - 1];
+      }),
+    );
+    return (bodies, error);
+  }
+
+  http.Response refused(int status, String message) =>
+      http.Response(jsonEncode({'error': {'message': message}}), status);
+
+  test('when a model rejects the request, it is sent again with only the fields that it must have', () async {
+    loadTranslations('en-US');
+    for (final (id, first, second) in [
+      ('anthropic', {'max_tokens': 16000, 'output_config': {'effort': 'low'}}, {'max_tokens': 16000}),
+      ('openai', {'max_completion_tokens': 16000, 'reasoning_effort': 'low'}, {'max_completion_tokens': 16000}),
+      ('deepseek', {'max_tokens': 4096, 'thinking': {'type': 'disabled'}}, {'max_tokens': 4096}),
+      ('openrouter', {'max_tokens': 16000, 'reasoning': {'effort': 'low'}}, {'max_tokens': 16000}),
+      ('custom_openai', {'max_tokens': 16000}, <String, Object>{}),
+      ('custom_anthropic', {'max_tokens': 16000}, {'max_tokens': 4096}),
+    ]) {
+      final ok = AIProviderPreset.byId(id).protocol == AIProtocol.anthropic
+          ? {'content': [{'type': 'text', 'text': answer}]}
+          : {'choices': [{'message': {'content': answer}}]};
+      for (final status in [400, 422]) {
+        final (bodies, error) = await sent(id, [refused(status, 'unknown field'), http.Response(jsonEncode(ok), 200)]);
+        expect(bodies, [
+          {'model': 'some-model', ...first},
+          {'model': 'some-model', ...second},
+        ], reason: id);
+        expect(error, isNull, reason: id);
+      }
+    }
+
+    // The second message tells more about the model than one about a field.
+    final (bodies, error) = await sent('openai', [refused(400, 'unknown field'), refused(400, 'no images')]);
+    expect(bodies, hasLength(2));
+    expect('$error', 'API error: no images');
+  });
+
+  test('a key or model that is not accepted, or a busy provider, gets no second request', () async {
+    for (final status in [401, 403, 404, 429, 500, 529]) {
+      final (bodies, error) = await sent('anthropic', [refused(status, 'no')]);
+      expect(bodies, hasLength(1), reason: '$status');
+      expect(error, isA<AIException>(), reason: '$status');
+    }
+  });
+
   test('a custom address can be the base URL that a provider names, and a complete one stays as it is', () async {
     for (final (id, typed, expected) in [
       ('custom_openai', 'https://a.com', 'https://a.com/v1/chat/completions'),
@@ -283,11 +347,20 @@ void main() {
         '[AI] request failed in answer, HTTP 200, application/json, 85 B, finish_reason: length (answer ): '
             'no adjustments in the 20 characters of the answer',
       ]);
-      expect(await log(() => http.Response(jsonEncode({'error': {'message': 'x' * 5000}}), 400)), [
+      expect(await log(() => http.Response(jsonEncode({'error': {'message': 'x' * 5000}}), 500)), [
         started,
         endsWith(': ${'x' * 300}'),
       ]);
       expect(await log(() => completion(answer), key: ''), ['[AI] no request: openai has no key']);
+    });
+
+    test('says why a request was sent again', () async {
+      final answers = [refused(400, 'Unsupported parameter'), completion(answer)];
+      expect(await log(() => answers.removeAt(0)), [
+        started,
+        '[AI] asking again without reasoning_effort: Unsupported parameter',
+        '[AI] request done (answer , second answer ), exposure',
+      ]);
     });
 
     test('tells a request that was cancelled from a failed one', () async {
