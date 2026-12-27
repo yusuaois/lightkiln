@@ -15,14 +15,15 @@ import '../debug/run_log.dart';
 import 'exit_reasons.dart';
 import 'feedback_report.dart';
 import 'log_redactor.dart';
+import 'system_errors.dart';
 
-/// Log for a problem report: the app, the device and the settings now, then the latest lines and how earlier runs ended.
-/// Without personal data.
+/// Log for a problem report: the app, the device and the settings now, then the latest lines, with how earlier runs ended
+/// and errors that only the system has. Without personal data.
 Future<String> collectFeedbackLog() async {
   final entries = [...await DebugLogService.instance.recent()];
-  for (final exit in await recentExits()) {
-    final next = entries.indexWhere((e) => e.time.isAfter(exit.time));
-    entries.insert(next < 0 ? entries.length : next, exit);
+  for (final entry in [...await recentExits(), ...await systemErrors()]) {
+    final next = entries.indexWhere((e) => e.time.isAfter(entry.time));
+    entries.insert(next < 0 ? entries.length : next, entry);
   }
   final about = (await RunLog.describe()).join('\n');
   final redactor = await LogRedactor.forThisDevice();

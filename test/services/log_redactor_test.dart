@@ -260,10 +260,10 @@ void main() {
           'dart: 3.12.1 (stable) (Tue May 26 01:02:21 2026 -0700) on "android_arm64", 812 MB used, 3105 MB free',
       '[App] app: 3.0.0 (98), os: Ubuntu 24.04.1 LTS (ubuntu:GNOME wayland), gpu: amdgpu 1002:744C, renderer: Skia',
       '[App] settings: ai_max_edge=1568, export_format=tiff, export_jpeg_quality=92, locale=zh_CN, pressure_gamma=1.5',
-      '[Window] the app draws the title bar',
       '[App] the last run did not close: it crashed, was killed, or is still open',
       '[App] in the background, 812 MB used, 3105 MB free',
       '[Window] 1080x2340 at 2.75, portrait, system bars: top 90, bottom 60',
+      '[Window] the app draws the title bar',
       '[Permission] cannot read photos: access to all files was refused',
       '[Import] 120 files: 100 new, 5 listed already, 15 left out by rawPriority',
       '[Import] folder of 345 files (non-ASCII path): 120 photos, 15 left out by rawPriority',
@@ -289,6 +289,26 @@ void main() {
       '[Update] 3.0.1 is available: lightkiln_v3.0.1_Windows_Setup.exe, 45.2 MB, downloaded already',
       '[Update] download done in 12.3 s (connect 140 ms, receive from 1.6 MB 11980 ms, verify 160 ms)',
       '[Update] failed to install 3.0.1, log of the setup program:\n*** Setup exit code: 5',
+      '[Exit] native crash, status 11, in the background, 812 MB used: crash\n'
+          'signal 11 (SIGSEGV), SEGV_MAPERR at 0xb400007000000010\n'
+          'thread DartWorker\n'
+          '#0 liblightkiln_raw.so 0x1b1ac0 lightkiln_raw_decode+24\n'
+          '#1 liblightkiln_raw.so 0x2c4 _ZN6LibRaw23lossless_jpeg_load_rawEv+1024\n'
+          '#2 vulkan.adreno.so 0x7f0',
+      '[Exit] not responding, on the screen: Input dispatching timed out\n'
+          '"main" prio=5 tid=1 Native\n'
+          'native: #00 pc 00000000000a1b2c  libc.so (syscall+28)\n'
+          'at com.lightkiln.lightkiln.MainActivity.onCreate(MainActivity.kt:12)',
+      '[Exit] not responding, on the screen: user request after error: Input dispatching timed out '
+          '(3f2a1b0 com.lightkiln.lightkiln/com.lightkiln.lightkiln.MainActivity is not responding. Waited 5001ms)',
+      '[Exit] user stopped, status 21, in the background: stop com.lightkiln.lightkiln.debug due to from pid 25441',
+      '[Exit] closed by the user: "com.lightkiln.lightkiln"',
+      '[Exit] crash: exception c0000005 in flutter_windows.dll 0.0.0.0 at 0x00000000001b1ac0, lightkiln.exe 3.0.0.98',
+      '[Logcat] E/AndroidRuntime: FATAL EXCEPTION: main\nProcess: com.lightkiln.lightkiln, PID: 4000\n'
+          'java.lang.IllegalStateException: Already closed\n'
+          '\tat com.lightkiln.lightkiln.LightkilnCameraPlugin.stop(LightkilnCameraPlugin.kt:212)',
+      '[Logcat] E/flutter: [ERROR:flutter/impeller/base/validation.cc(53)] Break on ImpellerValidationBreak to inspect: '
+          'Could not create image',
     ]) {
       expect(redact(line), line);
     }

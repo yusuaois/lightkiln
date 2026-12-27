@@ -33,8 +33,11 @@ class LogRedactor {
   /// File name without extension → number, so a photo has the same number in every line.
   final _numbers = <String, int>{};
 
+  /// The id of the app ends like an edit file, so it is hidden from the rules.
+  static const _appId = 'com.lightkiln.lightkiln', _hidden = '\x01';
+
   String apply(String text) {
-    var s = text;
+    var s = text.replaceAll(_appId, _hidden);
     for (final (pattern, placeholder) in _known) {
       s = s.replaceAll(pattern, placeholder);
     }
@@ -50,7 +53,7 @@ class LogRedactor {
     for (final name in _names) {
       s = s.replaceAll(name, '<user>');
     }
-    return s;
+    return s.replaceAll(_hidden, _appId);
   }
 
   /// Replaces a path or file name by `<file 1>.arw`, or by `<path 1>` without a known extension
@@ -172,6 +175,7 @@ class LogRedactor {
     caseSensitive: false,
   );
 
+  /// A file name without quotes.
   static final _bareName = RegExp(
     '''(?<![\\p{L}\\p{N}_./\\\\<>-])[^\\s"'“”‘’「」<>|:*?\\\\/,，：；;()（）=]+\\.$_userExtension''',
     caseSensitive: false,
@@ -186,8 +190,8 @@ class LogRedactor {
       r'\bAIza[\w-]{10,}',
       r'\bBearer\s+[^\s"]+',
       r'''(?<=(?:api[-_ ]?key|token|secret|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',}<]{8,}''',
-      // Long strings that mix letters and digits, and ids in the form 8-4-4-4-12.
-      r'(?<![\w/])(?=[A-Za-z_]*\d)(?=[\d_]*[A-Za-z])\w{24,}',
+      // Long strings that mix letters and digits, except C++ functions, and ids in the form 8-4-4-4-12.
+      r'(?<![\w/])(?!_Z)(?=[A-Za-z_]*\d)(?=[\d_]*[A-Za-z])\w{24,}',
       r'\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b',
     ].join('|'),
     caseSensitive: false,
