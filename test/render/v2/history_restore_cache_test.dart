@@ -21,7 +21,12 @@
 // ⑮ 子执行状态按需建：蒙版处处为 0 的 tile、快照的画面在缓存里的 tile 的请求都不建；要现算时一个快照建一个。
 // ⑯ 先整层渲染、再按 tile 渲染：各个 tile 从整层存下的那一块快照的画面裁，与不经过缓存的渲染逐位相同。
 // ⑰ 只有快照的调色用的 LUT 文件换了内容、重新装载：带缓存的渲染不再用旧的条目。
+//
+// ⑱ 快照里的画笔带颜色门（自动蒙版）：当前文档改调色之后不再建子执行状态、参照色取的那一层只读回一次；带缓存 ≡
+//    冷渲染，tile ≡ 整图，导出 ≡ 预览；开关在快照的图的签名里；那一层降噪的做法在键的签名里；预加载时那一层的渲染也
+//    让路。
 
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -31,6 +36,7 @@ import 'package:e4pix/core/document/document.dart';
 import 'package:e4pix/core/geometry/geometry_chain.dart';
 import 'package:e4pix/core/geometry/vec.dart';
 import 'package:e4pix/core/registry/registry.dart';
+import 'package:e4pix/render/export/exporter.dart';
 import 'package:e4pix/render/graph/shader_registry.dart';
 import 'package:e4pix/render/graph/v2/doc_executor.dart';
 import 'package:e4pix/render/graph/v2/doc_graph.dart';
@@ -813,4 +819,150 @@ void main() {
       expect(probe.debugSnapshotRuns, before + each);
     }, timeout: const Timeout(Duration(minutes: 10)));
   }
+
+  group('⑱ 快照里的画笔带颜色门', () {
+    setUp(() => DocGraphBuilder.debugAutoMask = true);
+    tearDown(() {
+      DocGraphBuilder.debugAutoMask = false;
+      Exporter.debugBlockEdge = null;
+    });
+
+    /// [_doc] 的快照里那一笔带颜色门。[own]：当前文档恢复历史画面的那一笔也带
+    EditDocument gated({bool own = false, bool denoise = false, bool nested = false}) {
+      final d = _doc(denoise: denoise, nested: nested);
+      final s = d.snapshots[_snap]! as HistorySnapshot;
+      return (own ? withAutoMask(d) : d).withSnapshot(
+        _snap,
+        HistorySnapshot(
+          label: s.label,
+          at: s.at,
+          fromRevision: s.fromRevision,
+          develop: s.develop,
+          retouch: s.retouch,
+          locals: withAutoMask(d.copyWith(locals: s.locals)).locals,
+        ),
+      );
+    }
+
+    Future<Uint8List> bytes(ui.Image img) async {
+      final b = (await img.toByteData(format: ui.ImageByteFormat.rawRgba))!.buffer.asUint8List();
+      img.dispose();
+      return b;
+    }
+
+    for (final own in [false, true]) {
+      test('当前文档改调色之后不建子执行状态、不读回${own ? '（当前文档的画笔也带）' : ''}', () async {
+        final d = gated(own: own);
+        final cache = cacheOf();
+        addTearDown(cache.clear);
+        final ex = DocRenderExecutor(shaders, cache: cache);
+        var exposure = 0.3;
+        EditDocument next() => d.copyWith(develop: d.develop.copyWith(exposure: exposure += 0.1));
+        await tiles(ex, next(), layerTiles(d));
+        expect(ex.debugSnapshotRuns, 1);
+        final reads = ex.debugRefLevelReads;
+        // 两份文档的修饰层相同，参照色取的那一层是同一个
+        expect(reads, 1);
+        for (var i = 0; i < 3; i++) {
+          await tiles(ex, next(), layerTiles(d));
+        }
+        expect(ex.debugSnapshotRuns, 1, reason: '快照的画面在缓存里');
+        expect(ex.debugRefLevelReads, reads);
+      }, timeout: const Timeout(Duration(minutes: 10)));
+    }
+
+    test('带缓存 ≡ 冷渲染，tile ≡ 整图，导出 ≡ 预览（快照带降噪；嵌套；当前文档的画笔也带）', () async {
+      for (final (name, d) in [
+        ('快照带降噪', gated(own: true, denoise: true)),
+        ('嵌套', gated(nested: true)),
+      ]) {
+        for (final lod in [0, 1]) {
+          final layer = DocRenderExecutor.outputLayer(d, DocPurpose.viewport, lod);
+          final whole = (await DocRenderExecutor(shaders).render(request(d, lod: lod))).image;
+          final width = whole.width, full = await bytes(whole);
+          final cache = cacheOf();
+          addTearDown(cache.clear);
+          final ex = DocRenderExecutor(shaders, cache: cache);
+          for (final round in ['冷', '再一次']) {
+            final images = <TileId, ui.Image>{};
+            await ex.renderTiles(request(d, lod: lod), layer.tiles, (id, img) => images[id] = img);
+            expect(images.length, layer.tiles.length);
+            for (final e in images.entries) {
+              final rect = layer.rectOf(e.key), b = await bytes(e.value);
+              final want = Uint8List(b.length);
+              for (var y = 0; y < rect.height; y++) {
+                final from = ((rect.top + y) * width + rect.left) * 4;
+                want.setRange(y * rect.width * 4, (y + 1) * rect.width * 4, full, from);
+              }
+              expect(_differing(b, want), 0, reason: '$name L$lod $round：$rect');
+            }
+          }
+          Exporter.debugBlockEdge = 200 >> lod;
+          final out = await Exporter.renderPixels(shaders: shaders, document: d, source: source, debugOutputLod: lod);
+          try {
+            expect(_differing(out.pixels.bytes, full), 0, reason: '$name L$lod：导出');
+          } finally {
+            out.pixels.dispose();
+          }
+        }
+      }
+    }, timeout: const Timeout(Duration(minutes: 20)));
+
+    test('同一份文档，开关切换之后快照的图跟着变', () async {
+      final d = gated();
+      Future<Uint8List> draw(EditDocument d) async => bytes((await DocRenderExecutor(shaders).render(request(d))).image);
+      DocGraphBuilder.debugAutoMask = false;
+      final off = await draw(d);
+      DocGraphBuilder.debugAutoMask = true;
+      final on = await draw(d);
+      expect(_differing(on, off), greaterThan(1000));
+      expect(_differing(on, await draw(gated())), 0, reason: '与新建的同一份文档');
+    }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('全尺寸上（第 0 层）拖动途中与正式的渲染：参照色取的那一层降噪的做法不同，记着的键不混用', () async {
+      const w = 2400, h = 1600;
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(const ui.Color(0xFF808080), ui.BlendMode.src);
+      final big = recorder.endRecording().toImageSync(w, h);
+      addTearDown(big.dispose);
+      final from = CanonicalSource(big, sourceOf(w, h));
+      EditDocument doc() => gated(denoise: true).copyWith(source: sourceOf(w, h));
+      Map<String, int> keysOf(EditDocument d, {required bool transient}) => DocRenderExecutor(shaders).debugKeys(
+        DocRenderRequest(document: d, purpose: DocPurpose.viewport, source: from, outputLod: 0, transient: transient),
+      );
+      final d = doc();
+      for (final transient in [true, false, true]) {
+        expect(keysOf(d, transient: transient), keysOf(doc(), transient: transient), reason: 'transient = $transient');
+      }
+    });
+
+    test('预加载时，渲染参照色取的那一层也在每个检查点让出事件循环', () async {
+      final d = gated();
+      final ids = layerTiles(d);
+      var steps = 0, yields = 0;
+      DocRenderExecutor.debugStepTrace = (_, what, _) {
+        if (what == 'step') steps++;
+      };
+      addTearDown(() => DocRenderExecutor.debugStepTrace = null);
+      final cache = cacheOf();
+      addTearDown(cache.clear);
+      final ex = DocRenderExecutor(shaders, cache: cache);
+      final images = <ui.Image>[];
+      await runZoned(
+        () => ex.renderTiles(request(d, prefetch: true), ids, (_, img) => images.add(img)),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, f) {
+            if (duration == Duration.zero) yields++;
+            return parent.createTimer(zone, duration, f);
+          },
+        ),
+      );
+      for (final img in images) {
+        img.dispose();
+      }
+      expect(ex.debugRefLevelReads, 1);
+      expect(steps, greaterThan(0));
+      expect(yields, greaterThanOrEqualTo(steps));
+    }, timeout: const Timeout(Duration(minutes: 10)));
+  });
 }

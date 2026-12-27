@@ -1905,16 +1905,17 @@ class _RectCheckpoints {
 }
 
 /// 恢复历史画面：一个快照的子文档的图里与哪一次渲染无关的部分——截到局部调整之后的节点、其中局部调整的效果
-/// 节点、要用的 shader、降噪和调色的节点、它里面的恢复历史画面引用的快照
+/// 节点、要用的 shader、降噪和调色的节点、有没有带颜色门的画笔组件、它里面的恢复历史画面引用的快照
 final class _SnapshotGraph {
   final List<DocNode> nodes;
   final List<DocNode> applyNodes;
   final Set<ShaderId> shaders;
   final DocDenoiseNode? denoise;
   final DocDevelopNode? develop;
+  final bool gated;
   final Set<NodeId> snapshotIds;
 
-  _SnapshotGraph._(this.nodes, this.applyNodes, this.shaders, this.denoise, this.develop, this.snapshotIds);
+  _SnapshotGraph._(this.nodes, this.applyNodes, this.shaders, this.denoise, this.develop, this.gated, this.snapshotIds);
 
   factory _SnapshotGraph.of(EditDocument sub) {
     final graph = DocGraphBuilder.build(sub);
@@ -1925,6 +1926,7 @@ final class _SnapshotGraph {
       graph.shadersFor(DocTap.localsApplied),
       nodes.sublist(0, _Run._retouchPrefix(nodes)).whereType<DocDenoiseNode>().firstOrNull,
       nodes.whereType<DocDevelopNode>().firstOrNull,
+      _Run._gatedIn(nodes),
       {
         for (final n in nodes)
           if (n is HistoryApplyNode) n.snapshotId,
@@ -2068,12 +2070,13 @@ final class _DocDerived {
         a.salt != b.salt ||
         a.developDithers != b.developDithers ||
         a.refineGrid != b.refineGrid ||
-        !identical(a.refLevel, b.refLevel) ||
         a.nodes.length != b.nodes.length ||
         a.snapshotKeyers.length != b.snapshotKeyers.length ||
         !_samePlan(a.plan, b.plan)) {
       return false;
     }
+    final ra = a.refLevel, rb = b.refLevel;
+    if (ra == null || rb == null ? !identical(ra, rb) : !_sameKeyer(ra, rb)) return false;
     for (final e in a.snapshotKeyers.entries) {
       final other = b.snapshotKeyers[e.key];
       if (other == null || !_sameKeyer(e.value, other)) return false;
@@ -2467,16 +2470,18 @@ class _Run {
   late final int sourceKey = DocRenderExecutor.sourceKeyFor(source, canonFrame.width, canonFrame.height);
 
   /// 规范层是源图金字塔的第几层（[canonFrame] 正好是某一层的 frame 时），否则 null
-  late final int? _canonLevel = () {
+  late final int? _canonLevel = _levelOf(canonFrame);
+
+  int? _levelOf(RasterFrame frame) {
     for (var m = 0; m <= 16; m++) {
       final f = DocRenderExecutor.levelFrame(doc.source, m);
-      if (f.width == canonFrame.width && f.height == canonFrame.height) {
-        return f.extent == canonFrame.extent ? m : null;
+      if (f.width == frame.width && f.height == frame.height) {
+        return f.extent == frame.extent ? m : null;
       }
-      if (f.width < canonFrame.width && f.height < canonFrame.height) break;
+      if (f.width < frame.width && f.height < frame.height) break;
     }
     return null;
-  }();
+  }
 
   /// 源图的全尺寸在手里：内存里的像素，或者 [CanonicalSource.image] 本来就是全尺寸
   bool get _hasFullSource {
@@ -2499,8 +2504,11 @@ class _Run {
   /// 对这类内容不相等，调参数只能在不同内容之间取舍（6e 的结果）。
   ///
   /// 只由请求决定（是不是拖动途中、哪一层、有没有全尺寸），不看缓存里有什么：带缓存的渲染与冷渲染逐位相同
-  late final int denoiseMode =
-      DocRenderExecutor.debugDenoiseFromFull && !transient && (_canonLevel ?? 0) >= 1 && _hasFullSource ? 1 : 0;
+  late final int denoiseMode = _denoiseModeOn(_canonLevel);
+
+  /// 规范层是源图金字塔的第 [level] 层时降噪的做法
+  int _denoiseModeOn(int? level) =>
+      DocRenderExecutor.debugDenoiseFromFull && !transient && (level ?? 0) >= 1 && _hasFullSource ? 1 : 0;
 
   /// 请求里影响像素、又不在文档里的那几样（[DocRenderRequest] 的说明）在这次渲染里的取值：源图在规范层上的内容
   /// 由什么决定、手里有没有全尺寸、降噪的做法、是不是拖动途中、输出 LOD、调试开关。两次渲染的这一项相同，它们与
@@ -2546,7 +2554,7 @@ class _Run {
         salt: salt,
         developDithers: developDithers,
         refineGrid: edgeRefineGridFor(_canonLevel ?? 0),
-        refLevel: _refKeys,
+        refLevel: _gated ? _refKeyer : null,
         snapshotKeyers: {
           for (final id in _snapshotIds)
             id: DocRenderExecutor.debugSubRunsTrace == null ? _subKeys(id) : _timedForSnapshots(() => _subKeys(id)),
@@ -2557,7 +2565,7 @@ class _Run {
     final t = tap;
     if (t == null || !DocRenderExecutor.debugDocMemo) return build();
     // 文档之外决定这个计算器的东西都在这里：截断点、规范层、输出层、底图（源图身份、降噪的做法）、LUT 的装载
-    // 序号、影响像素的调试开关、节点数（边缘感知开着时图里多出节点）、修饰补丁切块的门槛
+    // 序号、影响像素的调试开关、节点数（边缘感知开着时图里多出节点）、修饰补丁切块的门槛、参照色取的那一层的底图
     return _DocDerived.of(doc).keyer(
       _keyerSig(
         t,
@@ -2567,7 +2575,7 @@ class _Run {
         developDithers: developDithers,
         nodeCount: nodes.length,
         subsKey: _subsKey,
-        refKeys: _refKeys,
+        refSig: _gated ? _refSig(_denoiseNode) : null,
       ),
       build,
     );
@@ -2583,7 +2591,7 @@ class _Run {
     required bool developDithers,
     required int nodeCount,
     required int subsKey,
-    required TileKeyer? refKeys,
+    required int? refSig,
   }) => (
     t,
     canonFrame,
@@ -2600,7 +2608,7 @@ class _Run {
     nodeCount,
     retouchPieceLimits,
     subsKey,
-    refKeys,
+    refSig,
   );
 
   // ── 恢复历史画面：快照的子执行状态 ──
@@ -2616,7 +2624,7 @@ class _Run {
     };
   }();
 
-  /// 文档之外决定各个子执行状态的键的东西（它们的 LUT 装载序号、节点数，连同嵌套的）
+  /// 文档之外决定各个子执行状态的键的东西（它们的 LUT 装载序号、节点数、参照色取的那一层的底图，连同嵌套的）
   late final int _subsKey = DocRenderExecutor.debugSubRunsTrace == null
       ? _subsKeyOf(_snapshotIds)
       : _timedForSnapshots(() => _subsKeyOf(_snapshotIds));
@@ -2635,6 +2643,7 @@ class _Run {
             assets?.lutSerialA ?? 0,
             assets?.lutSerialB ?? 0,
             g.nodes.length,
+            g.gated ? _refSig(g.denoise) : 0,
             _subsKeyOf(g.snapshotIds),
           ];
         }(),
@@ -2713,7 +2722,7 @@ class _Run {
         developDithers: debugDitherLastPass || g.applyNodes.isNotEmpty,
         nodeCount: g.nodes.length,
         subsKey: _subsKeyOf(g.snapshotIds),
-        refKeys: _refKeys,
+        refSig: g.gated ? _refSig(g.denoise) : null,
       ),
     );
     return hit ?? subRun(id).keys;
@@ -5242,12 +5251,22 @@ class _Run {
   // ── 颜色门（自动蒙版；`raster/stroke_gate.dart`）──
 
   /// 这次渲染的图里有没有带颜色门的画笔组件
-  late final bool _gated = nodes.any((n) => n is CoverageRasterNode && n.gate != null);
+  late final bool _gated = _gatedIn(nodes);
+
+  static bool _gatedIn(List<DocNode> nodes) => nodes.any((n) => n is CoverageRasterNode && n.gate != null);
 
   /// 参照色取的那一层的 frame
   late final RasterFrame _refFrame = DocRenderExecutor.levelFrame(
     doc.source,
     autoMaskRefLevel(doc.source.width, doc.source.height),
+  );
+
+  /// 那一层的底图的键（[denoise]：文档的降噪节点）：文档之外决定 [_refKeyer] 的东西（[_keyerSig]）
+  int _refSig(DocDenoiseNode? denoise) => TileKeyer.baseKeyOf(
+    DocRenderExecutor.sourceKeyFor(source, _refFrame.width, _refFrame.height),
+    _refFrame,
+    denoise,
+    denoiseMode: _denoiseModeOn(_levelOf(_refFrame)),
   );
 
   /// 渲染那一层的请求：这份文档修饰层之后的规范层。继承这次请求（是不是拖动途中、取消、让路），
@@ -5260,12 +5279,11 @@ class _Run {
     transient: transient,
     isCancelled: cancelled,
     pause: pause,
-    yielding: yieldAtSteps,
+    yielding: (_outer ?? this).yieldAtSteps,
   );
 
-  /// 那一层的键的计算器；图里没有带颜色门的组件时为 null
-  late final TileKeyer? _refKeys = () {
-    if (!_gated) return null;
+  /// 那一层的键的计算器
+  late final TileKeyer _refKeyer = () {
     final p = ex._plan(_refRequest, doc, source: source, cache: null);
     try {
       return p.run.keys;
@@ -5280,7 +5298,7 @@ class _Run {
   Future<Uint8List> _refLevelBytes() async {
     final kept = _refBytes;
     if (kept != null) return kept;
-    final key = _refKeys!.canonKey(null);
+    final key = keys.refLevel!.canonKey(null);
     final hit = cache?.refLevelBytes(key);
     if (hit != null) return _refBytes = hit;
     final r = await ex._render(cache: batched ? null : cache, priority: priority, _refRequest);

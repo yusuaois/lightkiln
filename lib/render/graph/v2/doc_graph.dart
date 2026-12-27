@@ -600,7 +600,7 @@ abstract final class DocGraphBuilder {
   static bool debugEdgeRefine = false;
 
   /// 文档之外决定图的结构的东西：按文档对象记着图的地方把它放进签名
-  static Object get structureSig => debugEdgeRefine;
+  static Object get structureSig => (debugEdgeRefine, debugAutoMask);
 
   /// 画笔组件 [c] 的覆盖率要不要做边缘感知：打开了、有参数而且强度大于 0（强度为 0 时结果逐位等于不做）
   static bool refines(BrushComponent c) => debugEdgeRefine && (c.refine?.edgeStrength ?? 0) > 0;
