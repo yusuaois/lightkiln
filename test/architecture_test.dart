@@ -378,16 +378,26 @@ void main() {
     expect(bad, isEmpty, reason: bad.join('\n'));
   });
 
-  test('pubspec 的 shaders 与 ShaderId.all 一一对应（探针除外）', () {
+  test('pubspec 的 shaders 与 ShaderId.all、ShaderId.wide 一一对应（探针除外）', () {
     expect(
       _pubspecShaders().difference(_probeShaders),
-      {for (final id in ShaderId.all) id.asset},
+      {for (final id in ShaderId.all) id.asset, for (final id in ShaderId.wide) id.wideAsset},
     );
+  });
+
+  test('宽版的 shader 就是普通版加 #define WIDE', () {
+    for (final id in ShaderId.wide.where((id) => id.wideAsset != id.asset)) {
+      expect(
+        _codeLines(File(id.wideAsset).readAsStringSync()).map((line) => line.trim()).where((line) => line.isNotEmpty),
+        ['#define WIDE', '#include "${id.asset.split('/').last}"'],
+        reason: id.wideAsset,
+      );
+    }
   });
 
   test('每个 shader 声明的 float uniform 个数与 .frag 一致', () {
     final bad = [
-      for (final id in ShaderId.all)
+      for (final id in {...ShaderId.all, ...ShaderId.wide})
         if (_declaredFloats(id.asset) != id.floatCount)
           '${id.asset}：.frag 里 ${_declaredFloats(id.asset)} 个，登记 ${id.floatCount} 个',
     ];
@@ -464,7 +474,7 @@ void main() {
   });
 
   test('shader 按名字绑定：shaderUniformNames 与 .frag 的声明逐一对应', () {
-    expect(shaderUniformNames.keys.toSet(), ShaderId.v2);
+    expect(shaderUniformNames.keys.toSet(), {...ShaderId.v2, ...ShaderId.wide});
     for (final e in shaderUniformNames.entries) {
       expect(e.value.toSet(), _declaredUniformNames(e.key.asset).toSet(), reason: e.key.asset);
       expect(e.value.length, e.value.toSet().length, reason: '${e.key.asset}：名字重复');
@@ -474,7 +484,7 @@ void main() {
   test('sampler 按声明顺序的下标绑定：shaderSamplerNames 与 .frag 的 sampler 声明顺序相同', () {
     // dart:ui 的 getImageSampler(name) 在 Impeller（Vulkan）上给出的下标不是声明顺序，引擎却按声明
     // 顺序绑定（named_uniforms.dart 的说明），所以下标只能来自这张表，lib/ 里不能用 getImageSampler
-    expect(shaderSamplerNames.keys.toSet(), ShaderId.v2);
+    expect(shaderSamplerNames.keys.toSet(), {...ShaderId.v2, ...ShaderId.wide});
     final sampler = RegExp(r'^\s*uniform\s+sampler2D\s+(\w+)\s*;');
     for (final e in shaderSamplerNames.entries) {
       final declared = [
@@ -589,14 +599,14 @@ void main() {
       final src = File(asset).readAsStringSync().replaceAll('\r\n', '\n');
       expect(block(src, asset), ref, reason: asset);
       expect(src, contains(RegExp(r'^uniform vec4\s+uDither;', multiLine: true)), reason: asset);
-      // 写图像的那个出口经过 quantize8 / quantize8Near（公共段之外至少用到一次）
-      final outside = src.replaceFirst(ref, '');
+      // 写图像的那个出口经过 quantize8 / quantize8Near（公共段、宏之外用到一次）
+      final outside = src.replaceFirst(ref, '').replaceAll(RegExp('^#define .*', multiLine: true), '');
       expect(RegExp(r'quantize8(Near)?\(').allMatches(outside).length, 1, reason: asset);
     }
     // 别的 shader 不抖动（覆盖率、蒙版、锐化、修饰工具、16 位拆字节的中间图）
     for (final id in ShaderId.v2) {
       if (assets.contains(id.asset)) continue;
-      expect(File(id.asset).readAsStringSync(), isNot(contains('quantize8(')), reason: id.asset);
+      expect(File(id.asset).readAsStringSync(), isNot(contains('ditherNoise(')), reason: id.asset);
     }
   });
 

@@ -27,6 +27,9 @@
 //     颜色 = 已知像素的平均。
 //     不饱和时权重随层级被平均稀释，长笔画内部的颜色几乎全来自很粗的层（大范围的平均），跨过不同
 //     颜色的区域时发灰（5c 手测 C4）。
+// 宽版（core/wide.frag）的画布不能混：权重只有 0 和 1，推照旧；应用输出 (clamp(M_T + D′), 1)，另一个 pass
+// （core/wide_mix.frag）按 a 混；拉是模式 5：画布 = 本层（uMembrane，尺寸 uAux），权重是 1 的地方是它自己，别处是上一层
+// （uSourceMembrane，尺寸 uSrcLimit.xy）放大 2 倍的双线性。
 //
 // 坐标（阶段 6 子步骤 d）：模式 2 的画布坐标是**规范层的像素坐标**（整层渲染时画布就是整层；按区域渲染
 // 的笔画补丁把画布平移到补丁的左上角，FlutterFragCoord 不变）；模式 0 / 1 / 3 / 4 的画布是修复 frame /
@@ -75,10 +78,19 @@ uniform sampler2D uSourceMembrane;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "../core/wide.frag"
+#define MEMBRANE(tex) TEXEL(tex, fc - 0.5 - uCovFrame.xy, frameSize)
+#else
+const float TOP = 1.0;
+#define TEXEL(tex, t, tsz) texture(tex, ((t) + 0.5) / (tsz)).rgb
+#define MEMBRANE(tex) texture(tex, local).rgb
+#endif
+
 vec3 fetchTexel(vec2 idx) {
     vec2 tsz = max(uInRect.zw, vec2(1.0));
     vec2 t = clamp(idx - uInRect.xy, vec2(0.0), tsz - vec2(1.0));
-    return texture(uInput, (t + 0.5) / tsz).rgb;
+    return TEXEL(uInput, t, tsz);
 }
 
 // 段输入在层的像素位置 p 处的双线性插值（位置先钳到层的纹素中心之间）
@@ -93,7 +105,7 @@ vec3 sampleInput(vec2 p) {
     vec3 t10 = fetchTexel(vec2(i1.x, i0.y));
     vec3 t01 = fetchTexel(vec2(i0.x, i1.y));
     vec3 t11 = fetchTexel(i1);
-    return clamp(mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y), 0.0, 1.0);
+    return clamp(mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y), 0.0, TOP);
 }
 
 float luma(vec3 c) {
@@ -104,10 +116,33 @@ bool sourceValid(vec2 s) {
     return s.x >= uSrcLimit.x && s.y >= uSrcLimit.y && s.x <= uSrcLimit.z && s.y <= uSrcLimit.w;
 }
 
+#ifdef WIDE
+vec3 membraneTexel(vec2 t, vec2 size) {
+    return TEXEL(uSourceMembrane, clamp(t, vec2(0.0), size - vec2(1.0)), size);
+}
+#endif
+
 void main() {
     vec2 fc = floor(FlutterFragCoord().xy) + 0.5;
     float mode = uOffset.w;
 
+#ifdef WIDE
+    if (mode > 4.5) {
+        vec2 size = max(uAux, vec2(1.0));
+        if (texture(uMembrane, fc / size).a > 0.5) {
+            fragColor = vec4(quantize8(TEXEL(uMembrane, fc - 0.5, size), vec2(0.0)), 1.0);
+            return;
+        }
+        vec2 coarse = max(uSrcLimit.xy, vec2(1.0));
+        vec2 u = fc * 0.5 - 0.5;
+        vec2 i = floor(u);
+        vec2 f = u - i;
+        vec3 above = mix(membraneTexel(i, coarse), membraneTexel(i + vec2(1.0, 0.0), coarse), f.x);
+        vec3 below = mix(membraneTexel(i + vec2(0.0, 1.0), coarse), membraneTexel(i + 1.0, coarse), f.x);
+        fragColor = vec4(quantize8(mix(above, below, f.y), vec2(0.0)), 1.0);
+        return;
+    }
+#endif
     if (mode < 0.5 || mode > 3.5) {
         // 边界：fc 是修复 frame 里的像素；模式 4 取源（平移 offset）
         vec2 frameSize = max(uCovFrame.zw, vec2(1.0));
@@ -116,6 +151,9 @@ void main() {
         vec2 at = fc + uCovFrame.xy;
         if (mode > 3.5) at += uOffset.xy;
         vec3 x = sampleInput(at);
+#ifdef WIDE
+        x = quantize8(x, vec2(0.0));
+#endif
         fragColor = vec4(x * w, w);
         return;
     }
@@ -128,7 +166,12 @@ void main() {
         for (int dy = 0; dy < 2; dy++) {
             for (int dx = 0; dx < 2; dx++) {
                 vec2 t = min(base + vec2(float(dx), float(dy)), fine - vec2(0.5));
+#ifdef WIDE
+                float known = texture(uMembrane, t / fine).a;
+                m += vec4(TEXEL(uMembrane, t - 0.5, fine) * known, known);
+#else
                 m += texture(uMembrane, t / fine);
+#endif
             }
         }
         m *= 0.25;
@@ -136,15 +179,23 @@ void main() {
             fragColor = vec4(0.0);
             return;
         }
-        vec3 c = clamp(m.rgb / max(m.a, 1.0 / 255.0), 0.0, 1.0);
+        vec3 c = clamp(m.rgb / max(m.a, 1.0 / 255.0), 0.0, TOP);
         float a2 = min(1.0, 4.0 * m.a);
+#ifdef WIDE
+        c = quantize8(c, vec2(0.0));
+#endif
         fragColor = vec4(c * a2, a2);
         return;
     }
 
     if (mode < 1.5) {
         vec4 m = texture(uMembrane, fc / max(uAux, vec2(1.0)));
+#ifdef WIDE
+        vec2 size = max(uAux, vec2(1.0));
+        vec3 c = quantize8(m.a > 0.5 ? TEXEL(uMembrane, fc - 0.5, size) : vec3(0.5), vec2(0.0));
+#else
         vec3 c = m.a > 0.5 / 255.0 ? clamp(m.rgb / max(m.a, 1.0 / 255.0), 0.0, 1.0) : vec3(0.5);
+#endif
         fragColor = vec4(c, 1.0);
         return;
     }
@@ -160,7 +211,7 @@ void main() {
     vec2 s = fc + uOffset.xy;
     vec3 d = vec3(0.0);
     if (sourceValid(s)) {
-        d = sampleInput(s) - clamp(texture(uSourceMembrane, local).rgb, 0.0, 1.0);
+        d = sampleInput(s) - clamp(MEMBRANE(uSourceMembrane), 0.0, TOP);
         float dl = luma(d);
         vec3 dc = d - vec3(dl);
         float len = length(dc);
@@ -168,7 +219,11 @@ void main() {
         if (len > k) dc *= k / max(len, 1e-6);
         d = vec3(dl) + dc;
     }
-    vec3 mt = clamp(texture(uMembrane, local).rgb, 0.0, 1.0);
-    vec3 healed = clamp(mt + d, 0.0, 1.0);
+    vec3 mt = clamp(MEMBRANE(uMembrane), 0.0, TOP);
+    vec3 healed = clamp(mt + d, 0.0, TOP);
+#ifdef WIDE
+    fragColor = vec4(quantize8(healed, vec2(0.0)), 1.0);
+#else
     fragColor = vec4(healed * a, a);
+#endif
 }

@@ -51,6 +51,12 @@ uniform sampler2D uDeveloped;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "wide.frag"
+#define STORE(v) quantize8(v, vec2(0.0))
+#else
+#define TEXEL(tex, t, tsz) texture(tex, uv).rgb
+#define STORE(v) (v)
 // ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply / history_apply 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/dither.dart ----
 // 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
@@ -80,6 +86,7 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
     return mix(quantize8(v, pixel), ref, keep);
 }
 // ---- 8 位量化的抖动（结束） ----
+#endif
 
 // ---- 颜色的距离：mask_compose.frag、local_apply.frag 与 history_apply.frag 逐字相同（architecture test 核对），
 // Dart 侧是 lib/core/color/color_distance.dart ----
@@ -188,14 +195,14 @@ float foldMask(vec2 p, vec2 uv) {
 void main() {
     vec2 fc = floor(FlutterFragCoord().xy) + 0.5;
     vec2 uv = fc / max(uSize, vec2(1.0));
-    vec3 src = texture(uInput, uv).rgb;
+    vec3 src = TEXEL(uInput, fc - 0.5, max(uSize, vec2(1.0)));
     vec2 p = fc * uOutput.z + uOutput.xy;
     float c = foldMask(p, uv);
     if (c <= 0.0) {
-        fragColor = vec4(src, 1.0);
+        fragColor = vec4(STORE(src), 1.0);
         return;
     }
-    vec3 snap = texture(uSnapshot, uv).rgb;
+    vec3 snap = TEXEL(uSnapshot, fc - 0.5, max(uSize, vec2(1.0)));
     // 量化到 8 位（带抖动；变化不到 1/8 级的通道原样输出输入）。fc − 0.5 = 画布里的像素下标
     fragColor = vec4(quantize8Near(mix(src, snap, c), src, fc - 0.5), 1.0);
 }

@@ -36,6 +36,12 @@ uniform sampler2D uImage;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "wide.frag"
+#else
+#define TOP 1.0
+#define LINEAR_TOP 1.0
+#define TEXEL(tex, t, tsz) texture(tex, ((t) + 0.5) / (tsz)).rgb
 // ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply / history_apply 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/dither.dart ----
 // 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
@@ -65,16 +71,17 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
     return mix(quantize8(v, pixel), ref, keep);
 }
 // ---- 8 位量化的抖动（结束） ----
+#endif
 
 vec3 toLinear(vec3 c) {
-    c = clamp(c, 0.0, 1.0);
+    c = clamp(c, 0.0, TOP);
     vec3 lo = c / 12.92;
     vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
     return mix(hi, lo, vec3(lessThanEqual(c, vec3(0.04045))));
 }
 
 vec3 toSrgb(vec3 l) {
-    l = clamp(l, 0.0, 1.0);
+    l = clamp(l, 0.0, LINEAR_TOP);
     vec3 lo = l * 12.92;
     vec3 hi = 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055;
     return mix(hi, lo, vec3(lessThanEqual(l, vec3(0.0031308))));
@@ -93,7 +100,7 @@ void main() {
             vec2 q = base + vec2(float(dx), float(dy));
             if (q.x < uValidRect.x || q.y < uValidRect.y || q.x >= uValidRect.z || q.y >= uValidRect.w) continue;
             vec2 tq = clamp(q - uInRect.xy, vec2(0.0), tsz - vec2(1.0));
-            vec3 c = texture(uImage, (tq + 0.5) / tsz).rgb;
+            vec3 c = TEXEL(uImage, tq, tsz);
             if (n < 0.5) first = c;
             acc += linear ? toLinear(c) : c;
             n += 1.0;

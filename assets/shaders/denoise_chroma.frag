@@ -38,6 +38,15 @@ uniform sampler2D uImage;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "core/wide.frag"
+#else
+#define TEXEL(tex, t, tsz) texture(tex, ((t) + 0.5) / (tsz)).rgb
+#define STORE_CHROMA(c) (c)
+#define LOAD_LUMA(y) (y)
+#define LOAD_CHROMA(c) (c)
+#endif
+
 vec3 rgb2ycbcr(vec3 c) {
     float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
     return vec3(y, (c.b - y) * 0.5389 + 0.5, (c.r - y) * 0.6350 + 0.5);
@@ -67,11 +76,11 @@ vec3 fetchCell(vec2 idx) {
     vec2 i = clamp(idx, uValidRect.xy, max(uValidRect.zw - 1.0, uValidRect.xy));
     vec2 csz = max(uInRect.zw, vec2(1.0));
     vec2 c = clamp(i - uInRect.xy, vec2(0.0), csz - vec2(1.0));
-    if (uDirect > 0.5) return rgb2ycbcr(texture(uImage, (c + 0.5) / csz).rgb);
+    if (uDirect > 0.5) return rgb2ycbcr(TEXEL(uImage, c, csz));
     vec2 tsz = vec2(2.0 * csz.x, csz.y);
     vec2 tc = vec2(2.0 * c.x, c.y);
-    vec2 ch = unpackChroma(texture(uImage, (tc + 0.5) / tsz).rgb);
-    float y = unpackLuma(texture(uImage, (tc + vec2(1.5, 0.5)) / tsz).rgb);
+    vec2 ch = LOAD_CHROMA(unpackChroma(texture(uImage, (tc + 0.5) / tsz).rgb));
+    float y = LOAD_LUMA(unpackLuma(texture(uImage, (tc + vec2(1.5, 0.5)) / tsz).rgb));
     return vec3(y, ch);
 }
 
@@ -96,5 +105,5 @@ void main() {
         }
     }
     vec2 outC = sumW > 0.0 ? acc / sumW : c0.yz;
-    fragColor = vec4(packChroma(outC), 1.0);
+    fragColor = vec4(packChroma(STORE_CHROMA(outC)), 1.0);
 }

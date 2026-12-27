@@ -130,7 +130,7 @@ final class SourceInfo {
     this.decoder = SourceDecoder.unknown,
   });
 
-  /// 像素是「宽图」：一个像素占左右两个纹素（高 8 位、低 8 位），装得下比白更亮的内容（`core/wide.glsl`）
+  /// 像素是「宽图」：一个像素占左右两个纹素（高 8 位、低 8 位），装得下比白更亮的内容（`core/wide.frag`）
   bool get wide => decoder.name == SourceDecoder._wide;
 
   /// 网格相同（Q8：sidecar 记录的尺寸与解码结果不符时进入「几何不匹配」）

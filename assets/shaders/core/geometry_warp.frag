@@ -99,6 +99,13 @@ uniform sampler2D uInput;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "wide.frag"
+#define TEXEL4(tex, t, tsz) vec4(TEXEL(tex, t, tsz), 1.0)
+#else
+#define TOP 1.0
+#define LINEAR_TOP 1.0
+#define TEXEL4(tex, t, tsz) texture(tex, ((t) + 0.5) / (tsz))
 // ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply / history_apply 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/dither.dart ----
 // 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
@@ -128,6 +135,7 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
     return mix(quantize8(v, pixel), ref, keep);
 }
 // ---- 8 位量化的抖动（结束） ----
+#endif
 
 // 牛顿迭代次数：必须与 Dart 的 kWarpNewtonIterations 相同（architecture test 核对）
 const int NEWTON_ITERATIONS = 8;
@@ -150,7 +158,7 @@ vec4 fetchTexel(vec2 idx, inout float oob) {
     vec2 t = idx - uTexRect.xy;
     if (t.x < 0.0 || t.y < 0.0 || t.x > tsz.x - 1.0 || t.y > tsz.y - 1.0) oob = 1.0;
     t = clamp(t, vec2(0.0), tsz - vec2(1.0));
-    return texture(uInput, (t + 0.5) / tsz);
+    return TEXEL4(uInput, t, tsz);
 }
 
 // 在 C 坐标 c 处对输入层做双线性插值。下标和权重只由层的像素坐标决定（与 uTexRect 无关）
@@ -245,10 +253,10 @@ vec3 sampleImage(vec2 c, float rOut, inout float oob) {
     if (uColor.w > 0.5) {
         float r2 = rOut * rOut;
         float poly = 1.0 + r2 * (uVig.x + r2 * (uVig.y + r2 * uVig.z));
-        vec3 lin = srgbToLinear(clamp(color, 0.0, 1.0)) / max(poly, 0.01);
-        color = linearToSrgb(clamp(lin, 0.0, 1.0));
+        vec3 lin = srgbToLinear(clamp(color, 0.0, TOP)) / max(poly, 0.01);
+        color = linearToSrgb(clamp(lin, 0.0, LINEAR_TOP));
     }
-    return clamp(color, 0.0, 1.0);
+    return clamp(color, 0.0, TOP);
 }
 
 void main() {

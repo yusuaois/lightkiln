@@ -61,6 +61,13 @@ uniform sampler2D uChroma;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "core/wide.frag"
+#define STORE(v) quantize8(v, vec2(0.0))
+#else
+#define TEXEL(tex, t, tsz) texture(tex, ((t) + 0.5) / (tsz)).rgb
+#define STORE(v) (v)
+#define LOAD_CHROMA(c) (c)
 // ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply / history_apply 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/dither.dart ----
 // 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
@@ -90,6 +97,7 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
     return mix(quantize8(v, pixel), ref, keep);
 }
 // ---- 8 位量化的抖动（结束） ----
+#endif
 
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
@@ -121,7 +129,7 @@ vec3 fetchTexel(vec2 idx) {
     vec2 i = clamp(idx, uValidRect.xy, max(uValidRect.zw - 1.0, uValidRect.xy));
     vec2 tsz = max(uInRect.zw, vec2(1.0));
     vec2 t = clamp(i - uInRect.xy, vec2(0.0), tsz - vec2(1.0));
-    return texture(uImage, (t + 0.5) / tsz).rgb;
+    return TEXEL(uImage, t, tsz);
 }
 
 // 低分辨率层里下标为 idx 的色度（下标钳到低分辨率层内）
@@ -129,7 +137,7 @@ vec2 fetchLow(vec2 idx) {
     vec2 i = clamp(idx, vec2(0.0), max(uLowSize - 1.0, vec2(0.0)));
     vec2 tsz = max(uChromaRect.zw, vec2(1.0));
     vec2 t = clamp(i - uChromaRect.xy, vec2(0.0), tsz - vec2(1.0));
-    return unpackChroma(texture(uChroma, (t + 0.5) / tsz).rgb);
+    return LOAD_CHROMA(unpackChroma(texture(uChroma, (t + 0.5) / tsz).rgb));
 }
 
 // 低分辨率像素 cell（已钳到层内）那一块中心 2×2（f = 1 时就是它自己）的平均亮度：上采样的亮度引导
@@ -146,7 +154,7 @@ void main() {
     vec3 centerYcc = rgb2ycbcr(centerRgb);
 
     if (uLuma < 0.001 && uColor < 0.001) {
-        fragColor = vec4(centerRgb, 1.0);
+        fragColor = vec4(STORE(centerRgb), 1.0);
         return;
     }
 

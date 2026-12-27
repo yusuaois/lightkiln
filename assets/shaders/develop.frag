@@ -100,6 +100,11 @@ uniform sampler2D uCurve;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "core/wide.frag"
+#else
+#define TOP 1.0
+#define LINEAR_TOP 1.0
 // ---- 8 位量化的抖动：denoise / pyramid_down / geometry_warp / develop / local_apply / history_apply 逐字相同（architecture test 核对），
 // Dart 侧是 lib/render/dither.dart ----
 // 图像写进 8 位的渲染目标之前在这里量化：q = floor(v·255 + 0.5 + d) / 255。d 是 ±(0.5 − 1/64) 级里均匀分布的抖动
@@ -129,6 +134,7 @@ vec3 quantize8Near(vec3 v, vec3 ref, vec2 pixel) {
     return mix(quantize8(v, pixel), ref, keep);
 }
 // ---- 8 位量化的抖动（结束） ----
+#endif
 
 // ============================================================================
 // 色彩空间
@@ -140,7 +146,7 @@ vec3 srgbToLinear(vec3 c) {
     return mix(hi, lo, vec3(cutoff));
 }
 vec3 linearToSrgb(vec3 c) {
-    c = clamp(c, 0.0, 1.0);
+    c = clamp(c, 0.0, LINEAR_TOP);
     bvec3 cutoff = lessThanEqual(c, vec3(0.0031308));
     vec3 lo = c * 12.92;
     vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
@@ -272,7 +278,11 @@ vec3 applyVibrance(vec3 c, float v) {
 // 表的索引不能是运行时的值（SkSL 只允许常量 / 循环下标），所以用帽子权重把 128 个点各乘一遍：
 // 分段线性插值，结果与 ToneCurve.lookup 相同。
 const int TONE_VEC4 = 32;
+#ifdef WIDE
+const float TONE_VMAX = TOP;
+#else
 const float TONE_VMAX = 1.5;
+#endif
 const float TONE_KNEE = 0.1;
 
 float toneEncode(float y) {
@@ -493,15 +503,19 @@ vec3 applyGrain(vec3 c, vec2 fragCoord) {
 
     // 强度 = amount × 影调强度比 × AMP × 色彩保护
     float amp = uGrainAmount * strRatio * AMP * uGrainColorPreserve;
-    return clamp(c + noise * amp, 0.0, 1.0);
+    return clamp(c + noise * amp, 0.0, TOP);
 }
 
 // ============================================================================
 // Main
 // ============================================================================
 void main() {
+#ifdef WIDE
+    vec3 src = TEXEL(uImage, floor(FlutterFragCoord().xy), max(uSize, vec2(1.0)));
+#else
     vec2 uv = FlutterFragCoord().xy / max(uSize, vec2(1.0));
     vec3 src = texture(uImage, uv).rgb;
+#endif
 
     vec3 c = srgbToLinear(src);
     c = applyWB(c, uTempScale, uTint);
@@ -509,6 +523,11 @@ void main() {
     c = applyTone(c);
 
     vec3 disp = linearToSrgb(c);
+#ifdef WIDE
+    // 曲线、HSL、饱和度、LUT 都定义在 [0, 1] 上：比白亮的先按最亮的通道缩进来，算完再乘回去
+    float over = max(max(max(disp.r, disp.g), disp.b), 1.0);
+    disp /= over;
+#endif
     if (uHasCurve > 0.5) {
         disp = applyCurve(disp);
     }
@@ -525,6 +544,10 @@ void main() {
         vec3 gradedB = sampleLut3DB(disp, uLutSizeB);
         disp = mix(disp, gradedB, uLutIntensityB);
     }
+
+#ifdef WIDE
+    disp *= over;
+#endif
 
     // 颗粒
     vec2 idx = floor(FlutterFragCoord().xy);

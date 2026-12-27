@@ -34,6 +34,14 @@ uniform sampler2D uImage;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "core/wide.frag"
+#else
+#define TEXEL(tex, t, tsz) texture(tex, ((t) + 0.5) / (tsz)).rgb
+#define STORE_LUMA(y) (y)
+#define STORE_CHROMA(c) (c)
+#endif
+
 vec3 rgb2ycbcr(vec3 c) {
     float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
     return vec3(y, (c.b - y) * 0.5389 + 0.5, (c.r - y) * 0.6350 + 0.5);
@@ -69,10 +77,10 @@ void main() {
             vec2 q = base + vec2(float(dx), float(dy));
             if (q.x < uValidRect.x || q.y < uValidRect.y || q.x >= uValidRect.z || q.y >= uValidRect.w) continue;
             vec2 tq = clamp(q - uInRect.xy, vec2(0.0), tsz - vec2(1.0));
-            acc += rgb2ycbcr(texture(uImage, (tq + 0.5) / tsz).rgb);
+            acc += rgb2ycbcr(TEXEL(uImage, tq, tsz));
             n += 1.0;
         }
     }
     vec3 m = acc / max(n, 1.0);
-    fragColor = vec4(isLuma ? packLuma(m.x) : packChroma(m.yz), 1.0);
+    fragColor = vec4(isLuma ? packLuma(STORE_LUMA(m.x)) : packChroma(STORE_CHROMA(m.yz)), 1.0);
 }

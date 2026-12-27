@@ -72,6 +72,7 @@ void applyDocDevelopUniforms({
       shadows: p.shadows,
       whites: p.whites,
       blacks: p.blacks,
+      wide: u.wide,
     ),
   );
 

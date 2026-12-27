@@ -25,6 +25,9 @@ import 'package:flutter/foundation.dart';
 /// 黑色 / 阴影段在暗部；0 附近 u 与 v 成正比，所以第一段插值对 v 仍是线性的，T(Y)/Y 在 Y → 0 处有限），
 /// shader 里在 u 上线性插值（分段线性插值保持单调）。v > [vMax] 时五段都已经是平移或直线，F 是仿射的：
 /// 按 [tailSlope] 直线外推，所以曝光推到多高都单调。
+///
+/// **宽照片**（[wide]，`core/wide.frag`）：白以上还有内容，表伸到 [wideTop]，高光的负方向换成一段一直压缩到
+/// 那里的曲线（[ToneParams.wide]），别的四段相同。
 @immutable
 final class ToneCurve {
   /// 表的点数（shader 的 `uniform vec4 uTone[32]`）
@@ -34,61 +37,62 @@ final class ToneCurve {
   /// 对比度在 v ≥ 1 时是直线：v ≥ 1.5 时每一段的输入都 ≥ 1，F 是仿射的
   static const double vMax = 1.5;
 
+  /// 宽照片的表覆盖到的感知亮度：线性光里白的 16 倍（`core/wide.frag` 的 TOP）
+  static final double wideTop = encodePerceptual(16);
+
   /// 表的横轴 u = ln(1 + v / knee)（shader 的 TONE_KNEE）
   static const double knee = 0.1;
 
-  /// 第 i 个点的 v
-  static double sampleAt(int i) =>
-      knee * (math.exp(i / (samples - 1) * math.log(1 + vMax / knee)) - 1);
+  /// 表覆盖到的感知亮度：[vMax]，宽照片是 [wideTop]
+  final double top;
 
-  /// v 在表里的位置（0 .. samples − 1，小数）
-  static double indexOf(double v) =>
-      math.log(1 + v.clamp(0.0, vMax) / knee) / math.log(1 + vMax / knee) * (samples - 1);
-
-  /// F(vᵢ)，vᵢ = [sampleAt]`(i)`
+  /// F(vᵢ)，vᵢ 是第 i 个点的 v
   final Float32List table;
 
-  /// v > vMax 时的斜率
+  /// v > top 时的斜率
   final double tailSlope;
 
   /// 五个滑块都是 0：shader 里整段跳过（逐位不变）
   final bool isIdentity;
 
-  const ToneCurve._(this.table, this.tailSlope, this.isIdentity);
+  const ToneCurve._(this.top, this.table, this.tailSlope, this.isIdentity);
 
-  /// 滑块值 −100..100
+  /// 滑块值 −100..100。[wide]：给宽照片的 shader 用
   factory ToneCurve.of({
     double contrast = 0,
     double highlights = 0,
     double shadows = 0,
     double whites = 0,
     double blacks = 0,
+    bool wide = false,
   }) {
+    final top = wide ? wideTop : vMax;
     final p = ToneParams(
       contrast: contrast / 100,
       highlights: highlights / 100,
       shadows: shadows / 100,
       whites: whites / 100,
       blacks: blacks / 100,
+      wide: wide,
     );
     final t = Float32List(samples);
     for (var i = 0; i < samples; i++) {
-      t[i] = p.map(i == samples - 1 ? vMax : sampleAt(i));
+      t[i] = p.map(i == samples - 1 ? top : knee * (math.exp(i / (samples - 1) * math.log(1 + top / knee)) - 1));
     }
     final h = 1e-3;
-    final slope = (p.map(vMax + 2 * h) - p.map(vMax + h)) / h;
-    return ToneCurve._(t, slope, p.isIdentity);
+    final slope = (p.map(top + 2 * h) - p.map(top + h)) / h;
+    return ToneCurve._(top, t, slope, p.isIdentity);
   }
 
   static final identity = ToneCurve.of();
 
   /// shader 里的查表（同样的插值）：v ≥ 0
   double lookup(double v) {
-    final x = indexOf(v);
+    final x = math.log(1 + v.clamp(0.0, top) / knee) / math.log(1 + top / knee) * (samples - 1);
     final i = math.min(x.floor(), samples - 2);
     final f = x - i;
     var out = table[i] * (1 - f) + table[i + 1] * f;
-    if (v > vMax) out += (v - vMax) * tailSlope;
+    if (v > top) out += (v - top) * tailSlope;
     return out;
   }
 
@@ -104,12 +108,16 @@ final class ToneCurve {
 @immutable
 final class ToneParams {
   final double contrast, highlights, shadows, whites, blacks;
+
+  /// 宽照片：高光往回拉时，[highlightFrom] 以上全部压缩，−1 时白的 16 倍正好落到白
+  final bool wide;
   const ToneParams({
     this.contrast = 0,
     this.highlights = 0,
     this.shadows = 0,
     this.whites = 0,
     this.blacks = 0,
+    this.wide = false,
   });
 
   bool get isIdentity =>
@@ -119,7 +127,7 @@ final class ToneParams {
   static const _blackWidth = 0.35, _blackLift = 0.11, _blackCrush = 0.14;
   static const _whiteFrom = 0.65, _whiteAmount = 0.17;
   static const _shadowWidth = 0.65, _shadowLift = 0.16, _shadowDeepen = 0.07;
-  static const _highlightFrom = 0.40, _highlightAmount = 0.22;
+  static const highlightFrom = 0.40, wideHighlight = 1.32, _highlightAmount = 0.22;
 
   /// 中灰（线性 0.18）的感知亮度
   static final double pivot = encodePerceptual(0.18);
@@ -128,7 +136,12 @@ final class ToneParams {
     v = _blacks(v);
     v = v + whites * _whiteAmount * _smooth(_whiteFrom, 1, v);
     v = v + shadows * (shadows >= 0 ? _shadowLift : _shadowDeepen) * _bump(v / _shadowWidth);
-    v = v + highlights * _highlightAmount * _smooth(_highlightFrom, 1, v);
+    if (wide && highlights < 0) {
+      final x = math.max(v - highlightFrom, 0.0);
+      v = v - x + x / (1 - highlights * wideHighlight * x);
+    } else {
+      v = v + highlights * _highlightAmount * _smooth(highlightFrom, 1, v);
+    }
     return _contrast(v);
   }
 

@@ -56,6 +56,30 @@ extension type const ShaderId(String asset) {
 
   /// 渲染图里所有节点可能用到的 shader
   static Set<ShaderId> get all => v2;
+
+  /// 宽图收成 8 位、两张宽图按覆盖率混：只有宽照片用
+  static const narrow = ShaderId('assets/shaders/core/wide.frag');
+  static const wideMix = ShaderId('assets/shaders/core/wide_mix.frag');
+
+  /// 渲染宽照片要的（[wideAsset]），第一次用到时才装（[ShaderRegistry.loadWide]）
+  static const wide = {
+    narrow,
+    wideMix,
+    develop,
+    denoise,
+    denoiseChromaDown,
+    denoiseChroma,
+    pyramidDown,
+    scaleLevel,
+    geometryWarp,
+    localApply,
+    historyApply,
+    retouchClone,
+    retouchHeal,
+  };
+
+  /// 宽版：同一份源码，像素按宽图读写（`core/wide.frag`）
+  String get wideAsset => this == narrow || this == wideMix ? asset : asset.replaceFirst('.frag', '_wide.frag');
 }
 
 const _floatCounts = <String, int>{
@@ -68,6 +92,8 @@ const _floatCounts = <String, int>{
   'assets/shaders/core/geometry_warp.frag': 58,
   'assets/shaders/core/pyramid_down.frag': 13,
   'assets/shaders/core/scale_level.frag': 8,
+  'assets/shaders/core/wide.frag': 2,
+  'assets/shaders/core/wide_mix.frag': 3,
   'assets/shaders/core/local_apply.frag': 373,
   'assets/shaders/core/history_apply.frag': 238,
   'assets/shaders/raster/dab_coverage.frag': 1360,
@@ -121,14 +147,17 @@ class ShaderNotReady implements Exception {
 /// 必需的 shader 注册表：取不到的 program 一律抛 [ShaderNotReady]，绝不返回 null
 ///
 /// 某个 shader 加载失败时，只有用到它的渲染失败（执行器开始前检查），其余照常
-@immutable
 class ShaderRegistry {
   final Map<ShaderId, ui.FragmentProgram> _programs;
 
   /// 加载失败的 shader 及原因
   final Map<ShaderId, Object> failures;
 
-  const ShaderRegistry._(this._programs, this.failures);
+  /// 宽版，第一次渲染宽照片时才装（[loadWide]）
+  Future<Map<ShaderId, ui.FragmentProgram>>? _wideLoading;
+  Map<ShaderId, ui.FragmentProgram> _wide = const {};
+
+  ShaderRegistry._(this._programs, this.failures);
 
   /// 测试用：直接用已加载的 program 构建
   ShaderRegistry.of(Map<ShaderId, ui.FragmentProgram> programs)
@@ -139,30 +168,47 @@ class ShaderRegistry {
 
   /// 并行加载 [all]，并各创建一次 [ui.FragmentShader]（CPU 侧编译，不碰 GPU）
   static Future<ShaderRegistry> load(Set<ShaderId> all) async {
-    final programs = <ShaderId, ui.FragmentProgram>{};
     final failures = <ShaderId, Object>{};
+    final programs = await _load(all, (id) => id.asset, failures);
+    return ShaderRegistry._(programs, Map.unmodifiable(failures));
+  }
+
+  static Future<Map<ShaderId, ui.FragmentProgram>> _load(
+    Set<ShaderId> ids,
+    String Function(ShaderId) assetOf,
+    Map<ShaderId, Object> failures,
+  ) async {
+    final programs = <ShaderId, ui.FragmentProgram>{};
     await Future.wait(
-      all.map(
-        (id) => ui.FragmentProgram.fromAsset(id.asset).then(
+      ids.map(
+        (id) => ui.FragmentProgram.fromAsset(assetOf(id)).then(
           (p) {
             _programFloatCount[p] = id.floatCount;
             newShader(p).dispose();
             programs[id] = p;
           },
           onError: (Object e) {
-            debugPrint('[ShaderRegistry] ${id.asset} failed to load: $e');
+            debugPrint('[ShaderRegistry] ${assetOf(id)} failed to load: $e');
             failures[id] = e;
           },
         ),
       ),
     );
-    return ShaderRegistry._(Map.unmodifiable(programs), Map.unmodifiable(failures));
+    return Map.unmodifiable(programs);
+  }
+
+  /// 装好全部宽版；画宽图之前要等它。有一个装不上就抛 [ShaderNotReady]
+  Future<void> loadWide() async {
+    _wide = await (_wideLoading ??= _load(ShaderId.wide, (id) => id.wideAsset, {}));
+    final missing = ShaderId.wide.difference(_wide.keys.toSet());
+    if (missing.isNotEmpty) throw ShaderNotReady([...missing]);
   }
 
   bool has(ShaderId id) => _programs.containsKey(id);
 
-  /// [id] 的新 shader（uniform 已整块写 0）；没有加载时抛 [ShaderNotReady]
-  ui.FragmentShader shader(ShaderId id) => newShader(this[id]);
+  /// [id]（[wide]：它的宽版，要先 [loadWide]）的新 shader（uniform 已整块写 0）；没有加载时抛 [ShaderNotReady]
+  ui.FragmentShader shader(ShaderId id, {bool wide = false}) =>
+      newShader(wide ? _wide[id] ?? (throw ShaderNotReady([id])) : this[id]);
 
   ui.FragmentProgram operator [](ShaderId id) {
     final p = _programs[id];

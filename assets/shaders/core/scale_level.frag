@@ -24,9 +24,16 @@ uniform sampler2D uImage;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "wide.frag"
+#else
+#define TEXEL(tex, t, tsz) texture(tex, ((t) + 0.5) / (tsz)).rgb
+#define quantize8(v, pixel) (floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5) / 255.0)
+#endif
+
 vec3 texel(vec2 q) {
     vec2 tsz = max(uInRect.zw, vec2(1.0));
-    return texture(uImage, (clamp(q - uInRect.xy, vec2(0.0), tsz - 1.0) + 0.5) / tsz).rgb;
+    return TEXEL(uImage, clamp(q - uInRect.xy, vec2(0.0), tsz - 1.0), tsz);
 }
 
 void main() {
@@ -36,5 +43,5 @@ void main() {
     vec2 f = p - q;
     vec3 top = mix(texel(q), texel(q + vec2(1.0, 0.0)), f.x);
     vec3 bottom = mix(texel(q + vec2(0.0, 1.0)), texel(q + vec2(1.0, 1.0)), f.x);
-    fragColor = vec4(floor(clamp(mix(top, bottom, f.y), 0.0, 1.0) * 255.0 + 0.5) / 255.0, 1.0);
+    fragColor = vec4(quantize8(mix(top, bottom, f.y), idx), 1.0);
 }

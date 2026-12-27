@@ -110,4 +110,17 @@ flutter:
     - assets/shaders/retouch/clone.frag
     - assets/shaders/retouch/heal.frag
     - assets/shaders/retouch/history.frag
+    - assets/shaders/core/wide.frag
+    - assets/shaders/core/wide_mix.frag
+    - assets/shaders/denoise_wide.frag
+    - assets/shaders/denoise_chroma_down_wide.frag
+    - assets/shaders/denoise_chroma_wide.frag
+    - assets/shaders/develop_wide.frag
+    - assets/shaders/core/pyramid_down_wide.frag
+    - assets/shaders/core/scale_level_wide.frag
+    - assets/shaders/core/geometry_warp_wide.frag
+    - assets/shaders/core/local_apply_wide.frag
+    - assets/shaders/core/history_apply_wide.frag
+    - assets/shaders/retouch/clone_wide.frag
+    - assets/shaders/retouch/heal_wide.frag
     - assets/shaders/probe/shader_capability_probe.frag

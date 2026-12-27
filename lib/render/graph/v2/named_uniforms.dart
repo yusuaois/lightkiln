@@ -27,18 +27,21 @@ import '../shader_registry.dart';
 /// 在 Skia 和 Impeller 上语义不同，Impeller 上 `high` 让同一次渲染不可重复）
 final class NamedUniforms {
   final ShaderId id;
+
+  /// [id] 的宽版（输入和结果是宽图，`core/wide.frag`）：uniform 与普通版相同
+  final bool wide;
   final ui.FragmentShader shader;
   final Set<String> _set = {};
 
-  NamedUniforms._(this.id, this.shader);
+  NamedUniforms._(this.id, this.wide, this.shader);
 
-  /// 新建 [id] 的 shader 并包一层。用完（最后一次 draw 录进画布之后）必须 [dispose]
-  factory NamedUniforms.of(ShaderRegistry registry, ShaderId id) {
+  /// 新建 [id]（[wide]：它的宽版）的 shader 并包一层。用完（最后一次 draw 录进画布之后）必须 [dispose]
+  factory NamedUniforms.of(ShaderRegistry registry, ShaderId id, {bool wide = false}) {
     assert(() {
       debugLiveCount++;
       return true;
     }());
-    return NamedUniforms._(id, registry.shader(id));
+    return NamedUniforms._(id, wide, registry.shader(id, wide: wide));
   }
 
   /// 还没 [dispose] 的个数（只在 debug 下计数）。一次渲染结束后应当回到渲染前的值
@@ -172,6 +175,8 @@ final Map<ShaderId, List<String>> shaderUniformNames = {
   ShaderId.denoiseChromaDown: const ['uInRect', 'uValidRect', 'uFactor', 'uImage'],
   ShaderId.pyramidDown: const ['uInRect', 'uValidRect', 'uLinear', 'uDither', 'uImage'],
   ShaderId.scaleLevel: const ['uInRect', 'uSizes', 'uImage'],
+  ShaderId.narrow: const ['uSize', 'uImage'],
+  ShaderId.wideMix: const ['uSize', 'uOpacity', 'uUnder', 'uOver', 'uCoverage'],
   ShaderId.denoiseChroma: const ['uInRect', 'uValidRect', 'uKernel', 'uTaps', 'uInv2s2', 'uDirect', 'uImage'],
   ShaderId.sharpen: const [
     'uInRect', 'uBlurRect', 'uValidRect', 'uKernel', 'uTaps', 'uAmount', 'uRadius', 'uMasking', 'uHalo', //
@@ -237,6 +242,8 @@ const Map<ShaderId, List<String>> shaderSamplerNames = {
   ShaderId.denoiseChromaDown: ['uImage'],
   ShaderId.pyramidDown: ['uImage'],
   ShaderId.scaleLevel: ['uImage'],
+  ShaderId.narrow: ['uImage'],
+  ShaderId.wideMix: ['uUnder', 'uOver', 'uCoverage'],
   ShaderId.denoiseChroma: ['uImage'],
   ShaderId.sharpen: ['uImage', 'uBlur'],
   ShaderId.sharpenBlur: ['uImage'],

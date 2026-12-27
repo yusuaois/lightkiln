@@ -18,7 +18,8 @@
 //              这一笔的读取区域（readFootprint）；读到它外面时钳到纹理边上
 //   uValidRect 层的范围（像素）：left, top, right, bottom。取样位置钳到它的纹素中心之间（与整层渲染时
 //              sampler 的钳边相同）
-// 输出      预乘 (rgb·a, a)
+// 输出      预乘 (rgb·a, a)。宽版（core/wide.frag）：不混，画了的地方是 (rgb, 1)，别处全 0，另一个 pass
+//           （core/wide_mix.frag）按 a 混
 //
 // 坐标约定：像素 (i, j) 覆盖 [i, i+1)，中心 (i+0.5, j+0.5)。FlutterFragCoord 在 Impeller 上是插值出来的，
 // 先吸附到 floor(p) + 0.5（§3.5.22）。
@@ -40,10 +41,17 @@ uniform sampler2D uCoverage;
 
 out vec4 fragColor;
 
+#ifdef WIDE
+#include "../core/wide.frag"
+#else
+const float TOP = 1.0;
+#define TEXEL(tex, t, tsz) texture(tex, ((t) + 0.5) / (tsz)).rgb
+#endif
+
 vec3 fetchTexel(vec2 idx) {
     vec2 tsz = max(uInRect.zw, vec2(1.0));
     vec2 t = clamp(idx - uInRect.xy, vec2(0.0), tsz - vec2(1.0));
-    return texture(uInput, (t + 0.5) / tsz).rgb;
+    return TEXEL(uInput, t, tsz);
 }
 
 // 层的像素位置 p 处的双线性插值（位置先钳到层的纹素中心之间）
@@ -72,6 +80,10 @@ void main() {
         fragColor = vec4(0.0);
         return;
     }
-    vec3 src = clamp(sampleLayer(s), 0.0, 1.0);
+    vec3 src = clamp(sampleLayer(s), 0.0, TOP);
+#ifdef WIDE
+    fragColor = vec4(quantize8(src, vec2(0.0)), 1.0);
+#else
     fragColor = vec4(src * a, a);
+#endif
 }

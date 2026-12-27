@@ -152,4 +152,58 @@ void main() {
       expect(ev([0, 0, 0, 0, -100], 0.18).abs(), lessThan(1e-3));
     });
   });
+
+  group('宽照片的曲线（白以上还有内容，表到白的 16 倍）', () {
+    ToneCurve wide(List<double> v) =>
+        ToneCurve.of(contrast: v[0], highlights: v[1], shadows: v[2], whites: v[3], blacks: v[4], wide: true);
+    final top = ToneCurve.wideTop;
+
+    test('滑块的组合在 [0, 16] 和再推高的一段上都单调', () {
+      final ys = [for (var i = 0; i <= 1500; i++) decodePerceptual(top * i / 1500)];
+      final higher = [for (var i = 0; i <= 200; i++) 16 * math.pow(32, i / 200).toDouble()];
+      for (final v in _combos(const [-100, -50, 0, 100])) {
+        final c = wide(v);
+        expect(_worstDrop(c, ys), lessThanOrEqualTo(0), reason: _label(v));
+        expect(_worstDrop(c, higher), lessThanOrEqualTo(0), reason: '${_label(v)}（曝光推高之后）');
+      }
+    });
+
+    test('高光 −100：白的 16 倍正好落到白，暗部不动', () {
+      final c = wide(const [0, -100, 0, 0, 0]);
+      expect(c.lookup(top), closeTo(1, 0.001));
+      expect(c.apply(4), inInclusiveRange(0.6, 0.95));
+      for (final v in [0.05, 0.2, 0.4]) {
+        expect(c.lookup(v), closeTo(v, 0.001), reason: 'v = $v');
+      }
+    });
+
+    test('不往回拉高光时，白以下与普通照片的同一条', () {
+      for (final v in _combos(const [-100, 0, 100])) {
+        if (v[1] < 0) continue;
+        final a = wide(v), b = _curve(v);
+        for (var x = 0.0; x <= 1; x += 0.01) {
+          expect((a.lookup(x) - b.lookup(x)).abs(), lessThanOrEqualTo(0.004), reason: '${_label(v)}：v = $x');
+        }
+      }
+    });
+
+    test('查表与解析的 F 相差 ≤ 0.004（感知亮度，1 级），表外的直线外推是精确的', () {
+      for (final v in _combos(const [-100, 0, 100])) {
+        final c = wide(v);
+        final p = ToneParams(
+          contrast: v[0] / 100,
+          highlights: v[1] / 100,
+          shadows: v[2] / 100,
+          whites: v[3] / 100,
+          blacks: v[4] / 100,
+          wide: true,
+        );
+        for (var i = 0; i <= 1000; i++) {
+          final x = top * i / 1000;
+          expect((c.lookup(x) - p.map(x)).abs(), lessThanOrEqualTo(0.004), reason: '${_label(v)}：v = $x');
+        }
+        if (v[1] >= 0) expect(c.lookup(6), closeTo(p.map(6), 1e-4), reason: _label(v));
+      }
+    });
+  });
 }
