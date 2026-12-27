@@ -31,7 +31,8 @@ final bool _s7 = (_cfg['s7'] as bool?) ?? const bool.fromEnvironment('S7');
 /// 要点名才跑，`"s7ResizeTools": "dodge,local"` 只跑这几支画笔；`long`：一笔画很久，每 200 个点一段的帧时间
 /// （[_longGroup]），要点名才跑；`range`：拖范围组件的滑块（[s7Range]：明亮度范围的上端、颜色范围的「范围」1 个 /
 /// 4 个颜色，1:1 和适应窗口各一遍），要点名才跑；`restroke`：改画过的一笔的大小，和拖「数量」对照（[s7Restroke]，
-/// 1:1 和适应窗口各 `"s7RestrokeReps"` 遍，默认 3），要点名才跑
+/// 1:1 和适应窗口各 `"s7RestrokeReps"` 遍，默认 3），要点名才跑；`gate`：自动蒙版关着、开着各画同样的几笔（[_gateGroup]），
+/// 要点名才跑
 final Set<String> _s7Only = ((_cfg['s7Only'] as String?) ?? '').split(',').where((e) => e.isNotEmpty).toSet();
 bool _s7Has(String k) => _s7Only.isEmpty
     ? !const {'diff', 'pan', 'afterpan', 'fitb', 'fitprep', 'clonepan', 'heal', 'healpan', 'history', 'restore'}
@@ -2003,7 +2004,8 @@ Future<Map<String, Object?>> s7LongStroke(
   int count = 1,
   bool mask = true,
   bool wide = false,
-}) => scenario('s7_long_${tool.name}_${view}_$points${wide ? '_wide' : ''}${mask ? '' : '_nomask'}', () async {
+  String suffix = '',
+}) => scenario('s7_long_${tool.name}_${view}_$points${wide ? '_wide' : ''}${mask ? '' : '_nomask'}$suffix', () async {
   _retouchNeverReady = false;
   final maskBefore = c.read(maskOverlayVisibleProvider);
   c.read(maskOverlayVisibleProvider.notifier).set(mask);
@@ -3630,8 +3632,9 @@ Future<Rect> _restrokeView(BrushComponent brush) async {
   );
 }
 
-/// 蒙版提示开着，停 3 s，再拖 2 s，每帧写一次。[what]：`amount` = 「数量」（对照），`last` / `middle` = [visible] 里最后
-/// 一笔 / 中间一笔的大小（选中着它，100 → 200 → 50 → 100 %，对数匀速，取到 1 %）。松手停在一个拖动中没有过的数，量完撤销。
+/// 蒙版提示开着，停 3 s，再拖 2 s，每帧写一次。[what]：`amount` = 「数量」（对照），`tolerance` = 自动蒙版的容差（组件要
+/// 带着它的参数），`last` / `middle` = [visible] 里最后一笔 / 中间一笔的大小（选中着它，100 → 200 → 50 → 100 %，对数匀速，
+/// 取到 1 %）。松手停在一个拖动中没有过的数，量完撤销。
 /// 每一遍的数差千分之一：不按内容命中上一遍的缓存。`"s7RestrokeSelect": false`：不选中那一笔，画面上没有它的轮廓
 Future<Map<String, Object?>> s7Restroke(
   String zoom,
@@ -3642,7 +3645,7 @@ Future<Map<String, Object?>> s7Restroke(
   required List<int> visible,
 }) => scenario('s7_restroke_${what}_${zoom}_$rep', () async {
   const seconds = 2.0;
-  final fit = zoom == 'fit', amount = what == 'amount';
+  final fit = zoom.startsWith('fit'), tolerance = what == 'tolerance', amount = what == 'amount' || tolerance;
   if (visible.isEmpty) return {'error': 'no visible stroke'};
   if (what == 'middle' && visible.length < 2) return {'skipped': 'only one stroke'};
   final index = what == 'middle' ? visible[(visible.length - 1) ~/ 2] : visible.last;
@@ -3662,12 +3665,21 @@ Future<Map<String, Object?>> s7Restroke(
 
   /// 正在改的那个数
   double valueIn(EditDocument d) {
-    final l = d.localById(local)!;
-    return amount ? l.amount : (l.componentById(brush.id)! as BrushComponent).strokeById(stroke.id)!.radius;
+    final l = d.localById(local)!, comp = l.componentById(brush.id)! as BrushComponent;
+    if (tolerance) return comp.refine!.tolerance;
+    return amount ? l.amount : comp.strokeById(stroke.id)!.radius;
   }
 
   final off = 1 + rep / 1000;
-  void set(double v) => amount
+  void set(double v) => tolerance
+      ? docs.edit(
+          (d) => d.updateLocal(
+            local,
+            (l) => l.updateComponent(brush.id, (c) => (c as BrushComponent).withRefine(_gateRefine(0.4 * v / off))),
+          ),
+          labelKeys: const ['local'],
+        )
+      : amount
       ? docs.edit((d) => d.updateLocal(local, (l) => l.copyWith(amount: v / off)), labelKeys: const ['local'])
       : LocalAdjustmentActions.reading(
           c.read,
@@ -3769,6 +3781,85 @@ Future<void> _restrokeGroup(int reps, Future<void> Function(Future<Map<String, O
         await sleep(800);
       }
     }
+  }
+}
+
+// ── 5d：自动蒙版 ──
+
+EdgeRefine _gateRefine(double tolerance) => EdgeRefine(tolerance: tolerance, edgeStrength: 0.5);
+
+/// 每个画笔组件带上 / 去掉自动蒙版的参数（容差 0.15），等画面换上
+Future<void> _setGate(bool on) async {
+  c.read(documentProvider.notifier).apply((d) {
+    var next = d;
+    for (final l in d.locals) {
+      for (final b in l.components.whereType<BrushComponent>()) {
+        next = next.updateLocal(
+          l.id,
+          (l) => l.updateComponent(b.id, (b) => (b as BrushComponent).withRefine(on ? _gateRefine(0.15) : null)),
+        );
+      }
+    }
+    return next;
+  });
+  final doc = c.read(documentProvider).doc;
+  await _whenShown((d) => identical(d, doc));
+  await sleep(1500);
+}
+
+/// 自动蒙版关着、开着各一遍（`_nogate` / `_gate`），1:1 和适应窗口：选中之后马上落的第一笔（另有带降噪的一遍）、备好的笔、
+/// 连画 10 笔、拖「数量」和（开着时）容差、来回涂 500 和 2000 点。每一行另记这一项里读回过几次参照色取的那一层、取过几个
+/// 点的参照色
+Future<void> _gateGroup(
+  Future<void> Function() recenter,
+  Future<void> Function(Future<Map<String, Object?>> Function() s) run,
+) async {
+  final supported = setAutoMask(true);
+  try {
+    for (final on in [false, if (supported) true]) {
+      await _setGate(on);
+      final tag = on ? '_gate' : '_nogate';
+      Future<void> row(Future<Map<String, Object?>> Function() s) async {
+        // ignore: invalid_use_of_visible_for_testing_member
+        Map<String, int> now() => gateCounters(c.read(viewportRenderProvider.notifier).debugExecutor);
+        final before = now();
+        await run(() async => {...await s(), for (final e in now().entries) e.key: e.value - before[e.key]!});
+        await sleep(1500);
+      }
+
+      for (final zoom in const ['1to1', 'fit']) {
+        Future<void> view() async {
+          if (zoom == '1to1') return recenter();
+          _viewer()!.$1.value = Matrix4.identity();
+          await sleep(1500);
+        }
+
+        await view();
+        await row(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7, suffix: '_$zoom$tag'));
+        final docs = c.read(documentProvider.notifier);
+        docs.edit((d) => d.copyWith(develop: d.develop.copyWith(denoiseLuma: 40, denoiseColor: 40)), labelKeys: const ['denoise']);
+        await sleep(3000);
+        await row(() => s7Stroke(S7Tool.local, seconds: 2, span: 0.7, suffix: '_${zoom}_denoise$tag'));
+        docs.edit((d) => d.copyWith(develop: d.develop.copyWith(denoiseLuma: 0, denoiseColor: 0)), labelKeys: const ['denoise']);
+        await sleep(1500);
+        await row(() => s7ReadyStrokes(suffix: '_ready_$zoom$tag'));
+        await row(() => s7Multi(S7Tool.local, suffix: '_$zoom$tag'));
+        for (final points in const [500, 2000]) {
+          await row(() => s7LongStroke(S7Tool.local, zoom, points: points, suffix: tag));
+        }
+        final target = await _restrokeTarget();
+        if (target == null) continue;
+        final (:local, :brush) = target;
+        if (zoom == '1to1') await _restrokeView(brush);
+        final all = [for (var i = 0; i < brush.strokes.length; i++) i];
+        for (final what in ['amount', if (on) 'tolerance']) {
+          await row(() => s7Restroke('$zoom$tag', what, 0, local: local, brush: brush, visible: all));
+        }
+      }
+    }
+  } finally {
+    await _setGate(false);
+    setAutoMask(false);
   }
 }
 
@@ -4522,6 +4613,10 @@ Future<void> runS7(String label) async {
     tc.value = Matrix4.identity();
     await sleep(1500);
     await _longGroup(label, 'fit', run);
+    await recenter();
+  }
+  if (_s7Only.contains('gate')) {
+    await _gateGroup(recenter, run);
     await recenter();
   }
   if (_s7Only.contains('restroke')) {
