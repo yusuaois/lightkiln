@@ -86,16 +86,35 @@ class LensfunDatabase {
     required double aperture,
     required int width,
     required int height,
-  }) async => autoLensCorrection(
-    await load(),
-    cameraMake: cameraMake,
-    cameraModel: cameraModel,
-    lensNames: lensNames,
-    focalLength: focalLength,
-    aperture: aperture,
-    width: width,
-    height: height,
-  );
+  }) async {
+    final data = await load();
+    final found = autoLensCorrection(
+      data,
+      cameraMake: cameraMake,
+      cameraModel: cameraModel,
+      lensNames: lensNames,
+      focalLength: focalLength,
+      aperture: aperture,
+      width: width,
+      height: height,
+    );
+    final result = switch (found) {
+      LensAutoCorrection(:final lens, :final params) => [
+        'found "$lens"',
+        if (params.distortionEnabled) 'distortion',
+        if (params.enabled) 'lateral CA',
+        if (params.vignettingEnabled) 'vignetting',
+      ].join(', '),
+      null when findLensfunCamera(data, cameraMake, cameraModel) == null => 'the camera is not in the database',
+      null => 'no profile of the lens for this camera',
+    };
+    final names = lensNames.where((name) => name.trim().isNotEmpty).join(' / ');
+    debugPrint(
+      '[LensfunDB] ${names.isEmpty ? 'no lens name' : names} at $focalLength mm, f/$aperture on '
+      '$cameraMake $cameraModel: $result',
+    );
+    return found;
+  }
 
   Future<void>? _released;
 

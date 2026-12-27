@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/damage.dart';
+import '../helpers/log_lines.dart';
 
 Matcher _near(num want) => closeTo(want, 2e-6);
 
@@ -176,9 +177,9 @@ void main() {
 </lensdatabase>
 ''');
 
-    Future<LensAutoCorrection?> auto(LensfunDatabase db, String lens) => db.auto(
+    Future<LensAutoCorrection?> auto(LensfunDatabase db, String lens, {String camera = 'One'}) => db.auto(
       cameraMake: 'Acme',
-      cameraModel: 'One',
+      cameraModel: camera,
       lensNames: [lens],
       focalLength: 50,
       aperture: 4,
@@ -207,6 +208,21 @@ void main() {
       db.invalidate();
       expect((await auto(db, 'Acme 50mm f/1.4'))?.lens, 'Acme 50mm f/1.4');
       expect(reads, 2);
+    });
+
+    test('the log says which lens was found, or what the database lacks', () async {
+      write('a.xml', 'Acme 50mm f/2');
+      final db = LensfunDatabase.forTest(dir.path);
+      final lines = await logLines(() async {
+        await auto(db, 'Acme 50mm f/2');
+        await auto(db, 'Other 50mm f/2');
+        await auto(db, '', camera: 'Two');
+      });
+      expect(lines, [
+        '[LensfunDB] Acme 50mm f/2 at 50.0 mm, f/4.0 on Acme One: found "Acme 50mm f/2", distortion',
+        '[LensfunDB] Other 50mm f/2 at 50.0 mm, f/4.0 on Acme One: no profile of the lens for this camera',
+        '[LensfunDB] no lens name at 50.0 mm, f/4.0 on Acme Two: the camera is not in the database',
+      ]);
     });
 
     test('a damaged file is skipped and the others work; only when all are damaged does it throw', () async {

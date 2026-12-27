@@ -57,6 +57,7 @@
 | 更新 | `[Update]` | 下载、安装，以及安装程序日志的末尾 |
 | 合成 HDR | `[HDR]`、`[RawMerge]` | 照片、对齐、停在哪一步、错误 |
 | 主体、智能选区 | `[Segmentation]`、`[SmartRegion]` | 停在哪一步、为什么没选中 |
+| 镜头校正 | `[LensfunDB]` | 照片的相机和镜头，数据库里有没有 |
 | 预设、LUT | `[Presets]`、`[LutLibrary]`、`[LutTextureCache]` | 哪个文件读不出来、为什么；LUT 是否已安装 |
 | 列表里缺照片 | `[Import]`、`left out`、`[Permission]` | 缺几张、为什么；安卓是否允许读取文件 |
 | 界面局部变灰、按钮没反应 | `[FlutterError]`、`[Uncaught]` | 错误、涉及的控件或文件、代码位置 |

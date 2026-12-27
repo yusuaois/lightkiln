@@ -277,6 +277,10 @@ void main() {
       '[ViewportRender] the picture was finished 5.3 s after the last change, edits: denoiseLuma 40.00',
       '[Histogram] the whole picture is black, edits: exposure -10.00, lutNameA, curves',
       '[LutTextureCache] a LUT that the edits use is not installed',
+      '[LensfunDB] NIKKOR Z 24-70mm f/4 S at 35.0 mm, f/4.0 on NIKON CORPORATION NIKON Z 6_2: '
+          'found "Nikkor Z 24-70mm f/4 S", distortion, lateral CA, vignetting',
+      '[LensfunDB] smc PENTAX-DA 18-135mm F3.5-5.6 ED AL [IF] DC WR / RICOH at 18.0 mm, f/0.0 on PENTAX K-3: '
+          'no profile of the lens for this camera',
       '[ViewportRender] base failed, keeping last frame: '
           'TextureTooLarge: 20000×13000, the maximum texture size of this device is 16384\n'
           'edits: exposure 0.50, 2 local adjustments with 14 strokes\n'
