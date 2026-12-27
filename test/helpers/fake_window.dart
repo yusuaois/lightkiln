@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Stands in for the window code of Windows. With it, the app draws the title bar.
+/// Stands in for the window code of Windows and Linux. With it, the app draws the title bar.
 class FakeWindow {
   FakeWindow(this.tester) {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_channel, _answer);

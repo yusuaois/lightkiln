@@ -6,6 +6,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "window_frame.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -42,15 +43,15 @@ static void my_application_activate(GApplication* application) {
     }
   }
 #endif
+  GtkHeaderBar* header_bar = nullptr;
   if (use_header_bar) {
-    GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
+    header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
     gtk_header_bar_set_title(header_bar, "Lightkiln");
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
-  } else {
-    gtk_window_set_title(window, "Lightkiln");
   }
+  gtk_window_set_title(window, "Lightkiln");
 
   gtk_window_set_default_size(window, 1280, 720);
 
@@ -66,6 +67,9 @@ static void my_application_activate(GApplication* application) {
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+  if (use_header_bar) {
+    window_frame_new(window, GTK_WIDGET(header_bar), view);
+  }
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.

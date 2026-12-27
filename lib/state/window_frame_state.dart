@@ -14,7 +14,8 @@ class WindowFrameState {
     this.maximizeButton = WindowButtonState.idle,
   });
 
-  /// Whether the app draws the title bar, as on Windows. Otherwise the system does.
+  /// Whether the app draws the title bar. Otherwise the system does: on macOS, and on Linux where the window manager
+  /// has title bars.
   final bool isCustom;
 
   final bool isMaximized;
@@ -31,7 +32,7 @@ class WindowFrameState {
 
 final windowFrameProvider = NotifierProvider<WindowFrameNotifier, WindowFrameState>(WindowFrameNotifier.new);
 
-/// The window of the desktop app, for `WindowFrame`. The other end is window_frame.cpp.
+/// The window of the desktop app, for `WindowFrame`. The other end is window_frame.cpp and window_frame.cc.
 class WindowFrameNotifier extends Notifier<WindowFrameState> {
   static const _channel = MethodChannel('lightkiln/window');
 

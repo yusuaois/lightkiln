@@ -1,5 +1,5 @@
-// The title bar that the app draws on Windows: its place on every page, the window buttons, and the areas that drag the
-// window. The window itself is a stand-in (FakeWindow).
+// The title bar that the app draws on Windows and on some Linux desktops: its place on every page, the window buttons,
+// and the areas that drag the window. The window itself is a stand-in (FakeWindow).
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
