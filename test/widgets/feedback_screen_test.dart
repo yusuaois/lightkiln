@@ -10,6 +10,7 @@ import 'package:e4pix/services/feedback/feedback_log.dart';
 import 'package:e4pix/services/feedback/feedback_report.dart';
 import 'package:e4pix/state/providers.dart';
 import 'package:e4pix/widgets/settings/about_tiles.dart';
+import 'package:e4pix/widgets/settings/debug_tiles.dart';
 import 'package:file_picker/file_picker.dart';
 // ignore: implementation_imports
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
@@ -143,10 +144,15 @@ void main() {
           ),
           home: Scaffold(
             body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () =>
-                    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FeedbackScreen())),
-                child: const Text('open the page'),
+              builder: (context) => Column(
+                children: [
+                  const DebugModeTile(),
+                  TextButton(
+                    onPressed: () =>
+                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FeedbackScreen())),
+                    child: const Text('open the page'),
+                  ),
+                ],
               ),
             ),
           ),
@@ -365,6 +371,14 @@ void main() {
     await settle(tester);
     expect(find.text('附带日志'), findsOneWidget);
     expect(find.text('调试模式'), findsNothing);
+  });
+
+  testWidgets('debug log switched on: the settings page shows it after going back', (tester) async {
+    await open(tester);
+    await press(tester, '调试模式');
+    await tester.pageBack();
+    await settle(tester);
+    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
   });
 
   testWidgets('the about section has a row that opens it', (tester) async {

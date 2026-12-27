@@ -19,6 +19,8 @@ class _DebugModeTileState extends State<DebugModeTile> {
 
   @override
   Widget build(BuildContext context) {
+    // The feedback page can switch it on and the log page can clear the log: rebuilds when they close.
+    ModalRoute.isCurrentOf(context);
     return Column(
       children: [
         SwitchListTile(
@@ -48,17 +50,10 @@ class _DebugModeTileState extends State<DebugModeTile> {
               ),
             ),
             trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-            onTap: () async {
-              await Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const DebugLogScreen()),
-              );
-              if (mounted) {
-                setState(() {
-                  /* rebuild */
-                });
-              }
-            },
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(builder: (_) => const DebugLogScreen()),
+            ),
           ),
       ],
     );
