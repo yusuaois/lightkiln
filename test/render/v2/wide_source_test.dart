@@ -451,6 +451,17 @@ void main() {
       return onWide(docs[name]!.copyWith(geometry: docs['lens']!.geometry));
     }
 
+    /// 从照片的另一头仿制过来
+    EditDocument far(EditDocument d) => d.appendRetouchStroke(
+      RetouchStroke(
+        stroke: strokeOf('s_far', const [Vec2(90, 150), Vec2(120, 170)], radius: 20),
+        toolId: 'clone',
+        toolVersion: 1,
+        data: const OffsetToolData(Vec2(1440, 0)),
+      ),
+      newLayerId: const NodeId('r_far'),
+    );
+
     DocRenderExecutor executor() => DocRenderExecutor(
       shaders,
       cache: TileCache(budgetBytes: 256 << 20, availableMemory: () => null),
@@ -458,7 +469,7 @@ void main() {
 
     for (final name in ['everything', 'refine', 'denoise']) {
       test('$name 的 tile', () async {
-        final doc = uncropped(name);
+        final doc = far(uncropped(name));
         final req = DocRenderRequest(document: doc, purpose: DocPurpose.viewport, source: big, outputLod: 1);
         final tiles = DocRenderExecutor.outputLayer(doc, DocPurpose.viewport, 1).tiles;
         Future<Map<TileId, Uint8List>> draw(int? limit, {bool ahead = false}) async {

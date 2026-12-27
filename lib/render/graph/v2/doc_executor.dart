@@ -4408,28 +4408,37 @@ class _Run {
         for (final i in toCompute) {
           await step();
           final u = units[i];
-          // 这个单元要的底图：写的矩形和读的矩形
-          var b = base, bRect = baseRect;
-          ui.Image? piece;
-          final need = (u.read == null ? u.rect : u.rect.expandToInclude(u.read!)).intersect(layer);
-          if (!baseRect.contains(need)) {
+          // 这个单元要的底图：写的矩形和读的矩形。离得太远、一张纹理放不下两个的外包时分开取
+          final pieces = <ui.Image>[];
+          Future<({ui.Image image, TileRect rect})> baseOn(TileRect need) async {
+            if (baseRect.contains(need)) return (image: base, rect: baseRect);
             // 分批画时底图只盖住 R0：这个单元单独取一小块（降噪过的，或者源图的），用完就放
-            if (denoise != null) {
-              b = piece = await _denoiseOn(denoise, need);
-              bRect = need;
-            } else {
-              final s = await _sourceOn(need);
-              b = piece = s.image;
-              bRect = s.rect;
-            }
+            final s = denoise == null ? await _sourceOn(need) : (image: await _denoiseOn(denoise, need), rect: need);
+            pieces.add(s.image);
+            return s;
           }
+
           ui.Image img;
           try {
+            final rect = u.rect.intersect(layer), read = u.read?.intersect(layer);
+            final both = read == null ? rect : rect.expandToInclude(read);
+            final apart = read != null && !_canonFits(both, denoise);
+            final b = await baseOn(apart ? rect : both);
             img = u.isMix
-                ? await _mixPatch(u, units, patches, b, bRect)
-                : await _strokePatch(doc, plan, u, patches, b, bRect);
+                ? await _mixPatch(u, units, patches, b.image, b.rect)
+                : await _strokePatch(
+                    doc,
+                    plan,
+                    u,
+                    patches,
+                    b.image,
+                    b.rect,
+                    readFrom: apart ? await baseOn(read) : null,
+                  );
           } finally {
-            piece?.dispose();
+            for (final piece in pieces) {
+              piece.dispose();
+            }
           }
           ex.debugPatchesComputed++;
           if (patchCache) {
@@ -4573,28 +4582,30 @@ class _Run {
 
   /// 一笔（或它的一块）的补丁：[RetouchUnit.rect] 上先画这一笔之前的状态（底图 + [RetouchUnit.dst]），再按整层
   /// 时同样的画法画这一笔；它读的段输入是底图 + [RetouchUnit.src] 拼在 [RetouchUnit.read] 上（没有更早的段
-  /// 碰到读取区域时直接读底图）
+  /// 碰到读取区域时直接读底图）。[readFrom]：读的那一块底图是单独取的（包住 [RetouchUnit.read]）
   Future<ui.Image> _strokePatch(
     EditDocument doc,
     RetouchPlan plan,
     RetouchUnit u,
     Map<int, ui.Image> patches,
     ui.Image base,
-    TileRect baseRect,
-  ) async {
+    TileRect baseRect, {
+    ({ui.Image image, TileRect rect})? readFrom,
+  }) async {
     final s = u.stroke!;
     final read = u.read;
+    final from = readFrom ?? (image: base, rect: baseRect);
     ui.Image? srcImage;
-    if (read != null && (u.src.isNotEmpty || !baseRect.contains(read))) {
-      srcImage = await _composite(read, u.src, plan.units, patches, base, baseRect);
+    if (read != null && (u.src.isNotEmpty || !from.rect.contains(read))) {
+      srcImage = await _composite(read, u.src, plan.units, patches, from.image, from.rect);
     }
     try {
       return await _paintStroke(
         u.rect,
         s,
         under: (c) => _drawUnder(c, u.dst, plan.units, patches, base, baseRect),
-        input: srcImage ?? base,
-        inputRect: srcImage != null ? read! : baseRect,
+        input: srcImage ?? from.image,
+        inputRect: srcImage != null ? read! : from.rect,
         clip: u.piece ? u.rect : null,
         snapshot: (id, rect) => _snapshotRegion(doc, id, rect),
         membranes: (_, compute) => _membranesFor(u.membraneKey, compute),
