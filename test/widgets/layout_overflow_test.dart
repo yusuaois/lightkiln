@@ -58,6 +58,9 @@ import '../helpers/plain_text.dart';
 import '../helpers/translations.dart';
 
 const _phone = Size(360, 780), _phoneFlat = Size(780, 360), _desktop = Size(1280, 720), _smallWindow = Size(400, 550);
+
+/// A window snapped into a quarter of a Full HD screen, lower than the user can drag it.
+const _quarter = Size(960, 516);
 const _sizes = [
   _phone,
   _phoneFlat,
@@ -67,8 +70,9 @@ const _sizes = [
   _desktop,
   Size(1920, 1080),
   _smallWindow,
+  _quarter,
 ];
-const _windows = [_desktop, Size(1920, 1080), _smallWindow];
+const _windows = [_desktop, Size(1920, 1080), _smallWindow, _quarter];
 const _scales = [1.0, 1.3, 2.0];
 
 /// Smallest short side of the main picture.

@@ -48,6 +48,10 @@ class WindowFrame {
   // Shows the window menu at |point| on the screen.
   void ShowMenu(POINT point);
 
+  // Keeps |area|, the window while the user drags |edge|, large enough for the
+  // page. |edge| and |area| of WM_SIZING.
+  void LimitSize(WPARAM edge, RECT* area);
+
   void SetMaximizeButton(ButtonState state);
   void ToggleMaximize();
 

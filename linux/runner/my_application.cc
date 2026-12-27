@@ -15,6 +15,27 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// The smallest size of the page, in logical pixels.
+constexpr int kMinimumWidth = 400;
+constexpr int kMinimumHeight = 550;
+
+// Keeps the window large enough for the page. It must still fit into a quarter
+// of each screen, next to panels and with a title bar: window managers don't
+// tile or maximize a window that is too large for its place. GTK adds the
+// header bar and the shadow to the size of |view|.
+static void limit_size_cb(GtkWidget* view) {
+  GdkDisplay* display = gtk_widget_get_display(view);
+  int width = kMinimumWidth;
+  int height = kMinimumHeight;
+  for (int i = 0; i < gdk_display_get_n_monitors(display); i++) {
+    GdkRectangle screen;
+    gdk_monitor_get_geometry(gdk_display_get_monitor(display, i), &screen);
+    width = MIN(width, screen.width * 2 / 5);
+    height = MIN(height, screen.height * 2 / 5);
+  }
+  gtk_widget_set_size_request(view, width, height);
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -67,6 +88,9 @@ static void my_application_activate(GApplication* application) {
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+  limit_size_cb(GTK_WIDGET(view));
+  g_signal_connect_object(gtk_window_get_screen(window), "monitors-changed",
+                          G_CALLBACK(limit_size_cb), view, G_CONNECT_SWAPPED);
   if (use_header_bar) {
     window_frame_new(window, GTK_WIDGET(header_bar), view);
   }

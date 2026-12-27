@@ -4,9 +4,15 @@
 #include <shellapi.h>
 #include <windowsx.h>
 
+#include <algorithm>
+
 namespace {
 
 using flutter::EncodableValue;
+
+// The smallest client area the user can drag the window to, in logical pixels.
+constexpr int kMinimumWidth = 400;
+constexpr int kMinimumHeight = 550;
 
 // The procedure of the view before ViewProc.
 WNDPROC g_view_proc = nullptr;
@@ -123,6 +129,10 @@ std::optional<LRESULT> WindowFrame::HandleMessage(UINT message,
     maximized_ = !maximized_;
     channel_.InvokeMethod("maximized",
                           std::make_unique<EncodableValue>(maximized_));
+  }
+  if (message == WM_SIZING) {
+    LimitSize(wparam, reinterpret_cast<RECT*>(lparam));
+    return TRUE;
   }
   if (!attached_) {
     return std::nullopt;
@@ -255,6 +265,34 @@ void WindowFrame::ShowMenu(POINT point) {
                                        point.y, 0, window_, nullptr);
   if (command) {
     ::PostMessageW(window_, WM_SYSCOMMAND, command, 0);
+  }
+}
+
+void WindowFrame::LimitSize(WPARAM edge, RECT* area) {
+  // WM_GETMINMAXINFO would also limit snapping, and a quarter of a screen can be
+  // smaller. A window that is smaller already just doesn't shrink further.
+  RECT window, client;
+  ::GetWindowRect(window_, &window);
+  ::GetClientRect(window_, &client);
+  const int dpi = static_cast<int>(::GetDpiForWindow(window_));
+  const auto least = [dpi](LONG window_size, LONG client_size, int minimum) {
+    const LONG spare = client_size - ::MulDiv(minimum, dpi, 96);
+    return window_size - std::max<LONG>(spare, 0);
+  };
+  const LONG width =
+      least(window.right - window.left, client.right, kMinimumWidth);
+  const LONG height =
+      least(window.bottom - window.top, client.bottom, kMinimumHeight);
+
+  if (edge == WMSZ_LEFT || edge == WMSZ_TOPLEFT || edge == WMSZ_BOTTOMLEFT) {
+    area->left = std::min(area->left, area->right - width);
+  } else {
+    area->right = std::max(area->right, area->left + width);
+  }
+  if (edge == WMSZ_TOP || edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT) {
+    area->top = std::min(area->top, area->bottom - height);
+  } else {
+    area->bottom = std::max(area->bottom, area->top + height);
   }
 }
 
