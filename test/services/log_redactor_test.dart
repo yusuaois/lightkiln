@@ -246,6 +246,7 @@ void main() {
       '[AI] request started: anthropic, claude-haiku-4-5-20251001, photo of 0.2 MB, 812 MB used, 3105 MB free',
       '[AI] request failed in answer, HTTP 429, application/json; charset=utf-8, 312 B, stop_reason: null after 0.4 s '
           '(answer 412 ms): Number of requests has exceeded your rate limit',
+      '[AI] models of custom_openai: HTTP 200, 28 models',
       '[SrService] upscaleFull: 6000x4000 → 12000x8000',
       '[SrService:isolate] 12/96 (13%)',
       '[Warmup] develop (3/12)',

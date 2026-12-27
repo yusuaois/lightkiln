@@ -94,6 +94,12 @@ base URL such as `https://api.example.com/v1`. `AIProviderPreset`
 provider needs in a request. You can also type the name of a model that isn't in the list. `AIProtocol` has the two
 supported request formats.
 
+**Get Model List** in the settings asks the provider for the models that it offers now. `AIModelList`
+([ai_model_list.dart](../lib/services/ai/ai_model_list.dart)) sends only your API key, and only when you press the
+button. The models of `AIProviderPreset` come first. Models that say they accept no images are left out, and so are
+names that show another purpose, such as `tts`. Most providers list only names, so a model in the list may still not
+accept a photo. Nothing is saved until you pick a model and press **Save**.
+
 Providers switch old models off. When you replace one in the list, add its name to `replacedModels`, so that a saved
 choice moves to the default. Use only models that accept images.
 

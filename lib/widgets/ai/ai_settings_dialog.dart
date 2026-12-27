@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
+import '../../services/ai/ai_model_list.dart';
 import '../../services/ai/ai_providers.dart';
 import '../../services/ai/ai_settings.dart';
 import '../../state/providers.dart';
 import '../app/text_dialog.dart';
+import 'ai_model_dialog.dart';
 
 class AISettingsDialog extends ConsumerStatefulWidget {
   const AISettingsDialog({super.key});
@@ -50,7 +52,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     setState(() {
       _presetId = id;
       _modelId = model;
-      _useCustomModel = !preset.preconfiguredModels.any((m) => m.id == model);
+      _useCustomModel = preset.preconfiguredModels.isEmpty;
       _customModelController.text = model;
       _endpointController.text = endpoint;
       _keyController.text = key ?? '';
@@ -70,6 +72,29 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
     if (newId == null || newId == _presetId) return;
     _keepTyped();
     await _loadPreset(newId);
+  }
+
+  /// Lets the user pick one of the models that the provider lists. Uses the key and address in the fields, which may not
+  /// be saved yet.
+  Future<void> _pickModel(AIProviderPreset preset) async {
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (_) => AIModelDialog(
+        selected: _useCustomModel ? _customModelController.text.trim() : _modelId,
+        fetch: (abort) => AIModelList.fetch(
+          preset: preset,
+          endpoint: _endpointController.text.trim(),
+          apiKey: _keyController.text.trim(),
+          abort: abort,
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _modelId = picked;
+      _useCustomModel = preset.preconfiguredModels.isEmpty;
+      _customModelController.text = picked;
+    });
   }
 
   Future<void> _save() async {
@@ -115,11 +140,11 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
           children: [
             _buildProviderDropdown(),
             if (preset.requiresEndpoint) _buildEndpointField(preset),
-            _buildModelSection(preset),
             if (preset.requiresApiKey) ...[
-              const SizedBox(height: 14),
               _buildApiKeyField(preset),
+              const SizedBox(height: 14),
             ],
+            _buildModelSection(preset),
             const Divider(height: 28),
             _buildAutoAiToggle(),
           ],
@@ -305,6 +330,7 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
             items: [
               for (final (id, label) in [
                 for (final m in models) (m.id, m.label),
+                if (!models.any((m) => m.id == _modelId)) (_modelId, _modelId),
                 ('__custom__', tr("aiCustomModelOption")),
               ])
                 DropdownMenuItem(
@@ -344,7 +370,19 @@ class _AISettingsDialogState extends ConsumerState<AISettingsDialog> {
             style: AppTypography.label.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
           ),
         ],
+        const SizedBox(height: 10),
+        ListenableBuilder(
+          listenable: Listenable.merge([_keyController, _endpointController]),
+          builder: (_, _) => OutlinedButton(
+            onPressed: _canListModels(preset) ? () => _pickModel(preset) : null,
+            child: Text(tr("aiGetModelList")),
+          ),
+        ),
       ],
     );
   }
+
+  bool _canListModels(AIProviderPreset preset) =>
+      _keyController.text.trim().isNotEmpty &&
+      (!preset.requiresEndpoint || (Uri.tryParse(_endpointController.text.trim())?.host.isNotEmpty ?? false));
 }

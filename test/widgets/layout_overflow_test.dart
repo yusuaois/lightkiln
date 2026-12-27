@@ -31,10 +31,13 @@ import 'package:lightkiln/screens/feedback_screen.dart';
 import 'package:lightkiln/screens/keybinding_settings_screen.dart';
 import 'package:lightkiln/screens/settings_screen.dart';
 import 'package:lightkiln/services/ai/ai_color_service.dart';
+import 'package:lightkiln/services/ai/ai_providers.dart';
+import 'package:lightkiln/services/ai/ai_settings.dart';
 import 'package:lightkiln/services/debug/debug_log_service.dart';
 import 'package:lightkiln/services/lut/lut_library.dart';
 import 'package:lightkiln/services/tether/tether_watcher.dart';
 import 'package:lightkiln/state/providers.dart';
+import 'package:lightkiln/widgets/ai/ai_model_dialog.dart';
 import 'package:lightkiln/widgets/ai/ai_settings_dialog.dart';
 import 'package:lightkiln/widgets/ai/ai_suggestion_dialog.dart';
 import 'package:lightkiln/widgets/app/window_frame.dart';
@@ -282,6 +285,8 @@ class _Bench {
     }
   }
 }
+
+const _model = AIModelOption('some-vendor/a-model-9.5-vision-235b-instruct-2026-12-27:free', 'Some Vendor: A Model 9.5 Vision');
 
 final _brush = BrushComponent(
   id: _id('brush'),
@@ -611,7 +616,21 @@ void main() {
             withWatermark: true,
           ),
         );
-        await dialog('AI settings', keyboard: true, (at) => show(at, const AISettingsDialog()));
+        for (final id in ['custom_openai', 'anthropic']) {
+          await AISettings.setProvider(id);
+          await dialog('AI settings of $id', keyboard: true, (at) => show(at, const AISettingsDialog()));
+        }
+        for (final (name, models) in [
+          ('models', () => [for (var i = 0; i < 300; i++) _model]),
+          ('one model', () => [_model]),
+          ('no models', () => throw AIException(tr('aiColorSuggestionApiKeyError', args: ['a long reason ' * 40]))),
+        ]) {
+          await dialog(
+            name,
+            keyboard: name == 'models',
+            (at) => show(at, AIModelDialog(selected: _model.id, fetch: (_) async => models())),
+          );
+        }
         for (final s in [null, _suggestion]) {
           await dialog(
             s == null ? 'request' : 'suggestion',

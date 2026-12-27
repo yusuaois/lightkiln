@@ -25,6 +25,10 @@ class AIProviderPreset {
   /// Models of earlier versions that are switched off or can't see the photo. A saved one gives
   /// way to the default.
   final Set<String> replacedModels;
+
+  /// Where the provider lists its models, and the format of that request. A custom one lists them beside the address of
+  /// the other requests.
+  final ({String url, AIProtocol protocol})? modelList;
   final String? apiKeyHint;
   final String? apiKeyOriginTrKey;
 
@@ -42,6 +46,7 @@ class AIProviderPreset {
     this.preconfiguredModels = const [],
     required this.defaultModelId,
     this.replacedModels = const {},
+    this.modelList,
     this.apiKeyHint,
     this.apiKeyOriginTrKey,
     this.requestOptions = const {'max_tokens': 4096},
@@ -58,6 +63,7 @@ class AIProviderPreset {
     defaultEndpoint: 'https://api.anthropic.com/v1/messages',
     defaultModelId: 'claude-sonnet-5-6',
     replacedModels: {'claude-sonnet-4-6', 'claude-opus-4-7', 'claude-haiku-4-5-20251001'},
+    modelList: (url: 'https://api.anthropic.com/v1/models?limit=1000', protocol: AIProtocol.anthropic),
     apiKeyHint: 'sk-ant-api03-...',
     apiKeyOriginTrKey: 'getAnthropicKeyFromPlatform',
     requestOptions: {
@@ -78,6 +84,7 @@ class AIProviderPreset {
     defaultEndpoint: 'https://api.openai.com/v1/chat/completions',
     defaultModelId: 'gpt-6.2-sol',
     replacedModels: {'gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'},
+    modelList: (url: 'https://api.openai.com/v1/models', protocol: AIProtocol.openai),
     apiKeyHint: 'sk-proj-... / sk-...',
     apiKeyOriginTrKey: 'getOpenaiKeyFromPlatform',
     // Models that think reject max_tokens.
@@ -96,6 +103,7 @@ class AIProviderPreset {
     defaultEndpoint: 'https://api.deepseek.com/anthropic/v1/messages',
     defaultModelId: 'deepseek-flash',
     replacedModels: {'deepseek-v4-flash', 'deepseek-v4-pro'},
+    modelList: (url: 'https://api.deepseek.com/models', protocol: AIProtocol.openai),
     apiKeyHint: 'sk-...',
     apiKeyOriginTrKey: 'getDeepseekKeyFromPlatform',
     requestOptions: {
@@ -113,6 +121,10 @@ class AIProviderPreset {
     defaultEndpoint: 'https://openrouter.ai/api/v1/chat/completions',
     defaultModelId: '~openai/gpt-sol-latest',
     replacedModels: {'openai/gpt-4o'},
+    modelList: (
+      url: 'https://openrouter.ai/api/v1/models?input_modalities=image&limit=1000',
+      protocol: AIProtocol.openai,
+    ),
     apiKeyHint: 'sk-or-v1-...',
     apiKeyOriginTrKey: 'getOpenRouterKeyFromPlatform',
     requestOptions: {
