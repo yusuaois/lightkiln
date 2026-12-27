@@ -195,7 +195,7 @@ class PresetGrid extends ConsumerWidget {
               preset: presets[i],
               thumb: thumbs['preset:${presets[i].id}'],
               onTap: () => notifier.apply(presets[i].id),
-              onLongPress: presets[i].isBuiltin
+              onOptions: presets[i].isBuiltin
                   ? null
                   : () => showPresetOptions(context, ref, presets[i]),
             ),
@@ -274,12 +274,14 @@ class _PresetCard extends StatelessWidget {
   final Preset preset;
   final ui.Image? thumb;
   final VoidCallback onTap;
-  final VoidCallback? onLongPress;
+
+  /// Opens the options, after a long press or a right click.
+  final VoidCallback? onOptions;
   const _PresetCard({
     required this.preset,
     this.thumb,
     required this.onTap,
-    this.onLongPress,
+    this.onOptions,
   });
 
   @override
@@ -294,7 +296,8 @@ class _PresetCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        onLongPress: onLongPress,
+        onLongPress: onOptions,
+        onSecondaryTap: onOptions,
         child: Container(
           padding: const EdgeInsets.all(8),
           child: Column(
@@ -359,11 +362,11 @@ class PresetChip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final onOptions = preset.isBuiltin ? null : () => showPresetOptions(context, ref, preset);
     return InkWell(
       onTap: onTap,
-      onLongPress: preset.isBuiltin
-          ? null
-          : () => showPresetOptions(context, ref, preset),
+      onLongPress: onOptions,
+      onSecondaryTap: onOptions,
       borderRadius: BorderRadius.circular(14),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

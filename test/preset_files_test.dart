@@ -11,6 +11,7 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -795,6 +796,41 @@ void main() {
       await _pumpUntil(tester, () => !listed(container).contains('My Look'));
       expect(file('My Look').existsSync(), isFalse);
       expect(notifier.state.value, isNotEmpty);
+    });
+
+    testWidgets('a long press or a right click opens the options of a preset, except "Original"', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(6000, 3000);
+      addTearDown(tester.view.reset);
+      write('My Look', _xmp('+0.50'));
+      final (_, container) = (await tester.runAsync(() => launch('A')))!;
+      final original = container.read(presetNotifierProvider).requireValue.singleWhere((preset) => preset.resetsAll).name;
+
+      for (final list in [const PresetBar(), const PresetGrid()]) {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(home: Scaffold(body: list)),
+          ),
+        );
+        await tester.pump();
+        for (final (name, options) in [('My Look', true), (original, false)]) {
+          for (final open in [
+            () => tester.longPress(find.text(name)),
+            () => tester.tap(find.text(name), buttons: kSecondaryButton, kind: PointerDeviceKind.mouse),
+          ]) {
+            await open();
+            await tester.pumpAndSettle();
+            expect(find.text('rename'), options ? findsOneWidget : findsNothing, reason: '${list.runtimeType}, $name');
+            if (!options) continue;
+            await tester.tapAt(Offset.zero);
+            await tester.pumpAndSettle();
+            expect(find.text('rename'), findsNothing);
+          }
+        }
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
     });
 
     testWidgets('saving under the name taken by "Original": says it exists and offers no replacement', (tester) async {
